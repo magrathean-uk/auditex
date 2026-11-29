@@ -612,9 +612,9 @@ def _maybe_json(text: str) -> Any:
         return None
     try:
         parsed = json.loads(stripped, parse_float=_Num, parse_int=_Num, parse_constant=_reject_constant)
-    except RecursionError as exc:
-        raise RedactionDepthError("embedded JSON is nested too deeply to redact") from exc
-    except ValueError:
+    except (RecursionError, ValueError):
+        # Too deep for the parser is not structure we can read: the string is tenant free text and every caller
+        # treats it as text (redacted by the text path, never refused), the same as malformed JSON.
         return None
     return parsed if isinstance(parsed, (dict, list)) else None
 
@@ -2081,7 +2081,13 @@ class _Redactor:
             return None
         stripped = value.strip()
         lead, trail = value[: len(value) - len(value.lstrip())], value[len(value.rstrip()):]
-        redacted = self.walk(parsed)
+        try:
+            redacted = self.walk(parsed)
+        except RedactionDepthError:
+            # Tenant text that merely looks like JSON nested past ``MAX_DEPTH`` (a calendar named ``[[[...]]]``) is
+            # one opaque text value: redacted by the text path, so one string cannot refuse every export. The
+            # depth guard still holds for the structure the product builds, which ``walk`` meets outside a string.
+            return None
         return lead + _dump_like(stripped, parsed, redacted) + trail
 
     @staticmethod
