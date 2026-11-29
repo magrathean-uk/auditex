@@ -5,11 +5,16 @@ Round 1 of the Google Workspace attack loop found offline runs that wrote ``over
 (users, groups, Drive files), a Drive file with two ``anyone`` permissions under one rule, a lone UTF-16 surrogate in
 an id or address, and two unreadable mailbox addresses in one sample. Each now gives a valid bundle and a customer
 pack; anything that still invalidates a bundle makes the run exit 1, never 0.
+
+The review of the first fix added three rules: a colliding record's suffix follows from its content, never its place
+in the list (reordering is no drift); a record repeated identically is one record, so no count changes; and a lone
+surrogate becomes a visible escape (``<U+D800>``), so ids that differ only there never merge.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +25,8 @@ from auditex.google_workspace.normalize import build_google_normalized_snapshot
 
 LINK_WRITER = {"id": "p1", "type": "anyone", "role": "writer", "allowFileDiscovery": True}
 LINK_READER = {"id": "p2", "type": "anyone", "role": "reader", "allowFileDiscovery": True}
+# The suffix a colliding record gets: "~" and the first eight (or more) hex characters of its content digest.
+SUFFIXED = re.compile(r"~[0-9a-f]{8,64}")
 
 
 def _sample(**directory: Any) -> dict[str, Any]:
@@ -80,11 +87,14 @@ def test_a_repeated_user_id_gives_a_valid_bundle_and_a_customer_pack(tmp_path: P
     assert rc == 0
     _assert_valid_with_pack(tmp_path, run_dir)
     users = _records(run_dir, "google_users")
-    # Both users are kept; the second is told apart by a ~2 suffix on its key and id.
-    assert [(row["key"], row["id"], row["primary_email"]) for row in users] == [
-        ("google_user:u-1", "u-1", "admin@example.com"),
-        ("google_user:u-1~2", "u-1~2", "other@example.com"),
-    ]
+    # Both users are kept; one keeps the bare key, the other is told apart by a content-hash suffix on key and id.
+    assert sorted(row["primary_email"] for row in users) == ["admin@example.com", "other@example.com"]
+    bare = [row for row in users if row["key"] == "google_user:u-1"]
+    suffixed = [row for row in users if row["key"] != "google_user:u-1"]
+    assert len(bare) == len(suffixed) == 1
+    assert bare[0]["id"] == "u-1"
+    assert SUFFIXED.fullmatch(suffixed[0]["key"].removeprefix("google_user:u-1"))
+    assert suffixed[0]["id"] == "u-1" + suffixed[0]["key"].removeprefix("google_user:u-1")
     ids = [item["id"] for item in _findings(run_dir)]
     assert len(ids) == len(set(ids))
 
@@ -96,7 +106,8 @@ def test_a_repeated_group_id_gives_a_valid_bundle_and_a_customer_pack(tmp_path: 
     ]))
     assert rc == 0
     _assert_valid_with_pack(tmp_path, run_dir)
-    assert [row["key"] for row in _records(run_dir, "google_groups")] == ["google_group:g-1", "google_group:g-1~2"]
+    keys = sorted(row["key"] for row in _records(run_dir, "google_groups"))
+    assert keys[0] == "google_group:g-1" and SUFFIXED.fullmatch(keys[1].removeprefix("google_group:g-1"))
 
 
 def test_a_repeated_drive_file_id_gives_a_valid_bundle_and_a_customer_pack(tmp_path: Path) -> None:
@@ -108,19 +119,113 @@ def test_a_repeated_drive_file_id_gives_a_valid_bundle_and_a_customer_pack(tmp_p
     assert rc == 0
     _assert_valid_with_pack(tmp_path, run_dir)
     public = sorted(item["id"] for item in _findings(run_dir) if item["rule_id"] == "google.drive_public_discoverable")
-    assert public == ["google.drive_public_discoverable:file-1", "google.drive_public_discoverable:file-1~2"]
+    assert len(public) == 2 and public[0] == "google.drive_public_discoverable:file-1"
+    assert SUFFIXED.fullmatch(public[1].removeprefix("google.drive_public_discoverable:file-1"))
 
 
-def test_a_suffix_never_lands_on_a_later_record_that_already_holds_it(tmp_path: Path) -> None:
-    rc, run_dir = _run(tmp_path, _sample(groups=[
-        {"id": "g-1", "email": "a@example.com"},
-        {"id": "g-1", "email": "b@example.com"},
-        {"id": "g-1~2", "email": "c@example.com"},
-    ]))
+def _snapshot(groups: list[dict[str, Any]] | None = None, **collectors: Any) -> dict[str, Any]:
+    payloads: dict[str, Any] = dict(collectors)
+    if groups is not None:
+        payloads["google_directory"] = {"groups": {"value": groups}}
+    return build_google_normalized_snapshot(
+        tenant_name="Example", run_id="run-1", domain="example.com", collector_payloads=payloads,
+    )
+
+
+def test_a_suffix_never_lands_on_a_key_another_record_already_holds() -> None:
+    pair = [{"id": "g-1", "email": "a@example.com"}, {"id": "g-1", "email": "b@example.com"}]
+    first = [row["key"] for row in _snapshot(pair)["google_groups"]["records"]]
+    suffixed = next(key for key in first if key != "google_group:g-1")
+    # A third group whose own id is the suffixed key: the colliding record takes a longer digest prefix instead.
+    holder = {"id": suffixed.removeprefix("google_group:"), "email": "c@example.com"}
+    keys = [row["key"] for row in _snapshot([*pair, holder])["google_groups"]["records"]]
+    assert len(keys) == len(set(keys)) == 3
+    assert suffixed in keys
+    longer = next(key for key in keys if key not in {"google_group:g-1", suffixed})
+    assert longer.startswith(suffixed) and SUFFIXED.fullmatch(longer.removeprefix("google_group:g-1"))
+
+
+@pytest.mark.parametrize("section", ["google_drive_files", "google_groups", "google_users"])
+def test_reordering_colliding_records_changes_no_key_finding_or_evidence_ref(section: str) -> None:
+    """Review P2: suffixes came from list order, so reversing two rows with one id swapped their evidence keys and
+    export fingerprints (false drift in compare). They now follow from each record's content."""
+    if section == "google_drive_files":
+        rows = [
+            {"id": "file-1", "name": "Plan", "permissions": [LINK_READER]},
+            {"id": "file-1", "name": "Budget", "permissions": [LINK_WRITER]},
+        ]
+        payload = lambda items: {"google_drive_posture": {"driveFiles": {"value": items}}}  # noqa: E731
+    elif section == "google_groups":
+        rows = [
+            {"id": "g-1", "email": "all@example.com", "whoCanJoin": "ANYONE_CAN_JOIN"},
+            {"id": "g-1", "email": "sales@example.com", "whoCanJoin": "ALL_IN_DOMAIN_CAN_JOIN"},
+        ]
+        payload = lambda items: {"google_directory": {"groups": {"value": items}}}  # noqa: E731
+    else:
+        rows = [
+            {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": False},
+            {"id": "u-1", "primaryEmail": "other@example.com", "isAdmin": False, "isEnforcedIn2Sv": True},
+        ]
+        payload = lambda items: {"google_directory": {"users": {"value": items}}}  # noqa: E731
+
+    def view(items: list[dict[str, Any]]) -> tuple[Any, Any]:
+        snapshot = _snapshot(**payload(items))
+        records = sorted(json.dumps(row, sort_keys=True) for row in snapshot[section]["records"])
+        findings = sorted(
+            json.dumps({
+                "id": item["id"], "severity": item["severity"],
+                "refs": sorted(ref["record_key"] for ref in item["evidence_refs"]),
+                # A per-record finding's returned value names its record; aggregate notices list records in list order.
+                "value": item.get("returned_value") if len(item["evidence_refs"]) == 1 else None,
+            }, sort_keys=True)
+            # The internal-domains notice cites the first record in list order whatever the ids; it is not a collision.
+            for item in build_google_findings(snapshot) if item["rule_id"] != "google.internal_domains_unknown"
+        )
+        return records, findings
+
+    forward, backward = view(rows), view(list(reversed(rows)))
+    assert forward == backward
+    assert len(forward[0]) == 2
+
+
+def test_a_repeated_identical_super_admin_is_one_admin_and_keeps_the_singleton_finding(tmp_path: Path) -> None:
+    """Review P2: one super admin listed twice made the high single-super-admin finding disappear."""
+    admin = {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": True}
+    user = {"id": "u-2", "primaryEmail": "user@example.com", "isEnrolledIn2Sv": True}
+    rc, run_dir = _run(tmp_path, _sample(users=[admin, user, dict(admin)]))
     assert rc == 0
     _assert_valid_with_pack(tmp_path, run_dir)
-    keys = [row["key"] for row in _records(run_dir, "google_groups")]
-    assert keys == ["google_group:g-1", "google_group:g-1~3", "google_group:g-1~2"]
+    users = _records(run_dir, "google_users")
+    assert [row["key"] for row in users] == ["google_user:u-1", "google_user:u-2"]
+    snapshot = json.loads((run_dir / "normalized" / "snapshot.json").read_text(encoding="utf-8"))
+    assert snapshot["object_counts"]["google_users"] == 2
+    singleton = [item for item in _findings(run_dir) if item["rule_id"] == "google.super_admin_singleton"]
+    assert len(singleton) == 1 and singleton[0]["severity"] == "high"
+
+
+def test_one_super_admin_repeated_with_differing_fields_is_still_one_admin() -> None:
+    """The same admin returned twice with a field that differs stays two records, but one admin for the count."""
+    admin = {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": True}
+    snapshot = _snapshot(google_directory={"users": {"value": [
+        admin, dict(admin, lastLoginTime="2026-11-01T00:00:00.000Z"),
+        {"id": "u-2", "primaryEmail": "user@example.com"},
+    ]}})
+    assert len(snapshot["google_users"]["records"]) == 3
+    rules = [item["rule_id"] for item in build_google_findings(snapshot)]
+    assert rules.count("google.super_admin_singleton") == 1
+    assert "google.super_admin_sprawl" not in rules
+
+
+def test_identical_repeats_collapse_in_every_section_before_counting() -> None:
+    files = [{"id": "file-1", "name": "Plan", "permissions": [LINK_READER]}] * 3
+    snapshot = _snapshot([{"id": "g-1", "email": "a@example.com"}] * 2,
+                         google_drive_posture={"driveFiles": {"value": files}})
+    assert [row["key"] for row in snapshot["google_groups"]["records"]] == ["google_group:g-1"]
+    assert len(snapshot["google_drive_files"]["records"]) == 1
+    assert snapshot["snapshot"]["object_counts"]["google_groups"] == 1
+    assert snapshot["snapshot"]["object_counts"]["google_drive_files"] == 1
+    public = [item for item in build_google_findings(snapshot) if item["rule_id"] == "google.drive_public_discoverable"]
+    assert len(public) == 1
 
 
 def test_two_anyone_permissions_on_one_file_give_one_finding_at_the_worst_severity() -> None:
@@ -151,10 +256,12 @@ def test_two_anyone_permissions_on_one_file_give_a_valid_bundle(tmp_path: Path) 
 @pytest.mark.parametrize("where", ["group_email", "group_id", "drive_file_id"])
 def test_a_lone_surrogate_in_an_id_or_address_gives_a_valid_bundle(tmp_path: Path, where: str) -> None:
     lone = "\udbff"
-    groups = [{"id": "g-1", "email": "all@example.com", "name": "All", "whoCanJoin": "ANYONE_CAN_JOIN"}]
+    groups: list[dict[str, Any]] = [{"id": "g-1", "email": "all@example.com", "name": "All", "whoCanJoin": "ANYONE_CAN_JOIN"}]
     extra: dict[str, Any] = {}
     if where == "group_email":
-        groups[0]["email"] = f"This{lone} check is met."
+        # No group id, so the record key, the finding id and the evidence ref all come from the address (review P3:
+        # with an id in the fixture this passed even before the repair).
+        groups = [{"email": f"This{lone} check is met.", "name": "All", "whoCanJoin": "ANYONE_CAN_JOIN"}]
     elif where == "group_id":
         groups[0]["id"] = f"g{lone}1"
     else:
@@ -167,8 +274,78 @@ def test_a_lone_surrogate_in_an_id_or_address_gives_a_valid_bundle(tmp_path: Pat
     _assert_valid_with_pack(tmp_path, run_dir)
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["lone_surrogates_replaced"] >= 1
+    assert "<U+DBFF>" in summary["data_quality_notes"][0] or "such as <U+D800>" in summary["data_quality_notes"][0]
     # Ids, record keys, finding ids and evidence refs all carry the one repaired form, never the raw escape.
-    assert all("\\udbff" not in path.read_text(encoding="utf-8") for path in run_dir.rglob("*.json"))
+    texts = [path.read_text(encoding="utf-8") for path in run_dir.rglob("*.json")]
+    assert all("\\udbff" not in text for text in texts)
+    assert any("<U+DBFF>" in text for text in texts)
+    findings = _findings(run_dir)
+    assert findings and all("\ufffd" not in item["id"] for item in findings)
+
+
+TWO_CALENDARS = [{"id": "cal\ud800", "summary": "First"}, {"id": "cal\ud801", "summary": "Second"}]
+PUBLIC_ON_SECOND = {"id": "default", "role": "reader", "scope": {"type": "default"}}
+
+
+def _assert_calendars_stay_apart(run_dir: Path) -> None:
+    calendars = sorted(row["id"] for row in _records(run_dir, "google_calendars"))
+    assert calendars == ["cal<U+D800>", "cal<U+D801>"]
+    public = [item for item in _findings(run_dir) if item["rule_id"] == "google.calendar_public_acl"]
+    assert len(public) == 1
+    assert public[0]["returned_value"]["calendar"] == "cal<U+D801>"
+    assert "cal<U+D801>" in public[0]["id"]
+
+
+def test_two_calendar_ids_differing_only_in_a_lone_surrogate_stay_two_calendars_offline(tmp_path: Path) -> None:
+    """Review P2: ``cal\\ud800`` and ``cal\\ud801`` both became ``cal`` U+FFFD and merged, so a public-ACL finding
+    named the wrong calendar. Each lone surrogate is now its own visible escape."""
+    rc, run_dir = _run(tmp_path, _sample(google_calendar_posture={
+        "calendarResources": {"value": []},
+        "calendars": {"value": TWO_CALENDARS},
+        "calendarAcls": {"value": [{"calendarId": "cal\ud801", **PUBLIC_ON_SECOND}]},
+        "calendarAclsErrors": {"value": []},
+    }))
+    assert rc == 0
+    _assert_valid_with_pack(tmp_path, run_dir)
+    _assert_calendars_stay_apart(run_dir)
+
+
+class _FakeCalendarClient:
+    def list_calendar_resources(self, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    def list_calendar_list(self, **_kwargs: Any) -> list[dict[str, Any]]:
+        return [dict(item) for item in TWO_CALENDARS]
+
+    def list_calendar_acl(self, calendar_id: str, **_kwargs: Any) -> list[dict[str, Any]]:
+        return [dict(PUBLIC_ON_SECOND)] if calendar_id == "cal\ud801" else []
+
+
+def test_two_calendar_ids_differing_only_in_a_lone_surrogate_stay_two_calendars_live(tmp_path: Path, monkeypatch) -> None:
+    from auditex.google_workspace import run as google_run
+    from auditex.google_workspace.collectors import GoogleCalendarPostureCollector
+    from auditex.google_workspace.run import GoogleRunConfig, run_google_live
+
+    monkeypatch.setattr(google_run, "REGISTRY", {"google_calendar_posture": GoogleCalendarPostureCollector()})
+    monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True, "missing": [], "install_hint": ""})
+    monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: object())
+    monkeypatch.setattr(google_run, "GoogleWorkspaceClient", lambda *_args, **_kwargs: _FakeCalendarClient())
+    monkeypatch.setattr(google_run, "_collector_client", lambda client, _name: client, raising=False)
+    out = tmp_path / "live"
+    rc = run_google_live(
+        GoogleRunConfig(
+            tenant_name="Example", out=out, run_name="live", domain="example.com", customer_id="my_customer",
+            subject="admin@example.com", service_account_key=tmp_path / "service-account.json",
+            collectors="google_calendar_posture",
+        ),
+        command_line=["auditex", "google", "run", "--domain", "example.com"],
+    )
+    run_dir = out / "Example-live"
+    assert rc == 0
+    _assert_valid_with_pack(tmp_path, run_dir)
+    _assert_calendars_stay_apart(run_dir)
+    raw = (run_dir / "raw" / "google_calendar_posture.json").read_text(encoding="utf-8")
+    assert "cal<U+D800>" in raw and "cal<U+D801>" in raw
 
 
 def test_two_unreadable_mailbox_addresses_give_each_its_own_placeholder_and_a_valid_bundle(tmp_path: Path) -> None:

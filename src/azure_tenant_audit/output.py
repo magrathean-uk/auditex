@@ -211,6 +211,7 @@ class ResumeRefusedError(UnsafeRunFileError):
 class AuditWriter:
     # A class default as well, so a writer made without __init__ (a test double) can still count.
     lone_surrogates_replaced = 0
+    lone_surrogates_escaped = 0
 
     def __init__(
         self,
@@ -284,6 +285,8 @@ class AuditWriter:
         self.coverage: list[dict[str, Any]] = []
         # Lone UTF-16 surrogates replaced in tenant text this run (a resumed run carries the earlier sessions' count).
         self.lone_surrogates_replaced = 0
+        # How many of them were written as a visible escape (``<U+D800>``) rather than U+FFFD.
+        self.lone_surrogates_escaped = 0
         self._seed_existing_run_artifacts(resuming=run_dir is not None)
         self.audit = AuditLogger(self.run_dir, listener=event_listener, on_replaced=self._count_replaced)
         self._manifest = {
@@ -371,15 +374,18 @@ class AuditWriter:
         except (OSError, json.JSONDecodeError, ValueError):
             return None
 
-    def valid_text(self, value: Any) -> Any:
+    def valid_text(self, value: Any, *, escape: bool = False) -> Any:
         """Tenant text entering the bundle, with each lone UTF-16 surrogate replaced by U+FFFD and counted.
 
         The one point where collector payloads, the offline sample and the raw, chunk and export records become valid
         text, so normalisation, the evidence index and the value rules never see a lone surrogate; the count is the
-        run's data-quality note in ``summary.json``.
+        run's data-quality note in ``summary.json``. ``escape`` writes each one as its visible escape ``<U+D800>``
+        instead, so raw values that differ only in their lone surrogates stay distinct (the Google Workspace runs).
         """
-        value, replaced = _valid_text(value)
+        value, replaced = _valid_text(value, escape=escape)
         self._count_replaced(replaced)
+        if escape:
+            self.lone_surrogates_escaped += replaced
         return value
 
     def _count_replaced(self, replaced: int) -> None:
@@ -1044,7 +1050,9 @@ class AuditWriter:
         self._manifest = self.valid_text(self._manifest)
         if self.lone_surrogates_replaced:
             self.summary["lone_surrogates_replaced"] = self.lone_surrogates_replaced
-            self.summary["data_quality_notes"] = [lone_surrogate_note(self.lone_surrogates_replaced)]
+            self.summary["data_quality_notes"] = [
+                lone_surrogate_note(self.lone_surrogates_replaced, min(self.lone_surrogates_escaped, self.lone_surrogates_replaced))
+            ]
         summary_json_path = self.run_dir / "summary.json"
         summary_md_path = self.run_dir / "summary.md"
         self._write_json_atomic(summary_json_path, self.summary)

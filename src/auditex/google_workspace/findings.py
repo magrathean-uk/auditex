@@ -1347,7 +1347,13 @@ def build_google_findings(
             )
         )
 
-    super_admins = [user for user in _records(normalized_snapshot, "google_users") if user.get("is_admin")]
+    # Super admins are counted as people: two user records naming one address (one Google id returned twice with
+    # differing fields, kept apart by their record keys) are one admin, so a repeat never hides a single admin.
+    admins_by_address: dict[str, dict[str, Any]] = {}
+    for user in _records(normalized_snapshot, "google_users"):
+        if user.get("is_admin"):
+            admins_by_address.setdefault(str(user.get("primary_email") or user.get("key")).lower(), user)
+    super_admins = list(admins_by_address.values())
     # A users list cut short (``--top``, a failed page) may hold only some of the super admins: one observed admin is
     # then no evidence of a single one. More than five observed is sprawl however many were left out.
     users_cut = "google_directory.users" in {str(item) for item in snapshot.get("truncated_sections") or []}
