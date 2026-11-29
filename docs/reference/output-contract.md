@@ -383,6 +383,10 @@ and `redacted_artifacts` manifest keys and the private-input integrity exclusion
 above are additive under this version.
 
 Added within `2026-11-11` for 2.1.0 (unreleased; `CONTRACT_VERSION` is unchanged and bundles from earlier versions
+still load and validate), breach sweep: the `security` collector gains the `breachAudits` list and the normalised
+section `breach_audit_events` (see "Breach-sweep audit read"). Bundles without them stay valid.
+
+Added within `2026-11-11` for 2.1.0 (unreleased; `CONTRACT_VERSION` is unchanged and bundles from earlier versions
 still load and validate). Google Workspace runs add the normalised sections `google_policy_settings`,
 `google_setting_events`, `google_sso_assignments` and `google_org_units`, each with a read-state record, and the DNS
 posture fields `alias`, `resolver_error`, `query_name`, `inherited`, `records` and the DKIM `selectors` map (see
@@ -1341,6 +1345,12 @@ each cut list is recorded under "Collection limits and coverage gaps" below.
 adding duplicate inventories; `full_counts_basis` is
 `maximum_per_source_not_unique_union`. Normalized counts describe actual records.
 The chunk reader streams, while the final normalized snapshot is memory-resident.
+
+### Breach-sweep audit read
+
+The `security` collector reads `breachAudits` beside the 500-row `directoryAudits` sample: one filtered `GET /auditLogs/directoryAudits` per pinned `activityDisplayName` (`Add unverified domain`, `Add verified domain`, `Verify domain`, `Set domain authentication`, `Set federation settings on domain`; the strings come from Microsoft's Entra audit activity reference and are pinned in a test), over the window `--since`/`--until` or, without them, the last `breach_window_days` (default 30) up to the run time. It uses the existing `AuditLog.Read.All` scope, GET only, and reads audit metadata, never message bodies or file content. A name outside the pinned set is never sent as a filter; an empty or wholly unknown list reads `not_assessed` with `not_assessed_reason` `no_valid_activities`. Each name is capped at 5,000 rows; a read cut there is a coverage gap (`collection_limit`), not a sample. Entra keeps audit events for 7 days (Free) or 30 days (P1/P2), so a window longer than the retention is judged against `window_start`/`window_end` and the oldest event time, never as clear.
+
+The raw section carries `value` (rows merged across names, deduplicated by id), `window_start`, `window_end`, `activities[]` (each name's status, row count and truncation) and, when a read failed, `error` and `error_class`. One coverage row named `breachAudits` summarises it. The normalised section `breach_audit_events` holds one `breach_audit_window` record (`window_start`, `window_end`, `state` of `read`, `partial` or `not_assessed`, `reason`, `activities`) and one `breach_audit_event` record per event (`activity_time`, `activity_display_name`, `category`, `result`, `initiator_id`, `initiator_type`, `target_ids`, `modified_properties`). A modified property keeps its name only; old and new values are kept (cut at 256 characters) for `AuthenticationType`, `IssuerUri`, `PassiveLogOnUri`, `ActiveLogOnUri`, `FederationBrandName` and `ConditionalAccessPolicy`. User principal names and display names are not copied. Offline replay accepts the same raw section under `security.breachAudits`.
 
 ### Collection limits and coverage gaps
 

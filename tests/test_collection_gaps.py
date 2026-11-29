@@ -422,15 +422,19 @@ def test_an_operator_limit_below_a_sample_bound_is_still_a_gap() -> None:
 def test_entra_logs_are_a_bounded_sample_unless_the_operator_limits_them() -> None:
     client = _Streaming({"/auditLogs/signIns": _rows("s", 900), "/auditLogs/directoryAudits": _rows("d", 900)})
 
+    def logs(result: Any) -> list[dict[str, Any]]:
+        # The breach-sweep audit read (breachAudits) is its own list, bounded by a gap ceiling, not a sample.
+        return [row for row in result.coverage if row["name"] != "breachAudits"]
+
     default = SecurityCollector().run({"client": client, "top": None})
 
-    assert [row["item_count"] for row in default.coverage] == [LOG_SAMPLE_LIMIT, LOG_SAMPLE_LIMIT]
-    assert all(row["bounded_sample"] and not row["collection_truncated"] for row in default.coverage)
+    assert [row["item_count"] for row in logs(default)] == [LOG_SAMPLE_LIMIT, LOG_SAMPLE_LIMIT]
+    assert all(row["bounded_sample"] and not row["collection_truncated"] for row in logs(default))
     assert default.status == "ok"
 
     limited = SecurityCollector().run({"client": client, "top": 100})
 
-    assert all(row["collection_truncated"] for row in limited.coverage)
+    assert all(row["collection_truncated"] for row in logs(limited))
     assert limited.status == "partial"
 
 
