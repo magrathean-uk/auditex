@@ -1931,6 +1931,21 @@ same admission rule as the local answer applies: the assessment must be the run'
 baseline, and a Google row citing a section its projection withheld is shown as `not_assessed`, required evidence not
 collected. Exporters, compare, drift and the gates never read `model_assessment.json`.
 
+### Breach sweep: credential and consent rules
+
+`normalized/service_principals.json` records gain `app_owner_organization_id` and, when the `app_consent` read returned a `verifiedPublisher` object, `verified_publisher_state` (`verified` or `unverified`) and `verified_publisher` (the verified name). A bundle written before this change carries neither field, and a record without `verified_publisher_state` is never read as unverified.
+
+The rules below are ordinary findings (`category: persistence`) from `src/azure_tenant_audit/breach/credentials.py` and `consent.py`. Each looks back `--breach-window-days` from the run's as-of instant (default 30), reads credential metadata only (never a secret value) and cites the normalised record. A finding id is stable per object and credential (`breach:<rule>:<object id>:<key id>`), so a waiver clears it for good. The catalogue (`configs/breach-signals.json`) parameters of `m365.app_credential` hold `microsoft_tenant_ids` (the Microsoft publisher tenants) and `first_party_exceptions` (application ids to skip).
+
+| Rule | Condition | Severity | Raises nothing when |
+|---|---|---|---|
+| `breach.first_party_sp_credential` | A service principal owned by a Microsoft tenant holds any password credential, or a key credential that started in the window | high | no `service_principal_credential_objects` |
+| `breach.sp_credential_added` | A credential on the service principal object (not the application) started in the window; one the rule above raised is not repeated | high when the principal holds a tier-0 directory role or Graph app role, else medium (`privileged: null` when consents and role assignments were not read); low for the Microsoft-generated SAML signing certificate of an SSO-configured principal | no `service_principal_credential_objects` |
+| `breach.privileged_app_credential_added` | A credential on an application whose service principal holds a tier-0 role or Graph app role started in the window | high; medium when another credential on the application ends within 30 days either side of the new start (`looks_like_rotation`) | no privilege evidence (`application_consents`, `role_assignments`) |
+| `breach.unverified_app_high_scope_consent` | A delegated grant whose scopes include a High or Critical permission of `configs/risky-delegated-permissions.json`, `Mail.Send`, `full_access_as_user` or `EWS.AccessAsUser.All`, to a client that is owned by neither this tenant nor a Microsoft tenant and has `verified_publisher_state: unverified` | high | the client's publisher state or owner tenant was not read, or this tenant's id cannot be derived (no principal of a registered application in `applications` or `application_credential_objects`) |
+
+The report block reads the signal as not assessed, never clear, when a required section is missing.
+
 ## MCP contract surface
 
 External assessment review is a separate local contract. Normalized imports

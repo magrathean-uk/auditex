@@ -791,8 +791,9 @@ def _product_field_names() -> set[str]:
 def test_every_product_field_name_is_exempt_from_whole_key_masking() -> None:
     exempt = redaction._D5_FIELD_NAMES
     assert all(redaction._norm(name) == name for name in exempt)
-    # These Google fields are structural within their own records. Elsewhere they can be people.
-    missing = sorted(_product_field_names() - exempt - {"asof", "region", "securityupdate", "inherited", "selectors"})
+    # These Google fields are structural within their own records. Elsewhere they can be people (``parameters`` is also
+    # a Google Reports name, so the breach catalogue's key of that name stays maskable).
+    missing = sorted(_product_field_names() - exempt - {"asof", "region", "securityupdate", "inherited", "selectors", "parameters"})
     assert not missing, "regenerate _D5_FIELD_NAMES in src/azure_tenant_audit/output_redaction.py; missing: " + " ".join(missing)
 
 

@@ -160,3 +160,7 @@ def _load() -> tuple[dict[str, Any], ...]:
 def catalogue(provider: str | None = None) -> list[dict[str, Any]]:
     """The validated signals (copies), optionally only one provider's."""
     return [json.loads(json.dumps(signal)) for signal in _load() if provider in (None, signal["provider"])]
+
+
+# Rule modules register their functions on import.
+from . import consent, credentials  # noqa: E402,F401

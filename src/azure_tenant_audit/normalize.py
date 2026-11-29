@@ -305,6 +305,23 @@ def _record(kind: str, source: str, object_id: str, **fields: Any) -> dict[str, 
     return _compact(payload)
 
 
+def _verified_publisher_fields(item: dict[str, Any]) -> dict[str, Any]:
+    """``verified_publisher_state`` (``verified`` or ``unverified``) and the verified publisher's name.
+
+    Graph returns ``verifiedPublisher`` with null members for an unverified publisher. A record that carries no
+    ``verifiedPublisher`` key at all (an older bundle) gets neither field, so an unread state is never read as unverified.
+    """
+    if "verifiedPublisher" not in item:
+        return {}
+    publisher = item.get("verifiedPublisher")
+    publisher = publisher if isinstance(publisher, dict) else {}
+    verified = bool(publisher.get("verifiedPublisherId") or publisher.get("displayName"))
+    return {
+        "verified_publisher_state": "verified" if verified else "unverified",
+        "verified_publisher": publisher.get("displayName") or publisher.get("verifiedPublisherId") if verified else None,
+    }
+
+
 def _ordered_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: _ordered_value(value[key]) for key in sorted(value)}
@@ -2076,6 +2093,8 @@ def build_normalized_snapshot(
             "service_principal", "app_consent.servicePrincipals", object_id,
             display_name=item.get("displayName"), app_id=item.get("appId"),
             service_principal_type=item.get("servicePrincipalType"), enabled=item.get("accountEnabled"),
+            app_owner_organization_id=item.get("appOwnerOrganizationId"),
+            **_verified_publisher_fields(item),
         )
         # Identity is the primary inventory. Consent-only runs still need SP
         # nodes, but a second observation must not erase its enabled state.

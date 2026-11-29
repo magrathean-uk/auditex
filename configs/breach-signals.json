@@ -23,7 +23,10 @@
         "role_assignments"
       ],
       "parameters": {
-        "microsoft_tenant_ids": [],
+        "microsoft_tenant_ids": [
+          "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
+          "72f988bf-86f1-41af-91ab-2d7cd011db47"
+        ],
         "first_party_exceptions": []
       }
     },
