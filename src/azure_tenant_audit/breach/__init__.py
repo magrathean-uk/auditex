@@ -160,3 +160,16 @@ def _load() -> tuple[dict[str, Any], ...]:
 def catalogue(provider: str | None = None) -> list[dict[str, Any]]:
     """The validated signals (copies), optionally only one provider's."""
     return [json.loads(json.dumps(signal)) for signal in _load() if provider in (None, signal["provider"])]
+
+
+def audit_activities(provider: str = "m365") -> tuple[str, ...]:
+    """Directory-audit activity names the breach-sweep read asks for: every signal's ``audit_activities`` parameter.
+
+    The catalogue is the single list; the collector and the rules read the names from here, in catalogue order.
+    """
+    names: dict[str, None] = {}
+    for signal in catalogue(provider):
+        for name in (signal.get("parameters") or {}).get("audit_activities") or []:
+            names[str(name)] = None
+    return tuple(names)
+

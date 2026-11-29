@@ -85,7 +85,15 @@
         "domain_hybrid_objects",
         "breach_audit_events"
       ],
-      "parameters": {}
+      "parameters": {
+        "audit_activities": [
+          "Add unverified domain",
+          "Add verified domain",
+          "Verify domain",
+          "Set domain authentication",
+          "Set federation settings on domain"
+        ]
+      }
     },
     {
       "id": "m365.ca_exclusion",

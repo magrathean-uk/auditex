@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from ..breach import audit_activities
 from ..collection_gaps import REASON_OPERATOR_LIMIT
 from ..graph import GraphClient
 from .base import Collector, CollectorResult, record_truncation, run_graph_endpoints
@@ -11,16 +12,11 @@ from .base import Collector, CollectorResult, record_truncation, run_graph_endpo
 LOG_SAMPLE_LIMIT = 500
 
 # Breach-sweep audit read: one filtered GET per activity name, so a domain added weeks ago is found even when the
-# 500-row ``directoryAudits`` sample no longer reaches it. Exact ``activityDisplayName`` strings, pinned from
-# Microsoft's reference: https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
-# (category DirectoryManagement). A name outside this set is ignored, never sent as a filter.
-BREACH_AUDIT_ACTIVITIES: tuple[str, ...] = (
-    "Add unverified domain",
-    "Add verified domain",
-    "Verify domain",
-    "Set domain authentication",
-    "Set federation settings on domain",
-)
+# 500-row ``directoryAudits`` sample no longer reaches it. The exact ``activityDisplayName`` strings live in
+# ``configs/breach-signals.json`` (the catalogue is the single list), pinned from Microsoft's reference:
+# https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+# A name outside that set is ignored, never sent as a filter.
+BREACH_AUDIT_ACTIVITIES: tuple[str, ...] = audit_activities("m365")
 BREACH_AUDIT_SECTION = "breachAudits"
 BREACH_AUDIT_DEFAULT_WINDOW_DAYS = 30
 # Row ceiling per activity name, applied as the read limit: a read cut at it is a coverage gap, not a sample.

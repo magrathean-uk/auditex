@@ -1,0 +1,37 @@
+"""Breach sweep wiring: --breach-window-days reaches the audit read, and the catalogue is the one activity list."""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from azure_tenant_audit import breach, cli
+from azure_tenant_audit.collectors import security
+from azure_tenant_audit.collectors.security import SecurityCollector
+from azure_tenant_audit.findings import build_findings
+from azure_tenant_audit.normalize import build_normalized_snapshot
+
+
+class _Client:
+    def get_all(self, path, params=None):  # noqa: ANN001, ANN202
+        return []
+
+
+def test_window_flag_lands_in_the_security_collector_context() -> None:
+    extra = cli._collector_extra("security", {}, None, None, breach_window_days=7)
+    assert extra == {"breach_window_days": 7}
+    assert cli._collector_extra("security", {}, None, None) == {"breach_window_days": breach.DEFAULT_WINDOW_DAYS}
+    assert cli._collector_extra("identity", {}, None, None, breach_window_days=7) == {}
+    section = SecurityCollector().run({"client": _Client(), "audit_logger": None, **extra}).payload["breachAudits"]
+    start = datetime.fromisoformat(section["window_start"].replace("Z", "+00:00"))
+    assert timedelta(days=6, hours=23) < datetime.now(UTC) - start < timedelta(days=7, hours=1)
+
+
+def test_audit_activities_come_from_the_catalogue_only() -> None:
+    domain = next(s for s in breach.catalogue("m365") if s["id"] == "m365.domain_federation")
+    assert tuple(domain["parameters"]["audit_activities"]) == breach.audit_activities("m365") == security.BREACH_AUDIT_ACTIVITIES
+    assert "Add verified domain" in security.BREACH_AUDIT_ACTIVITIES
+
+
+def test_breach_audit_events_is_a_known_section_and_an_empty_registry_is_silent() -> None:
+    assert "breach_audit_events" in breach.KNOWN_SECTIONS["m365"]
+    snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={})
+    assert [f for f in build_findings([], normalized_snapshot=snapshot) if breach.is_breach_rule(f["rule_id"])] == []

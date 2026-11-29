@@ -21,7 +21,7 @@ from .auth_runtime import removed_auth_flag
 from .auth_runtime import (
     scrub_command_line as _scrub_command_line,
 )
-from .breach import window_days_arg
+from .breach import window_days, window_days_arg
 from .break_glass import load_accounts_argument as load_break_glass_accounts
 from .capability_gate import relabel_intune_license_blockers
 from .certificate_auth import (
@@ -696,10 +696,13 @@ def _publish_staged_rerun(output: CollectorRunOutput, retained: dict[str, Any]) 
 
 def _collector_extra(
     name: str, collector_payloads: dict[str, dict[str, Any]], sensitive_users: SensitiveUsers, binding: Any,
-    *, doh_endpoint: str | None = None,
+    *, doh_endpoint: str | None = None, breach_window_days: int | None = None,
 ) -> dict[str, Any]:
     """Run-scoped private context: accepted domains and the DoH resolver for ``dns_posture``; SensitiveUsers and its
-    opaque writer binding for ``exchange_policy`` only (never the key, a session, an event or a checkpoint)."""
+    opaque writer binding for ``exchange_policy`` only (never the key, a session, an event or a checkpoint); the
+    breach window (``--breach-window-days``) for the ``security`` collector's breach-sweep audit read."""
+    if name == "security":
+        return {"breach_window_days": window_days(breach_window_days)}
     if name == "dns_posture":
         return {
             "exchange_accepted_domains": collector_payloads.get("exchange_policy", {}).get("acceptedDomains"),
@@ -1067,7 +1070,8 @@ def run_live(
                 # Only completed evidence from this run (including a validated resume),
                 # never another tenant read or an arbitrary raw artefact from disk.
                 extra=_collector_extra(name, collector_payloads, sensitive_users, sensitive_binding,
-                                       doh_endpoint=doh_endpoint),
+                                       doh_endpoint=doh_endpoint,
+                                       breach_window_days=getattr(args, "breach_window_days", None)),
             ),
             name=name,
             # A staged re-run writes no raw file or checkpoint of its own: its raw evidence is published below once
