@@ -559,6 +559,11 @@ def _collector_preflight_rows(client: Any, collector: str, *, domain: str | None
         rows.append(_preflight_call(collector, "settingEvents", lambda: scuba_probe_rows(
             client.list_admin_setting_events(event_name, limit=top), collector, event_name=event_name,
         )))
+    elif collector == "google_breach_events":
+        event_name = "AUTHORIZE_API_CLIENT_ACCESS"
+        rows.append(_preflight_call(collector, "breachEvents", lambda: scuba_probe_rows(
+            client.list_admin_setting_events(event_name, limit=top), collector, event_name=event_name,
+        )))
     elif collector == "google_sso_assignments":
         rows.append(_preflight_call(collector, "inboundSsoAssignments", lambda: scuba_probe_rows(
             client.list_inbound_sso_assignments(limit=top), collector,

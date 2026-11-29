@@ -102,6 +102,8 @@
       "platform": "google_workspace",
       "title": "Google Workspace apps rules",
       "rules": [
+        "google.breach_dwd_client_authorized",
+        "google.breach_unverified_app_broad_scope",
         "google.oauth_high_risk_scope"
       ]
     },
@@ -229,6 +231,7 @@
       "rules": [
         "google.admin_privilege_event",
         "google.alert_active",
+        "google.breach_super_admin_recent",
         "google.login_suspicious_event"
       ]
     },
@@ -744,6 +747,9 @@
         "google.admin_privilege_event",
         "google.admin_stale_login",
         "google.alert_active",
+        "google.breach_dwd_client_authorized",
+        "google.breach_super_admin_recent",
+        "google.breach_unverified_app_broad_scope",
         "google.calendar_domain_acl",
         "google.calendar_external_acl",
         "google.calendar_public_acl",
@@ -1135,6 +1141,9 @@
         "exchange.transport_external_redirect",
         "exposure.federated_domain_metadata_public",
         "external_identity.broad_guest_invite_policy",
+        "google.breach_dwd_client_authorized",
+        "google.breach_super_admin_recent",
+        "google.breach_unverified_app_broad_scope",
         "google.dns_dkim_missing",
         "google.dns_dmarc_monitor_only",
         "google.dns_spf_missing",
@@ -1512,6 +1521,9 @@
         "google.admin_privilege_event",
         "google.admin_stale_login",
         "google.alert_active",
+        "google.breach_dwd_client_authorized",
+        "google.breach_super_admin_recent",
+        "google.breach_unverified_app_broad_scope",
         "google.calendar_domain_acl",
         "google.calendar_external_acl",
         "google.calendar_public_acl",
@@ -1694,6 +1706,9 @@
         "google.admin_privilege_event",
         "google.admin_stale_login",
         "google.alert_active",
+        "google.breach_dwd_client_authorized",
+        "google.breach_super_admin_recent",
+        "google.breach_unverified_app_broad_scope",
         "google.calendar_domain_acl",
         "google.calendar_external_acl",
         "google.calendar_public_acl",

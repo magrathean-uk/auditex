@@ -456,7 +456,20 @@ def _scuba_read_records(
     complete = readable and _read_complete(collector, section, result_rows, coverage_rows)
     records = []
     window = {}
-    if collector == "google_setting_events":
+    if collector == "google_breach_events":
+        window = scuba_event_window(section, rows) if isinstance(section, dict) else None
+        complete = complete and window is not None
+        for activity in rows:
+            for event in activity["events"]:
+                params = {parameter["name"]: parameter for parameter in event["event_parameters"]}
+                records.append(_record(
+                    "google_breach_event", source, str(len(records) + 1), event_time=activity["event_time"],
+                    event=event["name"], client_id=(params.get("API_CLIENT_NAME") or {}).get("value"),
+                    scopes=(params.get("API_SCOPES") or {}).get("multi_value"),
+                    user_email=(params.get("USER_EMAIL") or {}).get("value"),
+                    role_name=(params.get("ROLE_NAME") or {}).get("value"),
+                ))
+    elif collector == "google_setting_events":
         window = scuba_event_window(section, rows) if isinstance(section, dict) else None
         complete = complete and window is not None
         event_org_units = event_org_units or {}
@@ -1125,6 +1138,8 @@ def build_google_normalized_snapshot(
             user_email=item.get("userKey"),
             client_id=item.get("clientId") or item.get("client_id"),
             display_name=item.get("displayText") or item.get("display_name") or item.get("anonymous"),
+            # tokens.list: true when the client is not registered with Google (an anonymous client id).
+            anonymous=item.get("anonymous") if item.get("anonymous") is True else None,
             scopes=item.get("scopes") or [],
         )
         for item in _values(collector_payloads.get("google_directory", {}), "oauthGrants")
@@ -1387,6 +1402,7 @@ def build_google_normalized_snapshot(
             event_org_units=_event_org_units(collector_payloads.get("google_directory", {}), root_ids | unit_ids),
         ),
         "google_sso_assignments": _scuba_read_records("google_sso_assignments", collector_payloads, result_rows, coverage_rows),
+        "google_breach_events": _scuba_read_records("google_breach_events", collector_payloads, result_rows, coverage_rows),
         "google_org_units": org_unit_records,
         "google_groups": groups,
         "google_group_members": group_members,

@@ -58,6 +58,7 @@ from azure_tenant_audit.value_rules.gws.events import _categories, _time
 
 from .auth import INBOUND_SSO_SCOPE, POLICIES_SCOPE
 from .client import (
+    BREACH_ADMIN_EVENTS,
     GMAIL_NOT_APPLICABLE_REASON,
     POLICY_MALFORMED_ERROR_CLASS,
     SCUBA_ADMIN_EVENTS,
@@ -960,7 +961,23 @@ _TARGET_PATH_OR_URI = re.compile(
     r"(?:^[a-z][a-z0-9+.-]*:/|://|(?:^|\s)/(?:users|volumes|home|tmp|var|private)(?:/|$))",
     re.IGNORECASE,
 )
-SCUBA_READ_SECTIONS = {"google_setting_events": "settingEvents", "google_sso_assignments": "inboundSsoAssignments"}
+SCUBA_READ_SECTIONS = {
+    "google_setting_events": "settingEvents",
+    "google_sso_assignments": "inboundSsoAssignments",
+    "google_breach_events": "breachEvents",
+}
+# Streams read by a pinned Reports event collector (the breach sweep shares the setting-events read and window logic).
+EVENT_STREAM_COLLECTORS = frozenset({"google_setting_events", "google_breach_events"})
+# Parameters kept per breach event (Reports API admin event reference). Everything else is dropped on read.
+_BREACH_EVENT_PARAMETERS = {
+    "AUTHORIZE_API_CLIENT_ACCESS": frozenset({"API_CLIENT_NAME", "API_SCOPES"}),
+    "REMOVE_API_CLIENT_ACCESS": frozenset({"API_CLIENT_NAME"}),
+    "GRANT_ADMIN_PRIVILEGE": frozenset({"USER_EMAIL"}),
+    "ASSIGN_ROLE": frozenset({"ROLE_NAME", "USER_EMAIL"}),
+}
+_BREACH_MULTI_VALUE_PARAMETERS = frozenset({"API_SCOPES"})
+_BREACH_VALUE_LIMIT = 2048
+_BREACH_MULTI_VALUE_LIMIT = 200
 
 
 def _scuba_application_allowed(value: str | None) -> bool:
@@ -1082,6 +1099,64 @@ def minimise_scuba_activity(item: Any, event_name: str | None = None) -> dict[st
     return {"event_time": timestamp, "events": kept} if kept else None
 
 
+def _breach_event(event: Any, event_name: str | None) -> dict[str, Any] | None:
+    """One pinned breach event reduced to its named parameters, or ``None`` when it is not readable.
+
+    Accepts the Reports shape (``parameters`` with ``value`` or ``multiValue``) and its own minimised shape
+    (``event_parameters`` with ``value`` or ``multi_value``), so a saved read minimises to itself.
+    """
+    if not isinstance(event, dict) or not isinstance(name := event.get("name"), str) or not name:
+        return None
+    if event_name is not None and name != event_name:
+        return {}  # a sibling event of the same activity; its own stream is queried separately
+    if name not in _BREACH_EVENT_PARAMETERS:
+        return None
+    parameters = event.get("event_parameters", event.get("parameters", []))
+    if not isinstance(parameters, list):
+        return None
+    allowed = _BREACH_EVENT_PARAMETERS[name]
+    kept: dict[str, Any] = {}
+    for parameter in parameters:
+        if not isinstance(parameter, dict) or not isinstance(key := parameter.get("name"), str):
+            return None
+        if key not in allowed:
+            continue
+        values = parameter.get("multiValue", parameter.get("multi_value"))
+        value = parameter.get("value")
+        if key in kept or (values is None) == (value is None):
+            return None
+        if values is None and key in _BREACH_MULTI_VALUE_PARAMETERS and isinstance(value, str):
+            values = [part for part in re.split(r"[,\s]+", value) if part]  # a scope list as one delimited string
+        if key in _BREACH_MULTI_VALUE_PARAMETERS:
+            if (not isinstance(values, list) or not values or len(values) > _BREACH_MULTI_VALUE_LIMIT
+                    or not all(isinstance(item, str) and item and len(item) <= _BREACH_VALUE_LIMIT for item in values)):
+                return None
+            kept[key] = {"name": key, "multi_value": sorted(set(values))}
+        elif values is not None or not isinstance(value, str) or not value or len(value) > _BREACH_VALUE_LIMIT or not value.isprintable():
+            return None
+        else:
+            kept[key] = {"name": key, "value": value}
+    return {"name": name, "event_parameters": [kept[key] for key in sorted(kept)]}
+
+
+def minimise_breach_activity(item: Any, event_name: str | None = None) -> dict[str, Any] | None:
+    if not isinstance(item, dict):
+        return None
+    identity = item.get("id")
+    timestamp = item.get("event_time", identity.get("time") if isinstance(identity, dict) else None)
+    events = item.get("events")
+    if _time(timestamp) is None or not isinstance(events, list) or not events:
+        return None
+    kept = []
+    for event in events:
+        record = _breach_event(event, event_name)
+        if record is None:
+            return None
+        if record:
+            kept.append(record)
+    return {"event_time": timestamp, "events": kept} if kept else None
+
+
 def minimise_scuba_assignment(item: Any) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
@@ -1107,6 +1182,8 @@ def scuba_read_rows(
         return [], False
     if collector == "google_setting_events":
         kept = [row for item in values if (row := minimise_scuba_activity(item, event_name)) is not None]
+    elif collector == "google_breach_events":
+        kept = [row for item in values if (row := minimise_breach_activity(item, event_name)) is not None]
     else:
         kept = [row for item in values if (row := minimise_scuba_assignment(item)) is not None]
     return kept, len(kept) == len(values)
@@ -1158,7 +1235,7 @@ def replay_scuba_payload(collector: str, payload: Any) -> Any:
     values = section.get("value") if isinstance(section, dict) else None
     rows, readable = scuba_read_rows(values, collector)
     out: dict[str, Any] = {"value": rows}
-    if collector == "google_setting_events" and isinstance(section, dict):
+    if collector in EVENT_STREAM_COLLECTORS and isinstance(section, dict):
         window = scuba_event_window(section, rows)
         if window is None:
             readable = False
@@ -1192,7 +1269,7 @@ def _scuba_read(
         rows = _call(collector=collector, name=name, coverage=coverage, log_event=context.get("audit_logger"),
                      func=read, endpoint=endpoint)
         ids.learn(rows)
-        kept, readable = scuba_read_rows(rows, collector, event_name=name if collector == "google_setting_events" else None)
+        kept, readable = scuba_read_rows(rows, collector, event_name=name if collector in EVENT_STREAM_COLLECTORS else None)
         records.extend(kept)
         if not readable and coverage[-1]["status"] == "ok":
             coverage[-1].update(status="partial", error_class=POLICY_MALFORMED_ERROR_CLASS,
@@ -1218,13 +1295,14 @@ class GoogleSettingEventsCollector:
     name = "google_setting_events"
     description = "Google Workspace admin setting-change events over the full Reports API retention window."
     required_scopes = ("https://www.googleapis.com/auth/admin.reports.audit.readonly",)
+    events: tuple[str, ...] = SCUBA_ADMIN_EVENTS
 
     def run(self, context: dict[str, Any]) -> CollectorResult:
         client = context.get("client")
-        requests = [(name, lambda name=name: client.list_admin_setting_events(name)) for name in SCUBA_ADMIN_EVENTS]
+        requests = [(name, lambda name=name: client.list_admin_setting_events(name)) for name in self.events]
         started = datetime.now(UTC)
         result = _scuba_read(self.name, context, requests, endpoint="activities.list")
-        section = result.payload["settingEvents"]
+        section = result.payload[SCUBA_READ_SECTIONS[self.name]]
         window = scuba_event_window(section, section["value"])
         if window is None:
             result.status = "partial"
@@ -1235,6 +1313,27 @@ class GoogleSettingEventsCollector:
             finished = max(datetime.now(UTC), started + timedelta(microseconds=1))
             section.update(window_start=started.isoformat().replace("+00:00", "Z"),
                            window_end=finished.isoformat().replace("+00:00", "Z"))
+        return result
+
+
+class GoogleBreachEventsCollector(GoogleSettingEventsCollector):
+    """Breach-sweep admin events (API client authorisations, admin grants), read-only over full retention.
+
+    There is no Admin SDK endpoint that lists domain-wide delegation clients (inference from the Admin SDK
+    reference); the authorise and remove events are the only record, so history older than the Reports retention
+    (about six months) is invisible and the read window says how far back it goes.
+    """
+
+    name = "google_breach_events"
+    description = "Google Workspace admin events for domain-wide delegation clients and admin grants (breach sweep)."
+    events = BREACH_ADMIN_EVENTS
+
+    def run(self, context: dict[str, Any]) -> CollectorResult:
+        result = super().run(context)
+        section = result.payload[SCUBA_READ_SECTIONS[self.name]]
+        # The span read ends when the read does, not at the newest event: a quiet tenant has read up to now.
+        if "window_start" in section and "window_end" in section:
+            section["window_end"] = max(section["window_end"], _utc_event_time(Fraction(datetime.now(UTC).timestamp())))
         return result
 
 
@@ -1846,6 +1945,7 @@ REGISTRY = {
     "google_policies": GooglePoliciesCollector(),
     "google_setting_events": GoogleSettingEventsCollector(),
     "google_sso_assignments": GoogleSsoAssignmentsCollector(),
+    "google_breach_events": GoogleBreachEventsCollector(),
     "google_gmail_settings": GoogleGmailSettingsCollector(),
     "google_devices": GoogleDevicesCollector(),
     "google_dns_posture": GoogleDnsPostureCollector(),
@@ -1868,7 +1968,6 @@ PRESETS = {
         "google_devices",
         "google_dns_posture",
     ),
-    # google_breach_events lands with the breach-sweep collector; until it is registered the run skips it.
     "breach-sweep": ("google_directory", "google_gmail_settings", "google_reports", "google_breach_events"),
     "everything": tuple(REGISTRY.keys()),
     "identity": ("google_directory", "google_reports", "google_alert_center", "google_policies",
