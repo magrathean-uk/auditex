@@ -1,0 +1,791 @@
+{
+ "sources": {
+  "external_scubagear": {
+   "fields": {
+    "MetaData.ToolVersion": {
+     "auditex_normalize_external_assessment": "all:raw @ /source_version"
+    },
+    "Results.AAD.*.Controls.*.Control ID": {
+     "auditex_normalize_external_assessment": "all:raw @ /checks/*/control_ids/* (+1)"
+    },
+    "Results.AAD.*.Controls.*.Requirement": {
+     "auditex_normalize_external_assessment": "plain:raw bidi:raw tag:raw token:stripped @ /checks/*/title"
+    }
+   },
+   "not_returned": [
+    "MetaData.DisplayName",
+    "MetaData.DomainName",
+    "MetaData.Tool",
+    "Results.AAD.*.Controls.*.Details",
+    "Results.AAD.*.GroupName",
+    "Results.AAD.*.GroupNumber",
+    "Results.AAD.*.GroupReferenceURL"
+   ]
+  },
+  "gws": {
+   "fields": {
+    "google_breach_events.breachEvents.value.*.actor.email": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_activity_events/changed/*/after/actor_email (+7)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_activity_events/changed/*/after/actor_email (+3)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_devices.mobileDevices.value.*.email.*": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_group_members/added/*/email (+9)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_group_members/added/*/email (+4)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_devices.mobileDevices.value.*.model": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/google_mobile_devices/changed/*/after/model (+1)",
+     "auditex_diff_runs": "all:raw @ /changes/google_mobile_devices/changed/*/after/model",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "google_directory.groupMembers.value.*.email": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_activity_events/changed/*/after/actor_email (+11)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_activity_events/changed/*/after/actor_email (+5)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_directory.groupMembers.value.*.groupEmail": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_group_members/added/*/group_email (+23)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_group_members/added/*/group_email (+10)",
+     "auditex_enterprise_handoff": "bidi:raw tag:raw token:raw @ /reviewer_summary/prove_this/*/finding_id (+1)",
+     "auditex_notify_preview[slack]": "bidi:raw tag:raw token:raw @ /payload/action_plan/*/id",
+     "auditex_notify_preview[teams]": "bidi:raw tag:raw token:raw @ /payload/action_plan/*/id",
+     "auditex_probe_summarize": "bidi:raw tag:raw token:raw @ /action_plan/*/id (+1)",
+     "auditex_proof_table": "bidi:raw tag:raw token:raw @ /citations/*/record_key (+6)",
+     "auditex_report_analyze": "bidi:raw tag:raw token:raw @ /control_simulator/actions/*/id",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content",
+     "auditex_report_preview[md]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_summarize_run": "bidi:raw tag:raw token:raw @ /action_plan/*/id (+1)"
+    },
+    "google_directory.groups.value.*.email": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_group_members/added/*/group_email (+23)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_group_members/added/*/group_email (+10)",
+     "auditex_enterprise_handoff": "bidi:raw tag:raw token:raw @ /reviewer_summary/prove_this/*/finding_id (+1)",
+     "auditex_notify_preview[slack]": "bidi:raw tag:raw token:raw @ /payload/action_plan/*/id",
+     "auditex_notify_preview[teams]": "bidi:raw tag:raw token:raw @ /payload/action_plan/*/id",
+     "auditex_probe_summarize": "bidi:raw tag:raw token:raw @ /action_plan/*/id (+1)",
+     "auditex_proof_table": "bidi:raw tag:raw token:raw @ /citations/*/record_key (+6)",
+     "auditex_report_analyze": "bidi:raw tag:raw token:raw @ /control_simulator/actions/*/id",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content",
+     "auditex_report_preview[md]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_summarize_run": "bidi:raw tag:raw token:raw @ /action_plan/*/id (+1)"
+    },
+    "google_directory.groups.value.*.name": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/google_groups/changed/*/after/display_name (+1)",
+     "auditex_diff_runs": "all:raw @ /changes/google_groups/changed/*/after/display_name",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "google_directory.oauthGrants.value.*.displayText": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/google_oauth_grants/added/*/display_name (+1)",
+     "auditex_diff_runs": "all:raw @ /changes/google_oauth_grants/added/*/display_name",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "google_directory.oauthGrants.value.*.userKey": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_oauth_grants/added/*/id (+7)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_oauth_grants/added/*/id (+3)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_directory.orgUnits.value.*.orgUnitPath": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/google_users/changed/*/after/org_unit_path (+1)",
+     "auditex_diff_runs": "all:raw @ /changes/google_users/changed/*/after/org_unit_path",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "google_directory.roles.value.*.roleName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/google_role_assignments/changed/*/after/role_name (+1)",
+     "auditex_diff_runs": "all:raw @ /changes/google_role_assignments/changed/*/after/role_name",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "google_directory.users.value.*.primaryEmail": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_activity_events/changed/*/after/actor_email (+17)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_activity_events/changed/*/after/actor_email (+8)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_gmail_settings.mailboxSettings.value.*.filters.*.action.forward": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_mailbox_settings/added/*/filters/*/action/forward (+1)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_mailbox_settings/added/*/filters/*/action/forward",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_gmail_settings.mailboxSettings.value.*.filters.*.criteria.from": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_group_members/added/*/email (+9)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_group_members/added/*/email (+4)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_gmail_settings.mailboxSettings.value.*.sendAs.*.sendAsEmail": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_activity_events/changed/*/after/actor_email (+11)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_activity_events/changed/*/after/actor_email (+5)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_gmail_settings.mailboxSettings.value.*.userEmail": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_activity_events/changed/*/after/actor_email (+11)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_activity_events/changed/*/after/actor_email (+5)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_groups_settings.groupSettings.value.*.email": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_group_members/added/*/group_email (+23)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_group_members/added/*/group_email (+10)",
+     "auditex_enterprise_handoff": "bidi:raw tag:raw token:raw @ /reviewer_summary/prove_this/*/finding_id (+1)",
+     "auditex_notify_preview[slack]": "bidi:raw tag:raw token:raw @ /payload/action_plan/*/id",
+     "auditex_notify_preview[teams]": "bidi:raw tag:raw token:raw @ /payload/action_plan/*/id",
+     "auditex_probe_summarize": "bidi:raw tag:raw token:raw @ /action_plan/*/id (+1)",
+     "auditex_proof_table": "bidi:raw tag:raw token:raw @ /citations/*/record_key (+6)",
+     "auditex_report_analyze": "bidi:raw tag:raw token:raw @ /control_simulator/actions/*/id",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content",
+     "auditex_report_preview[md]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_summarize_run": "bidi:raw tag:raw token:raw @ /action_plan/*/id (+1)"
+    },
+    "google_reports.adminActivities.value.*.actor.email": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_activity_events/changed/*/after/actor_email (+7)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_activity_events/changed/*/after/actor_email (+3)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "google_reports.loginActivities.value.*.actor.email": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/google_activity_events/changed/*/after/actor_email (+7)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/google_activity_events/changed/*/after/actor_email (+3)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    }
+   },
+   "not_returned": [
+    "google_directory.orgUnits.value.*.name",
+    "google_directory.users.value.*.name.fullName"
+   ]
+  },
+  "m365": {
+   "fields": {
+    "app_consent.oauth2PermissionGrants.value.*.scope": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/application_consents/changed/*/after/scope (+1)",
+     "auditex_diff_runs": "all:raw @ /changes/application_consents/changed/*/after/scope",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "app_consent.servicePrincipalAppRoleAssignments.value.*.assignments.*.principalDisplayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/application_consents/changed/*/after/principal_display_name (+13)",
+     "auditex_diff_runs": "all:raw @ /changes/application_consents/changed/*/after/principal_display_name (+6)",
+     "auditex_proof_table": "all:raw @ /proof_table/*/affected_objects/* (+1)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "app_consent.servicePrincipals.value.*.displayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/application_consents/changed/*/after/principal_display_name (+19)",
+     "auditex_diff_runs": "all:raw @ /changes/application_consents/changed/*/after/principal_display_name (+8)",
+     "auditex_notify_preview[slack]": "all:raw @ /payload/action_plan/*/title",
+     "auditex_notify_preview[teams]": "all:raw @ /payload/action_plan/*/title",
+     "auditex_probe_summarize": "all:raw @ /metadata/risk/top_open_findings/*/title",
+     "auditex_proof_table": "all:raw @ /proof_table/*/affected_objects/* (+3)",
+     "auditex_report_analyze": "all:raw @ /control_simulator/actions/*/title",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content",
+     "auditex_report_preview[md]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_summarize_run": "all:raw @ /metadata/risk/top_open_findings/*/title"
+    },
+    "app_credentials.applicationCredentials.value.*.display_name": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/application_consents/changed/*/after/principal_display_name (+13)",
+     "auditex_diff_runs": "all:raw @ /changes/application_consents/changed/*/after/principal_display_name (+6)",
+     "auditex_proof_table": "all:raw @ /proof_table/*/affected_objects/* (+1)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "app_credentials.applicationCredentials.value.*.password_credentials.*.display_name": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/application_credential_objects/changed/*/after/password_credentials/*/display_name (+1)",
+     "auditex_diff_runs": "all:raw @ /changes/application_credential_objects/changed/*/after/password_credentials/*/display_name",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "app_credentials.servicePrincipalCredentials.value.*.display_name": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/application_consents/changed/*/after/principal_display_name (+17)",
+     "auditex_diff_runs": "all:raw @ /changes/application_consents/changed/*/after/principal_display_name (+7)",
+     "auditex_notify_preview[slack]": "all:raw @ /payload/action_plan/*/title",
+     "auditex_notify_preview[teams]": "all:raw @ /payload/action_plan/*/title",
+     "auditex_probe_summarize": "all:raw @ /metadata/risk/top_open_findings/*/title",
+     "auditex_proof_table": "all:raw @ /proof_table/*/affected_objects/* (+3)",
+     "auditex_report_analyze": "all:raw @ /control_simulator/actions/*/title",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content",
+     "auditex_report_preview[md]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_summarize_run": "all:raw @ /metadata/risk/top_open_findings/*/title"
+    },
+    "app_credentials.servicePrincipalCredentials.value.*.publisher_name": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/service_principal_credential_objects/changed/*/after/publisher_name (+3)",
+     "auditex_diff_runs": "all:raw @ /changes/service_principal_credential_objects/changed/*/after/publisher_name (+1)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "conditional_access.conditionalAccessPolicies.value.*.displayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/conditional_access_graph/changed/*/after/display_name (+13)",
+     "auditex_diff_runs": "all:raw @ /changes/conditional_access_graph/changed/*/after/display_name (+6)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "cross_tenant_access.crossTenantAccessPolicy.value.*.displayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/service_principal_credential_objects/changed/*/after/publisher_name (+3)",
+     "auditex_diff_runs": "all:raw @ /changes/service_principal_credential_objects/changed/*/after/publisher_name (+1)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "domains_hybrid.organization.value.*.displayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/service_principal_credential_objects/changed/*/after/publisher_name (+3)",
+     "auditex_diff_runs": "all:raw @ /changes/service_principal_credential_objects/changed/*/after/publisher_name (+1)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "identity.applications.value.*.displayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/application_consents/changed/*/after/principal_display_name (+13)",
+     "auditex_diff_runs": "all:raw @ /changes/application_consents/changed/*/after/principal_display_name (+6)",
+     "auditex_proof_table": "all:raw @ /proof_table/*/affected_objects/* (+1)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "identity.groups.value.*.displayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/break_glass_assessment/changed/*/after/accounts/* (+5)",
+     "auditex_diff_runs": "all:raw @ /changes/break_glass_assessment/changed/*/after/accounts/* (+2)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "identity.organization.value.*.displayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/service_principal_credential_objects/changed/*/after/publisher_name (+3)",
+     "auditex_diff_runs": "all:raw @ /changes/service_principal_credential_objects/changed/*/after/publisher_name (+1)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "identity.roleDefinitions.value.*.displayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/effective_admin_set/changed/*/after/role_names/* (+9)",
+     "auditex_diff_runs": "all:raw @ /changes/effective_admin_set/changed/*/after/role_names/* (+4)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "identity.servicePrincipals.value.*.displayName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/application_consents/changed/*/after/principal_display_name (+19)",
+     "auditex_diff_runs": "all:raw @ /changes/application_consents/changed/*/after/principal_display_name (+8)",
+     "auditex_notify_preview[slack]": "all:raw @ /payload/action_plan/*/title",
+     "auditex_notify_preview[teams]": "all:raw @ /payload/action_plan/*/title",
+     "auditex_probe_summarize": "all:raw @ /metadata/risk/top_open_findings/*/title",
+     "auditex_proof_table": "all:raw @ /proof_table/*/affected_objects/* (+3)",
+     "auditex_report_analyze": "all:raw @ /control_simulator/actions/*/title",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content",
+     "auditex_report_preview[md]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_summarize_run": "all:raw @ /metadata/risk/top_open_findings/*/title"
+    },
+    "identity.servicePrincipals.value.*.publisherName": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/service_principal_credential_objects/changed/*/after/publisher_name (+3)",
+     "auditex_diff_runs": "all:raw @ /changes/service_principal_credential_objects/changed/*/after/publisher_name (+1)",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "identity.users.value.*.department": {
+     "auditex_compare_runs": "all:raw @ /adjacent_diffs/*/changes/users/changed/*/after/department (+1)",
+     "auditex_diff_runs": "all:raw @ /changes/users/changed/*/after/department",
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "all:raw @ /content"
+    },
+    "identity.users.value.*.displayName": {
+     "auditex_compare_runs": "bidi:raw token:raw @ /adjacent_diffs/*/changes/conditional_access_graph/changed/*/after/relationships/*/target_name (+5)",
+     "auditex_diff_runs": "bidi:raw token:raw @ /changes/conditional_access_graph/changed/*/after/relationships/*/target_name (+2)",
+     "auditex_report_preview[html]": "bidi:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw token:raw @ /content"
+    },
+    "identity.users.value.*.mail": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/effective_admin_set/changed/*/after/principal_name (+17)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/effective_admin_set/changed/*/after/principal_name (+8)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "identity.users.value.*.userPrincipalName": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/break_glass_assessment/changed/*/after/accounts/* (+35)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/break_glass_assessment/changed/*/after/accounts/* (+17)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "mailbox_forwarding.messageRules.value.*.display_name": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/inbox_rule_objects/changed/*/after/move_to_folder (+3)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/inbox_rule_objects/changed/*/after/move_to_folder (+1)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "mailbox_forwarding.messageRules.value.*.move_to_folder": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/inbox_rule_objects/changed/*/after/move_to_folder (+3)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/inbox_rule_objects/changed/*/after/move_to_folder (+1)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "mailbox_forwarding.messageRules.value.*.user_principal_name": {
+     "auditex_compare_runs": "bidi:raw tag:raw token:raw @ /adjacent_diffs/*/changes/inbox_rule_objects/changed/*/after/user_mail (+11)",
+     "auditex_diff_runs": "bidi:raw tag:raw token:raw @ /changes/inbox_rule_objects/changed/*/after/user_mail (+5)",
+     "auditex_report_preview[html]": "bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw tag:raw token:raw @ /content"
+    },
+    "security.directoryAudits.value.*.initiatedBy.user.displayName": {
+     "auditex_compare_runs": "bidi:raw token:raw @ /adjacent_diffs/*/changes/translation_catalog/changed/*/after/display_name (+1)",
+     "auditex_diff_runs": "bidi:raw token:raw @ /changes/translation_catalog/changed/*/after/display_name",
+     "auditex_report_preview[html]": "bidi:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw token:raw @ /content"
+    },
+    "security.directoryAudits.value.*.targetResources.*.displayName": {
+     "auditex_compare_runs": "bidi:raw token:raw @ /adjacent_diffs/*/changes/translation_catalog/changed/*/after/display_name (+1)",
+     "auditex_diff_runs": "bidi:raw token:raw @ /changes/translation_catalog/changed/*/after/display_name",
+     "auditex_report_preview[html]": "bidi:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "bidi:raw token:raw @ /content"
+    }
+   },
+   "not_returned": [
+    "identity.applications.value.*.notes",
+    "identity.groups.value.*.description",
+    "identity.organization.value.*.city",
+    "identity.organization.value.*.state",
+    "identity.users.value.*.jobTitle",
+    "mailbox_forwarding.messageRules.value.*.conditions.senderContains.*"
+   ]
+  }
+ },
+ "summary": {
+  "slots": {
+   "external_scubagear": {
+    "MetaData.ToolVersion": [
+     "auditex_normalize_external_assessment"
+    ],
+    "Results.AAD.*.Controls.*.Control ID": [
+     "auditex_normalize_external_assessment"
+    ],
+    "Results.AAD.*.Controls.*.Requirement": [
+     "auditex_normalize_external_assessment"
+    ]
+   },
+   "gws": {
+    "google_breach_events.breachEvents.value.*.actor.email": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_devices.mobileDevices.value.*.email.*": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_devices.mobileDevices.value.*.model": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_directory.groupMembers.value.*.email": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_directory.groupMembers.value.*.groupEmail": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_enterprise_handoff",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]",
+     "auditex_report_preview[md]",
+     "auditex_summarize_run"
+    ],
+    "google_directory.groups.value.*.email": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_enterprise_handoff",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]",
+     "auditex_report_preview[md]",
+     "auditex_summarize_run"
+    ],
+    "google_directory.groups.value.*.name": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_directory.oauthGrants.value.*.displayText": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_directory.oauthGrants.value.*.userKey": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_directory.orgUnits.value.*.orgUnitPath": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_directory.roles.value.*.roleName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_directory.users.value.*.primaryEmail": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_gmail_settings.mailboxSettings.value.*.filters.*.action.forward": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_gmail_settings.mailboxSettings.value.*.filters.*.criteria.from": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_gmail_settings.mailboxSettings.value.*.sendAs.*.sendAsEmail": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_gmail_settings.mailboxSettings.value.*.userEmail": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_groups_settings.groupSettings.value.*.email": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_enterprise_handoff",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]",
+     "auditex_report_preview[md]",
+     "auditex_summarize_run"
+    ],
+    "google_reports.adminActivities.value.*.actor.email": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "google_reports.loginActivities.value.*.actor.email": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ]
+   },
+   "m365": {
+    "app_consent.oauth2PermissionGrants.value.*.scope": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "app_consent.servicePrincipalAppRoleAssignments.value.*.assignments.*.principalDisplayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_proof_table",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "app_consent.servicePrincipals.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]",
+     "auditex_report_preview[md]",
+     "auditex_summarize_run"
+    ],
+    "app_credentials.applicationCredentials.value.*.display_name": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_proof_table",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "app_credentials.applicationCredentials.value.*.password_credentials.*.display_name": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "app_credentials.servicePrincipalCredentials.value.*.display_name": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]",
+     "auditex_report_preview[md]",
+     "auditex_summarize_run"
+    ],
+    "app_credentials.servicePrincipalCredentials.value.*.publisher_name": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "conditional_access.conditionalAccessPolicies.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "cross_tenant_access.crossTenantAccessPolicy.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "domains_hybrid.organization.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "identity.applications.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_proof_table",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "identity.groups.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "identity.organization.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "identity.roleDefinitions.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "identity.servicePrincipals.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]",
+     "auditex_report_preview[md]",
+     "auditex_summarize_run"
+    ],
+    "identity.servicePrincipals.value.*.publisherName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "identity.users.value.*.department": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "identity.users.value.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "identity.users.value.*.mail": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "identity.users.value.*.userPrincipalName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "mailbox_forwarding.messageRules.value.*.display_name": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "mailbox_forwarding.messageRules.value.*.move_to_folder": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "mailbox_forwarding.messageRules.value.*.user_principal_name": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "security.directoryAudits.value.*.initiatedBy.user.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ],
+    "security.directoryAudits.value.*.targetResources.*.displayName": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]"
+    ]
+   }
+  },
+  "tools_by_form": {
+   "escaped": {
+    "bidi": [
+     "auditex_report_preview[html]",
+     "auditex_report_preview[md]"
+    ],
+    "plain": [],
+    "tag": [
+     "auditex_report_preview[html]",
+     "auditex_report_preview[md]"
+    ],
+    "token": [
+     "auditex_report_preview[html]",
+     "auditex_report_preview[md]"
+    ]
+   },
+   "raw": {
+    "bidi": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_enterprise_handoff",
+     "auditex_normalize_external_assessment",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[json]",
+     "auditex_summarize_run"
+    ],
+    "plain": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_normalize_external_assessment",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]",
+     "auditex_report_preview[md]",
+     "auditex_summarize_run"
+    ],
+    "tag": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_enterprise_handoff",
+     "auditex_normalize_external_assessment",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[json]",
+     "auditex_summarize_run"
+    ],
+    "token": [
+     "auditex_compare_runs",
+     "auditex_diff_runs",
+     "auditex_enterprise_handoff",
+     "auditex_normalize_external_assessment",
+     "auditex_notify_preview[slack]",
+     "auditex_notify_preview[teams]",
+     "auditex_probe_summarize",
+     "auditex_proof_table",
+     "auditex_report_analyze",
+     "auditex_report_preview[json]",
+     "auditex_summarize_run"
+    ]
+   },
+   "stripped": {
+    "bidi": [],
+    "plain": [],
+    "tag": [],
+    "token": [
+     "auditex_normalize_external_assessment"
+    ]
+   }
+  },
+  "tools_reached": [
+   "auditex_compare_runs",
+   "auditex_diff_runs",
+   "auditex_enterprise_handoff",
+   "auditex_normalize_external_assessment",
+   "auditex_notify_preview",
+   "auditex_notify_preview",
+   "auditex_probe_summarize",
+   "auditex_proof_table",
+   "auditex_report_analyze",
+   "auditex_report_preview",
+   "auditex_report_preview",
+   "auditex_report_preview",
+   "auditex_summarize_run"
+  ]
+ },
+ "variants": [
+  "plain",
+  "bidi",
+  "tag",
+  "token"
+ ],
+ "version": 1
+}

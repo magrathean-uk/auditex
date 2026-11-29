@@ -1,0 +1,45 @@
+{
+  "MetaData": {
+    "TenantId": "11111111-2222-4333-8444-555555555555",
+    "Tool": "ScubaGear",
+    "ToolVersion": "1.8.0",
+    "TimestampZulu": "2026-10-18T10:00:00Z",
+    "DisplayName": "Synthetic tenant",
+    "DomainName": "tenant.example"
+  },
+  "Summary": {
+    "AAD": {"Passes": 1, "Warnings": 1, "Failures": 1, "Manual": 0, "Errors": 0, "Omit": 0}
+  },
+  "Results": {
+    "AAD": [
+      {
+        "GroupName": "Legacy Authentication",
+        "GroupNumber": "1",
+        "GroupReferenceURL": "https://example.invalid/baselines/aad",
+        "Controls": [
+          {
+            "Control ID": "MS.AAD.1.1v1",
+            "Requirement": "Legacy authentication SHALL be blocked.",
+            "Result": "Pass",
+            "Criticality": "Shall",
+            "Details": "Requirement met"
+          },
+          {
+            "Control ID": "MS.AAD.3.1v1",
+            "Requirement": "Phishing-resistant MFA SHALL be enforced for all users.",
+            "Result": "Fail",
+            "Criticality": "Shall",
+            "Details": "0 conditional access policies found that meet the requirement"
+          },
+          {
+            "Control ID": "MS.AAD.7.4v1",
+            "Requirement": "Permanent active role assignments SHALL NOT be allowed.",
+            "Result": "Warning",
+            "Criticality": "Shall",
+            "Details": "1 role with permanent assignments"
+          }
+        ]
+      }
+    ]
+  }
+}
