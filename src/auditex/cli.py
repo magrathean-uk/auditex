@@ -761,7 +761,7 @@ def _build_explain_parser() -> argparse.ArgumentParser:
     parser.add_argument("run_dir", help="A finished audit run directory (its rule assessment is written first when "
                                         "missing).")
     parser.add_argument("--model", choices=tuple(MODELS), default=DEFAULT_MODEL,
-                        help=f"The local model (default: {DEFAULT_MODEL}; small suits 8 GB laptops).")
+                        help=f"The local model (default: {DEFAULT_MODEL}; small or ministral3b suit 8 GB laptops).")
     return parser
 
 
