@@ -864,8 +864,9 @@ def _validate_report_pack(
         if not isinstance(row, Mapping):
             issues.append(_issue("invalid_report_proof_table", path=relative, details={"row_index": row_index}))
             continue
-        if "proof_status" not in row and "evidence_count" in row and (row.get("finding_id") or row.get("id")):
-            covered_ids.add(str(row.get("finding_id") or row.get("id")))
+        legacy_id = str(row.get("finding_id") or row.get("id") or "")
+        if "proof_status" not in row and "evidence_count" in row and legacy_id.strip():  # a blank id names nothing
+            covered_ids.add(legacy_id)
             continue
         finding_id = str(row.get("finding_id") or row.get("id") or "").strip()
         proof_status = str(row.get("proof_status") or "").strip()

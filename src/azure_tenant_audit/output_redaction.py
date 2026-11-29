@@ -612,11 +612,99 @@ def _maybe_json(text: str) -> Any:
         return None
     try:
         parsed = json.loads(stripped, parse_float=_Num, parse_int=_Num, parse_constant=_reject_constant)
-    except (RecursionError, ValueError):
-        # Too deep for the parser is not structure we can read: the string is tenant free text and every caller
-        # treats it as text (redacted by the text path, never refused), the same as malformed JSON.
+    except RecursionError:
+        # Too deep for the parser. This is not malformed text: it may hold credentials and people that only the
+        # structure walk masks, so no caller may send it through the text patterns (``_EmbeddedDepthError``).
+        raise _EmbeddedDepthError from None
+    except ValueError:
         return None
     return parsed if isinstance(parsed, (dict, list)) else None
+
+
+_JSON_SCALAR_RE = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|null")
+_JSON_WS = " \t\n\r"
+
+
+def _parse_json_flat(text: str) -> Any:
+    """``text`` (a JSON object or array) parsed with an explicit stack, so any nesting depth is read without the
+    interpreter's recursion limit. Discovery uses it for a string ``_maybe_json`` found too deep. Numbers become
+    ``_Num``. Raises ``ValueError`` for anything that is not strict JSON."""
+    scan, size = json.decoder.scanstring, len(text)
+    stack: list[Any] = []
+    keys: list[Any] = []
+    root: Any = None
+    i = 0
+
+    def skip(j: int) -> int:
+        while j < size and text[j] in _JSON_WS:
+            j += 1
+        return j
+
+    def read_key(j: int) -> tuple[str, int]:
+        j = skip(j)
+        if j >= size or text[j] != '"':
+            raise ValueError("expected a key")
+        key, j = scan(text, j + 1, True)
+        j = skip(j)
+        if j >= size or text[j] != ":":
+            raise ValueError("expected a colon")
+        return key, j + 1
+
+    while True:
+        i = skip(i)
+        if i >= size:
+            raise ValueError("truncated")
+        lead, opened = text[i], False
+        if lead in "{[":
+            value: Any = {} if lead == "{" else []
+            opened, i = True, i + 1
+        elif lead == '"':
+            value, i = scan(text, i + 1, True)
+        else:
+            match = _JSON_SCALAR_RE.match(text, i)
+            if match is None:
+                raise ValueError("not JSON")
+            token, i = match[0], match.end()
+            value = {"true": True, "false": False, "null": None}[token] if token[0] in "tfn" else _Num(token)
+        if stack:
+            if isinstance(stack[-1], dict):
+                stack[-1][keys[-1]] = value
+            else:
+                stack[-1].append(value)
+        else:
+            root = value
+        if opened:
+            stack.append(value)
+            keys.append(None)
+            after = skip(i)
+            if after < size and text[after] == ("}" if lead == "{" else "]"):
+                stack.pop()
+                keys.pop()
+                i = after + 1
+            else:
+                if lead == "{":
+                    keys[-1], i = read_key(i)
+                continue
+        while True:
+            i = skip(i)
+            if not stack:
+                if i != size:
+                    raise ValueError("trailing text")
+                return root
+            if i >= size:
+                raise ValueError("truncated")
+            is_map = isinstance(stack[-1], dict)
+            if text[i] == ",":
+                i += 1
+                if is_map:
+                    keys[-1], i = read_key(i)
+                break
+            if text[i] == ("}" if is_map else "]"):
+                stack.pop()
+                keys.pop()
+                i += 1
+                continue
+            raise ValueError("expected , or a closing bracket")
 
 
 def _collect(value: Any, found: _Found, *, names: bool) -> None:
@@ -635,6 +723,14 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
                 except _EmbeddedLimitError:
                     found.limit_hits += 1
                     continue
+                except _EmbeddedDepthError:
+                    # Deeper than the parser's recursion limit: read it with the explicit-stack parser, so a person
+                    # known only from a directory record in it is still discovered (nothing is skipped). Not
+                    # strict JSON after all: the same as any malformed string, which is only text.
+                    try:
+                        parsed = _parse_json_flat(item.strip())
+                    except ValueError:
+                        continue
                 if parsed is not None:
                     stack.append(parsed)
         elif isinstance(item, Mapping):
@@ -747,6 +843,10 @@ def _safe_label(parts: Iterable[str]) -> str:
 
 class _EmbeddedLimitError(Exception):
     """A JSON-looking string is longer than ``_MAX_EMBEDDED_JSON_CHARS`` (internal; becomes a ``limit`` reason)."""
+
+
+class _EmbeddedDepthError(Exception):
+    """A JSON-looking string is nested deeper than the parser's recursion limit (internal): never read as text."""
 
 
 class _Unsafe(Exception):
@@ -1919,6 +2019,8 @@ def _structured_rewrite(value: Any, rewrite: Callable[[Mapping[Any, Any]], Any])
             parsed = _maybe_json(value)
         except _EmbeddedLimitError:
             raise ContextIncompleteError((("<output value>", REASON_LIMIT),)) from None
+        except _EmbeddedDepthError:
+            return {}  # too deep to read: withheld like any other malformed container
         if isinstance(parsed, Mapping):
             stripped = value.strip()
             lead, trail = value[: len(value) - len(value.lstrip())], value[len(value.rstrip()):]
@@ -2077,6 +2179,8 @@ class _Redactor:
             parsed = _maybe_json(value)
         except _EmbeddedLimitError:
             raise ContextIncompleteError((("<output value>", REASON_LIMIT),)) from None
+        except _EmbeddedDepthError:
+            return TEXT_PLACEHOLDER  # too deep for the parser: withheld whole, see below
         if parsed is None:
             return None
         stripped = value.strip()
@@ -2084,10 +2188,12 @@ class _Redactor:
         try:
             redacted = self.walk(parsed)
         except RedactionDepthError:
-            # Tenant text that merely looks like JSON nested past ``MAX_DEPTH`` (a calendar named ``[[[...]]]``) is
-            # one opaque text value: redacted by the text path, so one string cannot refuse every export. The
-            # depth guard still holds for the structure the product builds, which ``walk`` meets outside a string.
-            return None
+            # Tenant text that looks like JSON nested past ``MAX_DEPTH`` (a calendar named ``[[[...]]]``) must not
+            # refuse every export, and must not go through the text patterns either: credentials and personal
+            # data keyed by field name are masked only by the structure walk. The whole string is withheld as one
+            # visible marker, never its raw text. The depth guard still holds for the structure the product
+            # builds, which ``walk`` meets outside a string.
+            return TEXT_PLACEHOLDER
         return lead + _dump_like(stripped, parsed, redacted) + trail
 
     @staticmethod

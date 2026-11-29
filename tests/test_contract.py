@@ -201,3 +201,13 @@ def test_a_finding_id_with_edge_whitespace_is_covered_by_its_own_proof_row() -> 
     assert _proof_pack_issues([" g-1 "], ["g-1"]) == ["missing_report_proof_table_rows"]
     assert _proof_pack_issues(["g-1"], []) == ["missing_report_proof_table_rows"]
 
+
+
+def test_a_blank_legacy_proof_row_id_covers_no_finding() -> None:
+    """GWS round 2 repair: a legacy row (no proof_status) whose id is only whitespace must not cover a blank finding id."""
+    from azure_tenant_audit.contracts import _validate_report_pack
+
+    pack = {"findings": [{"id": "  "}], "proof_table": [{"finding_id": "  ", "evidence_count": 1}]}
+    issues: list[dict] = []
+    _validate_report_pack(Path("."), issues, None, pack)  # type: ignore[arg-type]
+    assert "missing_report_proof_table_rows" in [issue["code"] for issue in issues]
