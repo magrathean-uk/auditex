@@ -118,6 +118,8 @@ _RULE_COLLECTORS = {
     # filtered directory-audit read the security collector makes (``breach_audit_events``); the Conditional Access rule
     # reads the policy graph, whose non-break-glass exclusions are resolved against the identity collector's accounts
     # (``break_glass_assessment``); the inbox rules read the rules the mailbox_forwarding collector lists.
+    # The breach read is scoped out of the collector's status, so a failed or partial ``breachAudits`` read leaves
+    # ``security`` ok; the domain rules therefore also judge that read's own state (``_breach_domain_inputs_gap``).
     "breach.domain_added_recent": ("security",),
     "breach.domain_federation_changed": ("security",),
     "breach.ca_exclusion_recent": ("conditional_access", "identity"),
@@ -1105,9 +1107,29 @@ def _break_glass_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str = _
     return None
 
 
+_BREACH_DOMAIN_RULES = frozenset({"breach.domain_added_recent", "breach.domain_federation_changed"})
+
+
+def _breach_domain_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    """Why the breach domain rules cannot be judged: the ``breachAudits`` read was absent, failed or partial.
+
+    Its own state decides, not the security collector's: a sign-in or directory-audit rule keeps reading the collector
+    status, while a vanished domain finding is only resolved when the filtered audit read came back whole.
+    """
+    if snapshot is None:
+        return "inputs_not_available"
+    window = next((row for row in _records(snapshot, "breach_audit_events") if row.get("kind") == "breach_audit_window"), None)
+    if window is None:
+        return "breach_audit_not_collected"
+    state = str(window.get("state") or "")
+    return None if state == "read" else f"breach_audit_{state or 'unknown'}"
+
+
 def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
     """Why a rule's inputs were absent, or ``None`` when the evidence it reads is present."""
     namespace = rule_id.split(".", 1)[0]
+    if rule_id in _BREACH_DOMAIN_RULES:
+        return _breach_domain_inputs_gap(snapshot)
     if rule_id == "intune_depth.policies_without_assignments":
         return _intune_assignment_inputs_gap(snapshot)
     if rule_id in SETTING_RULES:

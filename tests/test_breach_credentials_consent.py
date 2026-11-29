@@ -81,7 +81,7 @@ def _saml_pair(key: str, start: float = 5) -> list[dict[str, Any]]:
     return [{**_cred(key + suffix, start, end=-1090, name=SAML_NAME), "type": "AsymmetricX509Cert"} for suffix in ("", "-verify")]
 
 
-def test_sp_credential_severity_follows_privilege_and_skips_first_party_and_saml() -> None:
+def test_sp_credential_severity_follows_privilege_and_skips_first_party() -> None:
     snapshot = {
         "service_principal_credential_objects": _section(
             _sp_cred("plain", OTHER, password=[_cred("a", 5)]),
@@ -93,7 +93,7 @@ def test_sp_credential_severity_follows_privilege_and_skips_first_party_and_saml
         "role_assignments": _section({"principal_id": "admin", "role_definition_id": GLOBAL_ADMIN, "directory_scope_id": "/"}),
     }
     found = {f["returned_value"]["key_id"]: f["severity"] for f in _run(credentials.sp_credential_added, snapshot)}
-    assert found == {"a": "medium", "b": "high", "e": "low", "e-verify": "low"}
+    assert found == {"a": "medium", "b": "high", "e": "medium", "e-verify": "medium"}
     # a window of 100 days brings the old credential in; 2 days leaves none
     assert "c" in {f["returned_value"]["key_id"] for f in _run(credentials.sp_credential_added, snapshot, 100)}
     assert _run(credentials.sp_credential_added, snapshot, 2) == []
@@ -200,26 +200,18 @@ def test_normaliser_keeps_publisher_state_and_owner_tenant_and_the_rules_fire_en
     assert [f["id"] for f in findings] == ["breach:unverified_app_high_scope_consent:grant-rogue"]
 
 
-def test_only_a_verified_generated_saml_certificate_on_a_non_tier0_principal_is_low() -> None:
-    lone = {**_cred("lone", 5, end=-1090, name=SAML_NAME), "type": "AsymmetricX509Cert"}
+def test_a_matching_x509_pair_on_a_saml_principal_is_not_downgraded() -> None:
+    # Nothing proves a certificate is Microsoft-managed or used for token signing, so the normal severity stands.
     snapshot = {
         "service_principal_credential_objects": _section(
-            # A password named like the SAML certificate is never downgraded.
-            _sp_cred("pw", OTHER, password=[_cred("pw", 5, name=SAML_NAME)], tags=[SAML_TAG]),
-            # One key with the name alone is not the generated pair.
-            _sp_cred("one", OTHER, key=[lone], tags=[SAML_TAG]),
-            # The pair without the SAML SSO tag is not an SSO certificate.
-            _sp_cred("untagged", OTHER, key=_saml_pair("untagged")),
-            # A tier-0 principal keeps its high severity, generated certificate or not.
-            _sp_cred("tier0", OTHER, key=_saml_pair("tier0"), tags=[SAML_TAG]),
             _sp_cred("sso", OTHER, key=_saml_pair("sso"), tags=[SAML_TAG]),
+            _sp_cred("tier0", OTHER, key=_saml_pair("tier0"), tags=[SAML_TAG]),
         ),
         "role_assignments": _section({"principal_id": "tier0", "role_definition_id": GLOBAL_ADMIN, "directory_scope_id": "/"}),
     }
-    found = {f["returned_value"]["key_id"]: f["severity"] for f in _run(credentials.sp_credential_added, snapshot)}
-    assert found == {"pw": "medium", "lone": "medium", "untagged": "medium", "untagged-verify": "medium",
-                     "tier0": "high", "tier0-verify": "high", "sso": "low", "sso-verify": "low"}
-    # With no privilege evidence tier-0 cannot be ruled out, so nothing is downgraded.
+    found = _run(credentials.sp_credential_added, snapshot)
+    assert {f["returned_value"]["key_id"]: f["severity"] for f in found} == {
+        "sso": "medium", "sso-verify": "medium", "tier0": "high", "tier0-verify": "high"}
     unknown = {"service_principal_credential_objects": _section(_sp_cred("sso", OTHER, key=_saml_pair("sso"), tags=[SAML_TAG]))}
     assert {f["severity"] for f in _run(credentials.sp_credential_added, unknown)} == {"medium"}
 

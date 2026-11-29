@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 from azure_tenant_audit import breach
 from azure_tenant_audit.breach import domains
@@ -175,3 +176,36 @@ def test_partial_streams_and_malformed_rows_make_the_rule_partial_and_are_counte
     # A section-level error with no stream to blame is still not a clean read.
     flagged = _snapshot(_event("ok2", "Add verified domain", time="2026-09-01T00:00:00Z"), error_class="incomplete_evidence")
     assert domains.partials(flagged, window_days=30, now=NOW) == {FED: "audit_read_partial", ADDED: "audit_read_partial"}
+
+
+def test_a_failed_or_partial_breach_read_leaves_prior_domain_findings_unassessed_in_compare(tmp_path) -> None:
+    """The security collector stays ok when only ``breachAudits`` fails, so the finding must not read resolved."""
+    from support import RunBundleBuilder, write_json
+
+    from auditex.compare import build_finding_delta
+
+    def run(name: str, snapshot: dict, findings: list[dict]) -> Path:
+        path = (
+            RunBundleBuilder(tmp_path, name=name)
+            .manifest(run_id=name, rule_parameters={"breach_window_days": 30}, created_utc="2026-11-28T00:00:00Z" if name == "first" else "2026-11-29T00:00:00Z")
+            .summary(collectors=[{"name": "security", "status": "ok", "item_count": 1}])
+            .report_pack(summary={"tenant_name": "acme", "finding_count": len(findings)}, findings=findings)
+            .build()
+        )
+        write_json(path / "normalized" / "breach_audit_events.json", snapshot["breach_audit_events"])
+        return path
+
+    fed = {"id": "breach:domain:e1:federation", "rule_id": FED, "severity": "high", "status": "open",
+           "title": "federation", "collector": "security"}
+    first = run("first", _snapshot(_event("e1", "Set federation settings on domain")), [fed])
+    failed = run("later", _snapshot(error_class="graph_error", value=[]), [])
+    delta = build_finding_delta({"path": str(first)}, {"path": str(failed)})
+    assert delta["resolved"] == []
+    assert [row["reason"] for row in delta["not_reassessed"]] == ["rule_inputs:breach_audit_not_assessed"]
+    partial = run("later2", _snapshot(collection_truncated=True), [])
+    assert [row["reason"] for row in build_finding_delta({"path": str(first)}, {"path": str(partial)})["not_reassessed"]] == [
+        "rule_inputs:breach_audit_partial"]
+    # A whole read that no longer shows the event still resolves it.
+    whole = run("later3", _snapshot(), [])
+    d = build_finding_delta({"path": str(first)}, {"path": str(whole)})
+    assert [row["id"] for row in d["resolved"]] == [fed["id"]]

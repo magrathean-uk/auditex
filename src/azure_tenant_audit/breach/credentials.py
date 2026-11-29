@@ -20,9 +20,6 @@ from . import catalogue, register
 
 SIGNAL_ID = "m365.app_credential"
 ROTATION_DAYS = 30
-# Microsoft-generated certificate on a service principal that is set up for SAML single sign-on.
-SAML_SIGNING_NAME_PREFIX = "cn=microsoft azure federated sso certificate"
-SAML_SSO_TAG = "windowsazureactivedirectorycustomsinglesignonapplication"
 
 
 def _records(snapshot: dict[str, Any], section: str) -> list[dict[str, Any]]:
@@ -84,38 +81,6 @@ def _privileged_principals(snapshot: dict[str, Any]) -> dict[str, list[str]]:
         if template and assignment.get("principal_id") and assignment.get("directory_scope_id") in (None, "/"):
             held.setdefault(str(assignment["principal_id"]), []).append(template[0])
     return {principal: sorted(set(roles)) for principal, roles in held.items()}
-
-
-def _microsoft_saml_signing_certificate(record: dict[str, Any], kind: str, credential: dict[str, Any]) -> bool:
-    """Whether a credential is the signing certificate Entra generates for SAML single sign-on.
-
-    Every part must hold, so a name alone never passes: the principal carries the SAML SSO tag; the credential is an
-    X.509 key credential (never a password) named with Microsoft's generated subject; and Entra wrote it as its
-    certificate pair, a second X.509 key credential on the same principal with the same name and the same validity
-    (the signing and verification halves of one generated certificate).
-    """
-    if kind != "key" or SAML_SSO_TAG not in _lower_set(record.get("tags")):
-        return False
-
-    def generated(item: dict[str, Any]) -> bool:
-        return (
-            str(item.get("type") or "").strip().lower() == "asymmetricx509cert"
-            and str(item.get("display_name") or "").strip().lower().startswith(SAML_SIGNING_NAME_PREFIX)
-            and _time(item.get("start_date_time")) is not None
-            and _time(item.get("end_date_time")) is not None
-        )
-
-    if not generated(credential):
-        return False
-    shape = (credential.get("display_name"), credential.get("start_date_time"), credential.get("end_date_time"))
-    return any(
-        other is not credential
-        and other_kind == "key"
-        and generated(other)
-        and (other.get("display_name"), other.get("start_date_time"), other.get("end_date_time")) == shape
-        and other.get("key_id") != credential.get("key_id")
-        for other_kind, other in _credentials(record)
-    )
 
 
 def _privilege_evidence_present(snapshot: dict[str, Any]) -> bool:
@@ -203,9 +168,8 @@ def sp_credential_added(snapshot: dict[str, Any], *, now: datetime, window_days:
     """A credential on the service principal object (not the application) started in the window.
 
     High when the principal holds a tier-0 role or app role, medium otherwise or when that cannot be told. A credential
-    the first-party rule already raised is not raised twice. Only the verified Microsoft-generated SAML signing
-    certificate of an SSO-configured principal (:func:`_microsoft_saml_signing_certificate`) is low, and only on a
-    principal known to hold no tier-0 role: a password, a look-alike name or a tier-0 principal keeps its severity.
+    the first-party rule already raised is not raised twice. No credential is downgraded: nothing here proves a
+    certificate is Microsoft-managed or used for token signing, so a SAML principal's X.509 pair keeps the normal severity.
     """
     raised = {(record.get("id"), _credential_key(credential)) for record, _kind, credential in _first_party_hits(snapshot, now, window_days)}
     privileged = _privileged_principals(snapshot)
@@ -218,7 +182,6 @@ def sp_credential_added(snapshot: dict[str, Any], *, now: datetime, window_days:
                 continue
             if (record.get("id"), _credential_key(credential)) in raised:
                 continue
-            saml = known and not roles and _microsoft_saml_signing_certificate(record, kind, credential)
             findings.append(
                 _finding(
                     "service_principal_credential_objects",
@@ -227,9 +190,9 @@ def sp_credential_added(snapshot: dict[str, Any], *, now: datetime, window_days:
                     kind,
                     credential,
                     rule_id="breach.sp_credential_added",
-                    severity="low" if saml else ("high" if roles else "medium"),
+                    severity="high" if roles else "medium",
                     title="Credential added to a service principal",
-                    extra={"privileged": bool(roles) if known else None, "privileged_roles": roles, "saml_signing_certificate": saml},
+                    extra={"privileged": bool(roles) if known else None, "privileged_roles": roles},
                 )
             )
     return findings
