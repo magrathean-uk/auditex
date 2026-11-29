@@ -54,7 +54,8 @@ def test_models_are_byte_identical_and_clean_tenants_keep_their_types(spec, m365
         for name in m365_security.LICENCE_SECTIONS:
             assert isinstance(tenant.sections[name], bool)
         for name, rows in tenant.sections.items():
-            if name in m365_security.LICENCE_SECTIONS:
+            # only this slice's sections: other builders (AAD, collaboration) hold their own shapes
+            if name in m365_security.LICENCE_SECTIONS or name not in MINE | set(m365_security.DEFENDER_ONLY):
                 continue
             assert isinstance(rows, list) and all(isinstance(r, dict) for r in rows), name
             assert all(isinstance(r.get(k), str) for r in rows for k in m365_exo.IDENTITY_KEYS if k in r), name
