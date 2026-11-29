@@ -241,16 +241,22 @@ def user_read_malformed(directory: dict[str, Any] | None) -> bool:
     values = users.get("value") if isinstance(users, dict) else None
     if not isinstance(values, list):
         return False
-    distinct: list[dict[str, Any]] = []
+    distinct: dict[str, dict[str, Any]] = {}
     for row in values:
         if (not isinstance(row, dict) or not identity_key(row.get("id")) or not identity_key(row.get("primaryEmail"))
                 or "orgUnitPath" in row and not org_unit_path(row["orgUnitPath"])):
             return True
-        if row not in distinct:
-            distinct.append(row)
-    ids = [row["id"] for row in distinct]
-    addresses = [row["primaryEmail"].lower() for row in distinct]
+        # Type-sensitive content (``true`` and ``1`` differ) in one pass: Python ``==`` would merge them.
+        distinct.setdefault(row_content_key(row), row)
+    ids = [row["id"] for row in distinct.values()]
+    addresses = [row["primaryEmail"].lower() for row in distinct.values()]
     return len(set(ids)) != len(ids) or len(set(addresses)) != len(addresses)
+
+
+def row_content_key(row: Any) -> str:
+    """A type-sensitive, order-independent text for a raw row, so an identical repeat is recognised exactly
+    (``true`` and ``1`` stay different, as JSON keeps them)."""
+    return json.dumps(row, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
 
 
 def _org_unit_topology(

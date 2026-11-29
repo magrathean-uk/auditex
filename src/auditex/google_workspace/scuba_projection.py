@@ -109,6 +109,7 @@ from .normalize import (
     _policy_settings_read,
     _scuba_read_records,
     org_unit_paths,
+    row_content_key,
 )
 
 GWS_PROJECTION_VERSION = "2026-11-25.4"
@@ -1243,7 +1244,7 @@ def _admins(ctx: _Context) -> dict[str, Any]:
     complete = users_whole and ctx.read_ok(raw, _DIRECTORY, "users")
     for row in raw["users"]["value"] if complete else []:
         user_id = row.get("id") if isinstance(row, dict) else None
-        if identity_key(user_id) and raw_users.get(user_id) == row:
+        if identity_key(user_id) and user_id in raw_users and row_content_key(raw_users[user_id]) == row_content_key(row):
             continue  # an identical repeat is the same account, kept once as the normaliser keeps it (GWS-R2)
         if not identity_key(user_id) or user_id in raw_users or not _uninterrupted(row):
             complete = False
