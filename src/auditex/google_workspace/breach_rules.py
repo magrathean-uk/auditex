@@ -1,0 +1,204 @@
+"""Google Workspace breach-sweep rules (wave 1): delegation clients, unregistered broad-scope apps, new super admins.
+
+Each rule is a registered breach rule function (``azure_tenant_audit.breach.register``) that takes the normalised
+snapshot plus ``now`` and ``window_days`` and returns finding rows. They read normalised sections only and never
+call Google. A rule says nothing when its section is absent; the ``breach_sweep`` block reads the section and its
+read state to report such a signal as not assessed, never as clear.
+
+Domain-wide delegation clients have no list endpoint in the Admin SDK (inference), so the only evidence of one is
+the Reports admin events ``AUTHORIZE_API_CLIENT_ACCESS`` and ``REMOVE_API_CLIENT_ACCESS``. A grant older than the
+Reports retention (about six months) is invisible; the read state records the span actually read.
+"""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from azure_tenant_audit.breach import register
+
+# Scope URL fragments that make a delegated or unregistered client high risk: mail, Gmail settings, full Drive,
+# Apps Script and admin scopes. Matched as parts of the scope URL, like the hygiene rule's list.
+_MAIL_SCOPES = frozenset({"https://mail.google.com/", "https://mail.google.com"})
+_BROAD_SCOPE_TERMS = (
+    "/auth/gmail.",
+    "/auth/script.",
+    "/auth/admin.",
+    "/auth/cloud-platform",
+)
+_FULL_DRIVE_SUFFIXES = ("/auth/drive", "/auth/drive.readonly")
+# A delegation grant is high severity for these: mail, full Drive, Directory writes or cloud-platform.
+_DWD_HIGH_TERMS = ("/auth/gmail.", "/auth/cloud-platform")
+# Reports names the super admin role ``_SEED_ADMIN_ROLE`` in ASSIGN_ROLE events.
+_SUPER_ADMIN_ROLE_NAMES = frozenset({"_seed_admin_role", "super admin", "super_admin"})
+
+
+def _records(snapshot: dict[str, Any], section: str) -> list[dict[str, Any]]:
+    payload = snapshot.get(section) or {}
+    records = payload.get("records") if isinstance(payload, dict) else []
+    return [item for item in records if isinstance(item, dict)] if isinstance(records, list) else []
+
+
+def _parse_time(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _within(value: Any, now: datetime, window_days: int) -> bool:
+    when = _parse_time(value)
+    return when is not None and now - timedelta(days=window_days) <= when <= now + timedelta(days=1)
+
+
+def _high_scope(scope: str) -> bool:
+    text = scope.strip()
+    return (
+        text in _MAIL_SCOPES
+        or any(term in text for term in _DWD_HIGH_TERMS)
+        or text.endswith("/auth/drive")
+        or ("/auth/admin.directory" in text and ".readonly" not in text)
+    )
+
+
+def _broad_scope(scope: str) -> bool:
+    text = scope.strip()
+    return text in _MAIL_SCOPES or any(term in text for term in _BROAD_SCOPE_TERMS) or text.endswith(_FULL_DRIVE_SUFFIXES)
+
+
+def dwd_client_authorized(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    """An API client authorised for domain-wide delegation in the window and not removed afterwards."""
+    from . import findings as gws
+
+    by_client: dict[str, list[dict[str, Any]]] = {}
+    for event in _records(snapshot, "google_breach_events"):
+        if event.get("event") in ("AUTHORIZE_API_CLIENT_ACCESS", "REMOVE_API_CLIENT_ACCESS") and event.get("client_id"):
+            by_client.setdefault(str(event["client_id"]), []).append(event)
+    out: list[dict[str, Any]] = []
+    for client_id, events in sorted(by_client.items()):
+        timed = sorted(((when, event) for event in events if (when := _parse_time(event.get("event_time")))),
+                       key=lambda pair: (pair[0], pair[1].get("event") == "AUTHORIZE_API_CLIENT_ACCESS"))
+        if not timed or timed[-1][1]["event"] != "AUTHORIZE_API_CLIENT_ACCESS":
+            continue  # never authorised in the read span, or the last word was a removal
+        recent = [event for when, event in timed
+                  if event["event"] == "AUTHORIZE_API_CLIENT_ACCESS" and _within(event.get("event_time"), now, window_days)]
+        if not recent:
+            continue
+        scopes = sorted({str(scope) for event in recent for scope in event.get("scopes") or []})
+        high = any(_high_scope(scope) for scope in scopes)
+        out.append(gws._finding(
+            rule_id="google.breach_dwd_client_authorized",
+            title="API client authorised for domain-wide delegation",
+            severity="high" if high else "medium",
+            category="persistence",
+            collector="google_breach_events",
+            section="google_breach_events",
+            record=recent[-1],
+            description=(
+                "An API client was granted domain-wide delegation in the breach window and has not been removed. "
+                "Delegation lets the client act as any user for the scopes granted and survives password resets."
+            ),
+            remediation=(
+                "Confirm the client id belongs to an approved integration. Remove an unknown client under Security, "
+                "Access and data control, API controls, Domain-wide delegation, and review its activity."
+            ),
+            returned_value={
+                "client_id": client_id,
+                "authorised_at": recent[-1].get("event_time"),
+                "scopes": scopes,
+                "window_days": window_days,
+            },
+            finding_id=f"google.breach_dwd_client_authorized:{client_id}",
+            affected_objects=[client_id],
+        ))
+    return out
+
+
+def unverified_app_broad_scope(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    """An unregistered (anonymous) OAuth client holding mail, Drive, script or admin scopes, one finding per client."""
+    from . import findings as gws
+
+    by_client: dict[str, list[dict[str, Any]]] = {}
+    for grant in _records(snapshot, "google_oauth_grants"):
+        scopes = [str(scope) for scope in grant.get("scopes") or []]
+        if grant.get("anonymous") is True and grant.get("client_id") and any(_broad_scope(scope) for scope in scopes):
+            by_client.setdefault(str(grant["client_id"]), []).append(grant)
+    out: list[dict[str, Any]] = []
+    for client_id, grants in sorted(by_client.items()):
+        scopes = sorted({str(scope) for grant in grants for scope in grant.get("scopes") or [] if _broad_scope(str(scope))})
+        out.append(gws._finding(
+            rule_id="google.breach_unverified_app_broad_scope",
+            title="Unregistered OAuth client holds broad scopes",
+            severity="high",
+            category="persistence",
+            collector="google_directory",
+            section="google_oauth_grants",
+            record=grants[0],
+            description=(
+                "An OAuth client that is not registered with Google holds mail, Drive, Apps Script or admin scopes "
+                "for at least one user. Attackers use throwaway clients to keep access after a password reset."
+            ),
+            remediation="Review the client with the affected users, revoke the token if it is not approved, and block the client id.",
+            returned_value={"client_id": client_id, "users": len(grants), "scopes": scopes},
+            finding_id=f"google.breach_unverified_app_broad_scope:{client_id}",
+            affected_objects=[client_id],
+            extra_refs=[("google_oauth_grants", "google_directory", grant) for grant in grants[1:3]],
+        ))
+    return out
+
+
+def _super_admin_grant(event: dict[str, Any]) -> bool:
+    if event.get("event") == "GRANT_ADMIN_PRIVILEGE":
+        return True
+    return event.get("event") == "ASSIGN_ROLE" and str(event.get("role_name") or "").strip().lower() in _SUPER_ADMIN_ROLE_NAMES
+
+
+def super_admin_recent(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    """A current super admin whose account is new, or who was granted super admin, within the window."""
+    from . import findings as gws
+
+    admins = [user for user in _records(snapshot, "google_users") if user.get("is_admin") is True]
+    by_email = {str(user["primary_email"]).lower(): user for user in admins if user.get("primary_email")}
+    grants: dict[str, list[dict[str, Any]]] = {}
+    for event in _records(snapshot, "google_breach_events"):
+        email = str(event.get("user_email") or "").lower()
+        if email in by_email and _super_admin_grant(event) and _within(event.get("event_time"), now, window_days):
+            grants.setdefault(email, []).append(event)
+    out: list[dict[str, Any]] = []
+    for user in admins:
+        email = str(user.get("primary_email") or "").lower()
+        created = _within(user.get("creation_time"), now, window_days)
+        events = grants.get(email, [])
+        if not (created or events):
+            continue
+        reasons = (["account_created"] if created else []) + (["super_admin_granted"] if events else [])
+        out.append(gws._finding(
+            rule_id="google.breach_super_admin_recent",
+            title="Super admin added in the breach window",
+            severity="high",
+            category="persistence",
+            collector="google_directory",
+            section="google_users",
+            record=user,
+            description=(
+                "A current super admin account was created, or granted super admin, within the breach window. "
+                "A new super admin is a common persistence step after an admin account is taken over."
+            ),
+            remediation="Confirm the account and the grant against change records; suspend and review an unexpected super admin.",
+            returned_value={
+                "user": user.get("primary_email"),
+                "reasons": reasons,
+                "created": user.get("creation_time") if created else None,
+                "granted_at": events[-1].get("event_time") if events else None,
+                "window_days": window_days,
+            },
+            finding_id=f"google.breach_super_admin_recent:{user.get('id') or email}",
+            extra_refs=[("google_breach_events", "google_breach_events", event) for event in events[:2]],
+        ))
+    return out
+
+
+for _rule in (dwd_client_authorized, unverified_app_broad_scope, super_admin_recent):
+    register(_rule, provider="gws")

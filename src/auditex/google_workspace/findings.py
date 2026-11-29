@@ -7,6 +7,7 @@ from typing import Any
 from azure_tenant_audit import breach
 from azure_tenant_audit.google_policy_schema import policy_enforced_at
 
+from . import breach_rules  # noqa: F401  (registers the google.breach_* rules)
 from .collectors import SUBJECT_SCOPE_ADMIN, SUBJECT_SCOPED_COLLECTORS
 from .drive_scope import owned_outside
 from .normalize import COMPROMISED, UNKNOWN_COMPROMISE, compromised_state
@@ -52,6 +53,9 @@ _GOOGLE_FRAMEWORK_MAPPINGS: dict[str, dict[str, list[str]]] = {
     "google.login_suspicious_event": {"nist_800_53": ["AU-6", "IR-4"], "iso_27001": ["A.8.15", "A.8.16"], "soc2": ["CC7.2"]},
     "google.admin_privilege_event": {"nist_800_53": ["AC-2", "AC-6", "AU-6"], "iso_27001": ["A.5.15", "A.5.18"], "soc2": ["CC6.1", "CC7.2"]},
     "google.oauth_high_risk_scope": {"nist_800_53": ["AC-3", "AC-6"], "iso_27001": ["A.5.15"], "soc2": ["CC6.6"]},
+    "google.breach_dwd_client_authorized": {"nist_800_53": ["AC-6", "AU-6", "IR-4"], "mitre_attack": ["T1098.001", "T1550.001"], "soc2": ["CC6.1", "CC7.2"]},
+    "google.breach_unverified_app_broad_scope": {"nist_800_53": ["AC-6", "CM-7", "IR-4"], "mitre_attack": ["T1528"], "soc2": ["CC6.6", "CC7.2"]},
+    "google.breach_super_admin_recent": {"nist_800_53": ["AC-2", "AC-6", "IR-4"], "mitre_attack": ["T1098.003", "T1136.003"], "soc2": ["CC6.2", "CC7.2"]},
     "google.gmail_external_forwarding": {"nist_800_53": ["SC-7"], "iso_27001": ["A.8.12"], "soc2": ["CC6.7"]},
     "google.gmail_external_forwarding_address_ready": {"nist_800_53": ["SC-7"], "iso_27001": ["A.8.12"], "soc2": ["CC6.7"]},
     "google.gmail_filter_external_forwarding": {"nist_800_53": ["SC-7"], "mitre_attack": ["T1114"], "soc2": ["CC7.2"]},
@@ -110,6 +114,9 @@ _GOOGLE_BASELINE_CONTROLS: dict[str, str] = {
     "google.suspended_admin": "identity.admin_hygiene",
     "google.admin_stale_login": "identity.admin_hygiene",
     "google.oauth_high_risk_scope": "apps.oauth_grants",
+    "google.breach_dwd_client_authorized": "apps.oauth_grants",
+    "google.breach_unverified_app_broad_scope": "apps.oauth_grants",
+    "google.breach_super_admin_recent": "security.audit_events",
     "google.gmail_external_forwarding": "gmail.forwarding",
     "google.gmail_external_forwarding_address_ready": "gmail.forwarding",
     "google.gmail_filter_external_forwarding": "gmail.forwarding",
@@ -288,6 +295,30 @@ _GOOGLE_RULE_METADATA: dict[str, dict[str, Any]] = {
         "impact": "Over-privileged OAuth grants can provide durable access to Workspace data even after password rotation.",
         "remediation": "Review the OAuth client, remove stale grants, and approve only required scopes.",
         "expected_value": "OAuth grants are current, owned, and limited to required scopes.",
+    },
+    "google.breach_dwd_client_authorized": {
+        "title": "API client authorised for domain-wide delegation",
+        "risk_rating": "high",
+        "description": "An API client was granted domain-wide delegation in the breach window and has not been removed.",
+        "impact": "Delegation lets the client act as any user for the granted scopes and survives password resets and 2-step verification.",
+        "remediation": "Confirm the client id belongs to an approved integration; remove an unknown client under domain-wide delegation.",
+        "expected_value": "Every domain-wide delegation client is known, approved and limited to the scopes it needs.",
+    },
+    "google.breach_unverified_app_broad_scope": {
+        "title": "Unregistered OAuth client holds broad scopes",
+        "risk_rating": "high",
+        "description": "An OAuth client that is not registered with Google holds mail, Drive, Apps Script or admin scopes.",
+        "impact": "A throwaway client keeps access to mail and files after a password reset.",
+        "remediation": "Review the client with the affected users, revoke the token if it is not approved, and block the client id.",
+        "expected_value": "No unregistered OAuth client holds mail, Drive, Apps Script or admin scopes.",
+    },
+    "google.breach_super_admin_recent": {
+        "title": "Super admin added in the breach window",
+        "risk_rating": "high",
+        "description": "A current super admin account was created, or granted super admin, within the breach window.",
+        "impact": "A new super admin gives an attacker full control of the tenant and is a common persistence step.",
+        "remediation": "Confirm the account and the grant against change records; suspend and review an unexpected super admin.",
+        "expected_value": "Every recent super admin matches an approved change.",
     },
     "google.gmail_imap_enabled": {
         "title": "Gmail IMAP access is enabled",

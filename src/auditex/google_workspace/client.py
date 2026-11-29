@@ -63,6 +63,13 @@ SCUBA_ADMIN_EVENTS = (
     "UNBLOCK_ALL_THIRD_PARTY_API_ACCESS",
     "UNTRUST_DOMAIN_OWNED_OAUTH2_APPS",
 )
+# Breach-sweep admin event streams (Reports API admin activity events; read-only, one pinned stream each).
+BREACH_ADMIN_EVENTS = (
+    "AUTHORIZE_API_CLIENT_ACCESS",
+    "REMOVE_API_CLIENT_ACCESS",
+    "GRANT_ADMIN_PRIVILEGE",
+    "ASSIGN_ROLE",
+)
 # Further bounds on the policies read: a read that needs more requests than this or repeats a page cursor is stopped
 # there and marked incomplete.
 POLICY_PAGE_BUDGET = 1_000
@@ -1145,8 +1152,8 @@ class GoogleWorkspaceClient:
 
     def list_admin_setting_events(self, event_name: str, *, limit: int | None = None) -> CollectedRows:
         """Read one pinned Admin Reports event stream over its full retention, or sample it for probe."""
-        if event_name not in SCUBA_ADMIN_EVENTS:
-            raise ValueError("Unsupported SCuBA admin event.")
+        if event_name not in SCUBA_ADMIN_EVENTS and event_name not in BREACH_ADMIN_EVENTS:
+            raise ValueError("Unsupported admin event.")
         surface = "Admin Reports setting events"
         cap = SCUBA_EVENT_LIMIT if limit is None else min(limit, SCUBA_EVENT_LIMIT)
         try:

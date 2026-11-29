@@ -138,6 +138,12 @@ The Google Cloud Identity Policy API read uses the existing `cloud-identity.poli
 
 The read-only `cloud-identity.inboundsso.readonly` scope can read inbound SAML and OIDC profiles, their assignments and SAML public-key metadata. Auditex lists assignments and keeps only their OU or group target and mode. With domain-wide delegation the collector uses its own token, so a missing grant affects only the inbound SSO read.
 
+The breach-sweep event read (`google_breach_events`) uses the same `admin.reports.audit.readonly` scope and the same
+read-only Reports call for four pinned admin events: API client authorise and remove (domain-wide delegation client id
+and scopes), super admin grants and role assignments (target user and role name). Actor, IP address and every other
+parameter are dropped before `raw/`. Google offers no endpoint that lists delegation clients, so a grant older than the
+Reports retention (about six months) is not visible; the normalised read state records the span actually read.
+
 The SCuBA setting-change read (`google_setting_events`) uses the existing `admin.reports.audit.readonly` scope. It
 asks the Admin Reports API for each pinned admin event name separately and requests only the activity time, the
 event names and their parameters, so the actor and the IP address are never returned. The collector keeps only the
