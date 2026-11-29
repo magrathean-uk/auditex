@@ -1,0 +1,169 @@
+"""The breach proof harness: the small corpus proves out, and the harness fails when a miss, false alarm or wrongly clear gap is real."""
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+proof = importlib.import_module("breach-proof")
+from synth_tenants import gws, m365  # noqa: E402
+from synth_tenants.spec import parse_spec  # noqa: E402
+
+SPECS = SCRIPTS / "synth_tenants" / "specs"
+SMALL = SPECS / "breach-small.json"
+FULL = SPECS / "breach-full.json"
+WAVE1 = {*m365.WAVE1_SIGNALS, *gws.WAVE1_SIGNALS}
+
+
+def _read(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _one_tenant_corpus(tmp_path: Path, variant: str, provider: str = "m365") -> Path:
+    spec = tmp_path / "spec.json"
+    spec.write_text(
+        json.dumps({"seed": 9, "provider": provider, "count": 1, "as_of": "2026-11-11", "users": [10, 12], "variants": [variant]}),
+        encoding="utf-8",
+    )
+    corpus = tmp_path / "corpus"
+    assert proof.generate_corpora(spec, corpus) == [corpus / f"s0-{provider}"]
+    return corpus / f"s0-{provider}"
+
+
+def _prove(tmp_path: Path, corpus: Path) -> tuple[int, dict]:
+    out = tmp_path / "out"
+    code = proof.main(["--corpus", str(corpus), "--out", str(out), "--work", str(tmp_path / "work")])
+    return code, _read(out / "breach-proof.json")
+
+
+def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    assert proof.main(["--spec", str(SMALL), "--out", str(out)]) == 0
+    report = _read(out / "breach-proof.json")
+    totals = report["totals"]
+    assert report["ok"] is True
+    assert totals["found_rate"] == 1.0 and totals["found"] == totals["planted"] and totals["missed"] == 0
+    assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == 0
+    assert totals["by_kind"] == {"clean": 2, "gap": 4, "single": 9, "trap": 4}
+    assert set(report["signals"]) == WAVE1 and all(row["planted"] >= 1 and row["missed"] == 0 for row in report["signals"].values())
+    assert report["gaps"] and all(set(reads) <= {"partial", "not_assessed"} for reads in report["gaps"].values())
+    assert not any(report["problems"].values())
+    markdown = (out / "breach-proof.md").read_text(encoding="utf-8")
+    assert "Result: **PASS**" in markdown and "## Signals" in markdown and "## Traps" in markdown and "## Gaps" in markdown
+    for text in (json.dumps(report), markdown):
+        assert not re.search(r"/Users/|/Volumes/", text)
+
+
+def test_a_planted_object_the_findings_do_not_cite_is_a_miss(tmp_path: Path) -> None:
+    corpus = _one_tenant_corpus(tmp_path, "single:m365.consent_grant")
+    labels = _read(corpus / "t00000" / "labels.json")
+    labels["plants"][0]["object_ids"] = ["00000000-not-in-any-finding"]
+    (corpus / "t00000" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    code, report = _prove(tmp_path, corpus)
+    assert code == 1 and report["ok"] is False
+    assert report["totals"]["missed"] == 1 and report["signals"]["m365.consent_grant"]["missed"] == 1
+    miss = report["problems"]["misses"][0]
+    assert (miss["seed"], miss["index"], miss["signal"]) == (9, 0, "m365.consent_grant")
+    assert miss["miss"] == ["no_finding_cites_the_planted_object"]
+
+
+def test_a_breach_finding_on_a_tenant_labelled_a_trap_is_a_false_alarm(tmp_path: Path) -> None:
+    corpus = _one_tenant_corpus(tmp_path, "single:m365.consent_grant")
+    meta = _read(corpus / "t00000" / "meta.json")
+    meta["variant"] = "trap:verified_publisher_app"
+    (corpus / "t00000" / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    labels = _read(corpus / "t00000" / "labels.json")
+    labels["plants"] = []
+    (corpus / "t00000" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    code, report = _prove(tmp_path, corpus)
+    assert code == 1 and report["totals"]["false_alarms"] == 1
+    assert report["traps"] == {"verified_publisher_app": {"tenants": 1, "false_alarms": 1}}
+    assert report["problems"]["false_alarms"][0]["signals"] == ["m365.consent_grant"]
+
+
+def test_a_gap_that_reads_clear_is_wrongly_clear(tmp_path: Path) -> None:
+    corpus = _one_tenant_corpus(tmp_path, "clean")
+    meta = _read(corpus / "t00000" / "meta.json")
+    meta["variant"] = "gap:m365.domain_federation"
+    (corpus / "t00000" / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    labels = _read(corpus / "t00000" / "labels.json")
+    labels["gaps"] = [{"signal": "m365.domain_federation", "status": "not_assessed", "reason": "section_absent"}]
+    (corpus / "t00000" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    code, report = _prove(tmp_path, corpus)
+    assert code == 1 and report["totals"]["wrongly_clear"] == 1 and report["gaps"] == {"m365.domain_federation": {"clear": 1}}
+
+
+def test_clean_tenants_report_any_signal_that_is_not_clear() -> None:
+    labels = {"breach_rule_ids": ["breach.sp_credential_added"], "plants": [], "traps": [], "gaps": []}
+    meta = {"provider": "m365", "variant": "clean", "seed": 1, "index": 0}
+    block = {"signals": [
+        {"id": "m365.app_credential", "provider": "m365", "wave": 1, "status": "clear", "reason": None},
+        {"id": "m365.domain_federation", "provider": "m365", "wave": 1, "status": "partial", "reason": "audit_span_short:3"},
+        {"id": "m365.cross_tenant_sync", "provider": "m365", "wave": 2, "status": "not_assessed", "reason": "wave_2_planned"},
+    ]}
+    row = proof.score_tenant("t", meta, labels, {"valid": True, "findings": [], "block": block}, 0, {})
+    assert row["non_clear"] == [{"signal": "m365.domain_federation", "status": "partial", "reason": "audit_span_short:3"}]
+    assert not row["false_alarms"]
+    assert proof.summarise([row], ["m365.app_credential"])["totals"]["clean_tenants_not_clear"] == 1
+
+
+def test_a_crashed_replay_is_a_failure_not_a_pass() -> None:
+    meta = {"provider": "m365", "variant": "single:m365.consent_grant", "seed": 1, "index": 0}
+    row = proof.score_tenant("t", meta, {"plants": [{"signal": "m365.consent_grant", "object_ids": ["x"]}]}, None, None, {})
+    report = proof.summarise([row], ["m365.consent_grant"])
+    assert report["ok"] is False and report["totals"]["replay_failures"] == 1
+
+
+def test_usage_errors_exit_two(tmp_path: Path) -> None:
+    out = ["--out", str(tmp_path / "o")]
+    assert proof.main(["--spec", str(tmp_path / "missing.json"), *out]) == 2
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"specs": [{"seed": 1, "provider": "m365", "count": 1, "as_of": "2026-11-11", "variants": ["single:nope"]}]}), encoding="utf-8")
+    assert proof.main(["--spec", str(bad), *out]) == 2
+    assert proof.main(["--spec", str(SMALL), "--limit", "0", *out]) == 2
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert proof.main(["--corpus", str(empty), *out]) == 2
+    with pytest.raises((SystemExit, argparse.ArgumentError)):
+        proof.main(["--spec", str(SMALL), "--corpus", str(empty), *out])
+    with pytest.raises((SystemExit, argparse.ArgumentError)):
+        proof.main(["--sp", str(SMALL), *out])  # abbreviations are off
+
+
+def test_the_specs_cover_every_signal_and_trap_and_the_full_one_is_about_500_tenants() -> None:
+    for path, total in ((SMALL, None), (FULL, 500)):
+        count, variants = 0, set()
+        for raw in _read(path)["specs"]:
+            module = gws if raw["provider"] == "gws" else m365
+            spec = parse_spec(raw, module.signal_ids(), module.trap_names())
+            count += spec.count
+            variants |= {item.text for item in spec.variants}
+        assert {f"single:{signal}" for signal in WAVE1} <= variants
+        assert {f"trap:{name}" for name in (*m365.trap_names(), *gws.trap_names())} >= {v for v in variants if v.startswith("trap:")}
+        assert total is None or count == total
+    assert {f"trap:{name}" for name in (*m365.trap_names(), *gws.trap_names())} <= variants
+
+
+def test_the_harness_has_no_network_graph_google_or_bootstrap_imports() -> None:
+    forbidden = re.compile(
+        r"^(requests|httpx|urllib3|urllib\.request|http|socket|ssl|aiohttp|msal|azure|google|googleapiclient)(\.|$)"
+        r"|graph|tenant[-_]bootstrap"
+    )
+    tree = ast.parse((SCRIPTS / "breach-proof.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            names = [node.module or ""]
+        else:
+            continue
+        for name in names:
+            assert not forbidden.search(name), f"breach-proof.py imports {name}"

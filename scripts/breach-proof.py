@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""Breach sweep proof harness: replay a synthetic tenant corpus offline and score it against the generator's labels.
+
+    python3 scripts/breach-proof.py --spec scripts/synth_tenants/specs/breach-small.json --out outputs/breach-proof
+    python3 scripts/breach-proof.py --corpus corpus-dir --out outputs/breach-proof
+
+Local files only, no network. Each tenant is replayed in-process through the offline pipeline (``--offline --sample``;
+``auditex google run --offline`` for Google Workspace). The score reads only ``labels.json`` and the run's findings and
+``breach_sweep`` report block, so it does not depend on how the product decides a status:
+
+* plants: found when a finding of the plant's rules (breach rules, or the mapped hygiene rules the label names) cites a
+  planted object and the block reads ``found``;
+* traps and clean tenants: a false alarm is a finding of any breach rule id (the new ``breach.*`` and ``google.breach_*``
+  ids in the labels) or a wave 1 signal that reads ``found``; mapped hygiene rules may fire on traps and are not counted;
+* gaps: wrongly clear when the signal reads ``clear``; ``partial`` and ``not_assessed`` both pass.
+
+``--spec`` takes a generator spec or a wrapper ``{"specs": [<spec>, ...]}`` (one spec per provider). Writes
+``breach-proof.json`` and ``breach-proof.md`` to ``--out``. Exit 0 when every plant is found with no false alarm, no
+wrongly clear gap and no replay failure; 1 when not; 2 for a usage or spec error.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import io
+import json
+import logging
+import shutil
+import sys
+import tempfile
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / "src"))
+
+from synth_tenants import gws, m365  # noqa: E402
+from synth_tenants.core import write_corpus  # noqa: E402
+from synth_tenants.spec import SpecError, parse_spec  # noqa: E402
+
+from azure_tenant_audit.argument_parser import build_argument_parser  # noqa: E402
+
+SCHEMA_VERSION = "1"
+PROVIDERS = {"m365": m365, "gws": gws}
+MAX_LISTED = 50  # problem rows kept in the report; the counts are always complete
+
+
+class ProofError(ValueError):
+    """The corpus or spec cannot be used; the message says why."""
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = build_argument_parser(prog="breach-proof", description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--spec", type=Path, help="Generator spec (JSON), or a wrapper with a 'specs' list.")
+    source.add_argument("--corpus", type=Path, action="append", help="A corpus built by synth-tenants.py (repeatable).")
+    parser.add_argument("--out", required=True, type=Path, help="Directory for breach-proof.json and breach-proof.md.")
+    parser.add_argument("--work", type=Path, help="Scratch directory for a generated corpus and replay runs (absent or empty; default: a temp dir).")
+    parser.add_argument("--keep-corpus", action="store_true", help="Keep a generated corpus under --work instead of deleting it.")
+    parser.add_argument("--limit", type=int, help="Replay only the first N tenants of each corpus (smoke runs).")
+    return parser
+
+
+# ---------------------------------------------------------------------------------------------------------------- corpus
+
+
+def _read(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _spec_documents(path: Path) -> list[Any]:
+    try:
+        raw = _read(path)
+    except (OSError, ValueError) as exc:
+        raise ProofError(f"cannot read spec: {exc}") from exc
+    if isinstance(raw, dict) and "specs" in raw and "seed" not in raw:
+        specs = raw["specs"]
+        if not isinstance(specs, list) or not specs:
+            raise ProofError("'specs' must be a non-empty list")
+        return specs
+    return [raw]
+
+
+def generate_corpora(spec_path: Path, into: Path) -> list[Path]:
+    """Build each spec's corpus under ``into``; one directory per spec, named by position and provider."""
+    corpora = []
+    for number, raw in enumerate(_spec_documents(spec_path)):
+        module = gws if isinstance(raw, dict) and raw.get("provider") == "gws" else m365
+        try:
+            spec = parse_spec(raw, module.signal_ids(), module.trap_names())
+            tenants = module.generate(spec)
+        except (SpecError, ValueError) as exc:
+            raise ProofError(f"spec {number}: {exc}") from exc
+        corpus = into / f"s{number}-{spec.provider}"
+        corpus.mkdir(parents=True)
+        write_corpus(corpus, tenants)
+        corpora.append(corpus)
+    return corpora
+
+
+def tenant_dirs(corpus: Path) -> list[Path]:
+    found = sorted(path.parent for path in corpus.glob("*/labels.json") if (path.parent / "sample.json").is_file())
+    if not found:
+        raise ProofError(f"{corpus.name}: no tenants (expected <tenant>/sample.json and labels.json)")
+    return found
+
+
+# ---------------------------------------------------------------------------------------------------------------- replay
+
+
+def replay(tenant: Path, meta: dict[str, Any], runs: Path) -> tuple[Path, int]:
+    """Replay one sample offline in-process; returns the run directory and the exit code."""
+    base = ["--offline", "--as-of", meta["as_of"], "--sample", str(tenant / "sample.json"), "--tenant-name", "synth",
+            "--run-name", "r", "--out", str(runs)]
+    sink = io.StringIO()
+    with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+        if meta["provider"] == "gws":
+            from auditex import cli as product_cli
+
+            code = product_cli.main(["google", "run", *base, "--domain", meta["domain"]])
+        else:
+            from azure_tenant_audit import cli as engine_cli
+
+            code = engine_cli.main(base)
+    return runs / "synth-r", int(code or 0)
+
+
+def load_run(run: Path) -> dict[str, Any]:
+    """What the score needs from a run: bundle validity, every finding and the breach block's signal rows."""
+    findings_path = run / "findings" / "findings.json"
+    pack_path = run / "reports" / "report-pack.json"
+    validation_path = run / "validation.json"
+    return {
+        "valid": bool(_read(validation_path).get("valid")) if validation_path.is_file() else False,
+        "findings": _read(findings_path) if findings_path.is_file() else [],
+        "block": (_read(pack_path).get("breach_sweep") if pack_path.is_file() else None) or {},
+    }
+
+
+# ------------------------------------------------------------------------------------------------------------------ score
+
+
+def _wave1_statuses(block: dict[str, Any], provider: str) -> dict[str, dict[str, Any]]:
+    rows = block.get("signals") or []
+    return {row["id"]: row for row in rows if row.get("provider") == provider and row.get("wave") == 1}
+
+
+def _cites(finding: dict[str, Any], object_ids: list[str]) -> bool:
+    text = json.dumps(finding, sort_keys=True)
+    return any(object_id in text for object_id in object_ids)
+
+
+def score_tenant(name: str, meta: dict[str, Any], labels: dict[str, Any], run: dict[str, Any] | None, rc: int | None,
+                 catalogue: dict[str, list[str]]) -> dict[str, Any]:
+    """One tenant's row. ``run`` is None when the replay crashed."""
+    variant = str(meta.get("variant", ""))
+    kind = variant.partition(":")[0]
+    row: dict[str, Any] = {
+        "tenant": name, "provider": meta["provider"], "seed": meta.get("seed"), "index": meta.get("index"),
+        "variant": variant, "kind": kind, "rc": rc, "valid": bool(run and run["valid"]),
+        "plants": [], "false_alarms": [], "gaps": [], "non_clear": [],
+    }
+    if run is None:
+        return row
+    breach_ids = set(labels.get("breach_rule_ids", []))
+    breach_findings = [f for f in run["findings"] if f.get("rule_id") in breach_ids]
+    statuses = _wave1_statuses(run["block"], meta["provider"])
+    for plant in labels.get("plants", []):
+        signal = plant["signal"]
+        rules = set(plant.get("rule_ids", [])) | set(catalogue.get(signal, []))
+        cited = [f["rule_id"] for f in run["findings"] if f["rule_id"] in rules and _cites(f, plant["object_ids"])]
+        status = statuses.get(signal, {}).get("status", "absent")
+        miss = [] if cited else ["no_finding_cites_the_planted_object"]
+        if status != "found":
+            miss.append(f"block_reads_{status}")
+        row["plants"].append({"signal": signal, "kind": plant.get("kind"), "found": not miss, "miss": miss,
+                              "rule_ids": sorted(set(cited))})
+    if kind in ("clean", "trap"):
+        found_signals = sorted(sig for sig, item in statuses.items() if item.get("status") == "found")
+        if breach_findings or found_signals:
+            row["false_alarms"].append({"rule_ids": sorted({f["rule_id"] for f in breach_findings}), "signals": found_signals})
+        row["non_clear"] = [{"signal": sig, "status": item.get("status"), "reason": item.get("reason")}
+                            for sig, item in sorted(statuses.items()) if item.get("status") != "clear"]
+    for gap in labels.get("gaps", []):
+        item = statuses.get(gap["signal"], {})
+        status = item.get("status", "absent")
+        row["gaps"].append({"signal": gap["signal"], "expected": gap.get("status"), "reason": gap.get("reason"),
+                            "status": status, "block_reason": item.get("reason"), "wrongly_clear": status == "clear"})
+    return row
+
+
+def summarise(rows: list[dict[str, Any]], signals: list[str]) -> dict[str, Any]:
+    per_signal = {sig: {"planted": 0, "found": 0, "missed": 0} for sig in signals}
+    traps: dict[str, dict[str, int]] = {}
+    gaps: dict[str, Counter] = {}
+    misses, false_alarms, wrongly_clear, replay_failures, clean_non_clear = [], [], [], [], []
+    counts = Counter()
+    for row in rows:
+        counts[row["kind"]] += 1
+        where = {"tenant": row["tenant"], "seed": row["seed"], "index": row["index"], "variant": row["variant"]}
+        if row["rc"] is None or row["rc"] not in (0, 1) or (row["kind"] != "gap" and not row["valid"]):
+            replay_failures.append({**where, "rc": row["rc"], "valid": row["valid"]})
+        for plant in row["plants"]:
+            entry = per_signal.setdefault(plant["signal"], {"planted": 0, "found": 0, "missed": 0})
+            entry["planted"] += 1
+            entry["found" if plant["found"] else "missed"] += 1
+            if not plant["found"]:
+                misses.append({**where, "signal": plant["signal"], "miss": plant["miss"]})
+        if row["kind"] == "trap":
+            trap = traps.setdefault(row["variant"].partition(":")[2], {"tenants": 0, "false_alarms": 0})
+            trap["tenants"] += 1
+            trap["false_alarms"] += len(row["false_alarms"])
+        for alarm in row["false_alarms"]:
+            false_alarms.append({**where, **alarm})
+        if row["kind"] == "clean" and row["non_clear"]:
+            clean_non_clear.append({**where, "signals": row["non_clear"]})
+        for gap in row["gaps"]:
+            gaps.setdefault(gap["signal"], Counter())[gap["status"]] += 1
+            if gap["wrongly_clear"]:
+                wrongly_clear.append({**where, "signal": gap["signal"]})
+    planted = sum(item["planted"] for item in per_signal.values())
+    found = sum(item["found"] for item in per_signal.values())
+    for item in per_signal.values():
+        item["found_rate"] = round(item["found"] / item["planted"], 4) if item["planted"] else None
+    gap_total = sum(sum(c.values()) for c in gaps.values())
+    totals = {
+        "tenants": len(rows), "by_kind": dict(sorted(counts.items())), "planted": planted, "found": found,
+        "missed": planted - found, "found_rate": round(found / planted, 4) if planted else None,
+        "false_alarms": len(false_alarms), "gap_reads": gap_total, "wrongly_clear": len(wrongly_clear),
+        "clean_tenants_not_clear": len(clean_non_clear), "replay_failures": len(replay_failures),
+    }
+    ok = bool(planted) and not totals["missed"] and not false_alarms and not wrongly_clear and not replay_failures
+    return {
+        "ok": ok, "totals": totals, "signals": dict(sorted(per_signal.items())),
+        "traps": dict(sorted(traps.items())),
+        "gaps": {sig: dict(sorted(counter.items())) for sig, counter in sorted(gaps.items())},
+        "problems": {
+            "misses": misses[:MAX_LISTED], "false_alarms": false_alarms[:MAX_LISTED],
+            "wrongly_clear": wrongly_clear[:MAX_LISTED], "replay_failures": replay_failures[:MAX_LISTED],
+            "clean_non_clear": clean_non_clear[:MAX_LISTED],
+        },
+    }
+
+
+# ---------------------------------------------------------------------------------------------------------------- report
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    totals, timing = report["totals"], report["timing"]
+    pct = lambda value: "n/a" if value is None else f"{value * 100:.1f}%"  # noqa: E731
+    lines = [
+        "# Breach sweep proof", "",
+        f"Result: **{'PASS' if report['ok'] else 'FAIL'}**. {totals['tenants']} tenants "
+        + ", ".join(f"{count} {kind}" for kind, count in totals["by_kind"].items()) + ".", "",
+        f"- Planted signals found: {totals['found']} of {totals['planted']} ({pct(totals['found_rate'])})",
+        f"- False alarms on clean and trap tenants: {totals['false_alarms']}",
+        f"- Gap variants wrongly read clear: {totals['wrongly_clear']} of {totals['gap_reads']}",
+        f"- Clean tenants with a signal not clear: {totals['clean_tenants_not_clear']}",
+        f"- Replay failures: {totals['replay_failures']}",
+        f"- Time: {timing['seconds']} s for {totals['tenants']} tenants ({timing['seconds_per_tenant']} s each)", "",
+        "## Signals", "", "| Signal | Planted | Found | Missed | Rate |", "|---|---|---|---|---|",
+    ]
+    lines += [f"| {sig} | {v['planted']} | {v['found']} | {v['missed']} | {pct(v['found_rate'])} |" for sig, v in report["signals"].items()]
+    lines += ["", "## Traps", "", "| Trap | Tenants | False alarms |", "|---|---|---|"]
+    lines += [f"| {name} | {v['tenants']} | {v['false_alarms']} |" for name, v in report["traps"].items()]
+    lines += ["", "## Gaps", "", "| Signal | Reads |", "|---|---|"]
+    lines += [f"| {sig} | " + ", ".join(f"{count} {status}" for status, count in reads.items()) + " |" for sig, reads in report["gaps"].items()]
+    for title, key in (("Misses", "misses"), ("False alarms", "false_alarms"), ("Wrongly clear", "wrongly_clear"),
+                       ("Replay failures", "replay_failures"), ("Clean tenants not clear", "clean_non_clear")):
+        rows = report["problems"][key]
+        if rows:
+            lines += ["", f"## {title}", ""]
+            lines += [f"- seed {row['seed']} index {row['index']} ({row['variant']}): "
+                      + json.dumps({k: v for k, v in row.items() if k not in ("tenant", "seed", "index", "variant")}, sort_keys=True)
+                      for row in rows]
+    return "\n".join(lines) + "\n"
+
+
+# -------------------------------------------------------------------------------------------------------------------- run
+
+
+def catalogue_rules() -> dict[str, list[str]]:
+    data = _read(ROOT / "configs" / "breach-signals.json")
+    return {item["id"]: list(item.get("rule_ids", [])) for item in data["signals"]}
+
+
+def prove(corpora: list[Path], work: Path, limit: int | None) -> dict[str, Any]:
+    catalogue = catalogue_rules()
+    rows: list[dict[str, Any]] = []
+    started = time.monotonic()
+    logging.disable(logging.CRITICAL)
+    try:
+        for corpus in corpora:
+            for tenant in tenant_dirs(corpus)[:limit]:
+                meta, labels = _read(tenant / "meta.json"), _read(tenant / "labels.json")
+                runs = work / "runs"
+                run: dict[str, Any] | None
+                try:
+                    run_dir, rc = replay(tenant, meta, runs)
+                    run = load_run(run_dir)
+                except Exception:  # noqa: BLE001 - one broken tenant must not stop the proof; it is reported as a failure
+                    run, rc = None, None
+                finally:
+                    shutil.rmtree(runs, ignore_errors=True)
+                rows.append(score_tenant(f"{corpus.name}/{tenant.name}", meta, labels, run, rc, catalogue))
+    finally:
+        logging.disable(logging.NOTSET)
+    seconds = round(time.monotonic() - started, 1)
+    wave1 = sorted(item["id"] for item in _read(ROOT / "configs" / "breach-signals.json")["signals"] if item.get("wave") == 1)
+    report = {"schema_version": SCHEMA_VERSION, **summarise(rows, wave1)}
+    report["timing"] = {"seconds": seconds, "seconds_per_tenant": round(seconds / len(rows), 2) if rows else None}
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.limit is not None and args.limit < 1:
+        print("breach-proof: --limit must be 1 or more", file=sys.stderr)
+        return 2
+    cleanup = args.work is None
+    work = Path(tempfile.mkdtemp(prefix="breach-proof-")) if cleanup else args.work
+    try:
+        if not cleanup:
+            if work.exists() and (not work.is_dir() or any(work.iterdir())):
+                raise ProofError("--work must be absent or empty")
+            work.mkdir(parents=True, exist_ok=True)
+        corpora = args.corpus or generate_corpora(args.spec, work / "corpus")
+        report = prove(corpora, work, args.limit)
+    except ProofError as exc:
+        print(f"breach-proof: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        keep = args.keep_corpus and not cleanup
+        if cleanup:
+            shutil.rmtree(work, ignore_errors=True)
+        elif not keep:
+            shutil.rmtree(work / "corpus", ignore_errors=True)
+            shutil.rmtree(work / "runs", ignore_errors=True)
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "breach-proof.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (args.out / "breach-proof.md").write_text(render_markdown(report), encoding="utf-8")
+    totals = report["totals"]
+    print(f"breach-proof: {'PASS' if report['ok'] else 'FAIL'} - found {totals['found']}/{totals['planted']}, "
+          f"false alarms {totals['false_alarms']}, wrongly clear {totals['wrongly_clear']}, "
+          f"replay failures {totals['replay_failures']}, {report['timing']['seconds']} s")
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
