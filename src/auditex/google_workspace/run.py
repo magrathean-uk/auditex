@@ -734,8 +734,10 @@ def _write_google_bundle(
                 "truncated_sections": (normalized_snapshot.get("snapshot") or {}).get("truncated_sections", []),
                 "data_handling_notices": list(data_handling_notices or []),
             },
-            # The instant the findings were judged at, so the breach block checks the same window.
-            as_of=evaluated_at,
+            # An offline replay pins the instant the findings were judged at, so the breach block checks the same
+            # window exactly. A live run leaves it unset: the block then allows the short gap between the end of the
+            # audit read and finalisation, which only a live read has.
+            as_of=evaluated_at if mode == "offline" else None,
             doh_endpoint=doh_endpoint,
         ),
     )

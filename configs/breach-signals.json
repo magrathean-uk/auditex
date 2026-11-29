@@ -1,6 +1,6 @@
 {
   "schema_version": "2026-11-29",
-  "description": "Breach sweep signal catalogue: the single list the report block, the synthetic-tenant generator labels and the proof harness read. Rule ids in rule_ids are breach rules shipped in wave 1; planned_rule_ids are wave 2; supporting_rule_ids are existing hygiene rules mapped to the signal as supporting evidence only.",
+  "description": "Breach sweep signal catalogue: the single list the report block, the synthetic-tenant generator labels and the proof harness read. Rule ids in rule_ids are breach rules shipped in wave 1; planned_rule_ids are wave 2; supporting_rule_ids are existing hygiene rules mapped to the signal as supporting evidence only, except those a signal lists in its found parameter, which make it found; a not_assessed_reasons parameter names parts of a signal no wave 1 rule checks, so the signal never reads clear.",
   "default_window_days": 30,
   "signals": [
     {
@@ -71,7 +71,12 @@
         "mailbox_setting_objects",
         "exchange_policy_objects"
       ],
-      "parameters": {}
+      "parameters": {
+        "found": [
+          "exchange.mailbox_forwarding_configured",
+          "exchange.transport_external_redirect"
+        ]
+      }
     },
     {
       "id": "m365.domain_federation",
@@ -179,7 +184,11 @@
       "required_sections": [
         "google_oauth_grants"
       ],
-      "parameters": {}
+      "parameters": {
+        "not_assessed_reasons": [
+          "apps_script_not_assessed"
+        ]
+      }
     },
     {
       "id": "gws.gmail_forwarding_filter",

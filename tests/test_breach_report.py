@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -207,15 +208,16 @@ def test_every_catalogue_section_is_mapped_to_a_real_collector() -> None:
 GWS_COLLECTORS = ("google_directory", "google_gmail_settings", "google_breach_events")
 
 
-def _gws(read_state: dict | None, *, scope: str = "user", extra: dict | None = None, now: datetime = AS_OF) -> dict:
+def _gws(read_state: dict | list | None, *, scope: str = "user", extra: dict | None = None, now: datetime | None = AS_OF,
+         findings: list[dict] | None = None, window: int = 30) -> dict:
     snapshot = {name: _section() for name in ("google_users", "google_role_assignments", "google_oauth_grants",
                                               "google_mailbox_settings")}
     if read_state:
-        snapshot["google_breach_events"] = _section(read_state)
+        snapshot["google_breach_events"] = _section(*(read_state if isinstance(read_state, list) else [read_state]))
     snapshot["snapshot"] = {"subject_scope": {"google_gmail_settings": scope}}
     snapshot.update(extra or {})
-    block = build_breach_sweep(provider="gws", findings=[], normalized_snapshot=snapshot, coverage_ledger=_ledger(*GWS_COLLECTORS),
-                               window_days=30, now=now)
+    block = build_breach_sweep(provider="gws", findings=findings or [], normalized_snapshot=snapshot,
+                               coverage_ledger=_ledger(*GWS_COLLECTORS), window_days=window, now=now)
     return {"signals": _signals(block), "block": block}
 
 
@@ -233,8 +235,9 @@ def test_the_google_status_comes_from_the_breach_event_read_state_and_the_subjec
     row = cut["signals"]["gws.dwd_client"]
     assert (row["status"], row["reason"]) == ("partial", "events_read_incomplete")
     assert "removal_stream_incomplete" in row["limits"]
-    # The role and user sections are not the events: oauth is unaffected.
-    assert cut["signals"]["gws.oauth_scope"]["status"] == "clear"
+    # The role and user sections are not the events: oauth is unaffected (its Apps Script part is never checked).
+    assert (cut["signals"]["gws.oauth_scope"]["status"], cut["signals"]["gws.oauth_scope"]["reason"]) == (
+        "partial", "apps_script_not_assessed")
 
     short = _gws(_read_state(window_start="2026-11-20T00:00:00Z"))
     assert short["signals"]["gws.dwd_client"]["reason"] == "audit_span_short:9"
@@ -306,3 +309,112 @@ def test_the_capped_mcp_summary_keeps_a_small_breach_block() -> None:
     assert len(json.dumps(capped)) <= SUMMARY_RESPONSE_BUDGET_BYTES
     assert capped["breach_sweep"]["signals"][0]["id"] == "m365.app_credential"
     assert "report_pack" in capped["omitted_sections"]
+
+
+def test_an_open_exchange_forwarding_finding_means_the_mail_signal_is_never_clear() -> None:
+    def mail(*findings: dict) -> dict:
+        block = build_breach_sweep(provider="m365", findings=list(findings), normalized_snapshot=M365_SNAPSHOT,
+                                   coverage_ledger=_ledger(*M365_COLLECTORS))
+        return _signals(block)["m365.mail_forwarding_rule"]
+
+    assert mail()["status"] == "clear"
+    for rule in ("exchange.mailbox_forwarding_configured", "exchange.transport_external_redirect"):
+        row = mail(_finding(rule))
+        assert (row["status"], row["finding_ids"], row["supporting_finding_ids"]) == ("found", [f"{rule}:x"], [])
+        assert mail(_finding(rule, "accepted_risk"))["status"] == "clear"
+    # A mapped inbox-rule hygiene finding stays supporting evidence: the breach inbox rules decide those.
+    row = mail(_finding("mailbox_forwarding.external_inbox_rule"))
+    assert (row["status"], row["supporting_finding_ids"]) == ("clear", ["mailbox_forwarding.external_inbox_rule:x"])
+    # The Exchange forwarding read is required: without the Exchange collector the signal is not assessed.
+    block = build_breach_sweep(provider="m365", findings=[], normalized_snapshot=M365_SNAPSHOT,
+                               coverage_ledger=_ledger(*(c for c in M365_COLLECTORS if c != "exchange_policy")))
+    assert _signals(block)["m365.mail_forwarding_rule"]["reason"] == "collector_not_run"
+
+
+def test_the_oauth_signal_never_reads_clear_because_apps_script_projects_are_not_checked() -> None:
+    row = _gws(_read_state())["signals"]["gws.oauth_scope"]
+    assert (row["status"], row["reason"]) == ("partial", "apps_script_not_assessed")
+    assert "apps_script_not_assessed" in row["limits"]
+    found = _gws(_read_state(), findings=[_finding("google.breach_unverified_app_broad_scope")])["signals"]["gws.oauth_scope"]
+    assert found["status"] == "found" and "apps_script_not_assessed" in found["limits"]
+
+
+def test_a_hit_from_the_one_signed_in_mailbox_is_supporting_and_the_signal_stays_not_assessed() -> None:
+    hit = [_finding("google.gmail_hidden_forwarding_filter")]
+    row = _gws(_read_state(), scope="admin", findings=hit)["signals"]["gws.gmail_forwarding_filter"]
+    assert (row["status"], row["reason"], row["finding_count"], row["finding_ids"]) == (
+        "not_assessed", "subject_scoped", 0, [])
+    assert row["supporting_finding_ids"] == ["google.gmail_hidden_forwarding_filter:x"]
+    # Read domain-wide, the same hit answers the signal.
+    assert _gws(_read_state(), findings=hit)["signals"]["gws.gmail_forwarding_filter"]["status"] == "found"
+
+
+def test_replayed_google_bounds_are_compared_exactly_and_only_a_live_read_keeps_its_gap() -> None:
+    early = _gws(_read_state(window_end="2026-11-28T23:01:00Z"))["signals"]["gws.dwd_client"]
+    assert (early["status"], early["reason"]) == ("partial", "audit_span_short:29")
+    late_start = _gws(_read_state(window_start="2026-06-01T00:59:00Z"), window=181)["signals"]["gws.dwd_client"]
+    assert (late_start["status"], late_start["reason"]) == ("partial", "audit_span_short:180")
+    assert _gws(_read_state(), window=181)["signals"]["gws.dwd_client"]["status"] == "clear"
+    # A live run (no pinned as-of) allows the gap between the end of its read and the block being built.
+    live_end = (datetime.now(UTC) - timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    live = _gws(_read_state(window_end=live_end), now=None)["signals"]["gws.dwd_client"]
+    assert live["status"] == "clear"
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        _read_state(complete="true"),
+        _read_state(removal_stream_complete=1),
+        _read_state(complete=False, incomplete_reason="malformed_section"),
+        [_read_state(complete=False), _read_state()],
+    ],
+)
+def test_a_google_read_state_not_exactly_as_written_is_not_assessed_malformed(state) -> None:
+    row = _gws(state)["signals"]["gws.dwd_client"]
+    assert (row["status"], row["reason"]) == ("not_assessed", "malformed_section")
+
+
+ATTACK = "x](https://evil.example)\n# pwned <img src=x onerror=alert(1)> | cell \u202e\\"
+
+
+def test_every_breach_field_reaches_markdown_and_html_through_the_shared_escaping(tmp_path: Path) -> None:
+    assert engine_cli.main(["--offline", "--sample", str(M365_SAMPLE), "--tenant-name", "t", "--run-name", "m",
+                            "--out", str(tmp_path), "--as-of", "2026-11-01"]) == 0
+    run = tmp_path / "t-m"
+    path = run / "reports" / "report-pack.json"
+    pack = json.loads(path.read_text(encoding="utf-8"))
+    row = {"id": ATTACK, "provider": "m365", "title": ATTACK, "wave": 1, "status": "found", "reason": ATTACK,
+           "finding_count": 1, "finding_ids": [ATTACK], "supporting_finding_ids": [ATTACK], "limits": [ATTACK]}
+    pack["breach_sweep"] = {
+        "window_days": 30, "counts": {"found": 1, "clear": 0, "partial": 0, "not_assessed": 0}, "signals": [row],
+        "audit_span": {"window_start": ATTACK, "window_end": ATTACK, "days": 1, "complete": False},
+    }
+    jsonschema.Draft202012Validator(SCHEMA).validate(pack)
+    path.write_text(json.dumps(pack), encoding="utf-8")
+    markdown = Path(render_report(run_dir=str(run), format_name="md", profile="local",
+                                  output_path=str(tmp_path / "r.md"))["output_path"]).read_text("utf-8")
+    section = markdown.split("## Breach sweep", 1)[1].split("\n## ", 1)[0]
+    assert "x\\](https://evil.example)" in section and "x](https" not in section
+    assert "<img" not in section and "\n# pwned" not in section and not re.search(r"(?<!\\)\|", section)
+    assert "\u202e" not in section
+    html = Path(render_report(run_dir=str(run), format_name="html", profile="local",
+                              output_path=str(tmp_path / "r.html"))["output_path"]).read_text("utf-8")
+    assert "<img src=x" not in html and "\u202e" not in html
+
+
+def test_a_schema_valid_oversized_breach_block_still_fits_the_capped_mcp_summary() -> None:
+    long = "\u0000\u202e" * 1000
+    row = {"id": long, "provider": "gws", "title": long, "wave": 1, "status": "partial", "reason": long,
+           "finding_count": 10**12, "finding_ids": [long], "supporting_finding_ids": [long], "limits": [long]}
+    huge = {"window_days": 10**4000, "audit_span": None,
+            "counts": {"found": 10**4000, "clear": 0, "partial": 500, "not_assessed": 0}, "signals": [row] * 500}
+    jsonschema.Draft202012Validator(SCHEMA["properties"]["breach_sweep"]).validate(huge)
+    for result in ({"manifest": {"run_id": "r"}, "breach_sweep": huge},
+                   {"manifest": {"run_id": "r"}, "findings": ["y" * 100] * 2000, "breach_sweep": huge}):
+        capped = _cap_summary(result)
+        assert len(json.dumps(capped)) <= SUMMARY_RESPONSE_BUDGET_BYTES
+        sweep = capped["breach_sweep"]
+        assert len(sweep["signals"]) == 16 and sweep["skipped"] == 484
+        assert sweep["window_days"] is None and sweep["signals"][0]["status"] == "partial"
+        assert capped["manifest"]["run_id"] == "r"

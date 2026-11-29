@@ -40,11 +40,17 @@ not be read), `retention_limited:<days>` (the log keeps fewer days than the wind
 further than Reports keeps), `audit_span_short:<days>` (the read did not cover the whole window up to the run's as-of
 instant: short, stale or disjoint; the number is the days of the window it did cover), `collection_truncated`, `invalid_window`, `hide_state_unknown`, `modified_time_unavailable`,
 `own_tenant_unknown`, `events_read_incomplete` and `window_unreadable` (Google Workspace), `oauth_grants_unreadable`,
-`subject_scoped` (Gmail settings were read for one mailbox, not the domain) and `wave_2_planned` (the signal is
-catalogued but its rule is not built yet).
+`apps_script_not_assessed` (the Apps Script part of the Google OAuth signal, see below), `subject_scoped` (Gmail
+settings were read for one mailbox, not the domain) and `wave_2_planned` (the signal is catalogued but its rule is not
+built yet). On Google Workspace `malformed_section` means the saved breach-event read is not exactly what the collector
+writes (a missing, extra or repeated stream, a status that is not one of `ok`, `partial` or `failed`, a truncation flag
+that is not a real boolean); such a read is `not_assessed`, never partial evidence or clear.
 A found signal keeps any gap in `limits`, so you see what the run could not read. Findings from existing hygiene rules
 that the catalogue maps to a signal appear as `supporting_finding_ids`; they do not make the signal `found`, except for
-a signal with no breach rule of its own (the Gmail forwarding filter).
+a signal with no breach rule of its own (the Gmail forwarding filter) and the Exchange mailbox-forwarding and
+transport-redirect rules on the mail signal (the signal's `found` parameter in the catalogue). When Gmail was read for
+the signed-in mailbox only, a hit there stays in `supporting_finding_ids` and the signal reads `not_assessed` with
+`subject_scoped`: one mailbox says nothing about the rest of the domain.
 
 A run that never collected any breach evidence carries no block.
 
@@ -52,6 +58,17 @@ A run that never collected any breach evidence carries no block.
 
 - **Inbox rules** are read through Microsoft Graph as rule metadata only. Rules hidden through MAPI are not visible to
   Graph, so a clear mail signal cannot rule them out.
+- **Exchange forwarding** (mailbox `ForwardingSmtpAddress` or `ForwardingAddress`, and transport rules that redirect,
+  copy or blind-copy outside the accepted domains) comes from the `exchange_policy` collector. It runs only in app-only
+  certificate mode with `Exchange.ManageAsApp` and Global Reader on the reader app, `pwsh` and the
+  `ExchangeOnlineManagement` module (see the admin permission guide). Without it the mail signal reads `not_assessed`
+  (`collector_not_run`); with it, an open forwarding finding makes the signal `found`.
+- **OAuth apps (Google)**: wave 1 checks unregistered (anonymous) OAuth clients only. Apps Script projects holding
+  broad scopes are not checked yet, so the OAuth signal never reads `clear`: with nothing found it reads `partial` with
+  `apps_script_not_assessed`, and a found signal lists that limit.
+- **Replay bounds** are compared exactly against the window ending at the run's as-of instant. A replayed Google read
+  that ends even a minute before the as-of, starts a minute inside the window, or reaches a minute past what Reports
+  keeps reads `partial`. Only a live run allows up to an hour between the end of its read and the report.
 - **Audit retention** bounds the history. The directory audit log keeps 7 days on Entra ID Free and 30 days on P1 and P2.
   The Google Reports API keeps about 6 months. When a window is longer than what was read, the block says
   `retention_limited` (Microsoft 365) or `audit_span_short` (Google Workspace) with the span actually read; it never
@@ -59,7 +76,10 @@ A run that never collected any breach evidence carries no block.
 - **Delegation still active (Google)** is claimed only as of the end of the audit read ("not removed as of
   <time>"), and only when the removal stream itself was read in full to within an hour of the run.
 - **Domain-wide delegation (Google)**: no Admin SDK endpoint lists delegated clients. The sweep reads the authorise and
-  remove events, so a grant older than the retention is invisible, and the block names the span read.
+  remove events, so a grant older than the retention is invisible, and the block names the span read. Per client the
+  latest event up to the as-of decides: a removal ends it, and the latest authorisation is the grant in force, judged on
+  its own scopes only, so a removed or replaced broad grant never raises a later narrow one. Events after the as-of are
+  ignored, so replaying the same bundle at the same as-of always gives the same answer.
 - **Conditional Access exclusions** are judged from `modifiedDateTime` in wave 1: any edit to a policy moves it, so a
   recent edit with an old exclusion matches. That is why it is a medium finding.
 - **Planned signals** (partner relationships, cross-tenant sync) read `not_assessed` with `wave_2_planned`.

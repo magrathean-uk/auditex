@@ -13,6 +13,7 @@ from auditex.google_workspace.collectors import (
     PRESETS,
     REGISTRY,
     GoogleBreachEventsCollector,
+    breach_streams,
     minimise_breach_activity,
     replay_scuba_payload,
 )
@@ -309,6 +310,9 @@ def test_removal_coverage_needs_the_removal_streams_own_complete_row_for_the_bou
         ("2026-11-22T12:00:00Z", "2026-11-29T12:00:00Z", "audit_span_short:7"),  # short
         ("2026-05-23T12:00:00Z", "2026-11-19T12:00:00Z", "audit_span_short:20"),  # stale: ended ten days early
         ("2025-10-01T00:00:00Z", "2026-11-29T12:00:00Z", "retention_limited:184"),  # older than Reports keeps
+        # Replays are compared exactly: 59 minutes short at the end, or 59 minutes past retention, is not clear.
+        ("2026-06-01T00:00:00Z", "2026-11-29T11:01:00Z", "audit_span_short:29"),
+        ("2026-05-29T11:01:00Z", "2026-11-29T12:00:00Z", "retention_limited:184"),
     ],
 )
 def test_saved_bounds_that_are_short_stale_or_beyond_retention_read_partial(tmp_path, start, end, reason) -> None:
@@ -319,3 +323,93 @@ def test_saved_bounds_that_are_short_stale_or_beyond_retention_read_partial(tmp_
     fresh, _ = _findings(tmp_path / "fresh", _sample([]))
     sweep = json.loads((fresh / "reports" / "report-pack.json").read_text())["breach_sweep"]
     assert next(r for r in sweep["signals"] if r["id"] == "gws.dwd_client")["status"] == "clear"
+
+
+def _sweep_row(run_dir, signal="gws.dwd_client"):
+    sweep = json.loads((run_dir / "reports" / "report-pack.json").read_text())["breach_sweep"]
+    return next(r for r in sweep["signals"] if r["id"] == signal)
+
+
+def test_a_replay_starting_59_minutes_into_the_window_is_short(tmp_path) -> None:
+    run_dir, _ = _findings(tmp_path, _sample([], start="2026-06-02T12:59:00Z"), window=180)
+    assert (_sweep_row(run_dir)["status"], _sweep_row(run_dir)["reason"]) == ("partial", "audit_span_short:179")
+    run_dir, _ = _findings(tmp_path / "whole", _sample([], start="2026-06-02T12:00:00Z"), window=180)
+    assert _sweep_row(run_dir)["status"] == "clear"
+
+
+def _streams_with(change):
+    streams = _streams()
+    change(streams)
+    return streams
+
+
+@pytest.mark.parametrize(
+    "streams",
+    [
+        # a later ok entry for the removal stream after its partial one
+        _streams(REMOVE_API_CLIENT_ACCESS="partial") + [_streams()[1]],
+        # the removal stream twice, another stream missing
+        _streams_with(lambda s: s.__setitem__(3, dict(s[1]))),
+        _streams_with(lambda s: s[1].update(collection_truncated="true")),
+        _streams_with(lambda s: s[1].update(collection_truncated=0)),
+        _streams_with(lambda s: s[1].update(status=["ok"])),
+        _streams_with(lambda s: s[1].update(status={"ok": True})),
+        _streams_with(lambda s: s[1].update(status="OK")),
+        _streams_with(lambda s: s[1].update(extra=1)),
+        _streams_with(lambda s: s[1].pop("window_end")),
+        _streams_with(lambda s: s.__setitem__(0, "AUTHORIZE_API_CLIENT_ACCESS")),
+        {"REMOVE_API_CLIENT_ACCESS": "ok"},
+        None,
+    ],
+)
+def test_streams_not_exactly_as_the_collector_writes_them_read_not_assessed_malformed(tmp_path, streams) -> None:
+    assert breach_streams(streams) is None
+    sample = _sample([_authorise("111", [MAIL])])
+    section = sample["google_breach_events"]["breachEvents"]
+    if streams is None:
+        del section["streams"]
+    else:
+        section["streams"] = streams
+    assert "streams" not in replay_scuba_payload("google_breach_events", sample["google_breach_events"])["breachEvents"]
+    run_dir, rows = _findings(tmp_path, sample)
+    state = json.loads((run_dir / "normalized/google_breach_events.json").read_text())["records"][-1]
+    assert (state["complete"], state["removal_stream_complete"], state["incomplete_reason"]) == (False, False, "malformed_section")
+    # The authorise row is still evidence, so the signal is found with the gap listed; nothing else is judged.
+    assert _sweep_row(run_dir)["status"] == "found" and "malformed_section" in _sweep_row(run_dir)["limits"]
+    assert (_sweep_row(run_dir, "gws.super_admin")["status"], _sweep_row(run_dir, "gws.super_admin")["reason"]) == (
+        "not_assessed", "malformed_section")
+    # The grant is still evidence; whether it is active is not claimed.
+    assert rows[0]["returned_value"]["current_grant_status"] == "not_assessed"
+
+
+def test_well_formed_streams_round_trip() -> None:
+    assert breach_streams(_streams()) == _streams()
+
+
+def test_the_latest_grant_in_force_at_as_of_decides_with_its_own_scopes(tmp_path) -> None:
+    events = [
+        _authorise("111", [MAIL], time="2026-11-10T10:00:00Z"), _remove("111", "2026-11-11T10:00:00Z"),
+        _authorise("111", [CALENDAR], time="2026-11-20T10:00:00Z"),  # narrow reauthorisation after a broad removal
+        _authorise("222", [MAIL], time="2026-11-10T10:00:00Z"),
+        _authorise("222", [CALENDAR], time="2026-11-21T10:00:00Z"),  # narrow grant replacing a broad one
+    ]
+    _, rows = _findings(tmp_path, _sample(events))
+    by_id = {row["id"].rsplit(":", 1)[1]: row for row in rows}
+    for client in ("111", "222"):
+        value = by_id[client]["returned_value"]
+        assert by_id[client]["severity"] == "medium" and value["scopes"] == [CALENDAR]
+        assert value["authorised_at"].startswith("2026-11-2")
+
+
+def test_events_after_as_of_are_ignored_so_a_replay_is_stable(tmp_path) -> None:
+    end = "2026-11-29T18:00:00Z"  # the saved read ran past the as-of (12:00)
+    base = [_authorise("111", [MAIL]), _authorise("333", [MAIL])]
+    later = [_remove("111", "2026-11-29T13:00:00Z"), _authorise("222", [MAIL], time="2026-11-29T14:00:00Z"),
+             _authorise("333", [CALENDAR], time="2026-11-29T15:00:00Z")]
+    _, plain = _findings(tmp_path / "a", _sample(base, end=end))
+    _, rows = _findings(tmp_path / "b", _sample(base + later, end=end))
+    assert [(r["id"], r["severity"], r["returned_value"]) for r in rows] == [
+        (r["id"], r["severity"], r["returned_value"]) for r in plain]
+    assert sorted(r["returned_value"]["client_id"] for r in rows) == ["111", "333"]
+    value = rows[0]["returned_value"]
+    assert value["current_grant_status"] == "active" and value["current_grant_status_as_of"] == "2026-11-29T12:00:00Z"

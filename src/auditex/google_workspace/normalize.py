@@ -32,6 +32,7 @@ from .client import (
     BREACH_ADMIN_EVENTS,
     GMAIL_SERVICE_NOT_ENABLED,
     GMAIL_SETTING_SHAPES,
+    POLICY_MALFORMED_ERROR_CLASS,
     gmail_mail_service_not_enabled,
     gmail_setting_malformed,
     gmail_setting_malformed_error,
@@ -478,7 +479,11 @@ def _scuba_read_records(
     incomplete_reason = None
     if collector == "google_breach_events":
         window = scuba_event_window(section, rows, derive=False) if isinstance(section, dict) else None
-        streams = {item["event"]: item for item in breach_streams(section.get("streams") if isinstance(section, dict) else None)}
+        saved = breach_streams(section.get("streams") if isinstance(section, dict) else None)
+        streams = {item["event"]: item for item in saved or []}
+        # A saved read that is not exactly the shape the collector writes (its streams, their status or cut flag, a
+        # row or window the replay marked malformed) is not assessed at all, never partial evidence or clear.
+        malformed = saved is None or (isinstance(section, dict) and section.get("error_class") == POLICY_MALFORMED_ERROR_CLASS)
 
         def stream_read(name: str) -> bool:
             """The stream's own saved outcome is ok, uncut and over the section's bounds; and, when this run's coverage
@@ -505,11 +510,14 @@ def _scuba_read_records(
             start, end = _time_text(window["window_start"]), _time_text(window["window_end"])
             oldest = end - timedelta(days=REPORTS_RETENTION_DAYS) if start and end else None
             # Saved bounds reaching further back than Reports keeps claim more than any read can hold.
-            if oldest is not None and start < oldest - timedelta(hours=1):
+            # Compared exactly: a read that reaches even a minute past retention is not a single real read.
+            if oldest is not None and start < oldest:
                 window = {**window, "covered_start": oldest.isoformat().replace("+00:00", "Z"),
                           "retention_days": REPORTS_RETENTION_DAYS}
                 if complete:
                     complete, incomplete_reason = False, f"retention_limited:{REPORTS_RETENTION_DAYS}"
+        if malformed:
+            complete, removal_complete, incomplete_reason = False, False, "malformed_section"
         for activity in rows:
             for event in activity["events"]:
                 params = {parameter["name"]: parameter for parameter in event["event_parameters"]}

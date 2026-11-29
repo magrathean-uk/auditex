@@ -154,8 +154,9 @@ def _cites(finding: dict[str, Any], object_ids: list[str]) -> bool:
 
 
 def score_tenant(name: str, meta: dict[str, Any], labels: dict[str, Any], run: dict[str, Any] | None, rc: int | None,
-                 catalogue: dict[str, list[str]]) -> dict[str, Any]:
-    """One tenant's row. ``run`` is None when the replay crashed."""
+                 catalogue: dict[str, list[str]], unchecked: dict[str, list[str]] | None = None) -> dict[str, Any]:
+    """One tenant's row. ``run`` is None when the replay crashed. ``unchecked`` is each signal's catalogue
+    ``not_assessed_reasons`` (parts no wave 1 rule checks): a clean tenant reading partial for one of them is expected."""
     variant = str(meta.get("variant", ""))
     kind = variant.partition(":")[0]
     row: dict[str, Any] = {
@@ -182,8 +183,10 @@ def score_tenant(name: str, meta: dict[str, Any], labels: dict[str, Any], run: d
         found_signals = sorted(sig for sig, item in statuses.items() if item.get("status") == "found")
         if breach_findings or found_signals:
             row["false_alarms"].append({"rule_ids": sorted({f["rule_id"] for f in breach_findings}), "signals": found_signals})
+        expected = unchecked or {}
         row["non_clear"] = [{"signal": sig, "status": item.get("status"), "reason": item.get("reason")}
-                            for sig, item in sorted(statuses.items()) if item.get("status") != "clear"]
+                            for sig, item in sorted(statuses.items()) if item.get("status") != "clear"
+                            and not (item.get("status") == "partial" and item.get("reason") in expected.get(sig, []))]
     for gap in labels.get("gaps", []):
         item = statuses.get(gap["signal"], {})
         status = item.get("status", "absent")
@@ -287,8 +290,13 @@ def catalogue_rules() -> dict[str, list[str]]:
     return {item["id"]: list(item.get("rule_ids", [])) for item in data["signals"]}
 
 
+def catalogue_unchecked() -> dict[str, list[str]]:
+    data = _read(ROOT / "configs" / "breach-signals.json")
+    return {item["id"]: list((item.get("parameters") or {}).get("not_assessed_reasons", [])) for item in data["signals"]}
+
+
 def prove(corpora: list[Path], work: Path, limit: int | None) -> dict[str, Any]:
-    catalogue = catalogue_rules()
+    catalogue, unchecked = catalogue_rules(), catalogue_unchecked()
     rows: list[dict[str, Any]] = []
     started = time.monotonic()
     logging.disable(logging.CRITICAL)
@@ -305,7 +313,7 @@ def prove(corpora: list[Path], work: Path, limit: int | None) -> dict[str, Any]:
                     run, rc = None, None
                 finally:
                     shutil.rmtree(runs, ignore_errors=True)
-                rows.append(score_tenant(f"{corpus.name}/{tenant.name}", meta, labels, run, rc, catalogue))
+                rows.append(score_tenant(f"{corpus.name}/{tenant.name}", meta, labels, run, rc, catalogue, unchecked))
     finally:
         logging.disable(logging.NOTSET)
     seconds = round(time.monotonic() - started, 1)

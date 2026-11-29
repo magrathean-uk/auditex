@@ -3656,7 +3656,8 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
             (("Signal", "title"), ("Status", "status"), ("Reason", "reason"), ("Why it matters", "why_it_matters")),
         )
     if "breach_sweep" in selected_sections:
-        lines.extend(breach_report.render_markdown_lines(_mapping(selected_sections.get("breach_sweep"))))
+        lines.extend(breach_report.render_markdown_lines(_mapping(selected_sections.get("breach_sweep")),
+                                                         inline=markdown_inline))
     if "public_footprint" in selected_sections:
         footprint = _mapping(selected_sections.get("public_footprint"))
         _append_rows_markdown(
