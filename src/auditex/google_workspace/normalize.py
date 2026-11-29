@@ -14,6 +14,7 @@ from azure_tenant_audit.collection_gaps import (
     section_was_cut,
     truncations_from_payloads,
 )
+from azure_tenant_audit.contracts import _record_key_for_check
 from azure_tenant_audit.data_minimisation import (
     UNREADABLE_MAILBOX,
     UNRECOGNISED_SYSTEM_ALERT_NAME,
@@ -745,14 +746,16 @@ def _two_step_records(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     return records
 
 
-def _mailbox_record(item: dict[str, Any]) -> dict[str, Any]:
+def _mailbox_record(item: dict[str, Any], unreadable_index: int = 1) -> dict[str, Any]:
     """One ``google_mailbox_setting``; a user with no Gmail service keeps ``mail_service`` and no setting fields. A
-    row naming no readable mailbox keeps ``UNREADABLE_MAILBOX`` in place of its identifier and no setting field."""
+    row naming no readable mailbox keeps ``UNREADABLE_MAILBOX`` in place of its identifier and no setting field; its
+    record id is the placeholder numbered by its place among the unreadable rows (``unreadable-1``, ``unreadable-2``),
+    so two unreadable mailboxes in one read stay two records and never share a record key."""
     if not gmail_mailbox_identifier(item.get("userEmail")):
         return _record(
             "google_mailbox_setting",
             "google_gmail_settings.mailboxSettings",
-            UNREADABLE_MAILBOX,
+            f"{UNREADABLE_MAILBOX}:unreadable-{unreadable_index}",
             user_email=UNREADABLE_MAILBOX,
             mail_service="unreadable",
         )
@@ -1016,11 +1019,14 @@ def build_google_normalized_snapshot(
         for item in _values(collector_payloads.get("google_directory", {}), "oauthGrantsErrors")
         if item.get("userKey")
     ]
-    mailbox_settings = [
-        _mailbox_record(item)
-        for item in _values(collector_payloads.get("google_gmail_settings", {}), "mailboxSettings")
-        if item.get("userEmail")
-    ]
+    mailbox_settings: list[dict[str, Any]] = []
+    unreadable_mailboxes = 0
+    for item in _values(collector_payloads.get("google_gmail_settings", {}), "mailboxSettings"):
+        if not item.get("userEmail"):
+            continue
+        if not gmail_mailbox_identifier(item.get("userEmail")):
+            unreadable_mailboxes += 1
+        mailbox_settings.append(_mailbox_record(item, unreadable_mailboxes))
     alerts = [
         _record(
             "google_alert",
@@ -1333,5 +1339,37 @@ def build_google_normalized_snapshot(
     normalized: dict[str, dict[str, Any]] = {"snapshot": snapshot}
     for name, records in sections.items():
         if records:
-            normalized[name] = {"kind": name, "records": records}
+            normalized[name] = {"kind": name, "records": _distinct_record_keys(name, records)}
     return normalized
+
+
+def _distinct_record_keys(section: str, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``records`` with no two sharing a record key, every record kept (GWS-R2).
+
+    Google can return one id twice in a list (a repeated user, group or Drive file id). The evidence index holds one
+    row per record key, so a repeat would leave a finding's evidence ref pointing at the wrong record and the bundle
+    failing its contract. As a repaired text key is kept apart (``text_validity``), the second and later holders of a
+    key get the first free ``~2``, ``~3`` suffix on their key and id; a suffix never lands on a key another record
+    already holds. The key is the one the contract check reads (``key``, then ``id`` and the other fallbacks).
+    """
+    keys = [_record_key_for_check(record, section, index) for index, record in enumerate(records)]
+    if len(set(keys)) == len(keys):
+        return records
+    taken = set(keys)
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for record, key in zip(records, keys, strict=True):
+        if key not in seen:
+            seen.add(key)
+            out.append(record)
+            continue
+        suffix = 2
+        while f"{key}~{suffix}" in taken:
+            suffix += 1
+        taken.add(f"{key}~{suffix}")
+        seen.add(f"{key}~{suffix}")
+        distinct = {**record, "key": f"{key}~{suffix}"}
+        if distinct.get("id") not in (None, ""):
+            distinct["id"] = f"{distinct['id']}~{suffix}"
+        out.append(distinct)
+    return out

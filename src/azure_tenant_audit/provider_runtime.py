@@ -64,7 +64,8 @@ class ProviderFinalizePlan:
     doh_endpoint: str | None = None
 
 
-def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> None:
+def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[str, Any]:
+    """Write the report pack and finalise the bundle; returns the finalisation result (its ``validation`` report)."""
     # Every artifact the findings cite is on disk by now; seal the citations before the report is built.
     findings = seal_run_findings(writer, plan.findings)
     report_pack = build_report_pack(
@@ -88,7 +89,7 @@ def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> None:
     if fixture_provenance:
         report_pack["fixture_provenance"] = fixture_provenance
     writer.write_report_pack(report_pack)
-    finalize_bundle_contract(
+    return finalize_bundle_contract(
         writer=writer,
         bundle_metadata={
             **plan.bundle_metadata,
