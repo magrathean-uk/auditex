@@ -531,3 +531,25 @@ def test_coverage_counts_only_the_rows_the_report_shows(google_run: Path, tmp_pa
     assert partial in content
     assert content.count("GWS.GMAIL.4.1v1" if fmt == "html" else "GWS\\.GMAIL\\.4\\.1v1") == 0
     assert content.count("GWS.GMAIL.4.2v1" if fmt == "html" else "GWS\\.GMAIL\\.4\\.2v1") == 1
+
+
+@pytest.mark.parametrize("depth", [101, 1000])
+def test_a_calendar_named_as_deeply_nested_json_does_not_refuse_the_outputs(tmp_path: Path, depth: int) -> None:
+    """GWS round 2 C1: tenant free text shaped as JSON nested past the depth limit is text; every export and the pack build."""
+    from auditex.cli import run_exporter
+
+    name = "[" * depth + "]" * depth
+    sample = json.loads((REPO / "examples/google_workspace_sample.json").read_text())
+    sample["google_calendar_posture"]["calendars"]["value"][0]["summary"] = name
+    (tmp_path / "sample.json").write_text(json.dumps(sample))
+    runs = tmp_path / "runs"
+    assert run_google_offline(sample_path=tmp_path / "sample.json", out=runs, tenant_name="ci", run_name="google",
+                              domain="example.com", customer_id=None,
+                              as_of=datetime(2026, 11, 11, tzinfo=UTC)) == 0
+    [run] = [path for path in runs.iterdir() if path.is_dir()]
+    for exporter in ("csv", "html", "json", "md", "oscal", "sarif"):
+        result = run_exporter(name=exporter, run_dir=str(run), output_path=str(tmp_path / f"out.{exporter}"))
+        assert result, exporter
+        assert (tmp_path / f"out.{exporter}").is_file(), exporter
+    write_enterprise_handoff_pack(run, tmp_path / "pack")
+    assert (tmp_path / "pack" / "report.md").is_file()
