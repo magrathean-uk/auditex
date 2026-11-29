@@ -443,6 +443,9 @@ def _event_org_units(directory: dict[str, Any], unit_ids: set[str]) -> dict[str,
     return {label: next(iter(ids)) for label, ids in by_path.items() if len(ids) == 1}
 
 
+_BREACH_REMOVE_STREAM = "REMOVE_API_CLIENT_ACCESS"
+
+
 def _scuba_read_records(
     collector: str, payloads: dict[str, dict[str, Any]], result_rows: list[dict[str, Any]],
     coverage_rows: list[dict[str, Any]], *, event_org_units: dict[str, str] | None = None,
@@ -457,8 +460,14 @@ def _scuba_read_records(
     records = []
     window = {}
     if collector == "google_breach_events":
-        window = scuba_event_window(section, rows) if isinstance(section, dict) else None
+        window = scuba_event_window(section, rows, derive=False) if isinstance(section, dict) else None
         complete = complete and window is not None
+        removal = [row for row in coverage_rows if row.get("collector") == collector and row.get("name") == _BREACH_REMOVE_STREAM]
+        # The removal stream alone decides whether a still-active claim can be made; offline there are no coverage
+        # rows, so the whole read has to be complete.
+        removal_complete = readable and window is not None and (
+            all(row.get("status") == "ok" and row.get("collection_truncated") is not True for row in removal)
+            if removal else complete)
         for activity in rows:
             for event in activity["events"]:
                 params = {parameter["name"]: parameter for parameter in event["event_parameters"]}
@@ -489,8 +498,9 @@ def _scuba_read_records(
                 "google_sso_assignment", source, str(len(records) + 1), target_org_unit=row.get("targetOrgUnit"),
                 target_group=row.get("targetGroup"), sso_mode=row["ssoMode"],
             ))
+    extra = {"removal_stream_complete": removal_complete} if collector == "google_breach_events" else {}
     records.append(_record(f"{collector}_read_state", source, "read_state",
-                           complete=complete, record_count=len(records), **(window or {})))
+                           complete=complete, record_count=len(records), **(window or {}), **extra))
     return records
 
 

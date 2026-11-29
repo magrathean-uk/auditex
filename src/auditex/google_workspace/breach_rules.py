@@ -68,8 +68,33 @@ def _broad_scope(scope: str) -> bool:
     return text in _MAIL_SCOPES or any(term in text for term in _BROAD_SCOPE_TERMS) or text.endswith(_FULL_DRIVE_SUFFIXES)
 
 
+# The read ends when collection ends, a little before the rules run; a removal event can only be missed in that gap.
+_COVERAGE_TOLERANCE = timedelta(hours=1)
+
+
+def _removal_coverage_gap(snapshot: dict[str, Any], now: datetime) -> str | None:
+    """Why ``REMOVE_API_CLIENT_ACCESS`` events are not known to be read through ``now``; ``None`` when they are."""
+    states = [row for row in _records(snapshot, "google_breach_events") if row.get("kind") == "google_breach_events_read_state"]
+    if not states:
+        return "read_state_missing"
+    state = states[-1]
+    end = _parse_time(state.get("window_end"))
+    if state.get("removal_stream_complete") is not True:
+        return "removal_stream_incomplete"
+    if end is None:
+        return "read_window_missing"
+    if end < now - _COVERAGE_TOLERANCE:
+        return "read_ended_before_evaluation"
+    return None
+
+
 def dwd_client_authorized(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
-    """An API client authorised for domain-wide delegation in the window and not removed afterwards."""
+    """An API client authorised for domain-wide delegation in the window and not removed afterwards.
+
+    "Not removed" is claimed (``current_grant_status`` ``active``) only when the ``REMOVE_API_CLIENT_ACCESS`` stream
+    was read in full through the evaluation time; otherwise the finding stands on the authorise event and the
+    current status is ``not_assessed`` with the coverage reason.
+    """
     from . import findings as gws
 
     by_client: dict[str, list[dict[str, Any]]] = {}
@@ -77,6 +102,7 @@ def dwd_client_authorized(snapshot: dict[str, Any], *, now: datetime, window_day
         if event.get("event") in ("AUTHORIZE_API_CLIENT_ACCESS", "REMOVE_API_CLIENT_ACCESS") and event.get("client_id"):
             by_client.setdefault(str(event["client_id"]), []).append(event)
     out: list[dict[str, Any]] = []
+    gap = _removal_coverage_gap(snapshot, now)
     for client_id, events in sorted(by_client.items()):
         timed = sorted(((when, event) for event in events if (when := _parse_time(event.get("event_time")))),
                        key=lambda pair: (pair[0], pair[1].get("event") == "AUTHORIZE_API_CLIENT_ACCESS"))
@@ -97,8 +123,10 @@ def dwd_client_authorized(snapshot: dict[str, Any], *, now: datetime, window_day
             section="google_breach_events",
             record=recent[-1],
             description=(
-                "An API client was granted domain-wide delegation in the breach window and has not been removed. "
-                "Delegation lets the client act as any user for the scopes granted and survives password resets."
+                "An API client was granted domain-wide delegation in the breach window"
+                + (" and has not been removed. " if gap is None else
+                   ". Whether it is still active is not assessed: the removal events were not read through the run. ")
+                + "Delegation lets the client act as any user for the scopes granted and survives password resets."
             ),
             remediation=(
                 "Confirm the client id belongs to an approved integration. Remove an unknown client under Security, "
@@ -109,6 +137,8 @@ def dwd_client_authorized(snapshot: dict[str, Any], *, now: datetime, window_day
                 "authorised_at": recent[-1].get("event_time"),
                 "scopes": scopes,
                 "window_days": window_days,
+                "current_grant_status": "active" if gap is None else "not_assessed",
+                **({"coverage_reason": gap} if gap else {}),
             },
             finding_id=f"google.breach_dwd_client_authorized:{client_id}",
             affected_objects=[client_id],
