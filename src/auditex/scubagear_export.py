@@ -215,6 +215,14 @@ def load_export(path: str | Path) -> LoadedExport:
     """Strictly parse at most 64 MiB; one ScubaGear null-array repair is allowed."""
     try:
         payload = read_guarded_bytes(path, field="input", max_bytes=_MAX_EXPORT_BYTES)
+    except (UnicodeError, json.JSONDecodeError, RecursionError, KeyError, TypeError, OverflowError, ValueError):
+        raise ValueError(_INVALID) from None
+    return _load_payload(payload)
+
+
+def _load_payload(payload: bytes) -> LoadedExport:
+    """:func:`load_export` after the read: the same strict parse of the bytes, shared with the in-memory entry point."""
+    try:
         if len(payload) > _MAX_EXPORT_BYTES:
             raise ValueError(_INVALID)
         text = payload.decode("utf-8-sig")
@@ -291,6 +299,44 @@ def load_export(path: str | Path) -> LoadedExport:
                             whole_digest=sha256(_canonical_export(raw).encode()).hexdigest())
     except (UnicodeError, json.JSONDecodeError, RecursionError, KeyError, TypeError, OverflowError, ValueError):
         raise ValueError(_INVALID) from None
+
+
+def record_verdict(record: dict[str, Any]) -> dict[str, str]:
+    """``{"verdict", "reason_code"}`` of one assessed policy row, as the parity tool reads an assessment: a value-rule
+    answer is met, not_met, not_applicable or not_assessed with its catalogue reason; any other row is not_assessed
+    with the writer's reason."""
+    from azure_tenant_audit.scuba_assessment import value_rule_verdict
+    detail = record.get("rule_precheck")
+    if record["reason"] != "rule_precheck" or not isinstance(detail, dict):
+        return {"verdict": "not_assessed", "reason_code": str(record["reason"])}
+    try:
+        verdict = value_rule_verdict(record)
+    except (ValueError, StopIteration):
+        return {"verdict": "invalid", "reason_code": "invalid_row"}
+    return {"verdict": verdict, "reason_code": str(detail.get("reason_code", detail["class"]))}
+
+
+def assess_export_in_memory(document: dict[str, Any], *, policies: list[str] | None = None,
+                            max_items: int = 40, max_chars: int = 12000) -> dict[str, dict[str, str]]:
+    """Assess a ScubaGear export held in memory: the file-based path's parse, projection and value rules, with no
+    file read, output directory, scope check, explainer or sidecar. Returns ``{policy_id: record_verdict(row)}``.
+
+    ``document`` is a provider export or a ScubaGear result (``Raw`` plus ``MetaData``), as ``load_export`` takes.
+    Its verdicts equal those of ``assess_scubagear_export`` on the same document."""
+    from azure_tenant_audit.scuba_assessment import policy_catalogue
+
+    from .rule_assessment import _assess_policies, _selected_policies
+    try:
+        payload = json.dumps(document, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError):
+        raise ValueError(_INVALID) from None
+    loaded = _load_payload(payload)
+    catalogue = policy_catalogue()
+    selected = _selected_policies(catalogue, policies)
+    projection, _extras = project_export(loaded, catalogue["policies"], redact=True,
+                                         max_items=max_items, max_chars=max_chars)
+    records = _assess_policies(projection, selected, catalogue, "1970-01-01T00:00:00+00:00", baseline={})
+    return {record["policy_id"]: record_verdict(record) for record in records}
 
 
 def load_results(path: str | Path) -> tuple[Any, str]:

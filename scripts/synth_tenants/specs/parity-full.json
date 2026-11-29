@@ -1,0 +1,25 @@
+{
+  "description": "Full parity sweep, pass 1 (plan D6): 100,000 tenants per provider on the uniform 40/40/20 mix. Pass 2 is a generated spec with boosts for uncovered cells. Run in shards with synth-tenants.py parity --shard i/n.",
+  "specs": [
+    {
+      "family": "parity",
+      "seed": 7101,
+      "provider": "m365",
+      "count": 100000,
+      "as_of": "2026-11-25",
+      "users": [20, 60],
+      "mix": {"pool": 0.4, "default": 0.4, "boundary": 0.2},
+      "clean_every": 20
+    },
+    {
+      "family": "parity",
+      "seed": 7102,
+      "provider": "gws",
+      "count": 100000,
+      "as_of": "2026-11-25",
+      "users": [20, 60],
+      "mix": {"pool": 0.4, "default": 0.4, "boundary": 0.2},
+      "clean_every": 20
+    }
+  ]
+}
