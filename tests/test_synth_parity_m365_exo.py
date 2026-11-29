@@ -1,0 +1,145 @@
+"""Parity builders for the EXO, DNS and Security Suite sections: determinism, typing, boundary reach and the two views."""
+from __future__ import annotations
+
+import copy
+import importlib
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+from synth_tenants.parity import m365_exo, m365_security, model, pools  # noqa: E402
+from synth_tenants.spec import parse_parity_spec  # noqa: E402
+
+SPEC = json.loads((REPO / "scripts/synth_tenants/specs/parity-small.json").read_text(encoding="utf-8"))["specs"][0]
+RULES = json.loads((REPO / "configs/scuba-value-rules.json").read_text(encoding="utf-8"))["policies"]
+POLICIES = sorted(p for p in RULES if p.startswith(("MS.EXO.", "MS.SECURITYSUITE.")))
+MINE = {*m365_exo.EXO_SECTIONS, *m365_security.SECURITY_SECTIONS}
+# The export projection never reads a sharing policy (scubagear_export raises Unavailable for it), so EXO 6.1 and 6.2
+# are the one lane B difference every tenant shows: a projection lead for H3, not a generator defect.
+EXPORT_WITHHELD = {"MS.EXO.6.1v1", "MS.EXO.6.2v1"}
+
+
+@pytest.fixture(scope="module")
+def m365_pools() -> pools.Pools:
+    return pools.load_pools("m365")
+
+
+@pytest.fixture(scope="module")
+def spec():
+    return parse_parity_spec(SPEC)
+
+
+def test_builders_register_and_cover_the_33_policies() -> None:
+    assert "m365_exo" in model.load_builders() and "m365_security" in model.load_builders()
+    registered = {entry.section for entry in model.REGISTRY.entries("m365")}
+    needed = {s for p in POLICIES for s in RULES[p]["sections"]} - {"scuba_config"}
+    assert len(POLICIES) == 33 and needed <= registered and MINE <= registered
+
+
+def test_operation_table_matches_the_defender_adapters() -> None:
+    defender = importlib.import_module("auditex.scuba_adapters_defender")
+    expected = {s: name for s, (name, _) in {**defender.SECTION_KEYS, **defender.IPPS_SECTION_KEYS}.items()}
+    assert m365_security.OPERATIONS == expected
+
+
+def test_models_are_byte_identical_and_clean_tenants_keep_their_types(spec, m365_pools) -> None:
+    first = [model.build_model(spec, i, m365_pools) for i in range(30)]
+    assert [m.line() for m in first] == [model.build_model(spec, i, m365_pools).line() for i in range(30)]
+    for tenant in (m for m in first if m.clean):
+        assert MINE <= set(tenant.sections) | set(m365_security.DEFENDER_ONLY)
+        for name in m365_security.LICENCE_SECTIONS:
+            assert isinstance(tenant.sections[name], bool)
+        for name, rows in tenant.sections.items():
+            if name in m365_security.LICENCE_SECTIONS:
+                continue
+            assert isinstance(rows, list) and all(isinstance(r, dict) for r in rows), name
+            assert all(isinstance(r.get(k), str) for r in rows for k in m365_exo.IDENTITY_KEYS if k in r), name
+
+
+def test_boundary_draws_reach_the_new_sections(spec, m365_pools) -> None:
+    models = [model.build_model(spec, i, m365_pools) for i in range(100)]
+    hits = {(d["section"], d["mutator"]) for m in models if not m.clean for d in m.draws if d["origin"] == "boundary"}
+    assert {s for s, _ in hits} >= {"spf_records", "dmarc_records", "anti_phish_policies", "protection_alerts"}
+    assert len({mutator for _, mutator in hits}) >= 8
+    # a licence flag is only ever a boolean: the sample derives it from collector operations, which hold no junk
+    assert all(isinstance(m.sections[n], bool) for m in models for n in m365_security.LICENCE_SECTIONS if n in m.sections)
+
+
+def test_without_licences_the_defender_sections_are_absent_and_the_dlp_lists_empty(spec, m365_pools) -> None:
+    clean = next(model.build_model(spec, i, m365_pools) for i in range(0, 100, 5))
+    sections = _unlicensed(clean.sections)
+    sample = m365_security.sample_view(sections)["exchange_policy"]
+    for name in ("atpPolicyForO365", "atpProtectionPolicyRules", "dlpCompliancePolicies", "dlpComplianceRules"):
+        assert sample[name]["error_class"] == "license_required" and sample[name]["value"] == []
+    assert sample["dlpLicense"]["value"] == [{"Count": 0}]
+    assert not set(m365_security.DEFENDER_ONLY) & m365_security.export_view(sections).keys()
+
+
+def _unlicensed(sections: dict) -> dict:
+    sections = copy.deepcopy(sections)
+    sections.update(defender_license=False, defender_dlp_license=False, dlp_compliance_policies=[], dlp_compliance_rules=[])
+    for name in m365_security.DEFENDER_ONLY:
+        sections.pop(name, None)
+    return sections
+
+
+def _lane_b(tmp: Path, sections: dict) -> dict:
+    """Replay the sample view offline, assess the run and the export view, and return both per-policy verdicts."""
+    import logging
+
+    from auditex import scuba_projection as projection
+    from auditex import scubagear_export as export
+    from auditex.rule_assessment import assess_run, assess_scubagear_export
+    from azure_tenant_audit import cli
+
+    logging.disable(logging.CRITICAL)
+    sample = json.loads((REPO / "examples/demo_tenant/demo_tenant.json").read_text(encoding="utf-8"))
+    for key, value in m365_exo.merge_views(m365_exo.sample_view(sections), m365_security.sample_view(sections)).items():
+        sample.setdefault(key, {}).update(value)
+    (tmp / "sample.json").write_text(json.dumps(sample), encoding="utf-8")
+    assert cli.main([
+        "--offline", "--as-of", "2026-11-25", "--sample", str(tmp / "sample.json"),
+        "--tenant-name", "synth", "--run-name", "r", "--out", str(tmp / "runs"),
+    ]) == 0
+    run = tmp / "runs" / "synth-r"
+    assert json.loads((run / "validation.json").read_text(encoding="utf-8"))["valid"] is True
+    exported = m365_exo.merge_views(m365_exo.export_view(sections), m365_security.export_view(sections))
+    (tmp / "export.json").write_text(json.dumps(exported), encoding="utf-8")
+    export.load_export(tmp / "export.json")
+    reports = {
+        "sample": projection.project_run(run, redact=False).report["sections"],
+        "export": export.project_export(export.load_export(tmp / "export.json"), {
+            p: RULES[p] for p in POLICIES}, redact=False)[0].report["sections"],
+    }
+
+    def verdicts(document: dict) -> dict:
+        out = {}
+        for record in document["policies"]:
+            claim = {c["id"]: c for c in record["claims"]}["requirement_met"]
+            out[record["policy_id"]] = (claim["status"], claim["value"])
+        return out
+
+    return {
+        "sample": verdicts(assess_run(run, policies=POLICIES)),
+        "export": verdicts(assess_scubagear_export(tmp / "export.json", tmp / "out", policies=POLICIES)),
+        "reports": reports,
+    }
+
+
+def test_clean_tenants_replay_to_a_valid_bundle_and_both_views_agree(tmp_path, spec, m365_pools) -> None:
+    clean = [model.build_model(spec, i, m365_pools) for i in (0, 5, 10)]
+    cases = [(f"t{m.index}", m.sections) for m in clean] + [("unlicensed", _unlicensed(clean[0].sections))]
+    shaped = [s for s in MINE if s in {"accepted_domains", "dkim_config", "dkim_records", "dmarc_records", "org_config",
+                                       "spf_records", "transport_config"}]
+    for name, sections in cases:
+        (tmp_path / name).mkdir()
+        result = _lane_b(tmp_path / name, sections)
+        differing = {p for p in POLICIES if result["sample"][p] != result["export"][p]}
+        assert differing <= EXPORT_WITHHELD, (name, sorted(differing))
+        for section in shaped:  # the sections with pack shape digests are projected on both paths
+            assert result["reports"]["sample"][section]["status"] == "projected", (name, section)
+            assert result["reports"]["export"][section]["status"] == "projected", (name, section)
