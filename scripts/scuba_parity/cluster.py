@@ -1,0 +1,64 @@
+"""Cluster non-agreement rows by signature (plan D10): thousands of identical rows become a few dozen clusters.
+
+A judgement row's signature is (lane, policy, our verdict and cell, CISA class, ReportDetails template hash); a lane B
+row's is (lane, policy, the two paths' cells); a harness row's is (stage, normalised error). The cluster id is a hash of
+the signature, so the same rows always give the same ids. Examples are the lowest tenant indexes, so a regeneration
+gives the same list.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable
+from typing import Any
+
+EXAMPLES = 5
+_DIGITS = re.compile(r"\d+")
+
+
+def error_shape(text: str) -> str:
+    """An error text without numbers, so one defect is one cluster whatever index or count it carried."""
+    return _DIGITS.sub("#", text)[:160]
+
+
+def signature(row: dict[str, Any]) -> dict[str, Any]:
+    kind = row["kind"]
+    if kind == "judgement":
+        return {"lane": "A", "provider": row["provider"], "policy": row["policy"], "cell": row["cell"],
+                "cisa": row["theirs"]["class"], "template": row["theirs"]["template"]}
+    if kind == "lane_b":
+        return {"lane": "B", "provider": row["provider"], "policy": row["policy"], "cell": row["cell"],
+                "other": row["other_cell"]}
+    if kind == "harness":
+        return {"lane": "harness", "provider": row["provider"], "stage": row["stage"], "error": error_shape(row["error"])}
+    raise ValueError(f"unknown row kind {kind!r}")
+
+
+def cluster_id(sig: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(sig, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()[:12]
+
+
+def cluster(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Clusters, largest first (ties by id). Each: id, signature, count, categories, tenants, examples."""
+    found: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        sig = signature(row)
+        key = cluster_id(sig)
+        item = found.setdefault(key, {"id": key, "signature": sig, "count": 0, "categories": {}, "kinds": {},
+                                      "tenants": set(), "examples": {}})
+        item["count"] += 1
+        label = row.get("category", row["kind"])
+        item["categories"][label] = item["categories"].get(label, 0) + 1
+        for did in row.get("divergences", []):
+            item["kinds"][did] = row.get("divergence_kinds", {}).get(did, "intended")
+        item["tenants"].add((row["seed"], row["index"]))
+        item["examples"].setdefault((row["seed"], row["index"]), row)
+    out = []
+    for item in found.values():
+        examples = [{"seed": s, "index": i} for s, i in sorted(item["examples"])[:EXAMPLES]]
+        out.append({"id": item["id"], "signature": item["signature"], "count": item["count"],
+                    "categories": dict(sorted(item["categories"].items())),
+                    "documented": dict(sorted(item["kinds"].items())), "tenants": len(item["tenants"]),
+                    "examples": examples})
+    return sorted(out, key=lambda c: (-c["count"], c["id"]))

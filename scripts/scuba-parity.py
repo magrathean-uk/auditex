@@ -27,6 +27,27 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from scuba_parity.compare import (  # noqa: E402,F401  (re-exported: the tests and tool callers read them here)
+    AUDITEX_VERDICTS,
+    CATEGORIES,
+    CISA_CLASSES,
+    CISA_DECIDED,
+    CISA_OVERLAYS,
+    CISA_RESULTS,
+    DIVERGENCE_CISA,
+    GWS_ID,
+    INVALID_CODE,
+    INVALID_ROW,
+    MS_ID,
+    ORIGINAL_RESULT_FIELDS,
+    REASON_CODE,
+    categorise,
+    classify,
+    matching_divergences,
+    validate_divergence_entries,
+)
 
 from azure_tenant_audit.argument_parser import build_argument_parser  # noqa: E402
 
@@ -36,9 +57,6 @@ OUTPUT_JSON, OUTPUT_MD = "scuba-parity.json", "scuba-parity.md"
 OUTPUT_SCHEMA = "auditex-scuba-parity/2"
 REPAIR_MARKER = "__scuba_parity_repair_marker_7c2e__"
 
-MS_ID = re.compile(r"MS\.[A-Z]+\.\d+\.\d+v\d+", re.ASCII)
-GWS_ID = re.compile(r"GWS\.[A-Z]+\.\d+\.\d+v\d+", re.ASCII)
-REASON_CODE = re.compile(r"[a-z][a-z0-9_.]{0,63}", re.ASCII)
 VERSION = re.compile(r"\d+(?:\.\d+){1,3}", re.ASCII)
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 PRECHECK_CLASSES = frozenset({"closed_gate", "absent_section", "absent_field", "empty_required_list", "value_rule"})
@@ -65,44 +83,8 @@ TOOLS = {
 # disagreement until it is explained against the exact rule revision, and an entry is added only with that proof.
 RELEASE_DELTAS: dict[str, tuple[dict[str, Any], ...]] = {"ScubaGear": (), "ScubaGoggles": ()}
 
-# The CISA "Result" literals, mapped explicitly. pass and fail are decisions; every other class is not.
-# Warning is a SHOULD (or MAY) requirement not met: the same answer as Auditex not_met.
-CISA_RESULTS = {
-    "Pass": "pass",
-    "Fail": "fail",
-    "Warning": "fail",
-    "N/A": "manual",                        # 3rd Party or Not-Implemented criticality: a manual check
-    "No events found": "no_events",         # ScubaGoggles: no log event for the setting
-    "Error": "error",                       # missing commands, failed prerequisite or malformed description
-    "Error - Test results missing": "error",
-    "-": "deleted",                         # ScubaGear: a deleted control
-}
-# Rows whose displayed Result is an operator overlay. The tool's own verdict is in the original-result field.
-CISA_OVERLAYS = {"Omitted": "omitted", "Incorrect result": "annotated_incorrect"}
-ORIGINAL_RESULT_FIELDS = ("OriginalResult", "OmittedEvaluationResult")
-CISA_DECIDED = frozenset({"pass", "fail"})
-# The CISA classes a divergence entry may name: the decisions, a manual check (ScubaGear N/A) and no events
-# (ScubaGoggles). Error, deleted, overlay and conflicting rows are never a documented divergence.
-DIVERGENCE_CISA = frozenset({"pass", "fail", "manual", "no_events"})
-CISA_CLASSES = frozenset(CISA_RESULTS.values()) | frozenset(CISA_OVERLAYS.values()) | {"conflicting_rows"}
-
-AUDITEX_VERDICTS = ("met", "not_met", "not_applicable", "not_assessed")
 RULE_REASONS = {"rule_not_implemented", "policy_not_in_catalogue"}
 NOT_A_RULE_ANSWER = "not_a_rule_answer"
-INVALID_ROW, INVALID_CODE = "invalid", "row_invalid"
-
-CATEGORIES = (
-    "disagreement",                 # both decided, opposite answers, not documented: needs a look
-    "auditex_row_invalid",          # the Auditex row fails the writer's own checks: unusable, never a verdict
-    "auditex_not_assessed",         # CISA decided, Auditex did not: unknown is not safe, but find out why
-    "auditex_decided",              # CISA could not decide, Auditex did
-    "documented_divergence",        # a non-agreement that matches a documented D row
-    "release_delta",                # a non-agreement matching a cited release-delta pair of the pinned release
-    "cisa_only",                    # policy id only in the CISA result
-    "auditex_only",                 # policy id only in the Auditex assessment
-    "neither_decided",              # both sides undecided
-    "agree",
-)
 
 MESSAGES = {
     "cisa": "the CISA result file is not a readable ScubaGear or ScubaGoggles result",
@@ -536,58 +518,11 @@ def load_divergences(path: Path = DIVERGENCE_FILE) -> list[dict[str, Any]]:
     sources, entries = document.get("sources"), document.get("entries")
     if not isinstance(sources, dict) or not isinstance(entries, list):
         raise ParityError("divergences")
-    def strings(value: Any, allowed: Any) -> bool:
-        """A non-empty list of strings, each allowed; types are checked before any set or regex use."""
-        return (isinstance(value, list) and bool(value) and all(isinstance(item, str) for item in value)
-                and all(allowed(item) for item in value))
-
-    for entry in entries:
-        ok = (isinstance(entry, dict)
-              and set(entry) in ({"policy_id", "id", "cite", "cisa", "auditex"},
-                                 {"policy_id", "id", "cite", "cisa", "auditex", "reason_codes"})
-              and isinstance(entry["policy_id"], str)
-              and bool(MS_ID.fullmatch(entry["policy_id"]) or GWS_ID.fullmatch(entry["policy_id"]))
-              and isinstance(entry["id"], str) and re.fullmatch(r"D\d{1,3}", entry["id"]) is not None
-              and isinstance(entry["cite"], str) and entry["cite"].split(" ", 1)[0] in sources
-              and entry["cite"].endswith(" " + entry["id"])
-              and strings(entry["cisa"], DIVERGENCE_CISA.__contains__)
-              and strings(entry["auditex"], set(AUDITEX_VERDICTS).__contains__)
-              and ("reason_codes" not in entry
-                   or strings(entry["reason_codes"], lambda code: REASON_CODE.fullmatch(code) is not None)))
-        if not ok:
-            raise ParityError("divergences")
+    try:
+        validate_divergence_entries(entries, sources)
+    except ValueError:
+        raise ParityError("divergences") from None
     return entries
-
-
-def matching_divergences(entries: list[dict[str, Any]], policy_id: str, cisa: str, auditex: str,
-                         reason_code: str) -> list[str]:
-    found = {entry["id"] for entry in entries
-             if entry["policy_id"] == policy_id and cisa in entry["cisa"] and auditex in entry["auditex"]
-             and ("reason_codes" not in entry or reason_code in entry["reason_codes"])}
-    return sorted(found, key=lambda did: int(did[1:]))
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Comparison
-
-
-def categorise(cisa: str, auditex: str, divergences: list[str], release_delta: bool = False) -> str:
-    if auditex == INVALID_ROW:
-        return "auditex_row_invalid"
-    cisa_decided, auditex_decided = cisa in CISA_DECIDED, auditex != "not_assessed"
-    if (cisa == "pass" and auditex in {"met", "not_applicable"}) or (cisa == "fail" and auditex == "not_met"):
-        return "agree"
-    if not cisa_decided and not auditex_decided:
-        return "neither_decided"
-    if divergences:
-        return "documented_divergence"
-    if release_delta:
-        return "release_delta"
-    if cisa_decided and not auditex_decided:
-        return "auditex_not_assessed"
-    if auditex_decided and not cisa_decided:
-        return "auditex_decided"
-    return "disagreement"
 
 
 def check_platform(cisa: dict[str, Any], auditex: dict[str, dict[str, str]]) -> None:
@@ -613,13 +548,8 @@ def compare(cisa: dict[str, Any], auditex: dict[str, dict[str, str]], entries: l
         elif a is None:
             row["category"] = "cisa_only"
         else:
-            row["divergences"] = matching_divergences(entries, policy_id, c["verdict"], a["verdict"],
-                                                      a["reason_code"])
-            delta = any(item["policy_id"] == policy_id and c["verdict"] in item["cisa"]
-                        and a["verdict"] in item["auditex"] for item in deltas)
-            row["category"] = categorise(c["verdict"], a["verdict"], row["divergences"], delta)
-            if row["category"] != "documented_divergence":
-                row["divergences"] = []
+            row["category"], row["divergences"] = classify(policy_id, c["verdict"], a["verdict"], a["reason_code"],
+                                                           entries, deltas)
         rows.append(row)
     counts = {category: sum(row["category"] == category for row in rows) for category in CATEGORIES}
     return {"schema": OUTPUT_SCHEMA, "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat(),

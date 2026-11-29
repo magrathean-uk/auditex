@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""SCuBA parity sweep: judge generated tenants with Auditex and with the pinned CISA tools; internal, not shipped.
+
+    scuba-parity-sweep.py run    --spec parity-small.json --provider gws --shard 0/8 --out DIR [--limit N]
+    scuba-parity-sweep.py report --out DIR [--minimise N] [--rego-coverage] [--unreachable FILE]
+
+``run`` writes one shard (counts per policy, cell and CISA class, every non-agreement and harness row, timings) under
+``DIR/<provider>/shard-I-of-N``. ``report`` merges every shard under DIR, clusters the rows, optionally minimises a
+reproducer per cluster and measures Rego line coverage on a 1% sample, and writes ``clusters.json``, ``coverage.json``,
+``summary.json`` and ``summary.md``. Tenants are never stored; they regenerate from the spec's seed and index.
+
+Local files only; upstream runs offline (batched OPA, the ScubaGoggles driver in its own network-blocked subprocess).
+The checkouts, OPA and the driver venv come from flags or AUDITEX_TEST_SCUBAGEAR, AUDITEX_TEST_SCUBAGOGGLES,
+AUDITEX_TEST_SCUBAGOGGLES_VENV and AUDITEX_TEST_OPA. No flag here carries a secret.
+
+Exit codes: 0 done; 1 ``report --strict`` found an open item; 2 unusable input.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from scuba_parity import cluster as clustering  # noqa: E402
+from scuba_parity import coverage, summary, sweep  # noqa: E402
+from scuba_parity.pins import (  # noqa: E402
+    GOGGLES_REGO_SHA256,
+    OPA_VERSION,
+    SCUBAGEAR_COMMIT,
+    SCUBAGOGGLES_COMMIT,
+)
+from synth_tenants.parity import model as pmodel  # noqa: E402
+from synth_tenants.parity.pools import PoolError, load_pools  # noqa: E402
+from synth_tenants.parity.shard import parse_shard  # noqa: E402
+from synth_tenants.spec import SpecError, parse_parity_spec  # noqa: E402
+
+DIVERGENCE_FILE = Path(__file__).with_name("scuba-parity-divergences.json")
+PROVIDERS = ("m365", "gws")
+SAMPLE_EVERY = coverage.SAMPLE_EVERY
+
+
+class SweepError(Exception):
+    """An unusable input; the message never carries tenant data."""
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def tools(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument("--opa", type=Path, default=os.getenv("AUDITEX_TEST_OPA"), help="pinned OPA 1.20.2 binary")
+        sub.add_argument("--scubagear", type=Path, default=os.getenv("AUDITEX_TEST_SCUBAGEAR"),
+                         help="ScubaGear checkout at the pinned commit")
+        sub.add_argument("--scubagoggles", type=Path, default=os.getenv("AUDITEX_TEST_SCUBAGOGGLES"),
+                         help="ScubaGoggles checkout at the pinned commit")
+        sub.add_argument("--goggles-venv", type=Path, default=os.getenv("AUDITEX_TEST_SCUBAGOGGLES_VENV"),
+                         help="the driver venv built by goggles_driver.py venv")
+
+    run = commands.add_parser("run", allow_abbrev=False, help="judge one shard of a parity spec")
+    run.add_argument("--spec", type=Path, required=True, help="parity spec JSON: one spec, or a file with 'specs'")
+    run.add_argument("--provider", choices=PROVIDERS, required=True)
+    run.add_argument("--shard", default="0/1", help="slice i/n of the index range (default 0/1)")
+    run.add_argument("--out", type=Path, required=True, help="sweep directory (shards of one run share it)")
+    run.add_argument("--limit", type=int, help="judge only the first N tenants of the shard (pilots, tests)")
+    run.add_argument("--batch", type=int, default=200, help="tenants per upstream batch (default 200)")
+    run.add_argument("--other-every", type=int, default=1,
+                     help="run lane B on every Nth tenant index (default 1: all)")
+    tools(run)
+    report = commands.add_parser("report", allow_abbrev=False, help="merge shards, cluster, minimise, summarise")
+    report.add_argument("--out", type=Path, required=True)
+    report.add_argument("--minimise", type=int, default=0, metavar="N",
+                        help="write a minimised reproducer for the N largest open clusters of each provider")
+    report.add_argument("--minimise-tests", type=int, default=150, help="pipeline runs allowed per reproducer")
+    report.add_argument("--rego-coverage", action="store_true", help="measure Rego line coverage on a 1%% sample")
+    report.add_argument("--unreachable", type=Path, help="JSON list of 'policy|verdict/reason' cells known unreachable")
+    report.add_argument("--strict", action="store_true", help="exit 1 when any item is open")
+    tools(report)
+    return parser
+
+
+def load_spec(path: Path, provider: str) -> tuple[dict[str, Any], Any]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise SweepError("the spec cannot be read") from None
+    if isinstance(raw, dict) and isinstance(raw.get("specs"), list):
+        found = [item for item in raw["specs"] if isinstance(item, dict) and item.get("provider") == provider]
+        if len(found) != 1:
+            raise SweepError(f"the spec file holds {len(found)} specs for {provider}")
+        raw = found[0]
+    try:
+        spec = parse_parity_spec(raw)
+    except SpecError as exc:
+        raise SweepError(f"spec: {exc}") from None
+    if spec.provider != provider:
+        raise SweepError("the spec is for another provider")
+    return raw, spec
+
+
+def load_divergences() -> list[dict[str, Any]]:
+    from scuba_parity.compare import validate_divergence_entries
+    try:
+        document = json.loads(DIVERGENCE_FILE.read_text(encoding="utf-8"))
+        validate_divergence_entries(document["entries"], document["sources"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raise SweepError("the divergence map is invalid") from None
+    return document["entries"]
+
+
+def pins() -> dict[str, str]:
+    from auditex.scubagear_prune_proof import REGO_SHA256
+    table = json.dumps({"gear": sorted(REGO_SHA256.items()), "goggles": sorted(GOGGLES_REGO_SHA256.items())})
+    return {"scubagear": SCUBAGEAR_COMMIT[:12], "scubagoggles": SCUBAGOGGLES_COMMIT[:8], "opa": OPA_VERSION,
+            "rego_sha256": hashlib.sha256(table.encode()).hexdigest()[:16]}
+
+
+def _need(value: Path | None, what: str) -> Path:
+    if value is None:
+        raise SweepError(f"{what} is needed (flag or environment variable)")
+    return Path(value)
+
+
+def make_backends(provider: str, spec: Any, args: argparse.Namespace) -> sweep.Backends:
+    try:
+        return sweep.real_backends(provider, spec, opa=_need(args.opa, "OPA"),
+                                   scubagear=args.scubagear, scubagoggles=args.scubagoggles,
+                                   goggles_venv=args.goggles_venv)
+    except (ValueError, OSError) as exc:
+        raise SweepError(str(exc)) from None
+
+
+def _json_write(path: Path, document: Any) -> None:
+    path.write_text(json.dumps(document, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+
+
+def run_command(args: argparse.Namespace) -> int:
+    raw, spec = load_spec(args.spec, args.provider)
+    shard, shards = parse_shard(args.shard)
+    try:
+        pools = load_pools(spec.provider)
+    except PoolError as exc:
+        raise SweepError(f"pools: {exc}") from None
+    builders = pmodel.load_builders()
+    backends = make_backends(args.provider, spec, args)
+    header = {"spec": raw, "pins": pins(), "pool_id": pools.digest(), "builders": builders}
+    args.out.mkdir(parents=True, exist_ok=True)
+    held = args.out / f"run-{args.provider}.json"
+    if held.exists():
+        if json.loads(held.read_text(encoding="utf-8")) != header:
+            raise SweepError("this sweep directory holds a run with another spec, pins, pools or builders")
+    else:
+        _json_write(held, header)
+    shard_dir = args.out / args.provider / f"shard-{shard}-of-{shards}"
+    if shard_dir.exists() and any(shard_dir.iterdir()):
+        raise SweepError("the shard directory is not empty")
+    aggregate = sweep.run_shard(spec, shard, shards, backends, shard_dir, entries=load_divergences(), limit=args.limit,
+                                pools=pools, batch=args.batch, other_every=args.other_every)
+    print(json.dumps({"provider": args.provider, "shard": args.shard, "tenants": aggregate["tenants"],
+                      "rendered": aggregate["rendered"], "unrenderable": aggregate["unrenderable"],
+                      "harness": aggregate["harness"], "lane_b_differences": aggregate["lane_b_differences"]},
+                     sort_keys=True))
+    return 0
+
+
+def _rows(directory: Path) -> list[dict[str, Any]]:
+    out = []
+    for path in sorted(directory.glob("shard-*/rows.jsonl")):
+        out.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line)
+    return out
+
+
+def _regenerated(spec: Any, indexes: list[int], pools: Any, backends: sweep.Backends) -> list[Any]:
+    """Views of the sample tenants, regenerated from the spec; tenants that fail to render are skipped."""
+    views = []
+    for index in indexes:
+        try:
+            views.append(backends.render(pmodel.build_model(spec, index, pools)))
+        except Exception:  # noqa: BLE001 - a harness row already records it
+            continue
+    return [v for v in views if getattr(v, backends.needs) is not None]
+
+
+def rego_lines(provider: str, spec: Any, args: argparse.Namespace, backends: sweep.Backends) -> dict[str, Any]:
+    """Rego line coverage on every 100th tenant of the spec, one batched ``opa eval --coverage`` per package."""
+    pools = load_pools(spec.provider)
+    views = _regenerated(spec, list(range(0, spec.count, SAMPLE_EVERY)), pools, backends)
+    opa = _need(args.opa, "OPA")
+    parts = []
+    if provider == "m365":
+        rego = sweep.scubagear_rego(_need(args.scubagear, "the ScubaGear checkout"))
+        exports = [v.export for v in views]
+        for package, filename in sweep.M365_PACKAGES.items():
+            parts.append(coverage.rego_coverage(opa, package, [rego / f"{filename}.rego", rego / "Utils"], exports))
+    else:
+        from scuba_parity import goggles_driver as driver
+        checkout = _need(args.scubagoggles, "the ScubaGoggles checkout")
+        providers = driver.run_providers([v.sample for v in views], checkout=checkout,
+                                         python=driver.venv_python(_need(args.goggles_venv, "the driver venv")))
+        providers = [p for p in providers if "driver_error" not in p]
+        rego = checkout / "scubagoggles" / "rego"
+        for product in driver.PRODUCTS:
+            parts.append(coverage.rego_coverage(opa, product, [rego / f"{product.capitalize()}.rego", rego / "Utils.rego"],
+                                                providers))
+    return {**coverage.merge_rego(parts), "tenants": len(views)}
+
+
+def report_command(args: argparse.Namespace) -> int:
+    runs = sorted(args.out.glob("run-*.json"))
+    if not runs:
+        raise SweepError("no run found under the sweep directory")
+    entries = load_divergences()
+    kinds = {}
+    from scuba_parity.compare import divergence_kinds
+    kinds = divergence_kinds(entries)
+    unreachable = []
+    if args.unreachable:
+        try:
+            unreachable = json.loads(args.unreachable.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise SweepError("the unreachable list cannot be read") from None
+    aggregates, specs, all_clusters, cells_cov, rego_cov = {}, {}, [], {}, {}
+    headers = {}
+    for path in runs:
+        header = json.loads(path.read_text(encoding="utf-8"))
+        provider = header["spec"]["provider"]
+        headers[provider] = header
+        directory = args.out / provider
+        parts = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("shard-*/aggregate.json"))]
+        if not parts:
+            raise SweepError(f"no shard of {provider} found")
+        aggregates[provider] = summary.merge_aggregates(parts)
+        specs[provider] = {"seed": header["spec"]["seed"], "count": header["spec"]["count"],
+                           "as_of": header["spec"]["as_of"], "pool_id": header["pool_id"],
+                           "builders": header["builders"],
+                           "sha256": hashlib.sha256(json.dumps(header["spec"], sort_keys=True).encode()).hexdigest()[:16]}
+        rows = _rows(directory)
+        found = clustering.cluster(rows)
+        if args.minimise:
+            spec = parse_parity_spec(header["spec"])
+            backends = make_backends(provider, spec, args)
+            pools = load_pools(provider)
+            (args.out / "reproducers").mkdir(exist_ok=True)
+            wanted = [c for c in found if "documented_divergence" not in c["categories"]][:args.minimise]
+            for item in wanted:
+                result = sweep.minimise_cluster(item, spec, backends, pools=pools, tests=args.minimise_tests)
+                _json_write(args.out / "reproducers" / f"{provider}-{item['id']}.json", result)
+                item["reproducer"] = f"reproducers/{provider}-{item['id']}.json"
+        for item in found:
+            item["documented_kinds"] = sorted({kinds.get(d, "intended") for d in item["documented"]})
+        all_clusters.extend({**item, "provider": provider} for item in found)
+        cells_cov[provider] = coverage.cell_coverage(aggregates[provider]["cells"], coverage.catalogue_cells(provider),
+                                                     unreachable)
+        if args.rego_coverage:
+            spec = parse_parity_spec(header["spec"])
+            rego_cov[provider] = rego_lines(provider, spec, args, make_backends(provider, spec, args))
+        sections = _sections_of(provider)
+        boosts = coverage.pass2_boosts(cells_cov[provider], sections)
+        if boosts:
+            _json_write(args.out / f"pass2-spec-{provider}.json", {**header["spec"], "boosts": boosts})
+    harness = sum(1 for c in all_clusters if c["signature"]["lane"] == "harness")
+    brief = {"cells": {p: summary.coverage_brief(c) for p, c in cells_cov.items()},
+             "rego": {p: {k: v for k, v in c.items() if k != "files"} for p, c in rego_cov.items()}}
+    document = summary.summarise(aggregates, pins=pins(), specs=specs, coverage=brief, harness_clusters=harness)
+    _json_write(args.out / "clusters.json", all_clusters)
+    _json_write(args.out / "coverage.json", {"cells": cells_cov, "rego": rego_cov})
+    _json_write(args.out / "summary.json", document)
+    (args.out / "summary.md").write_text(summary.render_markdown(document), encoding="utf-8")
+    opened = sum(block["headline"]["open"] + block["harness_failures"] + block["lane_b"]["differences"]
+                 for block in document["providers"].values())
+    print(json.dumps({"providers": sorted(aggregates), "clusters": len(all_clusters), "open": opened,
+                      "publishable": all(b["publishable"] for b in document["providers"].values())}, sort_keys=True))
+    return 1 if args.strict and opened else 0
+
+
+def _sections_of(provider: str) -> dict[str, list[str]]:
+    if provider == "m365":
+        from azure_tenant_audit.value_rules import catalogue
+        policies = catalogue.catalogue()["policies"]
+    else:
+        from azure_tenant_audit.value_rules.gws import catalogue as gws_catalogue
+        policies = gws_catalogue.catalogue()["policies"]
+    return {policy: list(row["sections"]) for policy, row in policies.items()}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return run_command(args) if args.command == "run" else report_command(args)
+    except (SweepError, ValueError) as exc:
+        print(f"scuba-parity-sweep: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

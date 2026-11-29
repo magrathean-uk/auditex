@@ -1,5 +1,10 @@
 {
   "schema_version": 1,
+  "kinds": {
+    "intended": "Auditex differs on purpose (design, or unknown is not safe); the default for an entry with no kind",
+    "upstream_bug": "the upstream rule is wrong for this tenant state; the entry cites the Rego file and line and a reproducer",
+    "not_expressible": "a tenant state one side's input cannot hold; excluded from the parity figure's denominator but published"
+  },
   "sources": {
     "gws-design": "Auditex M13 design for SCuBA on Google Workspace (gws-scuba/design.md, owner records): section 8.3 rows D1-D10 and the 25 Nov 2026 addendum rows D11-D22 (cited as 8.3a); policy scope from its section 14 per-policy table (kind and not_assessed reasons)",
     "m365-spec": "Auditex value-rules spec v3.9.1 replay vectors (sha256 3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e): every vector whose disagreement reads 'expected: Dnn', grouped by policy and Dnn",
