@@ -2513,3 +2513,39 @@ def test_gmail_settings_requests_carry_fields_masks_without_owner_text() -> None
     for name in ("vacation", "sendAs", "filters"):
         assert "*" not in calls[name]["fields"]
     assert "isPrimary" in calls["sendAs"]["fields"] and "displayName" in calls["sendAs"]["fields"]
+
+
+def test_r3_an_unreadable_mailbox_address_keeps_its_proven_settings_findings(tmp_path: Path) -> None:
+    """R3: a replayed mailbox row whose address Google would never return (here a zero-width space) is a visible gap
+    (collector issue, partial, exit 1), but its readable settings are still evaluated under the placeholder object:
+    the forwarding filter stays high and POP stays medium (DEC-114, a proven finding is never softened)."""
+    from auditex.google_workspace.run import run_google_offline
+
+    mailbox = {
+        "userEmail": "fwd​@example.com",
+        "filters": [{"id": "f1", "action": {"forward": "drop@outside.example"}}],
+        "pop": {"accessWindow": "allMail"},
+        "imap": {"enabled": False},
+    }
+    sample = _sample_payload()
+    sample["google_gmail_settings"] = {"mailboxSettings": {"value": [mailbox]}}
+    sample_path = tmp_path / "google-sample.json"
+    sample_path.write_text(json.dumps(sample), encoding="utf-8")
+    rc = run_google_offline(sample_path=sample_path, out=tmp_path, tenant_name="Example", run_name="r3",
+                            domain="example.com", customer_id=None)
+    run_dir = tmp_path / "Example-r3"
+    manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
+    validation = json.loads((run_dir / "validation.json").read_text(encoding="utf-8"))
+    findings = json.loads((run_dir / "findings" / "findings.json").read_text(encoding="utf-8"))
+    assert (rc, manifest["overall_status"]) == (1, "partial")
+    assert validation["valid"] is True, validation["issues"]
+    by_rule = {item["rule_id"]: item for item in findings}
+    assert by_rule["google.gmail_filter_external_forwarding"]["severity"] == "high"
+    assert by_rule["google.gmail_pop_enabled"]["severity"] == "medium"
+    assert "google.gmail_imap_enabled" not in by_rule
+    assert "redacted:mailbox:unreadable-1" in json.dumps(by_rule["google.gmail_pop_enabled"])
+    issue = by_rule["google.collector_issue"]
+    assert issue["severity"] == "medium"
+    assert "no readable mailbox" in json.dumps(issue["returned_value"])
+    text = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in run_dir.rglob("*") if path.is_file())
+    assert "fwd​@example.com" not in text

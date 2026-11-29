@@ -28,7 +28,11 @@ from azure_tenant_audit.data_minimisation import (
 )
 from azure_tenant_audit.google_policy_schema import policy_enforced_at
 
-from .client import GMAIL_SERVICE_NOT_ENABLED, gmail_mail_service_not_enabled
+from .client import (
+    GMAIL_SERVICE_NOT_ENABLED,
+    gmail_mail_service_not_enabled,
+    gmail_settings_status,
+)
 from .collectors import (
     POLICY_SECTION_PROBLEMS,
     POLICY_TARGET_PROBLEMS,
@@ -814,17 +818,23 @@ def _two_step_records(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 def _mailbox_record(item: dict[str, Any], unreadable_index: int = 1) -> dict[str, Any]:
     """One ``google_mailbox_setting``; a user with no Gmail service keeps ``mail_service`` and no setting fields. A
-    row naming no readable mailbox keeps ``UNREADABLE_MAILBOX`` in place of its identifier and no setting field; its
-    record id is the placeholder numbered by its place among the unreadable rows (``unreadable-1``, ``unreadable-2``),
-    so two unreadable mailboxes in one read stay two records and never share a record key."""
+    row naming no readable mailbox keeps ``UNREADABLE_MAILBOX`` in place of its identifier; its record id is the
+    placeholder numbered by its place among the unreadable rows (``unreadable-1``, ``unreadable-2``), so two unreadable
+    mailboxes in one read stay two records and never share a record key. Such a row with a mail service marker or no
+    readable setting keeps no setting field; one whose settings were read keeps them under the placeholder (R3), so
+    their findings keep their own rule and severity against an opaque object, and ``mailbox_address`` says the
+    address was unreadable."""
     if not gmail_mailbox_identifier(item.get("userEmail")):
-        return _record(
-            "google_mailbox_setting",
-            "google_gmail_settings.mailboxSettings",
-            f"{UNREADABLE_MAILBOX}:unreadable-{unreadable_index}",
-            user_email=UNREADABLE_MAILBOX,
-            mail_service="unreadable",
-        )
+        placeholder = f"{UNREADABLE_MAILBOX}:unreadable-{unreadable_index}"
+        if "mailService" in item or gmail_settings_status(item)[0] == "failed":
+            return _record(
+                "google_mailbox_setting",
+                "google_gmail_settings.mailboxSettings",
+                placeholder,
+                user_email=UNREADABLE_MAILBOX,
+                mail_service="unreadable",
+            )
+        return _settings_record(item, placeholder, user_email=UNREADABLE_MAILBOX, mailbox_address="unreadable")
     if gmail_mail_service_not_enabled(item):
         return _record(
             "google_mailbox_setting",
@@ -843,11 +853,16 @@ def _mailbox_record(item: dict[str, Any], unreadable_index: int = 1) -> dict[str
             user_email=item.get("userEmail"),
             mail_service="unreadable",
         )
+    return _settings_record(item, str(item.get("userEmail")), user_email=item.get("userEmail"))
+
+
+def _settings_record(item: dict[str, Any], object_id: str, **identity: Any) -> dict[str, Any]:
+    """One ``google_mailbox_setting`` carrying the row's minimised settings and their read errors."""
     return _record(
         "google_mailbox_setting",
         "google_gmail_settings.mailboxSettings",
-        str(item.get("userEmail")),
-        user_email=item.get("userEmail"),
+        object_id,
+        **identity,
         auto_forwarding=item.get("autoForwarding"),
         auto_forwarding_error=item.get("autoForwarding_error") or {},
         filters=item.get("filters") or [],
