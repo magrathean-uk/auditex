@@ -175,7 +175,8 @@ def test_mail_ca_and_consent_gaps_are_not_assessed_and_an_empty_read_is_clear() 
     assert rows["m365.mail_forwarding_rule"]["status"] == "partial"
     assert "breach.inbox_rule_forward_and_hide:hide_state_unknown" in rows["m365.mail_forwarding_rule"]["limits"]
 
-    undated = {"kind": "conditional_access_policy", "id": "p", "state": "enabled"}
+    undated = {"kind": "conditional_access_policy", "id": "p", "state": "enabled",
+               "grant_controls": {"built_in_controls": ["mfa"]}, "non_break_glass_exclusions": ["user-1"]}
     snapshot = {**M365_SNAPSHOT, "conditional_access_graph": _section(undated), "break_glass_assessment": _section()}
     rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger))
     assert (rows["m365.ca_exclusion"]["status"], rows["m365.ca_exclusion"]["reason"]) == ("not_assessed", "modified_time_unavailable")

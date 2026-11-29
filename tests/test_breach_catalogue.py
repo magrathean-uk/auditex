@@ -151,3 +151,14 @@ def test_a_shorter_later_breach_window_is_laxer_and_a_longer_one_is_not() -> Non
     ]
     assert effective_rule_parameters(breach_window_days=21)["breach_window_days"] == 21
     assert google_rule_parameters(stale_user_days=90, stale_device_days=90)["breach_window_days"] == 30
+
+
+def test_the_ca_exclusion_breach_rule_depends_on_the_break_glass_list() -> None:
+    before = {"breach_window_days": 30, "break_glass_accounts": []}
+    after = {"breach_window_days": 30, "break_glass_accounts": ["excluded.admin-id"]}
+    assert rule_parameter_gap("breach.ca_exclusion_recent", before, after) == "rule_parameters_changed:break_glass_accounts"
+    assert rule_parameter_gap("breach.ca_exclusion_recent", before, {"breach_window_days": 30}) == (
+        "rule_parameters_unrecorded:break_glass_accounts")
+    assert rule_parameter_gap("breach.ca_exclusion_recent", before, dict(before)) is None
+    # Breach rules that never read the list are unaffected by it.
+    assert rule_parameter_gap("breach.sp_credential_added", before, after) is None

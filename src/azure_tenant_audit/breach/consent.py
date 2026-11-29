@@ -1,8 +1,9 @@
 """Breach sweep rule for high-scope OAuth consent to an unverified application (signal ``m365.consent_grant``).
 
 Reads ``application_consents`` (delegated grants only) and the client's ``service_principals`` record
-(``verified_publisher_state``, ``app_owner_organization_id``). Nothing is raised for a client whose publisher state or
-owner tenant was not read, or when this tenant's own id cannot be told: those are not assessed, never clear.
+(``verified_publisher_state``, ``app_owner_organization_id``), judged per high-risk grant. Nothing is raised for a
+grant whose client, publisher state or owner tenant was not read, or when this tenant's own id cannot be told: each
+such grant is a coverage gap (:func:`gaps`), never clear.
 """
 from __future__ import annotations
 
@@ -71,12 +72,53 @@ def _own_tenants(snapshot: dict[str, Any], owners: dict[str, str]) -> set[str]:
     }
 
 
+def _delegated_grants(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    return [row for row in _records(snapshot, "application_consents") if row.get("source_name") in (None, "oauth2PermissionGrants")]
+
+
+def _judge(snapshot: dict[str, Any]) -> tuple[list[tuple[dict[str, Any], dict[str, Any], str, list[str]]], list[str]]:
+    """Each risky delegated grant judged on its own client: (hits, ids of grants that could not be judged).
+
+    A hit is (grant, client, owner tenant, high-risk scopes). A grant with a high-risk scope cannot be judged when its
+    client principal was not read, or when the publisher state or owner tenant the verdict needs is unknown: a
+    verified publisher or a trusted owner (this tenant, Microsoft) clears a grant on its own, an unverified one needs
+    a known third-party owner. Every grant cannot be judged while this tenant's own id is unknown.
+    """
+    owners = _owner_tenants(snapshot)
+    own = _own_tenants(snapshot, owners)
+    trusted = own | _microsoft_tenants()
+    clients = {str(record["id"]): record for record in _records(snapshot, "service_principals") if record.get("id")}
+    risky = high_scopes()
+    hits: list[tuple[dict[str, Any], dict[str, Any], str, list[str]]] = []
+    unknown: list[str] = []
+    for grant in _delegated_grants(snapshot):
+        scopes = sorted({token for token in str(grant.get("scope") or "").split() if token} & risky)
+        if not scopes:
+            continue
+        client_id = str(grant.get("service_principal_id") or "")
+        client = clients.get(client_id)
+        owner = owners.get(client_id)
+        state = client.get("verified_publisher_state") if client is not None else None
+        if client is None or not own:
+            unknown.append(str(grant.get("id")))
+        elif state == "verified" or (owner is not None and owner in trusted):
+            continue
+        elif state != "unverified" or owner is None:
+            unknown.append(str(grant.get("id")))
+        else:
+            hits.append((grant, client, owner, scopes))
+    return hits, unknown
+
+
 def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
-    """Rule id to why it could not judge. Delegated grants with no registered application read (no own tenant to
-    tell a third party from) cannot be judged, and the rule raises nothing: that is a gap, not a clean read."""
-    grants = [row for row in _records(snapshot, "application_consents") if row.get("source_name") in (None, "oauth2PermissionGrants")]
+    """Rule id to why it could not judge: this tenant's own id unknown (no registered application read, so a third
+    party cannot be told), or a high-risk grant whose client, publisher state or owner tenant was not read. Either is
+    a gap, never a clean read; the rule still raises what it could judge."""
+    grants = _delegated_grants(snapshot)
     if grants and not _own_tenants(snapshot, _owner_tenants(snapshot)):
         return {RULE_ID: "own_tenant_unknown"}
+    if _judge(snapshot)[1]:
+        return {RULE_ID: "client_state_unknown"}
     return {}
 
 
@@ -85,25 +127,9 @@ def unverified_app_high_scope_consent(snapshot: dict[str, Any], *, now: datetime
     """A delegated grant of a high-risk scope to a third-party client with no verified publisher."""
     from .. import findings as core
 
-    owners = _owner_tenants(snapshot)
-    own = _own_tenants(snapshot, owners)
-    if not own:
-        return []
-    trusted = own | _microsoft_tenants()
-    clients = {str(record["id"]): record for record in _records(snapshot, "service_principals") if record.get("id")}
-    risky = high_scopes()
     findings = []
-    for grant in _records(snapshot, "application_consents"):
-        if grant.get("source_name") not in (None, "oauth2PermissionGrants"):
-            continue
+    for grant, client, owner, scopes in _judge(snapshot)[0]:
         client_id = str(grant.get("service_principal_id") or "")
-        client = clients.get(client_id)
-        scopes = sorted({token for token in str(grant.get("scope") or "").split() if token} & risky)
-        if not scopes or client is None or client.get("verified_publisher_state") != "unverified":
-            continue
-        owner = owners.get(client_id)
-        if owner is None or owner in trusted:
-            continue
         returned = {
             "high_risk_scopes": scopes,
             "consent_type": grant.get("consent_type"),

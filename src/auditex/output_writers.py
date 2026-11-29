@@ -127,6 +127,8 @@ SINK_INVENTORY: tuple[SinkEntry, ...] = (
     SinkEntry("auditex.cli:_explain_run", "private", "operator terminal: the local answer of the operator's own run and the model download progress"),
     SinkEntry("auditex.cli:_notice", "private", "operator terminal (stderr): local answer progress, the model download size and progress, and fixed status lines"),
     SinkEntry("azure_tenant_audit.adapters.powershell_graph:*", "private", "builds PowerShell text for a local command; no I/O of its own"),
+    SinkEntry("azure_tenant_audit.breach.consent:_judge", "private", "no I/O: a dict lookup on a normalised service-principal record named client, which the scan reads as a network get"),
+    SinkEntry("azure_tenant_audit.breach.consent:unverified_app_high_scope_consent", "private", "no I/O: a dict lookup on a normalised service-principal record named client, which the scan reads as a network get; the finding rows it returns are redacted like every other rule's"),
     SinkEntry("azure_tenant_audit.certificate_auth:_read_private_file", "private", "read-only O_RDONLY descriptor on the operator's certificate or password file; the scanner treats its flags as a write"),
     SinkEntry("azure_tenant_audit.cli:run_live", "private", "operator terminal: partial-workload notice contains only fixed collector names and status text"),
     SinkEntry("azure_tenant_audit.cli:run_offline", "private", "offline replay copy inside the run's raw directory"),

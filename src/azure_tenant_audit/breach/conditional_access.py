@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from . import register
-from ._build import finding, records, within_window
+from ._build import finding, parse_time, records, within_window
 
 SECTION = "conditional_access_graph"
 RULE_ID = "breach.ca_exclusion_recent"
@@ -23,12 +23,29 @@ def _policies(snapshot: dict[str, Any]) -> list[dict[str, Any]] | None:
     return [row for row in rows if row.get("kind") == "conditional_access_policy"]
 
 
+def _enforced(policy: dict[str, Any]) -> bool:
+    """An enabled policy (report-only is not enforced) with any grant control: a built-in control, an authentication
+    strength, a custom authentication factor or terms of use."""
+    grant = policy.get("grant_controls") if isinstance(policy.get("grant_controls"), dict) else {}
+    return policy.get("state") == "enabled" and any(
+        grant.get(key) for key in ("built_in_controls", "authentication_strength", "custom_auth_factors", "terms_of_use")
+    )
+
+
+def _relevant(policy: dict[str, Any]) -> bool:
+    return _enforced(policy) and bool(policy.get("non_break_glass_exclusions"))
+
+
 def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
-    """Rule id to the reason it was not assessed; absent means assessed."""
+    """Rule id to the reason it was not assessed; absent means assessed.
+
+    Recency is judged per policy: any enforced policy that excludes a non-emergency principal and has no readable
+    ``modifiedDateTime`` is a gap, whatever the other policies carry.
+    """
     policies = _policies(snapshot)
     if policies is None:
         return {RULE_ID: "section_absent"}
-    if policies and not any(policy.get("modified_date_time") for policy in policies):
+    if any(_relevant(policy) and parse_time(policy.get("modified_date_time")) is None for policy in policies):
         return {RULE_ID: "modified_time_unavailable"}
     return {}
 
@@ -37,14 +54,11 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
 def ca_exclusion_recent(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for policy in _policies(snapshot) or []:
-        grant = policy.get("grant_controls") if isinstance(policy.get("grant_controls"), dict) else {}
-        if policy.get("state") != "enabled" or not grant.get("built_in_controls"):
+        if not _relevant(policy):
             continue
         if not within_window(policy.get("modified_date_time"), now=now, window_days=window_days):
             continue
         excluded = policy.get("non_break_glass_exclusions") or []
-        if not excluded:
-            continue
         name = policy.get("display_name") or str(policy.get("id"))
         out.append(
             finding(

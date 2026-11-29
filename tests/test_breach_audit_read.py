@@ -107,7 +107,9 @@ def test_wrong_or_empty_activity_list_reads_not_assessed_and_sends_nothing() -> 
 def test_blocked_read_is_partial_and_rows_are_deduplicated() -> None:
     client = _AuditClient(fail={"Verify domain"})
     result = _run(client)
-    assert result.status == "partial"
+    # Only the breach row is partial: the collector (and the sign-in and directory-audit rules) is not.
+    assert result.status == "ok" and "breach audit read partial" in result.message
+    assert next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "partial"
     section = result.payload["breachAudits"]
     assert [a["status"] for a in section["activities"]].count("failed") == 1
     assert sum(1 for item in section["value"] if item["id"] == "Directory_evt-1") == 1
@@ -178,7 +180,7 @@ def test_retention_bounds_coverage_and_an_unknown_licence_reads_seven_days() -> 
     assert free["covered_start"] > free["window_start"]
     result = _run(_AuditClient())
     row = next(r for r in result.coverage if r["name"] == "breachAudits")
-    assert result.status == "partial" and row["status"] == "partial" and "retention is 7 days" in row["error"]
+    assert result.status == "ok" and row["status"] == "partial" and "retention is 7 days" in row["error"]
     window = _window(build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"security": result.payload})
                      ["breach_audit_events"]["records"])
     assert window["state"] == "partial" and window["retention_days"] == 7
@@ -279,20 +281,26 @@ def test_malformed_offline_breach_audits_never_reach_the_bundle(tmp_path: Path, 
                "note": "zq7731.admin@example.test", "error": "denied for zq7731.admin@example.test"}
     sample_path = tmp_path / "sample.json"
     sample_path.write_text(json.dumps({"security": {"breachAudits": section, "signIns": {"value": []}}}), encoding="utf-8")
-    # A malformed section replays as a failed security read (a blocker, exit 1); a list with a bad row does not.
+    # The section names an error and a stream error class that is free text: whatever its value, it replays as the
+    # failed read it was (a blocker, exit 1) and, not in the collector's shape, reads not assessed.
     rc = cli.main(["--tenant-name", "ci", "--offline", "--sample", str(sample_path), "--as-of", "2026-11-29",
                    "--run-name", "m1", "--out", str(tmp_path / "out")])
-    assert rc == (0 if isinstance(value, list) else 1)
+    assert rc == 1
     run = tmp_path / "out" / "ci-m1"
     for path in run.rglob("*"):
         if path.is_file():
             assert "zq7731" not in path.read_text(encoding="utf-8", errors="replace"), path
     records = json.loads((run / "normalized" / "breach_audit_events.json").read_text(encoding="utf-8"))["records"]
     window = _window(records)
+    assert (window["state"], window["reason"]) == ("not_assessed", "malformed_section")
+    # The same rows in an otherwise well-formed section: the bad row is counted, never kept or copied.
+    clean = {"value": value, "window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", "activities": []}
+    kept = breach.sanitise_audit_section(clean)
+    assert "zq7731" not in json.dumps(kept)
     if isinstance(value, list):
-        assert window["malformed_rows"] == 1 and window["state"] != "not_assessed"
+        assert kept["malformed_rows"] == 1 and "not_assessed_reason" not in kept
     else:
-        assert (window["state"], window["reason"]) == ("not_assessed", "malformed_value")
+        assert kept["not_assessed_reason"] == "malformed_value"
     # A non-object section is replaced, never copied.
     assert breach.sanitise_audit_section("zq7731.admin@example.test") == {
         "value": [], "not_assessed_reason": "malformed_section", "error_class": "malformed_response"}
@@ -317,7 +325,7 @@ def test_a_live_stream_with_a_non_list_value_is_a_failed_stream_and_id_less_rows
     first = section["activities"][0]
     assert (first["status"], first["error_class"]) == ("failed", "malformed_response")
     assert section["malformed_rows"] == 4  # one id-less row from each of the four list-shaped streams
-    assert result.status == "partial"
+    assert result.status == "ok" and next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "partial"
 
 
 def test_an_unknown_licence_is_labelled_a_default_not_a_licence() -> None:

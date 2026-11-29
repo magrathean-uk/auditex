@@ -71,7 +71,12 @@ SCUBA_CONFIG_OUTCOMES = frozenset({"projected", "operator_input_required", "brea
 # (``collectors/base.py`` ``_classify_graph_error`` and the literals elsewhere; a test keeps the two in step), plus the
 # classifier's fallback ``graph_http_<status>``. A projection diagnostic echoes only these: any other token, however
 # token-shaped, can be a person's name and reads ``unclassified``.
+# Breach-sweep read classes: ``invalid_argument`` (an argument was given but unusable, such as an unreadable or inverted
+# audit window; nothing was read), ``malformed_response`` (a read came back in a shape the collector will not keep, so its
+# rows are dropped and the stream counts as failed) and ``unknown_activity`` (an audit activity name outside the pinned
+# catalogue was requested; it is never sent and the rule it was meant for cannot read clear).
 COLLECTOR_ERROR_CLASSES = frozenset({
+    "invalid_argument", "malformed_response", "unknown_activity",
     "app_missing_reply_url", "bad_request", "client_error", "collection_limit", "command_error", "command_exception",
     "command_not_authenticated", "command_not_available", "command_not_found", "command_optional_failure",
     "command_output_empty", "command_output_parse_error", "command_parse_error", "command_refused", "command_timeout",

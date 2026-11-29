@@ -187,22 +187,28 @@ _PREMIUM_PLANS = frozenset({"AAD_PREMIUM", "AAD_PREMIUM_P2"})
 def entra_licence_retention_days(licensing: Any) -> int | None:
     """Directory-audit retention the licence shows: 30 for an Entra P1/P2 plan, 7 for a licence read without one.
 
-    ``None`` when the licence is unknown (a missing, failed or unreadable ``subscribedSkus`` read): the caller then
-    uses the conservative 7 and labels it a default, never a licence fact.
+    ``None`` when the licence is unknown (a missing, failed or unreadable ``subscribedSkus`` read, or any SKU that is
+    not an object with a list of named service plans): the caller then uses the conservative 7 and labels it a
+    default, never a licence fact.
     """
     section = licensing.get("subscribedSkus") if isinstance(licensing, Mapping) else None
     if not isinstance(section, Mapping) or section.get("error") or not isinstance(section.get("value"), list):
         return None
+    premium = False
     for sku in section["value"]:
         plans = sku.get("servicePlans") if isinstance(sku, Mapping) else None
-        for plan in plans if isinstance(plans, list) else ():
-            if (
-                isinstance(plan, Mapping)
-                and str(plan.get("servicePlanName") or "").upper() in _PREMIUM_PLANS
-                and str(plan.get("provisioningStatus") or "").lower() != "disabled"
-            ):
-                return ENTRA_PREMIUM_RETENTION_DAYS
-    return ENTRA_FREE_RETENTION_DAYS
+        # A SKU that is not an object with a list of named plans (``[{}]``, say) is unreadable: the licence is unknown.
+        if not isinstance(plans, list) or not all(
+            isinstance(plan, Mapping) and isinstance(plan.get("servicePlanName"), str) and plan["servicePlanName"]
+            for plan in plans
+        ):
+            return None
+        premium = premium or any(
+            plan["servicePlanName"].upper() in _PREMIUM_PLANS
+            and str(plan.get("provisioningStatus") or "").lower() != "disabled"
+            for plan in plans
+        )
+    return ENTRA_PREMIUM_RETENTION_DAYS if premium else ENTRA_FREE_RETENTION_DAYS
 
 
 def entra_retention_days(licensing: Any) -> int:
@@ -283,8 +289,12 @@ _SECTION_TEXT_FIELDS = (
 )
 _SECTION_INT_FIELDS = ("retention_days", "breach_window_days", "item_count", "malformed_rows")
 _SECTION_BOOL_FIELDS = ("retention_limited", "collection_truncated")
+_SECTION_TIME_FIELDS = ("covered_start",)
+_RETENTION_BASES = frozenset({"licence", "default"})
 _ACTIVITY_STATUSES = frozenset({"ok", "partial", "failed"})
 _TOKEN_LIMIT = 64
+# A replayed section that names an error (free text) with no error class: it stays the failed read it was.
+READ_FAILED = "read_failed"
 
 
 def _token(value: Any) -> str | None:
@@ -298,43 +308,93 @@ def _count(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def _is_time(value: str) -> bool:
+    try:
+        datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
+def _activity(item: Any) -> dict[str, Any] | None:
+    """One stream outcome in the collector's shape, or ``None`` when any part of it is not that shape."""
+    if not isinstance(item, Mapping) or not isinstance(item.get("activity"), str) or not item["activity"]:
+        return None
+    status = item.get("status")
+    if not isinstance(status, str) or status not in _ACTIVITY_STATUSES:
+        return None
+    count, cut = item.get("item_count", 0), item.get("collection_truncated", False)
+    if _count(count) is None or not isinstance(cut, bool):
+        return None
+    entry: dict[str, Any] = {
+        "activity": item["activity"][:_TOKEN_LIMIT * 2], "status": status, "item_count": count, "collection_truncated": cut,
+    }
+    if "error_class" in item and item["error_class"] is not None:
+        if (code := _token(item["error_class"])) is None:
+            return None
+        entry["error_class"] = code
+    return entry
+
+
 def sanitise_audit_section(section: Any) -> dict[str, Any]:
     """The breach-audit section cut to its allowlist, for the raw write, the offline sample copy and normalisation.
 
     Rows go through :func:`sanitise_audit_row`; a row that is not an object or has no id is counted in
-    ``malformed_rows``, never kept. A section that is not an object, or whose ``value`` is present but not a list,
+    ``malformed_rows``, never kept. Strict shape: a section that is not an object, a ``value`` that is present but
+    not a list, or any listed field, stream, status or flag that is present but not exactly the type and form the
+    collector writes (a ``"true"`` flag, a list status, an unparseable ``covered_start``, an unknown retention basis)
     carries no rows and reads ``not_assessed`` (``malformed_section`` or ``malformed_value``): its content is never
-    copied. A failed read (``error_class`` and no ``value``) keeps its error class and reads not assessed as before.
-    Free text (``error``) and every unlisted key are dropped; ``activities`` keep name, status, counts and cut flag.
+    copied. A failed read keeps its error class; a replayed section that names an ``error`` with no class keeps the
+    failure as ``read_failed``. Free text (``error``) and every unlisted key are dropped.
     """
     if not isinstance(section, Mapping):
         return {"value": [], "not_assessed_reason": "malformed_section", "error_class": "malformed_response"}
     out: dict[str, Any] = {}
+    malformed = False
+
+    def present(key: str) -> bool:
+        return key in section and section[key] is not None
+
     for key in _SECTION_TEXT_FIELDS:
         if (text := _token(section.get(key))) is not None:
             out[key] = text
+        elif present(key):
+            malformed = True
+    for key in _SECTION_TIME_FIELDS:
+        if key in out and not _is_time(out[key]):
+            malformed = True
+            del out[key]
+    if "retention_basis" in out and out["retention_basis"] not in _RETENTION_BASES:
+        malformed = True
+        del out["retention_basis"]
     for key in _SECTION_INT_FIELDS:
-        if (number := _count(section.get(key))) is not None:
+        if (number := _count(section.get(key))) is not None and (key != "retention_days" or number >= 1):
             out[key] = number
+        elif present(key):
+            malformed = True
     for key in _SECTION_BOOL_FIELDS:
         if isinstance(section.get(key), bool):
             out[key] = section[key]
+        elif present(key):
+            malformed = True
     activities: list[dict[str, Any]] = []
-    for item in section.get("activities") if isinstance(section.get("activities"), list) else ():
-        if not isinstance(item, Mapping) or not isinstance(item.get("activity"), str):
-            continue
-        status = item.get("status")
-        entry: dict[str, Any] = {
-            "activity": item["activity"][:_TOKEN_LIMIT * 2],
-            # An unknown status is not a clean read.
-            "status": status if status in _ACTIVITY_STATUSES else "partial",
-            "item_count": _count(item.get("item_count")) or 0,
-            "collection_truncated": item.get("collection_truncated") is True,
-        }
-        if (code := _token(item.get("error_class"))) is not None:
-            entry["error_class"] = code
-        activities.append(entry)
+    raw_activities = section.get("activities")
+    if present("activities") and not isinstance(raw_activities, list):
+        malformed = True
+    for item in raw_activities if isinstance(raw_activities, list) else ():
+        if (entry := _activity(item)) is None:
+            malformed = True
+        else:
+            activities.append(entry)
     out["activities"] = activities
+    if section.get("error") and "error_class" not in out:
+        # The failure survives the loss of its free text: the coverage row and the rules read it failed or partial.
+        out["error_class"] = READ_FAILED
+    if malformed:
+        out.setdefault("not_assessed_reason", "malformed_section")
+        out["error_class"] = "malformed_response"
+        out["value"] = []
+        return out
     values = section.get("value")
     if not isinstance(values, list):
         # A failed read (an error class and no rows) stays the failed read it was; anything else is malformed.
@@ -350,14 +410,6 @@ def sanitise_audit_section(section: Any) -> dict[str, Any]:
     return out
 
 
-def _load_rule_modules() -> None:
-    """Import every rule module in this package so its ``register`` calls run (once, at the end of this module)."""
-    import importlib
-    import pkgutil
-
-    for module in pkgutil.iter_modules(__path__):
-        if not module.name.startswith("_"):
-            importlib.import_module(f"{__name__}.{module.name}")
-
-
-_load_rule_modules()
+# Explicit, in the order the registry has always had (alphabetical): each module's ``register`` calls run on import, and
+# a static import keeps every rule module traceable. They sit last because they import this package's names.
+from . import conditional_access, consent, credentials, domains, mail, report  # noqa: E402, F401, I001
