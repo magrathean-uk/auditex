@@ -75,6 +75,7 @@ SCRIPT_BUILDERS = [
     ("generate-gws-scuba-catalogue.py", "main"),
     ("generate-rule-packs.py", "main"),
     ("scuba-parity.py", "main"),
+    ("breach-proof.py", "build_parser"),
     ("synth-tenants.py", "build_parser"),
 ]
 

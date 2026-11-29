@@ -1,0 +1,69 @@
+{
+  "description": "Full proof corpus for scripts/breach-proof.py, run outside the suite: 300 M365 and 200 GWS tenants cycling through clean, every trap, single, pair and gap variants.",
+  "specs": [
+    {
+      "seed": 5101,
+      "provider": "m365",
+      "count": 300,
+      "as_of": "2026-11-11",
+      "users": [
+        20,
+        60
+      ],
+      "variants": [
+        "clean",
+        "clean",
+        "clean",
+        "trap:breakglass_ca_exclusion",
+        "trap:internal_forward",
+        "trap:old_federated_domain",
+        "trap:rotation",
+        "trap:tidy_rule",
+        "trap:verified_publisher_app",
+        "single:m365.app_credential",
+        "single:m365.consent_grant",
+        "single:m365.mail_forwarding_rule",
+        "single:m365.domain_federation",
+        "single:m365.ca_exclusion",
+        "pair:m365.app_credential+m365.ca_exclusion",
+        "pair:m365.consent_grant+m365.domain_federation",
+        "pair:m365.mail_forwarding_rule+m365.app_credential",
+        "gap:m365.app_credential",
+        "gap:m365.consent_grant",
+        "gap:m365.mail_forwarding_rule",
+        "gap:m365.domain_federation",
+        "gap:m365.ca_exclusion"
+      ]
+    },
+    {
+      "seed": 5102,
+      "provider": "gws",
+      "count": 200,
+      "as_of": "2026-11-11",
+      "users": [
+        20,
+        60
+      ],
+      "variants": [
+        "clean",
+        "clean",
+        "clean",
+        "trap:dwd_cancelled",
+        "trap:dwd_old_grant",
+        "trap:google_owned_client",
+        "trap:internal_forward",
+        "trap:old_super_admin",
+        "single:gws.dwd_client",
+        "single:gws.oauth_scope",
+        "single:gws.gmail_forwarding_filter",
+        "single:gws.super_admin",
+        "pair:gws.dwd_client+gws.super_admin",
+        "pair:gws.oauth_scope+gws.gmail_forwarding_filter",
+        "gap:gws.dwd_client",
+        "gap:gws.oauth_scope",
+        "gap:gws.gmail_forwarding_filter",
+        "gap:gws.super_admin"
+      ]
+    }
+  ]
+}

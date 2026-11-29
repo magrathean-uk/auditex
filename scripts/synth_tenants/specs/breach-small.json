@@ -1,0 +1,48 @@
+{
+  "description": "Suite corpus for scripts/breach-proof.py: per provider, one clean tenant, two traps, one single per signal and two gaps, 10 to 12 users.",
+  "specs": [
+    {
+      "seed": 4101,
+      "provider": "m365",
+      "count": 10,
+      "as_of": "2026-11-11",
+      "users": [
+        10,
+        12
+      ],
+      "variants": [
+        "clean",
+        "trap:rotation",
+        "trap:breakglass_ca_exclusion",
+        "single:m365.app_credential",
+        "single:m365.consent_grant",
+        "single:m365.mail_forwarding_rule",
+        "single:m365.domain_federation",
+        "single:m365.ca_exclusion",
+        "gap:m365.domain_federation",
+        "gap:m365.mail_forwarding_rule"
+      ]
+    },
+    {
+      "seed": 4102,
+      "provider": "gws",
+      "count": 9,
+      "as_of": "2026-11-11",
+      "users": [
+        10,
+        12
+      ],
+      "variants": [
+        "clean",
+        "trap:dwd_cancelled",
+        "trap:internal_forward",
+        "single:gws.dwd_client",
+        "single:gws.oauth_scope",
+        "single:gws.gmail_forwarding_filter",
+        "single:gws.super_admin",
+        "gap:gws.dwd_client",
+        "gap:gws.oauth_scope"
+      ]
+    }
+  ]
+}
