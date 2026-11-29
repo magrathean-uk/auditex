@@ -208,6 +208,25 @@ def test_ordinary_ou_label_with_a_colon_is_retained():
     assert read_state["complete"] is True
 
 
+@pytest.mark.parametrize("label", ["Sa\u200bles", "/Sa\u200bles", "Sa\u2069les", "/Sa\u0000les"])
+def test_r1_an_ou_label_with_a_format_or_control_character_is_placed(label):
+    # R1: an OU name is an opaque join key; a zero-width, bidi or control character in it must not drop the event's
+    # unit (which voids older events for the setting, silently not_assessed).
+    event_name = "DELETE_APPLICATION_SETTING"
+    item = _activity(event_name, ("SETTING_NAME", SETTING), ("ORG_UNIT_NAME", label))
+    service = _Service({(event_name, None): {"items": [item]}})
+    result = REGISTRY[EVENTS].run({"client": _client(service)})
+    name = label.removeprefix("/")
+    directory = {"orgUnits": {"value": [
+        {"orgUnitId": "id:root", "orgUnitPath": "/", "name": "Example Root"},
+        {"orgUnitId": "id:sales", "orgUnitPath": "/" + name, "name": name, "parentOrgUnitId": "id:root",
+         "parentOrgUnitPath": "/"},
+    ]}}
+    event, read_state = _normalise(result, directory=directory)[EVENTS]["records"]
+    assert event["org_unit"] == "sales"
+    assert read_state["complete"] is True
+
+
 def test_ambiguous_and_cut_ou_targets_never_become_root_evidence():
     event_name = "DELETE_APPLICATION_SETTING"
     activities = [_activity(event_name, ("SETTING_NAME", SETTING), ("ORG_UNIT_NAME", label))

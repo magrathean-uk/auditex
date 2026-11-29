@@ -102,13 +102,12 @@ from .collectors import (
     policy_problems,
     two_step_subset_differs,
 )
+from .identity import identity_key, org_unit_path
 from .normalize import (
     _event_org_units,
     _policy_section,
     _policy_settings_read,
     _scuba_read_records,
-    identity_key,
-    org_unit_path,
     org_unit_paths,
 )
 

@@ -72,6 +72,7 @@ from .client import (
 )
 from .customer_id import WITHHELD, CustomerIds, withheld_coverage_row
 from .drive_scope import DOMAIN_SCOPE, DOMAIN_SCOPE_NOTE, read_tenant_domains
+from .identity import identity_key
 
 AuditLogger = Callable[[str, str, dict[str, Any] | None], None]
 
@@ -1007,8 +1008,10 @@ def _scuba_group_email(value: str) -> bool:
 
 
 def _scuba_org_unit(value: str) -> bool:
+    """A Reports OU name or path: an identity key (``identity.identity_key``; it is joined to a Directory id, never
+    kept) that carries no path, URI, customer id or backslash and no ``.`` or ``..`` segment."""
     return (
-        value.isprintable() and len(value) <= 512 and not any(part in ("..", ".") for part in value.split("/"))
+        identity_key(value) and len(value) <= 512 and not any(part in ("..", ".") for part in value.split("/"))
         and not _TARGET_PATH_OR_URI.search(value) and WITHHELD not in value and "\\" not in value
     )
 
