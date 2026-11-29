@@ -383,3 +383,38 @@ def test_an_invalid_bundle_makes_the_offline_run_exit_1_not_0(tmp_path: Path, mo
     assert validation["valid"] is False
     assert rc == 1
     assert "duplicate_finding_ids" in caplog.text
+
+
+def test_the_singleton_admin_finding_names_the_same_record_whatever_the_row_order() -> None:
+    """Delta review P2: two rows for one admin differing only in last login picked the first in input order, so
+    reversing them changed the finding id, evidence key and fingerprint (false drift in compare)."""
+    admin = {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": True}
+    rows = [admin, dict(admin, lastLoginTime="2026-11-01T00:00:00.000Z"), {"id": "u-2", "primaryEmail": "user@example.com"}]
+
+    def singleton(users: list[dict[str, Any]]) -> dict[str, Any]:
+        found = [item for item in build_google_findings(_snapshot(google_directory={"users": {"value": users}}))
+                 if item["rule_id"] == "google.super_admin_singleton"]
+        assert len(found) == 1
+        return found[0]
+
+    forward, backward = singleton(rows), singleton([rows[1], rows[0], rows[2]])
+    assert forward["id"] == backward["id"]
+    assert forward.get("evidence_refs") == backward.get("evidence_refs")
+
+
+def test_a_literal_escape_text_never_meets_an_escaped_lone_surrogate(tmp_path: Path) -> None:
+    """Delta review P2: a calendar literally named ``cal<U+D800>`` and one holding ``cal\\ud800`` mapped to one id, so
+    a public ACL on the literal one was attributed to the other. A literal ``<U+`` is escaped as well."""
+    rc, run_dir = _run(tmp_path, _sample(google_calendar_posture={
+        "calendarResources": {"value": []},
+        "calendars": {"value": [{"id": "cal\ud800", "summary": "Raw"}, {"id": "cal<U+D800>", "summary": "Literal"}]},
+        "calendarAcls": {"value": [{"calendarId": "cal<U+D800>", **PUBLIC_ON_SECOND}]},
+        "calendarAclsErrors": {"value": []},
+    }))
+    assert rc == 0
+    _assert_valid_with_pack(tmp_path, run_dir)
+    calendars = sorted(row["id"] for row in _records(run_dir, "google_calendars"))
+    assert calendars == ["cal<U+003C>U+D800>", "cal<U+D800>"]
+    public = [item for item in _findings(run_dir) if item["rule_id"] == "google.calendar_public_acl"]
+    assert len(public) == 1
+    assert public[0]["returned_value"]["calendar"] == "cal<U+003C>U+D800>"

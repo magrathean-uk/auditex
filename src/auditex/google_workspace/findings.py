@@ -1350,7 +1350,9 @@ def build_google_findings(
     # Super admins are counted as people: two user records naming one address (one Google id returned twice with
     # differing fields, kept apart by their record keys) are one admin, so a repeat never hides a single admin.
     admins_by_address: dict[str, dict[str, Any]] = {}
-    for user in _records(normalized_snapshot, "google_users"):
+    # Records are visited in record-key order (keys are named by content), so the admin chosen for an address, and
+    # with it the finding id and evidence, does not depend on the order Google returned the rows in.
+    for user in sorted(_records(normalized_snapshot, "google_users"), key=lambda row: str(row.get("key") or "")):
         if user.get("is_admin"):
             admins_by_address.setdefault(str(user.get("primary_email") or user.get("key")).lower(), user)
     super_admins = list(admins_by_address.values())
