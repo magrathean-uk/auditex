@@ -164,10 +164,13 @@ class SecurityCollector(Collector):
             row.update(status="failed", error_class="missing_argument", error=section["error"])
             return section, row
         # Entra keeps directory audits for a limited time; a window reaching further back than that is partial.
+        # ``entra_retention_days`` is given only when the licence was read; an unknown licence gets the conservative
+        # 7 days, labelled ``default`` (never ``licence``).
         given = context.get("entra_retention_days")
-        retention = given if isinstance(given, int) and not isinstance(given, bool) and given > 0 else ENTRA_FREE_RETENTION_DAYS
+        known = isinstance(given, int) and not isinstance(given, bool) and given > 0
+        retention = given if known else ENTRA_FREE_RETENTION_DAYS
         section["retention_days"] = retention
-        section["retention_basis"] = "licence" if retention == given else "assumed_free"
+        section["retention_basis"] = "licence" if known else "default"
         covered_start = max(start_at, now - timedelta(days=retention))
         section["covered_start"] = _iso(covered_start)
         section["retention_limited"] = covered_start - start_at > _RETENTION_TOLERANCE
@@ -189,12 +192,18 @@ class SecurityCollector(Collector):
         seen: set[str] = set()
         errors: list[str] = []
         truncated_rows: int | None = None
+        malformed = 0
         for key, sub_row, name in zip(specs, sub_coverage, names, strict=True):
-            part = sub_payload.get(key) or {}
+            part = sub_payload.get(key) if isinstance(sub_payload.get(key), dict) else {}
+            # A successful read whose ``value`` is not a list is malformed: none of it is kept, and the stream failed.
+            if sub_row.get("status") != "failed" and not isinstance(part.get("value"), list):
+                sub_row = {**sub_row, "status": "failed", "error_class": "malformed_response"}
             rows = part.get("value") if isinstance(part.get("value"), list) else []
             for item in rows:
                 kept = sanitise_audit_row(item)
-                if kept is not None and kept["id"] not in seen:
+                if kept is None:
+                    malformed += 1  # counted, never kept: the rules read the section partial
+                elif kept["id"] not in seen:
                     seen.add(kept["id"])
                     section["value"].append(kept)
             cut = bool(part.get("collection_truncated"))
@@ -218,6 +227,8 @@ class SecurityCollector(Collector):
                  "error_class": "unknown_activity"}
             )
             errors.append("unrecognised activity name requested: unknown_activity")
+        if malformed:
+            section["malformed_rows"] = malformed
         row["item_count"] = len(section["value"])
         row["duration_ms"] = round(sum(float(item.get("duration_ms") or 0) for item in sub_coverage), 2)
         section["item_count"] = len(section["value"])

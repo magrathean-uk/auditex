@@ -17,7 +17,8 @@ class _Client:
 
 def test_window_flag_lands_in_the_security_collector_context() -> None:
     extra = cli._collector_extra("security", {}, None, None, breach_window_days=7)
-    assert extra == {"breach_window_days": 7, "entra_retention_days": 7}
+    # No licence read: the collector gets no retention and labels its 7 days a default, never a licence fact.
+    assert extra == {"breach_window_days": 7, "entra_retention_days": None}
     assert cli._collector_extra("security", {}, None, None)["breach_window_days"] == breach.DEFAULT_WINDOW_DAYS
     assert cli._collector_extra("identity", {}, None, None, breach_window_days=7) == {}
     section = SecurityCollector().run({"client": _Client(), "audit_logger": None, **extra}).payload["breachAudits"]

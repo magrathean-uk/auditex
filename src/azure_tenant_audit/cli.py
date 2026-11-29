@@ -22,7 +22,7 @@ from .auth_runtime import (
     scrub_command_line as _scrub_command_line,
 )
 from .breach import (
-    entra_retention_days,
+    entra_licence_retention_days,
     sanitise_audit_section,
     window_days,
     window_days_arg,
@@ -427,13 +427,14 @@ def run_offline(
     # The replay input is copied into the bundle: mailbox text a live run would have dropped is dropped here too.
     # Its provenance names a lab seed run by folder name only, as the manifest does.
     from .private_io import write_private_text
-    sample_copy = dict(sample)
-    # The breach-sweep audit rows keep only the fields the rules read, here as in a live run's raw file.
-    if isinstance(sample_copy.get("security"), dict) and isinstance(sample_copy["security"].get("breachAudits"), dict):
-        sample_copy["security"] = {
-            **sample_copy["security"],
-            "breachAudits": sanitise_audit_section(sample_copy["security"]["breachAudits"]),
+    # The breach-sweep audit section keeps only its allowlist, here as in a live run's raw file, before the sample
+    # copy and before normalisation; a malformed section or value is replaced by a not-assessed one, never copied.
+    if isinstance(sample.get("security"), dict) and "breachAudits" in sample["security"]:
+        sample = {
+            **sample,
+            "security": {**sample["security"], "breachAudits": sanitise_audit_section(sample["security"]["breachAudits"])},
         }
+    sample_copy = dict(sample)
     if "_fixture_provenance" in sample_copy:
         sample_copy["_fixture_provenance"] = fixture_provenance_for_bundle(sample_copy["_fixture_provenance"])
     write_private_text(writer.raw_dir / "sample_input.json", json.dumps(minimise_user_text(sample_copy), indent=2))
@@ -734,8 +735,8 @@ def _collector_extra(
     if name == "security":
         return {
             "breach_window_days": window_days(breach_window_days),
-            # Known only when licensing was collected earlier in this run; otherwise the collector assumes Free (7).
-            "entra_retention_days": entra_retention_days(collector_payloads.get("licensing")),
+            # Known only when licensing was read earlier in this run; None makes the collector use 7 as a default.
+            "entra_retention_days": entra_licence_retention_days(collector_payloads.get("licensing")),
         }
     if name == "dns_posture":
         return {

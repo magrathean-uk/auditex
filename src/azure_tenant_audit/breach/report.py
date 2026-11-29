@@ -20,7 +20,7 @@ ledger and the normalised snapshot.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from . import DEFAULT_WINDOW_DAYS, catalogue, conditional_access, consent, domains, mail
@@ -80,6 +80,8 @@ STATIC_LIMITS: dict[str, list[str]] = {
     "gws.super_admin": ["audit_retention_about_6_months"],
 }
 _PROVIDER_FOR_PLATFORM = {"m365": "m365", "google_workspace": "gws"}
+# A read a little short of the rule interval (second truncation, the gap between the read and the rules) is not short.
+INTERVAL_TOLERANCE = timedelta(hours=1)
 # Finding ids listed per signal; ``finding_count`` is the full number, so the block stays small on a noisy tenant.
 MAX_LISTED_FINDINGS = 10
 
@@ -194,7 +196,8 @@ def _section_gaps(
 
 
 def _rule_gaps(
-    signal: Mapping[str, Any], snapshot: Mapping[str, Any], window: int, hard: list[str], soft: list[str], limits: list[str],
+    signal: Mapping[str, Any], snapshot: Mapping[str, Any], window: int, now: datetime, hard: list[str], soft: list[str],
+    limits: list[str],
 ) -> None:
     """The rule modules' own per-rule gaps and partials. A signal whose every rule could not be judged is a hard gap;
     one with some rules judged and some not is a soft gap, and each rule's reason is kept in ``limits``."""
@@ -206,7 +209,7 @@ def _rule_gaps(
             # An empty section is not written, so a rule module cannot tell empty from absent: the ledger decides.
             if rule_id in rule_ids and (reason != "section_absent" or source is domains.gaps):
                 gapped.setdefault(rule_id, reason)
-    soft_by_rule = {rule: reason for rule, reason in domains.partials(snap, window_days=window).items() if rule in rule_ids}
+    soft_by_rule = {rule: reason for rule, reason in domains.partials(snap, window_days=window, now=now).items() if rule in rule_ids}
     for rule_id, reason in {**soft_by_rule, **gapped}.items():
         limits.append(f"{rule_id}:{reason}")
     if rule_ids and len(gapped) == len(rule_ids):
@@ -216,9 +219,15 @@ def _rule_gaps(
 
 
 def _gws_events(
-    snapshot: Mapping[str, Any], span: Mapping[str, Any] | None, window: int, hard: list[str], soft: list[str], limits: list[str],
+    snapshot: Mapping[str, Any], span: Mapping[str, Any] | None, window: int, now: datetime, hard: list[str],
+    soft: list[str], limits: list[str],
 ) -> None:
-    """The Google breach-event read state: bounds, whole-read completeness and the removal stream."""
+    """The Google breach-event read state: bounds, whole-read completeness and the removal stream.
+
+    Saved bounds that reach back further than Reports keeps read ``retention_limited:<days>``; a covered interval
+    (``covered_start`` to ``window_end``) that does not contain the rule interval ``[now - window, now]``, because it
+    is short or ended before ``now`` (stale), reads ``audit_span_short:<days of the rule interval covered>``.
+    """
     rows = _records(snapshot, AUDIT_SECTIONS["gws"]) or []
     state = next((row for row in reversed(rows) if row.get("kind") == GWS_READ_STATE), None)
     if state is None:
@@ -227,11 +236,24 @@ def _gws_events(
         hard.append("window_unreadable")
         return
     if state.get("complete") is not True:
-        soft.append("events_read_incomplete")
+        soft.append(str(state.get("incomplete_reason") or "events_read_incomplete"))
     if state.get("removal_stream_complete") is not True:
         limits.append("removal_stream_incomplete")
-    if span["days"] < window:
-        soft.append(f"audit_span_short:{span['days']}")
+    short = _interval_short(span, window, now)
+    if short is not None:
+        soft.append(f"audit_span_short:{short}")
+
+
+def _interval_short(span: Mapping[str, Any], window: int, now: datetime) -> int | None:
+    """Whole days of ``[now - window, now]`` the span covered when it did not cover all of it; None when it did."""
+    end = _build_parse_time(span.get("window_end"))
+    covered = _build_parse_time(span.get("covered_start") or span.get("window_start"))
+    if end is None or covered is None:
+        return 0
+    rule_start = now - timedelta(days=window)
+    if covered <= rule_start + INTERVAL_TOLERANCE and end + INTERVAL_TOLERANCE >= now:
+        return None
+    return max(int((min(end, now) - max(covered, rule_start)).total_seconds() // 86400), 0)
 
 
 def _finding_ids(findings: list[dict[str, Any]], rule_ids: list[str]) -> list[str]:
@@ -252,14 +274,20 @@ def build_breach_sweep(
     normalized_snapshot: Mapping[str, Any] | None,
     coverage_ledger: list[dict[str, Any]] | None,
     window_days: int | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any] | None:
     """The report block for ``provider`` (``m365`` or ``gws``), or None when no signal's collectors ran at all, so a
-    run that never looked at breach evidence carries no block (and an older bundle stays as it was)."""
+    run that never looked at breach evidence carries no block (and an older bundle stays as it was).
+
+    ``now`` is the instant the rules judged the window at (an offline run's ``--as-of``); the audit read must cover
+    ``[now - window, now]``. Without it the current time is used, so an old read never reads clear for today."""
     snapshot = normalized_snapshot if isinstance(normalized_snapshot, Mapping) else {}
     ledger = [dict(row) for row in coverage_ledger or [] if isinstance(row, Mapping)]
     window = window_days if isinstance(window_days, int) and window_days >= 1 else DEFAULT_WINDOW_DAYS
     open_findings = _open_findings([item for item in findings if isinstance(item, Mapping)])
     span = _audit_span(snapshot, provider)
+    as_of = now if isinstance(now, datetime) else datetime.now(UTC)
+    as_of = as_of if as_of.tzinfo else as_of.replace(tzinfo=UTC)
     rows: list[dict[str, Any]] = []
     for signal in catalogue(provider):
         rule_ids, supporting = list(signal.get("rule_ids") or []), list(signal.get("supporting_rule_ids") or [])
@@ -274,9 +302,9 @@ def build_breach_sweep(
         if not planned:
             _section_gaps(signal, snapshot, ledger, hard, soft)
             if provider == "m365":
-                _rule_gaps(signal, snapshot, window, hard, soft, rule_limits)
+                _rule_gaps(signal, snapshot, window, as_of, hard, soft, rule_limits)
             elif AUDIT_SECTIONS[provider] in (signal.get("required_sections") or []):
-                _gws_events(snapshot, span, window, hard, soft, rule_limits)
+                _gws_events(snapshot, span, window, as_of, hard, soft, rule_limits)
         limits = list(dict.fromkeys([*hard, *soft, *rule_limits, *STATIC_LIMITS.get(signal["id"], [])]))
         if planned:
             status, reason = STATUS_NOT_ASSESSED, "wave_2_planned"

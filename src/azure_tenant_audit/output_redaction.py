@@ -2913,5 +2913,6 @@ aadpremium auditretention7daysfree30daysp1 auditretentionabout6months auditspan 
 currentgrantstatus days dwdclientsnotlistableeventsonly entraretentiondays found googlebreacheventsreadstate
 inboxruleshiddenfromgraphnotvisible initiatedby keydisplayname modifiedproperties oauthgrantsunreadable
 removalstreamcomplete retentionbasis retentiondays retentionlimited supportingfindingids
+currentgrantstatusasof incompletereason malformedactivities malformedrows streams
     """.split()
 )

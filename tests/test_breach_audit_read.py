@@ -174,7 +174,7 @@ def _iso(moment):  # noqa: ANN001, ANN202
 
 def test_retention_bounds_coverage_and_an_unknown_licence_reads_seven_days() -> None:
     free = _run(_AuditClient()).payload["breachAudits"]  # 30-day default window, no licence evidence
-    assert (free["retention_days"], free["retention_basis"], free["retention_limited"]) == (7, "assumed_free", True)
+    assert (free["retention_days"], free["retention_basis"], free["retention_limited"]) == (7, "default", True)
     assert free["covered_start"] > free["window_start"]
     result = _run(_AuditClient())
     row = next(r for r in result.coverage if r["name"] == "breachAudits")
@@ -263,3 +263,72 @@ def test_resume_reruns_security_unless_the_saved_read_covers_the_breach_window(t
     assert carried(saved, 30) and carried({**saved, "breach_window_days": 90}, 30)
     assert not carried(saved, 90)  # only --breach-window-days changed: the shorter saved read is re-run
     assert not carried({k: v for k, v in saved.items() if k != "breach_window_days"}, 30)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"initiatedBy": {"user": {"userPrincipalName": "zq7731.admin@example.test"}}},
+        "zq7731.admin@example.test",
+        [{"initiatedBy": {"user": {"userPrincipalName": "zq7731.admin@example.test"}}}],
+    ],
+)
+def test_malformed_offline_breach_audits_never_reach_the_bundle(tmp_path: Path, value) -> None:  # noqa: ANN001
+    section = {"value": value, "window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-29T00:00:00Z",
+               "activities": [{"activity": "Verify domain", "status": "ok", "error_class": "zq7731.admin@example.test"}],
+               "note": "zq7731.admin@example.test", "error": "denied for zq7731.admin@example.test"}
+    sample_path = tmp_path / "sample.json"
+    sample_path.write_text(json.dumps({"security": {"breachAudits": section, "signIns": {"value": []}}}), encoding="utf-8")
+    # A malformed section replays as a failed security read (a blocker, exit 1); a list with a bad row does not.
+    rc = cli.main(["--tenant-name", "ci", "--offline", "--sample", str(sample_path), "--as-of", "2026-11-29",
+                   "--run-name", "m1", "--out", str(tmp_path / "out")])
+    assert rc == (0 if isinstance(value, list) else 1)
+    run = tmp_path / "out" / "ci-m1"
+    for path in run.rglob("*"):
+        if path.is_file():
+            assert "zq7731" not in path.read_text(encoding="utf-8", errors="replace"), path
+    records = json.loads((run / "normalized" / "breach_audit_events.json").read_text(encoding="utf-8"))["records"]
+    window = _window(records)
+    if isinstance(value, list):
+        assert window["malformed_rows"] == 1 and window["state"] != "not_assessed"
+    else:
+        assert (window["state"], window["reason"]) == ("not_assessed", "malformed_value")
+    # A non-object section is replaced, never copied.
+    assert breach.sanitise_audit_section("zq7731.admin@example.test") == {
+        "value": [], "not_assessed_reason": "malformed_section", "error_class": "malformed_response"}
+
+
+def test_a_live_stream_with_a_non_list_value_is_a_failed_stream_and_id_less_rows_are_counted(monkeypatch) -> None:  # noqa: ANN001
+    real = security.run_graph_endpoints
+
+    def fake(collector, client, specs, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        payload, coverage = real(collector, client, specs, *args, **kwargs)
+        first = next(iter(specs))
+        payload[first] = {"value": {"initiatedBy": {"user": {"userPrincipalName": "leaked.admin@example.test"}}}}
+        return payload, coverage
+
+    monkeypatch.setattr(security, "run_graph_endpoints", fake)
+    client = _AuditClient()
+    client_rows = client.get_all
+    client.get_all = lambda path, params=None: [*client_rows(path, params), {"activityDisplayName": "no id"}]  # noqa: E731
+    result = _run(client, entra_retention_days=30)
+    section = result.payload["breachAudits"]
+    assert "leaked.admin" not in json.dumps(section)
+    first = section["activities"][0]
+    assert (first["status"], first["error_class"]) == ("failed", "malformed_response")
+    assert section["malformed_rows"] == 4  # one id-less row from each of the four list-shaped streams
+    assert result.status == "partial"
+
+
+def test_an_unknown_licence_is_labelled_a_default_not_a_licence() -> None:
+    extra = cli._collector_extra("security", {}, None, None)
+    section = _run(_AuditClient(), **extra).payload["breachAudits"]
+    assert (section["retention_days"], section["retention_basis"]) == (7, "default")
+    failed = cli._collector_extra("security", {"licensing": {"subscribedSkus": {"error": "denied"}}}, None, None)
+    assert _run(_AuditClient(), **failed).payload["breachAudits"]["retention_basis"] == "default"
+    free = {"licensing": {"subscribedSkus": {"value": [{"servicePlans": [{"servicePlanName": "EXCHANGE_S_STANDARD"}]}]}}}
+    section = _run(_AuditClient(), **cli._collector_extra("security", free, None, None)).payload["breachAudits"]
+    assert (section["retention_days"], section["retention_basis"]) == (7, "licence")
+    premium = {"licensing": {"subscribedSkus": {"value": [{"servicePlans": [{"servicePlanName": "AAD_PREMIUM"}]}]}}}
+    section = _run(_AuditClient(), **cli._collector_extra("security", premium, None, None)).payload["breachAudits"]
+    assert (section["retention_days"], section["retention_basis"]) == (30, "licence")

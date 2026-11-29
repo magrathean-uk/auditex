@@ -426,7 +426,8 @@ def test_entra_logs_are_a_bounded_sample_unless_the_operator_limits_them() -> No
         # The breach-sweep audit read (breachAudits) is its own list, bounded by a gap ceiling, not a sample.
         return [row for row in result.coverage if row["name"] != "breachAudits"]
 
-    default = SecurityCollector().run({"client": client, "top": None})
+    # A licence with 30-day retention, so the breach read beside the samples is complete and the status is the samples'.
+    default = SecurityCollector().run({"client": client, "top": None, "entra_retention_days": 30})
 
     assert [row["item_count"] for row in logs(default)] == [LOG_SAMPLE_LIMIT, LOG_SAMPLE_LIMIT]
     assert all(row["bounded_sample"] and not row["collection_truncated"] for row in logs(default))

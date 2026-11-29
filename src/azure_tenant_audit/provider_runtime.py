@@ -95,6 +95,7 @@ def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[st
             normalized_snapshot=plan.normalized_snapshot,
             coverage_ledger=plan.coverage_ledger,
             window_days=breach_window_days(plan.bundle_metadata.get("rule_parameters")),
+            now=plan.as_of,
         )
         if breach_sweep:
             report_pack["breach_sweep"] = breach_sweep

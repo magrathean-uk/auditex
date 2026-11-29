@@ -127,3 +127,48 @@ def test_offline_replay_raises_the_finding_in_the_bundle(tmp_path) -> None:  # n
     payload = json.loads((tmp_path / "ci-b4" / "findings" / "findings.json").read_text(encoding="utf-8"))
     rows = payload["findings"] if isinstance(payload, dict) else payload
     assert [r["id"] for r in rows if r["rule_id"] == FED] == ["breach:domain:e1:federation"]
+
+
+def test_replay_coverage_is_an_interval_that_must_contain_the_rule_interval() -> None:
+    # A 30-day read that ended a month before the as-of instant: the right length, the wrong interval.
+    disjoint = _snapshot(start="2026-09-01T00:00:00Z", end="2026-10-01T00:00:00Z")
+    assert domains.partials(disjoint, window_days=30, now=NOW) == {FED: "audit_span_short:0", ADDED: "audit_span_short:0"}
+    # A read that ended ten days before the as-of instant covers 20 of the 30 days asked for.
+    stale = _snapshot(start="2026-10-20T00:00:00Z", end="2026-11-19T00:00:00Z")
+    assert domains.partials(stale, window_days=30, now=NOW)[FED] == "audit_span_short:20"
+    # Seven days of recorded coverage in a 30-day window is short whatever the record claims about retention.
+    seven = _snapshot(covered_start="2026-11-22T00:00:00Z", retention_days=30)
+    assert domains.partials(seven, window_days=30, now=NOW)[ADDED] == "audit_span_short:7"
+    # A record that claims a long window but whose retention is 7 days is bounded by the retention, not the claim.
+    claimed = _snapshot(retention_days=7)
+    assert domains.partials(claimed, window_days=7, now=NOW) == {}
+    assert domains.partials(_snapshot(), window_days=30, now=NOW) == {}
+    # The report block judges the same interval at the run's as-of instant.
+    from azure_tenant_audit.breach.report import build_breach_sweep
+
+    block = build_breach_sweep(provider="m365", findings=[], normalized_snapshot=disjoint, coverage_ledger=None,
+                               window_days=30, now=NOW)
+    row = next(r for r in block["signals"] if r["id"] == "m365.domain_federation")
+    assert row["status"] in ("partial", "not_assessed") and "breach.domain_federation_changed:audit_span_short:0" in row["limits"]
+
+
+def test_partial_streams_and_malformed_rows_make_the_rule_partial_and_are_counted() -> None:
+    merged = {item["activity"]: item["status"] for item in ALL_OK}
+    partial = _snapshot(activities=_acts(**(merged | {"Verify domain": "partial"})))
+    assert domains.partials(partial, window_days=30, now=NOW) == {ADDED: "activity_read_partial"}
+    unknown_status = _snapshot(activities=_acts(**(merged | {"Verify domain": "weird"})))
+    assert domains.partials(unknown_status, window_days=30, now=NOW) == {ADDED: "activity_read_partial"}
+
+    no_time = {**_event("m1", "Verify domain"), "activityDateTime": None}
+    no_target = {**_event("m2", "Verify domain"), "targetResources": [{"displayName": "x"}]}
+    snapshot = _snapshot(no_time, no_target, _event("ok1", "Set federation settings on domain"))
+    window = next(r for r in snapshot["breach_audit_events"]["records"] if r["kind"] == "breach_audit_window")
+    assert window["malformed_rows"] == 2 and window["malformed_activities"] == ["Verify domain"]
+    assert domains.partials(snapshot, window_days=30, now=NOW) == {ADDED: "malformed_rows:2"}
+    assert _ids(snapshot) == {FED}  # the malformed rows are never used as events
+    no_activity = {**_event("m3", "Verify domain"), "activityDisplayName": None}
+    assert domains.partials(_snapshot(no_activity), window_days=30, now=NOW) == {
+        FED: "malformed_rows:1", ADDED: "malformed_rows:1"}
+    # A section-level error with no stream to blame is still not a clean read.
+    flagged = _snapshot(_event("ok2", "Add verified domain", time="2026-09-01T00:00:00Z"), error_class="incomplete_evidence")
+    assert domains.partials(flagged, window_days=30, now=NOW) == {FED: "audit_read_partial", ADDED: "audit_read_partial"}
