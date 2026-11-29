@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from azure_tenant_audit import cli
+from azure_tenant_audit import breach, cli
 from azure_tenant_audit.collectors import security
 from azure_tenant_audit.collectors.security import SecurityCollector
 from azure_tenant_audit.graph import GraphError
@@ -124,14 +124,15 @@ def test_read_cut_at_the_row_cap_is_a_coverage_gap(monkeypatch: pytest.MonkeyPat
 
 
 def test_normalised_events_keep_values_only_for_pinned_properties() -> None:
-    result = _run(_AuditClient(), since="2026-11-01T00:00:00Z", until="2026-11-29T00:00:00Z")
+    result = _run(_AuditClient(), entra_retention_days=30)
     records = build_normalized_snapshot(
         tenant_name="t", run_id="r", collector_payloads={"security": result.payload}
     )["breach_audit_events"]["records"]
     window, events = _window(records), [r for r in records if r["kind"] == "breach_audit_event"]
+    section = result.payload["breachAudits"]
     assert (window["window_start"], window["window_end"], window["state"]) == (
-        "2026-11-01T00:00:00Z",
-        "2026-11-29T00:00:00Z",
+        section["window_start"],
+        section["window_end"],
         "read",
     )
     event = next(r for r in events if r["id"] == "Directory_evt-1")
@@ -165,3 +166,100 @@ def test_offline_replay_writes_the_section_with_its_window(tmp_path: Path) -> No
     assert any(r.get("id") == "Directory_evt-1" for r in records)
     validation = json.loads((run / "validation.json").read_text(encoding="utf-8"))
     assert validation["valid"], validation["issues"]
+
+
+def _iso(moment):  # noqa: ANN001, ANN202
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_retention_bounds_coverage_and_an_unknown_licence_reads_seven_days() -> None:
+    free = _run(_AuditClient()).payload["breachAudits"]  # 30-day default window, no licence evidence
+    assert (free["retention_days"], free["retention_basis"], free["retention_limited"]) == (7, "assumed_free", True)
+    assert free["covered_start"] > free["window_start"]
+    result = _run(_AuditClient())
+    row = next(r for r in result.coverage if r["name"] == "breachAudits")
+    assert result.status == "partial" and row["status"] == "partial" and "retention is 7 days" in row["error"]
+    window = _window(build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"security": result.payload})
+                     ["breach_audit_events"]["records"])
+    assert window["state"] == "partial" and window["retention_days"] == 7
+
+    premium = {"subscribedSkus": {"value": [{"servicePlans": [{"servicePlanName": "AAD_PREMIUM_P2", "provisioningStatus": "Success"}]}]}}
+    assert breach.entra_retention_days(premium) == 30
+    assert breach.entra_retention_days({"subscribedSkus": {"error": "denied"}}) == breach.entra_retention_days(None) == 7
+    kept = _run(_AuditClient(), entra_retention_days=30)
+    assert kept.payload["breachAudits"]["retention_limited"] is False and kept.status == "ok"
+    assert next(r for r in kept.coverage if r["name"] == "breachAudits")["status"] == "ok"
+    assert _run(_AuditClient(), breach_window_days=7).status == "ok"
+
+
+def test_misspelled_requested_activity_is_a_failed_stream_never_dropped() -> None:
+    client = _AuditClient()
+    result = _run(client, breach_audit_activities=["Verify domain", "Verfiy domain"], entra_retention_days=30)
+    assert len(client.filters) == 1
+    typo = next(a for a in result.payload["breachAudits"]["activities"] if a["activity"] == "Verfiy domain")
+    assert typo["status"] == "failed" and typo["error_class"] == "unknown_activity"
+    row = next(r for r in result.coverage if r["name"] == "breachAudits")
+    assert row["status"] == "partial"
+
+
+def test_raw_evidence_keeps_only_allowlisted_fields() -> None:
+    row = {**DOMAIN_EVENT, "ipAddress": "203.0.113.9", "additionalDetails": [{"key": "k", "value": "v"}]}
+
+    class _Rich(_AuditClient):
+        def get_all(self, path, params=None):  # noqa: ANN001
+            return [row] if "Set federation settings on domain" in (params or {}).get("$filter", "") else []
+
+    payload = _run(_Rich(), entra_retention_days=30).payload["breachAudits"]
+    text = json.dumps(payload)
+    for leaked in ("someone@example.test", "contoso.example", "MIIB-secret-looking-blob", "203.0.113.9", "additionalDetails"):
+        assert leaked not in text
+    kept = payload["value"][0]
+    assert kept["initiatedBy"] == {"user": {"id": "user-1"}}
+    props = {p["displayName"]: p for p in kept["targetResources"][0]["modifiedProperties"]}
+    assert props["IssuerUri"]["newValue"] == '"https://sts.evil.example/adfs"' and props["SigningCertificate"] == {"displayName": "SigningCertificate"}
+
+
+def test_offline_sample_copy_is_cut_to_the_same_allowlist(tmp_path: Path) -> None:
+    section = {"value": [DOMAIN_EVENT], "window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", "activities": []}
+    sample_path = tmp_path / "sample.json"
+    sample_path.write_text(json.dumps({"security": {"breachAudits": section, "signIns": {"value": []}}}), encoding="utf-8")
+    assert cli.main(["--tenant-name", "ci", "--offline", "--sample", str(sample_path), "--as-of", "2026-11-29",
+                     "--run-name", "r1", "--out", str(tmp_path)]) == 0
+    copied = (tmp_path / "ci-r1" / "raw" / "sample_input.json").read_text(encoding="utf-8")
+    for leaked in ("someone@example.test", "contoso.example", "MIIB-secret-looking-blob"):
+        assert leaked not in copied
+    assert "https://sts.evil.example/adfs" in copied
+
+
+def test_default_start_follows_the_effective_end_and_bad_bounds_read_nothing() -> None:
+    client = _AuditClient()
+    section = _run(client, until="2026-06-30T00:00:00Z", breach_window_days=10, entra_retention_days=3650).payload["breachAudits"]
+    assert (section["window_start"], section["window_end"]) == ("2026-06-20T00:00:00Z", "2026-06-30T00:00:00Z")
+    assert all("activityDateTime ge 2026-06-20T00:00:00Z" in f for f in client.filters)
+    for since, until in (("2026-11-29T00:00:00Z", "2026-11-01T00:00:00Z"), ("not a date", None), ("2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z")):
+        client = _AuditClient()
+        result = _run(client, since=since, until=until)
+        assert client.filters == []
+        assert result.payload["breachAudits"]["not_assessed_reason"] == "invalid_window"
+        assert next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "failed"
+    only_since = _run(_AuditClient(), since="2026-11-01T00:00:00Z").payload["breachAudits"]
+    assert only_since["window_start"] == "2026-11-01T00:00:00Z" and only_since["window_end"] > only_since["window_start"]
+
+
+def test_resume_reruns_security_unless_the_saved_read_covers_the_breach_window(tmp_path: Path) -> None:
+    from azure_tenant_audit.output import AuditWriter
+
+    writer = AuditWriter(tmp_path, "t", run_name="x")
+    ok = {"status": "ok", "since": None, "until": None}
+
+    def carried(section: dict | None, days: int) -> bool:
+        writer.write_raw("security", {"signIns": {"value": []}, **({"breachAudits": section} if section is not None else {})})
+        return "security" in cli._resume_carried_collectors(
+            writer, {"security": ok}, windowed={"security"}, breach_window_days=days
+        )
+
+    saved = _run(_AuditClient(), breach_window_days=30).payload["breachAudits"]
+    assert saved["breach_window_days"] == 30
+    assert carried(saved, 30) and carried({**saved, "breach_window_days": 90}, 30)
+    assert not carried(saved, 90)  # only --breach-window-days changed: the shorter saved read is re-run
+    assert not carried({k: v for k, v in saved.items() if k != "breach_window_days"}, 30)

@@ -21,7 +21,12 @@ from .auth_runtime import removed_auth_flag
 from .auth_runtime import (
     scrub_command_line as _scrub_command_line,
 )
-from .breach import window_days, window_days_arg
+from .breach import (
+    entra_retention_days,
+    sanitise_audit_section,
+    window_days,
+    window_days_arg,
+)
 from .break_glass import load_accounts_argument as load_break_glass_accounts
 from .capability_gate import relabel_intune_license_blockers
 from .certificate_auth import (
@@ -423,6 +428,12 @@ def run_offline(
     # Its provenance names a lab seed run by folder name only, as the manifest does.
     from .private_io import write_private_text
     sample_copy = dict(sample)
+    # The breach-sweep audit rows keep only the fields the rules read, here as in a live run's raw file.
+    if isinstance(sample_copy.get("security"), dict) and isinstance(sample_copy["security"].get("breachAudits"), dict):
+        sample_copy["security"] = {
+            **sample_copy["security"],
+            "breachAudits": sanitise_audit_section(sample_copy["security"]["breachAudits"]),
+        }
     if "_fixture_provenance" in sample_copy:
         sample_copy["_fixture_provenance"] = fixture_provenance_for_bundle(sample_copy["_fixture_provenance"])
     write_private_text(writer.raw_dir / "sample_input.json", json.dumps(minimise_user_text(sample_copy), indent=2))
@@ -592,6 +603,20 @@ def _window_changed(state: dict[str, Any], since: str | None, until: str | None)
     return (state.get("since") or None) != (since or None) or (state.get("until") or None) != (until or None)
 
 
+def _breach_window_short(payload: Any, days: int) -> bool:
+    """Whether a saved ``security`` read's breach-sweep section was made for fewer than ``days`` days.
+
+    The effective breach window is recorded in the section itself (``breach_window_days``), which is what the raw
+    file and the checkpoint's evidence hold. A section with none recorded cannot be shown to cover ``days``. A read
+    with no breach-sweep section at all reads ``section_absent`` downstream, never clear, so it is carried as before.
+    """
+    section = payload.get("breachAudits") if isinstance(payload, dict) else None
+    if not isinstance(section, dict):
+        return False
+    saved = section.get("breach_window_days")
+    return not (isinstance(saved, int) and not isinstance(saved, bool) and saved >= days)
+
+
 def _resume_carried_collectors(
     writer: AuditWriter,
     checkpoint_state: dict[str, dict[str, Any]],
@@ -599,6 +624,7 @@ def _resume_carried_collectors(
     windowed: Collection[str] = (),
     since: str | None = None,
     until: str | None = None,
+    breach_window_days: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The checkpointed collectors a resumed run keeps as they were: ``{name: raw payload}``.
 
@@ -608,7 +634,9 @@ def _resume_carried_collectors(
     ``ok`` collector whose raw payload is gone are all re-run: carrying them forward as finished would let
     the resumed run read ``ok`` over evidence that was never complete. A ``windowed`` collector (one that reads
     events between ``since`` and ``until``) that was read over another window is re-run too: the bundle records
-    one time window, so carried evidence from a different one would be mislabelled.
+    one time window, so carried evidence from a different one would be mislabelled. The ``security`` collector's
+    breach-sweep read also depends on ``--breach-window-days``: it is re-run unless the saved section records an
+    effective breach window at least as long as this session's.
     """
     carried: dict[str, dict[str, Any]] = {}
     for name, state in checkpoint_state.items():
@@ -620,6 +648,8 @@ def _resume_carried_collectors(
             if isinstance(payload, dict):
                 # A carried payload re-enters the run here: a raw file an earlier version wrote can still hold a lone
                 # surrogate, which becomes U+FFFD and is counted (a payload this version wrote is already clean).
+                if name == "security" and breach_window_days is not None and _breach_window_short(payload, breach_window_days):
+                    continue
                 carried[name] = writer.valid_text(payload)
         elif status == "skipped" and not _is_preflight_skip(state):
             carried[name] = {}
@@ -702,7 +732,11 @@ def _collector_extra(
     opaque writer binding for ``exchange_policy`` only (never the key, a session, an event or a checkpoint); the
     breach window (``--breach-window-days``) for the ``security`` collector's breach-sweep audit read."""
     if name == "security":
-        return {"breach_window_days": window_days(breach_window_days)}
+        return {
+            "breach_window_days": window_days(breach_window_days),
+            # Known only when licensing was collected earlier in this run; otherwise the collector assumes Free (7).
+            "entra_retention_days": entra_retention_days(collector_payloads.get("licensing")),
+        }
     if name == "dns_posture":
         return {
             "exchange_accepted_domains": collector_payloads.get("exchange_policy", {}).get("acceptedDomains"),
@@ -841,6 +875,7 @@ def run_live(
             windowed=windowed_collectors,
             since=run_cfg.since,
             until=run_cfg.until,
+            breach_window_days=window_days(getattr(args, "breach_window_days", None)),
         )
         if resume_from
         else {}

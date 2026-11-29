@@ -9,6 +9,7 @@ from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection, external_sharing
 from . import privileged_roles as privileged_roles_artifact
+from .breach import BREACH_AUDIT_VALUE_LIMIT, BREACH_AUDIT_VALUE_PROPERTIES
 from .chunk_reader import iter_endpoint_records
 from .collection_gaps import (
     BOUNDED_SAMPLE_SECTION,
@@ -305,19 +306,6 @@ def _record(kind: str, source: str, object_id: str, **fields: Any) -> dict[str, 
     return _compact(payload)
 
 
-# Modified properties whose old and new values the breach sweep keeps (domain authentication and federation, and the
-# Conditional Access policy). Every other modified property keeps its name only: values can carry secrets or content.
-BREACH_AUDIT_VALUE_PROPERTIES = frozenset(
-    {
-        "authenticationtype",
-        "issueruri",
-        "passivelogonuri",
-        "activelogonuri",
-        "federationbrandname",
-        "conditionalaccesspolicy",
-    }
-)
-_BREACH_AUDIT_VALUE_LIMIT = 256
 
 
 def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
@@ -331,7 +319,8 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
     reason = section.get("not_assessed_reason")
     failed = bool(section.get("error_class")) and not section.get("value")
     cut = bool(section.get("collection_truncated"))
-    state = "not_assessed" if reason or failed else ("partial" if cut or section.get("error_class") else "read")
+    limited = bool(section.get("retention_limited"))
+    state = "not_assessed" if reason or failed else ("partial" if cut or limited or section.get("error_class") else "read")
     activities = [
         _compact({"activity": item.get("activity"), "status": item.get("status"), "item_count": item.get("item_count"),
                   "collection_truncated": item.get("collection_truncated") or None})
@@ -345,6 +334,9 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
             "window",
             window_start=section.get("window_start"),
             window_end=section.get("window_end"),
+            covered_start=section.get("covered_start"),
+            retention_days=section.get("retention_days"),
+            retention_basis=section.get("retention_basis"),
             state=state,
             reason=reason or (section.get("error_class") if failed else None),
             collection_truncated=cut or None,
@@ -369,7 +361,7 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
                 if name.replace(" ", "").lower() in BREACH_AUDIT_VALUE_PROPERTIES:
                     for field, source in (("old_value", "oldValue"), ("new_value", "newValue")):
                         if isinstance(prop.get(source), str):
-                            entry[field] = prop[source][:_BREACH_AUDIT_VALUE_LIMIT]
+                            entry[field] = prop[source][:BREACH_AUDIT_VALUE_LIMIT]
                 modified.append(entry)
         events.append(
             _record(

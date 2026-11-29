@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from ..breach import audit_activities
+from ..breach import ENTRA_FREE_RETENTION_DAYS, audit_activities, sanitise_audit_row
+from ..breach._build import parse_time
 from ..collection_gaps import REASON_OPERATOR_LIMIT
 from ..graph import GraphClient
 from .base import Collector, CollectorResult, record_truncation, run_graph_endpoints
@@ -22,6 +23,8 @@ BREACH_AUDIT_DEFAULT_WINDOW_DAYS = 30
 # Row ceiling per activity name, applied as the read limit: a read cut at it is a coverage gap, not a sample.
 BREACH_AUDIT_MAX_ROWS = 5000
 BREACH_AUDIT_ENDPOINT = "/auditLogs/directoryAudits"
+# A window start within this of the retention edge still counts as covered (clock skew, second truncation).
+_RETENTION_TOLERANCE = timedelta(hours=1)
 
 
 def _iso(moment: datetime) -> str:
@@ -112,14 +115,28 @@ class SecurityCollector(Collector):
         The operator's ``--top`` does not apply: a read cut at the ceiling is a gap, never a sample.
         """
         requested = context.get("breach_audit_activities")
+        requested_names = tuple(dict.fromkeys(requested if isinstance(requested, (list, tuple)) else ()))
         names = BREACH_AUDIT_ACTIVITIES if requested is None else tuple(
-            name for name in dict.fromkeys(requested if isinstance(requested, (list, tuple)) else ())
-            if name in BREACH_AUDIT_ACTIVITIES
+            name for name in requested_names if name in BREACH_AUDIT_ACTIVITIES
         )
+        # A requested name outside the pinned set (a typo) is never sent, and is recorded as a failed stream so the
+        # rule it was meant for cannot read clear on the strength of the names that did match.
+        unknown = () if requested is None else tuple(name for name in requested_names if name not in BREACH_AUDIT_ACTIVITIES)
         now = datetime.now(UTC)
-        window_end = context.get("until") or _iso(now)
-        window_start = context.get("since") or _iso(now - timedelta(days=_window_days(context)))
-        section: dict[str, Any] = {"value": [], "window_start": window_start, "window_end": window_end, "activities": []}
+        end_at = parse_time(context.get("until")) if context.get("until") else now
+        start_at = parse_time(context.get("since")) if context.get("since") else (
+            end_at - timedelta(days=_window_days(context)) if end_at is not None else None
+        )
+        window_start = _iso(start_at) if start_at is not None else str(context.get("since") or "")
+        window_end = _iso(end_at) if end_at is not None else str(context.get("until") or "")
+        # ``breach_window_days`` is the effective window this read was made for: a resume under a longer one re-runs it.
+        section: dict[str, Any] = {
+            "value": [],
+            "window_start": window_start,
+            "window_end": window_end,
+            "breach_window_days": _window_days(context),
+            "activities": [],
+        }
         row: dict[str, Any] = {
             "collector": self.name,
             "type": "graph",
@@ -134,12 +151,26 @@ class SecurityCollector(Collector):
             "error_class": None,
             "error": None,
         }
+        if start_at is None or end_at is None or start_at >= end_at:
+            section["not_assessed_reason"] = "invalid_window"
+            section["error_class"] = "invalid_argument"
+            section["error"] = "The breach audit window is unreadable or its start is not before its end; nothing was read."
+            row.update(status="failed", error_class="invalid_argument", error=section["error"])
+            return section, row
         if not names:
             section["not_assessed_reason"] = "no_valid_activities"
             section["error_class"] = "missing_argument"
             section["error"] = "No pinned breach-audit activity names were requested; nothing was read."
             row.update(status="failed", error_class="missing_argument", error=section["error"])
             return section, row
+        # Entra keeps directory audits for a limited time; a window reaching further back than that is partial.
+        given = context.get("entra_retention_days")
+        retention = given if isinstance(given, int) and not isinstance(given, bool) and given > 0 else ENTRA_FREE_RETENTION_DAYS
+        section["retention_days"] = retention
+        section["retention_basis"] = "licence" if retention == given else "assumed_free"
+        covered_start = max(start_at, now - timedelta(days=retention))
+        section["covered_start"] = _iso(covered_start)
+        section["retention_limited"] = covered_start - start_at > _RETENTION_TOLERANCE
         specs = {}
         for index, name in enumerate(names):
             clauses = [
@@ -162,10 +193,10 @@ class SecurityCollector(Collector):
             part = sub_payload.get(key) or {}
             rows = part.get("value") if isinstance(part.get("value"), list) else []
             for item in rows:
-                item_id = str(item.get("id") or "") if isinstance(item, dict) else ""
-                if item_id and item_id not in seen:
-                    seen.add(item_id)
-                    section["value"].append(item)
+                kept = sanitise_audit_row(item)
+                if kept is not None and kept["id"] not in seen:
+                    seen.add(kept["id"])
+                    section["value"].append(kept)
             cut = bool(part.get("collection_truncated"))
             section["activities"].append(
                 {
@@ -180,15 +211,29 @@ class SecurityCollector(Collector):
                 errors.append(f"{name}: {sub_row.get('error_class') or 'failed'}")
             elif cut:
                 truncated_rows = max(truncated_rows or 0, len(rows))
+        all_reads_failed = len(errors) == len(names)
+        for name in unknown:
+            section["activities"].append(
+                {"activity": name, "status": "failed", "item_count": 0, "collection_truncated": False,
+                 "error_class": "unknown_activity"}
+            )
+            errors.append("unrecognised activity name requested: unknown_activity")
         row["item_count"] = len(section["value"])
         row["duration_ms"] = round(sum(float(item.get("duration_ms") or 0) for item in sub_coverage), 2)
         section["item_count"] = len(section["value"])
-        if len(errors) == len(names):
+        if all_reads_failed:
             row.update(status="failed", error_class=sub_coverage[0].get("error_class"), error="; ".join(errors))
             section.update(error=row["error"], error_class=row["error_class"])
         elif errors:
             row.update(status="partial", error_class="incomplete_evidence", error="; ".join(errors))
             section.update(error=row["error"], error_class="incomplete_evidence")
+        if section["retention_limited"] and row["status"] == "ok":
+            row.update(
+                status="partial",
+                error_class="incomplete_evidence",
+                error=f"Directory audit retention is {retention} days ({section['retention_basis']}); "
+                f"events before {section['covered_start']} are no longer available.",
+            )
         if truncated_rows is not None:
             record_truncation(
                 row,

@@ -17,8 +17,16 @@ def _event(eid: str, activity: str, time: str = "2026-11-20T10:00:00Z", result: 
             "targetResources": [{"id": "contoso.example"}]}
 
 
+def _acts(**by_name: str) -> list[dict]:
+    return [{"activity": n, "status": s, "item_count": 0, "collection_truncated": s == "cut"} for n, s in by_name.items()]
+
+
+ALL_OK = _acts(**{name: "ok" for names in domains.ACTIVITIES.values() for name in sorted(names)})
+
+
 def _snapshot(*events: dict, start: str = "2026-10-30T00:00:00Z", end: str = "2026-11-29T00:00:00Z", **section) -> dict:
-    raw = {"value": list(events), "window_start": start, "window_end": end, "activities": [], **section}
+    raw = {"value": list(events), "window_start": start, "window_end": end, "activities": ALL_OK, "retention_days": 30,
+           **section}
     return build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"security": {"breachAudits": raw}})
 
 
@@ -61,15 +69,17 @@ def test_short_audit_span_is_partial_with_the_span_days() -> None:
     snapshot = _snapshot(_event("e1", "Verify domain", time="2026-11-25T00:00:00Z"), start="2026-11-22T00:00:00Z")
     assert ADDED in _ids(snapshot) and domains.gaps(snapshot) == {}
     assert domains.partials(snapshot, window_days=30) == {FED: "audit_span_short:7", ADDED: "audit_span_short:7"}
+    assert domains.partials(_snapshot(), window_days=30) == {}
     assert domains.partials(snapshot, window_days=7) == {}
     assert domains.partials(_snapshot(), window_days=30) == {}
 
 
 def test_failed_or_cut_activity_reads_are_partial_or_not_assessed() -> None:
-    def acts(**by_name: str) -> list[dict]:
-        return [{"activity": n, "status": s, "item_count": 0, "collection_truncated": s == "cut"} for n, s in by_name.items()]
+    def acts(**changed: str) -> list[dict]:
+        merged = {item["activity"]: item["status"] for item in ALL_OK} | changed
+        return _acts(**merged)
 
-    some = _snapshot(activities=acts(**{"Verify domain": "failed", "Add verified domain": "ok"}))
+    some = _snapshot(activities=acts(**{"Verify domain": "failed"}))
     assert domains.gaps(some) == {} and domains.partials(some, window_days=30) == {ADDED: "activity_read_failed"}
     every = _snapshot(_event("e1", "Set federation settings on domain"),
                       activities=acts(**{"Set federation settings on domain": "failed", "Set domain authentication": "failed"}))
@@ -78,13 +88,37 @@ def test_failed_or_cut_activity_reads_are_partial_or_not_assessed() -> None:
     assert domains.partials(cut, window_days=30) == {FED: "collection_truncated"}
 
 
+def test_absent_or_misspelled_streams_never_read_clear() -> None:
+    event = _event("e1", "Set federation settings on domain")
+    # No streams at all (an empty or fully misspelled list): not assessed, whatever the rows say.
+    empty = _snapshot(event, activities=[])
+    assert domains.gaps(empty) == {FED: "activity_streams_absent", ADDED: "activity_streams_absent"}
+    assert _ids(empty) == set()
+    # One valid stream and one typo: the rule is assessed but partial, never complete.
+    mixed = _snapshot(activities=_acts(**{"Verify domain": "ok", "Verfiy domain": "failed"}))
+    assert domains.gaps(mixed) == {FED: "activity_streams_absent"}
+    assert domains.partials(mixed, window_days=30) == {ADDED: "activity_stream_missing"}
+
+
+def test_window_longer_than_retention_is_partial_and_unknown_retention_reads_seven() -> None:
+    free = _snapshot(retention_days=7)
+    assert domains.partials(free, window_days=30) == {FED: "retention_limited:7", ADDED: "retention_limited:7"}
+    assert domains.partials(free, window_days=7) == {}
+    raw = {"value": [], "window_start": "2026-10-30T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", "activities": ALL_OK}
+    unknown = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"security": {"breachAudits": raw}})
+    assert domains.partials(unknown, window_days=30)[FED] == "retention_limited:7"
+    covered = _snapshot(covered_start="2026-11-22T00:00:00Z", retention_days=30)
+    assert domains.partials(covered, window_days=30)[ADDED] == "audit_span_short:7"
+
+
 def test_offline_replay_raises_the_finding_in_the_bundle(tmp_path) -> None:  # noqa: ANN001
     import json
 
     from azure_tenant_audit import cli
 
     section = {"value": [_event("e1", "Set federation settings on domain", time="2026-11-20T10:00:00Z")],
-               "window_start": "2026-10-30T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", "activities": []}
+               "window_start": "2026-10-30T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", "activities": ALL_OK,
+               "retention_days": 30}
     sample = tmp_path / "sample.json"
     sample.write_text(json.dumps({"security": {"breachAudits": section, "signIns": {"value": []}}}), encoding="utf-8")
     argv = ["--tenant-name", "ci", "--offline", "--sample", str(sample), "--as-of", "2026-11-29", "--run-name", "b4",
