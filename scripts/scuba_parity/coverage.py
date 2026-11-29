@@ -1,0 +1,109 @@
+"""Coverage for the sweep (plan D6): which of our rule cells the judgements hit, and which Rego lines upstream ran.
+
+Cells: a cell is ``verdict/reason_code``, as the aggregates key it. The catalogue lists every cell of every policy row
+(M365 ``value_rules.catalogue``, GWS ``value_rules.gws.catalogue``); a catalogue cell no judgement hit is unhit, one hit
+fewer than ``TARGET_HITS`` times is thin, and a cell hit that the catalogue does not list (the precheck classes, rule
+failures) is off-catalogue. Which unhit cells are unreachable is a human finding: a ``--unreachable`` file lists them.
+
+Rego: ``opa eval --coverage`` on a sample of the tenants, per package, as the covered and total lines of each file.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+TARGET_HITS = 50
+SAMPLE_EVERY = 100  # the 1% sample of the plan
+
+
+def catalogue_cells(provider: str) -> dict[str, set[str]]:
+    """``{policy_id: {"verdict/reason_code", ...}}`` from the shipped catalogue of the provider."""
+    if provider == "m365":
+        from azure_tenant_audit.value_rules import catalogue as module
+        policies = module.catalogue()["policies"]
+    else:
+        from azure_tenant_audit.value_rules.gws import catalogue as module
+        policies = module.catalogue()["policies"]
+    out: dict[str, set[str]] = {}
+    for policy_id, row in policies.items():
+        out[policy_id] = {f"{cell['verdict']}/{cell['reason_code']}" for cell in row["cells"].values()}
+    return out
+
+
+def cell_coverage(cells: dict[str, Any], catalogue: dict[str, set[str]], unreachable: Iterable[str] = ()) -> dict[str, Any]:
+    """Hits per (policy, cell) from an aggregate's ``cells`` mapping, against the catalogue."""
+    hits: dict[str, dict[str, int]] = {}
+    for policy, by_cell in cells.items():
+        for cell, by_class in by_cell.items():
+            total = sum(n for by_category in by_class.values() for n in by_category.values())
+            hits.setdefault(policy, {})[cell] = total
+    skip = set(unreachable)
+    unhit, thin, off = [], [], []
+    for policy in sorted(catalogue):
+        for cell in sorted(catalogue[policy]):
+            count = hits.get(policy, {}).get(cell, 0)
+            key = f"{policy}|{cell}"
+            if count == 0 and key not in skip:
+                unhit.append(key)
+            elif 0 < count < TARGET_HITS:
+                thin.append({"cell": key, "hits": count})
+    for policy in sorted(hits):
+        for cell in sorted(hits[policy]):
+            if cell not in catalogue.get(policy, set()):
+                off.append({"cell": f"{policy}|{cell}", "hits": hits[policy][cell]})
+    listed = sum(len(c) for c in catalogue.values())
+    reached = sum(1 for p, cs in catalogue.items() for c in cs if hits.get(p, {}).get(c, 0) > 0)
+    return {"target_hits": TARGET_HITS, "catalogue_cells": listed, "cells_hit": reached,
+            "cells_unhit": unhit, "cells_thin": thin, "cells_off_catalogue": off,
+            "cells_unreachable": sorted(skip)}
+
+
+def rego_coverage(opa: Path, package: str, rego_paths: list[Path], tenants: list[dict], *,
+                  v0_compatible: bool = False, timeout: int = 300) -> dict[str, Any]:
+    """``{"files": {name: {"covered", "total"}}, "covered", "total"}`` for one batched evaluation of ``package``."""
+    query = f"[rows | tenant := input.tenants[_]; rows := data.{package}.tests with input as tenant]"
+    command = [str(opa), "eval", "--coverage", "--format", "json", "--stdin-input"]
+    if v0_compatible:
+        command.append("--v0-compatible")
+    for path in rego_paths:
+        command.extend(["--data", str(path)])
+    command.append(query)
+    proc = subprocess.run(command, input=json.dumps({"tenants": tenants}, allow_nan=False), capture_output=True,
+                          text=True, timeout=timeout, check=False)
+    if proc.returncode:
+        raise RuntimeError(f"OPA coverage failed: {proc.stderr.strip()[:300]}")
+    files = json.loads(proc.stdout)["coverage"]["files"]
+    parts: dict[str, list[int]] = {}
+    for path, data in files.items():  # one file can arrive as two entries (covered, not covered) with and without a leading /
+        held = parts.setdefault(Path(path).name, [0, 0])
+        held[0] += int(data.get("covered_lines", 0))
+        held[1] += int(data.get("not_covered_lines", 0))
+    named = {name: {"covered": c, "total": c + m} for name, (c, m) in parts.items()}
+    return {"files": dict(sorted(named.items())), "covered": sum(f["covered"] for f in named.values()),
+            "total": sum(f["total"] for f in named.values())}
+
+
+def merge_rego(parts: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Combine per-package coverage (the Utils file appears in every package, its best figure is kept)."""
+    files: dict[str, dict[str, int]] = {}
+    for part in parts:
+        for name, figure in part["files"].items():
+            held = files.get(name)
+            if held is None or figure["covered"] > held["covered"]:
+                files[name] = dict(figure)
+    covered, total = sum(f["covered"] for f in files.values()), sum(f["total"] for f in files.values())
+    return {"files": dict(sorted(files.items())), "covered": covered, "total": total,
+            "percent": round(100 * covered / total, 2) if total else None}
+
+
+def pass2_boosts(coverage: dict[str, Any], sections_of: dict[str, list[str]], *,
+                 mix: tuple[float, float, float] = (0.2, 0.2, 0.6)) -> list[dict[str, Any]]:
+    """The ``boosts`` of a pass 2 spec: every section a policy with unhit or thin cells cites draws mostly boundary
+    values. Coarse by design: the model has no map from a cell to a field, so the unit of boost is the section."""
+    wanted = {item.split("|", 1)[0] for item in coverage["cells_unhit"]}
+    wanted |= {item["cell"].split("|", 1)[0] for item in coverage["cells_thin"]}
+    sections = sorted({s for policy in wanted for s in sections_of.get(policy, ())})
+    return [{"section": section, "path": "", "mix": list(mix), "mutators": []} for section in sections]

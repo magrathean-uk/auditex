@@ -22,9 +22,9 @@ SAME_INPUT = ROOT / "tests" / "fixtures" / "scubagear-export" / "mocktenant-scub
 SENTINELS = ("SENTINEL-TENANT-ID", "SENTINEL-DISPLAY-NAME", "SENTINEL-DETAILS-TEXT", "admin@example.com",
              "11111111-1111-4111-8111-111111111111", "SENTINEL-NOT-A-SECRET")
 
-_spec = importlib.util.spec_from_file_location("scuba_parity", SCRIPT)
+_spec = importlib.util.spec_from_file_location("scuba_parity_tool", SCRIPT)
 parity = importlib.util.module_from_spec(_spec)
-sys.modules["scuba_parity"] = parity
+sys.modules["scuba_parity_tool"] = parity
 _spec.loader.exec_module(parity)
 
 FIXED = {
