@@ -21,6 +21,7 @@ from azure_tenant_audit.autopilot import (
     build_basic_license_intelligence,
     completed_collector_count,
 )
+from azure_tenant_audit.breach import report as breach_report
 from azure_tenant_audit.bundle_integrity import (
     BUNDLE_HASHES_SCHEMA_VERSION,
     integrity_failed,
@@ -148,6 +149,7 @@ _SECTION_ORDER = (
     "blockers",
     "replay_context",
     "detection_coverage",
+    "breach_sweep",
     "public_footprint",
     "manifest",
 )
@@ -515,6 +517,7 @@ def _preview_section_citations(
         "report_qa",
         "replay_context",
         "detection_coverage",
+        "breach_sweep",
         "public_footprint",
     }
     if report_pack_sections.intersection(selected_sections) or "proof_table" in selected_sections:
@@ -607,6 +610,7 @@ def load_report_bundle(run_dir: str | Path, *, shareable: bool = False) -> dict[
         "report_qa",
         "replay_context",
         "detection_coverage",
+        "breach_sweep",
         "public_footprint",
     ):
         if key in report_pack:
@@ -3651,6 +3655,8 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
             _dict_rows(detection.get("signals")),
             (("Signal", "title"), ("Status", "status"), ("Reason", "reason"), ("Why it matters", "why_it_matters")),
         )
+    if "breach_sweep" in selected_sections:
+        lines.extend(breach_report.render_markdown_lines(_mapping(selected_sections.get("breach_sweep"))))
     if "public_footprint" in selected_sections:
         footprint = _mapping(selected_sections.get("public_footprint"))
         _append_rows_markdown(
@@ -3969,6 +3975,8 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         sections.append(_render_json_section("Blockers", selected_sections.get("blockers")))
     if "detection_coverage" in selected_sections:
         sections.append(_render_json_section("Detection Coverage", selected_sections.get("detection_coverage")))
+    if "breach_sweep" in selected_sections:
+        sections.append(_render_json_section("Breach Sweep", selected_sections.get("breach_sweep")))
     if "public_footprint" in selected_sections:
         sections.append(_render_json_section("Public Footprint", selected_sections.get("public_footprint")))
     if "api_inventory" in selected_sections:

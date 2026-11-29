@@ -5,6 +5,8 @@ from datetime import datetime
 from typing import Any
 
 from .attack_graph import analyze_attack_graph
+from .breach import window_days as breach_window_days
+from .breach.report import build_breach_sweep, provider_for_platform
 from .detection_coverage import SECTION as DETECTION_SECTION
 from .detection_coverage import summarize_detection_coverage
 from .exposure_lookup import summarize_public_footprint
@@ -85,6 +87,17 @@ def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[st
     footprint_records = _section_records(plan.normalized_snapshot, "public_footprint_objects")
     if footprint_records:
         report_pack["public_footprint"] = summarize_public_footprint(footprint_records)
+    breach_provider = provider_for_platform(plan.bundle_metadata.get("platform"))
+    if breach_provider:
+        breach_sweep = build_breach_sweep(
+            provider=breach_provider,
+            findings=findings,
+            normalized_snapshot=plan.normalized_snapshot,
+            coverage_ledger=plan.coverage_ledger,
+            window_days=breach_window_days(plan.bundle_metadata.get("rule_parameters")),
+        )
+        if breach_sweep:
+            report_pack["breach_sweep"] = breach_sweep
     fixture_provenance = _optional_fixture_provenance(plan.bundle_metadata)
     if fixture_provenance:
         report_pack["fixture_provenance"] = fixture_provenance

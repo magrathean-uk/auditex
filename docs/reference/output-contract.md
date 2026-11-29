@@ -382,6 +382,10 @@ The optional `operator_inputs.sensitive_users`, `operator_inputs.partner_domains
 and `redacted_artifacts` manifest keys and the private-input integrity exclusions
 above are additive under this version.
 
+Added within `2026-11-11` for 2.1.0 (unreleased; `CONTRACT_VERSION` is unchanged and older bundles still load and
+validate). The report pack gains an optional `breach_sweep` block, described under "Breach sweep block". The manifest's
+`rule_parameters` gains `breach_window_days` (see "Breach sweep" in the guide).
+
 Added within `2026-11-11` for 2.1.0 (unreleased; `CONTRACT_VERSION` is unchanged and bundles from earlier versions
 still load and validate), breach sweep: the `security` collector gains the `breachAudits` list and the normalised
 section `breach_audit_events` (see "Breach-sweep audit read"). Bundles without them stay valid.
@@ -407,6 +411,28 @@ Version `2026-10-22` (released in 1.2.4). This version makes evidence traceable.
 Version `2026-10-20` records every list that was cut short as a coverage gap (see "Collection limits and coverage gaps") and adds the `truncated_list_reported_ok` and `collection_gap_not_recorded` validation codes. Bundles written under `2026-04-21` stay valid: a coverage row is checked only when it carries a `truncation_reason`, and older rows that flag `collection_truncated` on an `ok` row carry none.
 
 Auditex treats completed run directories as product contracts, not incidental implementation output. Public `run` and `probe` flows must finish through the shared bundle finalizer so the same required artifacts and validation semantics are applied.
+
+## Breach sweep block (optional, additive)
+
+`reports/report-pack.json` may carry `breach_sweep` (closed sub-schema in `schemas/report_pack.schema.json`), built by
+`azure_tenant_audit.breach.report` from the signal catalogue (`configs/breach-signals.json`), the findings, the coverage
+ledger and the normalised snapshot. Microsoft 365 and Google Workspace runs write it; probe runs do not, and neither
+does a run that collected none of the evidence any signal reads. A bundle without it stays valid.
+
+| Key | Meaning |
+|---|---|
+| `window_days` | The breach window used (`--breach-window-days`, default 30). |
+| `audit_span` | `window_start`, `window_end`, `days` and `complete` of the audit-log read, or null when the run had none. |
+| `counts` | Signals by status: `found`, `clear`, `not_assessed`. |
+| `signals[]` | `id`, `provider` (`m365` or `gws`), `title`, `wave`, `status`, `reason`, `finding_count`, `finding_ids` (first 10), `supporting_finding_ids` (first 10), `limits`. |
+
+`status` is `found` when a breach rule of the signal has an open finding (a signal with no breach rule of its own uses
+its mapped hygiene rules), `clear` only when every section the signal reads was collected completely, and otherwise
+`not_assessed` with a `reason` (`collector_not_run`, `collector_blocked:<c>`, `collector_partial:<c>`, `section_absent`,
+`audit_span_short:<days>`, `subject_scoped`, `wave_2_planned`). `auditex_summarize_run` lifts the block to the top level
+of its result and never drops it; under the 48 KB cap it keeps each signal's id, status and reason. The Markdown and
+HTML reports render it as the `breach_sweep` section (`configs/report-sections.json`). See
+[the breach sweep guide](../guides/breach-sweep.md).
 
 ## Required root artifacts
 

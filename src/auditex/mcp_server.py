@@ -557,7 +557,10 @@ def _cap_summary(result: dict[str, Any], budget: int = SUMMARY_RESPONSE_BUDGET_B
 _OMITTED_FIELDS_LISTED = 20
 _OMITTED_FIELD_NAME_CHARS = 64
 # Keys the capped summary never drops: what the client needs to know the answer was cut and where to read the rest.
-_SUMMARY_CORE_KEYS = frozenset({"omitted_sections", "summary_truncated", "citations", "citation_summary", "evidence_missing"})
+# ``breach_sweep`` is the small "already breached?" answer lifted out of the report pack, so it survives dropping the pack.
+_SUMMARY_CORE_KEYS = frozenset(
+    {"omitted_sections", "summary_truncated", "citations", "citation_summary", "evidence_missing", "breach_sweep"}
+)
 # Scalar fields that identify the run; a kept section loses every other field before these.
 _SUMMARY_IDENTITY_FIELDS = frozenset(
     {"tenant_name", "tenant_id", "run_id", "created_utc", "platform", "mode", "overall_status", "status", "schema_version"}
@@ -699,6 +702,18 @@ def _shrink_core(capped: dict[str, Any], budget: int) -> dict[str, Any]:
         elif isinstance(value, dict) and value:
             capped[key] = {}
             capped[f"{key}_omitted"] = len(value)
+    sweep = capped.get("breach_sweep")
+    if _json_size(capped) > budget and isinstance(sweep, dict):
+        # Last of all: the sweep keeps each signal's answer and drops the finding ids behind it.
+        capped["breach_sweep"] = {
+            "window_days": sweep.get("window_days"),
+            "counts": sweep.get("counts"),
+            "signals": [
+                {key: row.get(key) for key in ("id", "status", "reason", "finding_count")}
+                for row in sweep.get("signals") or []
+                if isinstance(row, dict)
+            ],
+        }
     return capped
 
 
@@ -766,6 +781,8 @@ def summarize_run_raw(run_dir: str) -> dict[str, Any]:
     report_pack = bundle.get("report_pack")
     if isinstance(report_pack, dict) and isinstance(report_pack.get("citation_summary"), dict):
         bundle["report_pack_citation_summary"] = dict(report_pack.get("citation_summary") or {})
+    if isinstance(report_pack, dict) and isinstance(report_pack.get("breach_sweep"), dict):
+        bundle["breach_sweep"] = dict(report_pack["breach_sweep"])
     bundle["evidence_missing"] = evidence_missing
     return bundle
 
