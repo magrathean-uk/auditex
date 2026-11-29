@@ -92,6 +92,7 @@ from .normalize import (
     build_google_normalized_snapshot,
     org_unit_read_malformed,
     unplaced_policy_count,
+    user_read_malformed,
 )
 
 LOG = logging.getLogger("auditex.google_workspace")
@@ -796,6 +797,21 @@ def _record_policy_placement(
                     "item_count": 0,
                     "error_class": "malformed_response",
                     "error": "The Directory organisational unit read is present but malformed.",
+                },
+            )
+        )
+    if user_read_malformed(collector_payloads.get("google_directory")):
+        new_rows.append(
+            (
+                "google_directory",
+                {
+                    "collector": "google_directory",
+                    "type": "derived",
+                    "name": "users",
+                    "status": "partial",
+                    "item_count": 0,
+                    "error_class": "malformed_response",
+                    "error": "A Directory user has no usable id, primary address or organisational unit path.",
                 },
             )
         )

@@ -991,7 +991,7 @@ def test_m3_a_repeated_cursor_empty_pages_or_the_page_budget_stop_the_read_incom
 # ---- M13 L03 repair round two: the round-two review's counterexamples and the field validation table ---------------
 
 _ENFORCED = {"enforcedFrom": "2020-01-01T00:00:00Z"}
-_SALES_DIRECTORY = {"orgUnits": {"value": [{"orgUnitId": "id:sales", "parentOrgUnitId": "id:root", "parentOrgUnitPath": "/"}]}}
+_SALES_DIRECTORY = {"orgUnits": {"value": [{"orgUnitId": "id:sales", "parentOrgUnitId": "id:root", "parentOrgUnitPath": "/", "orgUnitPath": "/Sales"}]}}
 _OK_COVERAGE = [
     {"collector": "google_directory", "name": "orgUnits", "status": "ok"},
     {"collector": "google_policies", "name": "policySettings", "status": "ok"},

@@ -107,6 +107,9 @@ from .normalize import (
     _policy_section,
     _policy_settings_read,
     _scuba_read_records,
+    identity_key,
+    org_unit_path,
+    org_unit_paths,
 )
 
 GWS_PROJECTION_VERSION = "2026-11-25.4"
@@ -165,7 +168,8 @@ def _bare(value: Any) -> bool:
 
 
 def _ident(value: Any) -> bool:
-    """A readable identity (a user, role, assignee or member id): a non-empty printable string with no blank in it."""
+    """A readable Google-assigned token (a role, privilege, service or assignment id): a non-empty printable string
+    with no blank in it. User ids, addresses and OU paths are opaque join keys instead (``identity_key``)."""
     return isinstance(value, str) and bool(value) and all(char.isprintable() and not char.isspace() for char in value)
 
 
@@ -178,12 +182,6 @@ def _role_key(value: Any) -> str | None:
     if isinstance(value, bool) or not isinstance(value, (str, int)):
         return None
     return str(value) if _ident(str(value)) else None
-
-
-def _unit_id(value: Any) -> str | None:
-    """A Directory ``orgUnitId`` (``id:<id>``) as its bare id; None unless sound."""
-    bare = value.removeprefix("id:") if isinstance(value, str) else None
-    return bare if _bare(bare) else None
 
 
 def _strings(value: Any) -> list[str] | None:
@@ -466,36 +464,11 @@ class _Context:
         raw = self.directory()
         if not self.read_ok(raw, _DIRECTORY, "orgUnits"):
             return {}, {}
-        topology: dict[str, str | None] = {}
-        paths: dict[str, str] = {}
-        parent_paths: dict[str, str] = {}
-        for row in raw["orgUnits"]["value"]:
-            if not isinstance(row, dict) or not _uninterrupted(row):
-                return {}, {}
-            unit, path = _unit_id(row.get("orgUnitId")), row.get("orgUnitPath")
-            if unit is None or not _ou_path(path) or path in paths or "ou:" + unit in topology:
-                return {}, {}
-            key = "ou:" + unit
-            paths[path] = key
-            if path == "/":
-                if row.get("parentOrgUnitId") not in (None, "") or row.get("parentOrgUnitPath") not in (None, ""):
-                    return {}, {}
-                topology[key] = None
-            else:
-                parent, parent_path = _unit_id(row.get("parentOrgUnitId")), row.get("parentOrgUnitPath")
-                if parent is None or parent_path != (path.rsplit("/", 1)[0] or "/"):
-                    return {}, {}
-                topology[key] = "ou:" + parent
-                parent_paths[path] = parent_path
-        if "/" not in paths:
-            roots = {topology[paths[path]] for path, parent in parent_paths.items() if parent == "/"}
-            if len(roots) != 1 or (root := next(iter(roots))) in topology:
-                return {}, {}
-            paths["/"] = root
-            topology[root] = None
-        if any(paths.get(parent) != topology[paths[path]] for path, parent in parent_paths.items()):
+        rows = raw["orgUnits"]["value"]
+        if not all(isinstance(row, dict) and _uninterrupted(row) for row in rows):
             return {}, {}
-        return topology, paths
+        # The normaliser marks the Directory read malformed (a collector issue) whenever this refuses the list.
+        return org_unit_paths(rows) or ({}, {})
 
     def known_tree(self) -> tuple[str | None, dict[str, str | None], bool]:
         """``tree()``, or no tree when ``google_org_units`` cannot be read (an older bundle); a scan bound still
@@ -554,8 +527,7 @@ class _Context:
 
 
 def _ou_path(value: Any) -> bool:
-    return (isinstance(value, str) and value.isprintable() and value.startswith("/")
-            and (value == "/" or all(part.strip() and part not in (".", "..") for part in value[1:].split("/"))))
+    return org_unit_path(value)
 
 
 def _rows_agree(records: list[dict] | None, whole: bool, raw: list, normalised_key: Callable, raw_key: Callable, *,
@@ -1271,7 +1243,7 @@ def _admins(ctx: _Context) -> dict[str, Any]:
     complete = users_whole and ctx.read_ok(raw, _DIRECTORY, "users")
     for row in raw["users"]["value"] if complete else []:
         user_id = row.get("id") if isinstance(row, dict) else None
-        if not _ident(user_id) or user_id in raw_users or not _uninterrupted(row):
+        if not identity_key(user_id) or user_id in raw_users or not _uninterrupted(row):
             complete = False
             continue
         raw_users[user_id] = row
@@ -1281,7 +1253,7 @@ def _admins(ctx: _Context) -> dict[str, Any]:
     super_admins, inventory = 0, True
     for row in users:
         user_id, admin, delegated = row.get("id"), row.get("is_admin"), row.get("is_delegated_admin")
-        twin = raw_users.get(user_id) if _ident(user_id) else None
+        twin = raw_users.get(user_id) if identity_key(user_id) else None
         if (not _uninterrupted(row) or row.get("kind") != "google_user" or twin is None
                 or user_id in known or type(admin) is not bool
                 or type(twin.get("isAdmin")) is not bool or twin["isAdmin"] != admin):
@@ -1295,7 +1267,7 @@ def _admins(ctx: _Context) -> dict[str, Any]:
         path, email = row.get("org_unit_path"), row.get("primary_email")
         if not _ou_path(path) or path != twin.get("orgUnitPath"):
             path = None
-        if not isinstance(email, str) or not _scuba_group_email(email) or email != twin.get("primaryEmail"):
+        if not identity_key(email) or email != twin.get("primaryEmail"):
             inventory = False
         elif email.lower() in emails:
             inventory = False
@@ -1337,7 +1309,7 @@ def _usable_dependency(read: Callable, fallback: Any) -> Any:
 
 def _assignment_key(role: Any, assignee: Any, assignment: Any, scope: Any, unit: Any) -> tuple | None:
     role = _role_key(role)
-    if role is None or not _ident(assignee) or not _ident(assignment):
+    if role is None or not identity_key(assignee) or not identity_key(assignment):
         return None
     if scope not in (None, "CUSTOMER", "ORG_UNIT") or (unit is not None and not _ident(unit)):
         return None
@@ -1407,9 +1379,9 @@ def _assigned(ctx: _Context, raw: dict[str, Any] | None) -> tuple[set[str] | Non
 
 def _member_key(group: Any, email: Any, kind: Any, identity: Any) -> tuple | None:
     if (not isinstance(group, str) or not (_scuba_group_email(group) or _bare(group)) or kind != "USER"
-            or not _ident(identity)):
+            or not identity_key(identity)):
         return None
-    if email is not None and (not isinstance(email, str) or not _scuba_group_email(email)):
+    if email is not None and not identity_key(email):
         return None
     return group.lower(), email.lower() if email else None, identity
 
@@ -1419,7 +1391,7 @@ def _raw_member_key(row: Any) -> tuple | None:
         return None
     group, email = row.get("groupEmail"), row.get("email")
     member = row.get("id", email)
-    if not _ident(member) or "email" in row and email is None:
+    if not identity_key(member) or "email" in row and email is None:
         return None
     return _member_key(group, email, row.get("type"), f"{group}:{member}")
 

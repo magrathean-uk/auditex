@@ -184,6 +184,85 @@ def _org_unit_key(value: Any) -> str:
     return text
 
 
+def identity_key(value: Any) -> bool:
+    """An opaque Google join key (a user id, a primary address, an OU path): any string that is not empty or all
+    blank and holds no lone surrogate.
+
+    The one identity grammar the normaliser and the SCuBA projection share. These values are keyed pseudonyms before
+    any rule reads them, so their text is never judged: a format or control character (zero-width, bidi, line
+    separator, NUL) is just part of the key. Lone surrogates are escaped at ingest, so a read never fails this on them.
+    """
+    return (isinstance(value, str) and bool(value.strip())
+            and not any("\ud800" <= char <= "\udfff" for char in value))
+
+
+def org_unit_path(value: Any) -> bool:
+    """A Directory ``orgUnitPath``: an identity key starting with ``/`` with no empty, ``.`` or ``..`` segment."""
+    return (identity_key(value) and value.startswith("/")
+            and (value == "/" or all(part not in ("", ".", "..") for part in value[1:].split("/"))))
+
+
+def _directory_unit_id(value: Any) -> str | None:
+    """A Directory ``orgUnitId`` (``id:<id>``) as its bare id; None unless sound."""
+    bare = value.removeprefix("id:") if isinstance(value, str) else None
+    return bare if policy_unit_id(bare) else None
+
+
+def org_unit_paths(units: list[Any]) -> tuple[dict[str, str | None], dict[str, str]] | None:
+    """The Directory units as an ``ou:<id>`` parent map and a path index, or None when the list cannot be joined.
+
+    The structural checks the projection and the normaliser share: unique sound ids and paths, the root at ``/``
+    with no parent, every other unit's parent path its own path's parent and naming the parent unit's id. A root that
+    is not listed (older reads) is inferred from the top-level units. An empty list is an empty tree.
+    """
+    topology: dict[str, str | None] = {}
+    paths: dict[str, str] = {}
+    parent_paths: dict[str, str] = {}
+    if not units:
+        return topology, paths
+    for row in units:
+        if not isinstance(row, dict):
+            return None
+        unit, path = _directory_unit_id(row.get("orgUnitId")), row.get("orgUnitPath")
+        if unit is None or not org_unit_path(path) or path in paths or "ou:" + unit in topology:
+            return None
+        key = "ou:" + unit
+        paths[path] = key
+        if path == "/":
+            if row.get("parentOrgUnitId") not in (None, "") or row.get("parentOrgUnitPath") not in (None, ""):
+                return None
+            topology[key] = None
+        else:
+            parent, parent_path = _directory_unit_id(row.get("parentOrgUnitId")), row.get("parentOrgUnitPath")
+            if parent is None or parent_path != (path.rsplit("/", 1)[0] or "/"):
+                return None
+            topology[key] = "ou:" + parent
+            parent_paths[path] = parent_path
+    if "/" not in paths:
+        roots = {topology[paths[path]] for path, parent in parent_paths.items() if parent == "/"}
+        if len(roots) != 1 or (root := next(iter(roots))) in topology:
+            return None
+        paths["/"] = root
+        topology[root] = None
+    if any(paths.get(parent) != topology[paths[path]] for path, parent in parent_paths.items()):
+        return None
+    return topology, paths
+
+
+def user_read_malformed(directory: dict[str, Any] | None) -> bool:
+    """Whether a listed Directory user cannot be joined: not an object, or an id, primary address or (when given)
+    OU path outside the identity grammar. The projection refuses such a row, so the read must say so."""
+    users = directory.get("users") if isinstance(directory, dict) else None
+    values = users.get("value") if isinstance(users, dict) else None
+    if not isinstance(values, list):
+        return False
+    return any(
+        not isinstance(row, dict) or not identity_key(row.get("id")) or not identity_key(row.get("primaryEmail"))
+        or "orgUnitPath" in row and not org_unit_path(row["orgUnitPath"])
+        for row in values
+    )
+
+
 def _org_unit_topology(
     directory: dict[str, Any] | None, coverage_rows: list[dict[str, Any]]
 ) -> tuple[bool, dict[str, str], set[str], int] | None:
@@ -434,7 +513,10 @@ def org_unit_read_malformed(directory: dict[str, Any] | None) -> bool:
     if not isinstance(directory, dict) or "orgUnits" not in directory:
         return False
     topology = _org_unit_topology(directory, [])
-    return topology is None or topology[3] > 0
+    values = directory["orgUnits"].get("value") if isinstance(directory["orgUnits"], dict) else None
+    # The projection joins units by path as well as by id: a list it cannot join is malformed here too, never a
+    # silently incomplete topology.
+    return topology is None or topology[3] > 0 or not isinstance(values, list) or org_unit_paths(values) is None
 
 
 def unplaced_policy_count(payloads: dict[str, dict[str, Any]], coverage_rows: list[dict[str, Any]]) -> int:

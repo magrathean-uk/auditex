@@ -2167,3 +2167,74 @@ def test_live_fix_1_final_m1_a_tie_at_the_winning_rank_still_withholds_the_setti
         ranked(RECOVERY, {"enableAccountRecovery": True}, 100, ROOT_TERM),
     ])
     assert verdict(project_gws_run(run), "GWS.COMMONCONTROLS.8.1v1") == ("not_assessed", "data_unusable_setting_value")
+
+
+# --- R1 (GWS attack loop round 1): identity text is an opaque join key -------------------------------------------
+
+SHIPPED = Path(__file__).resolve().parents[1] / "examples" / "google_workspace_sample.json"
+
+
+def _shipped(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, dict[str, str], list]:
+    """Replay the shipped sample with JSON-text substitutions; the exit code, overall status, every verdict and the
+    collector issue ids of the run."""
+    from auditex.rule_assessment import assess_run
+    from azure_tenant_audit.scuba_assessment import value_rule_verdict
+
+    text = SHIPPED.read_text()
+    for old, new in changes:
+        assert old in text, old
+        text = text.replace(old, new)
+    tmp_path.mkdir()
+    sample = tmp_path / "sample.json"
+    sample.write_text(text)
+    rc = run_google_offline(sample_path=sample, out=tmp_path / "out", tenant_name="ci", run_name="google",
+                            domain="example.com", customer_id=None, as_of=datetime(2026, 11, 11, tzinfo=UTC))
+    run = tmp_path / "out" / "ci-google"
+    verdicts = {row["policy_id"]: value_rule_verdict(row) for row in assess_run(run)["policies"]}
+    issues = sorted(finding["id"] for finding in load(run, "findings/findings.json")
+                    if finding.get("rule_id") == "google.collector_issue")
+    return rc, load(run, "run-manifest.json")["overall_status"], verdicts, issues
+
+
+def _ou_name(text: str) -> tuple[tuple[str, str], tuple[str, str]]:
+    return ('"/Sales', f'"/{text}'), ('"Sales"', f'"{text}"')
+
+
+@pytest.mark.parametrize("changes", [
+    _ou_name("Sa\\u200bles"),         # zero-width space
+    _ou_name("Sa\\u2069les"),         # bidi isolate
+    _ou_name("Sa\\u2028les"),         # line separator
+    _ou_name("Sa\\u0000les"),         # NUL
+    _ou_name("Sa\\u200b"),            # a trailing format character
+    (("delegated@example.com", "dele\\u200bgated@example.com"),),  # a privileged user's primaryEmail
+    (('"u-admin"', '"u-ad\\u061cmin"'),),                           # a super admin's id (Arabic letter mark)
+    (('"u-delegated"', '"u-dele gated"'),),                         # a blank inside an id
+], ids=["ou-zwsp", "ou-bidi", "ou-lsep", "ou-nul", "ou-trailing", "email-zwsp", "id-alm", "id-blank"])
+def test_r1_format_or_control_text_in_identities_changes_no_verdict(tmp_path: Path, changes) -> None:
+    # Ids, addresses and OU paths are pseudonymised join keys: their text is never judged, so a format or control
+    # character the normaliser accepts must not turn the OU topology or the admin inventory unreadable (which made
+    # every affected check not_assessed, including not_met ones, with exit 0 and no collector issue).
+    control = _shipped(tmp_path / "control")
+    planted = _shipped(tmp_path / "planted", *changes)
+    assert control[:2] == (0, "ok")
+    assert planted[:2] == control[:2]
+    assert {policy: (control[2][policy], verdict) for policy, verdict in planted[2].items()
+            if verdict != control[2][policy]} == {}
+    assert planted[3] == control[3]
+
+
+@pytest.mark.parametrize("changes", [
+    _ou_name("Sa//les"),                                            # an empty path segment
+    _ou_name("Sales/.."),                                           # a dot-dot segment
+    (('"parentOrgUnitPath": "/"', '"parentOrgUnitPath": "/Other"'),),  # a parent path that is not the unit's parent
+    (('"u-admin"', '""'),),                                         # an empty user id
+    (('"u-admin"', '"\\u2028 "'),),                                 # a user id that is all blank
+    (('"admin@example.com"', '""'),),                               # an empty primary address
+], ids=["empty-segment", "dot-dot", "parent-mismatch", "empty-id", "blank-id", "empty-email"])
+def test_r1_identity_text_the_projection_refuses_is_a_visible_gap(tmp_path: Path, changes) -> None:
+    # Structure is still checked, but a refusal is never silent: the run records a google_directory collector issue
+    # and exits 1 (partial), never exit 0 with the affected checks quietly not_assessed.
+    control = _shipped(tmp_path / "control")
+    rc, status, verdicts, issues = _shipped(tmp_path / "planted", *changes)
+    assert (rc, status) == (1, "partial")
+    assert any(issue.startswith("google.collector_issue:google_directory:") for issue in set(issues) - set(control[3]))
