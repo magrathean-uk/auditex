@@ -34,13 +34,14 @@ _MAPPINGS = json.loads(
     (_REPO / "configs" / "control-mappings.json").read_text(encoding="utf-8")
 )
 # Breach-sweep rules live in ``azure_tenant_audit/breach/*.py`` and name their ids as string constants.
-_BREACH_SRC = "".join(
+_BREACH_SRC = "\n".join(
     path.read_text(encoding="utf-8")
     for path in sorted((_REPO / "src" / "azure_tenant_audit" / "breach").glob("*.py"))
 )
 _EMITTED_RULE_IDS = sorted(
     set(re.findall(r'"rule_id": "([a-z0-9_]+\.[a-z0-9_]+)"', _FINDINGS_SRC))
     | set(re.findall(r'"(breach\.[a-z0-9_]+)"', _BREACH_SRC))
+    | set(re.findall(r'rule_id"?\s*[:=]\s*"(breach\.[a-z0-9_]+)"', _BREACH_SRC))
 )
 
 

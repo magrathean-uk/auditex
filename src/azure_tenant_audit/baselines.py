@@ -108,6 +108,12 @@ _RULE_COLLECTORS = {
     "detection.signin_logs_unavailable": ("security",),
     # An external principal is one outside the tenant's own domains, which domains_hybrid reads.
     "sharepoint.external_principal": ("sharepoint_access", "domains_hybrid"),
+    # Breach sweep credential and consent rules: privilege comes from consents (app roles) and role assignments, and the
+    # tenant's own id from the registered applications that identity reads.
+    "breach.first_party_sp_credential": ("app_credentials",),
+    "breach.sp_credential_added": ("app_credentials", "app_consent", "identity"),
+    "breach.privileged_app_credential_added": ("app_credentials", "app_consent", "identity"),
+    "breach.unverified_app_high_scope_consent": ("app_consent", "identity"),
 }
 # Collectors a rule also needs, where "complete" or "not_applicable" (skipped because the tenant
 # cannot have the data, for example no licence) both mean the evidence is as complete as it can be.

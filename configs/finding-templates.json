@@ -1569,5 +1569,61 @@
       "AUDITEX-BREACH-CA-EXCLUSION-RECENT"
     ],
     "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals."
+  },
+  "breach.first_party_sp_credential": {
+    "risk_rating": "high",
+    "description": "A Microsoft-owned (first-party) service principal in this tenant holds a password credential, or a certificate that started inside the breach window.",
+    "impact": "A credential on a first-party service principal lets whoever holds it sign in as that Microsoft service with the permissions it already has in the tenant. Attackers use this for quiet persistence because the principal looks like Microsoft's own.",
+    "remediation": "Confirm who added the credential from the directory audit log (initiator and time). If it is not expected, remove it, review what the principal accessed since, and rotate other credentials the initiator could reach.",
+    "references": [
+      "Microsoft Entra workload identity security",
+      "MITRE ATT&CK T1098.001 Additional Cloud Credentials"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-FIRST-PARTY-SP-CREDENTIAL"
+    ],
+    "expected_value": "First-party service principals hold no tenant-added credential."
+  },
+  "breach.sp_credential_added": {
+    "risk_rating": "high",
+    "description": "A secret or certificate was added to a service principal object, not to its application, inside the breach window.",
+    "impact": "Credentials are normally added to the application registration. One on the service principal itself is rare in everyday administration and is a known way to keep access to an app (and any roles it holds) after the application owner or admin account is cleaned up.",
+    "remediation": "Check the initiator and time in the directory audit log. Remove the credential if it is not expected, and review the roles and app permissions the principal holds.",
+    "references": [
+      "Microsoft Entra workload identity security",
+      "MITRE ATT&CK T1098.001 Additional Cloud Credentials"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-SP-CREDENTIAL-ADDED"
+    ],
+    "expected_value": "Service principals carry no credential added inside the breach window, except planned SAML signing certificates."
+  },
+  "breach.privileged_app_credential_added": {
+    "risk_rating": "high",
+    "description": "A secret or certificate was added to an application whose service principal holds a tier-0 directory role or Graph application permission, inside the breach window.",
+    "impact": "A new credential on a privileged application gives its holder that application's tenant-wide privileges without any user sign-in or MFA. It is the standard way to turn a short compromise into durable administrator-level access.",
+    "remediation": "Confirm the change was planned (a rotation shows another credential on the app ending close to the new start). If not, remove the credential, review the application's activity and permissions, and treat the initiator account as compromised until shown otherwise.",
+    "references": [
+      "Microsoft Entra workload identity security",
+      "MITRE ATT&CK T1098.001 Additional Cloud Credentials"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-PRIVILEGED-APP-CREDENTIAL-ADDED"
+    ],
+    "expected_value": "Privileged applications gain credentials only through planned rotation."
+  },
+  "breach.unverified_app_high_scope_consent": {
+    "risk_rating": "high",
+    "description": "A third-party application with no verified publisher holds a delegated grant of a high-risk scope such as Mail.Send, Mail.ReadWrite, EWS.AccessAsUser.All or full_access_as_user.",
+    "impact": "Illicit consent grants are a common breach technique: the application keeps mailbox, file or directory access with refresh tokens even after the user changes their password or MFA is enforced.",
+    "remediation": "Review the grant and the application's publisher. If it is not a known business application, revoke the grant, delete the enterprise application and review the sign-ins of the users who consented.",
+    "references": [
+      "Microsoft Entra consent grant investigation",
+      "MITRE ATT&CK T1528 Steal Application Access Token"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-UNVERIFIED-APP-HIGH-SCOPE-CONSENT"
+    ],
+    "expected_value": "High-risk scopes are granted only to verified or first-party applications."
   }
 }
