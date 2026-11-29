@@ -925,8 +925,11 @@ def _validate_report_pack(
                     details={"row_index": row_index, "finding_id": finding_id, "missing": missing},
                 )
             )
+        # The exact id, as ``finding_ids`` holds it: stripping one side only reported a finding id with edge
+        # whitespace as missing, and stripping both would let a row for ``g`` cover a finding ``g `` it never named.
+        exact_id = str(row.get("finding_id") or row.get("id") or "")
         if finding_id:
-            covered_ids.add(finding_id)
+            covered_ids.add(exact_id)
 
     missing_finding_rows = sorted(finding_ids - covered_ids)
     if missing_finding_rows:

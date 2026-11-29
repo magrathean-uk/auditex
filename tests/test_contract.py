@@ -181,3 +181,23 @@ def test_read_only_validation_reports_missing_database_without_creating_it(tmp_p
     )
     assert not db_path.exists()
     assert _bundle_hashes(run_dir) == before
+
+
+def _proof_pack_issues(finding_ids: list[str], row_ids: list[str]) -> list[str]:
+    from azure_tenant_audit.contracts import _validate_report_pack
+
+    pack = {"findings": [{"id": fid} for fid in finding_ids],
+            "proof_table": [{"finding_id": rid, "proof_status": "unsupported"} for rid in row_ids]}
+    issues: list[dict] = []
+    _validate_report_pack(Path("."), issues, None, pack)  # type: ignore[arg-type]
+    return [issue["code"] for issue in issues]
+
+
+def test_a_finding_id_with_edge_whitespace_is_covered_by_its_own_proof_row() -> None:
+    """GWS round 2 V1: ids are compared exactly on both sides, so edge blanks, newlines, U+2028 and U+0085 are no gap."""
+    for finding_id in (" g-1 ", "google.x: id ", "g\n", "\u2028g", "g\x85"):
+        assert _proof_pack_issues([finding_id], [finding_id]) == [], repr(finding_id)
+    # a row for a different id, or none at all, is still a missing row
+    assert _proof_pack_issues([" g-1 "], ["g-1"]) == ["missing_report_proof_table_rows"]
+    assert _proof_pack_issues(["g-1"], []) == ["missing_report_proof_table_rows"]
+
