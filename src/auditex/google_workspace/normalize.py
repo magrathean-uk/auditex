@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any
 
@@ -29,6 +29,7 @@ from azure_tenant_audit.data_minimisation import (
 from azure_tenant_audit.google_policy_schema import policy_enforced_at
 
 from .client import (
+    BREACH_ADMIN_EVENTS,
     GMAIL_SERVICE_NOT_ENABLED,
     GMAIL_SETTING_SHAPES,
     gmail_mail_service_not_enabled,
@@ -43,6 +44,7 @@ from .collectors import (
     SUBJECT_SCOPE_ADMIN,
     SUBJECT_SCOPE_USER,
     SUBJECT_SCOPED_COLLECTORS,
+    breach_streams,
     policy_problems,
     policy_query_target,
     policy_row_readable,
@@ -444,6 +446,20 @@ def _event_org_units(directory: dict[str, Any], unit_ids: set[str]) -> dict[str,
 
 
 _BREACH_REMOVE_STREAM = "REMOVE_API_CLIENT_ACCESS"
+# Reports keeps admin events about six months; six calendar months are at most 184 days. The breach read asks for
+# BREACH_READ_DAYS (180), so saved bounds older than this were never a single real read.
+REPORTS_RETENTION_DAYS = 184
+
+
+def _time_text(value: Any) -> datetime | None:
+    """An ISO 8601 instant as an aware UTC datetime; None for anything unreadable."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC)
 
 
 def _scuba_read_records(
@@ -459,15 +475,41 @@ def _scuba_read_records(
     complete = readable and _read_complete(collector, section, result_rows, coverage_rows)
     records = []
     window = {}
+    incomplete_reason = None
     if collector == "google_breach_events":
         window = scuba_event_window(section, rows, derive=False) if isinstance(section, dict) else None
-        complete = complete and window is not None
-        removal = [row for row in coverage_rows if row.get("collector") == collector and row.get("name") == _BREACH_REMOVE_STREAM]
-        # The removal stream alone decides whether a still-active claim can be made; offline there are no coverage
-        # rows, so the whole read has to be complete.
-        removal_complete = readable and window is not None and (
-            all(row.get("status") == "ok" and row.get("collection_truncated") is not True for row in removal)
-            if removal else complete)
+        streams = {item["event"]: item for item in breach_streams(section.get("streams") if isinstance(section, dict) else None)}
+
+        def stream_read(name: str) -> bool:
+            """The stream's own saved outcome is ok, uncut and over the section's bounds; and, when this run's coverage
+            has per-stream rows (a live read), its own row exists and is ok. No row is never a complete read."""
+            item = streams.get(name)
+            if not window or item is None or item["status"] != "ok" or item["collection_truncated"]:
+                return False
+            if _time_text(item.get("window_start")) != _time_text(window.get("window_start")) or _time_text(
+                    item.get("window_end")) != _time_text(window.get("window_end")):
+                return False
+            per_stream = [row for row in coverage_rows if row.get("collector") == collector and row.get("name") in BREACH_ADMIN_EVENTS]
+            own = [row for row in per_stream if row.get("name") == name]
+            if per_stream and not own:
+                return False
+            return all(row.get("status") == "ok" and row.get("collection_truncated") is not True for row in own)
+
+        every_stream = all(stream_read(name) for name in BREACH_ADMIN_EVENTS)
+        complete = complete and bool(window) and every_stream
+        # The removal stream alone decides whether a still-active claim can be made. A section error that no failed
+        # stream explains could be the removal stream's, so it stops the claim too.
+        unexplained = isinstance(section, dict) and bool(section.get("error") or section.get("error_class")) and every_stream
+        removal_complete = readable and not unexplained and stream_read(_BREACH_REMOVE_STREAM)
+        if window:
+            start, end = _time_text(window["window_start"]), _time_text(window["window_end"])
+            oldest = end - timedelta(days=REPORTS_RETENTION_DAYS) if start and end else None
+            # Saved bounds reaching further back than Reports keeps claim more than any read can hold.
+            if oldest is not None and start < oldest - timedelta(hours=1):
+                window = {**window, "covered_start": oldest.isoformat().replace("+00:00", "Z"),
+                          "retention_days": REPORTS_RETENTION_DAYS}
+                if complete:
+                    complete, incomplete_reason = False, f"retention_limited:{REPORTS_RETENTION_DAYS}"
         for activity in rows:
             for event in activity["events"]:
                 params = {parameter["name"]: parameter for parameter in event["event_parameters"]}
@@ -499,6 +541,8 @@ def _scuba_read_records(
                 target_group=row.get("targetGroup"), sso_mode=row["ssoMode"],
             ))
     extra = {"removal_stream_complete": removal_complete} if collector == "google_breach_events" else {}
+    if collector == "google_breach_events" and incomplete_reason:
+        extra["incomplete_reason"] = incomplete_reason
     records.append(_record(f"{collector}_read_state", source, "read_state",
                            complete=complete, record_count=len(records), **(window or {}), **extra))
     return records

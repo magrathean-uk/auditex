@@ -39,6 +39,7 @@ EVENT_REMOVE = "REMOVE_API_CLIENT_ACCESS"
 EVENT_GRANT_ADMIN = "GRANT_ADMIN_PRIVILEGE"
 EVENT_ASSIGN_ROLE = "ASSIGN_ROLE"
 SUPER_ADMIN_ROLE_NAME = "_SEED_ADMIN_ROLE"
+BREACH_EVENTS = (EVENT_AUTHORIZE, EVENT_REMOVE, EVENT_GRANT_ADMIN, EVENT_ASSIGN_ROLE)
 
 WINDOW_DAYS = 30
 RETENTION_DAYS = 180  # Reports API admin activity retention is about six months
@@ -217,6 +218,15 @@ def label_filter(t: Tenant, sender: str) -> dict[str, Any]:
     }
 
 
+def _breach_section(t: Tenant, events: list[dict[str, Any]]) -> dict[str, Any]:
+    """The ``google_breach_events.breachEvents`` section the collector writes: rows, the shared explicit bounds and
+    one outcome per pinned stream over those bounds (a replay needs the removal stream's own outcome)."""
+    start, end = iso(days_before(t.as_of, t.breach_span_days)), iso(t.as_of)
+    streams = [{"event": name, "status": "ok", "collection_truncated": False, "window_start": start, "window_end": end}
+               for name in BREACH_EVENTS]
+    return {"window_start": start, "window_end": end, "value": events, "streams": streams}
+
+
 def breach_event(
     t: Tenant, name: str, when: datetime, parameters: list[dict[str, Any]], *, actor: str | None = None,
 ) -> dict[str, Any]:
@@ -333,7 +343,7 @@ def render(t: Tenant) -> dict[str, Any]:
         "google_alert_center": {"alerts": {"value": []}},
         "google_policies": {"twoStepVerificationPolicies": {"value": two_step}, "policySettings": {"value": two_step}},
         "google_setting_events": {"settingEvents": {"window_start": iso(days_before(t.as_of, RETENTION_DAYS)), "window_end": iso(t.as_of), "value": []}},
-        "google_breach_events": {"breachEvents": {"window_start": iso(days_before(t.as_of, t.breach_span_days)), "window_end": iso(t.as_of), "value": events}},
+        "google_breach_events": {"breachEvents": _breach_section(t, events)},
         "google_sso_assignments": {"inboundSsoAssignments": {"value": t.sso}},
         "google_devices": {"mobileDevices": {"value": t.mobiles}, "chromeosDevices": {"value": []}},
         "google_groups_settings": {"groupSettings": {"value": t.group_settings}},

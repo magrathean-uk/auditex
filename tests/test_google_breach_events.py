@@ -39,11 +39,17 @@ def _remove(client_id, time):
     return _activity("REMOVE_API_CLIENT_ACCESS", ("API_CLIENT_NAME", client_id), time=time)
 
 
-def _sample(events, users=(), grants=()):
+def _streams(start="2026-06-01T00:00:00Z", end="2026-11-29T12:00:00Z", **status):
+    """The collector's per-stream outcomes over the shared bounds; ``status`` overrides one event's status."""
+    return [{"event": name, "status": status.get(name, "ok"), "collection_truncated": False, "window_start": start,
+             "window_end": end} for name in BREACH_ADMIN_EVENTS]
+
+
+def _sample(events, users=(), grants=(), start="2026-06-01T00:00:00Z", end="2026-11-29T12:00:00Z", **status):
     return {
         "google_directory": {"users": {"value": list(users)}, "oauthGrants": {"value": list(grants)}},
         "google_breach_events": {"breachEvents": {
-            "value": events, "window_start": "2026-06-01T00:00:00Z", "window_end": "2026-11-29T12:00:00Z"}},
+            "value": events, "window_start": start, "window_end": end, "streams": _streams(start, end, **status)}},
     }
 
 
@@ -228,7 +234,9 @@ def test_the_window_is_the_requested_bounds_even_on_an_empty_read_and_replay_nev
 
 
 def _dwd(tmp_path, **section):
-    sample = _sample([_authorise("111", [MAIL])])
+    bounds = {key: section.pop(key) for key in ("window_start", "window_end") if key in section}
+    sample = _sample([_authorise("111", [MAIL])], start=bounds.get("window_start", "2026-06-01T00:00:00Z"),
+                     end=bounds.get("window_end", "2026-11-29T12:00:00Z"))
     sample["google_breach_events"]["breachEvents"].update(section)
     run_dir, rows = _findings(tmp_path, sample)
     state = json.loads((run_dir / "normalized/google_breach_events.json").read_text())["records"][-1]
@@ -237,12 +245,15 @@ def _dwd(tmp_path, **section):
 
 def test_a_dwd_finding_claims_the_grant_is_active_only_when_removals_were_read_through_now(tmp_path) -> None:
     value, text, state = _dwd(tmp_path / "ok")
-    assert value["current_grant_status"] == "active" and "coverage_reason" not in value and "has not been removed" in text
+    assert value["current_grant_status"] == "active" and "coverage_reason" not in value
+    # The claim is made as of the end of the read, never as of the evaluation time.
+    assert value["current_grant_status_as_of"] == "2026-11-29T12:00:00Z"
+    assert "had not been removed as of 2026-11-29T12:00:00Z" in text
     assert state["removal_stream_complete"] is True
     # a read that ended before the evaluation (the removal could have come after it)
     value, text, _ = _dwd(tmp_path / "stale", window_end="2026-11-20T12:00:00Z")
     assert value["current_grant_status"] == "not_assessed" and value["coverage_reason"] == "read_ended_before_evaluation"
-    assert "has not been removed" not in text
+    assert "had not been removed" not in text and "current_grant_status_as_of" not in value
     # an unreadable or cut stream in the saved read
     value, _, state = _dwd(tmp_path / "cut", error_class="malformed_response", error="x")
     assert value["current_grant_status"] == "not_assessed" and value["coverage_reason"] == "removal_stream_incomplete"
@@ -261,3 +272,50 @@ def test_a_failed_removal_stream_stops_the_active_claim_but_another_failed_strea
     other = [*rows("ASSIGN_ROLE", "partial"), *rows("REMOVE_API_CLIENT_ACCESS", "ok")]
     state = _scuba_read_records("google_breach_events", payloads, done, other)[-1]
     assert state["complete"] is False and state["removal_stream_complete"] is True
+
+
+def test_removal_coverage_needs_the_removal_streams_own_complete_row_for_the_bounds() -> None:
+    from auditex.google_workspace.normalize import _scuba_read_records
+
+    done = [{"name": "google_breach_events", "status": "ok"}]
+    payloads = {"google_breach_events": _sample([_authorise("1", [MAIL])])["google_breach_events"]}
+    row = lambda name: {"collector": "google_breach_events", "name": name, "status": "ok"}  # noqa: E731
+    # Another stream has a live coverage row, the removal stream has none: never complete.
+    state = _scuba_read_records("google_breach_events", payloads, done, [row("AUTHORIZE_API_CLIENT_ACCESS")])[-1]
+    assert state["removal_stream_complete"] is False and state["complete"] is False
+    every = [row(name) for name in BREACH_ADMIN_EVENTS]
+    assert _scuba_read_records("google_breach_events", payloads, done, every)[-1]["removal_stream_complete"] is True
+    # A saved read with no per-stream outcomes, or a removal outcome over other bounds, is not a complete removal read.
+    bare = _sample([_authorise("1", [MAIL])])["google_breach_events"]
+    del bare["breachEvents"]["streams"]
+    state = _scuba_read_records("google_breach_events", {"google_breach_events": bare}, done, [])[-1]
+    assert state["removal_stream_complete"] is False and state["complete"] is False
+    moved = _sample([_authorise("1", [MAIL])])["google_breach_events"]
+    remove = next(s for s in moved["breachEvents"]["streams"] if s["event"] == "REMOVE_API_CLIENT_ACCESS")
+    remove["window_start"] = "2026-11-01T00:00:00Z"
+    state = _scuba_read_records("google_breach_events", {"google_breach_events": moved}, done, [])[-1]
+    assert state["removal_stream_complete"] is False
+    # The live collector records each stream's outcome over the shared bounds.
+    client = GoogleWorkspaceClient(object(), customer_id="C0123abc")
+    client._services["admin", "reports_v1"] = SimpleNamespace(activities=lambda: _Service({}))
+    section = GoogleBreachEventsCollector().run({"client": client}).payload["breachEvents"]
+    assert [s["event"] for s in section["streams"]] == list(BREACH_ADMIN_EVENTS)
+    assert all(s["status"] == "ok" and s["window_end"] == section["window_end"] for s in section["streams"])
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "reason"),
+    [
+        ("2026-11-22T12:00:00Z", "2026-11-29T12:00:00Z", "audit_span_short:7"),  # short
+        ("2026-05-23T12:00:00Z", "2026-11-19T12:00:00Z", "audit_span_short:20"),  # stale: ended ten days early
+        ("2025-10-01T00:00:00Z", "2026-11-29T12:00:00Z", "retention_limited:184"),  # older than Reports keeps
+    ],
+)
+def test_saved_bounds_that_are_short_stale_or_beyond_retention_read_partial(tmp_path, start, end, reason) -> None:
+    run_dir, _ = _findings(tmp_path, _sample([], start=start, end=end))
+    sweep = json.loads((run_dir / "reports" / "report-pack.json").read_text())["breach_sweep"]
+    row = next(r for r in sweep["signals"] if r["id"] == "gws.dwd_client")
+    assert (row["status"], row["reason"]) == ("partial", reason)
+    fresh, _ = _findings(tmp_path / "fresh", _sample([]))
+    sweep = json.loads((fresh / "reports" / "report-pack.json").read_text())["breach_sweep"]
+    assert next(r for r in sweep["signals"] if r["id"] == "gws.dwd_client")["status"] == "clear"
