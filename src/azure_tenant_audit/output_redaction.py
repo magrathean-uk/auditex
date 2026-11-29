@@ -2906,5 +2906,8 @@ breachauditevents breachsweep breachwindowdays clientappid clientownertenantid c
 defaultwindowdays firstpartyexceptions fullaccessasuser googlebreachevents grantid lookslikerotation microsofttenantids
 plannedruleids requiredsections samlsigningcertificate supportingruleids verifiedpublisher
 verifiedpublisherstate wave windowsazureactivedirectorycustomsinglesignonapplication
+activelogonuri apiclientname apiscopes assignrole auditactivities authorisedat authorizeapiclientaccess breachaudits
+breachevents federation federationbrandname grantadminprivilege grantedat issueruri multivalue notassessedreason
+passivelogonuri removeapiclientaccess superadmin windowdays
     """.split()
 )
