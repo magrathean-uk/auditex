@@ -1,0 +1,25 @@
+{
+  "description": "Small parity corpus for the E and H slices and tests: 100 tenants per provider, every fifth drawn with no boundary mutations.",
+  "specs": [
+    {
+      "family": "parity",
+      "seed": 6101,
+      "provider": "m365",
+      "count": 100,
+      "as_of": "2026-11-25",
+      "users": [10, 20],
+      "mix": {"pool": 0.4, "default": 0.4, "boundary": 0.2},
+      "clean_every": 5
+    },
+    {
+      "family": "parity",
+      "seed": 6102,
+      "provider": "gws",
+      "count": 100,
+      "as_of": "2026-11-25",
+      "users": [10, 20],
+      "mix": {"pool": 0.4, "default": 0.4, "boundary": 0.2},
+      "clean_every": 5
+    }
+  ]
+}
