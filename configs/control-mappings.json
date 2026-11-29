@@ -3556,5 +3556,61 @@
         "maximum": 8
       }
     ]
+  },
+  "breach.domain_federation_changed": {
+    "ms_zero_trust": [
+      "identities"
+    ],
+    "nist_800_53": [
+      "AC-2",
+      "CM-3",
+      "SI-4"
+    ],
+    "iso_27001": [
+      "A.5.18",
+      "A.8.15",
+      "A.8.32"
+    ],
+    "soc2": [
+      "CC6.2",
+      "CC7.2",
+      "CC8.1"
+    ],
+    "nis2": [
+      "Article 21(2)(b)",
+      "Article 21(2)(i)"
+    ],
+    "dora": [
+      "Article 17(1)"
+    ],
+    "mitre_attack": [
+      "T1484.002"
+    ]
+  },
+  "breach.domain_added_recent": {
+    "ms_zero_trust": [
+      "identities"
+    ],
+    "nist_800_53": [
+      "CM-3",
+      "SI-4"
+    ],
+    "iso_27001": [
+      "A.8.15",
+      "A.8.32"
+    ],
+    "soc2": [
+      "CC7.2",
+      "CC8.1"
+    ],
+    "nis2": [
+      "Article 21(2)(b)"
+    ],
+    "dora": [
+      "Article 17(1)"
+    ],
+    "mitre_attack": [
+      "T1484.002"
+    ]
   }
 }

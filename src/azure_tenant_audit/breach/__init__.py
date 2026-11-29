@@ -173,3 +173,15 @@ def audit_activities(provider: str = "m365") -> tuple[str, ...]:
             names[str(name)] = None
     return tuple(names)
 
+
+def _load_rule_modules() -> None:
+    """Import every rule module in this package so its ``register`` calls run (once, at the end of this module)."""
+    import importlib
+    import pkgutil
+
+    for module in pkgutil.iter_modules(__path__):
+        if not module.name.startswith("_"):
+            importlib.import_module(f"{__name__}.{module.name}")
+
+
+_load_rule_modules()

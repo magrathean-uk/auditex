@@ -1499,5 +1499,33 @@
       "AUDITEX-ID-SERVICE-PRINCIPAL-PRIVILEGED-ROLE"
     ],
     "expected_value": "No service principal holds Global Administrator or Privileged Role Administrator."
+  },
+  "breach.domain_federation_changed": {
+    "risk_rating": "high",
+    "description": "The directory audit log shows a successful change to a domain's federation or authentication settings inside the breach window.",
+    "impact": "Re-pointing a domain to an attacker-controlled identity provider lets the attacker mint sign-in tokens for any user of that domain, including administrators, and is a well-known persistence technique that survives password resets.",
+    "remediation": "Confirm the change with the administrator who made it and the planned federation project. If it was not planned, revert the domain to managed authentication, rotate the token-signing certificates and credentials of the affected identity provider, review who performed the change, and treat the tenant as compromised.",
+    "references": [
+      "Microsoft Entra audit activities: Set federation settings on domain",
+      "MITRE ATT&CK T1484.002"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-DOMAIN-FEDERATION"
+    ],
+    "expected_value": "No domain federation or authentication change in the breach window, other than a planned one."
+  },
+  "breach.domain_added_recent": {
+    "risk_rating": "medium",
+    "description": "The directory audit log shows a domain was added or verified inside the breach window.",
+    "impact": "A newly added domain is the first step of a federation backdoor: the attacker registers a domain they control, then federates it to their own identity provider. It is also how look-alike domains are set up for phishing from the tenant.",
+    "remediation": "Confirm the domain belongs to the organisation and was added on purpose. If not, remove it, check whether it was federated, and review who added it and from where.",
+    "references": [
+      "Microsoft Entra audit activities: Add unverified domain, Add verified domain, Verify domain",
+      "MITRE ATT&CK T1484.002"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-DOMAIN-ADDED"
+    ],
+    "expected_value": "No domain added or verified in the breach window, other than a planned one."
   }
 }

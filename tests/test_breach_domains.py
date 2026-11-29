@@ -1,0 +1,95 @@
+"""Breach sweep B4: domain federation and domain-added rules from breach_audit_events."""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from azure_tenant_audit import breach
+from azure_tenant_audit.breach import domains
+from azure_tenant_audit.normalize import build_normalized_snapshot
+
+NOW = datetime(2026, 11, 29, tzinfo=UTC)
+FED, ADDED = domains.FEDERATION_CHANGED, domains.ADDED_RECENT
+
+
+def _event(eid: str, activity: str, time: str = "2026-11-20T10:00:00Z", result: str = "success") -> dict:
+    return {"id": eid, "activityDateTime": time, "activityDisplayName": activity, "result": result,
+            "category": "DirectoryManagement", "initiatedBy": {"user": {"id": "u1"}},
+            "targetResources": [{"id": "contoso.example"}]}
+
+
+def _snapshot(*events: dict, start: str = "2026-10-30T00:00:00Z", end: str = "2026-11-29T00:00:00Z", **section) -> dict:
+    raw = {"value": list(events), "window_start": start, "window_end": end, "activities": [], **section}
+    return build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"security": {"breachAudits": raw}})
+
+
+def _ids(snapshot: dict) -> set[str]:
+    return {f["rule_id"] for f in breach.run_rules(snapshot, now=NOW) if breach.is_breach_rule(f["rule_id"])}
+
+
+def test_federation_change_raises_high_and_added_domain_raises_medium() -> None:
+    snapshot = _snapshot(_event("e1", "Set federation settings on domain"), _event("e2", "Verify domain"))
+    found = {f["rule_id"]: f for f in breach.run_rules(snapshot, now=NOW)}
+    assert found[FED]["severity"] == "high" and found[FED]["affected_objects"] == ["contoso.example"]
+    assert found[ADDED]["severity"] == "medium" and found[ADDED]["id"] == "breach:domain:e2:added"
+    assert _ids(_snapshot(_event("e3", "Set domain authentication"), _event("e4", "Add verified domain"))) == {FED, ADDED}
+
+
+def test_old_failed_or_unrelated_events_raise_nothing() -> None:
+    old = _event("e1", "Set federation settings on domain", time="2026-09-01T00:00:00Z")
+    failed = _event("e2", "Verify domain", result="failure")
+    other = _event("e3", "Update user")
+    assert _ids(_snapshot(old, failed, other)) == set()
+    assert _ids(_snapshot()) == set() and domains.gaps(_snapshot()) == {}
+
+
+def test_window_days_decides_what_is_recent() -> None:
+    snapshot = _snapshot(_event("e1", "Add unverified domain", time="2026-11-10T00:00:00Z"))
+    assert ADDED in {f["rule_id"] for f in breach.run_rules(snapshot, now=NOW, window=30)}
+    assert ADDED not in {f["rule_id"] for f in breach.run_rules(snapshot, now=NOW, window=7)}
+
+
+def test_missing_or_not_assessed_window_gives_no_finding_and_a_reason() -> None:
+    event = _event("e1", "Set federation settings on domain")
+    assert domains.gaps({}) == {FED: "section_absent", ADDED: "section_absent"}
+    blocked = _snapshot(event, not_assessed_reason="no_valid_activities")
+    assert _ids(blocked) == set()
+    assert domains.gaps(blocked) == {FED: "no_valid_activities", ADDED: "no_valid_activities"}
+    assert domains.partials(blocked, window_days=30) == {}
+
+
+def test_short_audit_span_is_partial_with_the_span_days() -> None:
+    snapshot = _snapshot(_event("e1", "Verify domain", time="2026-11-25T00:00:00Z"), start="2026-11-22T00:00:00Z")
+    assert ADDED in _ids(snapshot) and domains.gaps(snapshot) == {}
+    assert domains.partials(snapshot, window_days=30) == {FED: "audit_span_short:7", ADDED: "audit_span_short:7"}
+    assert domains.partials(snapshot, window_days=7) == {}
+    assert domains.partials(_snapshot(), window_days=30) == {}
+
+
+def test_failed_or_cut_activity_reads_are_partial_or_not_assessed() -> None:
+    def acts(**by_name: str) -> list[dict]:
+        return [{"activity": n, "status": s, "item_count": 0, "collection_truncated": s == "cut"} for n, s in by_name.items()]
+
+    some = _snapshot(activities=acts(**{"Verify domain": "failed", "Add verified domain": "ok"}))
+    assert domains.gaps(some) == {} and domains.partials(some, window_days=30) == {ADDED: "activity_read_failed"}
+    every = _snapshot(_event("e1", "Set federation settings on domain"),
+                      activities=acts(**{"Set federation settings on domain": "failed", "Set domain authentication": "failed"}))
+    assert domains.gaps(every) == {FED: "activity_read_failed"} and FED not in _ids(every)
+    cut = _snapshot(activities=acts(**{"Set domain authentication": "cut"}))
+    assert domains.partials(cut, window_days=30) == {FED: "collection_truncated"}
+
+
+def test_offline_replay_raises_the_finding_in_the_bundle(tmp_path) -> None:  # noqa: ANN001
+    import json
+
+    from azure_tenant_audit import cli
+
+    section = {"value": [_event("e1", "Set federation settings on domain", time="2026-11-20T10:00:00Z")],
+               "window_start": "2026-10-30T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", "activities": []}
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps({"security": {"breachAudits": section, "signIns": {"value": []}}}), encoding="utf-8")
+    argv = ["--tenant-name", "ci", "--offline", "--sample", str(sample), "--as-of", "2026-11-29", "--run-name", "b4",
+            "--out", str(tmp_path)]
+    assert cli.main(argv) == 0
+    payload = json.loads((tmp_path / "ci-b4" / "findings" / "findings.json").read_text(encoding="utf-8"))
+    rows = payload["findings"] if isinstance(payload, dict) else payload
+    assert [r["id"] for r in rows if r["rule_id"] == FED] == ["breach:domain:e1:federation"]
