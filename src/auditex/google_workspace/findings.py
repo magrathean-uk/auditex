@@ -705,6 +705,11 @@ def _records(snapshot: dict[str, Any], section: str) -> list[dict[str, Any]]:
     return [item for item in records if isinstance(item, dict)] if isinstance(records, list) else []
 
 
+def _list_of(value: Any) -> list[Any]:
+    """``value`` when it is a list, else an empty one: a malformed normalised field is never iterated (R3)."""
+    return value if isinstance(value, list) else []
+
+
 def _domain_set(domains: Any) -> frozenset[str]:
     """Lower-cased internal domains from a collection of names, or a single name."""
     if isinstance(domains, str):
@@ -1609,7 +1614,7 @@ def build_google_findings(
                 )
             )
         active_forward_to = str(auto_forwarding.get("emailAddress") or "").strip().lower() if auto_forwarding.get("enabled") else ""
-        for forwarding_address in mailbox.get("forwarding_addresses") or []:
+        for forwarding_address in _list_of(mailbox.get("forwarding_addresses")):
             if not isinstance(forwarding_address, dict):
                 continue
             forwarding_email = forwarding_address.get("forwardingEmail") or forwarding_address.get("email")
@@ -1634,7 +1639,7 @@ def build_google_findings(
                     returned_value=forwarding_email,
                 )
             )
-        for gmail_filter in mailbox.get("filters") or []:
+        for gmail_filter in _list_of(mailbox.get("filters")):
             action = gmail_filter.get("action") if isinstance(gmail_filter, dict) else {}
             forward_to = action.get("forward") if isinstance(action, dict) else None
             remove_labels = action.get("removeLabelIds") if isinstance(action, dict) else []
@@ -1657,7 +1662,7 @@ def build_google_findings(
                         returned_value=forward_to,
                     )
                 )
-        for send_as in mailbox.get("send_as") or []:
+        for send_as in _list_of(mailbox.get("send_as")):
             if not isinstance(send_as, dict):
                 continue
             send_as_email = send_as.get("sendAsEmail")
@@ -1676,7 +1681,7 @@ def build_google_findings(
                         returned_value=send_as_email,
                     )
                 )
-        for delegate in mailbox.get("delegates") or []:
+        for delegate in _list_of(mailbox.get("delegates")):
             if not isinstance(delegate, dict):
                 continue
             delegate_email = delegate.get("delegateEmail") or delegate.get("email")
