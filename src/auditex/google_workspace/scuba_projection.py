@@ -1243,6 +1243,8 @@ def _admins(ctx: _Context) -> dict[str, Any]:
     complete = users_whole and ctx.read_ok(raw, _DIRECTORY, "users")
     for row in raw["users"]["value"] if complete else []:
         user_id = row.get("id") if isinstance(row, dict) else None
+        if identity_key(user_id) and raw_users.get(user_id) == row:
+            continue  # an identical repeat is the same account, kept once as the normaliser keeps it (GWS-R2)
         if not identity_key(user_id) or user_id in raw_users or not _uninterrupted(row):
             complete = False
             continue

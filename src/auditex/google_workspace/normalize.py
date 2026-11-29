@@ -233,17 +233,24 @@ def org_unit_paths(units: list[Any]) -> tuple[dict[str, str | None], dict[str, s
 
 
 def user_read_malformed(directory: dict[str, Any] | None) -> bool:
-    """Whether a listed Directory user cannot be joined: not an object, or an id, primary address or (when given)
-    OU path outside the identity grammar. The projection refuses such a row, so the read must say so."""
+    """Whether the listed Directory users cannot be joined: a row that is not an object or has an id, primary address
+    or (when given) OU path outside the identity grammar, or two different rows sharing an id or (ignoring case) a
+    primary address. The projection refuses such a read, so the read must say so. An identical repeat (a replayed
+    row) is the same account and is kept once, as the record keys keep it (GWS-R2)."""
     users = directory.get("users") if isinstance(directory, dict) else None
     values = users.get("value") if isinstance(users, dict) else None
     if not isinstance(values, list):
         return False
-    return any(
-        not isinstance(row, dict) or not identity_key(row.get("id")) or not identity_key(row.get("primaryEmail"))
-        or "orgUnitPath" in row and not org_unit_path(row["orgUnitPath"])
-        for row in values
-    )
+    distinct: list[dict[str, Any]] = []
+    for row in values:
+        if (not isinstance(row, dict) or not identity_key(row.get("id")) or not identity_key(row.get("primaryEmail"))
+                or "orgUnitPath" in row and not org_unit_path(row["orgUnitPath"])):
+            return True
+        if row not in distinct:
+            distinct.append(row)
+    ids = [row["id"] for row in distinct]
+    addresses = [row["primaryEmail"].lower() for row in distinct]
+    return len(set(ids)) != len(ids) or len(set(addresses)) != len(addresses)
 
 
 def _org_unit_topology(
