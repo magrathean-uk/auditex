@@ -14,14 +14,17 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from synth_tenants import gws, m365  # noqa: E402
 from synth_tenants.core import write_corpus  # noqa: E402
 from synth_tenants.spec import SpecError, load_spec  # noqa: E402
 
+from azure_tenant_audit.argument_parser import build_argument_parser  # noqa: E402
+
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="synth-tenants", description=__doc__, allow_abbrev=False)
+    parser = build_argument_parser(prog="synth-tenants", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     build = commands.add_parser("build", allow_abbrev=False, help="Write a corpus from a spec.")
     build.add_argument("--spec", required=True, type=Path, help="Corpus spec (JSON).")

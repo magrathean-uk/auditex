@@ -16,6 +16,7 @@ from .m365 import (
     ACTIVITY_SET_FEDERATION,
     ACTIVITY_VERIFY_DOMAIN,
     MICROSOFT_TENANT_IDS,
+    RETENTION_FREE_DAYS,
     TIER0_ROLES,
     Tenant,
     add_app,
@@ -75,7 +76,9 @@ def plant_app_credential(t: Tenant) -> None:
 
 def plant_consent_grant(t: Tenant) -> None:
     name = t.rng.choice(_THIRD_PARTY_NAMES)
-    ref = add_app(t, name, owner=new_guid(t.rng), verified_publisher=t.rng.choice((None, {})))
+    ref = add_app(t, name, owner=new_guid(t.rng), verified_publisher=t.rng.choice(
+        # Graph returns the object with null members for an unverified publisher; an absent key is an unread state.
+        ({}, {"displayName": None, "verifiedPublisherId": None, "addedDateTime": None})))
     scopes = ["openid", "profile", "offline_access", "User.Read", *t.rng.sample(HIGH_RISK_DELEGATED, 2)]
     grant_id = f"grant-{ref.sp_id[:8]}"
     grant = {"id": grant_id, "clientId": ref.sp_id, "resourceId": t.graph_sp_id, "consentType": "AllPrincipals", "scope": " ".join(scopes)}
@@ -168,7 +171,8 @@ REQUIRED_SECTION = {
 
 
 def apply_gap(t: Tenant, signal: str) -> None:
-    """Remove or block the evidence a signal needs. The signal must then read not assessed, never clear."""
+    """Remove, block or shorten the evidence a signal needs. The signal must then read not assessed (or partial for a
+    retention-limited audit read), never clear; the label names the status and the reason prefix it must carry."""
     if signal not in REQUIRED_SECTION:
         t.labels.stubs.append({"signal": signal, "wave": 2, "gap": True})
         return
@@ -177,14 +181,15 @@ def apply_gap(t: Tenant, signal: str) -> None:
     mode = t.rng.choice(modes)
     if mode == "blocked":
         t.blocked_sections.append((collector, section))
-        reason = f"collector_partial:{collector}"
+        status, reason = "not_assessed", f"collector_blocked:{collector}"
     elif mode == "short_span":
-        t.audit_window_days = 7
-        reason = "audit_span_short:7"
+        # Entra Free keeps directory audits 7 days: the 30-day window is read for its last 7 only (partial).
+        t.audit_retention_days = RETENTION_FREE_DAYS
+        status, reason = "partial", f"retention_limited:{RETENTION_FREE_DAYS}"
     elif collector == "security":
         t.dropped_sections.append((collector, section))
-        reason = "section_absent"
+        status, reason = "not_assessed", "section_absent"
     else:
         t.dropped_collectors.append(collector)
-        reason = "collector_not_run"
-    t.labels.gaps.append({"signal": signal, "mode": mode, "reason": reason})
+        status, reason = "not_assessed", "collector_not_run"
+    t.labels.gaps.append({"signal": signal, "mode": mode, "status": status, "reason": reason})

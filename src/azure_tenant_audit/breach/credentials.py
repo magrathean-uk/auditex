@@ -107,7 +107,7 @@ def _finding(
     returned = {
         "credential_kind": credential_kind,
         "key_id": credential.get("key_id"),
-        "credential_name": credential.get("display_name"),
+        "key_display_name": credential.get("display_name"),
         "start_date_time": credential.get("start_date_time"),
         "end_date_time": credential.get("end_date_time"),
         **extra,

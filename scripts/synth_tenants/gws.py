@@ -134,6 +134,7 @@ class Tenant:
     dropped_collectors: list[str] = field(default_factory=list)
     dropped_sections: list[tuple[str, str]] = field(default_factory=list)
     single_mailbox: bool = False
+    grant_errors: list[dict[str, Any]] = field(default_factory=list)
     labels: Labels = field(default_factory=Labels)
 
     @property
@@ -324,6 +325,7 @@ def render(t: Tenant) -> dict[str, Any]:
         "google_directory": {
             "users": {"value": t.users}, "groups": {"value": t.groups}, "domains": {"value": domains}, "roles": {"value": t.roles},
             "roleAssignments": {"value": t.assignments}, "groupMembers": {"value": t.members}, "oauthGrants": {"value": t.grants},
+            "oauthGrantsErrors": {"value": t.grant_errors},
             "orgUnits": {"value": t.ous},
         },
         "google_gmail_settings": {"mailboxSettings": {"value": t.mailboxes}},

@@ -67,15 +67,12 @@ def plant_dwd_client(t: Tenant) -> None:
 
 
 def plant_oauth_scope(t: Tenant) -> None:
-    kind = t.rng.choice(("anonymous", "apps_script"))
+    # The product rule fires on an unregistered (``anonymous``) client only; tokens.list carries no reliable Apps Script
+    # marker, so an Apps Script project is not planted as its own kind (open point in the integration result).
+    kind = t.rng.choice(("anonymous", "anonymous_script_scopes"))
     user = t.rng.choice(t.regular_users())["primaryEmail"]
     broad = t.rng.sample(HIGH_RISK_SCOPES, t.rng.randint(1, 3))
-    if kind == "anonymous":
-        grant = add_grant(t, user, broad, anonymous=True)
-    else:
-        name = f"{t.rng.choice(('Mail', 'Sheet', 'Form', 'Calendar'))} Helper {t.tok.tag()}"
-        scopes = [*broad, *SCRIPT_SCOPES]
-        grant = add_grant(t, user, scopes, display=t.tok.slot(f"{name} (Apps Script)", "free", "oauthGrants.displayText"))
+    grant = add_grant(t, user, [*broad, *(SCRIPT_SCOPES if kind == "anonymous_script_scopes" else ())], anonymous=True)
     _plant(t, "gws.oauth_scope", kind, ["google.breach_unverified_app_broad_scope"], [grant["clientId"], user])
 
 
@@ -124,29 +121,36 @@ PLANTS: dict[str, Callable[[Tenant], None]] = {
 
 
 def apply_gap(t: Tenant, signal: str) -> None:
-    """Remove or block the evidence a signal needs. The signal must then read not assessed, never clear."""
+    """Remove, block or shorten the evidence a signal needs. The signal must then read not assessed or partial, never
+    clear; the label names the status and the reason prefix it must carry."""
     collector, section = REQUIRED_SECTION[signal]
     modes = {
         "gws.dwd_client": ["blocked", "absent", "short_span"],
         "gws.super_admin": ["blocked", "absent", "short_span"],
-        "gws.oauth_scope": ["blocked", "section_absent"],
-        "gws.gmail_forwarding_filter": ["blocked", "absent", "subject_scoped"],
+        "gws.oauth_scope": ["blocked", "unreadable_grants"],
+        "gws.gmail_forwarding_filter": ["blocked", "absent", "single_mailbox"],
     }[signal]
     mode = t.rng.choice(modes)
     if mode == "blocked":
         t.blocked_sections.append((collector, section))
-        reason = f"collector_partial:{collector}"
+        # A blocked events read has no readable window; a blocked directory read is a blocked collector.
+        status, reason = "not_assessed", "window_unreadable" if collector == "google_breach_events" else f"collector_blocked:{collector}"
     elif mode == "short_span":
         t.breach_span_days = SHORT_SPAN_DAYS
-        reason = f"audit_span_short:{SHORT_SPAN_DAYS}"
-    elif mode == "section_absent":
-        t.dropped_sections.append((collector, section))
-        reason = "section_absent"
-    elif mode == "subject_scoped":
+        status, reason = "partial", f"audit_span_short:{SHORT_SPAN_DAYS}"
+    elif mode == "unreadable_grants":
+        # tokens.list failed for some users: their grants are unknown, so the OAuth signal cannot read clear.
+        for user in t.rng.sample(t.regular_users(), 2):
+            t.grant_errors.append({"userKey": user["primaryEmail"], "error_class": "insufficient_permissions",
+                                   "error": "tokens.list was refused for this user."})
+        status, reason = "partial", "oauth_grants_unreadable"
+    elif mode == "single_mailbox":
+        # Only the signed-in mailbox is read and its delegates are skipped: the Gmail read is partial. The block's
+        # ``subject_scoped`` reason comes from the auth mode of a live run, which an offline replay does not carry.
         t.single_mailbox = True
-        reason = "subject_scoped"
+        status, reason = "partial", f"collector_partial:{collector}"
     else:
         t.dropped_collectors.append(collector)
-        reason = "collector_not_run"
-    t.labels.gaps.append({"signal": signal, "mode": mode, "reason": reason})
+        status, reason = "not_assessed", "collector_not_run"
+    t.labels.gaps.append({"signal": signal, "mode": mode, "status": status, "reason": reason})
 

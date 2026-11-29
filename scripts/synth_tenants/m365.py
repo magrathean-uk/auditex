@@ -74,6 +74,13 @@ ACTIVITY_ADD_DOMAIN = "Add unverified domain"
 ACTIVITY_VERIFY_DOMAIN = "Verify domain"
 ACTIVITY_SET_AUTH = "Set domain authentication"
 ACTIVITY_SET_FEDERATION = "Set federation settings on domain"
+# The five pinned directory-audit activity names the collector reads, one stream each (configs/breach-signals.json).
+AUDIT_STREAMS = (ACTIVITY_ADD_DOMAIN, "Add verified domain", ACTIVITY_VERIFY_DOMAIN, ACTIVITY_SET_AUTH, ACTIVITY_SET_FEDERATION)
+# Modified properties whose values the live collector keeps (breach.BREACH_AUDIT_VALUE_PROPERTIES); all others keep names only.
+_AUDIT_VALUE_PROPERTIES = {"authenticationtype", "issueruri", "passivelogonuri", "activelogonuri", "federationbrandname",
+                           "conditionalaccesspolicy"}
+RETENTION_PREMIUM_DAYS = 30
+RETENTION_FREE_DAYS = 7
 
 WINDOW_DAYS = 30
 AUDIT_SPAN_DAYS = 30
@@ -113,6 +120,7 @@ class Tenant:
     partners: list[dict[str, Any]] = field(default_factory=list)
     audit_events: list[dict[str, Any]] = field(default_factory=list)
     audit_window_days: int = AUDIT_SPAN_DAYS
+    audit_retention_days: int = RETENTION_PREMIUM_DAYS
     blocked_sections: list[tuple[str, str]] = field(default_factory=list)
     dropped_collectors: list[str] = field(default_factory=list)
     dropped_sections: list[tuple[str, str]] = field(default_factory=list)
@@ -260,12 +268,18 @@ def audit_event(
     t: Tenant, activity: str, when: datetime, target: dict[str, Any], *, category: str = "DomainManagement"
 ) -> dict[str, Any]:
     admin_id = t.rng.choice(t.admin_ids)
-    admin = next(u for u in t.users if u["id"] == admin_id)
+    # The row as the collector writes it: cut to an allowlist before the raw write (no UPN, display name, IP or type).
+    properties = [
+        {"displayName": prop["displayName"],
+         **{key: prop[key] for key in ("oldValue", "newValue")
+            if key in prop and prop["displayName"].replace(" ", "").lower() in _AUDIT_VALUE_PROPERTIES}}
+        for prop in target.get("modifiedProperties") or []
+    ]
     event = {
         "id": f"Directory_{new_guid(t.rng)}", "activityDateTime": iso(when), "activityDisplayName": activity,
-        "category": category, "result": "success", "loggedByService": "Core Directory", "operationType": "Update",
-        "initiatedBy": {"user": {"id": admin["id"], "userPrincipalName": admin["userPrincipalName"], "displayName": admin["displayName"]}},
-        "targetResources": [target],
+        "category": category, "result": "success",
+        "initiatedBy": {"user": {"id": admin_id}},
+        "targetResources": [{"id": target["id"], **({"modifiedProperties": properties} if properties else {})}],
     }
     t.audit_events.append(event)
     return event
@@ -411,6 +425,18 @@ def render(t: Tenant) -> dict[str, Any]:
                 for u in t.users[:5]
             ]},
         },
+        # Read-only Exchange policy state with nothing forwarding: the mail signal needs it before it can read clear.
+        "exchange_policy": {
+            "acceptedDomains": {"value": [
+                {"Identity": d["id"], "Name": d["id"], "DomainName": d["id"], "DomainType": "Authoritative",
+                 "Default": d["id"] == t.primary_domain}
+                for d in t.domains
+            ]},
+            "remoteDomains": {"value": [{"Identity": "Default", "Name": "Default", "DomainName": "*", "AutoForwardEnabled": False,
+                                         "AutoReplyEnabled": True, "TrustedMailOutboundEnabled": False}]},
+            "transportRules": {"value": []},
+            "mailboxForwarding": {"value": []},
+        },
         "cross_tenant_access": {
             "crossTenantAccessPolicy": {"value": [{"id": t.tenant_id, "displayName": t.org_name}]},
             "defaultPolicy": {"value": [{
@@ -424,7 +450,7 @@ def render(t: Tenant) -> dict[str, Any]:
         },
         "security": {
             "directoryAudits": {"value": [_benign_audit(t)]},
-            "breachAudits": {"value": t.audit_events, "window_start": iso(audit_start), "window_end": iso(t.as_of)},
+            "breachAudits": _breach_audits(t, audit_start),
         },
     }
     for collector, section in t.blocked_sections:
@@ -434,6 +460,29 @@ def render(t: Tenant) -> dict[str, Any]:
     for collector in t.dropped_collectors:
         sample.pop(collector, None)
     return sample
+
+
+def _breach_audits(t: Tenant, audit_start: datetime) -> dict[str, Any]:
+    """The ``security.breachAudits`` section the collector writes: rows, bounds, retention and one outcome per stream."""
+    covered = max(audit_start, days_before(t.as_of, t.audit_retention_days))
+    kept = [event for event in t.audit_events if event["activityDateTime"] >= iso(covered)]
+    return {
+        "value": kept,
+        "window_start": iso(audit_start),
+        "window_end": iso(t.as_of),
+        "breach_window_days": t.audit_window_days,
+        "retention_days": t.audit_retention_days,
+        "retention_basis": "licence" if t.audit_retention_days == RETENTION_PREMIUM_DAYS else "assumed_free",
+        "covered_start": iso(covered),
+        "retention_limited": covered > audit_start,
+        "activities": [
+            {"activity": name, "status": "ok", "item_count": sum(1 for e in kept if e["activityDisplayName"] == name),
+             "collection_truncated": False}
+            for name in AUDIT_STREAMS
+        ],
+        "item_count": len(kept),
+        "collection_truncated": False,
+    }
 
 
 def _grouped_role_assignments(t: Tenant) -> list[dict[str, Any]]:

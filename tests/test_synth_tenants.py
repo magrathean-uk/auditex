@@ -80,8 +80,9 @@ def test_labels_name_the_planted_objects(tmp_path: Path) -> None:
         if kind == "gap":
             assert [row["signal"] for row in labels["gaps"]] == [rest]
             assert labels["gaps"][0]["reason"].split(":")[0] in {
-                "collector_partial", "collector_not_run", "section_absent", "audit_span_short",
+                "collector_blocked", "collector_not_run", "section_absent", "retention_limited",
             }
+            assert labels["gaps"][0]["status"] in {"not_assessed", "partial"}
         for row in [*labels["plants"], *labels["traps"], *labels["stubs"]]:
             assert row["object_ids"] and all(object_id in sample_text for object_id in row["object_ids"])
             assert set(row.get("rule_ids", [])) <= set(labels["breach_rule_ids"])
@@ -111,7 +112,33 @@ def test_recent_evidence_sits_inside_the_window_and_clean_has_none(tmp_path: Pat
     assert not in_window(_read(out / "t00000" / "sample.json"))
 
 
-@pytest.mark.parametrize("variant", ["clean", "trap:rotation", "single:m365.domain_federation", "single:m365.consent_grant"])
+def _check_replay(out: Path, run: Path) -> None:
+    """The replayed bundle is valid, every planted rule fired, no trapped rule did, and the breach block agrees."""
+    labels = _read(out / "t00000" / "labels.json")
+    assert _read(run / "validation.json")["valid"] is True
+    findings_path = run / "findings" / "findings.json"
+    raised = {row["rule_id"] for row in _read(findings_path)} if findings_path.exists() else set()
+    sweep = {row["id"]: row for row in _read(run / "reports" / "report-pack.json")["breach_sweep"]["signals"]}
+    for plant in labels["plants"]:
+        assert set(plant["rule_ids"]) <= raised, plant
+        assert sweep[plant["signal"]]["status"] == "found", plant
+    for trap in labels["traps"]:
+        assert not set(trap["rule_ids"]) & raised, trap
+    for gap in labels["gaps"]:
+        row = sweep[gap["signal"]]
+        assert (row["status"], str(row["reason"]).startswith(gap["reason"])) == (gap["status"], True), (gap, row)
+    if not labels["plants"] and not labels["gaps"]:
+        assert all(row["status"] == "clear" for row in sweep.values() if row["wave"] == 1)
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "clean", "trap:rotation", "trap:verified_publisher_app", "single:m365.app_credential", "single:m365.consent_grant",
+        "single:m365.mail_forwarding_rule", "single:m365.domain_federation", "single:m365.ca_exclusion",
+        "gap:m365.domain_federation", "gap:m365.mail_forwarding_rule", "pair:m365.consent_grant+m365.domain_federation",
+    ],
+)
 def test_samples_replay_to_a_valid_bundle(tmp_path: Path, variant: str) -> None:
     from azure_tenant_audit import cli
 
@@ -120,10 +147,22 @@ def test_samples_replay_to_a_valid_bundle(tmp_path: Path, variant: str) -> None:
         "--offline", "--as-of", AS_OF, "--sample", str(out / "t00000" / "sample.json"),
         "--tenant-name", "synth", "--run-name", "r", "--out", str(tmp_path / "runs"),
     ])
+    assert rc in (0, 1) if variant.startswith("gap:") else rc == 0
     run = tmp_path / "runs" / "synth-r"
-    assert rc == 0
-    assert _read(run / "validation.json")["valid"] is True
-    assert _read(run / "run-manifest.json")["overall_status"] == "ok"
+    if not variant.startswith("gap:"):
+        assert _read(run / "run-manifest.json")["overall_status"] == "ok"
+    _check_replay(out, run)
+
+
+def test_the_audit_section_is_the_collectors_shape_with_allowlisted_rows(tmp_path: Path) -> None:
+    out = _build(tmp_path, "corpus", ["single:m365.domain_federation"])
+    section = _read(out / "t00000" / "sample.json")["security"]["breachAudits"]
+    assert {"retention_days", "covered_start", "retention_limited", "activities", "window_start", "window_end"} <= set(section)
+    assert len(section["activities"]) == 5 and all(row["status"] == "ok" for row in section["activities"])
+    for row in section["value"]:
+        assert set(row) <= {"id", "activityDateTime", "activityDisplayName", "category", "result", "initiatedBy", "targetResources"}
+        assert set(row["initiatedBy"]["user"]) == {"id"}
+        assert all(set(target) <= {"id", "modifiedProperties"} for target in row["targetResources"])
 
 
 def test_spec_errors_and_cli_flags(tmp_path: Path) -> None:
@@ -225,7 +264,13 @@ def test_gws_events_sit_inside_or_outside_the_window_as_planted(tmp_path: Path) 
         }
 
 
-@pytest.mark.parametrize("variant", ["clean", "trap:internal_forward", "single:gws.dwd_client", "single:gws.gmail_forwarding_filter"])
+@pytest.mark.parametrize(
+    "variant",
+    [
+        "clean", "trap:internal_forward", "trap:dwd_cancelled", "single:gws.dwd_client", "single:gws.oauth_scope",
+        "single:gws.gmail_forwarding_filter", "single:gws.super_admin", "gap:gws.dwd_client", "gap:gws.oauth_scope",
+    ],
+)
 def test_gws_samples_replay_to_a_valid_bundle(tmp_path: Path, variant: str) -> None:
     from auditex import cli
 
@@ -235,15 +280,13 @@ def test_gws_samples_replay_to_a_valid_bundle(tmp_path: Path, variant: str) -> N
         "google", "run", "--offline", "--as-of", AS_OF, "--sample", str(out / "t00000" / "sample.json"), "--domain", domain,
         "--tenant-name", "synth", "--run-name", "r", "--out", str(tmp_path / "runs"),
     ])
+    assert rc in (0, 1) if variant.startswith("gap:") else rc == 0
     run = tmp_path / "runs" / "synth-r"
-    assert rc == 0
-    assert _read(run / "validation.json")["valid"] is True
+    _check_replay(out, run)
     findings = _read(run / "findings" / "findings.json") if (run / "findings" / "findings.json").exists() else []
     rule_ids = {row["rule_id"] for row in findings}
     if variant in ("clean", "trap:internal_forward"):
         assert not rule_ids & {"google.oauth_high_risk_scope", *_read(out / "t00000" / "labels.json")["mapped_rule_ids"]}
-    if variant == "single:gws.gmail_forwarding_filter":  # no new rule: the mapped hygiene rule must answer
-        assert rule_ids & set(_read(out / "t00000" / "labels.json")["plants"][0]["rule_ids"])
 
 
 def test_gws_spec_rejects_m365_ids_and_providers_do_not_cross(tmp_path: Path) -> None:
