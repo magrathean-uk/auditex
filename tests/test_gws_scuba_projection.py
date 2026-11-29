@@ -2238,3 +2238,130 @@ def test_r1_identity_text_the_projection_refuses_is_a_visible_gap(tmp_path: Path
     rc, status, verdicts, issues = _shipped(tmp_path / "planted", *changes)
     assert (rc, status) == (1, "partial")
     assert any(issue.startswith("google.collector_issue:google_directory:") for issue in set(issues) - set(control[3]))
+
+
+# --- R1 repair round: coverage names, edge-whitespace OU labels and colliding user keys --------------------------
+
+_R1B_DATES = ("2026-11-04T10:00:00Z", "2026-11-08T10:00:00Z")
+_R1B_COLLECTORS = "google_directory,google_policies,google_setting_events,google_sso_assignments"
+
+
+def _r1b_event(unit: str, value: str, timestamp: str) -> dict:
+    pairs = (("SETTING_NAME", "AttachmentDeepScanningSettingsProto deep_scanning_enabled"),
+             ("ORG_UNIT_NAME", unit), ("NEW_VALUE", value))
+    return {"id": {"time": timestamp}, "events": [{"name": "CHANGE_APPLICATION_SETTING",
+            "parameters": [{"name": key, "value": content} for key, content in pairs]}]}
+
+
+def _r1b_swap(value, old: str, new: str):
+    if isinstance(value, dict):
+        return {key: _r1b_swap(item, old, new) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_r1b_swap(item, old, new) for item in value]
+    return value.replace(old, new) if isinstance(value, str) else value
+
+
+def _r1b_sample(*swaps: tuple[str, str], event_unit: str = "/Sales") -> dict:
+    """The shipped sample with a failing Gmail deep-scanning event on ``/Sales`` (GWS.GMAIL.16.1 not_met)."""
+    sample = json.loads(SHIPPED.read_text())
+    sample["google_setting_events"]["settingEvents"] = {
+        "value": [_r1b_event("/", "true", _R1B_DATES[0]), _r1b_event(event_unit, "false", _R1B_DATES[1])],
+        "window_start": _R1B_DATES[0], "window_end": _R1B_DATES[1],
+    }
+    for old, new in swaps:
+        sample = _r1b_swap(sample, old, new)
+    return sample
+
+
+class _R1bClient:
+    """Real collectors over the sample's lists (a live run with fake Google responses)."""
+
+    customer_id = "my_customer"
+
+    def __init__(self, sample: dict) -> None:
+        self.sample = sample
+
+    def list_directory(self, name, *, top):
+        return self.sample["google_directory"][name]["value"]
+
+    def list_group_members(self, group, *, top):
+        return [{key: value for key, value in row.items() if key != "groupEmail"}
+                for row in self.sample["google_directory"]["groupMembers"]["value"] if row["groupEmail"] == group]
+
+    def list_user_aliases(self, user, *, top):
+        return []
+
+    def list_user_tokens(self, user, *, top):
+        return []
+
+    def list_policies(self):
+        return self.sample["google_policies"]["policySettings"]["value"]
+
+    def list_admin_setting_events(self, event_name):
+        return self.sample["google_setting_events"]["settingEvents"]["value"] \
+            if event_name == "CHANGE_APPLICATION_SETTING" else []
+
+    def list_inbound_sso_assignments(self):
+        return self.sample["google_sso_assignments"]["inboundSsoAssignments"]["value"]
+
+
+def _r1b_run(tmp_path: Path, sample: dict, *, live: bool) -> tuple[int, str, dict[str, str], list]:
+    import io
+    from contextlib import redirect_stdout
+    from unittest.mock import patch
+
+    from auditex.google_workspace import run as google_run
+    from auditex.rule_assessment import assess_run
+    from azure_tenant_audit.scuba_assessment import value_rule_verdict
+
+    tmp_path.mkdir()
+    with redirect_stdout(io.StringIO()):
+        if live:
+            with (
+                patch.object(google_run, "google_dependency_status",
+                             return_value={"available": True, "missing": [], "install_hint": ""}),
+                patch.object(google_run, "build_google_credentials", return_value=object()),
+                patch.object(google_run, "GoogleWorkspaceClient", return_value=_R1bClient(sample)),
+            ):
+                rc = google_run.run_google_live(google_run.GoogleRunConfig(
+                    tenant_name="ci", out=tmp_path / "out", run_name="google", domain="example.com",
+                    customer_id="my_customer", subject="admin@example.com", collectors=_R1B_COLLECTORS,
+                ))
+        else:
+            path = tmp_path / "sample.json"
+            path.write_text(json.dumps(sample))
+            rc = run_google_offline(sample_path=path, out=tmp_path / "out", tenant_name="ci", run_name="google",
+                                    domain="example.com", customer_id=None, as_of=datetime(2026, 11, 11, tzinfo=UTC))
+    run = tmp_path / "out" / "ci-google"
+    verdicts = {row["policy_id"]: value_rule_verdict(row) for row in assess_run(run)["policies"]}
+    issues = sorted(finding["id"] for finding in load(run, "findings/findings.json")
+                    if finding.get("rule_id") == "google.collector_issue")
+    return rc, load(run, "run-manifest.json")["overall_status"], verdicts, issues
+
+
+def _r1b_same(control: tuple, planted: tuple) -> None:
+    assert control[:2] == (0, "ok")
+    assert planted[:2] == control[:2]
+    assert {policy: (control[2][policy], verdict) for policy, verdict in planted[2].items()
+            if verdict != control[2][policy]} == {}
+    assert planted[3] == control[3]
+
+
+def _r1b_gap(control: tuple, planted: tuple, issue: str) -> None:
+    assert control[:2] == (0, "ok")
+    assert planted[:2] == (1, "partial")
+    assert issue in set(planted[3]) - set(control[3])
+
+
+@pytest.mark.parametrize("char", ["\\u200b", "\\u2069", "\\u0000", "\\u061c", "\\u2028"],
+                         ids=["zwsp", "bidi", "nul", "alm", "lsep"])
+def test_r1b_a_primary_address_with_format_or_control_text_keeps_the_live_coverage_index(tmp_path: Path, char) -> None:
+    # The live Directory collector names its per-user alias and token reads after the primary address
+    # (aliases:<address>, oauthGrants:<address>). The projection refused the whole coverage index when one name was
+    # not printable, so 37 verdicts became not_assessed with exit 0 and no collector issue.
+    text = json.loads(f'"{char}"')
+    control = _r1b_run(tmp_path / "control", _r1b_sample(), live=True)
+    assert control[2]["GWS.COMMONCONTROLS.6.2v1"] == "not_met"
+    planted = _r1b_run(tmp_path / "planted", _r1b_sample(("delegated@example.com", f"del{text}egated@example.com")),
+                       live=True)
+    _r1b_same(control, planted)
