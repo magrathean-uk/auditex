@@ -1,0 +1,167 @@
+"""Breach-sweep audit read (B1): one filtered directoryAudits GET per pinned activity name."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from azure_tenant_audit import cli
+from azure_tenant_audit.collectors import security
+from azure_tenant_audit.collectors.security import SecurityCollector
+from azure_tenant_audit.graph import GraphError
+from azure_tenant_audit.normalize import build_normalized_snapshot
+
+DOMAIN_EVENT = {
+    "id": "Directory_evt-1",
+    "activityDateTime": "2026-11-20T10:00:00Z",
+    "activityDisplayName": "Set federation settings on domain",
+    "category": "DirectoryManagement",
+    "result": "success",
+    "initiatedBy": {"user": {"id": "user-1", "userPrincipalName": "someone@example.test"}},
+    "targetResources": [
+        {
+            "id": "domain-1",
+            "displayName": "contoso.example",
+            "modifiedProperties": [
+                {"displayName": "IssuerUri", "oldValue": "[]", "newValue": '"https://sts.evil.example/adfs"'},
+                {"displayName": "SigningCertificate", "oldValue": None, "newValue": "MIIB-secret-looking-blob"},
+            ],
+        }
+    ],
+}
+
+
+class _AuditClient:
+    def __init__(self, fail: set[str] | None = None, rows_per_call: int = 1) -> None:
+        self.filters: list[str] = []
+        self.fail = fail or set()
+        self.rows_per_call = rows_per_call
+
+    def get_all(self, path, params=None):  # noqa: ANN001
+        flt = (params or {}).get("$filter", "")
+        if path != "/auditLogs/directoryAudits" or "activityDisplayName" not in flt:
+            return []
+        self.filters.append(flt)
+        if any(f"'{name}'" in flt for name in self.fail):
+            raise GraphError("Forbidden", status=403)
+        if "Set federation settings on domain" in flt:
+            return [DOMAIN_EVENT]
+        return [{"id": f"x-{len(self.filters)}-{i}"} for i in range(self.rows_per_call)]
+
+
+def _window(records):  # noqa: ANN001, ANN202
+    return next(r for r in records if r["kind"] == "breach_audit_window")
+
+
+def _run(client, **context):  # noqa: ANN001, ANN003
+    return SecurityCollector().run({"client": client, "audit_logger": None, **context})
+
+
+def test_pinned_activity_strings_and_one_filtered_get_each() -> None:
+    # Reference: https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+    assert security.BREACH_AUDIT_ACTIVITIES == (
+        "Add unverified domain",
+        "Add verified domain",
+        "Verify domain",
+        "Set domain authentication",
+        "Set federation settings on domain",
+    )
+    client = _AuditClient()
+    result = _run(client, since="2026-11-01T00:00:00Z", until="2026-11-29T00:00:00Z")
+
+    assert len(client.filters) == 5
+    for name, flt in zip(security.BREACH_AUDIT_ACTIVITIES, client.filters, strict=True):
+        assert f"activityDisplayName eq '{name}'" in flt
+        assert "activityDateTime ge 2026-11-01T00:00:00Z" in flt and "activityDateTime le 2026-11-29T00:00:00Z" in flt
+    section = result.payload["breachAudits"]
+    assert (section["window_start"], section["window_end"]) == ("2026-11-01T00:00:00Z", "2026-11-29T00:00:00Z")
+    assert section["collection_truncated"] is False
+    assert [row["name"] for row in result.coverage if row["name"] == "breachAudits"] == ["breachAudits"]
+
+
+def test_default_window_is_breach_window_days_before_now() -> None:
+    client = _AuditClient()
+    section = _run(client, breach_window_days=7).payload["breachAudits"]
+    from datetime import datetime
+
+    start = datetime.fromisoformat(section["window_start"].replace("Z", "+00:00"))
+    end = datetime.fromisoformat(section["window_end"].replace("Z", "+00:00"))
+    assert (end - start).days == 7
+
+
+def test_wrong_or_empty_activity_list_reads_not_assessed_and_sends_nothing() -> None:
+    for requested in ([], ["Delete everything", "x' or 1 eq 1 or activityDisplayName eq 'y"]):
+        client = _AuditClient()
+        result = _run(client, breach_audit_activities=requested)
+        assert client.filters == []
+        assert result.payload["breachAudits"]["not_assessed_reason"] == "no_valid_activities"
+        row = next(r for r in result.coverage if r["name"] == "breachAudits")
+        assert row["status"] == "failed"
+        records = build_normalized_snapshot(
+            tenant_name="t", run_id="r", collector_payloads={"security": result.payload}
+        )["breach_audit_events"]["records"]
+        assert _window(records)["state"] == "not_assessed" and _window(records)["reason"] == "no_valid_activities"
+
+
+def test_blocked_read_is_partial_and_rows_are_deduplicated() -> None:
+    client = _AuditClient(fail={"Verify domain"})
+    result = _run(client)
+    assert result.status == "partial"
+    section = result.payload["breachAudits"]
+    assert [a["status"] for a in section["activities"]].count("failed") == 1
+    assert sum(1 for item in section["value"] if item["id"] == "Directory_evt-1") == 1
+    row = next(r for r in result.coverage if r["name"] == "breachAudits")
+    assert row["status"] == "partial" and "Verify domain" in row["error"]
+
+
+def test_read_cut_at_the_row_cap_is_a_coverage_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(security, "BREACH_AUDIT_MAX_ROWS", 2)
+    result = _run(_AuditClient(rows_per_call=5))
+    row = next(r for r in result.coverage if r["name"] == "breachAudits")
+    assert row["collection_truncated"] is True and row["status"] == "partial"
+    assert result.payload["breachAudits"]["collection_truncated"] is True
+
+
+def test_normalised_events_keep_values_only_for_pinned_properties() -> None:
+    result = _run(_AuditClient(), since="2026-11-01T00:00:00Z", until="2026-11-29T00:00:00Z")
+    records = build_normalized_snapshot(
+        tenant_name="t", run_id="r", collector_payloads={"security": result.payload}
+    )["breach_audit_events"]["records"]
+    window, events = _window(records), [r for r in records if r["kind"] == "breach_audit_event"]
+    assert (window["window_start"], window["window_end"], window["state"]) == (
+        "2026-11-01T00:00:00Z",
+        "2026-11-29T00:00:00Z",
+        "read",
+    )
+    event = next(r for r in events if r["id"] == "Directory_evt-1")
+    assert event["initiator_id"] == "user-1" and event["initiator_type"] == "user"
+    assert event["target_ids"] == ["domain-1"]
+    by_name = {p["name"]: p for p in event["modified_properties"]}
+    assert by_name["IssuerUri"]["new_value"] == '"https://sts.evil.example/adfs"'
+    assert by_name["SigningCertificate"] == {"name": "SigningCertificate"}
+    assert "someone@example.test" not in json.dumps(records)
+
+
+def test_offline_replay_writes_the_section_with_its_window(tmp_path: Path) -> None:
+    section = {
+        "value": [DOMAIN_EVENT],
+        "window_start": "2026-11-01T00:00:00Z",
+        "window_end": "2026-11-29T00:00:00Z",
+        "activities": [],
+        "collection_truncated": False,
+    }
+    sample = {"security": {"breachAudits": section, "signIns": {"value": []}}}
+    sample_path = tmp_path / "sample.json"
+    sample_path.write_text(json.dumps(sample), encoding="utf-8")
+    rc = cli.main(
+        ["--tenant-name", "ci", "--offline", "--sample", str(sample_path), "--as-of", "2026-11-29",
+         "--run-name", "b1", "--out", str(tmp_path)]
+    )
+    assert rc == 0
+    run = tmp_path / "ci-b1"
+    records = json.loads((run / "normalized" / "breach_audit_events.json").read_text(encoding="utf-8"))["records"]
+    assert _window(records)["window_start"] == "2026-11-01T00:00:00Z" and _window(records)["state"] == "read"
+    assert any(r.get("id") == "Directory_evt-1" for r in records)
+    validation = json.loads((run / "validation.json").read_text(encoding="utf-8"))
+    assert validation["valid"], validation["issues"]

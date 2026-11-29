@@ -38,7 +38,8 @@
       ],
       "query_plan": [
         "directoryAudits",
-        "signIns"
+        "signIns",
+        "breachAudits"
       ]
     },
     "conditional_access": {

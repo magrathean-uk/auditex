@@ -305,6 +305,91 @@ def _record(kind: str, source: str, object_id: str, **fields: Any) -> dict[str, 
     return _compact(payload)
 
 
+# Modified properties whose old and new values the breach sweep keeps (domain authentication and federation, and the
+# Conditional Access policy). Every other modified property keeps its name only: values can carry secrets or content.
+BREACH_AUDIT_VALUE_PROPERTIES = frozenset(
+    {
+        "authenticationtype",
+        "issueruri",
+        "passivelogonuri",
+        "activelogonuri",
+        "federationbrandname",
+        "conditionalaccesspolicy",
+    }
+)
+_BREACH_AUDIT_VALUE_LIMIT = 256
+
+
+def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
+    """Normalised ``breach_audit_events``: one window record, then one record per audited event, oldest first.
+
+    The window record is written whenever the raw section exists, so a read that failed or an empty activity list
+    reads ``not_assessed`` (with ``reason``) and a read that found nothing is distinguishable from one never made.
+    """
+    if not isinstance(section, dict) or not section:
+        return []
+    reason = section.get("not_assessed_reason")
+    failed = bool(section.get("error_class")) and not section.get("value")
+    cut = bool(section.get("collection_truncated"))
+    state = "not_assessed" if reason or failed else ("partial" if cut or section.get("error_class") else "read")
+    activities = [
+        _compact({"activity": item.get("activity"), "status": item.get("status"), "item_count": item.get("item_count"),
+                  "collection_truncated": item.get("collection_truncated") or None})
+        for item in section.get("activities") or []
+        if isinstance(item, dict)
+    ]
+    records = [
+        _record(
+            "breach_audit_window",
+            "security.breachAudits",
+            "window",
+            window_start=section.get("window_start"),
+            window_end=section.get("window_end"),
+            state=state,
+            reason=reason or (section.get("error_class") if failed else None),
+            collection_truncated=cut or None,
+            activities=activities,
+        )
+    ]
+    events: list[dict[str, Any]] = []
+    for item in section.get("value") or []:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        initiated = item.get("initiatedBy") if isinstance(item.get("initiatedBy"), dict) else {}
+        user = initiated.get("user") if isinstance(initiated.get("user"), dict) else {}
+        app = initiated.get("app") if isinstance(initiated.get("app"), dict) else {}
+        targets = [t for t in item.get("targetResources") or [] if isinstance(t, dict)]
+        modified: list[dict[str, Any]] = []
+        for target in targets:
+            for prop in target.get("modifiedProperties") or []:
+                if not isinstance(prop, dict) or not prop.get("displayName"):
+                    continue
+                name = str(prop["displayName"])
+                entry: dict[str, Any] = {"name": name}
+                if name.replace(" ", "").lower() in BREACH_AUDIT_VALUE_PROPERTIES:
+                    for field, source in (("old_value", "oldValue"), ("new_value", "newValue")):
+                        if isinstance(prop.get(source), str):
+                            entry[field] = prop[source][:_BREACH_AUDIT_VALUE_LIMIT]
+                modified.append(entry)
+        events.append(
+            _record(
+                "breach_audit_event",
+                "security.breachAudits",
+                str(item["id"]),
+                activity_time=item.get("activityDateTime"),
+                activity_display_name=item.get("activityDisplayName"),
+                category=item.get("category"),
+                result=item.get("result"),
+                initiator_id=user.get("id") or app.get("servicePrincipalId") or app.get("appId"),
+                initiator_type="user" if user.get("id") else ("app" if app else None),
+                target_ids=sorted({str(t["id"]) for t in targets if t.get("id")}),
+                modified_properties=modified,
+            )
+        )
+    events.sort(key=lambda row: (str(row.get("activity_time") or ""), str(row["id"])))
+    return [*records, *events]
+
+
 def _ordered_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {key: _ordered_value(value[key]) for key in sorted(value)}
@@ -3061,6 +3146,7 @@ def build_normalized_snapshot(
         "security_score_control_profiles": security_score_control_profiles,
         "security_signin_events": security_signin_events,
         "security_directory_audit_events": security_directory_audit_events,
+        "breach_audit_events": _breach_audit_records((collector_payloads.get("security") or {}).get("breachAudits") if isinstance(collector_payloads.get("security"), dict) else None),
         "mailboxes": mailboxes,
         "policies": policies,
         "auth_method_registration_objects": auth_method_registration_records,
