@@ -1414,11 +1414,9 @@ def build_google_findings(
             )
         )
     elif len(super_admins) > 5:
-        record = {
-            "id": "super_admin_sprawl",
-            "key": "google_admin_resilience:super_admin_sprawl",
-            "primary_email": f"{len(super_admins)} super admins",
-        }
+        # The finding cites the super admin records it counts (they are in google_users.json); the first, in record-key
+        # order, is the primary reference and the rest follow as extra references. The id and affected object stay
+        # the count-based ones so a saved run and compare see no change.
         findings.append(
             _finding(
                 rule_id="google.super_admin_sprawl",
@@ -1427,7 +1425,10 @@ def build_google_findings(
                 category="identity",
                 collector="google_directory",
                 section="google_users",
-                record=record,
+                record=super_admins[0],
+                finding_id="google.super_admin_sprawl:super_admin_sprawl",
+                affected_objects=[f"{len(super_admins)} super admins"],
+                extra_refs=[("google_users", "google_directory", admin) for admin in super_admins[1:]],
                 description="Google Workspace has a broad super admin set, increasing blast radius if one account is compromised.",
                 remediation="Reduce super admin membership and move routine administration to delegated roles.",
                 returned_value={"super_admin_count": len(super_admins)},
