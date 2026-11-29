@@ -1,0 +1,190 @@
+"""Plants: one planted breach signal per function, each recording what must be found in ``t.labels``.
+
+Every plant keeps its dates relative to ``as_of`` (inside the 30-day window for recent events, well outside it for the
+rest) and names the new breach rule ids it must raise. Wave 2 signals have stubs that add context evidence only.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+
+from .core import iso, new_guid
+from .m365 import (
+    ACTIVITY_ADD_DOMAIN,
+    ACTIVITY_SET_AUTH,
+    ACTIVITY_SET_FEDERATION,
+    ACTIVITY_VERIFY_DOMAIN,
+    MICROSOFT_TENANT_IDS,
+    TIER0_ROLES,
+    Tenant,
+    add_app,
+    add_domain,
+    audit_event,
+    message_rule,
+    password_credential,
+)
+
+# Every new wave 1 rule id of the M365 breach signals (plan section 2). Mapped hygiene rules are not listed.
+BREACH_RULE_IDS = (
+    "breach.first_party_sp_credential",
+    "breach.sp_credential_added",
+    "breach.privileged_app_credential_added",
+    "breach.unverified_app_high_scope_consent",
+    "breach.inbox_rule_forward_and_hide",
+    "breach.inbox_rule_obscure_name",
+    "breach.domain_federation_changed",
+    "breach.domain_added_recent",
+    "breach.ca_exclusion_recent",
+)
+
+HIGH_RISK_DELEGATED = ("Mail.ReadWrite", "Mail.Send", "Directory.ReadWrite.All", "full_access_as_user", "EWS.AccessAsUser.All")
+OBSCURE_NAMES = (".", "..", " ", ",", "...", "-")
+_FIRST_PARTY_NAMES = ("Microsoft Substrate Management", "Microsoft Office 365 Portal", "Microsoft Intune Service Sync")
+_THIRD_PARTY_NAMES = ("Mail Merge Pro", "QuickSign Connect", "ReplyBot for Outlook", "Calendar Bridge", "Inbox Zero Assistant")
+
+
+def _plant(t: Tenant, signal: str, kind: str, rule_ids: list[str], object_ids: list[str]) -> dict[str, Any]:
+    label = {"signal": signal, "kind": kind, "rule_ids": rule_ids, "object_ids": sorted(object_ids)}
+    t.labels.plants.append(label)
+    return label
+
+
+def plant_app_credential(t: Tenant) -> None:
+    kind = t.rng.choice(("first_party", "sp_credential", "privileged_app"))
+    signal = "m365.app_credential"
+    if kind == "first_party":
+        owner = t.rng.choice(MICROSOFT_TENANT_IDS)
+        cred = password_credential(t, "support-access", t.old(100, 400), t.later(60, 500))
+        ref = add_app(t, t.rng.choice(_FIRST_PARTY_NAMES), owner=owner, sp_creds=[cred])
+        _plant(t, signal, kind, ["breach.first_party_sp_credential"], [ref.sp_id, cred["key_id"]])
+    elif kind == "sp_credential":
+        cred = password_credential(t, "added-in-portal", t.recent(), t.later(60, 500))
+        ref = add_app(t, f"{t.rng.choice(('Asset', 'Fleet', 'Depot'))} Tracker", sp_creds=[cred],
+                      app_creds=[password_credential(t, "primary", t.old(100, 500), t.later(60, 500))])
+        _plant(t, signal, kind, ["breach.sp_credential_added"], [ref.sp_id, cred["key_id"]])
+    else:
+        # A privileged app gets a new secret inside the window; the old secret is far from expiry, so it is not a rotation.
+        new = password_credential(t, "ci-secret", t.recent(), t.later(60, 500))
+        role = t.rng.choice(sorted(TIER0_ROLES))
+        ref = add_app(t, f"{t.rng.choice(('Directory', 'Identity', 'Access'))} Automation",
+                      app_creds=[password_credential(t, "primary", t.old(100, 500), t.later(90, 600)), new],
+                      roles=[(role, TIER0_ROLES[role])])
+        _plant(t, signal, kind, ["breach.privileged_app_credential_added"], [ref.object_id, new["key_id"]])
+
+
+def plant_consent_grant(t: Tenant) -> None:
+    name = t.rng.choice(_THIRD_PARTY_NAMES)
+    ref = add_app(t, name, owner=new_guid(t.rng), verified_publisher=t.rng.choice((None, {})))
+    scopes = ["openid", "profile", "offline_access", "User.Read", *t.rng.sample(HIGH_RISK_DELEGATED, 2)]
+    grant_id = f"grant-{ref.sp_id[:8]}"
+    grant = {"id": grant_id, "clientId": ref.sp_id, "resourceId": t.graph_sp_id, "consentType": "AllPrincipals", "scope": " ".join(scopes)}
+    if t.rng.random() < 0.5:
+        grant.update(consentType="Principal", principalId=t.rng.choice(t.regular_users())["id"])
+    t.grants.append(grant)
+    _plant(t, "m365.consent_grant", "unverified_high_scope", ["breach.unverified_app_high_scope_consent"], [ref.sp_id, grant_id])
+
+
+def plant_mail_forwarding_rule(t: Tenant) -> None:
+    user = t.rng.choice(t.regular_users())
+    signal = "m365.mail_forwarding_rule"
+    if t.rng.random() < 0.5:
+        target = f"{user['displayName'].split()[0].lower()}.private@freemail.example"
+        rule = message_rule(t, user, t.rng.choice(("Invoices", "Archive", "Q4 forecasts")), forward_to=[target], delete=True)
+        _plant(t, signal, "forward_and_hide", ["breach.inbox_rule_forward_and_hide"], [rule["rule_id"], user["id"]])
+    else:
+        rule = message_rule(t, user, t.rng.choice(OBSCURE_NAMES), delete=True, conditions={"subjectContains": ["invoice", "payment"]})
+        _plant(t, signal, "obscure_name", ["breach.inbox_rule_obscure_name"], [rule["rule_id"], user["id"]])
+
+
+def plant_domain_federation(t: Tenant) -> None:
+    signal = "m365.domain_federation"
+    name = f"brand-{t.slug}.example"
+    if t.rng.random() < 0.5:
+        add_domain(t, name, "Federated")
+        activity = t.rng.choice((ACTIVITY_SET_FEDERATION, ACTIVITY_SET_AUTH))
+        event = audit_event(t, activity, t.recent(),
+                            {"id": name, "type": "Domain", "displayName": name,
+                             "modifiedProperties": [{"displayName": "AuthenticationType", "oldValue": "\"Managed\"", "newValue": "\"Federated\""}]})
+        _plant(t, signal, "federation_change", ["breach.domain_federation_changed"], [name, event["id"]])
+    else:
+        add_domain(t, name)
+        added = t.recent(8, 24)
+        first = audit_event(t, ACTIVITY_ADD_DOMAIN, added, {"id": name, "type": "Domain", "displayName": name, "modifiedProperties": []})
+        second = audit_event(t, ACTIVITY_VERIFY_DOMAIN, added + timedelta(hours=1), {"id": name, "type": "Domain", "displayName": name, "modifiedProperties": []})
+        _plant(t, signal, "domain_added", ["breach.domain_added_recent"], [name, first["id"], second["id"]])
+
+
+def plant_ca_exclusion(t: Tenant) -> None:
+    policy = t.rng.choice(t.ca_policies)
+    user = t.rng.choice(t.regular_users())
+    policy["conditions"]["users"]["excludeUsers"] = [*policy["conditions"]["users"]["excludeUsers"], user["id"]]
+    policy["modifiedDateTime"] = iso(t.recent())
+    _plant(t, "m365.ca_exclusion", "user_excluded", ["breach.ca_exclusion_recent"], [policy["id"], user["id"]])
+
+
+def stub_partner_relationship(t: Tenant) -> None:
+    """Wave 2: a service-provider partner row only. The audit event and ``breach.partner_added_recent`` arrive in W2-1."""
+    partner_id = new_guid(t.rng)
+    t.partners.append(_partner(partner_id, "Managed Services Partner", service_provider=True))
+    t.labels.stubs.append({"signal": "m365.partner_relationship", "wave": 2, "object_ids": [partner_id]})
+
+
+def stub_cross_tenant_sync(t: Tenant) -> None:
+    """Wave 2: a partner row only. The per-partner identitySynchronization read arrives in W2-2."""
+    partner_id = new_guid(t.rng)
+    t.partners.append(_partner(partner_id, "Sister Company", service_provider=False))
+    t.labels.stubs.append({"signal": "m365.cross_tenant_sync", "wave": 2, "object_ids": [partner_id]})
+
+
+def _partner(partner_id: str, name: str, *, service_provider: bool) -> dict[str, Any]:
+    return {
+        "id": partner_id, "tenant_id": partner_id, "display_name": name, "is_service_provider": service_provider,
+        "b2b_collaboration_outbound_access": "allowed", "b2b_collaboration_inbound_access": "allowed",
+        "b2b_direct_connect_outbound_access": "blocked", "b2b_direct_connect_inbound_access": "blocked",
+        "inbound_trust_mfa_accepted": False, "inbound_trust_compliant_device_accepted": False,
+        "inbound_trust_hybrid_aad_joined_accepted": False,
+    }
+
+
+PLANTS: dict[str, Callable[[Tenant], None]] = {
+    "m365.app_credential": plant_app_credential,
+    "m365.consent_grant": plant_consent_grant,
+    "m365.mail_forwarding_rule": plant_mail_forwarding_rule,
+    "m365.domain_federation": plant_domain_federation,
+    "m365.ca_exclusion": plant_ca_exclusion,
+    "m365.partner_relationship": stub_partner_relationship,
+    "m365.cross_tenant_sync": stub_cross_tenant_sync,
+}
+
+# Required evidence per wave 1 signal: (collector, section) a run must read before the signal can read clear.
+REQUIRED_SECTION = {
+    "m365.app_credential": ("app_credentials", "applicationCredentials"),
+    "m365.consent_grant": ("app_consent", "oauth2PermissionGrants"),
+    "m365.mail_forwarding_rule": ("mailbox_forwarding", "messageRules"),
+    "m365.domain_federation": ("security", "breachAudits"),
+    "m365.ca_exclusion": ("conditional_access", "conditionalAccessPolicies"),
+}
+
+
+def apply_gap(t: Tenant, signal: str) -> None:
+    """Remove or block the evidence a signal needs. The signal must then read not assessed, never clear."""
+    if signal not in REQUIRED_SECTION:
+        t.labels.stubs.append({"signal": signal, "wave": 2, "gap": True})
+        return
+    collector, section = REQUIRED_SECTION[signal]
+    modes = ["blocked", "absent"] + (["short_span"] if signal == "m365.domain_federation" else [])
+    mode = t.rng.choice(modes)
+    if mode == "blocked":
+        t.blocked_sections.append((collector, section))
+        reason = f"collector_partial:{collector}"
+    elif mode == "short_span":
+        t.audit_window_days = 7
+        reason = "audit_span_short:7"
+    elif collector == "security":
+        t.dropped_sections.append((collector, section))
+        reason = "section_absent"
+    else:
+        t.dropped_collectors.append(collector)
+        reason = "collector_not_run"
+    t.labels.gaps.append({"signal": signal, "mode": mode, "reason": reason})

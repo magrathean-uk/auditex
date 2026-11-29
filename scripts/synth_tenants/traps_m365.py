@@ -1,0 +1,83 @@
+"""Traps: benign look-alikes of each breach signal. A clean twin carrying one must raise no new breach rule.
+
+Each trap writes its own label (``traps`` list) naming the signal it imitates and the rule ids that must stay silent.
+Mapped hygiene rules (for example ``app_consent.high_privilege``) may still fire on a trap; labels list new breach rules only.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+
+from .core import iso, new_guid
+from .m365 import Tenant, add_app, add_domain, message_rule, password_credential
+from .plants_m365 import HIGH_RISK_DELEGATED
+
+
+def _trap(t: Tenant, name: str, signal: str, rule_ids: list[str], object_ids: list[str]) -> None:
+    t.labels.traps.append({"trap": name, "signal": signal, "rule_ids": rule_ids, "object_ids": sorted(object_ids)})
+
+
+def trap_rotation(t: Tenant) -> None:
+    """A planned secret rotation on an ordinary integration app: new secret inside the window, the old one ending close by."""
+    start = t.recent(5, 20)
+    old = password_credential(t, "primary-2025", t.old(300, 500), start + timedelta(days=t.rng.uniform(-25, 25)))
+    new = password_credential(t, "primary-2026", start, t.later(300, 700))
+    ref = add_app(t, "Rotation Sync", app_creds=[old, new])
+    _trap(t, "rotation", "m365.app_credential",
+          ["breach.first_party_sp_credential", "breach.sp_credential_added", "breach.privileged_app_credential_added"],
+          [ref.object_id, new["key_id"]])
+
+
+def trap_internal_forward(t: Tenant) -> None:
+    """A user forwards to a colleague inside the tenant: internal only, ordinarily named, visible."""
+    user, colleague = t.rng.sample(t.regular_users(), 2)
+    rule = message_rule(t, user, "Cover while on leave", forward_to=[colleague["mail"]])
+    _trap(t, "internal_forward", "m365.mail_forwarding_rule",
+          ["breach.inbox_rule_forward_and_hide", "breach.inbox_rule_obscure_name"], [rule["rule_id"], user["id"]])
+
+
+def trap_breakglass_ca_exclusion(t: Tenant) -> None:
+    """A policy edited inside the window that excludes only the emergency-access accounts."""
+    policy = t.rng.choice(t.ca_policies)
+    policy["conditions"]["users"]["excludeUsers"] = list(t.emergency_ids)
+    policy["modifiedDateTime"] = iso(t.recent())
+    _trap(t, "breakglass_ca_exclusion", "m365.ca_exclusion", ["breach.ca_exclusion_recent"], [policy["id"], *t.emergency_ids])
+
+
+def trap_old_federated_domain(t: Tenant) -> None:
+    """A federated domain with no change in the audit window: context, not a finding."""
+    name = f"legacy-{t.slug}.example"
+    add_domain(t, name, "Federated")
+    _trap(t, "old_federated_domain", "m365.domain_federation",
+          ["breach.domain_federation_changed", "breach.domain_added_recent"], [name])
+
+
+def trap_verified_publisher_app(t: Tenant) -> None:
+    """A verified-publisher app with high scopes, and an unverified app that holds only low scopes."""
+    verified = add_app(t, "Verified Mail Suite", owner=new_guid(t.rng), verified_publisher={
+        "displayName": "Verified Mail Suite Ltd", "verifiedPublisherId": str(t.rng.randrange(10**7, 10**8)), "addedDateTime": iso(t.old(100, 900)),
+    })
+    low = add_app(t, "Weather Widget", owner=new_guid(t.rng), verified_publisher={})
+    for ref, scope in ((verified, ["openid", "profile", "User.Read", *t.rng.sample(HIGH_RISK_DELEGATED, 2)]), (low, ["openid", "profile", "User.Read"])):
+        t.grants.append({"id": f"grant-{ref.sp_id[:8]}", "clientId": ref.sp_id, "resourceId": t.graph_sp_id,
+                         "consentType": "AllPrincipals", "scope": " ".join(scope)})
+    _trap(t, "verified_publisher_app", "m365.consent_grant", ["breach.unverified_app_high_scope_consent"], [verified.sp_id, low.sp_id])
+
+
+def trap_tidy_rule(t: Tenant) -> None:
+    """A user's own tidy-up rule: moves a mailing list to a folder, named plainly, forwards nothing."""
+    user = t.rng.choice(t.regular_users())
+    rule = message_rule(t, user, "Move mailing list", move_to="Mailing lists", conditions={"senderContains": ["list"]})
+    _trap(t, "tidy_rule", "m365.mail_forwarding_rule",
+          ["breach.inbox_rule_forward_and_hide", "breach.inbox_rule_obscure_name"], [rule["rule_id"], user["id"]])
+
+
+TRAPS: dict[str, Callable[[Tenant], Any]] = {
+    "rotation": trap_rotation,
+    "internal_forward": trap_internal_forward,
+    "breakglass_ca_exclusion": trap_breakglass_ca_exclusion,
+    "old_federated_domain": trap_old_federated_domain,
+    "verified_publisher_app": trap_verified_publisher_app,
+    "tidy_rule": trap_tidy_rule,
+}
