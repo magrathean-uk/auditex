@@ -418,3 +418,20 @@ def test_saved_escaped_evidence_replays_to_the_same_text() -> None:
     assert count == 1
     again, recount = valid_text(first, escape=True)
     assert again == first and recount == 0
+
+
+def test_more_than_five_super_admins_give_the_sprawl_finding_and_a_valid_bundle(tmp_path: Path) -> None:
+    """GWS-SPRAWL-FIX: the sprawl finding cited a key no normalised record holds, so six admins failed validation."""
+    users = [
+        {"id": f"u-{n}", "primaryEmail": f"admin{n}@example.com", "isAdmin": True, "isEnforcedIn2Sv": True}
+        for n in range(1, 7)
+    ]
+    rc, run_dir = _run(tmp_path, _sample(users=users))
+    assert rc == 0
+    _assert_valid_with_pack(tmp_path, run_dir)
+    sprawl = [item for item in _findings(run_dir) if item["rule_id"] == "google.super_admin_sprawl"]
+    assert len(sprawl) == 1 and sprawl[0]["returned_value"] == {"super_admin_count": 6}
+    held = {row["key"] for row in _records(run_dir, "google_users")}
+    cited = {ref["record_key"] for ref in sprawl[0]["evidence_refs"]}
+    assert cited and cited <= held
+    assert cited == {f"google_user:u-{n}" for n in range(1, 7)}
