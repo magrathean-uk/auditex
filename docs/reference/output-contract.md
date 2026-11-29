@@ -1142,7 +1142,7 @@ counts by verdict, `fixed_text_items`, the run `summary`, one entry per item of 
 
 The runtime is the optional extra `local-answer` (`llama-cpp-python` 0.3.36; PyPI ships it as source, so pip builds
 llama.cpp, which needs CMake and a C and C++ compiler). Without it every item shows the fixed text and the answer says
-what to install. Models (`--model qwen`, the default, `mistral`, `gemma` or `small`) are pinned by repository, revision,
+what to install. Models (`--model eurollm`, the default, `qwen`, `mistral`, `gemma`, `small` or `ministral3b`) are pinned by repository, revision,
 file, size and SHA-256 in `src/auditex/local_answer.py`. The first use downloads the chosen file from its publisher's
 hub at the pinned revision into the user cache (`AUDITEX_MODEL_DIR` overrides the place), resuming an interrupted
 download (a partial file that already holds every byte is checked and used without a request; one the hub refuses to

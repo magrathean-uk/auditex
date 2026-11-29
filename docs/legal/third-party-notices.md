@@ -61,12 +61,14 @@ These ship in the wheel and the source package.
 
 Auditex contains no language model and does not redistribute one. `auditex explain` downloads the file the user chooses from Hugging Face, at a pinned revision, under that model's own licence.
 
-| `--model` | Repository | Model by | Licence (read 21 November 2026) |
+| `--model` | Repository | Model by | Licence (read 21 November 2026; `eurollm` and `ministral3b` 29 November 2026) |
 | --- | --- | --- | --- |
 | `qwen` | `unsloth/Qwen3.5-9B-GGUF` (conversion by Unsloth of `Qwen/Qwen3.5-9B`) | Alibaba Cloud | Apache-2.0 |
 | `mistral` | `mistralai/Ministral-3-8B-Instruct-2512-GGUF` | Mistral AI | Apache-2.0 |
 | `gemma` | `google/gemma-4-E4B-it-qat-q4_0-gguf` | Google | Apache-2.0 |
 | `small` | `unsloth/Qwen3.5-4B-GGUF` (conversion by Unsloth of `Qwen/Qwen3.5-4B`) | Alibaba Cloud | Apache-2.0 |
+| `eurollm` | `mradermacher/EuroLLM-9B-Instruct-2512-GGUF` (conversion by mradermacher of `utter-project/EuroLLM-9B-Instruct-2512`) | the EuroLLM project (`utter-project`) | Apache-2.0 |
+| `ministral3b` | `mistralai/Ministral-3-3B-Instruct-2512-GGUF` | Mistral AI | Apache-2.0 |
 
 ## Vendored test fixtures
 

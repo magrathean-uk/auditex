@@ -7,6 +7,17 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+### Added
+
+- `auditex explain --model eurollm` (EuroLLM-9B-Instruct-2512, 5.58 GB, a 16 GB laptop) and `--model ministral3b`
+  (Ministral-3-3B-Instruct-2512, 2.15 GB, an 8 GB laptop), both Apache-2.0 and pinned by revision, size and SHA-256.
+  The `local_answer.json` schema accepts the two new `model.choice` values.
+
+### Changed
+
+- The default local model is now `eurollm`. A run without `--model` downloads the 5.58 GB EuroLLM file once;
+  `--model qwen` keeps the old default.
+
 ## [2.1.2] - 2026-11-27
 
 Released 27 November 2026. Sign-in hardening. The run-bundle `CONTRACT_VERSION` stays `2026-11-11`, and earlier

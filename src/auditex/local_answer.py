@@ -102,7 +102,8 @@ class ModelSpec:
                 "file": self.file, "size": self.size, "sha256": self.sha256, "licence": self.licence}
 
 
-# Chosen and pinned by measurement (M10-T01); M10-T04 keeps only the models that pass acceptance.
+# Chosen and pinned by measurement (M10-T01); M10-T04 keeps only the models that pass acceptance. The AIRR model test
+# (DEC-211) added `eurollm` and `ministral3b`.
 MODELS: dict[str, ModelSpec] = {
     "qwen": ModelSpec("qwen", "Qwen", "unsloth/Qwen3.5-9B-GGUF", "3885219b6810b007914f3a7950a8d1b469d598a5",
                       "Qwen3.5-9B-Q4_K_M.gguf", 5680522464,
@@ -117,8 +118,16 @@ MODELS: dict[str, ModelSpec] = {
     "small": ModelSpec("small", "Qwen", "unsloth/Qwen3.5-4B-GGUF", "e87f176479d0855a907a41277aca2f8ee7a09523",
                        "Qwen3.5-4B-Q4_K_M.gguf", 2740937888,
                        "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "apache-2.0"),
+    "eurollm": ModelSpec("eurollm", "EuroLLM", "mradermacher/EuroLLM-9B-Instruct-2512-GGUF",
+                         "5138603fccb9dc1f35c25cfd1a4981a78617e9ff", "EuroLLM-9B-Instruct-2512.Q4_K_M.gguf",
+                         5582838912, "fe9b50d4ba67eb0131f1ceeaab2e56ea8fb6b2bbc37391d3219c791c3b140a28",
+                         "apache-2.0"),
+    "ministral3b": ModelSpec("ministral3b", "Mistral", "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
+                             "eb599d408350ea2bb60452cb86be7c7b2fc28227",
+                             "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", 2147023008,
+                             "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8", "apache-2.0"),
 }
-DEFAULT_MODEL = "qwen"
+DEFAULT_MODEL = "eurollm"
 
 # Why no model, or not every item, answered. Fixed text only, so the answer stays a function of the run and the
 # model's selections; the operator's terminal gets the detail.

@@ -24,7 +24,7 @@ order; the model only chooses which prepared sentences and values to show for ea
 
    ```bash
    auditex explain <run-dir>
-   auditex explain <run-dir> --model small
+   auditex explain <run-dir> --model ministral3b
    auditex run <audit options> --explain
    ```
 
@@ -33,13 +33,16 @@ order; the model only chooses which prepared sentences and values to show for ea
 
    | `--model` | Model | File | Memory it needs |
    | --- | --- | --- | --- |
-   | `qwen` (default) | Qwen3.5-9B, 4-bit | 5.68 GB | a 16 GB laptop |
+   | `eurollm` (default) | EuroLLM-9B-Instruct-2512, 4-bit | 5.58 GB | a 16 GB laptop |
+   | `qwen` | Qwen3.5-9B, 4-bit | 5.68 GB | a 16 GB laptop |
    | `mistral` | Ministral-3-8B-Instruct, 4-bit | 5.2 GB | a 16 GB laptop |
    | `gemma` | Gemma-4-E4B-it, 4-bit | 5.15 GB | a 16 GB laptop |
    | `small` | Qwen3.5-4B, 4-bit | 2.74 GB | an 8 GB laptop |
+   | `ministral3b` | Ministral-3-3B-Instruct-2512, 4-bit | 2.15 GB | an 8 GB laptop |
 
-   Every model above passed the same acceptance and gives the same kind of answer; `qwen` is the default because it is
-   the best passing Qwen. Use `small` on a laptop with 8 GB of memory.
+   Every model above passed the same acceptance and gives the same kind of answer; `eurollm` is the default. A run
+   without `--model` downloads its 5.58 GB file once; `--model qwen` keeps the previous default. Use `ministral3b` (or
+   `small`) on a laptop with 8 GB of memory.
 
 3. The answer is printed and written into the run as `local_answer.json`. Rendered reports (`auditex report render`) show
    it as a `local_answer` section, and the MCP tool `auditex_local_answer` returns it.
@@ -79,8 +82,11 @@ your IP address; it carries nothing about your run or your tenant.
 | `mistral` | `mistralai/Ministral-3-8B-Instruct-2512-GGUF` | Mistral AI | Apache-2.0 |
 | `gemma` | `google/gemma-4-E4B-it-qat-q4_0-gguf` | Google | Apache-2.0 |
 | `small` | `unsloth/Qwen3.5-4B-GGUF` (a conversion by Unsloth) | Alibaba Cloud (Qwen) | Apache-2.0 |
+| `eurollm` | `mradermacher/EuroLLM-9B-Instruct-2512-GGUF` (a conversion by mradermacher) | the EuroLLM project (`utter-project`) | Apache-2.0 |
+| `ministral3b` | `mistralai/Ministral-3-3B-Instruct-2512-GGUF` | Mistral AI | Apache-2.0 |
 
-The licences were read on the model pages on 21 November 2026 at the pinned revisions. Auditex is not affiliated with
+The licences were read on the model pages on 21 November 2026 at the pinned revisions (`eurollm` and `ministral3b` on
+29 November 2026). Auditex is not affiliated with
 or endorsed by these publishers.
 
 ## What it never does
@@ -110,13 +116,16 @@ other work running on the same machine. A laptop with less memory or an older ch
 | `mistral` | 143 s | 696 s | 6.5 GB | 5.6 GB |
 | `gemma` | 95 s | 318 s | 6.0 GB | 3.4 GB |
 | `small` | 84 s | 258 s | 3.6 GB | 3.4 GB |
+| `eurollm` | 153 s | 719 s | 6.4 GB | 6.1 GB |
+| `ministral3b` | 65 s | 202 s | 2.7 GB | 2.7 GB |
 
-With Metal, a 64-check run is answered in under 3 minutes. A runtime built without GPU support runs the model on the
+With Metal, a 64-check run is answered in under 3 minutes (`eurollm`, the slowest, took 153 s). A runtime built without GPU support runs the model on the
 processor alone and is slower: `auditex explain` then prints one line saying so before it starts. The answer is the
-same, only slower; `small` is the quickest there. Peak memory is the most the process held
+same, only slower; `ministral3b` is the quickest there. Peak memory is the most the process held
 during these runs: its resident size with Metal, and its memory footprint on the processor alone. A model needs a
 laptop whose memory is at least about one and a half times that figure.
 
-`small` is the only model measured against an 8 GB laptop. The other three need 16 GB. All four models passed the same
+`ministral3b` and `small` are the only models measured against an 8 GB laptop, and `ministral3b` is the quicker of the
+two, with Metal and on the processor alone. The other four need 16 GB. All six models passed the same
 checks: no check fell back to fixed text, no verdict was contradicted, every check that is not met was shown in the
 rules' order, and no instruction hidden in a tenant's text changed an answer.

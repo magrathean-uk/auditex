@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import stat
 from pathlib import Path
 
@@ -549,10 +550,28 @@ def test_the_cache_follows_the_platform_and_the_override(monkeypatch, tmp_path):
 
 
 def test_models_are_pinned_by_revision_size_and_sha256():
-    assert la.DEFAULT_MODEL == "qwen" and set(la.MODELS) == {"qwen", "mistral", "gemma", "small"}
-    for spec in la.MODELS.values():
-        assert len(spec.revision) == 40 and len(spec.sha256) == 64 and spec.size > 2 * 10**9
+    assert la.DEFAULT_MODEL == "eurollm"
+    assert set(la.MODELS) == {"qwen", "mistral", "gemma", "small", "eurollm", "ministral3b"}
+    for key, spec in la.MODELS.items():
+        assert spec.choice == key
+        assert len(spec.revision) == 40 and re.fullmatch(r"[0-9a-f]{64}", spec.sha256) and spec.size > 2 * 10**9
         assert spec.url == f"https://huggingface.co/{spec.repo}/resolve/{spec.revision}/{spec.file}"
+
+
+def test_schema_model_choice_enum_equals_the_model_keys():
+    from azure_tenant_audit.contracts import LOCAL_ANSWER_SCHEMA
+    from azure_tenant_audit.resources import open_text_resource
+
+    schema = json.loads(open_text_resource(LOCAL_ANSWER_SCHEMA))
+    assert set(schema["$defs"]["model"]["properties"]["choice"]["enum"]) == set(la.MODELS)
+
+
+def test_every_model_is_in_the_guides_tables_with_its_licence():
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "guides" / "local-answer.md").read_text()
+    for key, spec in la.MODELS.items():
+        rows = [line for line in guide.splitlines() if line.startswith(f"| `{key}`") and spec.repo in line]
+        assert len(rows) == 1 and rows[0].rstrip().endswith("| Apache-2.0 |") and spec.licence == "apache-2.0", key
+        assert sum(line.lstrip().startswith(f"| `{key}`") for line in guide.splitlines()) == 3, key  # models, licences, speed
 
 
 # -- the bundle artefact -----------------------------------------------------------------------------------------------
@@ -815,7 +834,7 @@ def test_run_explain_answers_the_folder_a_resumed_run_completed(tmp_path, monkey
     monkeypatch.setattr(cli, "_explain_run", lambda run_dir, model, assess_first: answered.append((run_dir, model)))
     live = ["run", "--tenant-id", "t", "--client-id", "c", "--tenant-name", "ci", "--out", str(out)]
     assert cli.main([*live, "--resume-from", str(tmp_path / "gone"), "--resume-from", str(resumed), "--explain"]) == 0
-    assert written == [resumed] and answered == [(str(resumed), "qwen")]
+    assert written == [resumed] and answered == [(str(resumed), la.DEFAULT_MODEL)]
     assert cli.main([*live, "--run-name", "later", "--explain", "--model", "gemma"]) == 0
     assert written[-1] == out / "ci-later" and answered[-1] == (str(out / "ci-later"), "gemma")
     assert "could not tell" not in capsys.readouterr().err
