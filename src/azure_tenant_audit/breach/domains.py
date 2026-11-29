@@ -60,8 +60,9 @@ def _bounds(window: dict[str, Any]) -> tuple[datetime, datetime] | None:
 def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     """Rule id to the reason it was not assessed; a rule that is absent from the result was assessed.
 
-    A rule needs readable bounds, at least one of its pinned activity streams in the record, and not every one of
-    those failed: a window with no streams for the rule (an empty or misspelled list) is not a clean read.
+    A rule needs readable bounds, a readable ``covered_start`` when one is recorded, at least one of its pinned
+    activity streams in the record, and not every one of those failed: a window with no streams for the rule (an
+    empty or misspelled list) is not a clean read.
     """
     rows = records(snapshot, SECTION)
     window = _window_record(rows) if rows is not None else None
@@ -71,6 +72,9 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
         return {rule_id: str(window.get("reason") or "not_assessed") for rule_id in ACTIVITIES}
     if _bounds(window) is None:
         return {rule_id: "invalid_window" for rule_id in ACTIVITIES}
+    if window.get("covered_start") is not None and parse_time(window.get("covered_start")) is None:
+        # A covered start the collector would never write: what the read covered cannot be told.
+        return {rule_id: "invalid_covered_start" for rule_id in ACTIVITIES}
     found: dict[str, str] = {}
     for rule_id in ACTIVITIES:
         read = _read_activities(window, rule_id)
@@ -123,7 +127,8 @@ def partials(snapshot: dict[str, Any], *, window_days: int, now: datetime | None
     Less than asked is: a pinned stream of the rule missing, failed or not fully read; a malformed row the rule may
     have needed; a window longer than the directory-audit retention (the record's ``retention_days``; absent reads
     as the Free 7); a covered interval that does not contain the rule interval (short, or ending before ``now``);
-    a read cut at its row cap; or a window record in any state but ``read`` that names an error for no reason above.
+    a read cut at its row cap (a stream of the rule, or the section as a whole); or a window record in any state but
+    ``read`` that names an error for no reason above.
     """
     rows = records(snapshot, SECTION)
     window = _window_record(rows) if rows is not None else None
@@ -151,7 +156,8 @@ def partials(snapshot: dict[str, Any], *, window_days: int, now: datetime | None
             found[rule_id] = f"retention_limited:{retention}"
         elif short is not None:
             found[rule_id] = f"audit_span_short:{short}"
-        elif any(item.get("collection_truncated") for item in read):
+        elif window.get("collection_truncated") or any(item.get("collection_truncated") for item in read):
+            # The whole read cut at its cap counts even when no stream of this rule says so.
             found[rule_id] = "collection_truncated"
         elif window.get("state") != "read" and (window.get("state") != "partial" or window.get("error_class")):
             found[rule_id] = "audit_read_partial"

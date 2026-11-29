@@ -279,20 +279,26 @@ def test_malformed_offline_breach_audits_never_reach_the_bundle(tmp_path: Path, 
                "note": "zq7731.admin@example.test", "error": "denied for zq7731.admin@example.test"}
     sample_path = tmp_path / "sample.json"
     sample_path.write_text(json.dumps({"security": {"breachAudits": section, "signIns": {"value": []}}}), encoding="utf-8")
-    # A malformed section replays as a failed security read (a blocker, exit 1); a list with a bad row does not.
+    # The section names an error and a stream error class that is free text: whatever its value, it replays as the
+    # failed read it was (a blocker, exit 1) and, not in the collector's shape, reads not assessed.
     rc = cli.main(["--tenant-name", "ci", "--offline", "--sample", str(sample_path), "--as-of", "2026-11-29",
                    "--run-name", "m1", "--out", str(tmp_path / "out")])
-    assert rc == (0 if isinstance(value, list) else 1)
+    assert rc == 1
     run = tmp_path / "out" / "ci-m1"
     for path in run.rglob("*"):
         if path.is_file():
             assert "zq7731" not in path.read_text(encoding="utf-8", errors="replace"), path
     records = json.loads((run / "normalized" / "breach_audit_events.json").read_text(encoding="utf-8"))["records"]
     window = _window(records)
+    assert (window["state"], window["reason"]) == ("not_assessed", "malformed_section")
+    # The same rows in an otherwise well-formed section: the bad row is counted, never kept or copied.
+    clean = {"value": value, "window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", "activities": []}
+    kept = breach.sanitise_audit_section(clean)
+    assert "zq7731" not in json.dumps(kept)
     if isinstance(value, list):
-        assert window["malformed_rows"] == 1 and window["state"] != "not_assessed"
+        assert kept["malformed_rows"] == 1 and "not_assessed_reason" not in kept
     else:
-        assert (window["state"], window["reason"]) == ("not_assessed", "malformed_value")
+        assert kept["not_assessed_reason"] == "malformed_value"
     # A non-object section is replaced, never copied.
     assert breach.sanitise_audit_section("zq7731.admin@example.test") == {
         "value": [], "not_assessed_reason": "malformed_section", "error_class": "malformed_response"}

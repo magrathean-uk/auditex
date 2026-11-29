@@ -72,6 +72,15 @@ def test_first_party_exception_list_clears_an_app() -> None:
         credentials._parameters = original
 
 
+SAML_TAG = "WindowsAzureActiveDirectoryCustomSingleSignOnApplication"
+SAML_NAME = "CN=Microsoft Azure Federated SSO Certificate"
+
+
+def _saml_pair(key: str, start: float = 5) -> list[dict[str, Any]]:
+    """The certificate Entra generates for SAML SSO: a signing and a verification X.509 key with one name and validity."""
+    return [{**_cred(key + suffix, start, end=-1090, name=SAML_NAME), "type": "AsymmetricX509Cert"} for suffix in ("", "-verify")]
+
+
 def test_sp_credential_severity_follows_privilege_and_skips_first_party_and_saml() -> None:
     snapshot = {
         "service_principal_credential_objects": _section(
@@ -79,13 +88,12 @@ def test_sp_credential_severity_follows_privilege_and_skips_first_party_and_saml
             _sp_cred("admin", OTHER, key=[_cred("b", 5)]),
             _sp_cred("old", OTHER, password=[_cred("c", 90)]),
             _sp_cred("ms", MICROSOFT, password=[_cred("d", 5)]),
-            _sp_cred("saml", OTHER, password=[_cred("e", 5, name="CN=Microsoft Azure Federated SSO Certificate")],
-                     tags=["WindowsAzureActiveDirectoryCustomSingleSignOnApplication"]),
+            _sp_cred("saml", OTHER, key=_saml_pair("e"), tags=[SAML_TAG]),
         ),
         "role_assignments": _section({"principal_id": "admin", "role_definition_id": GLOBAL_ADMIN, "directory_scope_id": "/"}),
     }
     found = {f["returned_value"]["key_id"]: f["severity"] for f in _run(credentials.sp_credential_added, snapshot)}
-    assert found == {"a": "medium", "b": "high", "e": "low"}
+    assert found == {"a": "medium", "b": "high", "e": "low", "e-verify": "low"}
     # a window of 100 days brings the old credential in; 2 days leaves none
     assert "c" in {f["returned_value"]["key_id"] for f in _run(credentials.sp_credential_added, snapshot, 100)}
     assert _run(credentials.sp_credential_added, snapshot, 2) == []
@@ -190,3 +198,47 @@ def test_normaliser_keeps_publisher_state_and_owner_tenant_and_the_rules_fire_en
 
     findings = [f for f in _normalized_findings(snapshot, now=NOW, breach_window_days=30) if f["rule_id"].startswith("breach.")]
     assert [f["id"] for f in findings] == ["breach:unverified_app_high_scope_consent:grant-rogue"]
+
+
+def test_only_a_verified_generated_saml_certificate_on_a_non_tier0_principal_is_low() -> None:
+    lone = {**_cred("lone", 5, end=-1090, name=SAML_NAME), "type": "AsymmetricX509Cert"}
+    snapshot = {
+        "service_principal_credential_objects": _section(
+            # A password named like the SAML certificate is never downgraded.
+            _sp_cred("pw", OTHER, password=[_cred("pw", 5, name=SAML_NAME)], tags=[SAML_TAG]),
+            # One key with the name alone is not the generated pair.
+            _sp_cred("one", OTHER, key=[lone], tags=[SAML_TAG]),
+            # The pair without the SAML SSO tag is not an SSO certificate.
+            _sp_cred("untagged", OTHER, key=_saml_pair("untagged")),
+            # A tier-0 principal keeps its high severity, generated certificate or not.
+            _sp_cred("tier0", OTHER, key=_saml_pair("tier0"), tags=[SAML_TAG]),
+            _sp_cred("sso", OTHER, key=_saml_pair("sso"), tags=[SAML_TAG]),
+        ),
+        "role_assignments": _section({"principal_id": "tier0", "role_definition_id": GLOBAL_ADMIN, "directory_scope_id": "/"}),
+    }
+    found = {f["returned_value"]["key_id"]: f["severity"] for f in _run(credentials.sp_credential_added, snapshot)}
+    assert found == {"pw": "medium", "lone": "medium", "untagged": "medium", "untagged-verify": "medium",
+                     "tier0": "high", "tier0-verify": "high", "sso": "low", "sso-verify": "low"}
+    # With no privilege evidence tier-0 cannot be ruled out, so nothing is downgraded.
+    unknown = {"service_principal_credential_objects": _section(_sp_cred("sso", OTHER, key=_saml_pair("sso"), tags=[SAML_TAG]))}
+    assert {f["severity"] for f in _run(credentials.sp_credential_added, unknown)} == {"medium"}
+
+
+def test_a_risky_grant_whose_client_state_was_not_read_is_a_gap_never_clear() -> None:
+    assert consent.gaps(_consent_snapshot()) == {}
+    for snapshot in (_consent_snapshot(verified=""), _consent_snapshot(owner="")):
+        assert consent.gaps(snapshot) == {consent.RULE_ID: "client_state_unknown"}
+    missing_client = _consent_snapshot()
+    missing_client["service_principals"]["records"] = missing_client["service_principals"]["records"][1:]
+    assert consent.gaps(missing_client) == {consent.RULE_ID: "client_state_unknown"}
+    # A verified publisher, or a trusted owner, clears a grant on its own; a harmless scope needs nothing.
+    for quiet in (_consent_snapshot(verified="verified", owner=""), _consent_snapshot(verified="", owner=OWN),
+                  _consent_snapshot(verified="", owner=MICROSOFT), _consent_snapshot(verified="", scope="User.Read")):
+        assert consent.gaps(quiet) == {}
+    # Judged per grant: one unreadable grant does not hide another grant's finding, and the gap stays.
+    mixed = _consent_snapshot()
+    mixed["application_consents"]["records"].append(
+        {"id": "g2", "source_name": "oauth2PermissionGrants", "service_principal_id": "ghost", "scope": "Mail.Send"})
+    assert [f["id"] for f in _run(consent.unverified_app_high_scope_consent, mixed)] == [
+        "breach:unverified_app_high_scope_consent:g1"]
+    assert consent.gaps(mixed) == {consent.RULE_ID: "client_state_unknown"}

@@ -86,6 +86,38 @@ def _privileged_principals(snapshot: dict[str, Any]) -> dict[str, list[str]]:
     return {principal: sorted(set(roles)) for principal, roles in held.items()}
 
 
+def _microsoft_saml_signing_certificate(record: dict[str, Any], kind: str, credential: dict[str, Any]) -> bool:
+    """Whether a credential is the signing certificate Entra generates for SAML single sign-on.
+
+    Every part must hold, so a name alone never passes: the principal carries the SAML SSO tag; the credential is an
+    X.509 key credential (never a password) named with Microsoft's generated subject; and Entra wrote it as its
+    certificate pair, a second X.509 key credential on the same principal with the same name and the same validity
+    (the signing and verification halves of one generated certificate).
+    """
+    if kind != "key" or SAML_SSO_TAG not in _lower_set(record.get("tags")):
+        return False
+
+    def generated(item: dict[str, Any]) -> bool:
+        return (
+            str(item.get("type") or "").strip().lower() == "asymmetricx509cert"
+            and str(item.get("display_name") or "").strip().lower().startswith(SAML_SIGNING_NAME_PREFIX)
+            and _time(item.get("start_date_time")) is not None
+            and _time(item.get("end_date_time")) is not None
+        )
+
+    if not generated(credential):
+        return False
+    shape = (credential.get("display_name"), credential.get("start_date_time"), credential.get("end_date_time"))
+    return any(
+        other is not credential
+        and other_kind == "key"
+        and generated(other)
+        and (other.get("display_name"), other.get("start_date_time"), other.get("end_date_time")) == shape
+        and other.get("key_id") != credential.get("key_id")
+        for other_kind, other in _credentials(record)
+    )
+
+
 def _privilege_evidence_present(snapshot: dict[str, Any]) -> bool:
     return bool(_records(snapshot, "application_consents") or _records(snapshot, "role_assignments"))
 
@@ -171,8 +203,9 @@ def sp_credential_added(snapshot: dict[str, Any], *, now: datetime, window_days:
     """A credential on the service principal object (not the application) started in the window.
 
     High when the principal holds a tier-0 role or app role, medium otherwise or when that cannot be told. A credential
-    the first-party rule already raised is not raised twice. The Microsoft-generated SAML signing certificate of an
-    SSO-configured principal is low.
+    the first-party rule already raised is not raised twice. Only the verified Microsoft-generated SAML signing
+    certificate of an SSO-configured principal (:func:`_microsoft_saml_signing_certificate`) is low, and only on a
+    principal known to hold no tier-0 role: a password, a look-alike name or a tier-0 principal keeps its severity.
     """
     raised = {(record.get("id"), _credential_key(credential)) for record, _kind, credential in _first_party_hits(snapshot, now, window_days)}
     privileged = _privileged_principals(snapshot)
@@ -180,13 +213,12 @@ def sp_credential_added(snapshot: dict[str, Any], *, now: datetime, window_days:
     findings = []
     for record in _records(snapshot, "service_principal_credential_objects"):
         roles = privileged.get(str(record.get("id")), [])
-        saml_sso = SAML_SSO_TAG in _lower_set(record.get("tags"))
         for kind, credential in _credentials(record):
             if not _in_window(credential.get("start_date_time"), now, window_days):
                 continue
             if (record.get("id"), _credential_key(credential)) in raised:
                 continue
-            saml = saml_sso and str(credential.get("display_name") or "").strip().lower().startswith(SAML_SIGNING_NAME_PREFIX)
+            saml = known and not roles and _microsoft_saml_signing_certificate(record, kind, credential)
             findings.append(
                 _finding(
                     "service_principal_credential_objects",

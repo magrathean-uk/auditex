@@ -18,7 +18,9 @@ def _event(eid: str, activity: str, time: str = "2026-11-20T10:00:00Z", result: 
 
 
 def _acts(**by_name: str) -> list[dict]:
-    return [{"activity": n, "status": s, "item_count": 0, "collection_truncated": s == "cut"} for n, s in by_name.items()]
+    """Stream outcomes in the collector's shape; ``cut`` is a stream read ok but stopped at its row cap."""
+    return [{"activity": n, "status": "ok" if s == "cut" else s, "item_count": 0, "collection_truncated": s == "cut"}
+            for n, s in by_name.items()]
 
 
 ALL_OK = _acts(**{name: "ok" for names in domains.ACTIVITIES.values() for name in sorted(names)})
@@ -156,8 +158,9 @@ def test_partial_streams_and_malformed_rows_make_the_rule_partial_and_are_counte
     merged = {item["activity"]: item["status"] for item in ALL_OK}
     partial = _snapshot(activities=_acts(**(merged | {"Verify domain": "partial"})))
     assert domains.partials(partial, window_days=30, now=NOW) == {ADDED: "activity_read_partial"}
+    # A status the collector never writes is not its shape: the whole read is not assessed, never partial or clear.
     unknown_status = _snapshot(activities=_acts(**(merged | {"Verify domain": "weird"})))
-    assert domains.partials(unknown_status, window_days=30, now=NOW) == {ADDED: "activity_read_partial"}
+    assert domains.gaps(unknown_status) == {FED: "malformed_section", ADDED: "malformed_section"}
 
     no_time = {**_event("m1", "Verify domain"), "activityDateTime": None}
     no_target = {**_event("m2", "Verify domain"), "targetResources": [{"displayName": "x"}]}

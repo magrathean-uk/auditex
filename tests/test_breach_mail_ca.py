@@ -86,3 +86,26 @@ def test_breach_findings_reach_build_findings_with_templates() -> None:
     snapshot = _mail_snapshot(_rule(forwards_externally=True, external_recipients=["x@evil.example"], delete_action=True))
     rows = [f for f in build_findings([], normalized_snapshot=snapshot, now=NOW) if f["rule_id"] == mail.FORWARD_AND_HIDE]
     assert rows and rows[0]["category"] == "persistence" and rows[0]["description"] and rows[0]["framework_mappings"]
+
+
+def test_ca_recency_is_judged_per_policy_and_every_grant_control_counts() -> None:
+    recent = "2026-11-20T10:00:00Z"
+    dated, undated = _policy("p1", recent, exclude=["user-1"]), _policy("p2", "", exclude=["user-2"])
+    # One dated policy cannot mask another relevant policy with no readable modified time.
+    assert conditional_access.gaps(_ca_snapshot([dated, undated])) == {conditional_access.RULE_ID: "modified_time_unavailable"}
+    assert conditional_access.gaps(_ca_snapshot([_policy("p3", "not a date", exclude=["user-3"])])) == {
+        conditional_access.RULE_ID: "modified_time_unavailable"}
+    # An undated policy that is off, report-only or excludes nobody is not relevant.
+    for quiet in (_policy("p2", "", exclude=["user-2"], state="disabled"), _policy("p2", ""),
+                  _policy("p2", "", exclude=["user-2"], state="enabledForReportingButNotEnforced")):
+        assert conditional_access.gaps(_ca_snapshot([dated, quiet])) == {}
+    # An authentication strength or terms of use enforces the policy as much as a built-in control.
+    strength = _policy("p4", recent, exclude=["user-4"], grant=[])
+    strength["grantControls"]["authenticationStrength"] = {"id": "00000000-0000-0000-0000-000000000004"}
+    terms = _policy("p5", recent, exclude=["user-5"], grant=[])
+    terms["grantControls"]["termsOfUse"] = ["tou-1"]
+    for policy in (strength, terms):
+        assert conditional_access.RULE_ID in _ids(_ca_snapshot([policy]))
+    undated_strength = _policy("p6", "", exclude=["user-6"], grant=[])
+    undated_strength["grantControls"]["authenticationStrength"] = {"id": "00000000-0000-0000-0000-000000000006"}
+    assert conditional_access.gaps(_ca_snapshot([undated_strength])) == {conditional_access.RULE_ID: "modified_time_unavailable"}

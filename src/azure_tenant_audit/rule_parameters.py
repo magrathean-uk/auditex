@@ -42,6 +42,9 @@ RULE_PARAMETER_NAMES: dict[str, tuple[str, ...]] = {
 # The Conditional Access rules (every ``ca.*`` rule) judge the policies with the operator's emergency-access
 # accounts exempted: the MFA, administrator MFA, legacy-authentication and break-glass verdicts all read the list.
 BREAK_GLASS_RULE_PREFIX = "ca."
+# Other rules that read the list: the breach sweep's Conditional Access exclusion rule ignores excluded emergency-access
+# accounts, so adding the excluded account to the list makes its finding vanish without anything having been fixed.
+BREAK_GLASS_RULE_IDS = frozenset({"breach.ca_exclusion_recent"})
 
 
 def parameter_names(rule_id: str) -> tuple[str, ...]:
@@ -57,7 +60,7 @@ def _larger_is_laxer(name: str) -> bool:
 
 def reads_break_glass_list(rule_id: str) -> bool:
     """Whether a rule's finding depends on the emergency-access list the run was given."""
-    return rule_id.startswith(BREAK_GLASS_RULE_PREFIX)
+    return rule_id.startswith(BREAK_GLASS_RULE_PREFIX) or rule_id in BREAK_GLASS_RULE_IDS
 
 
 def recorded_break_glass_accounts(accounts: Iterable[str] | str | None = None) -> list[str]:
@@ -133,7 +136,7 @@ def rule_parameter_gap(
     more strictly, so the finding really is gone. The breach window (``breach_window_days``) is the reverse:
     it is how far back the rules look, so a smaller later window is the laxer one.
 
-    A Conditional Access rule (``ca.*``, which exempts the emergency-access accounts) reads ``rule_parameters_unrecorded:break_glass_accounts``
+    A rule that exempts the emergency-access accounts (``ca.*`` and ``breach.ca_exclusion_recent``) reads ``rule_parameters_unrecorded:break_glass_accounts``
     when either run did not record the list and ``rule_parameters_changed:break_glass_accounts`` when the two
     lists differ: a longer list exempts more principals, so the finding may have vanished because of the list.
     """

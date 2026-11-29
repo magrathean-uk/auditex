@@ -1157,6 +1157,9 @@ def _build_conditional_access_graph(
                     "built_in_controls": built_in_controls,
                     "operator": grant.get("operator"),
                     "custom_auth_factors": grant.get("customAuthenticationFactors"),
+                    # Breach sweep: an authentication strength or terms of use is an enforced grant control too.
+                    **({"authentication_strength": include_auth_strengths[0]} if include_auth_strengths else {}),
+                    **({"terms_of_use": _to_str_list(grant.get("termsOfUse"))} if _to_str_list(grant.get("termsOfUse")) else {}),
                 },
                 include_exclude_counts={
                     "included_users": len(included_users),
