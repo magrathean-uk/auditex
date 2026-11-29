@@ -1,0 +1,57 @@
+# Breach sweep: was this tenant already compromised?
+
+The breach sweep answers one question per known compromise signal: found, clear, or not assessed. It is read-only. It
+adds no write to a tenant, reads no message body and no file content, and needs no scope the product does not already
+request.
+
+## Run it
+
+```sh
+auditex run --collector-preset breach-sweep --breach-window-days 30
+auditex google run --collector-preset breach-sweep --breach-window-days 30
+```
+
+The preset selects the smallest set of collectors that answers every signal. The window (1 to 3650 days, default 30)
+is judged against the run's as-of instant and is recorded in the manifest as `rule_parameters.breach_window_days`, so
+`compare` and `gate-drift` know when a later run used a shorter, laxer window. The sweep also runs on any other run whose
+evidence supports it, and on an offline replay of an older bundle.
+
+## What a run says
+
+The report pack gains an optional `breach_sweep` block (JSON, Markdown and HTML reports, and the MCP run summary).
+Each signal has a `status`:
+
+| Status | Meaning |
+|---|---|
+| `found` | A breach rule of the signal raised a finding, listed in `finding_ids`. A waived finding no longer counts. |
+| `clear` | Everything the signal reads was collected completely and nothing was raised. |
+| `not_assessed` | Something the signal needs is missing or incomplete. `reason` says what. This is never "clear". |
+
+Reasons: `collector_not_run`, `collector_blocked:<collector>`, `collector_partial:<collector>`, `section_absent`,
+`audit_span_short:<days>` (the audit log read covered fewer days than the window), `subject_scoped` (Gmail settings were
+read for one mailbox, not the domain) and `wave_2_planned` (the signal is catalogued but its rule is not built yet).
+A found signal keeps any gap in `limits`, so you see what the run could not read. Findings from existing hygiene rules
+that the catalogue maps to a signal appear as `supporting_finding_ids`; they do not make the signal `found`, except for
+a signal with no breach rule of its own (the Gmail forwarding filter).
+
+A run that never collected any breach evidence carries no block.
+
+## What is and is not checked
+
+- **Inbox rules** are read through Microsoft Graph as rule metadata only. Rules hidden through MAPI are not visible to
+  Graph, so a clear mail signal cannot rule them out.
+- **Audit retention** bounds the history. The directory audit log keeps 7 days on Entra ID Free and 30 days on P1 and P2.
+  The Google Reports API keeps about 6 months. When a window is longer than what was read, the block says
+  `audit_span_short` with the span actually read; it never reports the unread days as clear.
+- **Domain-wide delegation (Google)**: no Admin SDK endpoint lists delegated clients. The sweep reads the authorise and
+  remove events, so a grant older than the retention is invisible, and the block names the span read.
+- **Conditional Access exclusions** are judged from `modifiedDateTime` in wave 1: any edit to a policy moves it, so a
+  recent edit with an old exclusion matches. That is why it is a medium finding.
+- **Planned signals** (partner relationships, cross-tenant sync) read `not_assessed` with `wave_2_planned`.
+- Two existing grants are worth knowing: `admin.directory.user.security` is write-capable and the product calls only
+  `tokens.list`; `MailboxSettings.Read` gives rule metadata, and keywords are reduced to counts before anything is written.
+
+## Waivers
+
+Breach findings use stable ids, so a waiver clears a legitimate case for good (a planned credential rotation, an expected
+backup tool, a new IT administrator). The signal then reads `clear` or `found` on the remaining findings.

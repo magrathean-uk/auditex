@@ -33,7 +33,56 @@
       "type": "array",
       "items": { "type": "object" }
     },
-    "evidence_paths": {
+    "breach_sweep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["window_days", "audit_span", "counts", "signals"],
+      "properties": {
+        "window_days": { "type": "integer", "minimum": 1 },
+        "audit_span": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["window_start", "window_end", "days", "complete"],
+          "properties": {
+            "window_start": { "type": "string" },
+            "window_end": { "type": "string" },
+            "days": { "type": "integer", "minimum": 0 },
+            "complete": { "type": "boolean" }
+          }
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["found", "clear", "not_assessed"],
+          "properties": {
+            "found": { "type": "integer", "minimum": 0 },
+            "clear": { "type": "integer", "minimum": 0 },
+            "not_assessed": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "provider", "title", "wave", "status", "reason", "finding_count", "finding_ids", "supporting_finding_ids", "limits"],
+            "properties": {
+              "id": { "type": "string" },
+              "provider": { "enum": ["m365", "gws"] },
+              "title": { "type": "string" },
+              "wave": { "enum": [1, 2] },
+              "status": { "enum": ["found", "clear", "not_assessed"] },
+              "reason": { "type": ["string", "null"] },
+              "finding_count": { "type": "integer", "minimum": 0 },
+              "finding_ids": { "type": "array", "items": { "type": "string" } },
+              "supporting_finding_ids": { "type": "array", "items": { "type": "string" } },
+              "limits": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+        "evidence_paths": {
       "type": "array",
       "items": { "type": "string" }
     }

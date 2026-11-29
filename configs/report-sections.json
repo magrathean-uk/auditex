@@ -116,6 +116,11 @@
       "description": "Which detection signals the tenant has, with a coverage score."
     },
     {
+      "id": "breach_sweep",
+      "title": "Breach Sweep",
+      "description": "Per signal: found, clear or not assessed (with the reason), answering 'was this tenant already breached?'."
+    },
+    {
       "id": "public_footprint",
       "title": "Public Footprint",
       "description": "Informational public discovery of the tenant's domains."
