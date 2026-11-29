@@ -987,6 +987,30 @@ _BREACH_MULTI_VALUE_PARAMETERS = frozenset({"API_SCOPES"})
 # The breach read asks Reports for this many days, the same explicit bounds on all four streams. Admin events are
 # kept about six months, so 180 days never claims more than the API holds.
 BREACH_READ_DAYS = 180
+_BREACH_STREAM_STATUSES = frozenset({"ok", "partial", "failed"})
+
+
+def breach_streams(value: Any) -> list[dict[str, Any]]:
+    """The saved per-stream outcomes of a breach read, cut to their allowlist (event, status, cut flag, bounds).
+
+    An entry for an event outside the pinned set, or that is not an object, is dropped; an unknown status reads
+    ``failed``, so a stream never reads complete on a value this code did not write.
+    """
+    out: list[dict[str, Any]] = []
+    for item in value if isinstance(value, list) else ():
+        if not isinstance(item, dict) or item.get("event") not in BREACH_ADMIN_EVENTS:
+            continue
+        status = item.get("status")
+        entry: dict[str, Any] = {
+            "event": item["event"],
+            "status": status if status in _BREACH_STREAM_STATUSES else "failed",
+            "collection_truncated": item.get("collection_truncated") is True,
+        }
+        for key in ("window_start", "window_end"):
+            if isinstance(item.get(key), str) and len(item[key]) <= 64:
+                entry[key] = item[key]
+        out.append(entry)
+    return out
 _BREACH_VALUE_LIMIT = 2048
 _BREACH_MULTI_VALUE_LIMIT = 200
 
@@ -1262,6 +1286,8 @@ def replay_scuba_payload(collector: str, payload: Any) -> Any:
             readable = False
         else:
             out.update(window)
+    if collector == "google_breach_events" and isinstance(section, dict) and "streams" in section:
+        out["streams"] = breach_streams(section.get("streams"))
     if isinstance(section, dict) and section_was_cut(section):
         reason = section.get("truncation_reason")
         out["collection_truncated"] = True
@@ -1361,6 +1387,18 @@ class GoogleBreachEventsCollector:
         result = _scuba_read(self.name, context, requests, endpoint="activities.list")
         section = result.payload[SCUBA_READ_SECTIONS[self.name]]
         section.update(window_start=bounds["start_time"], window_end=bounds["end_time"])
+        # Each stream's own outcome over the shared bounds, so a replay can tell which stream was read in full.
+        by_name = {row.get("name"): row for row in result.coverage}
+        section["streams"] = [
+            {
+                "event": name,
+                "status": (by_name.get(name) or {}).get("status") or "failed",
+                "collection_truncated": (by_name.get(name) or {}).get("collection_truncated") is True,
+                "window_start": bounds["start_time"],
+                "window_end": bounds["end_time"],
+            }
+            for name in self.events
+        ]
         if scuba_event_window(section, section["value"], derive=False) is None:
             result.status = "partial"
             section.update(error_class=POLICY_MALFORMED_ERROR_CLASS, error="The breach event window could not be read.")

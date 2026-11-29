@@ -9,7 +9,12 @@ from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection, external_sharing
 from . import privileged_roles as privileged_roles_artifact
-from .breach import BREACH_AUDIT_VALUE_LIMIT, BREACH_AUDIT_VALUE_PROPERTIES
+from .breach import (
+    BREACH_AUDIT_VALUE_LIMIT,
+    BREACH_AUDIT_VALUE_PROPERTIES,
+    sanitise_audit_section,
+)
+from .breach._build import parse_time as _breach_parse_time
 from .chunk_reader import iter_endpoint_records
 from .collection_gaps import (
     BOUNDED_SAMPLE_SECTION,
@@ -313,9 +318,13 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
 
     The window record is written whenever the raw section exists, so a read that failed or an empty activity list
     reads ``not_assessed`` (with ``reason``) and a read that found nothing is distinguishable from one never made.
+    A malformed row (not an object, or no id, parseable time, activity name or target id) is never an event: it is
+    counted in the window record's ``malformed_rows``, with the activity names it carried in ``malformed_activities``
+    (``""`` for a row with none), so the rules read partial instead of silently using or dropping it.
     """
     if not isinstance(section, dict) or not section:
         return []
+    section = sanitise_audit_section(section)
     reason = section.get("not_assessed_reason")
     failed = bool(section.get("error_class")) and not section.get("value")
     cut = bool(section.get("collection_truncated"))
@@ -327,6 +336,24 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
         for item in section.get("activities") or []
         if isinstance(item, dict)
     ]
+    malformed = _count_or_zero(section.get("malformed_rows"))
+    malformed_activities: set[str] = {""} if malformed else set()
+    usable: list[dict[str, Any]] = []
+    for item in section.get("value") or []:
+        targets = [t for t in item.get("targetResources") or [] if isinstance(t, dict)] if isinstance(item, dict) else []
+        name = item.get("activityDisplayName") if isinstance(item, dict) else None
+        if (
+            not isinstance(item, dict)
+            or not item.get("id")
+            or _breach_parse_time(item.get("activityDateTime")) is None
+            or not isinstance(name, str)
+            or not name
+            or not any(t.get("id") for t in targets)
+        ):
+            malformed += 1
+            malformed_activities.add(name if isinstance(name, str) else "")
+            continue
+        usable.append(item)
     records = [
         _record(
             "breach_audit_window",
@@ -339,14 +366,16 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
             retention_basis=section.get("retention_basis"),
             state=state,
             reason=reason or (section.get("error_class") if failed else None),
+            # A read that went ahead but recorded an error: the rules read it partial even when no stream says why.
+            error_class=None if reason or failed else section.get("error_class"),
             collection_truncated=cut or None,
             activities=activities,
+            malformed_rows=malformed or None,
+            malformed_activities=sorted(malformed_activities) or None,
         )
     ]
     events: list[dict[str, Any]] = []
-    for item in section.get("value") or []:
-        if not isinstance(item, dict) or not item.get("id"):
-            continue
+    for item in usable:
         initiated = item.get("initiatedBy") if isinstance(item.get("initiatedBy"), dict) else {}
         user = initiated.get("user") if isinstance(initiated.get("user"), dict) else {}
         app = initiated.get("app") if isinstance(initiated.get("app"), dict) else {}
@@ -380,6 +409,10 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
         )
     events.sort(key=lambda row: (str(row.get("activity_time") or ""), str(row["id"])))
     return [*records, *events]
+
+
+def _count_or_zero(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
 def _verified_publisher_fields(item: dict[str, Any]) -> dict[str, Any]:

@@ -34,8 +34,11 @@ audit stream it needs was read in full for the window.
 
 Reasons: `collector_not_run`, `collector_blocked:<collector>`, `collector_failed:<collector>`,
 `collector_partial:<collector>`, `section_absent`, `activity_streams_absent`, `activity_read_failed`,
-`activity_stream_missing`, `retention_limited:<days>` (the log keeps fewer days than the window),
-`audit_span_short:<days>`, `collection_truncated`, `invalid_window`, `hide_state_unknown`, `modified_time_unavailable`,
+`activity_read_partial`, `activity_stream_missing`, `malformed_rows:<n>` (rows with no time, activity or target were
+counted, not used), `audit_read_partial`, `malformed_value` and `malformed_section` (the saved audit section could
+not be read), `retention_limited:<days>` (the log keeps fewer days than the window, or saved Google bounds reach back
+further than Reports keeps), `audit_span_short:<days>` (the read did not cover the whole window up to the run's as-of
+instant: short, stale or disjoint; the number is the days of the window it did cover), `collection_truncated`, `invalid_window`, `hide_state_unknown`, `modified_time_unavailable`,
 `own_tenant_unknown`, `events_read_incomplete` and `window_unreadable` (Google Workspace), `oauth_grants_unreadable`,
 `subject_scoped` (Gmail settings were read for one mailbox, not the domain) and `wave_2_planned` (the signal is
 catalogued but its rule is not built yet).
@@ -52,7 +55,9 @@ A run that never collected any breach evidence carries no block.
 - **Audit retention** bounds the history. The directory audit log keeps 7 days on Entra ID Free and 30 days on P1 and P2.
   The Google Reports API keeps about 6 months. When a window is longer than what was read, the block says
   `retention_limited` (Microsoft 365) or `audit_span_short` (Google Workspace) with the span actually read; it never
-  reports the unread days as clear.
+  reports the unread days as clear. An unknown Entra licence is judged on 7 days and labelled `default`, not `licence`.
+- **Delegation still active (Google)** is claimed only as of the end of the audit read ("not removed as of
+  <time>"), and only when the removal stream itself was read in full to within an hour of the run.
 - **Domain-wide delegation (Google)**: no Admin SDK endpoint lists delegated clients. The sweep reads the authorise and
   remove events, so a grant older than the retention is invisible, and the block names the span read.
 - **Conditional Access exclusions** are judged from `modifiedDateTime` in wave 1: any edit to a policy moves it, so a

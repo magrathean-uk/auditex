@@ -472,7 +472,7 @@ def _breach_audits(t: Tenant, audit_start: datetime) -> dict[str, Any]:
         "window_end": iso(t.as_of),
         "breach_window_days": t.audit_window_days,
         "retention_days": t.audit_retention_days,
-        "retention_basis": "licence" if t.audit_retention_days == RETENTION_PREMIUM_DAYS else "assumed_free",
+        "retention_basis": "licence" if t.audit_retention_days == RETENTION_PREMIUM_DAYS else "default",
         "covered_start": iso(covered),
         "retention_limited": covered > audit_start,
         "activities": [

@@ -100,6 +100,7 @@ def test_missing_or_incomplete_evidence_is_never_clear() -> None:
     assert build_breach_sweep(provider="m365", findings=[], normalized_snapshot={}, coverage_ledger=_ledger("teams")) is None
 
 
+AS_OF = datetime(2026, 11, 29, tzinfo=UTC)
 ACTIVITIES = sorted(
     {name for rule in breach.domains.ACTIVITIES.values() for name in rule}
 )
@@ -122,10 +123,10 @@ def _window(*, days: int = 30, retention: int | None = 30, state: str = "read", 
     return record
 
 
-def _m365_domains(window: dict, ledger: list[dict] | None = None) -> dict:
+def _m365_domains(window: dict, ledger: list[dict] | None = None, now: datetime = AS_OF) -> dict:
     block = build_breach_sweep(
         provider="m365", findings=[], normalized_snapshot={**M365_SNAPSHOT, "breach_audit_events": _section(window)},
-        coverage_ledger=ledger or _ledger(*M365_COLLECTORS), window_days=30,
+        coverage_ledger=ledger or _ledger(*M365_COLLECTORS), window_days=30, now=now,
     )
     return {"row": _signals(block)["m365.domain_federation"], "block": block}
 
@@ -205,7 +206,7 @@ def test_every_catalogue_section_is_mapped_to_a_real_collector() -> None:
 GWS_COLLECTORS = ("google_directory", "google_gmail_settings", "google_breach_events")
 
 
-def _gws(read_state: dict | None, *, scope: str = "user", extra: dict | None = None) -> dict:
+def _gws(read_state: dict | None, *, scope: str = "user", extra: dict | None = None, now: datetime = AS_OF) -> dict:
     snapshot = {name: _section() for name in ("google_users", "google_role_assignments", "google_oauth_grants",
                                               "google_mailbox_settings")}
     if read_state:
@@ -213,7 +214,7 @@ def _gws(read_state: dict | None, *, scope: str = "user", extra: dict | None = N
     snapshot["snapshot"] = {"subject_scope": {"google_gmail_settings": scope}}
     snapshot.update(extra or {})
     block = build_breach_sweep(provider="gws", findings=[], normalized_snapshot=snapshot, coverage_ledger=_ledger(*GWS_COLLECTORS),
-                               window_days=30)
+                               window_days=30, now=now)
     return {"signals": _signals(block), "block": block}
 
 

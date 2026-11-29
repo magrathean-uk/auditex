@@ -299,7 +299,7 @@ _GOOGLE_RULE_METADATA: dict[str, dict[str, Any]] = {
     "google.breach_dwd_client_authorized": {
         "title": "API client authorised for domain-wide delegation",
         "risk_rating": "high",
-        "description": "An API client was granted domain-wide delegation in the breach window and has not been removed.",
+        "description": "An API client was granted domain-wide delegation in the breach window and was not removed as of the end of the audit read.",
         "impact": "Delegation lets the client act as any user for the granted scopes and survives password resets and 2-step verification.",
         "remediation": "Confirm the client id belongs to an approved integration; remove an unknown client under domain-wide delegation.",
         "expected_value": "Every domain-wide delegation client is known, approved and limited to the scopes it needs.",

@@ -184,14 +184,15 @@ ENTRA_PREMIUM_RETENTION_DAYS = 30
 _PREMIUM_PLANS = frozenset({"AAD_PREMIUM", "AAD_PREMIUM_P2"})
 
 
-def entra_retention_days(licensing: Any) -> int:
-    """Directory-audit retention in days from the ``licensing`` payload: 30 for an Entra P1/P2 plan, else 7.
+def entra_licence_retention_days(licensing: Any) -> int | None:
+    """Directory-audit retention the licence shows: 30 for an Entra P1/P2 plan, 7 for a licence read without one.
 
-    A missing, failed or unreadable ``subscribedSkus`` read is an unknown licence and reads as 7, never 30.
+    ``None`` when the licence is unknown (a missing, failed or unreadable ``subscribedSkus`` read): the caller then
+    uses the conservative 7 and labels it a default, never a licence fact.
     """
     section = licensing.get("subscribedSkus") if isinstance(licensing, Mapping) else None
     if not isinstance(section, Mapping) or section.get("error") or not isinstance(section.get("value"), list):
-        return ENTRA_FREE_RETENTION_DAYS
+        return None
     for sku in section["value"]:
         plans = sku.get("servicePlans") if isinstance(sku, Mapping) else None
         for plan in plans if isinstance(plans, list) else ():
@@ -202,6 +203,15 @@ def entra_retention_days(licensing: Any) -> int:
             ):
                 return ENTRA_PREMIUM_RETENTION_DAYS
     return ENTRA_FREE_RETENTION_DAYS
+
+
+def entra_retention_days(licensing: Any) -> int:
+    """Directory-audit retention in days from the ``licensing`` payload: 30 for an Entra P1/P2 plan, else 7.
+
+    A missing, failed or unreadable ``subscribedSkus`` read is an unknown licence and reads as 7, never 30.
+    """
+    known = entra_licence_retention_days(licensing)
+    return ENTRA_FREE_RETENTION_DAYS if known is None else known
 
 
 # Modified properties whose old and new values the breach sweep keeps (domain authentication and federation, and the
@@ -266,12 +276,78 @@ def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
     return out
 
 
-def sanitise_audit_section(section: Any) -> Any:
-    """``section`` with every ``value`` row passed through :func:`sanitise_audit_row` (rows with no id are dropped)."""
-    if not isinstance(section, dict) or not isinstance(section.get("value"), list):
-        return section
-    rows = [sanitise_audit_row(item) for item in section["value"]]
-    return {**section, "value": [row for row in rows if row is not None]}
+# Section-level fields a breach-audit section may carry, by type; everything else is dropped before a raw write.
+_SECTION_TEXT_FIELDS = (
+    "window_start", "window_end", "covered_start", "retention_basis", "not_assessed_reason", "error_class",
+    "truncation_reason",
+)
+_SECTION_INT_FIELDS = ("retention_days", "breach_window_days", "item_count", "malformed_rows")
+_SECTION_BOOL_FIELDS = ("retention_limited", "collection_truncated")
+_ACTIVITY_STATUSES = frozenset({"ok", "partial", "failed"})
+_TOKEN_LIMIT = 64
+
+
+def _token(value: Any) -> str | None:
+    """A short printable code or timestamp; anything else (free text that could carry a name) is dropped."""
+    if isinstance(value, str) and value and len(value) <= _TOKEN_LIMIT and value.isprintable() and "@" not in value:
+        return value
+    return None
+
+
+def _count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def sanitise_audit_section(section: Any) -> dict[str, Any]:
+    """The breach-audit section cut to its allowlist, for the raw write, the offline sample copy and normalisation.
+
+    Rows go through :func:`sanitise_audit_row`; a row that is not an object or has no id is counted in
+    ``malformed_rows``, never kept. A section that is not an object, or whose ``value`` is present but not a list,
+    carries no rows and reads ``not_assessed`` (``malformed_section`` or ``malformed_value``): its content is never
+    copied. A failed read (``error_class`` and no ``value``) keeps its error class and reads not assessed as before.
+    Free text (``error``) and every unlisted key are dropped; ``activities`` keep name, status, counts and cut flag.
+    """
+    if not isinstance(section, Mapping):
+        return {"value": [], "not_assessed_reason": "malformed_section", "error_class": "malformed_response"}
+    out: dict[str, Any] = {}
+    for key in _SECTION_TEXT_FIELDS:
+        if (text := _token(section.get(key))) is not None:
+            out[key] = text
+    for key in _SECTION_INT_FIELDS:
+        if (number := _count(section.get(key))) is not None:
+            out[key] = number
+    for key in _SECTION_BOOL_FIELDS:
+        if isinstance(section.get(key), bool):
+            out[key] = section[key]
+    activities: list[dict[str, Any]] = []
+    for item in section.get("activities") if isinstance(section.get("activities"), list) else ():
+        if not isinstance(item, Mapping) or not isinstance(item.get("activity"), str):
+            continue
+        status = item.get("status")
+        entry: dict[str, Any] = {
+            "activity": item["activity"][:_TOKEN_LIMIT * 2],
+            # An unknown status is not a clean read.
+            "status": status if status in _ACTIVITY_STATUSES else "partial",
+            "item_count": _count(item.get("item_count")) or 0,
+            "collection_truncated": item.get("collection_truncated") is True,
+        }
+        if (code := _token(item.get("error_class"))) is not None:
+            entry["error_class"] = code
+        activities.append(entry)
+    out["activities"] = activities
+    values = section.get("value")
+    if not isinstance(values, list):
+        # A failed read (an error class and no rows) stays the failed read it was; anything else is malformed.
+        if not (values is None and "error_class" in out):
+            out.update(not_assessed_reason="malformed_value", error_class="malformed_response")
+        out["value"] = []
+        return out
+    rows = [sanitise_audit_row(item) for item in values]
+    out["value"] = [row for row in rows if row is not None]
+    dropped = len(values) - len(out["value"])
+    if dropped:
+        out["malformed_rows"] = (out.get("malformed_rows") or 0) + dropped
+    return out
 
 
 def _load_rule_modules() -> None:

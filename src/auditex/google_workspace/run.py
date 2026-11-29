@@ -734,7 +734,8 @@ def _write_google_bundle(
                 "truncated_sections": (normalized_snapshot.get("snapshot") or {}).get("truncated_sections", []),
                 "data_handling_notices": list(data_handling_notices or []),
             },
-            as_of=as_of,
+            # The instant the findings were judged at, so the breach block checks the same window.
+            as_of=evaluated_at,
             doh_endpoint=doh_endpoint,
         ),
     )
