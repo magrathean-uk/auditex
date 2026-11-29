@@ -1,0 +1,253 @@
+"""Parity section builders and views for the Exchange Online and DNS sections (slice E2).
+
+A model section holds the rows the value rules read (the shape of the v3.9.1 vectors' ``sections``). Two views render
+from the same sections, so a disagreement between the paths is a projection finding and never a different tenant:
+
+* ``sample_view``: the collector payloads of an offline sample (``exchange_policy`` and ``dns_posture`` operations),
+  which ``auditex run --offline`` replays and the in-memory projection reads.
+* ``export_view``: the keys of a ScubaGear ``ProviderSettingsExport`` plus the command ledgers the loader needs.
+
+``merge_views`` joins the views of several builder modules (this file, ``m365_security``, the AAD and collaboration
+modules) into one sample or export. Internal and unshipped: local values only, no I/O.
+"""
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+from .model import REGISTRY, BuildContext
+from .mutators import MISSING
+
+PROVIDER = "m365"
+LEDGER_EXO = "exo"
+LEDGER_SECURITY = "securitysuite"
+DOMAINS_KEY = "exo.domains"
+
+# Section -> ``exchange_policy`` operation, for the sections the PowerShell adapters read by name.
+EXO_OPERATIONS = {
+    "accepted_domains": "acceptedDomains",
+    "remote_domains": "remoteDomains",
+    "transport_rule": "transportRules",
+    "sharing_policy": "sharingPolicy",
+    "dkim_config": "dkimSigningConfig",
+    "transport_config": "transportConfig",
+    "org_config": "organizationAuditConfig",
+}
+DNS_SECTIONS = ("spf_records", "dkim_records", "dmarc_records")
+EXO_SECTIONS = (*EXO_OPERATIONS, *DNS_SECTIONS)
+EXO_COMMANDS = (
+    "Get-AcceptedDomain", "Get-RemoteDomain", "Get-TransportRule", "Get-SharingPolicy", "Get-DkimSigningConfig",
+    "Get-TransportConfig", "Get-OrganizationConfig",
+)
+
+SCUBA_CONFIG = {"M365Environment": "commercial"}
+SECURITY_COMMANDS = ("Get-AcceptedDomain", "Get-AntiPhishPolicy", "Get-MalwareFilterPolicy", "Get-HostedContentFilterPolicy")
+_WORDS = ("harbour", "quarry", "lantern", "meridian", "saltmarsh", "copperfield", "ironbridge", "tidewater")
+_NOUNS = ("freight", "textiles", "analytics", "foods", "logistics", "printworks", "marine", "dental")
+_SPF = "v=spf1 include:spf.protection.outlook.com -all"
+_DHS = "reports@dmarc.cyber.dhs.gov"
+
+
+# Fields that name a row or a domain: a clean tenant keeps them, so rows stay unique and the DNS rows match the domains.
+IDENTITY_KEYS = frozenset({"Name", "Identity", "DomainName", "Domain", "domain", "ParentPolicyName"})
+
+
+def conform(default: Any, drawn: Any) -> Any:
+    """``drawn`` with every value whose JSON type differs from ``default``'s put back to the default.
+
+    A clean tenant takes pool values for variety, but the pools also hold the vectors' deliberate type errors (a null
+    where a flag belongs, a number for a domain); those are boundary shapes and stay out of a clean tenant.
+    """
+    if isinstance(default, dict) and isinstance(drawn, dict):
+        return {
+            k: conform(v, drawn[k]) if k in drawn and k not in IDENTITY_KEYS else copy.deepcopy(v)
+            for k, v in default.items()
+        }
+    if isinstance(default, list) and isinstance(drawn, list):
+        if default and all(isinstance(item, dict) for item in default) and len(drawn) == len(default):
+            return [conform(d, x) for d, x in zip(default, drawn, strict=True)]
+        sample = next((item for item in default if item is not None), None)
+        if sample is None:
+            return drawn if all(isinstance(item, str) for item in drawn) else copy.deepcopy(default)
+        return drawn if all(type(item) is type(sample) for item in drawn) else copy.deepcopy(default)
+    if default is None:
+        return drawn if drawn is None or isinstance(drawn, str) else None
+    if type(default) is type(drawn):
+        return drawn
+    return copy.deepcopy(default)
+
+
+def draw_rows(ctx: BuildContext, rows: list[dict[str, Any]]) -> Any:
+    """A section's rows as drawn; a clean tenant's rows are conformed to the default types (see ``conform``)."""
+    drawn = _draw_rows(ctx, rows)
+    if ctx.drawer.mix.boundary == 0 and isinstance(drawn, list):
+        return conform(rows, drawn)
+    return drawn
+
+
+def _draw_rows(ctx: BuildContext, rows: list[dict[str, Any]]) -> Any:
+    """Decide a list of rows: the list itself (empty, oversize, duplicate and tied rows), then each row.
+
+    A narrow row draws every field from its own pool. A wide row (more than eight fields) shares one pool key in the
+    pools, which would mix types between fields, so it takes a whole-row draw first and per-field draws after.
+    """
+    drawer, section = ctx.drawer, ctx.section
+    listed = ctx.pick("", rows, container=True)
+    if drawer.mix.boundary == 0 and listed is not MISSING and not isinstance(listed, list):
+        # The pools hold a whole section only when a vector wrote junk there (null, a number, text): a boundary shape,
+        # so a clean tenant (no boundary draws) keeps its default list.
+        listed = copy.deepcopy(rows)
+    if listed is MISSING or listed != rows:
+        return listed
+    out: list[Any] = []
+    for row in rows:
+        if isinstance(row, dict) and len(row) > 8:
+            whole = drawer.pick(section, "[]", row)
+            if whole is MISSING:
+                continue
+            if whole != row:
+                out.append(whole)
+                continue
+            item = {}
+            for key, value in row.items():
+                picked = drawer.fill(section, value, f"[].{key}")
+                if picked is not MISSING:
+                    item[key] = picked
+            out.append(item)
+        else:
+            item = drawer.fill(section, row, "[]")
+            if item is not MISSING:
+                out.append(item)
+    return out
+
+
+def tenant_domains(ctx: BuildContext) -> list[str]:
+    """The tenant's accepted domains: one to three custom ones, the initial domain and its mail routing twin."""
+    cached = ctx.shared.get(DOMAINS_KEY)
+    if cached:
+        return cached
+    rng = ctx.rng
+    slug = f"{rng.choice(_WORDS)}{rng.choice(_NOUNS)}{rng.randrange(100, 999)}"
+    custom = [f"{slug}.example" if i == 0 else f"{rng.choice(_NOUNS)}{i}-{slug}.example" for i in range(rng.randint(1, 3))]
+    domains = [*custom, f"{slug}.onmicrosoft.com", f"{slug}.mail.onmicrosoft.com"]
+    ctx.shared[DOMAINS_KEY] = domains
+    return domains
+
+
+def _accepted(ctx: BuildContext) -> Any:
+    domains = tenant_domains(ctx)
+    return draw_rows(ctx, [{"DomainName": d, "Name": d} for d in domains])
+
+
+def _remote_domains(ctx: BuildContext) -> Any:
+    rows = [{"DomainName": "*", "AutoForwardEnabled": False}]
+    if ctx.rng.random() < 0.5:
+        rows.append({"DomainName": f"partner{ctx.rng.randrange(1, 9)}.example", "AutoForwardEnabled": ctx.rng.random() < 0.2})
+    return draw_rows(ctx, rows)
+
+
+def _transport_rule(ctx: BuildContext) -> Any:
+    rows = [{"State": "Enabled", "Mode": "Enforce", "FromScope": "NotInOrganization", "PrependSubject": "[External] "}]
+    if ctx.rng.random() < 0.5:
+        rows.append({"State": "Disabled", "Mode": "Audit", "FromScope": None, "PrependSubject": None})
+    return draw_rows(ctx, rows)
+
+
+def _sharing_policy(ctx: BuildContext) -> Any:
+    domains = ["Anonymous:CalendarSharingFreeBusyReviewer"]
+    if ctx.rng.random() < 0.5:
+        domains.append("*:CalendarSharingFreeBusySimple")
+    return draw_rows(ctx, [{"Name": "Default Sharing Policy", "Domains": domains}])
+
+
+def _dkim_config(ctx: BuildContext) -> Any:
+    return draw_rows(ctx, [{"Domain": d, "Enabled": True} for d in tenant_domains(ctx)])
+
+
+def _transport_config(ctx: BuildContext) -> Any:
+    return draw_rows(ctx, [{"Name": tenant_domains(ctx)[-2], "SmtpClientAuthenticationDisabled": True}])
+
+
+def _org_config(ctx: BuildContext) -> Any:
+    name = tenant_domains(ctx)[-2]
+    return draw_rows(ctx, [{"Identity": name, "Name": name, "AuditDisabled": False}])
+
+
+def _spf(ctx: BuildContext) -> Any:
+    rows = [
+        {"domain": d, "compliant": True, "message": "SPF record found.", "rdata": [_SPF]} for d in tenant_domains(ctx)
+    ]
+    return draw_rows(ctx, rows)
+
+
+def _dkim_records(ctx: BuildContext) -> Any:
+    key = "".join(ctx.rng.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") for _ in range(72))
+    return draw_rows(ctx, [{"domain": d, "rdata": [f"v=DKIM1; k=rsa; p={key}"]} for d in tenant_domains(ctx)])
+
+
+def _dmarc(ctx: BuildContext) -> Any:
+    rows = []
+    for d in tenant_domains(ctx):
+        record = f"v=DMARC1; p=reject; pct=100; rua=mailto:{_DHS},mailto:dmarc@{d}; ruf=mailto:forensics@{d}"
+        rows.append({"domain": d, "rdata": [record]})
+    return draw_rows(ctx, rows)
+
+
+for _order, (_section, _builder) in enumerate((
+    ("accepted_domains", _accepted), ("remote_domains", _remote_domains), ("transport_rule", _transport_rule),
+    ("sharing_policy", _sharing_policy), ("dkim_config", _dkim_config), ("transport_config", _transport_config),
+    ("org_config", _org_config), ("spf_records", _spf), ("dkim_records", _dkim_records), ("dmarc_records", _dmarc),
+), start=30):
+    REGISTRY.register(PROVIDER, _section, _builder, order=_order)
+
+
+def merge_views(*views: dict[str, Any]) -> dict[str, Any]:
+    """Join views: a key two views share merges one level down (collector operations) or concatenates ledger lists."""
+    merged: dict[str, Any] = {}
+    for view in views:
+        for key, value in view.items():
+            current = merged.get(key)
+            if isinstance(current, dict) and isinstance(value, dict):
+                current.update(copy.deepcopy(value))
+            elif isinstance(current, list) and isinstance(value, list):
+                current.extend(item for item in value if item not in current)
+            else:
+                merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def envelope(rows: Any, *, name: str = "") -> dict[str, Any]:
+    """An operation envelope. ``name`` gives a row with no ``Name`` or ``Identity`` one (``<name>-<n>``), because the
+    collector keys its normalised records by it; the rule fields are untouched and the projection drops the extra."""
+    value = copy.deepcopy(rows)
+    if name and isinstance(value, list):
+        for position, row in enumerate(value):
+            if isinstance(row, dict) and "Name" not in row and "Identity" not in row:
+                row["Name"] = f"{name}-{position}"
+    return {"value": value, "status": "ok"}
+
+
+def sample_view(sections: dict[str, Any]) -> dict[str, Any]:
+    """The offline sample's ``exchange_policy`` and ``dns_posture`` operations for the sections this module owns."""
+    policy = {EXO_OPERATIONS[s]: envelope(sections[s], name=EXO_OPERATIONS[s]) for s in EXO_OPERATIONS if s in sections}
+    dns = {s: envelope(sections[s]) for s in DNS_SECTIONS if s in sections}
+    view: dict[str, Any] = {}
+    if policy:
+        view["exchange_policy"] = policy
+    if dns:
+        view["dns_posture"] = dns
+    return view
+
+
+def export_view(sections: dict[str, Any]) -> dict[str, Any]:
+    """The ProviderSettingsExport keys for the sections this module owns, with the EXO command ledger."""
+    view = {s: copy.deepcopy(sections[s]) for s in EXO_SECTIONS if s in sections}
+    if view:
+        # accepted_domains is read by both the EXO and the Security Suite rules, so both ledgers must stand.
+        prefixes = (LEDGER_EXO, LEDGER_SECURITY) if "accepted_domains" in view else (LEDGER_EXO,)
+        for prefix in prefixes:
+            view[f"{prefix}_successful_commands"] = list(EXO_COMMANDS if prefix == LEDGER_EXO else SECURITY_COMMANDS)
+            view[f"{prefix}_unsuccessful_commands"] = []
+        # The operator's ScubaGear configuration (EXO 1.1 reads it): a run synthesises it, an export must carry it.
+        view["scuba_config"] = dict(SCUBA_CONFIG)
+    return view
