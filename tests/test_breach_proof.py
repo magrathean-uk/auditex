@@ -115,6 +115,20 @@ def test_clean_tenants_report_any_signal_that_is_not_clear() -> None:
     assert proof.summarise([row], ["m365.app_credential"])["totals"]["clean_tenants_not_clear"] == 1
 
 
+def test_a_clean_tenant_reading_partial_for_a_part_no_rule_checks_is_expected() -> None:
+    labels = {"breach_rule_ids": [], "plants": [], "traps": [], "gaps": []}
+    meta = {"provider": "gws", "variant": "clean", "seed": 1, "index": 0}
+    block = {"signals": [{"id": "gws.oauth_scope", "provider": "gws", "wave": 1, "status": "partial",
+                          "reason": "apps_script_not_assessed"}]}
+    run = {"valid": True, "findings": [], "block": block}
+    unchecked = proof.catalogue_unchecked()
+    assert unchecked["gws.oauth_scope"] == ["apps_script_not_assessed"]
+    assert proof.score_tenant("t", meta, labels, run, 0, {}, unchecked)["non_clear"] == []
+    # Any other reason on that signal is still a clean tenant not reading clear.
+    other = {**run, "block": {"signals": [{**block["signals"][0], "reason": "oauth_grants_unreadable"}]}}
+    assert proof.score_tenant("t", meta, labels, other, 0, {}, unchecked)["non_clear"]
+
+
 def test_a_crashed_replay_is_a_failure_not_a_pass() -> None:
     meta = {"provider": "m365", "variant": "single:m365.consent_grant", "seed": 1, "index": 0}
     row = proof.score_tenant("t", meta, {"plants": [{"signal": "m365.consent_grant", "object_ids": ["x"]}]}, None, None, {})

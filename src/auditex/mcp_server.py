@@ -515,6 +515,10 @@ def _cap_summary(result: dict[str, Any], budget: int = SUMMARY_RESPONSE_BUDGET_B
     if _json_size(result) <= budget:
         return result
     capped = dict(result)
+    sweep = capped.get("breach_sweep")
+    if isinstance(sweep, dict) and _json_size(sweep) > _SWEEP_FULL_BYTES:
+        # A real block is a few kilobytes; an oversized one is compacted first, so it never crowds out the run.
+        capped["breach_sweep"] = _compact_breach_sweep(sweep)
     omitted: dict[str, Any] = {}
     sizes = sorted(
         ((_json_size(capped[key]), key) for key in _SUMMARY_DROPPABLE_SECTIONS if key in capped), reverse=True
@@ -705,16 +709,52 @@ def _shrink_core(capped: dict[str, Any], budget: int) -> dict[str, Any]:
     sweep = capped.get("breach_sweep")
     if _json_size(capped) > budget and isinstance(sweep, dict):
         # Last of all: the sweep keeps each signal's answer and drops the finding ids behind it.
-        capped["breach_sweep"] = {
-            "window_days": sweep.get("window_days"),
-            "counts": sweep.get("counts"),
-            "signals": [
-                {key: row.get(key) for key in ("id", "status", "reason", "finding_count")}
-                for row in sweep.get("signals") or []
-                if isinstance(row, dict)
-            ],
-        }
+        capped["breach_sweep"] = _compact_breach_sweep(sweep)
     return capped
+
+
+# The compact sweep is bounded whatever a saved block holds (a schema-valid block may carry any number of rows and
+# strings of any length): at most this many signal rows, each text value at most this many JSON bytes, counts as
+# small integers. A catalogue has 11 signals, so a real block loses nothing but its finding ids.
+_SWEEP_MAX_SIGNALS = 16
+_SWEEP_FULL_BYTES = 16_000
+_SWEEP_TEXT_BYTES = 128
+_SWEEP_STATUSES = ("found", "clear", "partial", "not_assessed")
+
+
+def _sweep_text(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value[:_SWEEP_TEXT_BYTES]
+    while _json_size(text) > _SWEEP_TEXT_BYTES:  # escapes can make one character up to 12 bytes
+        text = text[: len(text) * 3 // 4]
+    return text
+
+
+def _sweep_count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10**9 else None
+
+
+def _compact_breach_sweep(sweep: dict[str, Any]) -> dict[str, Any]:
+    """Each signal's id, status, reason and finding count, bounded to a few kilobytes (R2 MCP cap)."""
+    rows = [row for row in sweep.get("signals") or [] if isinstance(row, dict)] if isinstance(sweep.get("signals"), list) else []
+    counts = sweep.get("counts") if isinstance(sweep.get("counts"), dict) else {}
+    out: dict[str, Any] = {
+        "window_days": _sweep_count(sweep.get("window_days")),
+        "counts": {key: _sweep_count(counts.get(key)) for key in _SWEEP_STATUSES},
+        "signals": [
+            {
+                "id": _sweep_text(row.get("id")),
+                "status": _sweep_text(row.get("status")),
+                "reason": _sweep_text(row.get("reason")),
+                "finding_count": _sweep_count(row.get("finding_count")),
+            }
+            for row in rows[:_SWEEP_MAX_SIGNALS]
+        ],
+    }
+    if len(rows) > _SWEEP_MAX_SIGNALS:
+        out["skipped"] = len(rows) - _SWEEP_MAX_SIGNALS  # signal rows left out
+    return out
 
 
 def _omitted_entry(capped: dict[str, Any], key: str, value: Any, size: int) -> dict[str, Any]:

@@ -49,8 +49,10 @@ def _parse_time(value: Any) -> datetime | None:
 
 
 def _within(value: Any, now: datetime, window_days: int) -> bool:
+    """``value`` falls in ``[now - window, now]``. An instant after ``now`` (the run's as-of) is outside, so a replay
+    judged at an earlier as-of reads the same whatever happened later."""
     when = _parse_time(value)
-    return when is not None and now - timedelta(days=window_days) <= when <= now + timedelta(days=1)
+    return when is not None and now - timedelta(days=window_days) <= when <= now
 
 
 def _high_scope(scope: str) -> bool:
@@ -78,9 +80,13 @@ def _removal_coverage_gap(snapshot: dict[str, Any], now: datetime) -> tuple[str 
     states = [row for row in _records(snapshot, "google_breach_events") if row.get("kind") == "google_breach_events_read_state"]
     if not states:
         return "read_state_missing", None
-    state = states[-1]
+    if len(states) > 1:
+        return "read_state_malformed", None
+    state = states[0]
     end = _parse_time(state.get("window_end"))
-    as_of = end.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if end is not None else None
+    # Events after ``now`` are ignored, so a read that ran past ``now`` is a claim as of ``now``.
+    claim = min(end, now) if end is not None else None
+    as_of = claim.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if claim is not None else None
     if state.get("removal_stream_complete") is not True:
         return "removal_stream_incomplete", as_of
     if end is None:
@@ -91,11 +97,16 @@ def _removal_coverage_gap(snapshot: dict[str, Any], now: datetime) -> tuple[str 
 
 
 def dwd_client_authorized(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
-    """An API client authorised for domain-wide delegation in the window and not removed afterwards.
+    """An API client whose latest grant in force at ``now`` was authorised in the window.
+
+    Only events up to ``now`` (the run's as-of) count, so a replay is stable whatever happened later. Per client the
+    latest event decides: a removal ends the client; an authorisation is the grant in force, and its own scopes alone
+    set the severity (Google replaces a client's scopes on reauthorisation, so a removed or replaced broad grant never
+    inflates a later narrow one).
 
     "Not removed" is claimed (``current_grant_status`` ``active``) only when the ``REMOVE_API_CLIENT_ACCESS`` stream
-    was read in full to within an hour of the evaluation time, and always as of the end of that read
-    (``current_grant_status_as_of``, "not removed as of <window_end>"): a removal after the read is not seen.
+    was read in full to within an hour of the evaluation time, and always as of the end of that read, or ``now`` when
+    the read ran past it (``current_grant_status_as_of``): a removal after that instant is not seen.
     Otherwise the finding stands on the authorise event and the current status is ``not_assessed`` with the reason.
     """
     from . import findings as gws
@@ -107,15 +118,15 @@ def dwd_client_authorized(snapshot: dict[str, Any], *, now: datetime, window_day
     out: list[dict[str, Any]] = []
     gap, read_end = _removal_coverage_gap(snapshot, now)
     for client_id, events in sorted(by_client.items()):
-        timed = sorted(((when, event) for event in events if (when := _parse_time(event.get("event_time")))),
+        # An authorisation at the same instant as a removal sorts last (a scope update can log both).
+        timed = sorted(((when, event) for event in events if (when := _parse_time(event.get("event_time"))) and when <= now),
                        key=lambda pair: (pair[0], pair[1].get("event") == "AUTHORIZE_API_CLIENT_ACCESS"))
         if not timed or timed[-1][1]["event"] != "AUTHORIZE_API_CLIENT_ACCESS":
-            continue  # never authorised in the read span, or the last word was a removal
-        recent = [event for when, event in timed
-                  if event["event"] == "AUTHORIZE_API_CLIENT_ACCESS" and _within(event.get("event_time"), now, window_days)]
-        if not recent:
+            continue  # never authorised by now in the read span, or the last word was a removal
+        grant = timed[-1][1]
+        if not _within(grant.get("event_time"), now, window_days):
             continue
-        scopes = sorted({str(scope) for event in recent for scope in event.get("scopes") or []})
+        scopes = sorted({str(scope) for scope in grant.get("scopes") or []})
         high = any(_high_scope(scope) for scope in scopes)
         out.append(gws._finding(
             rule_id="google.breach_dwd_client_authorized",
@@ -124,10 +135,10 @@ def dwd_client_authorized(snapshot: dict[str, Any], *, now: datetime, window_day
             category="persistence",
             collector="google_breach_events",
             section="google_breach_events",
-            record=recent[-1],
+            record=grant,
             description=(
                 "An API client was granted domain-wide delegation in the breach window"
-                + (f" and had not been removed as of {read_end}, the end of the audit read. " if gap is None else
+                + (f" and had not been removed as of {read_end}, the end of the audit read (or the as-of, if earlier). " if gap is None else
                    ". Whether it is still active is not assessed: the removal events were not read through the run. ")
                 + "Delegation lets the client act as any user for the scopes granted and survives password resets."
             ),
@@ -137,7 +148,7 @@ def dwd_client_authorized(snapshot: dict[str, Any], *, now: datetime, window_day
             ),
             returned_value={
                 "client_id": client_id,
-                "authorised_at": recent[-1].get("event_time"),
+                "authorised_at": grant.get("event_time"),
                 "scopes": scopes,
                 "window_days": window_days,
                 "current_grant_status": "active" if gap is None else "not_assessed",

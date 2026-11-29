@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from azure_tenant_audit import breach
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 synth = importlib.import_module("synth-tenants")
@@ -128,7 +130,11 @@ def _check_replay(out: Path, run: Path) -> None:
         row = sweep[gap["signal"]]
         assert (row["status"], str(row["reason"]).startswith(gap["reason"])) == (gap["status"], True), (gap, row)
     if not labels["plants"] and not labels["gaps"]:
-        assert all(row["status"] == "clear" for row in sweep.values() if row["wave"] == 1)
+        # A signal with a part no wave 1 rule checks (Apps Script on the Google OAuth signal) reads partial, never clear.
+        unchecked = {s["id"]: (s.get("parameters") or {}).get("not_assessed_reasons") for s in breach.catalogue()}
+        for row in (row for row in sweep.values() if row["wave"] == 1):
+            expected = ("partial", unchecked[row["id"]][0]) if unchecked.get(row["id"]) else ("clear", None)
+            assert (row["status"], row["reason"]) == expected, row
 
 
 @pytest.mark.parametrize(

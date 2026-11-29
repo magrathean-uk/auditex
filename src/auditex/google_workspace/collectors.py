@@ -990,27 +990,35 @@ BREACH_READ_DAYS = 180
 _BREACH_STREAM_STATUSES = frozenset({"ok", "partial", "failed"})
 
 
-def breach_streams(value: Any) -> list[dict[str, Any]]:
-    """The saved per-stream outcomes of a breach read, cut to their allowlist (event, status, cut flag, bounds).
+_BREACH_STREAM_KEYS = frozenset({"event", "status", "collection_truncated", "window_start", "window_end"})
 
-    An entry for an event outside the pinned set, or that is not an object, is dropped; an unknown status reads
-    ``failed``, so a stream never reads complete on a value this code did not write.
+
+def breach_streams(value: Any) -> list[dict[str, Any]] | None:
+    """The saved per-stream outcomes of a breach read, exactly as the collector writes them; None when they are not.
+
+    The collector writes one object per pinned event, each with exactly ``event``, ``status`` (``ok``, ``partial`` or
+    ``failed``), ``collection_truncated`` (a real boolean) and the ``window_start`` and ``window_end`` strings. A
+    missing or extra stream, a duplicate event, an unknown or non-string status, a truncation flag that is not a
+    boolean, or any other key reads as malformed (None), so a replay never reads a stream complete on a value this
+    code did not write and never lets a later entry overwrite an earlier one.
     """
+    if not isinstance(value, list) or len(value) != len(BREACH_ADMIN_EVENTS):
+        return None
     out: list[dict[str, Any]] = []
-    for item in value if isinstance(value, list) else ():
-        if not isinstance(item, dict) or item.get("event") not in BREACH_ADMIN_EVENTS:
-            continue
-        status = item.get("status")
-        entry: dict[str, Any] = {
-            "event": item["event"],
-            "status": status if status in _BREACH_STREAM_STATUSES else "failed",
-            "collection_truncated": item.get("collection_truncated") is True,
-        }
-        for key in ("window_start", "window_end"):
-            if isinstance(item.get(key), str) and len(item[key]) <= 64:
-                entry[key] = item[key]
-        out.append(entry)
+    for item in value:
+        if not isinstance(item, dict) or set(item) != _BREACH_STREAM_KEYS:
+            return None
+        event, status, cut = item["event"], item["status"], item["collection_truncated"]
+        if not isinstance(event, str) or event not in BREACH_ADMIN_EVENTS or any(row["event"] == event for row in out):
+            return None
+        if not isinstance(status, str) or status not in _BREACH_STREAM_STATUSES or type(cut) is not bool:
+            return None
+        if not all(isinstance(item[key], str) and 0 < len(item[key]) <= 64 for key in ("window_start", "window_end")):
+            return None
+        out.append({key: item[key] for key in ("event", "status", "collection_truncated", "window_start", "window_end")})
     return out
+
+
 _BREACH_VALUE_LIMIT = 2048
 _BREACH_MULTI_VALUE_LIMIT = 200
 
@@ -1286,8 +1294,12 @@ def replay_scuba_payload(collector: str, payload: Any) -> Any:
             readable = False
         else:
             out.update(window)
-    if collector == "google_breach_events" and isinstance(section, dict) and "streams" in section:
-        out["streams"] = breach_streams(section.get("streams"))
+    if collector == "google_breach_events" and isinstance(section, dict):
+        # Streams not exactly as the collector writes them are dropped whole: normalisation then reads the section
+        # as malformed (not assessed), never as complete.
+        streams = breach_streams(section.get("streams"))
+        if streams is not None:
+            out["streams"] = streams
     if isinstance(section, dict) and section_was_cut(section):
         reason = section.get("truncation_reason")
         out["collection_truncated"] = True

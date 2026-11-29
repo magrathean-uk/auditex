@@ -2,13 +2,14 @@
 
 Every signal of the provider reads exactly one of four statuses:
 
-* ``found``: a breach rule of the signal raised a finding (the signal has no wave 1 rule of its own: a mapped hygiene
-  rule did). Waived findings do not count.
+* ``found``: a breach rule of the signal raised a finding (for a signal with no wave 1 rule of its own, a mapped
+  hygiene rule did; a signal's ``found`` parameter names mapped hygiene rules that decide it too). Waived findings do not count.
 * ``clear``: every section and audit stream the signal needs was read in full for the window and nothing was raised.
 * ``partial``: the signal was judged on less than was asked (a read cut short, a window longer than the log keeps, a
   missing audit stream, a collector that finished partially). ``reason`` says what; it is never read as clear.
 * ``not_assessed``: the signal could not be judged at all (collector not run, blocked or failed, section or window
-  absent). ``reason`` says what.
+  absent, a saved read not exactly the shape the collector writes, Gmail read for one mailbox only). ``reason`` says
+  what. A hit from the one mailbox stays as a supporting finding.
 
 Where each status comes from, with no second opinion: the coverage ledger (collector ran, was blocked, partial); the
 per-rule ``gaps`` and ``partials`` of the rule modules (audit streams, retention, hidden inbox-rule state, Conditional
@@ -19,7 +20,7 @@ ledger and the normalised snapshot.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -80,7 +81,8 @@ STATIC_LIMITS: dict[str, list[str]] = {
     "gws.super_admin": ["audit_retention_about_6_months"],
 }
 _PROVIDER_FOR_PLATFORM = {"m365": "m365", "google_workspace": "gws"}
-# A read a little short of the rule interval (second truncation, the gap between the read and the rules) is not short.
+# A live read ends when collection ends, a little before the block is built; that gap is not short. An offline replay
+# pins ``now`` (its as-of) and is compared exactly: a replay a minute short at either edge is short.
 INTERVAL_TOLERANCE = timedelta(hours=1)
 # Finding ids listed per signal; ``finding_count`` is the full number, so the block stays small on a noisy tenant.
 MAX_LISTED_FINDINGS = 10
@@ -219,8 +221,8 @@ def _rule_gaps(
 
 
 def _gws_events(
-    snapshot: Mapping[str, Any], span: Mapping[str, Any] | None, window: int, now: datetime, hard: list[str],
-    soft: list[str], limits: list[str],
+    snapshot: Mapping[str, Any], span: Mapping[str, Any] | None, window: int, now: datetime, tolerance: timedelta,
+    hard: list[str], soft: list[str], limits: list[str],
 ) -> None:
     """The Google breach-event read state: bounds, whole-read completeness and the removal stream.
 
@@ -229,29 +231,37 @@ def _gws_events(
     is short or ended before ``now`` (stale), reads ``audit_span_short:<days of the rule interval covered>``.
     """
     rows = _records(snapshot, AUDIT_SECTIONS["gws"]) or []
-    state = next((row for row in reversed(rows) if row.get("kind") == GWS_READ_STATE), None)
-    if state is None:
+    states = [row for row in rows if row.get("kind") == GWS_READ_STATE]
+    if not states:
         return  # the section gap already says why
+    state = states[0]
+    # Normalisation writes exactly one read state with real booleans; anything else is not a read this code made.
+    if len(states) > 1 or any(type(state.get(key)) is not bool for key in ("complete", "removal_stream_complete")):
+        hard.append("malformed_section")
+        return
     if span is None:
         hard.append("window_unreadable")
         return
-    if state.get("complete") is not True:
-        soft.append(str(state.get("incomplete_reason") or "events_read_incomplete"))
-    if state.get("removal_stream_complete") is not True:
+    if state["complete"] is not True:
+        reason = state.get("incomplete_reason")
+        reason = reason if isinstance(reason, str) and reason else "events_read_incomplete"
+        (hard if reason == "malformed_section" else soft).append(reason)
+    if state["removal_stream_complete"] is not True:
         limits.append("removal_stream_incomplete")
-    short = _interval_short(span, window, now)
+    short = _interval_short(span, window, now, tolerance)
     if short is not None:
         soft.append(f"audit_span_short:{short}")
 
 
-def _interval_short(span: Mapping[str, Any], window: int, now: datetime) -> int | None:
-    """Whole days of ``[now - window, now]`` the span covered when it did not cover all of it; None when it did."""
+def _interval_short(span: Mapping[str, Any], window: int, now: datetime, tolerance: timedelta) -> int | None:
+    """Whole days of ``[now - window, now]`` the span covered when it did not cover all of it; None when it did.
+    ``tolerance`` is zero on a replay (exact) and ``INTERVAL_TOLERANCE`` on a live run."""
     end = _build_parse_time(span.get("window_end"))
     covered = _build_parse_time(span.get("covered_start") or span.get("window_start"))
     if end is None or covered is None:
         return 0
     rule_start = now - timedelta(days=window)
-    if covered <= rule_start + INTERVAL_TOLERANCE and end + INTERVAL_TOLERANCE >= now:
+    if covered <= rule_start + tolerance and end + tolerance >= now:
         return None
     return max(int((min(end, now) - max(covered, rule_start)).total_seconds() // 86400), 0)
 
@@ -280,22 +290,28 @@ def build_breach_sweep(
     run that never looked at breach evidence carries no block (and an older bundle stays as it was).
 
     ``now`` is the instant the rules judged the window at (an offline run's ``--as-of``); the audit read must cover
-    ``[now - window, now]``. Without it the current time is used, so an old read never reads clear for today."""
+    ``[now - window, now]`` exactly. Without it (a live run) the current time is used, with ``INTERVAL_TOLERANCE`` for
+    the gap between the end of the read and now, so an old read never reads clear for today."""
     snapshot = normalized_snapshot if isinstance(normalized_snapshot, Mapping) else {}
     ledger = [dict(row) for row in coverage_ledger or [] if isinstance(row, Mapping)]
     window = window_days if isinstance(window_days, int) and window_days >= 1 else DEFAULT_WINDOW_DAYS
     open_findings = _open_findings([item for item in findings if isinstance(item, Mapping)])
     span = _audit_span(snapshot, provider)
+    tolerance = timedelta(0) if isinstance(now, datetime) else INTERVAL_TOLERANCE
     as_of = now if isinstance(now, datetime) else datetime.now(UTC)
     as_of = as_of if as_of.tzinfo else as_of.replace(tzinfo=UTC)
     rows: list[dict[str, Any]] = []
     for signal in catalogue(provider):
         rule_ids, supporting = list(signal.get("rule_ids") or []), list(signal.get("supporting_rule_ids") or [])
+        parameters = signal.get("parameters") if isinstance(signal.get("parameters"), Mapping) else {}
+        # Mapped hygiene rules whose open finding answers the signal as found (external mailbox forwarding on the
+        # mail signal); only rules the signal maps count.
+        also = [rule for rule in parameters.get("found") or [] if rule in supporting]
         mapping_only = not rule_ids and bool(supporting)
         planned = signal.get("wave") != 1 or not (rule_ids or supporting)
         # A planned signal answers nothing yet: its mapped hygiene findings are context only.
-        deciding = [] if planned else _finding_ids(open_findings, supporting if mapping_only else rule_ids)
-        context = [] if mapping_only and not planned else _finding_ids(open_findings, supporting)
+        deciding = [] if planned else _finding_ids(open_findings, supporting if mapping_only else [*rule_ids, *also])
+        context = [] if mapping_only and not planned else _finding_ids(open_findings, [r for r in supporting if r not in also])
         hard: list[str] = []
         soft: list[str] = []
         rule_limits: list[str] = []
@@ -304,7 +320,12 @@ def build_breach_sweep(
             if provider == "m365":
                 _rule_gaps(signal, snapshot, window, as_of, hard, soft, rule_limits)
             elif AUDIT_SECTIONS[provider] in (signal.get("required_sections") or []):
-                _gws_events(snapshot, span, window, as_of, hard, soft, rule_limits)
+                _gws_events(snapshot, span, window, as_of, tolerance, hard, soft, rule_limits)
+            # Parts of the signal no wave 1 rule checks (Apps Script projects on the OAuth signal): never clear.
+            soft.extend(str(code) for code in parameters.get("not_assessed_reasons") or [] if str(code) not in soft)
+            if "subject_scoped" in hard and deciding:
+                # One signed-in mailbox is not the tenant: its hit is kept as supporting evidence, never a tenant answer.
+                context, deciding = list(dict.fromkeys([*deciding, *context])), []
         limits = list(dict.fromkeys([*hard, *soft, *rule_limits, *STATIC_LIMITS.get(signal["id"], [])]))
         if planned:
             status, reason = STATUS_NOT_ASSESSED, "wave_2_planned"
@@ -336,32 +357,41 @@ def build_breach_sweep(
     return {"window_days": window, "audit_span": span, "counts": counts, "signals": rows}
 
 
-def render_markdown_lines(block: Mapping[str, Any]) -> list[str]:
-    """Markdown lines for the block (shared by the report writer); empty when ``block`` is empty."""
+def render_markdown_lines(block: Mapping[str, Any], *, inline: Callable[[Any], str]) -> list[str]:
+    """Markdown lines for the block (shared by the report writer); empty when ``block`` is empty.
+
+    Every value from the block goes through ``inline``, the report's shared escaping for untrusted text
+    (``auditex.reporting.markdown_inline``): a saved block, a reason or a limit is never trusted Markdown.
+    """
     signals = [row for row in block.get("signals") or [] if isinstance(row, Mapping)]
     if not signals:
         return []
     counts = block.get("counts") if isinstance(block.get("counts"), Mapping) else {}
+    tally = ", ".join(f"{label} {inline(counts.get(key, 0))}" for key, label in (
+        ("found", "Found"), ("clear", "clear"), ("partial", "partial"), ("not_assessed", "not assessed")))
     lines = [
         "## Breach sweep",
         "",
-        f"Window: {block.get('window_days')} days. Found {counts.get('found', 0)}, clear {counts.get('clear', 0)}, "
-        f"partial {counts.get('partial', 0)}, not assessed {counts.get('not_assessed', 0)}. "
-        "Partial and not assessed are not clear.",
+        f"Window: {inline(block.get('window_days'))} days. {tally}. Partial and not assessed are not clear.",
         "",
     ]
     span = block.get("audit_span")
     if isinstance(span, Mapping):
-        lines.extend([f"Audit log read: {span.get('window_start')} to {span.get('window_end')} ({span.get('days')} days).", ""])
+        lines.extend([
+            f"Audit log read: {inline(span.get('window_start'))} to {inline(span.get('window_end'))} "
+            f"({inline(span.get('days'))} days).",
+            "",
+        ])
     for row in signals:
-        detail = f"{row.get('finding_count') or 0} finding(s)" if row.get("finding_ids") else ""
+        detail = f"{inline(row.get('finding_count') or 0)} finding(s)" if row.get("finding_ids") else ""
         if row.get("reason"):
-            detail = str(row["reason"])
+            detail = inline(row["reason"])
         elif row.get("supporting_finding_ids"):
-            detail = f"{len(row['supporting_finding_ids'])} supporting finding(s)"
-        lines.append(f"- {row.get('id')}: {row.get('status')}" + (f" ({detail})" if detail else ""))
-        for limit in row.get("limits") or []:
-            lines.append(f"  - limit: {limit}")
+            supporting = row["supporting_finding_ids"]
+            detail = f"{inline(len(supporting) if isinstance(supporting, list) else 0)} supporting finding(s)"
+        lines.append(f"- {inline(row.get('id'))}: {inline(row.get('status'))}" + (f" ({detail})" if detail else ""))
+        limits = row.get("limits")
+        for limit in limits if isinstance(limits, list) else ():
+            lines.append(f"  - limit: {inline(limit)}")
     lines.append("")
     return lines
-
