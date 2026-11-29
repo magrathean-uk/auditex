@@ -20,6 +20,10 @@ from auditex.mcp_registry import TOOL_REGISTRY
 from auditex.reporting import (
     _append_policy_explanations_markdown,
     _load_policy_explanations,
+    _render_csv,
+    _render_html,
+    _render_json,
+    _render_markdown,
     _render_policy_explanations_html,
     preview_report,
     write_enterprise_handoff_pack,
@@ -40,6 +44,31 @@ DMARC_STEP = ("Correct the failing domain's SPF TXT, DKIM selector or DMARC TXT 
               "generate DKIM keys in the Admin console, then publish them in DNS.")
 NO_RULE = "Not assessed: Auditex has no rule for this policy yet."
 M365_MET = "Requirement met: a Conditional Access policy meets every condition."
+
+
+@pytest.mark.parametrize("codepoint", [*range(0x20), *range(0x7f, 0xa0), 0x61c, 0x200b, 0x200c, 0x200d,
+                                      0x200e, 0x200f, *range(0x202a, 0x202f), 0x2060,
+                                      *range(0x2066, 0x206a), 0xfeff])
+def test_group_name_controls_are_visible_on_report_surfaces(codepoint: int) -> None:
+    name = f"Group{chr(codepoint)}Name"
+    sections = {"findings": [{"id": "group", "title": name}]}
+    expected = f"U+{codepoint:04X}"
+    for render in (_render_html, _render_csv, _render_markdown):
+        output = render(sections)
+        assert expected in output
+        assert name not in output
+    assert json.loads(_render_json(sections))["sections"]["findings"][0]["title"] == name
+
+
+def test_display_escapes_are_literal_and_apply_in_structured_fields() -> None:
+    sections = {"findings": [{"id": "group", "title": "A\u202eB\u200bC",
+                              "affected_objects": ["A\x00B\u202eC"]}],
+                "limitations": [{"message": "A\x00B\u202eC"}]}
+    assert "A&lt;U+202E&gt;B&lt;U+200B&gt;C" in _render_html(sections)
+    assert "A&lt;U+202E>B&lt;U+200B>C" in _render_markdown(sections)
+    assert "A<U+202E>B<U+200B>C" in _render_csv(sections)
+    assert "A&lt;U+0000&gt;B&lt;U+202E&gt;C" in _render_html(sections)
+    assert "A<U+0000>B<U+202E>C" in _render_csv(sections)
 
 
 @pytest.fixture(scope="module")

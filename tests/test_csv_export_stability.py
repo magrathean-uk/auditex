@@ -128,7 +128,7 @@ def test_csv_export_handles_unknown_severity_at_end() -> None:
 
 
 def test_csv_export_quotes_fields_with_commas_and_newlines() -> None:
-    """RFC 4180 quoting — embedded commas and newlines must be quoted."""
+    """Commas are quoted and embedded newlines are made visible."""
     findings = [
         {
             "id": "f1",
@@ -144,9 +144,9 @@ def test_csv_export_quotes_fields_with_commas_and_newlines() -> None:
         },
     ]
     csv_output = _render_csv({"findings": findings})
-    # Both rows must be present and the embedded delimiters must be quoted.
+    # Both rows must be present without a tenant-supplied line break.
     assert '"Title, with comma"' in csv_output
-    assert '"Title\nwith newline"' in csv_output
+    assert "Title<U+000A>with newline" in csv_output
 
 
 def test_csv_export_stable_with_no_rule_id_or_record_key() -> None:
