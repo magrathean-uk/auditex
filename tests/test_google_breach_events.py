@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from auditex.google_workspace.client import BREACH_ADMIN_EVENTS, GoogleWorkspaceClient
 from auditex.google_workspace.collectors import (
+    BREACH_READ_DAYS,
     PRESETS,
     REGISTRY,
     GoogleBreachEventsCollector,
@@ -42,7 +43,7 @@ def _sample(events, users=(), grants=()):
     return {
         "google_directory": {"users": {"value": list(users)}, "oauthGrants": {"value": list(grants)}},
         "google_breach_events": {"breachEvents": {
-            "value": events, "window_start": "2026-06-01T00:00:00Z", "window_end": "2026-11-29T00:00:00Z"}},
+            "value": events, "window_start": "2026-06-01T00:00:00Z", "window_end": "2026-11-29T12:00:00Z"}},
     }
 
 
@@ -112,7 +113,9 @@ def test_the_collector_reads_each_stream_once_and_records_the_window() -> None:
     assert {call["applicationName"] for call in service.calls} == {"admin"} and all(call["userKey"] == "all" for call in service.calls)
     section = result.payload["breachEvents"]
     start, end = (datetime.fromisoformat(section[key].replace("Z", "+00:00")) for key in ("window_start", "window_end"))
-    assert start == datetime(2026, 11, 20, 10, tzinfo=UTC) and end > datetime.now(UTC).replace(year=2026, month=1)
+    assert end - start == timedelta(days=BREACH_READ_DAYS) and abs(end - datetime.now(UTC)) < timedelta(minutes=5)
+    # every stream asks Reports for the same explicit bounds, and the section records those bounds, not event times
+    assert {(call["startTime"], call["endTime"]) for call in service.calls} == {(section["window_start"], section["window_end"])}
 
 
 def test_dwd_client_authorised_in_window_is_found_with_severity_by_scope(tmp_path) -> None:
@@ -191,3 +194,70 @@ def test_the_rules_are_registered_for_gws_and_listed_in_the_catalogue() -> None:
 
     metadata = findings.google_rule_metadata()
     assert listed <= set(metadata) and all(metadata[rule]["framework_mappings"] for rule in listed)
+
+
+def test_a_breach_event_missing_a_documented_parameter_is_incomplete_not_dropped_or_downgraded() -> None:
+    no_client = _activity("AUTHORIZE_API_CLIENT_ACCESS", ("API_SCOPES", [MAIL]))
+    no_scopes = _activity("AUTHORIZE_API_CLIENT_ACCESS", ("API_CLIENT_NAME", "9"))
+    misspelt = _activity("REMOVE_API_CLIENT_ACCESS", ("API_CLIENT_NAMES", "9"))
+    no_email = _activity("GRANT_ADMIN_PRIVILEGE", ("USER", "a@example.com"))
+    no_role = _activity("ASSIGN_ROLE", ("USER_EMAIL", "a@example.com"))
+    for bad in (no_client, no_scopes, misspelt, no_email, no_role):
+        assert minimise_breach_activity(bad) is None
+        section = _sample([_authorise("1", [MAIL]), bad])["google_breach_events"]
+        out = replay_scuba_payload("google_breach_events", section)["breachEvents"]
+        assert out["error_class"] and len(out["value"]) == 1
+    service = _Service({("AUTHORIZE_API_CLIENT_ACCESS", None): {"items": [no_scopes]}})
+    client = GoogleWorkspaceClient(object(), customer_id="C0123abc")
+    client._services["admin", "reports_v1"] = SimpleNamespace(activities=lambda: service)
+    result = GoogleBreachEventsCollector().run({"client": client})
+    assert result.status == "partial" and any(row["status"] == "partial" and row["error"] for row in result.coverage)
+
+
+def test_the_window_is_the_requested_bounds_even_on_an_empty_read_and_replay_never_derives_it() -> None:
+    client = GoogleWorkspaceClient(object(), customer_id="C0123abc")
+    client._services["admin", "reports_v1"] = SimpleNamespace(activities=lambda: _Service({}))
+    section = GoogleBreachEventsCollector().run({"client": client}).payload["breachEvents"]
+    assert section["value"] == [] and section["window_end"] > section["window_start"]
+    assert section["window_start"] == (datetime.fromisoformat(section["window_end"].replace("Z", "+00:00"))
+                                       - timedelta(days=BREACH_READ_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    saved = {"value": [_authorise("1", [MAIL])]}  # an old sample with events and no bounds
+    out = replay_scuba_payload("google_breach_events", saved)["breachEvents"]
+    assert "window_start" not in out and out["error_class"]
+    assert replay_scuba_payload("google_breach_events", _sample([])["google_breach_events"])["breachEvents"]["window_start"]
+
+
+def _dwd(tmp_path, **section):
+    sample = _sample([_authorise("111", [MAIL])])
+    sample["google_breach_events"]["breachEvents"].update(section)
+    run_dir, rows = _findings(tmp_path, sample)
+    state = json.loads((run_dir / "normalized/google_breach_events.json").read_text())["records"][-1]
+    return rows[0]["returned_value"], rows[0]["description"], state
+
+
+def test_a_dwd_finding_claims_the_grant_is_active_only_when_removals_were_read_through_now(tmp_path) -> None:
+    value, text, state = _dwd(tmp_path / "ok")
+    assert value["current_grant_status"] == "active" and "coverage_reason" not in value and "has not been removed" in text
+    assert state["removal_stream_complete"] is True
+    # a read that ended before the evaluation (the removal could have come after it)
+    value, text, _ = _dwd(tmp_path / "stale", window_end="2026-11-20T12:00:00Z")
+    assert value["current_grant_status"] == "not_assessed" and value["coverage_reason"] == "read_ended_before_evaluation"
+    assert "has not been removed" not in text
+    # an unreadable or cut stream in the saved read
+    value, _, state = _dwd(tmp_path / "cut", error_class="malformed_response", error="x")
+    assert value["current_grant_status"] == "not_assessed" and value["coverage_reason"] == "removal_stream_incomplete"
+    assert state["complete"] is False
+
+
+def test_a_failed_removal_stream_stops_the_active_claim_but_another_failed_stream_does_not() -> None:
+    from auditex.google_workspace.normalize import _scuba_read_records
+
+    payloads = {"google_breach_events": _sample([_authorise("1", [MAIL])])["google_breach_events"]}
+    done = [{"name": "google_breach_events", "status": "ok"}]
+    rows = lambda name, status: [{"collector": "google_breach_events", "name": name, "status": status}]  # noqa: E731
+    both = [*rows("AUTHORIZE_API_CLIENT_ACCESS", "ok"), *rows("REMOVE_API_CLIENT_ACCESS", "partial")]
+    state = _scuba_read_records("google_breach_events", payloads, done, both)[-1]
+    assert state["complete"] is False and state["removal_stream_complete"] is False
+    other = [*rows("ASSIGN_ROLE", "partial"), *rows("REMOVE_API_CLIENT_ACCESS", "ok")]
+    state = _scuba_read_records("google_breach_events", payloads, done, other)[-1]
+    assert state["complete"] is False and state["removal_stream_complete"] is True

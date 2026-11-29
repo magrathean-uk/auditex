@@ -975,7 +975,18 @@ _BREACH_EVENT_PARAMETERS = {
     "GRANT_ADMIN_PRIVILEGE": frozenset({"USER_EMAIL"}),
     "ASSIGN_ROLE": frozenset({"ROLE_NAME", "USER_EMAIL"}),
 }
+# Parameters a breach event must carry to be evidence at all (Reports API admin event reference): a grant with no
+# client name, or an authorisation with no scope list, cannot be judged, so the stream reads incomplete.
+_BREACH_REQUIRED_PARAMETERS = {
+    "AUTHORIZE_API_CLIENT_ACCESS": frozenset({"API_CLIENT_NAME", "API_SCOPES"}),
+    "REMOVE_API_CLIENT_ACCESS": frozenset({"API_CLIENT_NAME"}),
+    "GRANT_ADMIN_PRIVILEGE": frozenset({"USER_EMAIL"}),
+    "ASSIGN_ROLE": frozenset({"ROLE_NAME", "USER_EMAIL"}),
+}
 _BREACH_MULTI_VALUE_PARAMETERS = frozenset({"API_SCOPES"})
+# The breach read asks Reports for this many days, the same explicit bounds on all four streams. Admin events are
+# kept about six months, so 180 days never claims more than the API holds.
+BREACH_READ_DAYS = 180
 _BREACH_VALUE_LIMIT = 2048
 _BREACH_MULTI_VALUE_LIMIT = 200
 
@@ -1136,6 +1147,8 @@ def _breach_event(event: Any, event_name: str | None) -> dict[str, Any] | None:
             return None
         else:
             kept[key] = {"name": key, "value": value}
+    if not _BREACH_REQUIRED_PARAMETERS[name] <= kept.keys():
+        return None
     return {"name": name, "event_parameters": [kept[key] for key in sorted(kept)]}
 
 
@@ -1196,14 +1209,22 @@ def _utc_event_time(when: Fraction) -> str:
     return f"{whole}{fraction}Z"
 
 
-def scuba_event_window(section: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, str] | None:
-    """Use saved bounds when present, otherwise derive the interval from retained activities."""
+def scuba_event_window(
+    section: dict[str, Any], rows: list[dict[str, Any]], *, derive: bool = True,
+) -> dict[str, str] | None:
+    """Use saved bounds when present, otherwise derive the interval from retained activities.
+
+    ``derive=False`` (the breach read) never takes the oldest event as the start of coverage: without saved bounds
+    the window cannot be read and ``None`` comes back.
+    """
     times = [_time(row["event_time"]) for row in rows]
     observed = [when for when in times if when is not None]
     if "window_start" in section or "window_end" in section:
         start, end = _time(section.get("window_start")), _time(section.get("window_end"))
         if start is None or end is None or start >= end or any(not start <= when <= end for when in observed):
             return None
+    elif not derive:
+        return None
     elif observed:
         start, end = min(observed), max(observed)
         if start == end:
@@ -1236,7 +1257,7 @@ def replay_scuba_payload(collector: str, payload: Any) -> Any:
     rows, readable = scuba_read_rows(values, collector)
     out: dict[str, Any] = {"value": rows}
     if collector in EVENT_STREAM_COLLECTORS and isinstance(section, dict):
-        window = scuba_event_window(section, rows)
+        window = scuba_event_window(section, rows, derive=collector != "google_breach_events")
         if window is None:
             readable = False
         else:
@@ -1316,25 +1337,38 @@ class GoogleSettingEventsCollector:
         return result
 
 
-class GoogleBreachEventsCollector(GoogleSettingEventsCollector):
-    """Breach-sweep admin events (API client authorisations, admin grants), read-only over full retention.
+class GoogleBreachEventsCollector:
+    """Breach-sweep admin events (API client authorisations, admin grants), read-only.
 
     There is no Admin SDK endpoint that lists domain-wide delegation clients (inference from the Admin SDK
     reference); the authorise and remove events are the only record, so history older than the Reports retention
-    (about six months) is invisible and the read window says how far back it goes.
+    (about six months) is invisible. All four streams ask Reports for the same explicit ``startTime`` and
+    ``endTime`` and the section records exactly those bounds, never the oldest or newest event; a stream that
+    fails or is cut leaves its own coverage gap.
     """
 
     name = "google_breach_events"
     description = "Google Workspace admin events for domain-wide delegation clients and admin grants (breach sweep)."
+    required_scopes = GoogleSettingEventsCollector.required_scopes
     events = BREACH_ADMIN_EVENTS
 
     def run(self, context: dict[str, Any]) -> CollectorResult:
-        result = super().run(context)
+        client = context.get("client")
+        end = datetime.now(UTC).replace(microsecond=0)
+        start = end - timedelta(days=BREACH_READ_DAYS)
+        bounds = {"start_time": _rfc3339(start), "end_time": _rfc3339(end)}
+        requests = [(name, lambda name=name: client.list_admin_setting_events(name, **bounds)) for name in self.events]
+        result = _scuba_read(self.name, context, requests, endpoint="activities.list")
         section = result.payload[SCUBA_READ_SECTIONS[self.name]]
-        # The span read ends when the read does, not at the newest event: a quiet tenant has read up to now.
-        if "window_start" in section and "window_end" in section:
-            section["window_end"] = max(section["window_end"], _utc_event_time(Fraction(datetime.now(UTC).timestamp())))
+        section.update(window_start=bounds["start_time"], window_end=bounds["end_time"])
+        if scuba_event_window(section, section["value"], derive=False) is None:
+            result.status = "partial"
+            section.update(error_class=POLICY_MALFORMED_ERROR_CLASS, error="The breach event window could not be read.")
         return result
+
+
+def _rfc3339(when: datetime) -> str:
+    return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class GoogleSsoAssignmentsCollector:

@@ -1150,18 +1150,26 @@ class GoogleWorkspaceClient:
             limit=top,
         )
 
-    def list_admin_setting_events(self, event_name: str, *, limit: int | None = None) -> CollectedRows:
-        """Read one pinned Admin Reports event stream over its full retention, or sample it for probe."""
+    def list_admin_setting_events(
+        self, event_name: str, *, limit: int | None = None, start_time: str | None = None, end_time: str | None = None,
+    ) -> CollectedRows:
+        """Read one pinned Admin Reports event stream over its full retention, or sample it for probe.
+
+        ``start_time`` and ``end_time`` (RFC 3339) are sent as the Reports ``startTime`` and ``endTime`` when given,
+        so a caller can read several streams over one explicit interval.
+        """
         if event_name not in SCUBA_ADMIN_EVENTS and event_name not in BREACH_ADMIN_EVENTS:
             raise ValueError("Unsupported admin event.")
         surface = "Admin Reports setting events"
         cap = SCUBA_EVENT_LIMIT if limit is None else min(limit, SCUBA_EVENT_LIMIT)
+        bounds = {key: value for key, value in (("startTime", start_time), ("endTime", end_time)) if value}
         try:
             service = self._service("admin", "reports_v1")
             rows = _collect_policy_pages(
                 lambda token: service.activities().list(
                     userKey="all", applicationName="admin", eventName=event_name, pageToken=token,
                     maxResults=min(self.page_size, cap, 1000), fields="kind,nextPageToken,items(id(time),events(name,parameters))",
+                    **bounds,
                 ),
                 cap=cap, bounded=limit is not None, row_field="items", surface=surface,
             )
