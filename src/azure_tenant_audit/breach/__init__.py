@@ -38,6 +38,8 @@ KNOWN_SECTIONS: dict[str, frozenset[str]] = {
             "application_credential_objects",
             "applications",
             "breach_audit_events",
+            "break_glass_assessment",
+            "conditional_access_graph",
             "cross_tenant_default_objects",
             "cross_tenant_partner_objects",
             "domain_hybrid_objects",
@@ -160,3 +162,16 @@ def _load() -> tuple[dict[str, Any], ...]:
 def catalogue(provider: str | None = None) -> list[dict[str, Any]]:
     """The validated signals (copies), optionally only one provider's."""
     return [json.loads(json.dumps(signal)) for signal in _load() if provider in (None, signal["provider"])]
+
+
+def _load_rule_modules() -> None:
+    """Import every rule module in this package so its ``register`` calls run (once, at the end of this module)."""
+    import importlib
+    import pkgutil
+
+    for module in pkgutil.iter_modules(__path__):
+        if not module.name.startswith("_"):
+            importlib.import_module(f"{__name__}.{module.name}")
+
+
+_load_rule_modules()

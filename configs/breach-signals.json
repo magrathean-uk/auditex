@@ -98,7 +98,8 @@
       "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
-        "policies"
+        "conditional_access_graph",
+        "break_glass_assessment"
       ],
       "parameters": {}
     },

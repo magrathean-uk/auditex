@@ -1,0 +1,80 @@
+"""Breach sweep, mail: inbox rules that forward and hide, or hide behind a name that cannot be read.
+
+Rule metadata only (``inbox_rule_objects``); message bodies are never read and keywords stay minimised. A rule whose
+hide state could not be resolved (``hide_from_user_state: unknown``) is never called clear: :func:`gaps` names it so the
+report reads the rule as not assessed. Rules hidden through MAPI are invisible to Graph and out of reach here.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from . import register
+from ._build import finding, records
+
+SECTION = "inbox_rule_objects"
+FORWARD_AND_HIDE = "breach.inbox_rule_forward_and_hide"
+OBSCURE_NAME = "breach.inbox_rule_obscure_name"
+
+
+def _hides(rule: dict[str, Any]) -> bool | None:
+    """True when the rule deletes or hides mail, ``None`` when that cannot be told, False otherwise."""
+    if rule.get("delete_action") or rule.get("hide_from_user"):
+        return True
+    return None if rule.get("hide_from_user_state") == "unknown" else False
+
+
+def _obscure(name: Any) -> bool:
+    return not any(char.isalnum() for char in str(name or ""))
+
+
+def _enabled(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [row for row in rows if row.get("is_enabled") and row.get("user_id") and row.get("rule_id")]
+
+
+def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
+    """Rule id to the reason it was not assessed (``section_absent`` or ``hide_state_unknown``); absent means assessed."""
+    rows = records(snapshot, SECTION)
+    if rows is None:
+        return {FORWARD_AND_HIDE: "section_absent", OBSCURE_NAME: "section_absent"}
+    found: dict[str, str] = {}
+    for rule in _enabled(rows):
+        if _hides(rule) is None:
+            if rule.get("forwards_externally"):
+                found[FORWARD_AND_HIDE] = "hide_state_unknown"
+            if _obscure(rule.get("display_name")):
+                found[OBSCURE_NAME] = "hide_state_unknown"
+    return found
+
+
+@register
+def inbox_rules(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for rule in _enabled(records(snapshot, SECTION) or []):
+        hides = _hides(rule)
+        affected = [rule.get("user_principal_name") or rule.get("user_mail") or str(rule["user_id"])]
+        base = {"collector": "mailbox_forwarding", "section": SECTION, "record": rule, "affected": affected}
+        key = f"{rule['user_id']}:{rule['rule_id']}"
+        if rule.get("forwards_externally") and hides:
+            out.append(
+                finding(
+                    finding_id=f"breach:{key}:forward_and_hide",
+                    rule_id=FORWARD_AND_HIDE,
+                    severity="high",
+                    title="Inbox rule forwards mail externally and hides it from the user",
+                    returned_value=rule.get("external_recipients"),
+                    **base,
+                )
+            )
+        if hides and _obscure(rule.get("display_name")):
+            out.append(
+                finding(
+                    finding_id=f"breach:{key}:obscure_name",
+                    rule_id=OBSCURE_NAME,
+                    severity="medium",
+                    title="Inbox rule hides mail and has an empty or unreadable name",
+                    returned_value=rule.get("display_name"),
+                    **base,
+                )
+            )
+    return out

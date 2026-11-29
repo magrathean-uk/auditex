@@ -962,6 +962,18 @@ def _build_conditional_access_graph(
 
         targeting = policy_targeting(policy)
         assessment = break_glass.assess_policy(targeting, policy_state.lower(), accounts)
+        # Breach sweep: who the policy excludes and which of those are not emergency-access accounts, by object id.
+        exclusion_ids = {
+            "users": [value for value in targeting.get("exclude_users", []) if value.lower() != "none"],
+            "groups": list(targeting.get("exclude_groups", [])),
+            "roles": list(targeting.get("exclude_roles", [])),
+        }
+        non_break_glass_exclusions = sorted(
+            value
+            for values_ in exclusion_ids.values()
+            for value in values_
+            if value.lower() not in accounts.ids and value.lower() not in accounts.role_ids
+        )
         missing_break_glass = bool(assessment["missing"])
         if assessment["in_scope"]:
             break_glass_in_scope += 1
@@ -1008,6 +1020,10 @@ def _build_conditional_access_graph(
                 policy_id,
                 display_name=policy.get("displayName"),
                 state=policy_state,
+                modified_date_time=policy.get("modifiedDateTime"),
+                excluded_principals=exclusion_ids,
+                non_break_glass_exclusions=non_break_glass_exclusions,
+                break_glass_state=accounts.state,
                 report_only=report_only,
                 enabled_for_reporting=report_only,
                 grant_controls={

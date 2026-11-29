@@ -3556,5 +3556,90 @@
         "maximum": 8
       }
     ]
+  },
+  "breach.inbox_rule_forward_and_hide": {
+    "ms_zero_trust": [
+      "secops"
+    ],
+    "mcsb": [
+      "LT-1"
+    ],
+    "nist_800_53": [
+      "AU-12",
+      "IR-4",
+      "SI-4"
+    ],
+    "iso_27001": [
+      "A.8.15",
+      "A.8.16"
+    ],
+    "soc2": [
+      "CC7.2"
+    ],
+    "nis2": [
+      "Article 21(2)(b)",
+      "Article 21(2)(g)"
+    ],
+    "dora": [
+      "Article 17(1)"
+    ],
+    "mitre_attack": [
+      "T1564.008",
+      "T1098"
+    ]
+  },
+  "breach.inbox_rule_obscure_name": {
+    "ms_zero_trust": [
+      "secops"
+    ],
+    "mcsb": [
+      "LT-1"
+    ],
+    "nist_800_53": [
+      "AU-12",
+      "IR-4",
+      "SI-4"
+    ],
+    "iso_27001": [
+      "A.8.15",
+      "A.8.16"
+    ],
+    "soc2": [
+      "CC7.2"
+    ],
+    "nis2": [
+      "Article 21(2)(b)",
+      "Article 21(2)(g)"
+    ],
+    "dora": [
+      "Article 17(1)"
+    ],
+    "mitre_attack": [
+      "T1564.008",
+      "T1098"
+    ]
+  },
+  "breach.ca_exclusion_recent": {
+    "ms_zero_trust": [
+      "identities"
+    ],
+    "nist_800_53": [
+      "AC-2",
+      "CP-2"
+    ],
+    "iso_27001": [
+      "A.5.18",
+      "A.5.30"
+    ],
+    "soc2": [
+      "CC6.2",
+      "A1.2"
+    ],
+    "nis2": [
+      "Article 21(2)(c)"
+    ],
+    "dora": [
+      "Article 11(1)"
+    ]
   }
 }
