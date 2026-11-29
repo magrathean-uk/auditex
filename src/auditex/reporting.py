@@ -8,6 +8,7 @@ import html
 import json
 import os
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import UTC, date
@@ -3226,14 +3227,16 @@ def _offline_live_readiness(*sources: Mapping[str, Any]) -> str | None:
     return None
 
 
-_DISPLAY_CONTROLS = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]"
-)
-
-
 def display_text(value: Any) -> str:
     """Make invisible and directional controls visible in human-readable output."""
-    return _DISPLAY_CONTROLS.sub(lambda match: f"<U+{ord(match[0]):04X}>", _text(value, ""))
+    def visible(char: str) -> str:
+        codepoint = ord(char)
+        if (unicodedata.category(char) in {"Cc", "Cf", "Zl", "Zp"}
+                or codepoint in {0x115F, 0x3164}
+                or 0xFE00 <= codepoint <= 0xFE0F or 0xE0100 <= codepoint <= 0xE01EF):
+            return f"<U+{codepoint:04X}>"
+        return char
+    return "".join(visible(char) for char in _text(value, ""))
 
 
 def _display_data(value: Any) -> Any:
@@ -3241,14 +3244,13 @@ def _display_data(value: Any) -> Any:
     if isinstance(value, str):
         return display_text(value)
     if isinstance(value, dict):
-        return {_display_data(key): _display_data(item) for key, item in value.items()}
+        return {display_text(key.replace("<U+", "<U+003C>U+")) if isinstance(key, str) else key:
+                _display_data(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_display_data(item) for item in value]
     return value
 
 
-# Unicode line and paragraph separators must not start a forged Markdown line.
-_MARKDOWN_BREAKS = re.compile(r"[\u2028\u2029]")
 # A backslash that would escape the next punctuation character (it could cancel the pipe escape), link brackets and
 # the table cell separator.
 _MARKDOWN_INLINE_SPECIAL = re.compile(r"\\(?=[!-/:-@\[-`{-~])|[\[\]|]")
@@ -3257,12 +3259,12 @@ _MARKDOWN_INLINE_SPECIAL = re.compile(r"\\(?=[!-/:-@\[-`{-~])|[\[\]|]")
 def markdown_inline(value: Any) -> str:
     """Untrusted text as one line of Markdown that renders literally (R064, R134).
 
-    Controls become visible escapes, line separators become spaces, ``<`` becomes an entity (no raw HTML or autolink can open; a lone ``>`` cannot start
+    Controls and line separators become visible escapes, ``<`` becomes an entity (no raw HTML or autolink can open; a lone ``>`` cannot start
     either, so ``a -> b`` stays readable), link brackets and the table cell separator are backslash-escaped.
     Identifiers (``MS.AAD.1.1v1``, ``identity:global_admin``) stay readable.
     Shared by the report, customer-pack and compare Markdown renderers.
     """
-    text = _MARKDOWN_BREAKS.sub(" ", display_text(value)).strip()
+    text = display_text(value).strip()
     return _MARKDOWN_INLINE_SPECIAL.sub(lambda match: "\\" + match[0], text).replace("<", "&lt;")
 
 
@@ -3831,13 +3833,19 @@ def _html(value: Any) -> str:
     return html.escape(display_text(value), quote=True)
 
 
+def _html_lines(value: str) -> str:
+    return "\n".join(_html(line) for line in value.split("\n"))
+
+
 def _render_key_values(title: str, values: Mapping[str, Any]) -> str:
     rows = []
     for key in sorted(values):
         value = values[key]
         if isinstance(value, (dict, list)):
-            value = _json(_display_data(value))
-        rows.append(f"<tr><th scope=\"row\">{_html(key)}</th><td>{_html(value)}</td></tr>")
+            rendered = html.escape(_json(_display_data(value)), quote=True)
+        else:
+            rendered = _html(value)
+        rows.append(f"<tr><th scope=\"row\">{_html(key)}</th><td>{rendered}</td></tr>")
     if not rows:
         rows.append("<tr><td colspan=\"2\">No data</td></tr>")
     return f"<section><h2>{_html(title)}</h2><table><tbody>{''.join(rows)}</tbody></table></section>"
@@ -3890,7 +3898,7 @@ def _render_proof_table(rows: Iterable[Mapping[str, Any]]) -> str:
 
 
 def _render_json_section(title: str, payload: Any) -> str:
-    return f"<section><h2>{_html(title)}</h2><pre>{_html(_json(_display_data(payload)))}</pre></section>"
+    return f"<section><h2>{_html(title)}</h2><pre>{html.escape(_json(_display_data(payload)), quote=True)}</pre></section>"
 
 
 def _render_policy_explanations_html(rows: list[dict[str, Any]], heading: Any = None) -> str:
@@ -3904,7 +3912,7 @@ def _render_policy_explanations_html(rows: list[dict[str, Any]], heading: Any = 
         parts.append(f"<h3>{_html(row['policy_id'])} - {_html(verdict)}</h3>")
         parts.append(f"<h4>What this means</h4><p>{_html(explainer['explanation'])}</p><h4>What to do</h4>")
         steps = explainer["remediation_steps"]
-        parts.append("<ol>" + "".join(f"<li>{_html(step)}</li>" for step in steps) + "</ol>"
+        parts.append("<ol>" + "".join(f"<li>{_html_lines(step)}</li>" for step in steps) + "</ol>"
                      if steps else "<p>No actions recorded.</p>")
     return "".join(parts) + "</section>"
 
@@ -3926,7 +3934,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         sections.append(_render_key_values("Summary", summary))
     local_answer = _mapping(selected_sections.get("local_answer"))
     if isinstance(local_answer.get("text"), str) and local_answer["text"]:
-        sections.append(f"<section><h2>Local answer</h2><pre>{_html(local_answer['text'])}</pre></section>")
+        sections.append(f"<section><h2>Local answer</h2><pre>{_html_lines(local_answer['text'])}</pre></section>")
     for key, title in (
         ("executive_summary", "Executive Summary"),
         ("technical_appendix", "Technical Appendix"),

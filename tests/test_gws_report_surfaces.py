@@ -71,6 +71,39 @@ def test_display_escapes_are_literal_and_apply_in_structured_fields() -> None:
     assert "A<U+0000>B<U+202E>C" in _render_csv(sections)
 
 
+@pytest.mark.parametrize("codepoint", [0xE0041, 0x2063, 0x2028, 0x115F, 0x3164, 0xFE0F])
+def test_additional_invisible_characters_are_visible(codepoint: int) -> None:
+    sections = {"findings": [{"id": "group", "title": f"A{chr(codepoint)}B"}]}
+    for render in (_render_html, _render_csv, _render_markdown):
+        output = render(sections)
+        assert f"U+{codepoint:04X}" in output
+        assert chr(codepoint) not in output
+
+
+def test_html_preserves_formatter_and_multiline_text_newlines() -> None:
+    sections = {"summary": {"nested": {"value": "A\u202eB"}},
+                "limitations": [{"message": "A\u202eB"}],
+                "local_answer": {"text": "first\nsecond\u202e"}}
+    output = _render_html(sections)
+    assert '<h2>Limitations</h2><pre>[\n' in output
+    assert '<td>{\n' in output
+    assert '<h2>Local answer</h2><pre>first\nsecond&lt;U+202E&gt;</pre>' in output
+    assert "U+000A" not in output
+    row = {"policy_id": "MS.AAD.1.1v1", "verdict": "not_met",
+           "explainer": {"explanation": "Fix it.", "remediation_steps": ["first\nsecond\u202e"]}}
+    assert '<li>first\nsecond&lt;U+202E&gt;</li>' in _render_policy_explanations_html([row])
+
+
+def test_structured_keys_that_resemble_escapes_are_both_retained() -> None:
+    sections = {"executive_summary": {"nested": {"A\u202e": "hidden-row", "A<U+202E>": "shown-row"}},
+                "findings": [{"id": "x", "affected_objects": {"A\u202e": "hidden-row",
+                                                               "A<U+202E>": "shown-row"}}]}
+    for render in (_render_html, _render_csv, _render_markdown):
+        output = render(sections)
+        assert "hidden-row" in output
+        assert "shown-row" in output
+
+
 @pytest.fixture(scope="module")
 def google_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The shipped synthetic Google sample replayed offline and assessed against all 138 ScubaGoggles policies."""
