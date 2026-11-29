@@ -12,6 +12,26 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 - `auditex explain --model eurollm` (EuroLLM-9B-Instruct-2512, 5.58 GB, a 16 GB laptop) and `--model ministral3b`
   (Ministral-3-3B-Instruct-2512, 2.15 GB, an 8 GB laptop), both Apache-2.0 and pinned by revision, size and SHA-256.
   The `local_answer.json` schema accepts the two new `model.choice` values.
+- Breach sweep ("already breached?"): `--collector-preset breach-sweep` (Microsoft 365 `run` and `auditex google
+  run`) and `--breach-window-days N` (default 30) look for attacker persistence with read-only calls under scopes
+  the product already holds. Microsoft 365: new app and service principal credentials, high-scope consent to
+  unverified apps, inbox rules that forward and hide, recent Conditional Access exclusions, domain federation
+  changes and newly added domains (from a filtered directory-audit read). Google Workspace: newly authorised
+  domain-wide delegation clients, broad scopes granted to anonymous OAuth clients, recently added super admins,
+  plus the existing Gmail forwarding rules. Findings are ordinary findings (category `persistence`); the report
+  pack gains an optional `breach_sweep` block that gives every signal found, partial, not assessed or clear, and a
+  signal reads clear only when every read it needs was complete for the whole window and within the tenant's audit
+  retention. Guide: `docs/guides/breach-sweep.md`.
+- `scripts/synth-tenants.py` and `scripts/breach-proof.py` (internal, not shipped): a seeded synthetic tenant
+  generator with planted compromises, benign look-alikes and evidence gaps, and the harness that scores the breach
+  sweep against it.
+
+### Fixed
+
+- Tenant free text that is JSON nested past about 95 levels no longer refuses every export and the customer pack;
+  the whole string is withheld as `<redacted-text>` and the people named in it are still masked elsewhere.
+- The bundle validator compares proof-table row ids and finding ids exactly, so a finding id with edge whitespace is
+  no longer reported missing from the proof table.
 
 ### Changed
 
