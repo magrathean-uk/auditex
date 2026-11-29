@@ -13,7 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from synth_tenants import gws as legacy_gws  # noqa: E402
-from synth_tenants.parity import gws_directory, gws_events, model, pools  # noqa: E402
+from synth_tenants.parity import gws_directory, gws_events, gws_settings, model, pools  # noqa: E402
 from synth_tenants.spec import parse_parity_spec, parse_spec  # noqa: E402
 
 AS_OF = "2026-11-25"
@@ -52,6 +52,9 @@ def sample_of(base: dict, sections: dict) -> dict:
     for fragment in (gws_directory.render_directory(sections), gws_events.render_events(sections)):
         for key, value in fragment.items():
             sample[key].update(value) if key == "google_directory" else sample.__setitem__(key, value)
+    units = sample["google_directory"]["orgUnits"]  # the policy rows (E4) name these units by the same ids
+    sample = gws_settings.apply_to_sample(sample, sections, seed_text="directory")
+    sample["google_directory"]["orgUnits"] = units
     return sample
 
 

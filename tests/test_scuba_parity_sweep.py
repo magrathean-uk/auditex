@@ -334,3 +334,110 @@ def test_real_gws_upstream_judges_the_sample_and_isolates_a_driver_crash() -> No
     rego = gog / "scubagoggles" / "rego"
     chat = coverage.rego_coverage(opa, "chat", [rego / "Chat.rego", rego / "Utils.rego"], [provider])
     assert 0 < chat["files"]["Chat.rego"]["covered"] < chat["files"]["Chat.rego"]["total"]  # both halves are read
+
+
+# --- upstream faults, the module renderer ---------------------------------------------------------------------------
+
+CONFLICT = ("OPA eval failed: 1 error occurred: Utils.rego:230: eval_conflict_error: complete rules must not produce "
+            "multiple outputs")
+
+
+def test_an_opa_fault_is_an_upstream_error_row_not_a_harness_failure() -> None:
+    assert sweep.upstream_class(f"RuntimeError: {CONFLICT} @ opa_batch.py:27") == ("eval_conflict_error", "Utils.rego:230")
+    assert sweep.upstream_class("RuntimeError: OPA eval failed: boom") == ("opa_error", "-")
+    assert sweep.upstream_class("ValueError: invalid OPA result") is None
+
+    def upstream(batch):
+        if any(v.export["alpha"]["size"] == 4 for v in batch):
+            raise RuntimeError(CONFLICT)  # two tied events of one setting: the whole batch fails
+        return [_theirs(v.export) for v in batch]
+
+    aggregate, rows, _ = _run(_backends(upstream=upstream), batch=16)
+    broken = [r for r in rows if r["kind"] == "upstream_error"]
+    assert broken and aggregate["upstream_errors"] == len(broken) and aggregate["harness"] == 0
+    assert {(r["class"], r["rego"]) for r in broken} == {("eval_conflict_error", "Utils.rego:230")}
+    assert aggregate["rendered"] == 60 - len(broken) and not [r for r in rows if r["kind"] == "judgement"]
+    clusters = cluster.cluster(rows)
+    assert [c["signature"]["lane"] for c in clusters] == ["upstream"]
+    merged = summary.merge_aggregates([aggregate, aggregate])
+    assert merged["upstream_errors"] == 2 * len(broken)
+    block = summary.summarise({"gws": aggregate}, pins={}, specs={})["providers"]["gws"]
+    assert block["upstream_errors"] == len(broken) and block["publishable"] is True
+    holds = sweep.reproducer_check(clusters[0]["signature"], _backends(upstream=upstream))
+    example = clusters[0]["examples"][0]
+    assert holds(pmodel.build_model(SPEC, example["index"], POOLS, _registry()))
+
+
+def test_goggles_rego_fault_falls_back_per_tenant_without_rerunning_the_driver(monkeypatch, tmp_path) -> None:
+    from scuba_parity import goggles_driver as driver
+    runs = []
+
+    def run_providers(samples, **_):
+        runs.append(len(samples))
+        return [{"tenant": s["n"]} for s in samples]
+
+    def evaluate_rego(opa, checkout, providers):
+        if any(p["tenant"] == 3 for p in providers):
+            raise RuntimeError(CONFLICT)
+        return [{"chat": [{"PolicyId": P1, "RequirementMet": True, "Criticality": "Shall", "ReportDetails": "ok"}]}
+                for _ in providers]
+
+    monkeypatch.setattr(sweep, "_verify_digests", lambda *a: None)
+    monkeypatch.setattr(driver, "venv_python", lambda venv: "python")
+    monkeypatch.setattr(driver, "run_providers", run_providers)
+    monkeypatch.setattr(driver, "evaluate_rego", evaluate_rego)
+    call = sweep.gws_upstream(tmp_path, tmp_path, tmp_path)
+    answers = call([sweep.Views(sample={"n": n}) for n in range(6)])
+    assert runs == [6]  # the driver ran once for the whole batch
+    assert [isinstance(a, sweep.Failure) for a in answers] == [False, False, False, True, False, False]
+    assert sweep.upstream_class(answers[3].error) == ("eval_conflict_error", "Utils.rego:230")
+
+
+def test_gws_renderer_keeps_the_directory_org_units_and_the_policy_rows_name_them(gws_render_models) -> None:
+    for built, views in gws_render_models:
+        sample = views.sample
+        units = {row["orgUnitId"] for row in sample["google_directory"]["orgUnits"]["value"]}
+        assert "id:root-ou" in units  # the directory builder's rows, with the id Google and the Policy API rows use
+        for row in sample["google_policies"]["policySettings"]["value"]:
+            target = row["policyQuery"].get("orgUnit")
+            if target:
+                assert f"id:{target.removeprefix('orgUnits/')}" in units
+        for key in ("google_directory", "google_sso_assignments", "google_dns_posture", "google_setting_events",
+                    "google_policies", *sweep.GWS_BASE):
+            assert key in sample
+        assert views.domain == built.sections["gws_directory"]["domain"]
+
+
+@pytest.fixture(scope="module")
+def gws_render_models():
+    spec = parse_parity_spec({**RAW, "count": 12})
+    pmodel.load_builders()
+    render = sweep.module_renderer("gws")
+    return [(m, render(m)) for m in (pmodel.build_model(spec, i, POOLS) for i in range(12))]
+
+
+def test_m365_renderer_composes_one_tenant_into_two_views() -> None:
+    raw = {**RAW, "provider": "m365", "count": 10}
+    spec = parse_parity_spec(raw)
+    pools = load_pools("m365")
+    pmodel.load_builders()
+    render = sweep.module_renderer("m365")
+    demo = json.loads(sweep._DEMO_SAMPLE.read_text(encoding="utf-8"))
+    sample_keys: set[str] = set()
+    export_keys: set[str] = set()
+    for index in range(10):
+        built = pmodel.build_model(spec, index, pools)
+        views = render(built)
+        tenant = built.sections.get("tenant_id")
+        if isinstance(tenant, str):
+            assert views.export["tenant_id"] == tenant and views.export["tenant_details"] == {"TenantId": tenant}
+            assert json.dumps(tenant)[1:-1] in json.dumps(views.sample)
+        assert views.export["scuba_config"]["M365Environment"] == "commercial"
+        assert sweep._DEMO_TENANT_ID not in json.dumps(views.sample)  # one tenant identity in the sample
+        assert "onedrive_posture" not in views.sample
+        sample_keys |= {k for k, v in views.sample.items() if v != demo.get(k)}
+        export_keys |= set(views.export)
+    # every builder module's collectors are laid over the base (a boundary tenant may drop a section, so: any tenant)
+    assert {"conditional_access", "exchange_policy", "teams_policy", "sharepoint_access", "power_bi"} <= sample_keys
+    assert {"conditional_access_policies", "aad_successful_commands", "exo_successful_commands", "SPO_tenant",
+            "teams_successful_commands"} <= export_keys

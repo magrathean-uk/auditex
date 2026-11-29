@@ -54,8 +54,11 @@ DELEGATED_ROLE = {
 MAX_PRIVILEGED = 12
 
 
+ROOT_RAW_ID = "root-ou"  # the id Google's own rows, the legacy builder and the Policy API rows (E4) give the top unit
+
+
 def unit_id(unit: str) -> str:
-    return unit[3:]
+    return ROOT_RAW_ID if unit == ROOT_UNIT else unit[3:]
 
 
 def group_id(token: str) -> str:

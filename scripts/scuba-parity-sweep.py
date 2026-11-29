@@ -164,7 +164,9 @@ def run_command(args: argparse.Namespace) -> int:
                                 pools=pools, batch=args.batch, other_every=args.other_every)
     print(json.dumps({"provider": args.provider, "shard": args.shard, "tenants": aggregate["tenants"],
                       "rendered": aggregate["rendered"], "unrenderable": aggregate["unrenderable"],
-                      "harness": aggregate["harness"], "lane_b_differences": aggregate["lane_b_differences"]},
+                      "harness": aggregate["harness"], "upstream_errors": aggregate["upstream_errors"],
+                      "invalid_bundles": aggregate["invalid_bundles"],
+                      "lane_b_differences": aggregate["lane_b_differences"]},
                      sort_keys=True))
     return 0
 

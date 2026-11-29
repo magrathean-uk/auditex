@@ -173,6 +173,32 @@ def _harness(provider: str, seed: int, index: int, stage: str, exc_or_text: Base
     return {"kind": "harness", "provider": provider, "seed": seed, "index": index, "stage": stage, "error": text}
 
 
+_UPSTREAM_ERROR = re.compile(r"OPA eval failed: .*?(\w+\.rego):(\d+): (\w+)")
+
+
+def upstream_class(text: str) -> tuple[str, str] | None:
+    """(error class, Rego file:line) when ``text`` is an OPA evaluation fault on this tenant's input, else None.
+
+    Upstream Rego can raise on inputs it never expected (two rows of one key, for instance the same-instant events of
+    ScubaGoggles' GetLastEvent, Utils.rego:230); that is upstream's answer for the tenant, not a harness defect.
+    """
+    if "OPA eval failed" not in text:
+        return None
+    found = _UPSTREAM_ERROR.search(text)
+    return (found.group(3), f"{found.group(1)}:{found.group(2)}") if found else ("opa_error", "-")
+
+
+def _bundle_row(provider: str, seed: int, index: int, issue: str) -> dict[str, Any]:
+    code, _, where = issue.partition(" ")
+    return {"kind": "bundle_invalid", "provider": provider, "seed": seed, "index": index, "stage": "offline_replay",
+            "issue": code, "finding": where}
+
+
+def _upstream_row(provider: str, seed: int, index: int, klass: str, rego: str) -> dict[str, Any]:
+    return {"kind": "upstream_error", "provider": provider, "seed": seed, "index": index, "stage": "upstream",
+            "class": klass, "rego": rego}
+
+
 def _kind_of(ids: list[str], kinds: dict[str, str]) -> str:
     found = {kinds.get(i, compare.DEFAULT_KIND) for i in ids}
     for kind in (NOT_EXPRESSIBLE, "upstream_bug", "intended"):
@@ -287,15 +313,24 @@ def run_indexes(spec: ParitySpec, indexes: Iterable[int], backends: Backends, *,
                 results = bisect(backends.upstream, [views for _, views, _ in staged])
             for (model, views, ours), result in zip(staged, results, strict=True):
                 if isinstance(result, Failure):
-                    aggregate["harness"] += 1
-                    rows.append(_harness(backends.provider, model.seed, model.index, "upstream", result.error))
+                    fault = upstream_class(result.error)
+                    if fault:
+                        aggregate["upstream_errors"] += 1
+                        rows.append(_upstream_row(backends.provider, model.seed, model.index, *fault))
+                    else:
+                        aggregate["harness"] += 1
+                        rows.append(_harness(backends.provider, model.seed, model.index, "upstream", result.error))
                     continue
                 aggregate["rendered"] += 1
                 rows.extend(judge(model, backends, ours, result, entries, kinds, aggregate))
                 if backends.other_path is not None and model.index % max(other_every, 1) == 0:
+                    BUNDLE_ISSUES.clear()
                     try:
                         with timer.stage("lane_b"):
                             other = backends.other_path(model, views)
+                        if BUNDLE_ISSUES:
+                            aggregate["invalid_bundles"] += 1
+                            rows.append(_bundle_row(backends.provider, model.seed, model.index, BUNDLE_ISSUES[0]))
                     except Exception as exc:  # noqa: BLE001
                         aggregate["harness"] += 1
                         rows.append(_harness(backends.provider, model.seed, model.index, "lane_b", exc))
@@ -352,7 +387,9 @@ def evaluate_one(model: TenantModel, backends: Backends, *, with_other: bool) ->
             result.errors.append(("ours", error_shape(error_text(exc))))
         answer = bisect(backends.upstream, [views])[0]
         if isinstance(answer, Failure):
-            result.errors.append(("upstream", error_shape(answer.error)))
+            fault = upstream_class(answer.error)
+            result.errors.append(("upstream_error", " ".join(fault)) if fault
+                                 else ("upstream", error_shape(answer.error)))
         else:
             result.theirs = answer
         if with_other and backends.other_path is not None and result.ours is not None:
@@ -371,6 +408,8 @@ def reproducer_check(signature: dict[str, Any], backends: Backends) -> Callable[
         got = evaluate_one(model, backends, with_other=lane == "B")
         if lane == "harness":
             return (signature["stage"], signature["error"]) in got.errors
+        if lane == "upstream":
+            return ("upstream_error", f"{signature['class']} {signature['rego']}") in got.errors
         if got.ours is None or policy not in got.ours or cell_of(got.ours[policy]) != signature["cell"]:
             return False
         if lane == "A":
@@ -434,6 +473,85 @@ def _merge(into: dict[str, Any], part: dict[str, Any]) -> None:
             into[key] = copy.deepcopy(value)
 
 
+# The collectors no builder models, as neutral empty payloads: the replay wants every collector present, and none of
+# them feeds a value rule (the rules read the sections the builders own), so an empty one changes no verdict.
+_EMPTY = {"value": []}
+GWS_BASE: dict[str, Any] = {
+    "google_gmail_settings": {"mailboxSettings": _EMPTY},
+    "google_reports": {"loginActivities": _EMPTY, "adminActivities": _EMPTY},
+    "google_alert_center": {"alerts": _EMPTY},
+    "google_devices": {"mobileDevices": _EMPTY, "chromeosDevices": _EMPTY},
+    "google_drive_posture": {"driveFiles": _EMPTY, "sharedDrives": _EMPTY},
+    "google_groups_settings": {"groupSettings": _EMPTY},
+    "google_calendar_posture": {"calendarResources": _EMPTY, "calendars": _EMPTY, "calendarAcls": _EMPTY},
+}
+
+
+_DEMO_SAMPLE = Path(__file__).resolve().parents[2] / "examples" / "demo_tenant" / "demo_tenant.json"
+_DEMO_TENANT_ID = "0d3e1a7f-0000-4000-8000-00000000d3e0"
+_M365_BASE: list[str] = []
+# Demo collectors that also feed a section a builder owns (OneDrive's sharing capability reads into SPO_tenant and
+# withholds it), so the builders' own operations must stand alone.
+_BASE_DROP = ("onedrive_posture",)
+
+
+def _join(*views: dict[str, Any]) -> dict[str, Any]:
+    """Join views: a key two views share merges one level down (collector operations); ledger lists concatenate."""
+    from synth_tenants.parity.m365_exo import merge_views
+    return merge_views(*views)
+
+
+def _render_m365(modules: list[Any], sections: dict[str, Any]) -> Views:
+    """One tenant, two views. The sample is the demo tenant (every collector the replay wants, none of its rule
+    inputs surviving: the builders overwrite them collector by collector) with each module's operations laid over it;
+    the export is the modules' ProviderSettingsExport keys plus the tenant id and a default ScubaGear configuration."""
+    if not _M365_BASE:
+        _M365_BASE.append(_DEMO_SAMPLE.read_text(encoding="utf-8"))
+    tenant = sections.get("tenant_id") if isinstance(sections.get("tenant_id"), str) else "t00000"
+    samples: list[dict[str, Any]] = []
+    exports: list[dict[str, Any]] = []
+    support: dict[str, Any] = {}
+    for module in modules:
+        if hasattr(module, "sample_fragment"):  # the AAD builder: collector -> operation -> payload
+            samples.append(module.sample_fragment(sections, tenant=tenant))
+            exports.append(module.export_fragment(sections))
+        if hasattr(module, "sample_view"):
+            samples.append(module.sample_view(sections))
+        if hasattr(module, "export_view"):
+            exports.append(module.export_view(sections))
+        if hasattr(module, "support_sample"):
+            support = module.support_sample(sections)
+    sample = json.loads(_M365_BASE[0].replace(_DEMO_TENANT_ID, json.dumps(tenant)[1:-1]))  # the replay rejects two tenant identities
+    for name in _BASE_DROP:
+        sample.pop(name, None)
+    joined = _join(*samples)
+    for key, value in joined.items():
+        sample.setdefault(key, {}).update(value)
+    # The tenant GUID and the Power BI licence the collaboration builder needs from the identity collectors: set them
+    # unless the AAD builder wrote that operation itself (then the Power BI plan is added to its SKU row).
+    for key, value in support.items():
+        for operation, payload in value.items():
+            if operation in (joined.get(key) or {}) and key == "licensing":
+                _add_power_bi_plan(sample[key][operation], payload)
+            else:
+                sample.setdefault(key, {})[operation] = payload
+    export = _join(*exports)
+    export.setdefault("scuba_config", {"M365Environment": "commercial"})
+    if isinstance(sections.get("tenant_id"), str):
+        export.setdefault("tenant_id", tenant)
+        export.setdefault("tenant_details", {"TenantId": tenant})
+    return Views(sample, export)
+
+
+def _add_power_bi_plan(own: Any, extra: Any) -> None:
+    """Append the Power BI plan of ``extra`` (a subscribedSkus payload) to the first SKU row of ``own``."""
+    try:
+        plans = extra["value"][0]["servicePlans"]
+        own["value"][0].setdefault("servicePlans", []).extend(plans)
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return
+
+
 def module_renderer(provider: str) -> Callable[[TenantModel], Views]:
     """Render views through the builder modules of ``synth_tenants.parity``: every loaded module that has
     ``sample_view(sections)`` and ``export_view(sections)`` (Microsoft 365), or ``sample_view`` / ``render_directory`` /
@@ -446,19 +564,23 @@ def module_renderer(provider: str) -> Callable[[TenantModel], Views]:
 
     def render(model: TenantModel) -> Views:
         sections = model.sections
-        sample: dict[str, Any] = {}
-        export: dict[str, Any] = {}
+        if provider == "m365":
+            return _render_m365(modules, sections)
+        sample: dict[str, Any] = copy.deepcopy(GWS_BASE)
         for module in modules:
             for name in ("sample_view", "render_directory", "render_events"):
                 if hasattr(module, name):
                     _merge(sample, getattr(module, name)(sections))
-            if hasattr(module, "export_view"):
-                _merge(export, module.export_view(sections))
         for module in modules:
             if hasattr(module, "apply_to_sample"):
+                # The directory builder owns the org units; the settings builder renders the policy rows and only
+                # adds the groups they name, so its unit rows never replace the directory's.
+                held = ((sample.get("google_directory") or {}).get("orgUnits"))
                 sample = module.apply_to_sample(sample, sections, seed_text=f"{model.seed}:{model.index}")
+                if held is not None:
+                    sample.setdefault("google_directory", {})["orgUnits"] = held
         domain = ((sections.get("gws_directory") or {}).get("domain")) or "example.com"
-        return Views(sample or None, export or None, domain if isinstance(domain, str) else "example.com")
+        return Views(sample or None, None, domain if isinstance(domain, str) else "example.com")
 
     return render
 
@@ -504,14 +626,37 @@ def gws_upstream(opa: Path, checkout: Path, venv: Path) -> Callable[[list[Views]
     def call(views: list[Views]) -> list[dict[str, Theirs] | Failure]:
         providers = driver.run_providers([v.sample for v in views], checkout=checkout, python=python)
         good = [i for i, p in enumerate(providers) if "driver_error" not in p]
-        rows = driver.evaluate_rego(opa, checkout, [providers[i] for i in good])
+        # One Rego fault (an eval_conflict_error on a tenant's tied events) must not fail the batch, and the driver is
+        # not rerun for it: bisect over the Rego step only, so the one tenant is a Failure and the rest are judged.
+        rows = bisect(lambda part: driver.evaluate_rego(opa, checkout, part), [providers[i] for i in good])
         out: list[dict[str, Theirs] | Failure] = [
             Failure("driver: " + error_shape(str(p["driver_error"]))) if "driver_error" in p else Failure("") for p in providers]
         for i, per_product in zip(good, rows, strict=True):
-            out[i] = theirs_from_rows([row for product in per_product.values() for row in product], "gws")
+            out[i] = per_product if isinstance(per_product, Failure) else theirs_from_rows(
+                [row for product in per_product.values() for row in product], "gws")
         return out
 
     return call
+
+
+BUNDLE_ISSUES: list[str] = []  # filled by offline_verdicts, drained by run_indexes (one shard runs in one thread)
+
+
+def _valid(run: Path) -> bool:
+    try:
+        return json.loads((run / "validation.json").read_text(encoding="utf-8")).get("valid") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _why(run: Path) -> str:
+    """The first contract issue of a run that failed validation, as ``: issue_code finding_id``; empty when unknown."""
+    try:
+        issue = json.loads((run / "validation.json").read_text(encoding="utf-8"))["issues"][0]
+        details = issue.get("details")
+        return f": {issue['code']} {details.get('finding_id', '') if isinstance(details, dict) else ''}".rstrip()
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return ""
 
 
 def offline_verdicts(provider: str, sample: dict[str, Any], as_of: str, domain: str) -> Verdicts:
@@ -531,9 +676,12 @@ def offline_verdicts(provider: str, sample: dict[str, Any], as_of: str, domain: 
             else:
                 from azure_tenant_audit import cli as engine_cli
                 code = engine_cli.main(base)
-        if code:
-            raise RuntimeError(f"offline replay exited {code}")
         run = root / "runs" / "synth-r"
+        # Exit 1 is a partial run (a section the collector refused): it still writes a bundle, as the product does.
+        if code not in (0, 1) or not (run / "validation.json").is_file():
+            raise RuntimeError(f"offline replay exited {code}{_why(run)}")
+        if not _valid(run):  # the rule inputs are still readable; the invalid bundle is a product finding of its own
+            BUNDLE_ISSUES.append(_why(run).lstrip(": ") or "invalid")
         if provider == "gws":
             return assess.gws_reference(run)[0]
         from auditex.rule_assessment import assess_run

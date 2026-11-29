@@ -1,7 +1,7 @@
 """Cluster non-agreement rows by signature (plan D10): thousands of identical rows become a few dozen clusters.
 
 A judgement row's signature is (lane, policy, our verdict and cell, CISA class, ReportDetails template hash); a lane B
-row's is (lane, policy, the two paths' cells); a harness row's is (stage, normalised error). The cluster id is a hash of
+row's is (lane, policy, the two paths' cells); a harness row's is (stage, normalised error); an upstream_error row's is (error class, Rego file:line); a bundle_invalid row's is (contract issue, finding id). The cluster id is a hash of
 the signature, so the same rows always give the same ids. Examples are the lowest tenant indexes, so a regeneration
 gives the same list.
 """
@@ -32,6 +32,10 @@ def signature(row: dict[str, Any]) -> dict[str, Any]:
                 "other": row["other_cell"]}
     if kind == "harness":
         return {"lane": "harness", "provider": row["provider"], "stage": row["stage"], "error": error_shape(row["error"])}
+    if kind == "bundle_invalid":
+        return {"lane": "bundle", "provider": row["provider"], "issue": row["issue"], "finding": row["finding"]}
+    if kind == "upstream_error":
+        return {"lane": "upstream", "provider": row["provider"], "class": row["class"], "rego": row["rego"]}
     raise ValueError(f"unknown row kind {kind!r}")
 
 

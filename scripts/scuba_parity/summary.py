@@ -18,7 +18,7 @@ OPEN = ("disagreement", "auditex_row_invalid", "auditex_not_assessed", "auditex_
 
 
 def new_aggregate() -> dict[str, Any]:
-    return {"tenants": 0, "rendered": 0, "unrenderable": 0, "harness": 0, "lane_b_checked": 0,
+    return {"tenants": 0, "rendered": 0, "unrenderable": 0, "harness": 0, "upstream_errors": 0, "invalid_bundles": 0, "lane_b_checked": 0,
             "lane_b_differences": 0, "lane_b": {}, "cells": {}}
 
 
@@ -30,7 +30,7 @@ def add_cell(aggregate: dict[str, Any], policy: str, cell: str, cisa: str, categ
 def merge_aggregates(parts: list[dict[str, Any]]) -> dict[str, Any]:
     out = new_aggregate()
     for part in parts:
-        for key in ("tenants", "rendered", "unrenderable", "harness", "lane_b_checked", "lane_b_differences"):
+        for key in ("tenants", "rendered", "unrenderable", "harness", "upstream_errors", "invalid_bundles", "lane_b_checked", "lane_b_differences"):
             out[key] += part[key]
         for policy, n in part["lane_b"].items():
             out["lane_b"][policy] = out["lane_b"].get(policy, 0) + n
@@ -91,7 +91,8 @@ def summarise(aggregates: dict[str, dict[str, Any]], *, pins: dict[str, Any], sp
         manual = sorted(p for p, c in per_policy.items() if c.get(MANUAL))
         providers[provider] = {
             "tenants": agg["tenants"], "rendered": agg["rendered"], "unrenderable": agg["unrenderable"],
-            "harness_failures": agg["harness"],
+            "harness_failures": agg["harness"], "upstream_errors": agg["upstream_errors"],
+            "invalid_bundles": agg["invalid_bundles"],
             "lane_b": {"checked": agg["lane_b_checked"], "differences": agg["lane_b_differences"],
                        "policies": dict(sorted(agg["lane_b"].items()))},
             "headline": head,
@@ -125,7 +126,7 @@ def render_markdown(doc: dict[str, Any]) -> str:
         pct = "n/a" if head["agreement"] is None else f"{head['agreement'] * 100:.4f}%"
         lines += [f"## {provider}", "",
                   f"Tenants {block['tenants']} (rendered {block['rendered']}, harness failures "
-                  f"{block['harness_failures']}). Agreement {pct} ({head['agree']} of {head['scored']} scored "
+                  f"{block['harness_failures']}, upstream errors {block['upstream_errors']}, invalid replay bundles {block['invalid_bundles']}). Agreement {pct} ({head['agree']} of {head['scored']} scored "
                   f"judgements); open {head['open']}; lane B differences {block['lane_b']['differences']} "
                   f"over {block['lane_b']['checked']} tenants. Publishable: {'yes' if block['publishable'] else 'no'}.",
                   "", "| category | judgements |", "|---|---|"]
