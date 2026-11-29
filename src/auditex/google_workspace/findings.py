@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from azure_tenant_audit import breach
 from azure_tenant_audit.google_policy_schema import policy_enforced_at
 
 from .collectors import SUBJECT_SCOPE_ADMIN, SUBJECT_SCOPED_COLLECTORS
@@ -1103,6 +1104,7 @@ def build_google_findings(
     *,
     stale_user_days: int = DEFAULT_STALE_USER_DAYS,
     stale_device_days: int = DEFAULT_STALE_DEVICE_DAYS,
+    breach_window_days: int | None = None,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     diagnostics = diagnostics or []
@@ -2394,6 +2396,7 @@ def build_google_findings(
         )
         findings[-1]["evidence_refs"][0]["collector"] = input_collector
 
+    findings.extend(breach.run_rules(normalized_snapshot, provider="gws", now=now, window=breach_window_days))
     findings.extend(issues.findings())
 
     # Evidence whose subject is one admin, not the tenant, says so on every finding built from it.

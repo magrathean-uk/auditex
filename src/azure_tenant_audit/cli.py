@@ -21,6 +21,7 @@ from .auth_runtime import removed_auth_flag
 from .auth_runtime import (
     scrub_command_line as _scrub_command_line,
 )
+from .breach import window_days_arg
 from .break_glass import load_accounts_argument as load_break_glass_accounts
 from .capability_gate import relabel_intune_license_blockers
 from .certificate_auth import (
@@ -272,6 +273,16 @@ def build_parser() -> argparse.ArgumentParser:
             "Essentials window for installing updates. Also read from AUDITEX_STALE_SYNC_DAYS."
         ),
     )
+    parser.add_argument(
+        "--breach-window-days",
+        type=window_days_arg,
+        default=None,
+        help=(
+            "Days back from the run's as-of instant that the breach-sweep rules look (1 to 3650, default 30): how "
+            "recent a credential, domain, rule or grant must be to count. Recorded in the run manifest, so a "
+            "shorter window in a later run is never read as a fix. Not a secret."
+        ),
+    )
     parser.add_argument("--collectors", default=None, help="Comma-separated collectors to run (else AUDIT_COLLECTORS).")
     parser.add_argument("--doh-endpoint", default=None, metavar="URL", help=(
         "DNS-over-HTTPS resolver that dns_posture asks for the tenant's domain names: a plain https:// URL "
@@ -348,6 +359,7 @@ def run_offline(
     fixture_provenance_override: dict[str, Any] | None = None,
     break_glass_accounts: Sequence[str] | None = None,
     stale_sync_days: int | None = None,
+    breach_window_days: int | None = None,
     as_of: datetime | None = None,
     sensitive_users: SensitiveUsers | None = None,
     partner_domains: PartnerDomains | None = None,
@@ -481,7 +493,13 @@ def run_offline(
         result_rows=result_rows,
         diagnostics=diagnostics,
     )
-    findings = build_findings(diagnostics, normalized_snapshot=normalized_snapshot, stale_sync_days=stale_sync_days, now=as_of)
+    findings = build_findings(
+        diagnostics,
+        normalized_snapshot=normalized_snapshot,
+        stale_sync_days=stale_sync_days,
+        breach_window_days=breach_window_days,
+        now=as_of,
+    )
     writer.write_normalized("capability_matrix", {"kind": "capability_matrix", "records": capability_rows})
     writer.write_normalized("coverage_ledger", {"kind": "coverage_ledger", "records": coverage_ledger})
     for name, payload in normalized_snapshot.items():
@@ -538,7 +556,9 @@ def run_offline(
                 "coverage_count": len(coverage_rows),
                 "platform": "m365",
                 "rule_parameters": effective_rule_parameters(
-                    stale_sync_days=stale_sync_days, break_glass_accounts=break_glass_accounts
+                    stale_sync_days=stale_sync_days,
+                    break_glass_accounts=break_glass_accounts,
+                    breach_window_days=breach_window_days,
                 ),
                 "replay_source": replay_source(sample_record["sample"], data=sample_bytes),
             },
@@ -1146,7 +1166,10 @@ def run_live(
     # Waivers are the last step build_findings would take; applying the rows read at the start of
     # the run keeps the file from being read a second time after the tenant calls.
     findings = build_findings(
-        diagnostics, normalized_snapshot=normalized_snapshot, stale_sync_days=getattr(args, "stale_sync_days", None)
+        diagnostics,
+        normalized_snapshot=normalized_snapshot,
+        stale_sync_days=getattr(args, "stale_sync_days", None),
+        breach_window_days=getattr(args, "breach_window_days", None),
     )
     if waiver_rows:
         findings = apply_waivers(findings, waiver_rows)
@@ -1232,7 +1255,9 @@ def run_live(
                 "top_limit": normalize_collection_limit(run_cfg.top_items, default=None),
                 "platform": "m365",
                 "rule_parameters": effective_rule_parameters(
-                    stale_sync_days=getattr(args, "stale_sync_days", None), break_glass_accounts=break_glass_list
+                    stale_sync_days=getattr(args, "stale_sync_days", None),
+                    break_glass_accounts=break_glass_list,
+                    breach_window_days=getattr(args, "breach_window_days", None),
                 ),
             },
         ),
@@ -1312,6 +1337,7 @@ def main(
             until=args.until,
             break_glass_accounts=offline_break_glass,
             stale_sync_days=args.stale_sync_days,
+            breach_window_days=getattr(args, "breach_window_days", None),
             as_of=args.as_of,
             sensitive_users=sensitive_users,
             partner_domains=partner_domains,

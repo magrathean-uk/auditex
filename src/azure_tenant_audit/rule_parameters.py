@@ -20,6 +20,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from . import break_glass, endpoint_posture
+from .breach import WINDOW_PARAMETER as BREACH_WINDOW_PARAMETER
+from .breach import is_breach_rule, window_days
 
 RULE_PARAMETERS_KEY = "rule_parameters"
 RULE_PARAMETERS_SCHEMA_VERSION = "2026-10-22"
@@ -42,6 +44,17 @@ RULE_PARAMETER_NAMES: dict[str, tuple[str, ...]] = {
 BREAK_GLASS_RULE_PREFIX = "ca."
 
 
+def parameter_names(rule_id: str) -> tuple[str, ...]:
+    """The window parameters a rule reads: its listed ones, plus the breach window for every breach rule."""
+    names = RULE_PARAMETER_NAMES.get(rule_id, ())
+    return (*names, BREACH_WINDOW_PARAMETER) if is_breach_rule(rule_id) else names
+
+
+def _larger_is_laxer(name: str) -> bool:
+    """A larger stale window hides more objects. The breach window looks back, so a smaller one hides more."""
+    return name != BREACH_WINDOW_PARAMETER
+
+
 def reads_break_glass_list(rule_id: str) -> bool:
     """Whether a rule's finding depends on the emergency-access list the run was given."""
     return rule_id.startswith(BREAK_GLASS_RULE_PREFIX)
@@ -62,6 +75,7 @@ def effective_rule_parameters(
     stale_sync_days: int | str | None = None,
     stale_guest_days: int | None = None,
     break_glass_accounts: Sequence[str] | str | None = None,
+    breach_window_days: int | None = None,
 ) -> dict[str, Any]:
     """The Microsoft 365 rule parameters in force for a run: the argument, then the environment, then the default."""
     from . import findings
@@ -72,15 +86,19 @@ def effective_rule_parameters(
         "stale_guest_days": findings.stale_guest_days(stale_guest_days),
         "stale_account_days": int(getattr(findings, "_STALE_ACCOUNT_DAYS", 90)),
         BREAK_GLASS_PARAMETER: recorded_break_glass_accounts(break_glass_accounts),
+        BREACH_WINDOW_PARAMETER: window_days(breach_window_days),
     }
 
 
-def google_rule_parameters(*, stale_user_days: int, stale_device_days: int) -> dict[str, Any]:
+def google_rule_parameters(
+    *, stale_user_days: int, stale_device_days: int, breach_window_days: int | None = None
+) -> dict[str, Any]:
     """The Google Workspace rule windows in force for a run."""
     return {
         "schema_version": RULE_PARAMETERS_SCHEMA_VERSION,
         "stale_user_days": int(stale_user_days),
         "stale_device_days": int(stale_device_days),
+        BREACH_WINDOW_PARAMETER: window_days(breach_window_days),
     }
 
 
@@ -112,17 +130,18 @@ def rule_parameter_gap(
     ``rule_parameters_unrecorded:<name>`` when either run did not record the window (the finding may
     have vanished under a laxer one, and nobody can tell), ``rule_parameters_laxer:<name>`` when the
     later run used a larger window. A smaller or equal window judged the same objects as strictly or
-    more strictly, so the finding really is gone.
+    more strictly, so the finding really is gone. The breach window (``breach_window_days``) is the reverse:
+    it is how far back the rules look, so a smaller later window is the laxer one.
 
     A Conditional Access rule (``ca.*``, which exempts the emergency-access accounts) reads ``rule_parameters_unrecorded:break_glass_accounts``
     when either run did not record the list and ``rule_parameters_changed:break_glass_accounts`` when the two
     lists differ: a longer list exempts more principals, so the finding may have vanished because of the list.
     """
-    for name in RULE_PARAMETER_NAMES.get(rule_id, ()):
+    for name in parameter_names(rule_id):
         before, after = _days(baseline, name), _days(current, name)
         if before is None or after is None:
             return f"rule_parameters_unrecorded:{name}"
-        if after > before:
+        if (after > before) if _larger_is_laxer(name) else (after < before):
             return f"rule_parameters_laxer:{name}"
     if reads_break_glass_list(rule_id):
         before_accounts, after_accounts = _accounts(baseline), _accounts(current)

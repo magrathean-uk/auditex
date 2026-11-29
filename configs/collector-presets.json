@@ -77,6 +77,22 @@
       ],
       "exclude": [],
       "plane": "inventory"
+    },
+    "breach-sweep": {
+      "description": "Answer the breach sweep signals: app credentials, consents, inbox rules, Conditional Access, domains, partners and the filtered audit read. Read-only.",
+      "include": [
+        "identity",
+        "app_consent",
+        "app_credentials",
+        "conditional_access",
+        "domains_hybrid",
+        "cross_tenant_access",
+        "mailbox_forwarding",
+        "security",
+        "exchange_policy"
+      ],
+      "exclude": [],
+      "plane": "inventory"
     }
   }
 }

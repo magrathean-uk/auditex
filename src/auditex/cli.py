@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from azure_tenant_audit.auth_runtime import removed_auth_flag
+from azure_tenant_audit.breach import window_days_arg as breach_window_days_arg
 from azure_tenant_audit.cli import AS_OF_HELP, parse_as_of
 from azure_tenant_audit.cli import main as tenant_audit_main
 from azure_tenant_audit.cli_guard import RunArgumentRefusal, guarded_cli, parse_guarded
@@ -363,6 +364,16 @@ def _add_google_findings_args(parser: argparse.ArgumentParser) -> None:
             "google.mobile_device_stale_sync or google.chromeos_device_stale_sync (default 90)."
         ),
     )
+    parser.add_argument(
+        "--breach-window-days",
+        type=breach_window_days_arg,
+        default=30,
+        help=(
+            "Days back from the run's as-of instant that the breach-sweep rules look (1 to 3650, default 30): how "
+            "recent a credential, domain, rule or grant must be to count. Recorded in the run manifest, so a "
+            "shorter window in a later run is never read as a fix. Not a secret."
+        ),
+    )
 
 
 def _build_google_parser() -> argparse.ArgumentParser:
@@ -408,6 +419,7 @@ def _google_config_from_args(args: argparse.Namespace) -> GoogleRunConfig:
         waiver_file=Path(args.waiver_file).expanduser() if getattr(args, "waiver_file", None) else None,
         stale_user_days=getattr(args, "stale_user_days", 90),
         stale_device_days=getattr(args, "stale_device_days", 90),
+        breach_window_days=getattr(args, "breach_window_days", 30),
         doh_endpoint=getattr(args, "doh_endpoint", None),
     )
 
@@ -1452,6 +1464,7 @@ def main(argv: list[str] | None = None) -> int:
                     waiver_file=cfg.waiver_file,
                     stale_user_days=cfg.stale_user_days,
                     stale_device_days=cfg.stale_device_days,
+                    breach_window_days=cfg.breach_window_days,
                     as_of=args.as_of,
                 )
             return run_google_live(cfg, command_line=["auditex", *argv])

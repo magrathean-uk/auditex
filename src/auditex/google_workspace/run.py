@@ -145,6 +145,8 @@ class GoogleRunConfig:
     waiver_file: Path | None = None
     stale_user_days: int = DEFAULT_STALE_USER_DAYS
     stale_device_days: int = DEFAULT_STALE_DEVICE_DAYS
+    # How far back the breach-sweep rules look (--breach-window-days); recorded in rule_parameters.
+    breach_window_days: int = 30
     # The DNS-over-HTTPS resolver for google_dns_posture: this option, else AUDITEX_DOH_ENDPOINT, else Cloudflare.
     doh_endpoint: str | None = None
 
@@ -638,6 +640,7 @@ def _write_google_bundle(
         diagnostics=diagnostics,
         stale_user_days=config.stale_user_days,
         stale_device_days=config.stale_device_days,
+        breach_window_days=config.breach_window_days,
         now=evaluated_at,
     )
     if waiver_rows:
@@ -717,7 +720,9 @@ def _write_google_bundle(
                 "waiver_path": str(config.waiver_file) if config.waiver_file else None,
                 "top_limit": config.top or None,
                 "rule_parameters": google_rule_parameters(
-                    stale_user_days=config.stale_user_days, stale_device_days=config.stale_device_days
+                    stale_user_days=config.stale_user_days,
+                    stale_device_days=config.stale_device_days,
+                    breach_window_days=config.breach_window_days,
                 ),
                 "replay_source": replay,
                 "sample_truncated": bool((normalized_snapshot.get("snapshot") or {}).get("sample_truncated")),
@@ -855,6 +860,7 @@ def run_google_offline(
     waiver_file: Path | None = None,
     stale_user_days: int = DEFAULT_STALE_USER_DAYS,
     stale_device_days: int = DEFAULT_STALE_DEVICE_DAYS,
+    breach_window_days: int = 30,
     as_of: datetime | None = None,
 ) -> int:
     """Replay a Google Workspace sample. ``as_of`` pins the instant date-derived findings are judged at."""
@@ -916,6 +922,7 @@ def run_google_offline(
         waiver_file=waiver_file,
         stale_user_days=stale_user_days,
         stale_device_days=stale_device_days,
+        breach_window_days=breach_window_days,
     ), ids)
     writer = AuditWriter(out, tenant_name=config.tenant_name, run_name=config.run_name)
     # Tenant text is made valid once, here, as the live run does for each collector payload: a lone UTF-16 surrogate

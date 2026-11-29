@@ -1868,6 +1868,8 @@ PRESETS = {
         "google_devices",
         "google_dns_posture",
     ),
+    # google_breach_events lands with the breach-sweep collector; until it is registered the run skips it.
+    "breach-sweep": ("google_directory", "google_gmail_settings", "google_reports", "google_breach_events"),
     "everything": tuple(REGISTRY.keys()),
     "identity": ("google_directory", "google_reports", "google_alert_center", "google_policies",
                  "google_setting_events", "google_sso_assignments"),

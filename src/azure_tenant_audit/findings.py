@@ -11,7 +11,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from . import endpoint_posture, exchange_protection, external_sharing, os_lifecycle
+from . import (
+    breach,
+    endpoint_posture,
+    exchange_protection,
+    external_sharing,
+    os_lifecycle,
+)
 from .attack_graph import (
     TIER0_GRAPH_PERMISSIONS,
     TIER0_ROLE_TEMPLATES,
@@ -3447,6 +3453,7 @@ def _normalized_findings(
     *,
     stale_days: int | None = None,
     stale_sync_days: int | None = None,
+    breach_window_days: int | None = None,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
@@ -3469,6 +3476,7 @@ def _normalized_findings(
     findings.extend(_build_reports_concealed_names_findings(normalized_snapshot))
     findings.extend(_build_risky_signin_findings(normalized_snapshot))
     findings.extend(_build_privilege_event_findings(normalized_snapshot))
+    findings.extend(breach.run_rules(normalized_snapshot, provider="m365", now=now, window=breach_window_days))
     tenant_domains = _tenant_domains(normalized_snapshot)
     accepted_exchange_domains = _accepted_exchange_domains(normalized_snapshot)
 
@@ -4350,6 +4358,7 @@ def build_findings(
     waiver_file: str | Path | None = None,
     stale_guest_days: int | None = None,
     stale_sync_days: int | None = None,
+    breach_window_days: int | None = None,
     now: datetime | None = None,
 ) -> list[dict[str, Any]]:
     # ``now`` pins every date-derived finding (credential expiry, stale sign-in and password age,
@@ -4362,6 +4371,7 @@ def build_findings(
             waiver_file=waiver_file,
             stale_guest_days=stale_guest_days,
             stale_sync_days=stale_sync_days,
+            breach_window_days=breach_window_days,
             now=now,
         )
     finally:
@@ -4376,6 +4386,7 @@ def _build_findings(
     waiver_file: str | Path | None,
     stale_guest_days: int | None,
     stale_sync_days: int | None,
+    breach_window_days: int | None,
     now: datetime | None,
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
@@ -4473,7 +4484,13 @@ def _build_findings(
         findings.append(_finalize_finding(body))
     if normalized_snapshot:
         findings.extend(
-            _normalized_findings(normalized_snapshot, stale_days=stale_guest_days, stale_sync_days=stale_sync_days, now=now)
+            _normalized_findings(
+                normalized_snapshot,
+                stale_days=stale_guest_days,
+                stale_sync_days=stale_sync_days,
+                breach_window_days=breach_window_days,
+                now=now,
+            )
         )
         findings.extend(_build_detection_findings(normalized_snapshot))
     waiver_rows = load_waivers(Path(waiver_file)) if waiver_file else []

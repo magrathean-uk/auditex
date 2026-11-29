@@ -1,0 +1,209 @@
+{
+  "schema_version": "2026-11-29",
+  "description": "Breach sweep signal catalogue: the single list the report block, the synthetic-tenant generator labels and the proof harness read. Rule ids in rule_ids are breach rules shipped in wave 1; planned_rule_ids are wave 2; supporting_rule_ids are existing hygiene rules mapped to the signal as supporting evidence only.",
+  "default_window_days": 30,
+  "signals": [
+    {
+      "id": "m365.app_credential",
+      "provider": "m365",
+      "title": "New secret or certificate on an application or service principal, especially first-party or high-privilege",
+      "wave": 1,
+      "rule_ids": [
+        "breach.first_party_sp_credential",
+        "breach.sp_credential_added",
+        "breach.privileged_app_credential_added"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "application_credential_objects",
+        "service_principal_credential_objects",
+        "service_principals",
+        "application_consents",
+        "role_assignments"
+      ],
+      "parameters": {
+        "microsoft_tenant_ids": [],
+        "first_party_exceptions": []
+      }
+    },
+    {
+      "id": "m365.consent_grant",
+      "provider": "m365",
+      "title": "High-scope OAuth consent to an unverified application",
+      "wave": 1,
+      "rule_ids": [
+        "breach.unverified_app_high_scope_consent"
+      ],
+      "planned_rule_ids": [
+        "breach.consent_granted_recent"
+      ],
+      "supporting_rule_ids": [
+        "app_consent.high_privilege"
+      ],
+      "required_sections": [
+        "application_consents",
+        "service_principals"
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "m365.mail_forwarding_rule",
+      "provider": "m365",
+      "title": "Inbox rules that forward externally or delete and hide mail",
+      "wave": 1,
+      "rule_ids": [
+        "breach.inbox_rule_forward_and_hide",
+        "breach.inbox_rule_obscure_name"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [
+        "mailbox_forwarding.external_inbox_rule",
+        "mailbox_forwarding.hide_from_user",
+        "exchange.mailbox_forwarding_configured",
+        "exchange.transport_external_redirect"
+      ],
+      "required_sections": [
+        "inbox_rule_objects",
+        "mailbox_setting_objects",
+        "exchange_policy_objects"
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "m365.domain_federation",
+      "provider": "m365",
+      "title": "Federated, or recently added or verified, domains",
+      "wave": 1,
+      "rule_ids": [
+        "breach.domain_federation_changed",
+        "breach.domain_added_recent"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "domain_hybrid_objects",
+        "breach_audit_events"
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "m365.ca_exclusion",
+      "provider": "m365",
+      "title": "Recent Conditional Access exclusions",
+      "wave": 1,
+      "rule_ids": [
+        "breach.ca_exclusion_recent"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "policies"
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "m365.partner_relationship",
+      "provider": "m365",
+      "title": "New GDAP or DAP partner relationship",
+      "wave": 2,
+      "rule_ids": [],
+      "planned_rule_ids": [
+        "breach.partner_added_recent"
+      ],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "cross_tenant_partner_objects",
+        "breach_audit_events"
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "m365.cross_tenant_sync",
+      "provider": "m365",
+      "title": "Inbound cross-tenant synchronisation allowed for a partner",
+      "wave": 2,
+      "rule_ids": [],
+      "planned_rule_ids": [
+        "breach.cross_tenant_sync_inbound"
+      ],
+      "supporting_rule_ids": [
+        "cross_tenant_access.auto_user_consent_inbound_enabled",
+        "cross_tenant_access.partner_inbound_no_mfa"
+      ],
+      "required_sections": [
+        "cross_tenant_default_objects",
+        "cross_tenant_partner_objects"
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "gws.dwd_client",
+      "provider": "gws",
+      "title": "Domain-wide delegation client authorised and not removed",
+      "wave": 1,
+      "rule_ids": [
+        "google.breach_dwd_client_authorized"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "google_breach_events"
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "gws.oauth_scope",
+      "provider": "gws",
+      "title": "Unregistered client or Apps Script project holding broad OAuth scopes",
+      "wave": 1,
+      "rule_ids": [
+        "google.breach_unverified_app_broad_scope"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [
+        "google.oauth_high_risk_scope"
+      ],
+      "required_sections": [
+        "google_oauth_grants"
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "gws.gmail_forwarding_filter",
+      "provider": "gws",
+      "title": "Gmail filters that forward externally or hide mail",
+      "wave": 1,
+      "rule_ids": [],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [
+        "google.gmail_filter_external_forwarding",
+        "google.gmail_hidden_forwarding_filter",
+        "google.gmail_external_forwarding"
+      ],
+      "required_sections": [
+        "google_mailbox_settings"
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "gws.super_admin",
+      "provider": "gws",
+      "title": "Recently added super administrators",
+      "wave": 1,
+      "rule_ids": [
+        "google.breach_super_admin_recent"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [
+        "google.admin_privilege_event"
+      ],
+      "required_sections": [
+        "google_users",
+        "google_role_assignments",
+        "google_breach_events"
+      ],
+      "parameters": {}
+    }
+  ]
+}
