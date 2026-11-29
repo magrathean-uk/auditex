@@ -84,7 +84,10 @@ def test_a_repeated_user_id_gives_a_valid_bundle_and_a_customer_pack(tmp_path: P
         {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": False},
         {"id": "u-1", "primaryEmail": "other@example.com", "isAdmin": True, "isEnforcedIn2Sv": False},
     ]))
-    assert rc == 0
+    # Two different accounts under one id cannot be joined (whose roles, whose OU), so the read is a visible gap
+    # (R1b): exit 1 with a users collector issue, never a silent change to the admin checks.
+    assert rc == 1
+    assert "google.collector_issue:google_directory:users" in {item["id"] for item in _findings(run_dir)}
     _assert_valid_with_pack(tmp_path, run_dir)
     users = _records(run_dir, "google_users")
     # Both users are kept; one keeps the bare key, the other is told apart by a content-hash suffix on key and id.

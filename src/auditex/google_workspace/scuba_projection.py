@@ -109,6 +109,7 @@ from .normalize import (
     _policy_settings_read,
     _scuba_read_records,
     org_unit_paths,
+    row_content_key,
 )
 
 GWS_PROJECTION_VERSION = "2026-11-25.4"
@@ -374,7 +375,8 @@ class _Context:
         if self._coverage_index is None:
             index: dict[tuple[str, str], list[dict[str, Any]]] = {}
             for row in rows:
-                if not isinstance(row, dict) or not all(_label(row.get(key)) for key in ("collector", "name")):
+                # A read's name can carry a user's primary address (aliases:<address>), an opaque identity key.
+                if not isinstance(row, dict) or not _label(row.get("collector")) or not identity_key(row.get("name")):
                     return None
                 index.setdefault((row["collector"], row["name"]), []).append(row)
             self._coverage_index = index
@@ -395,7 +397,7 @@ class _Context:
                     return None
                 # Section-scoped and list gaps use different keys.
                 labels = [row[key] for key in ("list", "section") if key in row]
-                if not labels or any(not _label(label) for label in labels):
+                if not labels or any(not identity_key(label) for label in labels):
                     return None
                 index.setdefault(row["collector"], set()).update(labels)
             self._gap_index = index
@@ -1242,6 +1244,8 @@ def _admins(ctx: _Context) -> dict[str, Any]:
     complete = users_whole and ctx.read_ok(raw, _DIRECTORY, "users")
     for row in raw["users"]["value"] if complete else []:
         user_id = row.get("id") if isinstance(row, dict) else None
+        if identity_key(user_id) and user_id in raw_users and row_content_key(raw_users[user_id]) == row_content_key(row):
+            continue  # an identical repeat is the same account, kept once as the normaliser keeps it (GWS-R2)
         if not identity_key(user_id) or user_id in raw_users or not _uninterrupted(row):
             complete = False
             continue

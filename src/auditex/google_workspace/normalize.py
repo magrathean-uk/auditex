@@ -240,17 +240,30 @@ def org_unit_paths(units: list[Any]) -> tuple[dict[str, str | None], dict[str, s
 
 
 def user_read_malformed(directory: dict[str, Any] | None) -> bool:
-    """Whether a listed Directory user cannot be joined: not an object, or an id, primary address or (when given)
-    OU path outside the identity grammar. The projection refuses such a row, so the read must say so."""
+    """Whether the listed Directory users cannot be joined: a row that is not an object or has an id, primary address
+    or (when given) OU path outside the identity grammar, or two different rows sharing an id or (ignoring case) a
+    primary address. The projection refuses such a read, so the read must say so. An identical repeat (a replayed
+    row) is the same account and is kept once, as the record keys keep it (GWS-R2)."""
     users = directory.get("users") if isinstance(directory, dict) else None
     values = users.get("value") if isinstance(users, dict) else None
     if not isinstance(values, list):
         return False
-    return any(
-        not isinstance(row, dict) or not identity_key(row.get("id")) or not identity_key(row.get("primaryEmail"))
-        or "orgUnitPath" in row and not org_unit_path(row["orgUnitPath"])
-        for row in values
-    )
+    distinct: dict[str, dict[str, Any]] = {}
+    for row in values:
+        if (not isinstance(row, dict) or not identity_key(row.get("id")) or not identity_key(row.get("primaryEmail"))
+                or "orgUnitPath" in row and not org_unit_path(row["orgUnitPath"])):
+            return True
+        # Type-sensitive content (``true`` and ``1`` differ) in one pass: Python ``==`` would merge them.
+        distinct.setdefault(row_content_key(row), row)
+    ids = [row["id"] for row in distinct.values()]
+    addresses = [row["primaryEmail"].lower() for row in distinct.values()]
+    return len(set(ids)) != len(ids) or len(set(addresses)) != len(addresses)
+
+
+def row_content_key(row: Any) -> str:
+    """A type-sensitive, order-independent text for a raw row, so an identical repeat is recognised exactly
+    (``true`` and ``1`` stay different, as JSON keeps them)."""
+    return json.dumps(row, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
 
 
 def _org_unit_topology(
@@ -417,10 +430,12 @@ def _event_org_units(directory: dict[str, Any], unit_ids: set[str]) -> dict[str,
             if unit_id in seen_ids:
                 return {}
             seen_ids.add(unit_id)
-            if isinstance(name := unit.get("name"), str) and name and name == name.strip():
+            # Names and paths are identity keys matched exactly: edge whitespace (a trailing line separator) is
+            # part of the label the Reports event carries too.
+            if identity_key(name := unit.get("name")):
                 by_name[name].add(unit_id)
                 named_ids.add(unit_id)
-            if isinstance(path := unit.get("orgUnitPath"), str) and path.startswith("/") and path == path.strip():
+            if org_unit_path(path := unit.get("orgUnitPath")):
                 by_path[path].add(unit_id)
     if named_ids == unit_ids:
         for label, ids in by_name.items():
