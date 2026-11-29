@@ -176,6 +176,104 @@ def audit_activities(provider: str = "m365") -> tuple[str, ...]:
     return tuple(names)
 
 
+# Entra keeps directory audit events 7 days on Free and 30 days on P1/P2
+# (https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-reports-data-retention).
+# An unknown licence reads as the conservative 7.
+ENTRA_FREE_RETENTION_DAYS = 7
+ENTRA_PREMIUM_RETENTION_DAYS = 30
+_PREMIUM_PLANS = frozenset({"AAD_PREMIUM", "AAD_PREMIUM_P2"})
+
+
+def entra_retention_days(licensing: Any) -> int:
+    """Directory-audit retention in days from the ``licensing`` payload: 30 for an Entra P1/P2 plan, else 7.
+
+    A missing, failed or unreadable ``subscribedSkus`` read is an unknown licence and reads as 7, never 30.
+    """
+    section = licensing.get("subscribedSkus") if isinstance(licensing, Mapping) else None
+    if not isinstance(section, Mapping) or section.get("error") or not isinstance(section.get("value"), list):
+        return ENTRA_FREE_RETENTION_DAYS
+    for sku in section["value"]:
+        plans = sku.get("servicePlans") if isinstance(sku, Mapping) else None
+        for plan in plans if isinstance(plans, list) else ():
+            if (
+                isinstance(plan, Mapping)
+                and str(plan.get("servicePlanName") or "").upper() in _PREMIUM_PLANS
+                and str(plan.get("provisioningStatus") or "").lower() != "disabled"
+            ):
+                return ENTRA_PREMIUM_RETENTION_DAYS
+    return ENTRA_FREE_RETENTION_DAYS
+
+
+# Modified properties whose old and new values the breach sweep keeps (domain authentication and federation, and the
+# Conditional Access policy). Every other modified property keeps its name only: values can carry secrets or content.
+BREACH_AUDIT_VALUE_PROPERTIES = frozenset(
+    {
+        "authenticationtype",
+        "issueruri",
+        "passivelogonuri",
+        "activelogonuri",
+        "federationbrandname",
+        "conditionalaccesspolicy",
+    }
+)
+BREACH_AUDIT_VALUE_LIMIT = 256
+
+
+def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
+    """A directory-audit row cut to the fields the breach rules read, or ``None`` for a row with no id.
+
+    Kept: id, time, activity name, category, result, the initiator's ids, each target's id and its modified property
+    names, and old/new values only for :data:`BREACH_AUDIT_VALUE_PROPERTIES` (cut to :data:`BREACH_AUDIT_VALUE_LIMIT`).
+    Dropped: user principal names, display names, IP addresses, additional details and every other value. Applied
+    before the raw write, so raw evidence and the offline sample copy never hold more than the normalised section.
+    """
+    if not isinstance(item, Mapping) or not item.get("id"):
+        return None
+    out: dict[str, Any] = {
+        key: item[key]
+        for key in ("id", "activityDateTime", "activityDisplayName", "category", "result")
+        if isinstance(item.get(key), str)
+    }
+    initiated = item.get("initiatedBy") if isinstance(item.get("initiatedBy"), Mapping) else {}
+    kept_initiator: dict[str, Any] = {}
+    for kind, fields in (("user", ("id",)), ("app", ("servicePrincipalId", "appId"))):
+        actor = initiated.get(kind) if isinstance(initiated.get(kind), Mapping) else None
+        if actor is not None:
+            kept_initiator[kind] = {f: actor[f] for f in fields if isinstance(actor.get(f), str)}
+    if kept_initiator:
+        out["initiatedBy"] = kept_initiator
+    targets: list[dict[str, Any]] = []
+    for target in item.get("targetResources") or []:
+        if not isinstance(target, Mapping):
+            continue
+        entry: dict[str, Any] = {"id": target["id"]} if isinstance(target.get("id"), str) else {}
+        props: list[dict[str, Any]] = []
+        for prop in target.get("modifiedProperties") or []:
+            if not isinstance(prop, Mapping) or not prop.get("displayName"):
+                continue
+            name = str(prop["displayName"])
+            kept: dict[str, Any] = {"displayName": name}
+            if name.replace(" ", "").lower() in BREACH_AUDIT_VALUE_PROPERTIES:
+                for field in ("oldValue", "newValue"):
+                    if isinstance(prop.get(field), str):
+                        kept[field] = prop[field][:BREACH_AUDIT_VALUE_LIMIT]
+            props.append(kept)
+        if props:
+            entry["modifiedProperties"] = props
+        targets.append(entry)
+    if targets:
+        out["targetResources"] = targets
+    return out
+
+
+def sanitise_audit_section(section: Any) -> Any:
+    """``section`` with every ``value`` row passed through :func:`sanitise_audit_row` (rows with no id are dropped)."""
+    if not isinstance(section, dict) or not isinstance(section.get("value"), list):
+        return section
+    rows = [sanitise_audit_row(item) for item in section["value"]]
+    return {**section, "value": [row for row in rows if row is not None]}
+
+
 def _load_rule_modules() -> None:
     """Import every rule module in this package so its ``register`` calls run (once, at the end of this module)."""
     import importlib

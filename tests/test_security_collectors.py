@@ -46,6 +46,10 @@ class _SecurityClient:
 
 
 def test_security_collector_collects_sign_ins_and_directory_audits_and_time_filters() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    # Inside the 7-day directory-audit retention a tenant of unknown licence is assumed to have.
+    since, until = [(datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ") for days in (3, 2)]
     client = _SecurityClient()
     collector = SecurityCollector()
 
@@ -53,8 +57,8 @@ def test_security_collector_collects_sign_ins_and_directory_audits_and_time_filt
         {
             "client": client,
             "top": 250,
-            "since": "2026-04-01T00:00:00Z",
-            "until": "2026-04-02T00:00:00Z",
+            "since": since,
+            "until": until,
             "audit_logger": None,
         }
     )
@@ -62,8 +66,8 @@ def test_security_collector_collects_sign_ins_and_directory_audits_and_time_filt
     assert result.status == "ok"
     assert result.payload["signIns"]["value"][0]["id"] == "si-1"
     assert result.payload["directoryAudits"]["value"][0]["id"] == "da-1"
-    assert "createdDateTime ge 2026-04-01T00:00:00Z" in client.calls["/auditLogs/signIns"]["$filter"]
-    assert "activityDateTime ge 2026-04-01T00:00:00Z" in client.calls["/auditLogs/directoryAudits"]["$filter"]
+    assert "createdDateTime ge " + since in client.calls["/auditLogs/signIns"]["$filter"]
+    assert "activityDateTime ge " + since in client.calls["/auditLogs/directoryAudits"]["$filter"]
 
 
 def test_security_collector_marks_partial_when_directory_audits_are_blocked() -> None:
