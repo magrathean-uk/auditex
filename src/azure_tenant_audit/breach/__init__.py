@@ -38,6 +38,8 @@ KNOWN_SECTIONS: dict[str, frozenset[str]] = {
             "application_credential_objects",
             "applications",
             "breach_audit_events",
+            "break_glass_assessment",
+            "conditional_access_graph",
             "cross_tenant_default_objects",
             "cross_tenant_partner_objects",
             "domain_hybrid_objects",

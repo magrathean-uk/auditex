@@ -569,10 +569,10 @@
   "dns_posture.dmarc_multiple_records": {
     "risk_rating": "high",
     "description": "More than one DMARC (v=DMARC1) TXT record is published at _dmarc.<domain>.",
-    "impact": "RFC 7489 \u00a76.6.3 says a receiver that finds more than one DMARC record applies no DMARC policy, so the domain is treated as having none and spoofed mail is not quarantined or rejected.",
+    "impact": "RFC 7489 §6.6.3 says a receiver that finds more than one DMARC record applies no DMARC policy, so the domain is treated as having none and spoofed mail is not quarantined or rejected.",
     "remediation": "Keep one DMARC record with the intended policy (p=quarantine or p=reject) and remove the other v=DMARC1 TXT records at _dmarc.<domain>.",
     "references": [
-      "RFC 7489 \u00a76.6.3"
+      "RFC 7489 §6.6.3"
     ],
     "control_ids": [
       "AUDITEX-DNS-DMARC-MULTIPLE"
@@ -1527,5 +1527,47 @@
       "AUDITEX-BREACH-DOMAIN-ADDED"
     ],
     "expected_value": "No domain added or verified in the breach window, other than a planned one."
+  },
+  "breach.inbox_rule_forward_and_hide": {
+    "risk_rating": "high",
+    "description": "An enabled inbox rule forwards mail to an external recipient and also deletes it or hides it from the user.",
+    "impact": "Forward-and-hide rules are the classic business-email-compromise persistence: the attacker receives copies while the owner sees nothing.",
+    "remediation": "Disable the rule, treat the mailbox as compromised (reset credentials, revoke sessions, review sign-ins and sent mail), and review recent inbox-rule changes in the audit log.",
+    "references": [
+      "Microsoft 365 BEC investigation playbook",
+      "MITRE ATT&CK T1564.008"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-MAIL-FORWARD-HIDE"
+    ],
+    "expected_value": "No enabled inbox rule forwards externally and hides or deletes mail."
+  },
+  "breach.inbox_rule_obscure_name": {
+    "risk_rating": "medium",
+    "description": "An enabled inbox rule deletes or hides mail and has an empty name or one made only of punctuation and whitespace.",
+    "impact": "An unreadable rule name is how attackers keep a hiding rule from standing out in the user's rule list.",
+    "remediation": "Open the rule, confirm with the mailbox owner that they created it, and disable it otherwise; check the mailbox for compromise.",
+    "references": [
+      "Microsoft 365 BEC investigation playbook",
+      "MITRE ATT&CK T1564.008"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-MAIL-OBSCURE-NAME"
+    ],
+    "expected_value": "No enabled delete or hide rule has an empty or unreadable name."
+  },
+  "breach.ca_exclusion_recent": {
+    "risk_rating": "medium",
+    "description": "An enforced Conditional Access policy that grants or blocks was modified within the breach window and excludes at least one user, group or role that is not an emergency-access account.",
+    "impact": "An attacker with policy rights can exclude an account from MFA or blocking. A modification time cannot show whether the exclusion itself is new, so this is a prompt to check, not proof.",
+    "remediation": "Review the policy's change history in the audit log, confirm each exclusion is approved and time-bound, and remove any that is not. Waive the finding id when the edit was planned.",
+    "references": [
+      "Microsoft Entra Conditional Access: users and groups",
+      "MITRE ATT&CK T1556.009"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-CA-EXCLUSION-RECENT"
+    ],
+    "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals."
   }
 }
