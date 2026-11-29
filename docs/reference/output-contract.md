@@ -422,14 +422,16 @@ does a run that collected none of the evidence any signal reads. A bundle withou
 | Key | Meaning |
 |---|---|
 | `window_days` | The breach window used (`--breach-window-days`, default 30). |
-| `audit_span` | `window_start`, `window_end`, `days` and `complete` of the audit-log read, or null when the run had none. |
-| `counts` | Signals by status: `found`, `clear`, `not_assessed`. |
+| `audit_span` | `window_start`, `window_end`, `days` (whole days covered), `complete`, and when the log's retention is known `covered_start` and `retention_days`, of the audit-log read; null when the run had none. |
+| `counts` | Signals by status: `found`, `clear`, `partial`, `not_assessed`. |
 | `signals[]` | `id`, `provider` (`m365` or `gws`), `title`, `wave`, `status`, `reason`, `finding_count`, `finding_ids` (first 10), `supporting_finding_ids` (first 10), `limits`. |
 
 `status` is `found` when a breach rule of the signal has an open finding (a signal with no breach rule of its own uses
-its mapped hygiene rules), `clear` only when every section the signal reads was collected completely, and otherwise
-`not_assessed` with a `reason` (`collector_not_run`, `collector_blocked:<c>`, `collector_partial:<c>`, `section_absent`,
-`audit_span_short:<days>`, `subject_scoped`, `wave_2_planned`). `auditex_summarize_run` lifts the block to the top level
+its mapped hygiene rules); `clear` only when every section and audit stream the signal needs was read in full for the
+window; `partial` when it was judged on less than asked (`retention_limited:<days>`, `activity_stream_missing`,
+`audit_span_short:<days>`, `collector_partial:<c>`, `collection_truncated`, `events_read_incomplete`); otherwise
+`not_assessed` (`collector_not_run`, `collector_blocked:<c>`, `section_absent`, `invalid_window`, `subject_scoped`,
+`wave_2_planned` and the per-rule reasons listed in the guide). `auditex_summarize_run` lifts the block to the top level
 of its result and never drops it; under the 48 KB cap it keeps each signal's id, status and reason. The Markdown and
 HTML reports render it as the `breach_sweep` section (`configs/report-sections.json`). See
 [the breach sweep guide](../guides/breach-sweep.md).

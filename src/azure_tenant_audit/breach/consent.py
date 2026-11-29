@@ -15,6 +15,7 @@ from ..resources import resolve_resource_path
 from . import catalogue, register
 
 SIGNAL_ID = "m365.consent_grant"
+RULE_ID = "breach.unverified_app_high_scope_consent"
 RISKY_PERMISSIONS_PATH = "configs/risky-delegated-permissions.json"
 EXTRA_HIGH_SCOPES = frozenset({"Mail.Send", "full_access_as_user", "EWS.AccessAsUser.All"})
 HIGH_RISK_LEVELS = frozenset({"High", "Critical"})
@@ -68,6 +69,15 @@ def _own_tenants(snapshot: dict[str, Any], owners: dict[str, str]) -> set[str]:
         for record in _records(snapshot, "service_principals") + _records(snapshot, "service_principal_credential_objects")
         if str(record.get("app_id") or "").lower() in registered and str(record.get("id")) in owners
     }
+
+
+def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
+    """Rule id to why it could not judge. Delegated grants with no registered application read (no own tenant to
+    tell a third party from) cannot be judged, and the rule raises nothing: that is a gap, not a clean read."""
+    grants = [row for row in _records(snapshot, "application_consents") if row.get("source_name") in (None, "oauth2PermissionGrants")]
+    if grants and not _own_tenants(snapshot, _owner_tenants(snapshot)):
+        return {RULE_ID: "own_tenant_unknown"}
+    return {}
 
 
 @register

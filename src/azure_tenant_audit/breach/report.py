@@ -1,17 +1,21 @@
 """The ``breach_sweep`` block of the report pack: one answer per catalogue signal.
 
-Every signal of the provider reads exactly one of three statuses:
+Every signal of the provider reads exactly one of four statuses:
 
 * ``found``: a breach rule of the signal raised a finding (the signal has no wave 1 rule of its own: a mapped hygiene
   rule did). Waived findings do not count.
-* ``clear``: every section the signal reads was collected completely and nothing was raised.
-* ``not_assessed``: something the signal needs is missing or incomplete; ``reason`` says what. Absence of evidence is
-  never reported as clear.
+* ``clear``: every section and audit stream the signal needs was read in full for the window and nothing was raised.
+* ``partial``: the signal was judged on less than was asked (a read cut short, a window longer than the log keeps, a
+  missing audit stream, a collector that finished partially). ``reason`` says what; it is never read as clear.
+* ``not_assessed``: the signal could not be judged at all (collector not run, blocked or failed, section or window
+  absent). ``reason`` says what.
 
-Reasons: ``collector_not_run``, ``collector_blocked:<collector>``, ``collector_partial:<collector>``,
-``section_absent``, ``audit_span_short:<days>``, ``subject_scoped`` and ``wave_2_planned``. A found signal keeps
-the same gaps in ``limits``, so a reader sees what the run could not read. Nothing here reads a tenant: the block is
-built from the catalogue, the findings, the coverage ledger and the normalised snapshot.
+Where each status comes from, with no second opinion: the coverage ledger (collector ran, was blocked, partial); the
+per-rule ``gaps`` and ``partials`` of the rule modules (audit streams, retention, hidden inbox-rule state, Conditional
+Access modified time, consent ownership); and, for Google Workspace, the ``google_breach_events`` read state (bounds,
+``complete``, ``removal_stream_complete``). A found signal keeps the same gaps in ``limits``, so a reader sees what the
+run could not read. Nothing here reads a tenant: the block is built from the catalogue, the findings, the coverage
+ledger and the normalised snapshot.
 """
 from __future__ import annotations
 
@@ -19,43 +23,54 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from . import DEFAULT_WINDOW_DAYS, catalogue
+from . import DEFAULT_WINDOW_DAYS, catalogue, conditional_access, consent, domains, mail
+from ._build import parse_time as _build_parse_time
 
 STATUS_FOUND = "found"
 STATUS_CLEAR = "clear"
+STATUS_PARTIAL = "partial"
 STATUS_NOT_ASSESSED = "not_assessed"
+STATUSES = (STATUS_FOUND, STATUS_CLEAR, STATUS_PARTIAL, STATUS_NOT_ASSESSED)
 
-# The collector that writes each normalised section a signal names. A section exists in the snapshot whether or not
-# its collector ran, so the coverage ledger, not the section, says what was read.
-SECTION_COLLECTORS: dict[str, dict[str, str]] = {
+# The collectors that write each normalised section a signal names; the signal needs every one of them. A section
+# is left out of the snapshot when it is empty, so the coverage ledger, not the section, says what was read.
+SECTION_COLLECTORS: dict[str, dict[str, tuple[str, ...]]] = {
     "m365": {
-        "application_consents": "app_consent",
-        "application_credential_objects": "app_credentials",
-        "breach_audit_events": "security",
-        "cross_tenant_default_objects": "cross_tenant_access",
-        "cross_tenant_partner_objects": "cross_tenant_access",
-        "domain_hybrid_objects": "domains_hybrid",
-        "exchange_policy_objects": "exchange_policy",
-        "inbox_rule_objects": "mailbox_forwarding",
-        "mailbox_setting_objects": "mailbox_forwarding",
-        "policies": "conditional_access",
-        "role_assignments": "identity",
-        "service_principal_credential_objects": "app_credentials",
-        "service_principals": "app_consent",
+        "application_consents": ("app_consent",),
+        "application_credential_objects": ("app_credentials",),
+        "breach_audit_events": ("security",),
+        "break_glass_assessment": ("conditional_access", "identity"),
+        "conditional_access_graph": ("conditional_access",),
+        "cross_tenant_default_objects": ("cross_tenant_access",),
+        "cross_tenant_partner_objects": ("cross_tenant_access",),
+        "domain_hybrid_objects": ("domains_hybrid",),
+        "exchange_policy_objects": ("exchange_policy",),
+        "inbox_rule_objects": ("mailbox_forwarding",),
+        "mailbox_setting_objects": ("mailbox_forwarding",),
+        "role_assignments": ("identity",),
+        "service_principal_credential_objects": ("app_credentials",),
+        "service_principals": ("identity", "app_consent"),
     },
     "gws": {
-        "google_breach_events": "google_breach_events",
-        "google_mailbox_settings": "google_gmail_settings",
-        "google_oauth_grants": "google_directory",
-        "google_role_assignments": "google_directory",
-        "google_users": "google_directory",
+        "google_breach_events": ("google_breach_events",),
+        "google_mailbox_settings": ("google_gmail_settings",),
+        "google_oauth_grants": ("google_directory",),
+        "google_role_assignments": ("google_directory",),
+        "google_users": ("google_directory",),
     },
 }
-# Sections that come from a bounded audit-log read: their read-state record says how far back the run could see.
+# Sections written from a bounded audit-log read: a record of the section, not the ledger, says how far it read.
 AUDIT_SECTIONS = {"m365": "breach_audit_events", "gws": "google_breach_events"}
+GWS_READ_STATE = "google_breach_events_read_state"
+M365_WINDOW_RECORD = "breach_audit_window"
+# Rule modules that name, per rule, what they could not judge; their section_absent is the ledger's to decide because
+# an empty section is not written to the snapshot.
+_RULE_GAPS = (mail.gaps, conditional_access.gaps, consent.gaps)
 # A Gmail signal read as the delegated admin only is one mailbox, not the tenant (see normalize ``subject_scope``).
 SUBJECT_SCOPED = {"gws": {"google_mailbox_settings": "google_gmail_settings"}}
 SUBJECT_SCOPE_ADMIN = "admin"
+# Sections whose own error records mean part of a section could not be read.
+SECTION_ERRORS = {"gws": {"google_oauth_grants": ("google_oauth_grant_errors", "oauth_grants_unreadable")}}
 
 # Limits a reader must know whatever the run found. Short stable codes; docs/guides/breach-sweep.md explains each.
 STATIC_LIMITS: dict[str, list[str]] = {
@@ -65,7 +80,6 @@ STATIC_LIMITS: dict[str, list[str]] = {
     "gws.super_admin": ["audit_retention_about_6_months"],
 }
 _PROVIDER_FOR_PLATFORM = {"m365": "m365", "google_workspace": "gws"}
-_COMPLETE_PREFIXES = ("complete", "ok")
 # Finding ids listed per signal; ``finding_count`` is the full number, so the block stays small on a noisy tenant.
 MAX_LISTED_FINDINGS = 10
 
@@ -82,87 +96,142 @@ def _records(snapshot: Mapping[str, Any], section: str) -> list[dict[str, Any]] 
     return [dict(item) for item in rows if isinstance(item, Mapping)] if isinstance(rows, list) else None
 
 
-def _parse_time(value: Any) -> datetime | None:
-    if not isinstance(value, str) or not value:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+def _iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _ledger_status(ledger: list[dict[str, Any]], collector: str) -> str:
-    """``ok``, ``not_run``, ``blocked`` or ``partial`` for a collector, from its coverage-ledger row."""
+    """``ok``, ``partial``, ``blocked``, ``failed`` or ``not_run`` for a collector, from its coverage-ledger row."""
     for row in ledger:
         if row.get("collector") == collector:
             status = str(row.get("coverage_status") or "")
-            if status.startswith(_COMPLETE_PREFIXES):
+            if status.startswith("complete"):
                 return "ok"
             if status == "partial_success":
                 return "partial"
             if status == "blocked_permission":
                 return "blocked"
+            if status == "failed_runtime":
+                return "failed"
             return "not_run"
     return "not_run"
 
 
 def _audit_span(snapshot: Mapping[str, Any], provider: str) -> dict[str, Any] | None:
-    """What the audit-log read covered: ``window_start``, ``window_end`` and whole ``days`` from the section's
-    read-state record; None when there is no such record or its times do not parse."""
-    section = AUDIT_SECTIONS[provider]
-    for record in _records(snapshot, section) or []:
-        if str(record.get("kind") or "").endswith("_read_state"):
-            start, end = _parse_time(record.get("window_start")), _parse_time(record.get("window_end"))
-            if start is None or end is None or end < start:
-                return None
-            return {
-                "window_start": start.isoformat().replace("+00:00", "Z"),
-                "window_end": end.isoformat().replace("+00:00", "Z"),
-                "days": (end - start).days,
-                "complete": record.get("complete") is not False,
-            }
-    return None
+    """What the audit-log read covered, from the section's own record; None when there is none or it cannot be read.
+
+    ``window_start`` and ``window_end`` are the bounds asked for; ``days`` is the whole days actually covered (from
+    ``covered_start`` when the log keeps less than the window); ``complete`` is true only for a read with no gap.
+    """
+    rows = _records(snapshot, AUDIT_SECTIONS[provider]) or []
+    if provider == "m365":
+        record = next((row for row in rows if row.get("kind") == M365_WINDOW_RECORD), None)
+        if record is None or record.get("state") == "not_assessed":
+            return None
+        complete = record.get("state") == "read"
+    else:
+        record = next((row for row in reversed(rows) if row.get("kind") == GWS_READ_STATE), None)
+        if record is None:
+            return None
+        complete = record.get("complete") is True
+    start, end = _build_parse_time(record.get("window_start")), _build_parse_time(record.get("window_end"))
+    covered = _build_parse_time(record.get("covered_start")) or start
+    if start is None or end is None or end <= start or covered is None:
+        return None
+    span: dict[str, Any] = {
+        "window_start": _iso(start),
+        "window_end": _iso(end),
+        "days": max((end - covered).days, 0),
+        "complete": complete,
+    }
+    retention = record.get("retention_days")
+    if isinstance(retention, int) and not isinstance(retention, bool):
+        span["covered_start"], span["retention_days"] = _iso(covered), retention
+    return span
 
 
-def _gaps(
-    signal: Mapping[str, Any], snapshot: Mapping[str, Any], ledger: list[dict[str, Any]], window: int,
-    span: Mapping[str, Any] | None,
-) -> list[str]:
+def _section_gaps(
+    signal: Mapping[str, Any], snapshot: Mapping[str, Any], ledger: list[dict[str, Any]], hard: list[str], soft: list[str],
+) -> None:
+    """Coverage-ledger and section gaps: a collector that did not run, was blocked or failed is a hard gap; one that
+    finished partially is a soft gap. An empty section is absent from the snapshot, so a section the ledger shows read
+    in full counts as read, empty; with no ledger at all only a present section does."""
     provider = signal["provider"]
-    collectors = SECTION_COLLECTORS[provider]
-    gaps: list[str] = []
+    mapping = SECTION_COLLECTORS[provider]
+    audit = AUDIT_SECTIONS[provider]
+    scope = (snapshot.get("snapshot") or {}).get("subject_scope") if isinstance(snapshot.get("snapshot"), Mapping) else None
 
-    def add(reason: str) -> None:
-        if reason not in gaps:
-            gaps.append(reason)
+    def add(bucket: list[str], reason: str) -> None:
+        if reason not in bucket:
+            bucket.append(reason)
 
     for section in signal.get("required_sections") or []:
-        collector = collectors.get(section)
-        state = _ledger_status(ledger, collector) if ledger and collector else "ok"
-        if state == "not_run":
-            add("collector_not_run")
-        elif _records(snapshot, section) is None:
-            add("section_absent")
-        elif state == "blocked":
-            add(f"collector_blocked:{collector}")
-        elif state == "partial":
-            add(f"collector_partial:{collector}")
-        collector_scope = SUBJECT_SCOPED.get(provider, {}).get(section)
-        scope = (snapshot.get("snapshot") or {}).get("subject_scope") if isinstance(snapshot.get("snapshot"), Mapping) else None
-        if collector_scope and isinstance(scope, Mapping) and scope.get(collector_scope) == SUBJECT_SCOPE_ADMIN:
-            add("subject_scoped")
-    audit = AUDIT_SECTIONS[provider]
-    if audit in (signal.get("required_sections") or []) and not any(
-        gap in ("collector_not_run", "section_absent") or gap.startswith("collector_") for gap in gaps
-    ):
-        if span is None:
-            add("section_absent")
-        elif not span["complete"]:
-            add(f"collector_partial:{collectors[audit]}")
-        elif span["days"] < window:
-            add(f"audit_span_short:{span['days']}")
-    return gaps
+        collectors = mapping.get(section)
+        if collectors is None:
+            add(hard, "section_unmapped")
+            continue
+        states = [_ledger_status(ledger, name) if ledger else "unknown" for name in collectors]
+        broken = False
+        for name, state in zip(collectors, states, strict=True):
+            if state == "not_run":
+                add(hard, "collector_not_run")
+            elif state in ("blocked", "failed"):
+                add(hard, f"collector_{state}:{name}")
+            elif state == "partial" and section != audit:
+                add(soft, f"collector_partial:{name}")
+                continue
+            else:
+                continue
+            broken = True
+        if not broken and _records(snapshot, section) is None and (section == audit or "unknown" in states):
+            add(hard, "section_absent")
+        errors = SECTION_ERRORS.get(provider, {}).get(section)
+        if errors and _records(snapshot, errors[0]):
+            add(soft, errors[1])
+        owner = SUBJECT_SCOPED.get(provider, {}).get(section)
+        if owner and isinstance(scope, Mapping) and scope.get(owner) == SUBJECT_SCOPE_ADMIN:
+            add(hard, "subject_scoped")
+
+
+def _rule_gaps(
+    signal: Mapping[str, Any], snapshot: Mapping[str, Any], window: int, hard: list[str], soft: list[str], limits: list[str],
+) -> None:
+    """The rule modules' own per-rule gaps and partials. A signal whose every rule could not be judged is a hard gap;
+    one with some rules judged and some not is a soft gap, and each rule's reason is kept in ``limits``."""
+    rule_ids = list(signal.get("rule_ids") or [])
+    snap = dict(snapshot)
+    gapped: dict[str, str] = {}
+    for source in (domains.gaps, *_RULE_GAPS):
+        for rule_id, reason in source(snap).items():
+            # An empty section is not written, so a rule module cannot tell empty from absent: the ledger decides.
+            if rule_id in rule_ids and (reason != "section_absent" or source is domains.gaps):
+                gapped.setdefault(rule_id, reason)
+    soft_by_rule = {rule: reason for rule, reason in domains.partials(snap, window_days=window).items() if rule in rule_ids}
+    for rule_id, reason in {**soft_by_rule, **gapped}.items():
+        limits.append(f"{rule_id}:{reason}")
+    if rule_ids and len(gapped) == len(rule_ids):
+        hard.extend(reason for reason in dict.fromkeys(gapped.values()) if reason not in hard)
+    else:
+        soft.extend(reason for reason in dict.fromkeys([*gapped.values(), *soft_by_rule.values()]) if reason not in soft)
+
+
+def _gws_events(
+    snapshot: Mapping[str, Any], span: Mapping[str, Any] | None, window: int, hard: list[str], soft: list[str], limits: list[str],
+) -> None:
+    """The Google breach-event read state: bounds, whole-read completeness and the removal stream."""
+    rows = _records(snapshot, AUDIT_SECTIONS["gws"]) or []
+    state = next((row for row in reversed(rows) if row.get("kind") == GWS_READ_STATE), None)
+    if state is None:
+        return  # the section gap already says why
+    if span is None:
+        hard.append("window_unreadable")
+        return
+    if state.get("complete") is not True:
+        soft.append("events_read_incomplete")
+    if state.get("removal_stream_complete") is not True:
+        limits.append("removal_stream_incomplete")
+    if span["days"] < window:
+        soft.append(f"audit_span_short:{span['days']}")
 
 
 def _finding_ids(findings: list[dict[str, Any]], rule_ids: list[str]) -> list[str]:
@@ -199,14 +268,24 @@ def build_breach_sweep(
         # A planned signal answers nothing yet: its mapped hygiene findings are context only.
         deciding = [] if planned else _finding_ids(open_findings, supporting if mapping_only else rule_ids)
         context = [] if mapping_only and not planned else _finding_ids(open_findings, supporting)
-        gaps = [] if planned else _gaps(signal, snapshot, ledger, window, span)
-        limits = [*gaps, *STATIC_LIMITS.get(signal["id"], [])]
+        hard: list[str] = []
+        soft: list[str] = []
+        rule_limits: list[str] = []
+        if not planned:
+            _section_gaps(signal, snapshot, ledger, hard, soft)
+            if provider == "m365":
+                _rule_gaps(signal, snapshot, window, hard, soft, rule_limits)
+            elif AUDIT_SECTIONS[provider] in (signal.get("required_sections") or []):
+                _gws_events(snapshot, span, window, hard, soft, rule_limits)
+        limits = list(dict.fromkeys([*hard, *soft, *rule_limits, *STATIC_LIMITS.get(signal["id"], [])]))
         if planned:
             status, reason = STATUS_NOT_ASSESSED, "wave_2_planned"
         elif deciding:
             status, reason = STATUS_FOUND, None
-        elif gaps:
-            status, reason = STATUS_NOT_ASSESSED, gaps[0]
+        elif hard:
+            status, reason = STATUS_NOT_ASSESSED, hard[0]
+        elif soft:
+            status, reason = STATUS_PARTIAL, soft[0]
         else:
             status, reason = STATUS_CLEAR, None
         rows.append(
@@ -225,7 +304,7 @@ def build_breach_sweep(
         )
     if all(row["reason"] in ("collector_not_run", "wave_2_planned") for row in rows):
         return None
-    counts = {key: sum(1 for row in rows if row["status"] == key) for key in (STATUS_FOUND, STATUS_CLEAR, STATUS_NOT_ASSESSED)}
+    counts = {key: sum(1 for row in rows if row["status"] == key) for key in STATUSES}
     return {"window_days": window, "audit_span": span, "counts": counts, "signals": rows}
 
 
@@ -239,7 +318,8 @@ def render_markdown_lines(block: Mapping[str, Any]) -> list[str]:
         "## Breach sweep",
         "",
         f"Window: {block.get('window_days')} days. Found {counts.get('found', 0)}, clear {counts.get('clear', 0)}, "
-        f"not assessed {counts.get('not_assessed', 0)}. Not assessed is not clear.",
+        f"partial {counts.get('partial', 0)}, not assessed {counts.get('not_assessed', 0)}. "
+        "Partial and not assessed are not clear.",
         "",
     ]
     span = block.get("audit_span")

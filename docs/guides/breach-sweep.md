@@ -25,11 +25,20 @@ Each signal has a `status`:
 |---|---|
 | `found` | A breach rule of the signal raised a finding, listed in `finding_ids`. A waived finding no longer counts. |
 | `clear` | Everything the signal reads was collected completely and nothing was raised. |
-| `not_assessed` | Something the signal needs is missing or incomplete. `reason` says what. This is never "clear". |
+| `partial` | The signal was judged on less than was asked: a window longer than the log keeps, a missing or failed audit stream, a read cut at its cap, a collector that finished partially. `reason` says what. This is never "clear". |
+| `not_assessed` | The signal could not be judged: the collector did not run, was blocked or failed, the section or audit window is absent, or a rule could not tell (hidden inbox-rule state, no Conditional Access modified time, no own tenant for consents). `reason` says what. This is never "clear". |
 
-Reasons: `collector_not_run`, `collector_blocked:<collector>`, `collector_partial:<collector>`, `section_absent`,
-`audit_span_short:<days>` (the audit log read covered fewer days than the window), `subject_scoped` (Gmail settings were
-read for one mailbox, not the domain) and `wave_2_planned` (the signal is catalogued but its rule is not built yet).
+Each status comes from what the run recorded: the coverage ledger, the per-rule gaps and partials of the breach rules,
+and for Google Workspace the `google_breach_events` read state. A signal reads `clear` only when every section and
+audit stream it needs was read in full for the window.
+
+Reasons: `collector_not_run`, `collector_blocked:<collector>`, `collector_failed:<collector>`,
+`collector_partial:<collector>`, `section_absent`, `activity_streams_absent`, `activity_read_failed`,
+`activity_stream_missing`, `retention_limited:<days>` (the log keeps fewer days than the window),
+`audit_span_short:<days>`, `collection_truncated`, `invalid_window`, `hide_state_unknown`, `modified_time_unavailable`,
+`own_tenant_unknown`, `events_read_incomplete` and `window_unreadable` (Google Workspace), `oauth_grants_unreadable`,
+`subject_scoped` (Gmail settings were read for one mailbox, not the domain) and `wave_2_planned` (the signal is
+catalogued but its rule is not built yet).
 A found signal keeps any gap in `limits`, so you see what the run could not read. Findings from existing hygiene rules
 that the catalogue maps to a signal appear as `supporting_finding_ids`; they do not make the signal `found`, except for
 a signal with no breach rule of its own (the Gmail forwarding filter).
@@ -42,7 +51,8 @@ A run that never collected any breach evidence carries no block.
   Graph, so a clear mail signal cannot rule them out.
 - **Audit retention** bounds the history. The directory audit log keeps 7 days on Entra ID Free and 30 days on P1 and P2.
   The Google Reports API keeps about 6 months. When a window is longer than what was read, the block says
-  `audit_span_short` with the span actually read; it never reports the unread days as clear.
+  `retention_limited` (Microsoft 365) or `audit_span_short` (Google Workspace) with the span actually read; it never
+  reports the unread days as clear.
 - **Domain-wide delegation (Google)**: no Admin SDK endpoint lists delegated clients. The sweep reads the authorise and
   remove events, so a grant older than the retention is invisible, and the block names the span read.
 - **Conditional Access exclusions** are judged from `modifiedDateTime` in wave 1: any edit to a policy moves it, so a

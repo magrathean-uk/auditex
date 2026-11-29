@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import jsonschema
@@ -16,7 +17,7 @@ from auditex.mcp_server import (
 from auditex.reporting import render_report
 from azure_tenant_audit import breach
 from azure_tenant_audit import cli as engine_cli
-from azure_tenant_audit.breach.report import build_breach_sweep
+from azure_tenant_audit.breach.report import SECTION_COLLECTORS, build_breach_sweep
 
 REPO = Path(__file__).resolve().parents[1]
 SCHEMA = json.loads((REPO / "schemas" / "report_pack.schema.json").read_text(encoding="utf-8"))
@@ -59,7 +60,7 @@ def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it()
     # No audit read in this snapshot, so the audit-backed signal is never clear; wave 2 is planned, not clear.
     assert states["m365.domain_federation"]["reason"] == "section_absent"
     assert states["m365.partner_relationship"]["reason"] == "wave_2_planned"
-    assert clear["counts"] == {"found": 0, "clear": 4, "not_assessed": 3}
+    assert clear["counts"] == {"found": 0, "clear": 4, "partial": 0, "not_assessed": 3}
 
     found = build_breach_sweep(findings=[_finding("breach.sp_credential_added")], **kwargs)
     row = _signals(found)["m365.app_credential"]
@@ -79,10 +80,15 @@ def test_missing_or_incomplete_evidence_is_never_clear() -> None:
     base = [c for c in M365_COLLECTORS if c != "app_consent"]
     assert state(_ledger(*base))["reason"] == "collector_not_run"
     assert state(_ledger(*M365_COLLECTORS, app_consent="blocked_permission"))["reason"] == "collector_blocked:app_consent"
+    assert state(_ledger(*M365_COLLECTORS, app_consent="failed_runtime"))["reason"] == "collector_failed:app_consent"
     partial = state(_ledger(*M365_COLLECTORS, app_consent="partial_success"))
-    assert (partial["status"], partial["reason"]) == ("not_assessed", "collector_partial:app_consent")
+    assert (partial["status"], partial["reason"]) == ("partial", "collector_partial:app_consent")
+    # An empty section is not written to a snapshot: a collector that finished in full read it, empty.
     assert state(_ledger(*M365_COLLECTORS), {k: v for k, v in M365_SNAPSHOT.items() if k != "service_principals"})[
-        "reason"] == "section_absent"
+        "status"] == "clear"
+    # With no ledger at all an absent section proves nothing.
+    absent = build_breach_sweep(provider="m365", findings=[], normalized_snapshot={}, coverage_ledger=[])
+    assert absent is None or _signals(absent)["m365.consent_grant"]["reason"] == "section_absent"
     # A partial read that still found something is a found, and the gap stays listed.
     block = build_breach_sweep(
         provider="m365", findings=[_finding("breach.unverified_app_high_scope_consent")], normalized_snapshot=M365_SNAPSHOT,
@@ -94,34 +100,160 @@ def test_missing_or_incomplete_evidence_is_never_clear() -> None:
     assert build_breach_sweep(provider="m365", findings=[], normalized_snapshot={}, coverage_ledger=_ledger("teams")) is None
 
 
-def test_a_short_audit_span_and_a_subject_scoped_mailbox_are_not_assessed() -> None:
-    audit = lambda start, end, complete=True: _section(  # noqa: E731
-        {"kind": "breach_audit_events_read_state", "window_start": start, "window_end": end, "complete": complete}
-    )
-    snapshot = {**M365_SNAPSHOT, "breach_audit_events": audit("2026-11-22T00:00:00Z", "2026-11-29T00:00:00Z")}
-    ledger = _ledger(*M365_COLLECTORS)
-    short = build_breach_sweep(provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger)
-    assert short["audit_span"]["days"] == 7
-    assert _signals(short)["m365.domain_federation"]["reason"] == "audit_span_short:7"
-    full = {**M365_SNAPSHOT, "breach_audit_events": audit("2026-10-29T00:00:00Z", "2026-11-29T00:00:00Z")}
-    ok = build_breach_sweep(provider="m365", findings=[], normalized_snapshot=full, coverage_ledger=ledger)
-    assert _signals(ok)["m365.domain_federation"]["status"] == "clear"
+ACTIVITIES = sorted(
+    {name for rule in breach.domains.ACTIVITIES.values() for name in rule}
+)
 
-    gws = {name: _section() for name in ("google_users", "google_role_assignments", "google_oauth_grants",
-                                         "google_mailbox_settings", "google_breach_events")}
-    gws["snapshot"] = {"subject_scope": {"google_gmail_settings": "admin"}}
+
+def _window(*, days: int = 30, retention: int | None = 30, state: str = "read", streams: list[str] | None = None,
+            failed: tuple[str, ...] = (), reason: str | None = None, truncated: bool = False) -> dict:
+    end = datetime(2026, 11, 29, tzinfo=UTC)
+    start = end - timedelta(days=days)
+    covered = max(start, end - timedelta(days=retention)) if retention else start
+    names = ACTIVITIES if streams is None else streams
+    record = {
+        "kind": "breach_audit_window", "window_start": start.isoformat(), "window_end": end.isoformat(),
+        "covered_start": covered.isoformat(), "state": state, "reason": reason,
+        "activities": [{"activity": name, "status": "failed" if name in failed else "ok", "item_count": 0,
+                        **({"collection_truncated": True} if truncated else {})} for name in names],
+    }
+    if retention:
+        record["retention_days"] = retention
+    return record
+
+
+def _m365_domains(window: dict, ledger: list[dict] | None = None) -> dict:
     block = build_breach_sweep(
-        provider="gws", findings=[], normalized_snapshot=gws,
-        coverage_ledger=_ledger("google_directory", "google_gmail_settings", "google_breach_events"),
+        provider="m365", findings=[], normalized_snapshot={**M365_SNAPSHOT, "breach_audit_events": _section(window)},
+        coverage_ledger=ledger or _ledger(*M365_COLLECTORS), window_days=30,
     )
-    assert _signals(block)["gws.gmail_forwarding_filter"]["reason"] == "subject_scoped"
-    # Gmail has no wave 1 rule of its own: a mapped hygiene finding is the answer there.
-    gws["snapshot"] = {"subject_scope": {"google_gmail_settings": "user"}}
+    return {"row": _signals(block)["m365.domain_federation"], "block": block}
+
+
+def test_the_m365_audit_status_comes_from_the_window_record_and_the_domain_rules() -> None:
+    clear = _m365_domains(_window())
+    assert clear["row"]["status"] == "clear" and clear["block"]["audit_span"]["days"] == 30
+    assert clear["block"]["audit_span"]["complete"] is True
+
+    # Entra Free keeps 7 days: the read is partial, and the reason names the retention.
+    limited = _m365_domains(_window(retention=7, state="partial"))
+    assert (limited["row"]["status"], limited["row"]["reason"]) == ("partial", "retention_limited:7")
+    assert limited["block"]["audit_span"] == {**limited["block"]["audit_span"], "days": 7, "retention_days": 7, "complete": False}
+
+    # A pinned stream missing from the read is partial, never clear.
+    missing = _m365_domains(_window(streams=ACTIVITIES[1:]))
+    assert (missing["row"]["status"], missing["row"]["reason"]) == ("partial", "activity_stream_missing")
+
+    # One rule's streams all failed, the other read: the signal is judged on less than asked.
+    one_failed = _m365_domains(_window(state="partial", failed=tuple(breach.domains.ACTIVITIES[breach.domains.ADDED_RECENT])))
+    assert one_failed["row"]["status"] == "partial"
+    assert "breach.domain_added_recent:activity_read_failed" in one_failed["row"]["limits"]
+
+    # Every stream of both rules failed, or the window never read: not assessed.
+    assert _m365_domains(_window(state="partial", failed=tuple(ACTIVITIES)))["row"]["status"] == "not_assessed"
+    invalid = _m365_domains(_window(state="not_assessed", reason="invalid_window", streams=[]))
+    assert (invalid["row"]["status"], invalid["row"]["reason"]) == ("not_assessed", "invalid_window")
+    assert invalid["block"]["audit_span"] is None
+
+    # A window longer than the read covers, and a read cut at its cap, are partial too.
+    assert _m365_domains(_window(days=60, retention=None))["row"]["reason"] == "retention_limited:7"
+    assert _m365_domains(_window(truncated=True))["row"]["reason"] == "collection_truncated"
+    # The security collector finishing partially for another reason does not change a complete audit read.
+    assert _m365_domains(_window(), _ledger(*M365_COLLECTORS, security="partial_success"))["row"]["status"] == "clear"
+    # A security collector that never ran is not assessed.
+    ledger = _ledger(*[c for c in M365_COLLECTORS if c != "security"])
+    assert _m365_domains(_window(), ledger)["row"]["reason"] == "collector_not_run"
+
+
+def test_mail_ca_and_consent_gaps_are_not_assessed_and_an_empty_read_is_clear() -> None:
+    ledger = _ledger(*M365_COLLECTORS)
+    hidden = {"is_enabled": True, "user_id": "u", "rule_id": "r", "forwards_externally": True, "display_name": "Fwd",
+              "hide_from_user_state": "unknown"}
+    snapshot = {**M365_SNAPSHOT, "inbox_rule_objects": _section(hidden)}
+    rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger))
+    assert rows["m365.mail_forwarding_rule"]["status"] == "partial"
+    assert "breach.inbox_rule_forward_and_hide:hide_state_unknown" in rows["m365.mail_forwarding_rule"]["limits"]
+
+    undated = {"kind": "conditional_access_policy", "id": "p", "state": "enabled"}
+    snapshot = {**M365_SNAPSHOT, "conditional_access_graph": _section(undated), "break_glass_assessment": _section()}
+    rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger))
+    assert (rows["m365.ca_exclusion"]["status"], rows["m365.ca_exclusion"]["reason"]) == ("not_assessed", "modified_time_unavailable")
+
+    grant = {"source_name": "oauth2PermissionGrants", "service_principal_id": "s", "scope": "Mail.Send"}
+    snapshot = {**M365_SNAPSHOT, "application_consents": _section(grant)}
+    rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger))
+    assert (rows["m365.consent_grant"]["status"], rows["m365.consent_grant"]["reason"]) == ("not_assessed", "own_tenant_unknown")
+
+    # Sections a real run leaves out when empty (no inbox rule, no Conditional Access policy) read clear on a complete ledger.
+    bare = {"breach_audit_events": _section(_window())}
+    rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=bare, coverage_ledger=ledger))
+    assert rows["m365.mail_forwarding_rule"]["status"] == "clear" and rows["m365.ca_exclusion"]["status"] == "clear"
+
+
+def test_every_catalogue_section_is_mapped_to_a_real_collector() -> None:
+    from auditex.google_workspace.collectors import REGISTRY as GOOGLE_REGISTRY  # noqa: PLC0415
+    from azure_tenant_audit.collectors import REGISTRY  # noqa: PLC0415
+
+    real = set(REGISTRY)
+    assert {name for names in SECTION_COLLECTORS["gws"].values() for name in names} <= set(GOOGLE_REGISTRY)
+    for provider, mapping in SECTION_COLLECTORS.items():
+        for signal in breach.catalogue(provider):
+            assert set(signal["required_sections"]) <= set(mapping), signal["id"]
+    assert {name for names in SECTION_COLLECTORS["m365"].values() for name in names} <= real
+
+
+GWS_COLLECTORS = ("google_directory", "google_gmail_settings", "google_breach_events")
+
+
+def _gws(read_state: dict | None, *, scope: str = "user", extra: dict | None = None) -> dict:
+    snapshot = {name: _section() for name in ("google_users", "google_role_assignments", "google_oauth_grants",
+                                              "google_mailbox_settings")}
+    if read_state:
+        snapshot["google_breach_events"] = _section(read_state)
+    snapshot["snapshot"] = {"subject_scope": {"google_gmail_settings": scope}}
+    snapshot.update(extra or {})
+    block = build_breach_sweep(provider="gws", findings=[], normalized_snapshot=snapshot, coverage_ledger=_ledger(*GWS_COLLECTORS),
+                               window_days=30)
+    return {"signals": _signals(block), "block": block}
+
+
+def _read_state(**overrides: object) -> dict:
+    return {"kind": "google_breach_events_read_state", "complete": True, "removal_stream_complete": True,
+            "window_start": "2026-06-01T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", **overrides}
+
+
+def test_the_google_status_comes_from_the_breach_event_read_state_and_the_subject_scope() -> None:
+    ok = _gws(_read_state())
+    assert ok["signals"]["gws.dwd_client"]["status"] == "clear" and ok["signals"]["gws.super_admin"]["status"] == "clear"
+    assert ok["block"]["audit_span"]["complete"] is True and ok["block"]["audit_span"]["days"] == 181
+
+    cut = _gws(_read_state(complete=False, removal_stream_complete=False))
+    row = cut["signals"]["gws.dwd_client"]
+    assert (row["status"], row["reason"]) == ("partial", "events_read_incomplete")
+    assert "removal_stream_incomplete" in row["limits"]
+    # The role and user sections are not the events: oauth is unaffected.
+    assert cut["signals"]["gws.oauth_scope"]["status"] == "clear"
+
+    short = _gws(_read_state(window_start="2026-11-20T00:00:00Z"))
+    assert short["signals"]["gws.dwd_client"]["reason"] == "audit_span_short:9"
+    assert _gws(None)["signals"]["gws.dwd_client"]["reason"] == "section_absent"
+    unreadable = _gws(_read_state(window_start=None, window_end=None))
+    assert unreadable["signals"]["gws.dwd_client"]["reason"] == "window_unreadable"
+    # Some users' OAuth grants could not be listed.
+    errors = _gws(_read_state(), extra={"google_oauth_grant_errors": _section({"user_key": "u"})})
+    assert (errors["signals"]["gws.oauth_scope"]["status"], errors["signals"]["gws.oauth_scope"]["reason"]) == (
+        "partial", "oauth_grants_unreadable")
+    # Gmail read as the delegated admin is one mailbox, not the domain.
+    assert _gws(_read_state(), scope="admin")["signals"]["gws.gmail_forwarding_filter"]["reason"] == "subject_scoped"
+    # A mapped hygiene finding is the Gmail answer.
+    snapshot = _gws(_read_state())
     hit = build_breach_sweep(
-        provider="gws", findings=[_finding("google.gmail_hidden_forwarding_filter")], normalized_snapshot=gws,
-        coverage_ledger=_ledger("google_directory", "google_gmail_settings", "google_breach_events"),
+        provider="gws", findings=[_finding("google.gmail_hidden_forwarding_filter")], normalized_snapshot={
+            **{n: _section() for n in ("google_users", "google_role_assignments", "google_oauth_grants", "google_mailbox_settings")},
+            "google_breach_events": _section(_read_state()), "snapshot": {"subject_scope": {"google_gmail_settings": "user"}}},
+        coverage_ledger=_ledger(*GWS_COLLECTORS),
     )
-    assert _signals(hit)["gws.gmail_forwarding_filter"]["status"] == "found"
+    assert snapshot and _signals(hit)["gws.gmail_forwarding_filter"]["status"] == "found"
 
 
 def test_the_pack_block_validates_renders_and_an_older_pack_without_it_still_does(tmp_path: Path) -> None:
@@ -134,7 +266,7 @@ def test_the_pack_block_validates_renders_and_an_older_pack_without_it_still_doe
     validator.validate(pack)
     assert block["window_days"] == 14 and sum(block["counts"].values()) == len(breach.catalogue("m365"))
     markdown = Path(render_report(run_dir=str(run), format_name="md", profile="local")["output_path"]).read_text("utf-8")
-    assert "## Breach sweep" in markdown and "Not assessed is not clear." in markdown
+    assert "## Breach sweep" in markdown and "Partial and not assessed are not clear." in markdown
     html = Path(render_report(run_dir=str(run), format_name="html", profile="local")["output_path"]).read_text("utf-8")
     assert "Breach Sweep" in html
     # The MCP summary lifts the block out of the report pack, so it survives the pack being dropped.

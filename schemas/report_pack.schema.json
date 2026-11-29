@@ -47,16 +47,19 @@
             "window_start": { "type": "string" },
             "window_end": { "type": "string" },
             "days": { "type": "integer", "minimum": 0 },
-            "complete": { "type": "boolean" }
+            "complete": { "type": "boolean" },
+            "covered_start": { "type": "string" },
+            "retention_days": { "type": "integer", "minimum": 1 }
           }
         },
         "counts": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["found", "clear", "not_assessed"],
+          "required": ["found", "clear", "partial", "not_assessed"],
           "properties": {
             "found": { "type": "integer", "minimum": 0 },
             "clear": { "type": "integer", "minimum": 0 },
+            "partial": { "type": "integer", "minimum": 0 },
             "not_assessed": { "type": "integer", "minimum": 0 }
           }
         },
@@ -71,7 +74,7 @@
               "provider": { "enum": ["m365", "gws"] },
               "title": { "type": "string" },
               "wave": { "enum": [1, 2] },
-              "status": { "enum": ["found", "clear", "not_assessed"] },
+              "status": { "enum": ["found", "clear", "partial", "not_assessed"] },
               "reason": { "type": ["string", "null"] },
               "finding_count": { "type": "integer", "minimum": 0 },
               "finding_ids": { "type": "array", "items": { "type": "string" } },
