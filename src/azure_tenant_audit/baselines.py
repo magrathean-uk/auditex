@@ -114,6 +114,15 @@ _RULE_COLLECTORS = {
     "breach.sp_credential_added": ("app_credentials", "app_consent", "identity"),
     "breach.privileged_app_credential_added": ("app_credentials", "app_consent", "identity"),
     "breach.unverified_app_high_scope_consent": ("app_consent", "identity"),
+    # Each of these reads one normalised section (see ``configs/breach-signals.json``). The domain rules judge the
+    # filtered directory-audit read the security collector makes (``breach_audit_events``); the Conditional Access rule
+    # reads the policy graph, whose non-break-glass exclusions are resolved against the identity collector's accounts
+    # (``break_glass_assessment``); the inbox rules read the rules the mailbox_forwarding collector lists.
+    "breach.domain_added_recent": ("security",),
+    "breach.domain_federation_changed": ("security",),
+    "breach.ca_exclusion_recent": ("conditional_access", "identity"),
+    "breach.inbox_rule_forward_and_hide": ("mailbox_forwarding",),
+    "breach.inbox_rule_obscure_name": ("mailbox_forwarding",),
 }
 # Collectors a rule also needs, where "complete" or "not_applicable" (skipped because the tenant
 # cannot have the data, for example no licence) both mean the evidence is as complete as it can be.

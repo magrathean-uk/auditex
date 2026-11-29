@@ -39,6 +39,7 @@ from azure_tenant_audit.collectors.security import LOG_SAMPLE_LIMIT, SecurityCol
 from azure_tenant_audit.dns_lookup import DohClient, DohError, collect_domain_posture
 from azure_tenant_audit.endpoint_posture import UPDATE_SECTION, UPDATE_SUMMARY_KIND
 from azure_tenant_audit.findings import build_findings
+from azure_tenant_audit.graph import GraphError
 from azure_tenant_audit.normalize import build_normalized_snapshot
 from azure_tenant_audit.output import AuditWriter
 from azure_tenant_audit.run import build_coverage_ledger
@@ -270,6 +271,25 @@ def test_a_cut_sign_in_sample_is_recorded_and_the_rules_that_read_it_are_not_ass
     assert rule_inputs_gap("security.risky_signin", snapshot) == "bounded_sample:security.signIns"
     # The directory audit log was read whole (400 rows, no cut): its rule can still pass.
     assert rules["security.privilege_change_event"]["status"] == "pass"
+
+
+def test_a_failed_breach_audit_read_leaves_the_sign_in_and_directory_audit_rules_as_they_were() -> None:
+    class _BreachBlockedClient(_LogClient):
+        def iter_items(self, path: str, params: Any = None, *, result_limit: int | None = None):  # noqa: ANN001
+            if "activityDisplayName" in str((params or {}).get("$filter", "")):
+                raise GraphError("Forbidden", status=403)
+            yield from super().iter_items(path, params, result_limit=result_limit)
+
+    result = SecurityCollector().run({"client": _BreachBlockedClient(5000, 400, risky_at=900), "top": None, "audit_logger": None})
+
+    breach = next(item for item in result.coverage if item["name"] == "breachAudits")
+    assert breach["status"] == "failed" and result.payload["breachAudits"]["error_class"]
+    assert result.status == "ok"
+    _snapshot, _findings, rules = _pipeline("security", result)
+    # Same verdicts as with a healthy breach read: the cut sign-in sample, and a directory audit log read whole.
+    assert rules["security.risky_signin"]["reason"] == "bounded_sample:security.signIns"
+    assert rules["security.privilege_change_event"]["status"] == "pass"
+    assert _pipeline("security", _security(400, 300))[2]["security.risky_signin"]["status"] == "pass"
 
 
 def test_both_event_logs_cut_at_the_bound_read_not_assessed() -> None:

@@ -40,6 +40,12 @@ def _odata_quote(value: str) -> str:
     return value.replace("'", "''")
 
 
+def _breach_note(coverage: list[dict[str, Any]]) -> str:
+    """A note (not a status) when only the breach-sweep read was incomplete; the breach signals carry the verdict."""
+    row = next((item for item in coverage if item.get("name") == BREACH_AUDIT_SECTION and item.get("status") != "ok"), None)
+    return "" if row is None else f"breach audit read {row.get('status')}: only the breach signals are affected"
+
+
 class SecurityCollector(Collector):
     name = "security"
     # Reads events between ``--since`` and ``--until``: a resumed run under another window re-runs it.
@@ -95,13 +101,16 @@ class SecurityCollector(Collector):
         payload[BREACH_AUDIT_SECTION] = breach_section
         coverage = [*coverage, breach_coverage]
         total = sum(item.get("item_count", 0) for item in coverage)
-        partial = any(item.get("status") != "ok" for item in coverage)
+        # The breach read is scoped to its own coverage row and section: a partial or failed ``breachAudits`` read makes
+        # only the breach signals partial or not assessed (they read the section's own state), never the sign-in and
+        # directory-audit rules, which the collector's status decides.
+        partial = any(item.get("status") != "ok" for item in coverage if item.get("name") != BREACH_AUDIT_SECTION)
         return CollectorResult(
             name=self.name,
             status="partial" if partial else "ok",
             payload=payload,
             item_count=total,
-            message="security collector completed with partial errors" if partial else "",
+            message="security collector completed with partial errors" if partial else _breach_note(coverage),
             coverage=coverage,
         )
 

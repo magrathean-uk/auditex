@@ -107,7 +107,9 @@ def test_wrong_or_empty_activity_list_reads_not_assessed_and_sends_nothing() -> 
 def test_blocked_read_is_partial_and_rows_are_deduplicated() -> None:
     client = _AuditClient(fail={"Verify domain"})
     result = _run(client)
-    assert result.status == "partial"
+    # Only the breach row is partial: the collector (and the sign-in and directory-audit rules) is not.
+    assert result.status == "ok" and "breach audit read partial" in result.message
+    assert next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "partial"
     section = result.payload["breachAudits"]
     assert [a["status"] for a in section["activities"]].count("failed") == 1
     assert sum(1 for item in section["value"] if item["id"] == "Directory_evt-1") == 1
@@ -178,7 +180,7 @@ def test_retention_bounds_coverage_and_an_unknown_licence_reads_seven_days() -> 
     assert free["covered_start"] > free["window_start"]
     result = _run(_AuditClient())
     row = next(r for r in result.coverage if r["name"] == "breachAudits")
-    assert result.status == "partial" and row["status"] == "partial" and "retention is 7 days" in row["error"]
+    assert result.status == "ok" and row["status"] == "partial" and "retention is 7 days" in row["error"]
     window = _window(build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"security": result.payload})
                      ["breach_audit_events"]["records"])
     assert window["state"] == "partial" and window["retention_days"] == 7
@@ -323,7 +325,7 @@ def test_a_live_stream_with_a_non_list_value_is_a_failed_stream_and_id_less_rows
     first = section["activities"][0]
     assert (first["status"], first["error_class"]) == ("failed", "malformed_response")
     assert section["malformed_rows"] == 4  # one id-less row from each of the four list-shaped streams
-    assert result.status == "partial"
+    assert result.status == "ok" and next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "partial"
 
 
 def test_an_unknown_licence_is_labelled_a_default_not_a_licence() -> None:

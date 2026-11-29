@@ -410,14 +410,6 @@ def sanitise_audit_section(section: Any) -> dict[str, Any]:
     return out
 
 
-def _load_rule_modules() -> None:
-    """Import every rule module in this package so its ``register`` calls run (once, at the end of this module)."""
-    import importlib
-    import pkgutil
-
-    for module in pkgutil.iter_modules(__path__):
-        if not module.name.startswith("_"):
-            importlib.import_module(f"{__name__}.{module.name}")
-
-
-_load_rule_modules()
+# Explicit, in the order the registry has always had (alphabetical): each module's ``register`` calls run on import, and
+# a static import keeps every rule module traceable. They sit last because they import this package's names.
+from . import conditional_access, consent, credentials, domains, mail, report  # noqa: E402, F401, I001
