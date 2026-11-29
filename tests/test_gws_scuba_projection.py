@@ -2261,9 +2261,13 @@ def _r1b_swap(value, old: str, new: str):
     return value.replace(old, new) if isinstance(value, str) else value
 
 
-def _r1b_sample(*swaps: tuple[str, str], event_unit: str = "/Sales") -> dict:
-    """The shipped sample with a failing Gmail deep-scanning event on ``/Sales`` (GWS.GMAIL.16.1 not_met)."""
+def _r1b_sample(*swaps: tuple[str, str], event_unit: str = "/Sales", named_root: bool = False) -> dict:
+    """The shipped sample with a failing Gmail deep-scanning event on ``/Sales`` (GWS.GMAIL.16.1 not_met). A short
+    OU name places an event only when every unit has a name, so ``named_root`` lists the root unit too."""
     sample = json.loads(SHIPPED.read_text())
+    if named_root:
+        sample["google_directory"]["orgUnits"]["value"].insert(
+            0, {"orgUnitId": "id:root-ou", "name": "Example", "orgUnitPath": "/"})
     sample["google_setting_events"]["settingEvents"] = {
         "value": [_r1b_event("/", "true", _R1B_DATES[0]), _r1b_event(event_unit, "false", _R1B_DATES[1])],
         "window_start": _R1B_DATES[0], "window_end": _R1B_DATES[1],
@@ -2365,3 +2369,16 @@ def test_r1b_a_primary_address_with_format_or_control_text_keeps_the_live_covera
     planted = _r1b_run(tmp_path / "planted", _r1b_sample(("delegated@example.com", f"del{text}egated@example.com")),
                        live=True)
     _r1b_same(control, planted)
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["offline", "live"])
+@pytest.mark.parametrize("label", ["path", "name"])
+def test_r1b_an_ou_label_with_edge_whitespace_keeps_its_failing_event(tmp_path: Path, live, label) -> None:
+    # A trailing line separator is part of the OU's name and path. The event parser dropped an ORG_UNIT_NAME with
+    # edge whitespace and the Directory join left such labels out, hiding GWS.GMAIL.16.1 (not_met) behind
+    # not_assessed with exit 0.
+    unit = "/Sales" if label == "path" else "Sales"
+    control = _r1b_run(tmp_path / "control", _r1b_sample(event_unit=unit, named_root=label == "name"), live=live)
+    assert control[2]["GWS.GMAIL.16.1v1"] == "not_met"
+    sample = _r1b_sample(("Sales", "Sales\u2028"), event_unit=unit, named_root=label == "name")
+    _r1b_same(control, _r1b_run(tmp_path / "planted", sample, live=live))

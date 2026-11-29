@@ -995,8 +995,11 @@ def _event_parameters(event: dict[str, Any]) -> dict[str, str | None] | None:
         if name not in _SCUBA_EVENT_PARAMETERS:
             continue
         value = parameter.get("value")
+        # An OU name or path is an opaque identity key (``_scuba_org_unit``): edge whitespace such as a trailing line
+        # separator is part of the unit's name, so it is matched exactly, never dropped or trimmed.
+        edged = isinstance(value, str) and name != "ORG_UNIT_NAME" and value != value.strip()
         if (name in values or set(parameter) != {"name", "value"} or not isinstance(value, str)
-                or not value or len(value) > 2048 or value != value.strip()):
+                or not value or len(value) > 2048 or edged):
             values[name] = None
         else:
             values[name] = value
