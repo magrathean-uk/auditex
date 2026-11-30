@@ -2,9 +2,6 @@
  "sources": {
   "external_scubagear": {
    "fields": {
-    "MetaData.ToolVersion": {
-     "auditex_normalize_external_assessment": "all:raw @ /source_version"
-    },
     "Results.AAD.*.Controls.*.Control ID": {
      "auditex_normalize_external_assessment": "all:raw @ /checks/*/control_ids/* (+1)"
     },
@@ -16,6 +13,7 @@
     "MetaData.DisplayName",
     "MetaData.DomainName",
     "MetaData.Tool",
+    "MetaData.ToolVersion",
     "Results.AAD.*.Controls.*.Details",
     "Results.AAD.*.GroupName",
     "Results.AAD.*.GroupNumber",
@@ -358,9 +356,6 @@
  "summary": {
   "slots": {
    "external_scubagear": {
-    "MetaData.ToolVersion": [
-     "auditex_normalize_external_assessment"
-    ],
     "Results.AAD.*.Controls.*.Control ID": [
      "auditex_normalize_external_assessment"
     ],
