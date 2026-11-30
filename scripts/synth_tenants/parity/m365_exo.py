@@ -134,9 +134,47 @@ def tenant_domains(ctx: BuildContext) -> list[str]:
     return domains
 
 
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def keep_domains(rows: Any, defaults: list[str], key: str) -> Any:
+    """``rows`` with every row's ``key`` a text: a domain a resolver answers for or a cmdlet lists is a name, so a
+    null or a number there is a shape no collector returns (the upstream Rego raises on it and the
+    sample projection withholds it, so the paths could not be compared). A row that never had the key keeps none."""
+    if not isinstance(rows, list):
+        return rows
+    out = []
+    for position, row in enumerate(rows):
+        if isinstance(row, dict) and key in row and not isinstance(row[key], str):
+            row = {**row, key: defaults[position % len(defaults)]}
+        out.append(row)
+    return out
+
+
+def keep_accepted_rows(rows: Any, defaults: list[str]) -> Any:
+    """Accepted domain rows the sample projection can hold: a text ``DomainName`` and ``Name`` on every row, and one
+    ``Name`` per row (it is the record key), so a drawn null, missing or repeated one is put right."""
+    if not isinstance(rows, list):
+        return rows
+    out, seen = [], set()
+    for position, row in enumerate(rows):
+        if not isinstance(row, dict):
+            out.append(row)
+            continue
+        fallback = defaults[position % len(defaults)]
+        domain = row["DomainName"] if _text(row.get("DomainName")) else (row["Name"] if _text(row.get("Name")) else fallback)
+        name = row["Name"] if _text(row.get("Name")) else domain
+        while name in seen:
+            name = f"{name}-{position}"
+        seen.add(name)
+        out.append({**row, "DomainName": domain, "Name": name})
+    return out
+
+
 def _accepted(ctx: BuildContext) -> Any:
     domains = tenant_domains(ctx)
-    return draw_rows(ctx, [{"DomainName": d, "Name": d} for d in domains])
+    return keep_accepted_rows(draw_rows(ctx, [{"DomainName": d, "Name": d} for d in domains]), domains)
 
 
 def _remote_domains(ctx: BuildContext) -> Any:
@@ -174,23 +212,25 @@ def _org_config(ctx: BuildContext) -> Any:
 
 
 def _spf(ctx: BuildContext) -> Any:
-    rows = [
-        {"domain": d, "compliant": True, "message": "SPF record found.", "rdata": [_SPF]} for d in tenant_domains(ctx)
-    ]
-    return draw_rows(ctx, rows)
+    domains = tenant_domains(ctx)
+    rows = [{"domain": d, "compliant": True, "message": "SPF record found.", "rdata": [_SPF]} for d in domains]
+    return keep_domains(draw_rows(ctx, rows), domains, "domain")
 
 
 def _dkim_records(ctx: BuildContext) -> Any:
     key = "".join(ctx.rng.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") for _ in range(72))
-    return draw_rows(ctx, [{"domain": d, "rdata": [f"v=DKIM1; k=rsa; p={key}"]} for d in tenant_domains(ctx)])
+    domains = tenant_domains(ctx)
+    rows = draw_rows(ctx, [{"domain": d, "rdata": [f"v=DKIM1; k=rsa; p={key}"]} for d in domains])
+    return keep_domains(rows, domains, "domain")
 
 
 def _dmarc(ctx: BuildContext) -> Any:
     rows = []
-    for d in tenant_domains(ctx):
+    domains = tenant_domains(ctx)
+    for d in domains:
         record = f"v=DMARC1; p=reject; pct=100; rua=mailto:{_DHS},mailto:dmarc@{d}; ruf=mailto:forensics@{d}"
         rows.append({"domain": d, "rdata": [record]})
-    return draw_rows(ctx, rows)
+    return keep_domains(draw_rows(ctx, rows), domains, "domain")
 
 
 for _order, (_section, _builder) in enumerate((
