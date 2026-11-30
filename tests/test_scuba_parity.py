@@ -834,14 +834,22 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     data = json.loads(parity.DIVERGENCE_FILE.read_text(encoding="utf-8"))
     entries = parity.load_divergences()
     assert entries == data["entries"]
-    assert set(data["sources"]) == {"gws-design", "m365-spec", "output-contract"}
+    # Parity triage slices (plan D12) each add one parity-triage-<product> source, its rows and its D-id block.
+    triage = {name for name in data["sources"] if name.startswith("parity-triage-")}
+    assert set(data["sources"]) - triage == {"gws-design", "m365-spec", "output-contract"}
+    assert triage <= set(data["rows"])
+    triaged = [e for e in entries if e["cite"].split(" ")[0] in triage]
+    for entry in triaged:
+        assert entry["id"] in data["rows"][entry["cite"].split(" ")[0]] and int(entry["id"][1:]) >= 2000
+        assert "kind" in entry
+    entries = [e for e in entries if e not in triaged]
     gws = [e for e in entries if e["policy_id"].startswith("GWS.")]
     m365 = [e for e in entries if e["policy_id"].startswith("MS.")]
     assert {e["cite"].split(" ")[0] for e in gws} == {"gws-design", "output-contract"}
     assert {e["cite"].split(" ")[0] for e in m365} == {"m365-spec"}
     # D10 (Error against section_not_collected) is neither_decided by construction and needs no entry.
     assert {e["id"] for e in gws} == {f"D{n}" for n in range(1, 25)} - {"D10"}
-    assert set(data["rows"]) == {"gws-design", "output-contract"}
+    assert set(data["rows"]) - triage == {"gws-design", "output-contract"}
     assert set(data["rows"]["gws-design"]) == {f"D{n}" for n in range(1, 23)}
     assert set(data["rows"]["output-contract"]) == {"D23", "D24"}
     for entry in gws:

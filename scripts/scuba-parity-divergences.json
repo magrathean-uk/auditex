@@ -8,7 +8,8 @@
   "sources": {
     "gws-design": "Auditex M13 design for SCuBA on Google Workspace (gws-scuba/design.md, owner records): section 8.3 rows D1-D10 and the 25 Nov 2026 addendum rows D11-D22 (cited as 8.3a); policy scope from its section 14 per-policy table (kind and not_assessed reasons)",
     "m365-spec": "Auditex value-rules spec v3.9.1 replay vectors (sha256 3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e): every vector whose disagreement reads 'expected: Dnn', grouped by policy and Dnn",
-    "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23 and D24, added after the design addendum; policy scope and verdicts from the shipped rules"
+    "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23 and D24, added after the design addendum; policy scope and verdicts from the shipped rules",
+    "parity-triage-aad": "SCuBA parity sweep triage, AAD block D2000-D2199 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold"
   },
   "rows": {
     "gws-design": {
@@ -38,6 +39,11 @@
     "output-contract": {
         "D23": "ScubaGoggles: GMAIL.14.1 counts the allow-list only with Gmail on at the top unit; Auditex: with Gmail on in any unit",
         "D24": "ScubaGoggles: CC.6.1 privileged accounts are super and delegated admins only; Auditex adds privileged role holders, and an unproven role holder is unplaceable"
+    },
+    "parity-triage-aad": {
+        "D2000": "ScubaGear reads every conditional access policy as given (Utils/AAD.rego:114-205); Auditex withholds conditional_access_policies when an enforced policy carries a populated condition or grant qualifier its shape cannot represent (service principal filter or scope, locations, platforms, devices, session controls, terms of use, custom factors; scubagear_export.qualifier_check, scuba_adapters_aad._ca_rule, review R001), so the policy is not assessed (unknown is not safe)",
+        "D2001": "ScubaGear reads privileged roles, users and plans as given (AADConfig.rego:1603-1800); Auditex withholds privileged_roles on a scoped or status-qualified assignment, a rule Target that says more than its id or an unknown rule kind (scuba_projection ROLE_HARMLESS, ASSIGNMENT_HARMLESS, _rule_target), and privileged_users on an entry without OnPremisesImmutableId or DisplayName (_user_entries), so the policy is not assessed (unknown is not safe)",
+        "D2002": "a default_app_management_policy holding more than one object: Graph's defaultAppManagementPolicy is a singleton and the pinned exporter writes the one object it returns (ExportAADProvider.psm1:115); ScubaGear reads the copies as one, Auditex reads the section as unusable (as D53)"
     }
   },
   "entries": [
@@ -799,6 +805,28 @@
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D91", "id": "D91", "policy_id": "MS.AAD.9.1v1", "reason_codes": ["data_unusable_policy_set"]},
     {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "m365-spec D97", "id": "D97", "policy_id": "MS.AAD.9.1v1", "reason_codes": ["data_unusable_environment_field"]},
     {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "m365-spec D111", "id": "D111", "policy_id": "MS.AAD.9.1v1", "reason_codes": ["data_unusable_item_value"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.1.1v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.2.1v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.2.3v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.3.1v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.3.2v2", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.3.6v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.3.7v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.3.8v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.3.9v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2000", "id": "D2000", "kind": "intended", "policy_id": "MS.AAD.9.1v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2001", "id": "D2001", "kind": "intended", "policy_id": "MS.AAD.7.1v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2001", "id": "D2001", "kind": "intended", "policy_id": "MS.AAD.7.2v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2001", "id": "D2001", "kind": "intended", "policy_id": "MS.AAD.7.3v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2001", "id": "D2001", "kind": "intended", "policy_id": "MS.AAD.7.4v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2001", "id": "D2001", "kind": "intended", "policy_id": "MS.AAD.7.5v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2001", "id": "D2001", "kind": "intended", "policy_id": "MS.AAD.7.6v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2001", "id": "D2001", "kind": "intended", "policy_id": "MS.AAD.7.7v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2001", "id": "D2001", "kind": "intended", "policy_id": "MS.AAD.7.8v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-triage-aad D2001", "id": "D2001", "kind": "intended", "policy_id": "MS.AAD.7.9v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-triage-aad D2002", "id": "D2002", "kind": "not_expressible", "policy_id": "MS.AAD.5.5v1", "reason_codes": ["data_unusable_section_not_singleton"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-triage-aad D2002", "id": "D2002", "kind": "not_expressible", "policy_id": "MS.AAD.5.6v1", "reason_codes": ["data_unusable_section_not_singleton"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-triage-aad D2002", "id": "D2002", "kind": "not_expressible", "policy_id": "MS.AAD.5.7v1", "reason_codes": ["data_unusable_section_not_singleton"]},
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D14", "id": "D14", "policy_id": "MS.EXO.1.1v2", "reason_codes": ["data_unusable_section_not_a_list"]},
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D15", "id": "D15", "policy_id": "MS.EXO.1.1v2", "reason_codes": ["data_unavailable_section_empty"]},
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D16", "id": "D16", "policy_id": "MS.EXO.1.1v2", "reason_codes": ["data_unusable_item_value"]},
