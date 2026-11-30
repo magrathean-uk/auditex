@@ -235,7 +235,9 @@ def test_sensitive_environment_from_guarded_env_file_refuses_private_list(
 ) -> None:
     settings = tmp_path / "settings.env"
     settings.write_text(f"AUDITEX_SENSITIVE_USERS_FILE={private_run / 'operator-inputs/sensitive-users.txt'}\n")
-    monkeypatch.delenv("AUDITEX_SENSITIVE_USERS_FILE", raising=False)
+    # setenv first so monkeypatch records the variable and removes what the --env load writes after the test
+    monkeypatch.setenv("AUDITEX_SENSITIVE_USERS_FILE", "")
+    monkeypatch.delenv("AUDITEX_SENSITIVE_USERS_FILE")
     monkeypatch.setattr(engine_cli, "run_offline", lambda *args, **kwargs: pytest.fail("unsafe input consumed"))
     assert engine_cli.main(["--offline", "--env", str(settings)]) == 2
     output = capsys.readouterr()

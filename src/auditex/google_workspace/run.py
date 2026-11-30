@@ -91,6 +91,7 @@ from .findings import (
 from .normalize import (
     build_google_normalized_snapshot,
     org_unit_read_malformed,
+    shared_parent_rows,
     unplaced_policy_count,
     user_read_malformed,
 )
@@ -796,7 +797,8 @@ def _record_policy_placement(
     result_rows: list[dict[str, Any]],
     coverage_rows: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Partial coverage rows for a malformed Directory OU read and for OU targets absent from a complete one."""
+    """Partial coverage rows for a malformed Directory OU read, for OU targets absent from a complete one and for an
+    id two calendars or groups share."""
     new_rows: list[tuple[str, dict[str, Any]]] = []
     if org_unit_read_malformed(collector_payloads.get("google_directory")):
         new_rows.append(
@@ -828,6 +830,8 @@ def _record_policy_placement(
                 },
             )
         )
+    # Two calendars or groups sharing the id their ACLs, members or settings join by (GWS-R4).
+    new_rows.extend((row["collector"], row) for row in shared_parent_rows(collector_payloads, coverage_rows))
     if count := unplaced_policy_count(collector_payloads, coverage_rows):
         new_rows.append(
             (

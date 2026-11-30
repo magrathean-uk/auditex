@@ -44,6 +44,9 @@ from .collectors import (
     POLICY_SECTION_PROBLEMS,
     POLICY_TARGET_PROBLEMS,
     SCUBA_READ_SECTIONS,
+    SHARED_CALENDAR_ERROR,
+    SHARED_GROUP_ERROR,
+    SHARED_PARENT_ERROR_CLASS,
     SUBJECT_SCOPE_ADMIN,
     SUBJECT_SCOPE_USER,
     SUBJECT_SCOPED_COLLECTORS,
@@ -53,6 +56,8 @@ from .collectors import (
     policy_row_readable,
     scuba_event_window,
     scuba_read_rows,
+    shared_calendar_ids,
+    shared_group_addresses,
     two_step_subset_differs,
 )
 from .customer_id import valid_activity_id
@@ -599,6 +604,50 @@ def org_unit_read_malformed(directory: dict[str, Any] | None) -> bool:
     # The projection joins units by path as well as by id: a list it cannot join is malformed here too, never a
     # silently incomplete topology.
     return topology is None or topology[3] > 0 or not isinstance(values, list) or org_unit_paths(values) is None
+
+
+def shared_parent_rows(payloads: dict[str, dict[str, Any]], coverage_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Partial coverage rows for each id two different parents share: the calendar id of two calendars (ACLs), the
+    address of two Directory groups (members, settings) (GWS-R4).
+
+    A child row joins its parent only by that id, so whose row it is cannot be known: the read for that id is
+    incomplete and the run says so (a ``google.collector_issue`` naming the id, exit 1), as two users sharing an id do
+    (GWS-R1). The child rows themselves are kept once, so a finding on them is raised once, never per parent. A read
+    of one parent twice (the same calendar or group id) is no collision. A row the live collector already marked is
+    not repeated."""
+    def section(collector: str, name: str) -> Any:
+        value = (payloads.get(collector) or {}).get(name) if isinstance(payloads.get(collector), dict) else None
+        return value.get("value") if isinstance(value, dict) else None
+
+    marked = {
+        (str(row.get("collector")), str(row.get("name")))
+        for row in coverage_rows if isinstance(row, dict) and row.get("status") != "ok"
+    }
+    wanted: list[tuple[str, str, str]] = []
+    if "google_calendar_posture" in payloads:
+        wanted.extend(
+            ("google_calendar_posture", f"calendarAcls:{calendar_id}", SHARED_CALENDAR_ERROR)
+            for calendar_id in shared_calendar_ids(
+                section("google_calendar_posture", "calendarResources"), section("google_calendar_posture", "calendars")
+            )
+        )
+    for address in shared_group_addresses(section("google_directory", "groups")):
+        wanted.append(("google_directory", f"groupMembers:{address}", SHARED_GROUP_ERROR.format(rows="members")))
+        if "google_groups_settings" in payloads:
+            wanted.append(("google_groups_settings", f"groupSettings:{address}", SHARED_GROUP_ERROR.format(rows="settings")))
+    return [
+        {
+            "collector": collector,
+            "type": "derived",
+            "name": name,
+            "status": "partial",
+            "item_count": 0,
+            "error_class": SHARED_PARENT_ERROR_CLASS,
+            "error": error,
+        }
+        for collector, name, error in wanted
+        if (collector, name) not in marked
+    ]
 
 
 def unplaced_policy_count(payloads: dict[str, dict[str, Any]], coverage_rows: list[dict[str, Any]]) -> int:
