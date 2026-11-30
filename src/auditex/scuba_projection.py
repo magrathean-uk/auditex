@@ -83,6 +83,11 @@ class Unavailable(ValueError):
         super().__init__(reason)
 
 
+# The diagnostic kinds model_assessment.schema.json (projection_detail) accepts.
+PROJECTION_DETAIL_KINDS = frozenset({
+    "missing_field", "unexpected_field", "unseen_enum_value", "unseen_shape", "invalid_type", "scan_bound"})
+
+
 def _require(condition: bool, field: str = "$", kind: str = "unseen_shape") -> None:
     if not condition:
         raise Unavailable(field=field, kind=kind)
@@ -677,11 +682,14 @@ class Bundle:
                     raise _attribute(exc, collector, name)  # noqa: B904 - keeps the existing implicit exception context; explicit chaining would change __cause__
                 self.ignored.add(f"{collector}.{name}")
 
-    def operation(self, collector: str, operation: str) -> list[dict[str, Any]]:
-        return list(self.scan(collector, operation))
+    def operation(self, collector: str, operation: str, *, keep_malformed: bool = False) -> list[dict[str, Any]]:
+        return list(self.scan(collector, operation, keep_malformed=keep_malformed))
 
-    def scan(self, collector: str, operation: str) -> Iterator[dict[str, Any]]:
+    def scan(self, collector: str, operation: str, *, keep_malformed: bool = False) -> Iterator[dict[str, Any]]:
         """Yield one operation's rows after its health checks, without keeping them.
+
+        ``keep_malformed`` yields a row that is not an object (null, a string, a number, a list) as it is instead of
+        withholding the whole operation, for an adapter that marks such a row unusable and still reads its siblings.
 
         The checks that need every row (the item count, an empty collection's completeness) run once the
         iterator is exhausted, so a caller must consume it fully before it trusts what it kept. Source reads
@@ -725,6 +733,8 @@ class Bundle:
                  and section["chunk_count"] == len(chunks), "chunk_count")
         count = 0
         def valid(row: Any) -> Any:
+            if keep_malformed and not isinstance(row, dict):
+                return row
             _require(isinstance(row, dict), "value", "invalid_type")
             _healthy(row, metadata=False)
             return row
@@ -1777,6 +1787,9 @@ def project_run(run_dir: str | Path, *, redact: bool = True,
                 # Only the private rule view carries the cause. Prompt evidence remains the exact marker.
                 result.rule_sections[section] = {**NOT_COLLECTED, "reason": reason}
             detail = getattr(exc, "detail", {"field": "$", "kind": "unseen_shape"})
+            if "kind" in detail and detail["kind"] not in PROJECTION_DETAIL_KINDS:
+                # An adapter's own kind never reaches the file: the schema names these and no others.
+                detail = {"field": "$", "kind": "unseen_shape"}
             report[section] = {"status": "not_collected", "reason": reason, "source": list(bundle.sources)}
             # A projected-object bound is plain ``oversize``; the scan bounds say which one ran out.
             if reason in {"incomplete_shape", "collector_error"} or reason == "oversize" and detail.get("kind") == "scan_bound":

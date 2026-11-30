@@ -30,7 +30,7 @@ FIXTURE = json.loads((Path(__file__).parent / 'fixtures/collect-exchange/adapter
 VECTORS = FIXTURE['vectors']
 # Explicit expectations, rather than deriving rejection from the implementation.
 WITHHELD = {
-    'MS.EXO.1.1v2': {'bad_unlabelled', 'clear_with_junk_elements',
+    'MS.EXO.1.1v2': {'bad_unlabelled',
                     'field_absent_AutoForwardEnabled', 'field_int_AutoForwardEnabled',
                     'field_null_AutoForwardEnabled', 'field_string_AutoForwardEnabled',
                     'section_empty_list', 'section_only_junk'},
@@ -43,6 +43,9 @@ WITHHELD = {
     'MS.EXO.7.1v1': {'none_Mode_null', 'unusable_FromScope_absent',
                     'qualifying_with_junk_elements', 'qualifying_prepend_list'},
 }
+# Rows that are not objects beside a usable one reach the rule as unusable markers ({}), never withholding the usable
+# rows: the rule then reads the gap instead of a clear result (M365-REPLAY-REPAIR2).
+MARKED = {('MS.EXO.1.1v2', 'clear_with_junk_elements')}
 
 
 def write(root, relative, data):
@@ -137,16 +140,19 @@ def test_fixture_round_trip(tmp_path, monkeypatch, vector):
     for section, rows in vector['sections'].items():
         bundle.reset()
         original = deepcopy(rows)
+        marked = (vector['policy'], vector['family']) in MARKED
+        expected = (NOT_COLLECTED if vector['family'] in WITHHELD[vector['policy']]
+                    else [*normalise(section, [r for r in rows if isinstance(r, dict)]),
+                          *({} for r in rows if not isinstance(r, dict))] if marked
+                    else normalise(section, rows))
         if vector['family'] in WITHHELD[vector['policy']]:
             with pytest.raises(projection.Unavailable):
                 exchange.ADAPTERS[section](bundle)
         else:
-            assert exchange.ADAPTERS[section](bundle) == normalise(section, rows)
+            assert exchange.ADAPTERS[section](bundle) == expected
         assert rows == original
         register_isolated(monkeypatch, section)
         p = projection.project_run(tmp_path)
-        expected = (NOT_COLLECTED if vector['family'] in WITHHELD[vector['policy']]
-                    else normalise(section, rows))
         assert p.rule_sections[section] == expected
 
 
@@ -203,7 +209,7 @@ def test_empty_collections(tmp_path, section):
     if section == 'remote_domains':
         with pytest.raises(projection.Unavailable) as exc:
             exchange.remote_domains(bundle)
-        assert exc.value.detail == {'field': '$', 'kind': 'empty_remote_domains'}
+        assert exc.value.detail == {'field': '$', 'kind': 'unseen_shape'}
     else:
         assert exchange.ADAPTERS[section](bundle) == []
         assert bundle.complete

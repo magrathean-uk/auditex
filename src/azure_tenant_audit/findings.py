@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import re
 from collections import Counter
+from collections.abc import Iterable
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
@@ -31,6 +33,7 @@ from .baselines import (
     latest_secure_score,
 )
 from .break_glass import SECTION as _BREAK_GLASS_SECTION
+from .distinct_records import rows_by_id
 from .effective_admins import (
     ROUTE_DIRECT as _ADMIN_ROUTE_DIRECT,
 )
@@ -1094,6 +1097,11 @@ def _bounds_text(bounds: list[dict[str, Any]]) -> str:
     )
 
 
+def _by_record_key(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``records`` ordered by record key, so the rows of one conflicting id are cited in an order no read order sets."""
+    return sorted(records, key=lambda record: str(record.get("key") or ""))
+
+
 def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     """Global Administrator findings over the effective administrator set.
 
@@ -1106,22 +1114,13 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
     summary, _rows = _effective_admins(normalized_snapshot)
     if summary is None:
         return []
-    users = {
-        str(item.get("id")).lower(): item
-        for item in ((normalized_snapshot.get("users") or {}).get("records") or [])
-        if item.get("id")
-    }
-    users_by_upn = {
-        str(item.get("principal_name") or "").lower(): item
-        for item in users.values()
-        if item.get("principal_name")
-    }
-    registrations: dict[str, dict[str, Any]] = {}
-    for item in ((normalized_snapshot.get("auth_method_registration_objects") or {}).get("records") or []):
-        if item.get("id"):
-            registrations[str(item.get("id")).lower()] = item
-        if item.get("user_principal_name"):
-            registrations[str(item.get("user_principal_name")).lower()] = item
+    # Every row of an id: conflicting rows of one user or registration (a ``conflicting_rows`` read) are all read, and a
+    # risk any of them shows is raised (M365-REPLAY-REPAIR2).
+    users = rows_by_id((normalized_snapshot.get("users") or {}).get("records") or [])
+    registration_records = (normalized_snapshot.get("auth_method_registration_objects") or {}).get("records") or []
+    registrations = rows_by_id(registration_records)
+    for upn, rows in rows_by_id(registration_records, "user_principal_name").items():
+        registrations.setdefault(upn, []).extend(row for row in rows if row not in registrations[upn])
     ga_rows = {
         str(row["principal_id"]): row
         for row in _counted_admin_rows(normalized_snapshot)
@@ -1139,9 +1138,10 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
 
     findings: list[dict[str, Any]] = []
     for principal_id in principal_ids:
-        user = users.get(principal_id.lower())
-        if not user or user.get("enabled") is not False:
+        disabled = _by_record_key(row for row in users.get(principal_id.lower()) or [] if row.get("enabled") is False)
+        if not disabled:
             continue
+        user = disabled[0]
         affected = user.get("principal_name") or user.get("display_name") or principal_id
         findings.append(
             _finalize_finding(
@@ -1165,23 +1165,26 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
                     },
                     "evidence_refs": [
                         *assignment_refs([principal_id]),
-                        *_normalized_evidence_refs("users", user, "identity"),
+                        *(ref for row in disabled for ref in _normalized_evidence_refs("users", row, "identity")),
                     ],
                     **_metadata_for("identity.global_admin_disabled"),
                 }
             )
         )
     for principal_id in principal_ids:
-        user = users.get(principal_id.lower())
-        if not user:
+        stale = []
+        for row in users.get(principal_id.lower()) or []:
+            last_password_change = _parse_iso_datetime(row.get("last_password_change_at"))
+            if last_password_change is None:
+                continue
+            if last_password_change.tzinfo is None:
+                last_password_change = last_password_change.replace(tzinfo=UTC)
+            if last_password_change < _utc_now() - timedelta(days=365):
+                stale.append((last_password_change, row))
+        if not stale:
             continue
-        last_password_change = _parse_iso_datetime(user.get("last_password_change_at"))
-        if last_password_change is None:
-            continue
-        if last_password_change.tzinfo is None:
-            last_password_change = last_password_change.replace(tzinfo=UTC)
-        if last_password_change >= _utc_now() - timedelta(days=365):
-            continue
+        stale_rows = _by_record_key(row for _when, row in stale)
+        user = min(stale, key=lambda item: (item[0], str(item[1].get("key") or "")))[1]
         affected = user.get("principal_name") or user.get("display_name") or principal_id
         findings.append(
             _finalize_finding(
@@ -1201,21 +1204,25 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
                     "returned_value": user.get("last_password_change_at"),
                     "evidence_refs": [
                         *assignment_refs([principal_id]),
-                        *_normalized_evidence_refs("users", user, "identity"),
+                        *(ref for row in stale_rows for ref in _normalized_evidence_refs("users", row, "identity")),
                     ],
                     **_metadata_for("identity.global_admin_stale_password"),
                 }
             )
         )
     for principal_id in principal_ids:
-        user = users.get(principal_id.lower())
-        registration = registrations.get(principal_id.lower())
-        if registration is None and user and user.get("principal_name"):
-            registration = registrations.get(str(user.get("principal_name")).lower())
-        if registration is None and principal_id.lower() in users_by_upn:
-            registration = registrations.get(principal_id.lower())
-        if not registration or registration.get("is_mfa_registered") is not False:
+        user_rows = users.get(principal_id.lower()) or []
+        user = user_rows[0] if user_rows else None
+        candidates = registrations.get(principal_id.lower()) or [
+            registration
+            for row in user_rows
+            if row.get("principal_name")
+            for registration in registrations.get(str(row.get("principal_name")).lower()) or []
+        ]
+        unregistered = _by_record_key(row for row in candidates if row.get("is_mfa_registered") is False)
+        if not unregistered:
             continue
+        registration = unregistered[0]
         affected = (
             (user or {}).get("principal_name")
             or registration.get("user_principal_name")
@@ -1239,7 +1246,11 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
                     "returned_value": registration,
                     "evidence_refs": [
                         *assignment_refs([principal_id]),
-                        *_normalized_evidence_refs("auth_method_registration_objects", registration, "auth_methods"),
+                        *(
+                            ref
+                            for row in unregistered
+                            for ref in _normalized_evidence_refs("auth_method_registration_objects", row, "auth_methods")
+                        ),
                     ],
                     **_metadata_for("identity.global_admin_mfa_not_registered"),
                 }
@@ -1443,16 +1454,9 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
     other account holding an administrator role, or flagged ``isAdmin`` by the registration
     report, gets the privileged rule instead of the generic user rule.
     """
-    users_by_id = {
-        str(item.get("id")).lower(): item
-        for item in ((normalized_snapshot.get("users") or {}).get("records") or [])
-        if item.get("id")
-    }
-    users_by_upn = {
-        str(item.get("principal_name") or "").lower(): item
-        for item in users_by_id.values()
-        if item.get("principal_name")
-    }
+    user_records = (normalized_snapshot.get("users") or {}).get("records") or []
+    users_by_id = rows_by_id(user_records)
+    users_by_upn = rows_by_id(user_records, "principal_name")
     admin_principal_ids = {
         str(row["principal_id"]).lower()
         for row in _counted_admin_rows(normalized_snapshot)
@@ -1466,10 +1470,12 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
             continue
         reg_id = str(registration.get("id") or "").lower()
         upn = str(registration.get("user_principal_name") or "").lower()
-        user = users_by_id.get(reg_id) or users_by_upn.get(upn)
+        user_rows = users_by_id.get(reg_id) or users_by_upn.get(upn) or []
+        user = user_rows[0] if user_rows else None
         if reg_id in admin_principal_ids or (user and str(user.get("id") or "").lower() in admin_principal_ids):
             continue
-        if user and user.get("enabled") is False:
+        # A user is skipped as disabled only when every row of it says so (M365-REPLAY-REPAIR2).
+        if user_rows and all(row.get("enabled") is False for row in user_rows):
             continue
         affected = (user or {}).get("principal_name") or registration.get("user_principal_name") or registration.get("id")
         roles = privileged_roles.get(str((user or {}).get("id") or reg_id).lower()) or privileged_roles.get(reg_id) or []
@@ -1508,8 +1514,10 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
                 )
             )
             continue
-        user_type = str((user or {}).get("user_type") or registration.get("user_type") or "").lower()
-        if user_type and user_type != "member":
+        user_types = {
+            str(row.get("user_type") or registration.get("user_type") or "").lower() for row in user_rows or [{}]
+        }
+        if all(user_type and user_type != "member" for user_type in user_types):
             continue
         findings.append(
             _finalize_finding(
@@ -2218,15 +2226,11 @@ def _build_guest_findings(normalized_snapshot: dict[str, Any], *, stale_days: in
                 }
             )
         )
-    users = {
-        str(item.get("id")).lower(): item
-        for item in ((normalized_snapshot.get("users") or {}).get("records") or [])
-        if item.get("id")
-    }
+    users = rows_by_id((normalized_snapshot.get("users") or {}).get("records") or [])
     for principal, row in sorted(admin_rows.items()):
         if row.get("is_guest") is not True:
             continue
-        user = users.get(principal) or {}
+        user_rows = _by_record_key(users.get(principal) or [])
         roles = [
             {key: role[key] for key in ("role", "route", "group_id") if role.get(key)} for role in row.get("roles") or []
         ]
@@ -2249,7 +2253,10 @@ def _build_guest_findings(normalized_snapshot: dict[str, Any], *, stale_days: in
                         "global_administrator": bool(row.get("global_administrator")),
                     },
                     "returned_value": {"principal_id": row["principal_id"], "roles": roles},
-                    "evidence_refs": [*_admin_row_refs(row), *(_normalized_evidence_refs("users", user, "identity") if user else [])],
+                    "evidence_refs": [
+                        *_admin_row_refs(row),
+                        *(ref for user in user_rows for ref in _normalized_evidence_refs("users", user, "identity")),
+                    ],
                     **_metadata_for("identity.guest_with_privileged_role"),
                 }
             )
@@ -4493,8 +4500,50 @@ def _build_findings(
             )
         )
         findings.extend(_build_detection_findings(normalized_snapshot))
+    findings = _unique_finding_ids(findings)
     waiver_rows = load_waivers(Path(waiver_file)) if waiver_file else []
     return apply_waivers(findings, waiver_rows) if waiver_rows else findings
+
+
+def _unique_finding_ids(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``findings`` with no two sharing an id, whatever order the rows arrived in (M365-REPLAY-DEFECTS).
+
+    An id is named after the record it reads, so a row repeated in the evidence (or a bundle normalised before records
+    were kept apart) would otherwise fail ``duplicate_finding_ids``. A finding identical to an earlier one is the same
+    finding and is kept once. Distinct findings sharing an id are all kept: the one whose canonical content digest sorts
+    first keeps the bare id, each other gets ``~`` and eight hex characters of its own digest (longer if that id is
+    already held), so reordering the rows changes no id.
+    """
+    ids = [str(finding.get("id") or "") for finding in findings]
+    if len(set(ids)) == len(ids):
+        return findings
+    holders: dict[str, list[tuple[str, int]]] = {}
+    seen: set[tuple[str, str]] = set()
+    unique: list[tuple[str, dict[str, Any]]] = []
+    for finding, finding_id in zip(findings, ids, strict=True):
+        digest = hashlib.sha256(
+            json.dumps(finding, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":")).encode(
+                "utf-8", "surrogatepass"
+            )
+        ).hexdigest()
+        if (finding_id, digest) in seen:
+            continue
+        seen.add((finding_id, digest))
+        holders.setdefault(finding_id, []).append((digest, len(unique)))
+        unique.append((finding_id, finding))
+    taken = {finding_id for finding_id, _ in unique}
+    renamed: dict[int, dict[str, Any]] = {}
+    for finding_id, group in holders.items():
+        if not finding_id or len(group) < 2:
+            continue
+        for digest, position in sorted(group)[1:]:
+            width = 8
+            while f"{finding_id}~{digest[:width]}" in taken and width < len(digest):
+                width += 4
+            new_id = f"{finding_id}~{digest[:width]}"
+            taken.add(new_id)
+            renamed[position] = {**unique[position][1], "id": new_id}
+    return [renamed.get(position, finding) for position, (_, finding) in enumerate(unique)]
 
 
 def _has_attack_graph(attack_graph: dict[str, Any] | None) -> bool:

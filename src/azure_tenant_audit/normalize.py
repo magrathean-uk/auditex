@@ -32,6 +32,11 @@ from .collection_gaps import (
 from .data_minimisation import minimise_mailbox_settings
 from .detection_coverage import build_detection_signals
 from .directory_relationships import normalize_directory_relationships
+from .distinct_records import (
+    collapse_repeated_rows,
+    conflicting_rows_issue,
+    distinct_record_keys,
+)
 from .effective_admins import (
     SECTION as EFFECTIVE_ADMIN_SECTION,
 )
@@ -85,6 +90,40 @@ _CROSS_TENANT_INHERITABLE_KEYS = (
     "inbound_trust_compliant_device_accepted",
     "inbound_trust_hybrid_aad_joined_accepted",
 )
+
+
+# Reads whose ``id`` is the provider's identifier that other sections join on (users to role assignments, schedules,
+# sign-in activity, registration details and licences). Distinct rows sharing one id are a conflict: every row is kept
+# with its own record key, the id is never rewritten, and the read records a ``conflicting_rows`` issue (incomplete).
+# Rules join on these ids one-to-many, so a risk any of the rows shows is raised and no join silently loses or gains a
+# subject (M365-REPLAY-REPAIR, M365-REPLAY-REPAIR2).
+_PROVIDER_ID_READS = frozenset({
+    ("identity", "users"),
+    ("identity", "userSignInActivity"),
+    ("identity", "groups"),
+    ("identity", "applications"),
+    ("identity", "servicePrincipals"),
+    ("identity", "roleDefinitions"),
+    ("identity", "roleAssignments"),
+    ("conditional_access", "conditionalAccessPolicies"),
+    ("identity_governance", "roleAssignmentSchedules"),
+    ("identity_governance", "roleEligibilitySchedules"),
+    ("auth_methods", "userRegistrationDetails"),
+    ("licensing", "licensedUsers"),
+})
+
+
+def _earliest_signins(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
+    """Two conflicting sign-in activity rows of one user: each sign-in time read as the earlier of the two.
+
+    The read is already partial (``conflicting_rows``). The earlier time is the one that can make the account stale, so
+    a conflicting row never hides a stale account (M365-REPLAY-REPAIR2).
+    """
+    merged = dict(first)
+    for field in ("lastSuccessfulSignInDateTime", "lastSignInDateTime"):
+        times = [value for value in (first.get(field), second.get(field)) if isinstance(value, str) and value]
+        merged[field] = min(times) if times else None
+    return merged
 
 
 def _values(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
@@ -154,6 +193,14 @@ class _NormalizationSources:
             count = coverage[0].get("item_count")
             if type(count) is int and count != len(rows):
                 issues.append({"code": "coverage_count_mismatch", "expected_count": count, "observed_count": len(rows)})
+        read_count = len(rows)
+        # A row repeated in the read (paging overlap, a replayed export) is the same evidence and is read once, before
+        # anything builds records or evidence from it, so a repeat changes no key, finding id or count.
+        rows = collapse_repeated_rows(rows)
+        if (collector, key) in _PROVIDER_ID_READS:
+            conflict = conflicting_rows_issue(rows)
+            if conflict:
+                issues.append(conflict)
 
         result_limit = section.get("result_limit")
         if result_limit is None and len(coverage) == 1:
@@ -163,7 +210,7 @@ class _NormalizationSources:
         except (TypeError, ValueError):
             limit = 0
         count = effective_section.get("item_count")
-        collected_count = count if type(count) is int and count >= 0 else len(rows)
+        collected_count = count if type(count) is int and count >= 0 else read_count
         truncated = section.get("collection_truncated")
         if isinstance(truncated, bool):
             # The collector knew whether the list continued; a limit that equals the list's length is not a cut.
@@ -790,13 +837,18 @@ def _extract_conditional_access_reference(
 
 
 def _disambiguate_keys(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Policies of different types can share an Identity (e.g. "Global"); qualify only the colliding keys."""
-    counts: dict[str, int] = {}
+    """Policies of different types can share an Identity (e.g. "Global"); qualify only the colliding keys.
+
+    A key is qualified by operation only when records of more than one operation share it. Records of one operation
+    sharing a key are distinct rows of one read (identical repeats were collapsed when the read was taken); they keep
+    the key and the final distinct-key pass tells them apart by content, so a repeat never changes a key or finding id.
+    """
+    operations: dict[str, set[Any]] = {}
     for record in records:
-        counts[str(record.get("key"))] = counts.get(str(record.get("key")), 0) + 1
+        operations.setdefault(str(record.get("key")), set()).add(record.get("source_name"))
     result = []
     for record in records:
-        if counts[str(record.get("key"))] > 1 and record.get("source_name"):
+        if len(operations[str(record.get("key"))]) > 1 and record.get("source_name"):
             object_id = f"{record['source_name']}:{record.get('id')}"
             record = {**record, "id": object_id, "key": f"{record.get('kind')}:{object_id}"}
         result.append(record)
@@ -1858,7 +1910,9 @@ def build_normalized_snapshot(
         for item in _values(identity_payload, "userSignInActivity"):
             activity = item.get("signInActivity")
             if item.get("id"):
-                signin_by_user[str(item.get("id"))] = activity if isinstance(activity, dict) else {}
+                activity = activity if isinstance(activity, dict) else {}
+                held = signin_by_user.get(str(item.get("id")))
+                signin_by_user[str(item.get("id"))] = activity if held is None else _earliest_signins(held, activity)
     users = [
         _record(
             "user",
@@ -2050,7 +2104,17 @@ def build_normalized_snapshot(
                     recipient_type=item.get("RecipientTypeDetails") or item.get("recipientTypeDetails"),
                 )
             )
-    mailboxes = list({record["key"]: record for record in exchange_mailbox_records}.values())
+    # Across operations a later one supersedes an earlier one for a mailbox (mailboxCount over mailboxInventory). Within
+    # one operation, distinct rows sharing a mailbox id are all kept; the final distinct-key pass tells them apart by
+    # content, so neither input order nor a repeat decides which survives.
+    latest_mailboxes: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+    for record in exchange_mailbox_records:
+        held = latest_mailboxes.get(record["key"])
+        if held is None or held[0] != record["source"]:
+            latest_mailboxes[record["key"]] = (record["source"], [record])
+        else:
+            held[1].append(record)
+    mailboxes = [record for _, held in latest_mailboxes.values() for record in held]
 
     policies: list[dict[str, Any]] = []
     for source_name in ("conditionalAccessPolicies",):
@@ -2213,7 +2277,11 @@ def build_normalized_snapshot(
     app_consent_payload = collector_payloads.get("app_consent", {})
     app_service_principals = _values(app_consent_payload, "servicePrincipals")
     app_service_principal_by_id = _build_index(app_service_principals)
-    service_principal_records = {str(row["id"]): row for row in service_principals}
+    # Every identity row of a service principal id is kept (conflicting rows included); a consent observation adds its
+    # fields to each of them and never erases their enabled state.
+    service_principal_records: dict[str, list[dict[str, Any]]] = {}
+    for row in service_principals:
+        service_principal_records.setdefault(str(row["id"]), []).append(row)
     for item in app_service_principals:
         if not item.get("id"):
             continue
@@ -2227,8 +2295,9 @@ def build_normalized_snapshot(
         )
         # Identity is the primary inventory. Consent-only runs still need SP
         # nodes, but a second observation must not erase its enabled state.
-        service_principal_records[object_id] = {**consent_record, **service_principal_records.get(object_id, {})}
-    service_principals = list(service_principal_records.values())
+        held = service_principal_records.get(object_id) or [{}]
+        service_principal_records[object_id] = [{**consent_record, **row} for row in held]
+    service_principals = [row for rows in service_principal_records.values() for row in rows]
     # Only a complete owner read gives an exact count: a list cut by a failed next page keeps its observed owners for
     # the ownership edges, but its count is unknown, not the rows read so far.
     app_owners_by_sp_id = {
@@ -3269,6 +3338,20 @@ def build_normalized_snapshot(
         for section, payload in normalize_directory_relationships(directory_payload).items():
             records_by_section[section] = payload["records"]
 
+    # Record keys are settled before any evidence cites them: conflicting rows of one provider id are all kept, each
+    # under its own content-qualified key, so an administrator's evidence cites its own assignment (M365-REPLAY-REPAIR2).
+    # A section with no shared key is returned as it is, and the final pass below changes nothing these settled.
+    records_by_section = {
+        name: distinct_record_keys(name, records, qualify_id=False) for name, records in records_by_section.items()
+    }
+    users = records_by_section["users"]
+    groups = records_by_section["groups"]
+    service_principals = records_by_section["service_principals"]
+    role_definitions = records_by_section["role_definitions"]
+    role_assignments = records_by_section["role_assignments"]
+    governance_objects = records_by_section["governance_objects"]
+    group_membership_edges = records_by_section["group_membership_edges"]
+
     # The effective administrator set comes first: the break-glass check reads the roles each account holds and the
     # administrator MFA verdict reads who the administrators are.
     effective_admin_records = _build_effective_admin_records(
@@ -3409,6 +3492,13 @@ def build_normalized_snapshot(
 
     if privileged_role_rows:
         records_by_section[privileged_roles_artifact.SECTION] = privileged_role_rows
+    # The last guard against two records with one key: identical records collapse, distinct records still sharing a key
+    # are kept apart by a content suffix on the key alone. The ``id`` is the provider's identifier and is never
+    # rewritten. Repeated rows were collapsed and provider id conflicts resolved when each read was taken, before any
+    # evidence was built, so keys cited by evidence above are already final (M365-REPLAY-DEFECTS, M365-REPLAY-REPAIR).
+    records_by_section = {
+        name: distinct_record_keys(name, records, qualify_id=False) for name, records in records_by_section.items()
+    }
     object_counts = {name: len(records) for name, records in records_by_section.items() if records}
     full_counts, sample_counts, chunk_counts, truncated_sections, chunk_paths = _collector_count_summaries(
         collector_payloads,
