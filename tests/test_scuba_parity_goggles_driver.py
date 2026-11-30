@@ -47,6 +47,22 @@ def test_tenant_fakes_serve_the_sample_rows():
     assert tenant.errors == ["unserved HTTP GET https://example.invalid/"]
 
 
+def test_a_failed_read_in_the_sample_is_a_failed_call_upstream():
+    """A collector failure envelope reaches upstream as a failed call, never as an empty but complete list."""
+    sample = json.loads(SAMPLE.read_text())
+    blocked = {"error": "Forbidden", "error_class": "insufficient_permissions"}
+    sample["google_directory"]["groupMembers"] = dict(blocked)
+    sample["google_sso_assignments"]["inboundSsoAssignments"] = dict(blocked)
+    tenant = driver._Tenant(sample)
+    with pytest.raises(driver._ReadFailed):
+        tenant.http_get(driver._URL_IDENTITY + "inboundSsoAssignments", {})
+    with pytest.raises(driver._ReadFailed):
+        tenant.call("directory", "groups", "list", {"userKey": "admin@example.com"})
+    assert tenant.call("directory", "groups", "list", {})["groups"]  # the group list itself was read
+    assert tenant.call("directory", "users", "list", {})["users"]
+    assert tenant.errors == []  # a served failure is the sample's state, not a driver error
+
+
 def test_cli_rejects_abbreviations(tmp_path):
     with pytest.raises(SystemExit):
         driver.main(["run", "--ven", str(tmp_path), "--checkout", str(tmp_path), "--out", str(tmp_path), "x.json"])

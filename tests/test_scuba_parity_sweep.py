@@ -526,7 +526,8 @@ def test_m365_views_mark_export_only_sections_and_never_fall_back_to_the_demo_te
     assert "remoteDomains" not in views.sample["exchange_policy"]
 
 
-def test_gws_marks_policies_model_only_when_a_two_step_row_breaks_the_raw_read() -> None:
+def test_gws_no_longer_marks_policies_model_only_for_a_malformed_two_step_row() -> None:
+    """The replay now attributes a malformed 2-step verification row to its own scope, as live (T6 defect 2)."""
     sections = {"gws_policies": {"complete": True, "policies": []}}
     bad = {"type": "ADMIN", "policyQuery": {"orgUnit": "orgUnits/root-ou", "sortOrder": 1},
            "setting": {"type": "settings/security.two_step_verification_enforcement_factor",
@@ -534,9 +535,25 @@ def test_gws_marks_policies_model_only_when_a_two_step_row_breaks_the_raw_read()
     good = {"type": "ADMIN", "policyQuery": {"orgUnit": "orgUnits/root-ou", "sortOrder": 1},
             "setting": {"type": "settings/sites.service_status", "value": {"serviceState": "ENABLED"}}}
     sample = {"google_policies": {"twoStepVerificationPolicies": {"value": [bad]}, "policySettings": {"value": [bad, good]}}}
-    assert sweep.gws_model_only(sections, sample) == {"gws_policies"}
-    clean = {"google_policies": {"twoStepVerificationPolicies": {"value": []}, "policySettings": {"value": [good]}}}
-    assert sweep.gws_model_only(sections, clean) == frozenset()
+    assert sweep.gws_model_only(sections, sample) == frozenset()
+
+
+def test_gws_marks_an_unread_sso_section_model_only() -> None:
+    """An unread SSO read renders as the failure envelope, which the replay reads as incomplete, not not-collected."""
+    assert sweep.gws_model_only({"gws_sso": {"collection_status": "not_collected"}}, {}) == {"gws_sso"}
+    assert sweep.gws_model_only({"gws_sso": {"complete": True, "assignments": []}}, {}) == frozenset()
+
+
+def test_a_failed_api_prerequisite_reads_as_upstream_error() -> None:
+    """The ScubaGoggles reporter shows Error for a test whose API prerequisite upstream recorded as failed."""
+    row = {"PolicyId": "GWS.COMMONCONTROLS.6.2v1", "Criticality": "Shall", "RequirementMet": False,
+           "NoSuchEvent": False, "ReportDetails": "x", "Prerequisites": ["directory/v1/users/list"]}
+    assert sweep.theirs_from_rows([row], "gws")["GWS.COMMONCONTROLS.6.2v1"].klass == "fail"
+    failed = frozenset({"directory/v1/users/list"})
+    assert sweep.theirs_from_rows([row], "gws", failed)["GWS.COMMONCONTROLS.6.2v1"].klass == "error"
+    policy_only = {**row, "Prerequisites": ["policy/x_service_status.serviceState"]}
+    assert sweep.theirs_from_rows([policy_only], "gws", frozenset({"policy/x_service_status.serviceState"}))[
+        "GWS.COMMONCONTROLS.6.2v1"].klass == "fail"
 
 
 def test_gws_marks_an_unread_event_section_model_only() -> None:

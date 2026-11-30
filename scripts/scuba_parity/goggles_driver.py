@@ -151,11 +151,31 @@ class _Unserved(Exception):
     """A Google or DNS call the sample-backed fakes do not serve."""
 
 
+class _ReadFailed(Exception):
+    """The sample records this read as failed (the collector's error envelope): upstream gets the API error."""
+
+
+# Reads whose failure envelope in the sample is served to upstream as a failed call, so ScubaGoggles takes its own
+# error path (privileged_users_error, inbound_sso_assignments_error, a failed users/list prerequisite) instead of
+# judging an empty list as a complete read.
+_FAILABLE = {"users": ("google_directory", "users"), "roles": ("google_directory", "roles"),
+             "roleAssignments": ("google_directory", "roleAssignments"),
+             "groupMembers": ("google_directory", "groupMembers"),
+             "sso": ("google_sso_assignments", "inboundSsoAssignments")}
+
+
+def _failed(sample: dict, section: str, key: str) -> bool:
+    value = (sample.get(section) or {}).get(key)
+    return isinstance(value, dict) and not isinstance(value.get("value"), list) and bool(
+        value.get("error") or value.get("error_class"))
+
+
 class _Tenant:
     """The raw Google API responses for one sample, served to upstream through the fakes."""
 
     def __init__(self, sample: dict):
         self.errors: list[str] = []
+        self.unread = {name for name, (section, key) in _FAILABLE.items() if _failed(sample, section, key)}
         self.users = _rows(sample, "google_directory", "users")
         self.roles = _rows(sample, "google_directory", "roles")
         self.assignments = _rows(sample, "google_directory", "roleAssignments")
@@ -240,7 +260,16 @@ class _Tenant:
 
     # Admin SDK and other discovery-built services ----------------------------------------------------------
 
+    def read(self, name: str) -> None:
+        if name in self.unread:
+            raise _ReadFailed(f"{name}: the read failed (403 insufficient permissions)")
+
     def call(self, service: str, collection: str, method: str, kwargs: dict) -> dict:
+        if (service, collection, method) in {("directory", "users", "list"), ("directory", "roles", "list"),
+                                             ("directory", "roleAssignments", "list")}:
+            self.read(collection)
+        if (service, collection, method) == ("directory", "groups", "list") and "userKey" in kwargs:
+            self.read("groupMembers")
         if (service, collection, method) == ("directory", "users", "list"):
             users = self.users
             if kwargs.get("query") == "isAdmin=True":
@@ -281,6 +310,7 @@ class _Tenant:
         if url == _URL_IDENTITY + "policies":
             return {"policies": copy.deepcopy(self.policies)}
         if url == _URL_IDENTITY + "inboundSsoAssignments":
+            self.read("sso")
             return {"inboundSsoAssignments": self.sso}
         if url == _URL_DIRECTORY + "customer/my_customer/orgunits":
             return {"organizationUnits": self.org_units}
