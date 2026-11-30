@@ -290,7 +290,10 @@ def test_the_parity_tool_still_reads_the_shared_module() -> None:
     sys.modules["scuba_parity_tool_h3"] = tool
     spec.loader.exec_module(tool)
     assert tool.categorise is compare.categorise and tool.CATEGORIES is compare.CATEGORIES
-    assert all("kind" not in entry for entry in tool.load_divergences())  # the existing entries default to intended
+    # The entries from before the triage waves default to intended; a triage entry (cite ``parity-t<N> D<id>``) says its kind.
+    assert all("kind" not in entry for entry in tool.load_divergences() if not entry["cite"].startswith("parity-t"))
+    assert all(entry["kind"] in compare.DIVERGENCE_KINDS for entry in tool.load_divergences()
+               if entry["cite"].startswith("parity-t"))
 
 
 # --- gated: the real backends --------------------------------------------------------------------------------

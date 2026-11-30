@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -834,17 +835,23 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     data = json.loads(parity.DIVERGENCE_FILE.read_text(encoding="utf-8"))
     entries = parity.load_divergences()
     assert entries == data["entries"]
-    assert set(data["sources"]) == {"gws-design", "m365-spec", "output-contract"}
+    # The triage waves of the parity sweep (plan D12) each own one source, ``parity-t<N>``, with their D id block.
+    triage = {name for name in data["sources"] if re.fullmatch(r"parity-t\d", name)}
+    assert set(data["sources"]) == {"gws-design", "m365-spec", "output-contract"} | triage
+    triage_ids = {e["id"] for e in entries if e["cite"].split(" ")[0] in triage}
     gws = [e for e in entries if e["policy_id"].startswith("GWS.")]
     m365 = [e for e in entries if e["policy_id"].startswith("MS.")]
-    assert {e["cite"].split(" ")[0] for e in gws} == {"gws-design", "output-contract"}
-    assert {e["cite"].split(" ")[0] for e in m365} == {"m365-spec"}
+    assert {e["cite"].split(" ")[0] for e in gws} - triage == {"gws-design", "output-contract"}
+    assert {e["cite"].split(" ")[0] for e in m365} - triage == {"m365-spec"}
     # D10 (Error against section_not_collected) is neither_decided by construction and needs no entry.
-    assert {e["id"] for e in gws} == {f"D{n}" for n in range(1, 25)} - {"D10"}
-    assert set(data["rows"]) == {"gws-design", "output-contract"}
+    assert {e["id"] for e in gws if e["id"] not in triage_ids} == {f"D{n}" for n in range(1, 25)} - {"D10"}
+    assert set(data["rows"]) == {"gws-design", "output-contract"} | triage
     assert set(data["rows"]["gws-design"]) == {f"D{n}" for n in range(1, 23)}
     assert set(data["rows"]["output-contract"]) == {"D23", "D24"}
     for entry in gws:
+        if entry["cite"].split(" ")[0] in triage:
+            assert entry["cite"] == f"{entry['cite'].split(' ')[0]} {entry['id']}" and entry["id"] in data["rows"][entry["cite"].split(" ")[0]]
+            continue
         number = int(entry["id"][1:])
         source = "output-contract" if number >= 23 else f"gws-design {'8.3' if number <= 10 else '8.3a'}"
         assert entry["cite"] == f"{source} {entry['id']}"
