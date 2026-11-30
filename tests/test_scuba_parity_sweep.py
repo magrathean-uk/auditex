@@ -441,3 +441,40 @@ def test_m365_renderer_composes_one_tenant_into_two_views() -> None:
     assert {"conditional_access", "exchange_policy", "teams_policy", "sharepoint_access", "power_bi"} <= sample_keys
     assert {"conditional_access_policies", "aad_successful_commands", "exo_successful_commands", "SPO_tenant",
             "teams_successful_commands"} <= export_keys
+
+
+def test_rego_coverage_skips_the_tenant_whose_input_makes_opa_raise(tmp_path) -> None:
+    fake = tmp_path / "opa"
+    fake.write_text("""#!/usr/bin/env python3
+import json, sys
+tenants = json.load(sys.stdin)["tenants"]
+if any(t.get("bad") for t in tenants):
+    print(json.dumps({"errors": [{"code": "eval_conflict_error"}]}))
+    sys.exit(2)
+if "--coverage" in sys.argv:
+    print(json.dumps({"coverage": {"files": {"/x/A.rego": {"covered_lines": len(tenants), "not_covered_lines": 1}}}}))
+else:
+    print(json.dumps([[[] for _ in tenants]]))
+""")
+    fake.chmod(0o755)
+    got = coverage.rego_coverage(fake, "pkg", [tmp_path / "A.rego"], [{"n": 1}, {"bad": True}, {"n": 2}])
+    assert got["files"] == {"A.rego": {"covered": 2, "total": 3}}  # the two good tenants only
+    with pytest.raises(RuntimeError):
+        coverage.rego_coverage(fake, "pkg", [tmp_path / "A.rego"], [{"bad": True}])
+
+
+def test_an_invalid_replay_bundle_is_a_row_and_its_reproducer_minimises_to_the_section() -> None:
+    def other(model, views):
+        if model.sections["alpha"]["size"] > 7:  # the planted product defect: this input makes the bundle invalid
+            sweep.BUNDLE_ISSUES.append("duplicate_record_key")
+        return {p: {"verdict": v, "reason_code": "toy"} for p, v in _truth(model.sections).items()}
+
+    registry = _registry()
+    backends = _backends(other=other)
+    aggregate, rows, _ = _run(backends, registry)
+    bundles = [r for r in rows if r["kind"] == "bundle_invalid"]
+    assert bundles and aggregate["invalid_bundles"] == len(bundles) and aggregate["harness"] == 0
+    found = cluster.cluster(rows)
+    assert [c["signature"]["lane"] for c in found] == ["bundle"] and found[0]["signature"]["issue"] == "duplicate_record_key"
+    result = sweep.minimise_cluster(found[0], SPEC, backends, pools=POOLS, registry=registry)
+    assert result["reproduces"] and list(result["sections"]) == ["alpha"]

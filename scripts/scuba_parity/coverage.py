@@ -73,8 +73,21 @@ def rego_coverage(opa: Path, package: str, rego_paths: list[Path], tenants: list
     command.append(query)
     proc = subprocess.run(command, input=json.dumps({"tenants": tenants}, allow_nan=False), capture_output=True,
                           text=True, timeout=timeout, check=False)
+    if proc.returncode and len(tenants) > 1:
+        # One tenant's input can make upstream Rego raise (eval_conflict_error) and fail the whole batch: measure the
+        # coverage of the tenants that evaluate, which is what the sweep's upstream_error rows leave judged.
+        from scuba_parity.opa_batch import evaluate
+        good = []
+        for tenant in tenants:
+            try:
+                evaluate(opa, package, rego_paths, [tenant], v0_compatible=v0_compatible, timeout=timeout)
+            except RuntimeError:
+                continue
+            good.append(tenant)
+        if good and len(good) < len(tenants):
+            return rego_coverage(opa, package, rego_paths, good, v0_compatible=v0_compatible, timeout=timeout)
     if proc.returncode:
-        raise RuntimeError(f"OPA coverage failed: {proc.stderr.strip()[:300]}")
+        raise RuntimeError(f"OPA coverage failed: {(proc.stderr or proc.stdout).strip()[:300]}")
     files = json.loads(proc.stdout)["coverage"]["files"]
     parts: dict[str, list[int]] = {}
     for path, data in files.items():  # one file can arrive as two entries (covered, not covered) with and without a leading /

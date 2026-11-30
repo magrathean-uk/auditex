@@ -393,8 +393,11 @@ def evaluate_one(model: TenantModel, backends: Backends, *, with_other: bool) ->
         else:
             result.theirs = answer
         if with_other and backends.other_path is not None and result.ours is not None:
+            BUNDLE_ISSUES.clear()
             try:
                 result.other = backends.other_path(model, views)
+                if BUNDLE_ISSUES:
+                    result.errors.append(("bundle_invalid", BUNDLE_ISSUES[0]))
             except Exception as exc:  # noqa: BLE001
                 result.errors.append(("lane_b", error_shape(error_text(exc))))
     return result
@@ -405,7 +408,9 @@ def reproducer_check(signature: dict[str, Any], backends: Backends) -> Callable[
     lane, policy = signature["lane"], signature.get("policy")
 
     def holds(model: TenantModel) -> bool:
-        got = evaluate_one(model, backends, with_other=lane == "B")
+        got = evaluate_one(model, backends, with_other=lane in ("B", "bundle"))
+        if lane == "bundle":
+            return ("bundle_invalid", f"{signature['issue']} {signature['finding']}".strip()) in got.errors
         if lane == "harness":
             return (signature["stage"], signature["error"]) in got.errors
         if lane == "upstream":
@@ -441,7 +446,7 @@ def minimise_cluster(cluster: dict[str, Any], spec: ParitySpec, backends: Backen
     policy = cluster["signature"].get("policy")
     if result["reproduces"] and policy:
         final = evaluate_one(dataclasses.replace(model, sections=result["sections"]), backends,
-                             with_other=cluster["signature"]["lane"] == "B")
+                             with_other=cluster["signature"]["lane"] in ("B", "bundle"))
         mine = (final.ours or {}).get(policy)
         their = (final.theirs or {}).get(policy)
         out["evidence"] = {
