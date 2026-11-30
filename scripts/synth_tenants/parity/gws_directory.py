@@ -380,6 +380,9 @@ def render_directory(sections: dict[str, Any]) -> dict[str, Any]:
         "groupMembers": dict(blocked) if unread(admins) or admins.get("memberships_complete") is False else {"value": members},
         "orgUnits": {"value": _org_unit_rows(sections)},
     }
+    if "value" in directory["groupMembers"]:
+        # A complete member read carries its empty error list, as the collector writes it (the replay's completeness evidence).
+        directory["groupMembersErrors"] = {"value": []}
     out: dict[str, Any] = {"google_directory": directory}
     out["google_sso_assignments"] = {"inboundSsoAssignments": dict(blocked) if unread(sso) else _sso_payload(sso)}
     out["google_dns_posture"] = {
