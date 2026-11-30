@@ -32,6 +32,7 @@ from .collection_gaps import (
 from .data_minimisation import minimise_mailbox_settings
 from .detection_coverage import build_detection_signals
 from .directory_relationships import normalize_directory_relationships
+from .distinct_records import distinct_record_keys
 from .effective_admins import (
     SECTION as EFFECTIVE_ADMIN_SECTION,
 )
@@ -3409,6 +3410,9 @@ def build_normalized_snapshot(
 
     if privileged_role_rows:
         records_by_section[privileged_roles_artifact.SECTION] = privileged_role_rows
+    # A list that repeats a row (paging, casing, a replayed export) never writes two records with one key: identical
+    # repeats collapse, distinct rows sharing a key are kept apart by content (M365-REPLAY-DEFECTS).
+    records_by_section = {name: distinct_record_keys(name, records) for name, records in records_by_section.items()}
     object_counts = {name: len(records) for name, records in records_by_section.items() if records}
     full_counts, sample_counts, chunk_counts, truncated_sections, chunk_paths = _collector_count_summaries(
         collector_payloads,
