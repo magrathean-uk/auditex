@@ -52,6 +52,7 @@ from .command_runner import run_cli_command
 from .features import response_disabled_message, response_enabled
 from .mcp_paths import McpPathError, mcp_root
 from .mcp_registry import iter_tool_specs, register_fastmcp_tools
+from .mcp_text import SERVER_INSTRUCTIONS
 from .rules import list_rule_inventory
 from .run_bundle import RunBundle
 from .setup_guide import build_setup_guide
@@ -1081,7 +1082,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Install Auditex with the MCP extra: {extra_install_command('mcp')}", file=sys.stderr)
         return 2
 
-    server = FastMCP("auditex")
+    server = FastMCP("auditex", instructions=SERVER_INSTRUCTIONS)
     register_fastmcp_tools(server, tool_handlers())
     _install_shutdown_handlers()
     server.run()

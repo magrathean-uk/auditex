@@ -8,7 +8,7 @@ from typing import Any
 
 from .features import response_enabled
 from .mcp_paths import McpPathError, confine_handler
-from .mcp_text import fit_result, shape_result, shape_text
+from .mcp_text import TENANT_DATA_SENTENCE, fit_result, shape_result, shape_text
 
 Handler = Callable[..., dict[str, Any]]
 
@@ -38,10 +38,15 @@ class McpToolEntry:
     def annotations(self) -> dict[str, bool]:
         return {"readOnlyHint": self.read_only_hint}
 
+    @property
+    def client_description(self) -> str:
+        """The description the client lists: a tool that reads a run or file says its tenant text is data (F-D)."""
+        return f"{self.description} {TENANT_DATA_SENTENCE}" if self.path_args else self.description
+
     def spec(self) -> dict[str, Any]:
         return {
             "name": self.name,
-            "description": self.description,
+            "description": self.client_description,
             "readOnlyHint": self.read_only_hint,
             "pathArguments": [*self.path_args, *self.resource_args],
             "nameArguments": list(self.name_args),
@@ -312,7 +317,7 @@ def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler]) -> None
 def _tool_decorator(server: Any, entry: McpToolEntry) -> Callable[[Handler], Handler]:
     metadata = {
         "name": entry.name,
-        "description": entry.description,
+        "description": entry.client_description,
         "annotations": entry.annotations,
     }
     try:

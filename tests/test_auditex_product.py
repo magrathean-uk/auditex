@@ -189,7 +189,7 @@ def test_mcp_main_uses_current_fastmcp_tool_decorator(monkeypatch: pytest.Monkey
     registered: list[tuple[str, bool]] = []
 
     class _FakeFastMCP:
-        def __init__(self, _name: str) -> None:
+        def __init__(self, _name: str, **_settings: object) -> None:
             self._tools: list[str] = []
 
         def tool(self, **metadata):
