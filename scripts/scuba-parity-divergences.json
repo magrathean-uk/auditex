@@ -11,7 +11,8 @@
     "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23 and D24, added after the design addendum; policy scope and verdicts from the shipped rules",
     "parity-t7": "SCuBA parity triage wave T7 (GWS Calendar, Chat, Classroom, Drive and Docs, Gemini, Groups, Meet, Sites, Assured Controls; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence",
     "parity-triage-aad": "SCuBA parity sweep triage, AAD block D2000-D2199 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
-    "parity-t4": "SCuBA parity triage wave T4 (SharePoint, Teams, Power Platform, Power BI; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe, or a decision in the value-rules spec); the rows text below gives the reason and the evidence"
+    "parity-t4": "SCuBA parity triage wave T4 (SharePoint, Teams, Power Platform, Power BI; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe, or a decision in the value-rules spec); the rows text below gives the reason and the evidence",
+    "parity-triage-commoncontrols": "SCuBA parity triage wave T6 (GWS Common Controls, D3000-D3199; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe) or an upstream limit; the rows text gives the reason and the evidence"
   },
   "rows": {
     "gws-design": {
@@ -68,6 +69,12 @@
       "D2612": "Teams meeting policies hold the Global policy twice: Rego judges one row; Auditex does not assess because it cannot tell which Global policy applies (spec D20)",
       "D2613": "Teams tenant_app_settings with a duplicated setting name, an unreadable shape, or a certificate-auth marker beside a setting: Rego picks one row (or fails the policy outright); Auditex does not assess an ambiguous read (spec D20)",
       "D2614": "SPO_tenant holds more than one row: Rego judges each row; Auditex does not assess because the tenant has one Get-SPOTenant row and a second one cannot be attributed"
+    },
+    "parity-triage-commoncontrols": {
+      "D3000": "CC.6.1 with an inbound SSO assignment in DOMAIN_WIDE_SAML_IF_ENABLED mode applying to a privileged account: ScubaGoggles reads every mode but SSO_OFF and its Google-only aliases as external SSO and fails the unit (Commoncontrols.rego:1033-1060); the mode means external SSO only when a domain-wide SAML profile is enabled, which no read shows, so Auditex does not conclude (identity.py admin_sso, design 8.2, D14). Reproducers seed 7102 index 9, 1668",
+      "D3001": "CC.16.1 with no enterprise_service_restrictions service status at the top unit: ScubaGoggles assumes a missing top-level service status is DISABLED (policy_api.py:1120-1131), which this baseline's reversed logic reads as access to additional services ON, and fails (Commoncontrols.rego:1873-1886); Auditex reads an absent setting as unknown (design 8.3 D2, D3). Reproducer seed 7102 index 7",
+      "D3002": "A read with no super admin (no user with isAdmin): ScubaGoggles fails CC.6.2 on the count (Commoncontrols.rego:1143-1165) and judges CC.6.1 on the privileged users it holds; a Google Workspace tenant always has a super admin, so Auditex reads a zero count as a broken admin read and assesses neither (identity.py super_admin_count and admin_sso, design 8.2, D13). Reproducers seed 7102 index 5, 39",
+      "D3003": "CC.6.1 with an SSO mode outside the pinned enum, or two disagreeing assignments on one target, applying to a privileged account: ScubaGoggles reads any mode but SSO_OFF as external and fails (Commoncontrols.rego:1045-1060) and folds non-ASCII look-alikes onto SSO_OFF with upper() (pass); Auditex does not conclude on an unknown or ambiguous mode (design 8.3a D14). Reproducer seed 7102 index 79"
     }
   },
   "entries": [
@@ -18563,6 +18570,83 @@
       "reason_codes": [
         "data_unusable_section_not_singleton"
       ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-commoncontrols D3000",
+      "id": "D3000",
+      "policy_id": "GWS.COMMONCONTROLS.6.1v1",
+      "reason_codes": [
+        "data_unavailable_sso_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-commoncontrols D3001",
+      "id": "D3001",
+      "policy_id": "GWS.COMMONCONTROLS.16.1v1",
+      "reason_codes": [
+        "data_unavailable_setting_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-commoncontrols D3002",
+      "id": "D3002",
+      "policy_id": "GWS.COMMONCONTROLS.6.2v1",
+      "reason_codes": [
+        "data_unusable_super_admin_count"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-commoncontrols D3002",
+      "id": "D3002",
+      "policy_id": "GWS.COMMONCONTROLS.6.1v1",
+      "reason_codes": [
+        "data_unavailable_user_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-commoncontrols D3003",
+      "id": "D3003",
+      "policy_id": "GWS.COMMONCONTROLS.6.1v1",
+      "reason_codes": [
+        "data_unusable_sso_assignment"
+      ],
+      "kind": "intended"
     }
   ]
 }
