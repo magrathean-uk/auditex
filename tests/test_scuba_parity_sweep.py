@@ -478,3 +478,58 @@ def test_an_invalid_replay_bundle_is_a_row_and_its_reproducer_minimises_to_the_s
     assert [c["signature"]["lane"] for c in found] == ["bundle"] and found[0]["signature"]["issue"] == "duplicate_record_key"
     result = sweep.minimise_cluster(found[0], SPEC, backends, pools=POOLS, registry=registry)
     assert result["reproduces"] and list(result["sections"]) == ["alpha"]
+
+
+def test_a_lane_b_difference_on_an_export_only_section_is_classified_not_expressible() -> None:
+    """A difference on a policy citing a section only the export can carry is a not_expressible row, kept out of the
+    lane B difference count; a difference elsewhere on the same tenant still counts."""
+    def render(model):
+        held = frozenset({"beta"}) if model.index % 10 == 0 else frozenset()
+        return sweep.Views(sample={"s": 1}, export=model.sections, export_only=held)
+
+    def other(model, views):
+        out = {p: {"verdict": v, "reason_code": "toy"} for p, v in _truth(model.sections).items()}
+        if model.index % 5 == 0:
+            out[P2] = {"verdict": "not_assessed", "reason_code": "other_path"}
+        return out
+
+    backends = _backends(other=other, render=render)
+    backends.cited = lambda policy: ["beta"] if policy == P2 else ["alpha"]
+    aggregate, rows, _ = _run(backends)
+    held = [r for r in rows if r["kind"] == "not_expressible"]
+    assert len(held) == 6 and aggregate["lane_b_not_expressible"] == 6 and aggregate["lane_b_ne"] == {P2: 6}
+    assert held[0]["sections"] == ["beta"] and held[0]["other_cell"] == "not_assessed/other_path"
+    assert aggregate["lane_b_differences"] == 6  # indexes 5, 15, ... carry no export-only section
+    merged = summary.merge_aggregates([aggregate, {**summary.new_aggregate(), "tenants": 1}])
+    block = summary.summarise({"gws": merged}, pins={}, specs={})["providers"]["gws"]["lane_b"]
+    assert block["not_expressible"] == 6 and block["differences"] == 6
+    sig = cluster.signature(held[0])
+    assert sig["lane"] == "not_expressible" and sig["sections"] == ["beta"]
+
+
+def test_m365_views_mark_export_only_sections_and_never_fall_back_to_the_demo_tenant() -> None:
+    raw = {**RAW, "provider": "m365", "count": 4}
+    spec = parse_parity_spec(raw)
+    pmodel.load_builders()
+    render = sweep.module_renderer("m365")
+    model = pmodel.build_model(spec, 1, load_pools("m365"))
+    model.sections["SPO_tenant"] = {"not": "a list"}  # a shape no collector returns
+    model.sections["transport_rule"] = "junk"
+    del model.sections["remote_domains"]  # a section the tenant lacks
+    views = render(model)
+    assert {"SPO_tenant", "transport_rule"} <= views.export_only and "remote_domains" not in views.export_only
+    assert "sharePointSettings" not in views.sample.get("sharepoint_access", {})  # not the demo tenant's settings
+    assert "remoteDomains" not in views.sample["exchange_policy"]
+
+
+def test_gws_marks_policies_model_only_when_a_two_step_row_breaks_the_raw_read() -> None:
+    sections = {"gws_policies": {"complete": True, "policies": []}}
+    bad = {"type": "ADMIN", "policyQuery": {"orgUnit": "orgUnits/root-ou", "sortOrder": 1},
+           "setting": {"type": "settings/security.two_step_verification_enforcement_factor",
+                       "value": {"allowedSignInFactorSet": None}}}
+    good = {"type": "ADMIN", "policyQuery": {"orgUnit": "orgUnits/root-ou", "sortOrder": 1},
+            "setting": {"type": "settings/sites.service_status", "value": {"serviceState": "ENABLED"}}}
+    sample = {"google_policies": {"twoStepVerificationPolicies": {"value": [bad]}, "policySettings": {"value": [bad, good]}}}
+    assert sweep.gws_model_only(sections, sample) == {"gws_policies"}
+    clean = {"google_policies": {"twoStepVerificationPolicies": {"value": []}, "policySettings": {"value": [good]}}}
+    assert sweep.gws_model_only(sections, clean) == frozenset()

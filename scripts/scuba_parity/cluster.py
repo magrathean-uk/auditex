@@ -1,7 +1,7 @@
 """Cluster non-agreement rows by signature (plan D10): thousands of identical rows become a few dozen clusters.
 
 A judgement row's signature is (lane, policy, our verdict and cell, CISA class, ReportDetails template hash); a lane B
-row's is (lane, policy, the two paths' cells); a harness row's is (stage, normalised error); an upstream_error row's is (error class, Rego file:line); a bundle_invalid row's is (contract issue, finding id). The cluster id is a hash of
+row's is (lane, policy, the two paths' cells), and a not_expressible row's adds the sections only one view carries; a harness row's is (stage, normalised error); an upstream_error row's is (error class, Rego file:line); a bundle_invalid row's is (contract issue, finding id). The cluster id is a hash of
 the signature, so the same rows always give the same ids. Examples are the lowest tenant indexes, so a regeneration
 gives the same list.
 """
@@ -30,6 +30,9 @@ def signature(row: dict[str, Any]) -> dict[str, Any]:
     if kind == "lane_b":
         return {"lane": "B", "provider": row["provider"], "policy": row["policy"], "cell": row["cell"],
                 "other": row["other_cell"]}
+    if kind == "not_expressible":  # a lane B difference on a section only one view can carry: classified, not open
+        return {"lane": "not_expressible", "provider": row["provider"], "policy": row["policy"], "cell": row["cell"],
+                "other": row["other_cell"], "sections": row["sections"]}
     if kind == "harness":
         return {"lane": "harness", "provider": row["provider"], "stage": row["stage"], "error": error_shape(row["error"])}
     if kind == "bundle_invalid":

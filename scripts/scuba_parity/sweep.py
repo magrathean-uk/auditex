@@ -68,6 +68,9 @@ class Views:
     sample: dict[str, Any] | None = None
     export: dict[str, Any] | None = None
     domain: str = "example.com"
+    # Model sections the sample cannot hold the way the other view does (a shape no collector returns): lane B
+    # differences on a policy citing one are classified not_expressible, never counted as differences.
+    export_only: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -242,13 +245,23 @@ def judge(model: TenantModel, backends: Backends, ours: Verdicts, theirs: dict[s
 
 
 def compare_paths(model: TenantModel, backends: Backends, ours: Verdicts, other: Verdicts,
-                  aggregate: dict[str, Any]) -> list[dict[str, Any]]:
-    """Lane B: the two paths must agree on verdict and reason for every policy of the tenant."""
+                  aggregate: dict[str, Any], export_only: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """Lane B: the two paths must agree on verdict and reason for every policy of the tenant. A difference on a policy
+    that cites a section only one view can carry (``export_only``) is a ``not_expressible`` row: the two paths did not
+    read the same tenant, so it is classified, not counted as a difference."""
     aggregate["lane_b_checked"] += 1
     rows = []
     for policy in backends.policies:
         a, b = ours.get(policy), other.get(policy)
         if a == b or (a and b and cell_of(a) == cell_of(b)):
+            continue
+        held = sorted(set(backends.cited(policy)) & export_only)
+        if held:
+            aggregate["lane_b_not_expressible"] = aggregate.get("lane_b_not_expressible", 0) + 1
+            by_policy = aggregate.setdefault("lane_b_ne", {})
+            by_policy[policy] = by_policy.get(policy, 0) + 1
+            rows.append({**_row_base(model, NOT_EXPRESSIBLE, backends.provider), "policy": policy,
+                         "cell": cell_of(a) if a else "-", "other_cell": cell_of(b) if b else "-", "sections": held})
             continue
         aggregate["lane_b_differences"] += 1
         aggregate["lane_b"][policy] = aggregate["lane_b"].get(policy, 0) + 1
@@ -335,7 +348,7 @@ def run_indexes(spec: ParitySpec, indexes: Iterable[int], backends: Backends, *,
                         aggregate["harness"] += 1
                         rows.append(_harness(backends.provider, model.seed, model.index, "lane_b", exc))
                         continue
-                    rows.extend(compare_paths(model, backends, ours, other, aggregate))
+                    rows.extend(compare_paths(model, backends, ours, other, aggregate, views.export_only))
     return aggregate, rows, timer
 
 
@@ -516,7 +529,10 @@ def _render_m365(modules: list[Any], sections: dict[str, Any]) -> Views:
     samples: list[dict[str, Any]] = []
     exports: list[dict[str, Any]] = []
     support: dict[str, Any] = {}
+    export_only: set[str] = set()
     for module in modules:
+        if hasattr(module, "export_only"):
+            export_only.update(module.export_only(sections))
         if hasattr(module, "sample_fragment"):  # the AAD builder: collector -> operation -> payload
             samples.append(module.sample_fragment(sections, tenant=tenant))
             exports.append(module.export_fragment(sections))
@@ -530,6 +546,11 @@ def _render_m365(modules: list[Any], sections: dict[str, Any]) -> Views:
     for name in _BASE_DROP:
         sample.pop(name, None)
     joined = _join(*samples)
+    # An operation a builder owns but did not write this time (its section is absent or only the export holds it) must
+    # not fall back to the demo tenant's payload, which would give the sample path another tenant's settings.
+    for key, operation in _owned_operations(modules):
+        if operation not in (joined.get(key) or {}) and isinstance(sample.get(key), dict):
+            sample[key].pop(operation, None)
     for key, value in joined.items():
         sample.setdefault(key, {}).update(value)
     # The tenant GUID and the Power BI licence the collaboration builder needs from the identity collectors: set them
@@ -545,7 +566,34 @@ def _render_m365(modules: list[Any], sections: dict[str, Any]) -> Views:
     if isinstance(sections.get("tenant_id"), str):
         export.setdefault("tenant_id", tenant)
         export.setdefault("tenant_details", {"TenantId": tenant})
-    return Views(sample, export)
+    return Views(sample, export, export_only=frozenset(export_only))
+
+
+_OWNED: dict[tuple[str, ...], frozenset[tuple[str, str]]] = {}
+
+
+def _owned_operations(modules: list[Any]) -> frozenset[tuple[str, str]]:
+    """Every (collector, operation) the builder modules write for a tenant drawn at its defaults, computed once.
+
+    Defaults hold every section (no draw drops one), so this is the set of operations the builders own."""
+    key = tuple(sorted(m.__name__ for m in modules))
+    if key not in _OWNED:
+        from synth_tenants.spec import ParitySpec
+        spec = ParitySpec(seed=0, provider="m365", count=4, as_of="2026-01-01", users=(20, 40), mix=(0.0, 1.0, 0.0))
+        found: set[tuple[str, str]] = set()
+        for index in range(spec.count):
+            sections = pmodel.build_model(spec, index, Pools()).sections
+            for module in modules:
+                parts = []
+                if hasattr(module, "sample_fragment"):
+                    parts.append(module.sample_fragment(sections, tenant="t00000"))
+                if hasattr(module, "sample_view"):
+                    parts.append(module.sample_view(sections))
+                for part in parts:
+                    found.update((collector, operation) for collector, ops in part.items() if isinstance(ops, dict)
+                                 for operation in ops)
+        _OWNED[key] = frozenset(found)
+    return _OWNED[key]
 
 
 def _add_power_bi_plan(own: Any, extra: Any) -> None:
@@ -585,9 +633,27 @@ def module_renderer(provider: str) -> Callable[[TenantModel], Views]:
                 if held is not None:
                     sample.setdefault("google_directory", {})["orgUnits"] = held
         domain = ((sections.get("gws_directory") or {}).get("domain")) or "example.com"
-        return Views(sample or None, None, domain if isinstance(domain, str) else "example.com")
+        return Views(sample or None, None, domain if isinstance(domain, str) else "example.com",
+                     export_only=gws_model_only(sections, sample))
 
     return render
+
+
+def gws_model_only(sections: dict[str, Any], sample: dict[str, Any]) -> frozenset[str]:
+    """Google Workspace sections the raw sample cannot hold as the model does.
+
+    The model keeps a malformed 2-step verification policy row as one unusable setting (as the vectors do); in a raw
+    read the same row makes the replay's ``twoStepVerificationPolicies`` list a partial read (the product's own
+    ``policy_replay_rows``), and the projection then withholds every policy setting. The model's ``gws_policies`` is
+    then a tenant no raw read expresses, so lane B classifies those policies not_expressible."""
+    from auditex.google_workspace.collectors import policy_replay_rows
+    policies = sections.get("gws_policies")
+    if not (isinstance(policies, dict) and policies.get("complete") is True):
+        return frozenset()
+    rows = policy_replay_rows("google_policies", sample.get("google_policies"))
+    if any(row.get("name") == "twoStepVerificationPolicies" for row in rows):
+        return frozenset({"gws_policies"})
+    return frozenset()
 
 
 def _verify_digests(root: Path, digests: dict[str, str]) -> None:

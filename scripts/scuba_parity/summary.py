@@ -19,7 +19,7 @@ OPEN = ("disagreement", "auditex_row_invalid", "auditex_not_assessed", "auditex_
 
 def new_aggregate() -> dict[str, Any]:
     return {"tenants": 0, "rendered": 0, "unrenderable": 0, "harness": 0, "upstream_errors": 0, "invalid_bundles": 0, "lane_b_checked": 0,
-            "lane_b_differences": 0, "lane_b": {}, "cells": {}}
+            "lane_b_differences": 0, "lane_b": {}, "lane_b_not_expressible": 0, "lane_b_ne": {}, "cells": {}}
 
 
 def add_cell(aggregate: dict[str, Any], policy: str, cell: str, cisa: str, category: str) -> None:
@@ -32,8 +32,10 @@ def merge_aggregates(parts: list[dict[str, Any]]) -> dict[str, Any]:
     for part in parts:
         for key in ("tenants", "rendered", "unrenderable", "harness", "upstream_errors", "invalid_bundles", "lane_b_checked", "lane_b_differences"):
             out[key] += part[key]
-        for policy, n in part["lane_b"].items():
-            out["lane_b"][policy] = out["lane_b"].get(policy, 0) + n
+        out["lane_b_not_expressible"] += part.get("lane_b_not_expressible", 0)  # absent from shards before PARITY-GEN2
+        for name in ("lane_b", "lane_b_ne"):
+            for policy, n in part.get(name, {}).items():
+                out[name][policy] = out[name].get(policy, 0) + n
         for policy, by_cell in part["cells"].items():
             for cell, by_class in by_cell.items():
                 for cisa, by_category in by_class.items():
@@ -94,7 +96,9 @@ def summarise(aggregates: dict[str, dict[str, Any]], *, pins: dict[str, Any], sp
             "harness_failures": agg["harness"], "upstream_errors": agg["upstream_errors"],
             "invalid_bundles": agg["invalid_bundles"],
             "lane_b": {"checked": agg["lane_b_checked"], "differences": agg["lane_b_differences"],
-                       "policies": dict(sorted(agg["lane_b"].items()))},
+                       "policies": dict(sorted(agg["lane_b"].items())),
+                       "not_expressible": agg.get("lane_b_not_expressible", 0),
+                       "not_expressible_policies": dict(sorted(agg.get("lane_b_ne", {}).items()))},
             "headline": head,
             "counts": {c: total.get(c, 0) for c in CATEGORIES if c != "release_delta" or total.get(c)}
             | {"manual": total.get(MANUAL, 0)},
@@ -128,7 +132,8 @@ def render_markdown(doc: dict[str, Any]) -> str:
                   f"Tenants {block['tenants']} (rendered {block['rendered']}, harness failures "
                   f"{block['harness_failures']}, upstream errors {block['upstream_errors']}, invalid replay bundles {block['invalid_bundles']}). Agreement {pct} ({head['agree']} of {head['scored']} scored "
                   f"judgements); open {head['open']}; lane B differences {block['lane_b']['differences']} "
-                  f"over {block['lane_b']['checked']} tenants. Publishable: {'yes' if block['publishable'] else 'no'}.",
+                  f"over {block['lane_b']['checked']} tenants (not expressible on one view, classified: "
+                  f"{block['lane_b'].get('not_expressible', 0)}). Publishable: {'yes' if block['publishable'] else 'no'}.",
                   "", "| category | judgements |", "|---|---|"]
         lines += [f"| {c} | {n} |" for c, n in block["counts"].items()]
         lines += [f"| documented_divergence ({k}) | {n} |" for k, n in block["documented_by_kind"].items()]

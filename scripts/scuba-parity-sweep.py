@@ -249,7 +249,8 @@ def report_command(args: argparse.Namespace) -> int:
             backends = make_backends(provider, spec, args)
             pools = load_pools(provider)
             (args.out / "reproducers").mkdir(exist_ok=True)
-            wanted = [c for c in found if "documented_divergence" not in c["categories"]][:args.minimise]
+            wanted = [c for c in found if "documented_divergence" not in c["categories"]
+                      and c["signature"]["lane"] != "not_expressible"][:args.minimise]
             for item in wanted:
                 result = sweep.minimise_cluster(item, spec, backends, pools=pools, tests=args.minimise_tests)
                 _json_write(args.out / "reproducers" / f"{provider}-{item['id']}.json", result)
