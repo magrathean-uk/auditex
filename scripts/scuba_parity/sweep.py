@@ -645,15 +645,23 @@ def gws_model_only(sections: dict[str, Any], sample: dict[str, Any]) -> frozense
     The model keeps a malformed 2-step verification policy row as one unusable setting (as the vectors do); in a raw
     read the same row makes the replay's ``twoStepVerificationPolicies`` list a partial read (the product's own
     ``policy_replay_rows``), and the projection then withholds every policy setting. The model's ``gws_policies`` is
-    then a tenant no raw read expresses, so lane B classifies those policies not_expressible."""
+    then a tenant no raw read expresses, so lane B classifies those policies not_expressible.
+
+    The setting-event section the model marks ``not_collected`` is rendered as the collector's failure envelope (the
+    only unread state a raw sample has for it), which the replay reads as an incomplete event read, a different reason
+    code from the model's section not collected; the verdict is not_assessed on both, so that section is model-only
+    too."""
     from auditex.google_workspace.collectors import policy_replay_rows
+    held: set[str] = set()
+    events = sections.get("gws_setting_events")
+    if isinstance(events, dict) and events.get("collection_status") == "not_collected":
+        held.add("gws_setting_events")
     policies = sections.get("gws_policies")
-    if not (isinstance(policies, dict) and policies.get("complete") is True):
-        return frozenset()
-    rows = policy_replay_rows("google_policies", sample.get("google_policies"))
-    if any(row.get("name") == "twoStepVerificationPolicies" for row in rows):
-        return frozenset({"gws_policies"})
-    return frozenset()
+    if isinstance(policies, dict) and policies.get("complete") is True:
+        rows = policy_replay_rows("google_policies", sample.get("google_policies"))
+        if any(row.get("name") == "twoStepVerificationPolicies" for row in rows):
+            held.add("gws_policies")
+    return frozenset(held)
 
 
 def _verify_digests(root: Path, digests: dict[str, str]) -> None:
