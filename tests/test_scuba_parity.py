@@ -345,7 +345,7 @@ def test_the_release_delta_map_names_cited_verdict_pairs_only():
     for tool, items in parity.RELEASE_DELTAS.items():
         for item in items:
             assert set(item) == {"policy_id", "cisa", "auditex", "cite"} and item["cite"].startswith("cisagov/")
-            assert set(item["cisa"]) <= parity.DIVERGENCE_CISA and set(item["auditex"]) <= set(parity.AUDITEX_VERDICTS)
+            assert set(item["cisa"]) <= parity.RELEASE_DELTA_CISA and set(item["auditex"]) <= set(parity.AUDITEX_VERDICTS)
             assert parity.TOOLS[tool]["id"].fullmatch(item["policy_id"])
 
 
@@ -921,7 +921,12 @@ def test_output_contract_divergences_match_only_their_cases(policy_id, cisa, aud
     # An undifferentiated "not decided" would let an Error row match a D row.
     {"policy_id": "GWS.GMAIL.7.5v1", "id": "D4", "cite": "gws-design 8.3 D4", "cisa": ["not_decided"],
      "auditex": ["met"]},
+    # An Error row is documentable only as an upstream bug: no kind, intended and not_expressible all refuse it.
     {"policy_id": "GWS.GMAIL.7.5v1", "id": "D4", "cite": "gws-design 8.3 D4", "cisa": ["error"], "auditex": ["met"]},
+    {"policy_id": "GWS.GMAIL.7.5v1", "id": "D4", "cite": "gws-design 8.3 D4", "cisa": ["error"], "auditex": ["met"],
+     "kind": "intended"},
+    {"policy_id": "GWS.GMAIL.7.5v1", "id": "D4", "cite": "gws-design 8.3 D4", "cisa": ["pass", "error"],
+     "auditex": ["met"], "kind": "not_expressible"},
 ])
 def test_a_tampered_divergence_map_is_refused(tmp_path, bad):
     path = tmp_path / "map.json"

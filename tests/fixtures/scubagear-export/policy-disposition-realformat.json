@@ -231,7 +231,7 @@
     "MS.EXO.6.1v1": {
       "sections": {
         "sharing_policy": {
-          "detail_kind": "unseen_shape",
+          "detail_kind": "missing_field",
           "reason": "incomplete_shape"
         }
       },
@@ -240,7 +240,7 @@
     "MS.EXO.6.2v1": {
       "sections": {
         "sharing_policy": {
-          "detail_kind": "unseen_shape",
+          "detail_kind": "missing_field",
           "reason": "incomplete_shape"
         }
       },

@@ -40,11 +40,14 @@ from .scuba_projection import (
     Unavailable,
     _annotation,
     _blank,
+    _fields,
     _json,
     _oversize,
     _redact,
     _rule_target,
     _seen_shape,
+    _strings,
+    _text,
     _user_entries,
     annotate_rule_views,
 )
@@ -594,6 +597,18 @@ def _config_view(raw: Any, catalogue: dict[str, Any], max_items: int, max_chars:
     return base, views, synthesis
 
 
+def _sharing_policy(value: Any) -> list[dict[str, Any]]:
+    """Name and Domains of each Get-SharingPolicy row, the only fields MS.EXO.6.1 and 6.2 read.
+
+    The pinned exporter writes ``@(Get-SharingPolicy)`` as a list of objects whose ``Name`` is text and whose
+    ``Domains`` is a list of ``<domain>:<action>`` strings. Any other shape withholds the section; the other
+    sharing-policy settings (Id, Enabled, Default and the rest) are dropped, never read.
+    """
+    if not isinstance(value, list):
+        raise Unavailable()
+    return [_fields(row, {"Name": _text, "Domains": _strings}) for row in value]
+
+
 def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: bool = True,
                    max_items: int = 40, max_chars: int = 12000,
                    proof: dict[str, dict] = PRUNE_PROOF) -> tuple[Projection, dict[str, Any]]:
@@ -623,8 +638,6 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
             source = ["raw/scubagear-export/" + section] if present else []
             removed: list[tuple[str, ...]] = []
             try:
-                if section == "sharing_policy":
-                    raise Unavailable()
                 if not present:
                     raise Unavailable("missing_artifact")
                 if section in loaded.repaired_keys or any(
@@ -653,6 +666,8 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                            for prefix in SECTION_LEDGERS[section]):
                         raise Unavailable()
                     value = raw[section]
+                    if section == "sharing_policy":
+                        value = _sharing_policy(value)
                     if section == "tenant_id":
                         value = canonical_tenant_uuid(value)
                         other = raw.get("tenant_details")

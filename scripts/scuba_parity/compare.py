@@ -29,9 +29,14 @@ CISA_RESULTS = {
 CISA_OVERLAYS = {"Omitted": "omitted", "Incorrect result": "annotated_incorrect"}
 ORIGINAL_RESULT_FIELDS = ("OriginalResult", "OmittedEvaluationResult")
 CISA_DECIDED = frozenset({"pass", "fail"})
-# The CISA classes a divergence entry may name: the decisions, a manual check (ScubaGear N/A) and no events
-# (ScubaGoggles). Error, deleted, overlay and conflicting rows are never a documented divergence.
-DIVERGENCE_CISA = frozenset({"pass", "fail", "manual", "no_events"})
+# The CISA classes a release delta may name: the decisions, a manual check (ScubaGear N/A) and no events
+# (ScubaGoggles). Error, deleted, overlay and conflicting rows are never a release delta.
+RELEASE_DELTA_CISA = frozenset({"pass", "fail", "manual", "no_events"})
+# A divergence entry may name those classes and, only when its kind is upstream_bug, "error": the upstream tool
+# reports Error for a tenant state its rule or reader mishandles (the entry cites the file and line). Lead decision
+# 30 Nov 2026; an intended or not_expressible entry never names it.
+DIVERGENCE_CISA = RELEASE_DELTA_CISA | {"error"}
+ERROR_KIND = "upstream_bug"
 CISA_CLASSES = frozenset(CISA_RESULTS.values()) | frozenset(CISA_OVERLAYS.values()) | {"conflicting_rows"}
 
 AUDITEX_VERDICTS = ("met", "not_met", "not_applicable", "not_assessed")
@@ -79,7 +84,8 @@ def validate_divergence_entries(entries: Any, sources: dict[str, Any]) -> None:
               and _strings(entry["auditex"], set(AUDITEX_VERDICTS).__contains__)
               and ("reason_codes" not in entry
                    or _strings(entry["reason_codes"], lambda code: REASON_CODE.fullmatch(code) is not None))
-              and ("kind" not in entry or entry["kind"] in DIVERGENCE_KINDS))
+              and ("kind" not in entry or entry["kind"] in DIVERGENCE_KINDS)
+              and ("error" not in entry["cisa"] or entry.get("kind") == ERROR_KIND))
         if not ok:
             raise ValueError("entry")
 

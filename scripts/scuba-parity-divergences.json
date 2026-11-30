@@ -74,7 +74,8 @@
       "D2614": "SPO_tenant holds more than one row: Rego judges each row; Auditex does not assess because the tenant has one Get-SPOTenant row and a second one cannot be attributed"
     },
     "parity-t2": {
-      "D2200": "The ScubaGear-export path withholds the sharing_policy section whatever the export holds: the exporter does write it (ExportEXOProvider.psm1:79 and :131, Get-SharingPolicy), but the export projection has no pinned real-export shape digest for it and refuses it before any shape check (src/auditex/scubagear_export.py, the sharing_policy early exit; docs/development/scubagear-export-adapter.md lists MS.EXO.6.1 and 6.2 as withheld, no digest added), so a sharing policy that shares contacts or calendar with all domains cannot be told from one that does not and the policy is not_assessed (unknown is not safe). ScubaGear decides from input.sharing_policy (EXOConfig.rego:444-466 and 476-498: a Domains entry containing both * and Contacts or Calendar fails the policy, anything else passes). The Graph-shaped sample path decides these two policies; only the export path differs. Follow-up for the owner: pin a real Get-SharingPolicy export shape and project Name and Domains through the same string-list gate. Reproducer seed 7101 index 1 (cluster 4d103ea389f2)"
+      "D2201": "MS.EXO.3.1 and 4.1 to 4.4 when spf_records (3.1: AllDomains, EXOConfig.rego:13) or dmarc_records (4.1 to 4.4) holds a record whose domain is not text (null or a number) beside a real violation: ScubaGear collects the violating domains into a set and joins it with concat(\", \", Array) in ReportDetailsArray (Utils/ReportDetails.rego:87-91, called from EXOConfig.rego:224-227 for 3.1 and :264-267, :295, :337, :394 for 4.1 to 4.4); Rego raises on a non-string member, the test row is never produced and ScubaGear reports Error, while Auditex reads the violation from the same rows and answers not_met (domain_noncompliant). Upstream bug (not filed). No collector emits a non-text domain; the p1 generator draws one. Reproducers seed 7101 index 1157, 1255, 1558, 1757, 3027",
+      "D2202": "MS.EXO.6.1 and 6.2 when sharing_policy is not the list of objects Get-SharingPolicy returns (the section null, a null row, a row whose Name or Domains is not text or a list of text, a Domains entry that is a number): ScubaGear's contains(Domains, \"*\") on a non-string is undefined in OPA, so that row never counts as a violation and the policy passes (EXOConfig.rego:444-449 and 476-481); Auditex withholds the section on any shape the exporter cannot write and answers not_assessed (unknown is not safe; scubagear_export.py _sharing_policy, the same field gate as the Graph-shaped path). No collector emits such a row; the p1 generator draws them. Reproducers seed 7101 index 88 (Domains [5]), 116 (null section)"
     },
     "parity-triage-securitysuite": {
       "D2400": "an export with no atp_policy_for_o365 (a tenant without Defender for Office 365 Plan 1 or 2, or the exporter's read refused): ScubaGear counts the missing list as no enabled policy and answers Fail with its licence note (SecuritySuiteConfig.rego:206-231, ApplyLicenseWarning); Auditex reads the absent section as not collected, not as a policy that is off (unknown is not safe, as D21)",
@@ -103,7 +104,9 @@
       "D3000": "CC.6.1 with an inbound SSO assignment in DOMAIN_WIDE_SAML_IF_ENABLED mode applying to a privileged account: ScubaGoggles reads every mode but SSO_OFF and its Google-only aliases as external SSO and fails the unit (Commoncontrols.rego:1033-1060); the mode means external SSO only when a domain-wide SAML profile is enabled, which no read shows, so Auditex does not conclude (identity.py admin_sso, design 8.2, D14). Reproducers seed 7102 index 9, 1668",
       "D3001": "CC.16.1 with no enterprise_service_restrictions service status at the top unit: ScubaGoggles assumes a missing top-level service status is DISABLED (policy_api.py:1120-1131), which this baseline's reversed logic reads as access to additional services ON, and fails (Commoncontrols.rego:1873-1886); Auditex reads an absent setting as unknown (design 8.3 D2, D3). Reproducer seed 7102 index 7",
       "D3002": "A read with no super admin (no user with isAdmin): ScubaGoggles fails CC.6.2 on the count (Commoncontrols.rego:1143-1165) and judges CC.6.1 on the privileged users it holds; a Google Workspace tenant always has a super admin, so Auditex reads a zero count as a broken admin read and assesses neither (identity.py super_admin_count and admin_sso, design 8.2, D13). Reproducers seed 7102 index 5, 39",
-      "D3003": "CC.6.1 with an SSO mode outside the pinned enum, or two disagreeing assignments on one target, applying to a privileged account: ScubaGoggles reads any mode but SSO_OFF as external and fails (Commoncontrols.rego:1045-1060) and folds non-ASCII look-alikes onto SSO_OFF with upper() (pass); Auditex does not conclude on an unknown or ambiguous mode (design 8.3a D14). Reproducer seed 7102 index 79"
+      "D3003": "CC.6.1 with an SSO mode outside the pinned enum, or two disagreeing assignments on one target, applying to a privileged account: ScubaGoggles reads any mode but SSO_OFF as external and fails (Commoncontrols.rego:1045-1060) and folds non-ASCII look-alikes onto SSO_OFF with upper() (pass); Auditex does not conclude on an unknown or ambiguous mode (design 8.3a D14). Reproducer seed 7102 index 79",
+      "D3004": "CC.6.2 when only a privileged user's group lookup fails: ScubaGoggles Provider.get_privileged_users (scubagoggles/provider.py:688-711) wraps the users, roles, role-assignments and every per-user groups.list(userKey=...) lookup in one try, so one failed group lookup (a 403 on a member read) adds directory/v1/users/list, directory/v1/roles/list and directory/v1/roleAssignments/list to unsuccessful_calls, and the reporter marks every test naming one of them as Error (reporter/reporter.py:355-379, 580-597), CC.6.2 included (prerequisite directory/v1/users/list, Commoncontrols.rego:1146-1147) although get_super_admins read the users in full; the super-admin count is known and Auditex judges it. Upstream bug (not filed): 6.2 should be judged on the super-admin read, only 6.1 depends on the group lookup. Reproducer seed 7102 index 50",
+      "D3005": "CC.6.1 when a group lookup fails and no inbound SSO assignment targets a group: the same try block (scubagoggles/provider.py:688-711) sets privileged_users_error on one failed groups.list(userKey=...), so 6.1 answers its NoSuchEvent row (Commoncontrols.rego:1076-1110) and the reporter marks it Error (reporter/reporter.py:355-379, 580-597); with no group-targeted assignment, group membership cannot change any privileged user's mode (Commoncontrols.rego:1015-1043), so the OU lineage decides, and Auditex reads memberships only when a group is targeted (identity.py admin_sso). Upstream bug (not filed). Reproducer seed 7102 index 8"
     }
   },
   "entries": [
@@ -18605,38 +18608,6 @@
         "not_assessed"
       ],
       "cisa": [
-        "fail",
-        "pass"
-      ],
-      "cite": "parity-t2 D2200",
-      "id": "D2200",
-      "policy_id": "MS.EXO.6.1v1",
-      "reason_codes": [
-        "required_evidence_section_not_collected"
-      ],
-      "kind": "intended"
-    },
-    {
-      "auditex": [
-        "not_assessed"
-      ],
-      "cisa": [
-        "fail",
-        "pass"
-      ],
-      "cite": "parity-t2 D2200",
-      "id": "D2200",
-      "policy_id": "MS.EXO.6.2v1",
-      "reason_codes": [
-        "required_evidence_section_not_collected"
-      ],
-      "kind": "intended"
-    },
-    {
-      "auditex": [
-        "not_assessed"
-      ],
-      "cisa": [
         "fail"
       ],
       "cite": "parity-triage-securitysuite D2400",
@@ -19324,6 +19295,143 @@
       "policy_id": "GWS.COMMONCONTROLS.6.1v1",
       "reason_codes": [
         "data_unusable_sso_assignment"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "met",
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-triage-commoncontrols D3004",
+      "id": "D3004",
+      "policy_id": "GWS.COMMONCONTROLS.6.2v1",
+      "reason_codes": [
+        "count_in_range",
+        "count_out_of_range"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "met",
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-triage-commoncontrols D3005",
+      "id": "D3005",
+      "policy_id": "GWS.COMMONCONTROLS.6.1v1",
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-t2 D2201",
+      "id": "D2201",
+      "policy_id": "MS.EXO.3.1v1",
+      "reason_codes": [
+        "domain_noncompliant"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-t2 D2201",
+      "id": "D2201",
+      "policy_id": "MS.EXO.4.1v1",
+      "reason_codes": [
+        "domain_noncompliant"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-t2 D2201",
+      "id": "D2201",
+      "policy_id": "MS.EXO.4.2v1",
+      "reason_codes": [
+        "domain_noncompliant"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-t2 D2201",
+      "id": "D2201",
+      "policy_id": "MS.EXO.4.3v1",
+      "reason_codes": [
+        "domain_noncompliant"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-t2 D2201",
+      "id": "D2201",
+      "policy_id": "MS.EXO.4.4v1",
+      "reason_codes": [
+        "domain_noncompliant"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t2 D2202",
+      "id": "D2202",
+      "policy_id": "MS.EXO.6.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t2 D2202",
+      "id": "D2202",
+      "policy_id": "MS.EXO.6.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
       ],
       "kind": "intended"
     }
