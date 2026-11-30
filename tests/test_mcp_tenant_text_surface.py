@@ -129,6 +129,9 @@ NO_TENANT_INPUT = (
 NOT_CALLED = {"auditex_google_doctor": "reaches Google with credentials; takes no tenant text from a run"}
 REPORT_FORMATS = ("json", "md", "html")
 NOTIFY_SINKS = ("teams", "slack")
+# Environment the sweep starts without: every product and tenant setting except the paths tests/conftest.py redirects.
+SCRUBBED_PREFIXES = ("AUDITEX_", "AUDIT_", "AZURE_")
+KEPT_ENV = {"AUDITEX_LOCAL_AUTH_ENV", "AUDITEX_AUTH_CONTEXTS_PATH", "AUDITEX_M365_HOME", "AUDITEX_MODEL_DIR"}
 
 
 # ----------------------------------------------------------------------------------------------------------- planting
@@ -200,7 +203,8 @@ def _replay(provider: str, sample: dict[str, Any], meta: dict[str, Any], base: P
 
             code = engine_cli.main(argv)
     run = base / f"synth-{name}"
-    assert (run / "validation.json").is_file(), f"{provider}/{name}: replay left no bundle (exit {code})"
+    assert (run / "validation.json").is_file(), (
+        f"{provider}/{name}: replay left no bundle (exit {code}): {sink.getvalue()[-400:]!r}")
     return run
 
 
@@ -463,8 +467,11 @@ def _summary(sources: dict[str, Any]) -> dict[str, Any]:
 def fresh_surface(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     mp = pytest.MonkeyPatch()
     root = tmp_path_factory.mktemp("mcp-surface")
+    # The sweep depends only on its own inputs: an operator setting another test left in the process (a guarded --env file
+    # loads straight into os.environ, so ``AUDITEX_SENSITIVE_USERS_FILE`` can outlive its test) must not reach the replays.
+    for name in [n for n in os.environ if n.startswith(SCRUBBED_PREFIXES) and n not in KEPT_ENV]:
+        mp.delenv(name)
     mp.setenv("AUDITEX_MCP_ROOT", str(root))
-    mp.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
 
     def no_network(self: socket.socket, address: Any) -> None:
         raise AssertionError(f"the surface sweep must stay offline, got a connect to {address!r}")
