@@ -165,6 +165,12 @@ or, for the response tool, because it is a gated response action:
 - `auditex_probe_live`: writes probe artifacts locally; the probe is read-only.
 - `auditex_run_response_action`: gated response tool, listed only when `AUDITEX_ENABLE_RESPONSE` is truthy (lab only).
 
+By default the MCP server lists only offline read tools: none of the tools above and not `auditex_google_doctor`,
+which reaches Google with credentials. The operator lists them by starting the server with `auditex-mcp
+--enable-active-tools` or with `AUDITEX_MCP_ENABLE_ACTIVE_TOOLS=1` (`true`, `yes` and `on` also count); the flag and
+the variable carry no secret. Then a tool result's text, whatever it says, can only lead a model to tools the operator
+chose to offer. The response tools keep their own gate, `AUDITEX_ENABLE_RESPONSE`.
+
 No tool whose `read_only_hint` is true ever writes a run. Tools that derive pseudonyms from a run
 (summaries, diffs, comparisons, previews, notifications, the inventory and handoff tools) only read its key;
 they never create one. A keyless run (made by 1.4.0 or earlier, copied without `operator-inputs/`, or sealed on

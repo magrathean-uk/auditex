@@ -509,7 +509,7 @@ def fresh_surface(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
 def test_registry_read_only_tools_are_all_accounted_for() -> None:
     from auditex.mcp_registry import iter_tool_specs
 
-    exposed = iter_tool_specs(include_response=False)
+    exposed = iter_tool_specs(include_response=False, include_active=True)
     assert not {spec["name"] for spec in exposed if "response" in spec["name"]}
     read_only = {spec["name"] for spec in exposed if spec["readOnlyHint"]}
     covered = {*RUN_TOOLS, *RUN_PAIR_TOOLS, *FILE_TOOLS, *NO_TENANT_INPUT, *NOT_CALLED}

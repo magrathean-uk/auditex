@@ -115,6 +115,7 @@ def test_offline_manifest_records_profile(tmp_path: Path) -> None:
 
 def test_mcp_tool_specs_present(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
+    monkeypatch.setenv("AUDITEX_MCP_ENABLE_ACTIVE_TOOLS", "1")
     names = {item["name"] for item in tool_specs()}
     assert "auditex_run_certificate_audit" in names
     assert "auditex_run_delegated_audit" not in names

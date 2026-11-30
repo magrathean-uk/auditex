@@ -53,7 +53,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def registered(monkeypatch: pytest.MonkeyPatch) -> _FakeFastMCP:
     monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
     server = _FakeFastMCP()
-    register_fastmcp_tools(server, tool_handlers())
+    register_fastmcp_tools(server, tool_handlers(), include_active=True)
     return server
 
 
@@ -87,7 +87,7 @@ def test_every_registry_entry_has_a_handler_and_declared_path_arguments_exist(re
     handlers = tool_handlers()
     names = {entry.name for entry in TOOL_REGISTRY}
     assert names <= set(handlers), sorted(names - set(handlers))
-    assert set(registered.tools) == {item["name"] for item in iter_tool_specs(include_response=True)}
+    assert set(registered.tools) == {item["name"] for item in iter_tool_specs(include_response=True, include_active=True)}
     for entry in TOOL_REGISTRY:
         parameters = inspect.signature(handlers[entry.name]).parameters
         for argument in (*entry.path_args, *entry.resource_args):
@@ -122,7 +122,7 @@ def test_read_only_annotations_survive_registration(registered: _FakeFastMCP) ->
 
 
 def test_specs_list_the_confined_arguments() -> None:
-    by_name = {item["name"]: item for item in iter_tool_specs(include_response=True)}
+    by_name = {item["name"]: item for item in iter_tool_specs(include_response=True, include_active=True)}
 
     assert by_name["auditex_summarize_run"]["pathArguments"] == ["run_dir"]
     assert by_name["auditex_list_profiles"]["pathArguments"] == []

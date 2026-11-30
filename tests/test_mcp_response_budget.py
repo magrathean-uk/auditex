@@ -70,7 +70,7 @@ def test_served_read_tools_take_result_page_and_write_tools_do_not() -> None:
     from auditex.mcp_registry import served_handlers
     from auditex.mcp_server import tool_handlers
 
-    served = served_handlers(tool_handlers(), include_response=False)
+    served = served_handlers(tool_handlers(), include_response=False, include_active=True)
     assert "result_page" in inspect.signature(served["auditex_diff_runs"]).parameters
     assert "result_page" not in inspect.signature(served["auditex_run_offline_validation"]).parameters
 

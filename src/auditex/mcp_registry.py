@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -31,12 +32,20 @@ class McpToolEntry:
     description: str
     read_only_hint: bool
     path_args: tuple[str, ...] = ()
+    # True for a read-only tool that still reaches a service (``auditex_google_doctor``); with the tools that write
+    # files it is listed only when the operator enables active tools.
+    reaches_out: bool = False
     resource_args: tuple[str, ...] = ()
     name_args: tuple[str, ...] = ()
 
     @property
     def annotations(self) -> dict[str, bool]:
         return {"readOnlyHint": self.read_only_hint}
+
+    @property
+    def active(self) -> bool:
+        """Writes local files or reaches a service: listed only when active tools are enabled."""
+        return not self.read_only_hint or self.reaches_out
 
     @property
     def client_description(self) -> str:
@@ -106,6 +115,7 @@ TOOL_REGISTRY: tuple[McpToolEntry, ...] = (
         name="auditex_google_doctor",
         description="Check Google Workspace audit dependencies and target auth configuration.",
         read_only_hint=True,
+        reaches_out=True,
         path_args=("service_account_key", "oauth_client", "token_cache"),
     ),
     McpToolEntry(
@@ -245,12 +255,25 @@ TOOL_REGISTRY: tuple[McpToolEntry, ...] = (
 )
 
 
-def iter_tool_specs(*, include_response: bool | None = None) -> tuple[dict[str, Any], ...]:
-    enabled = response_enabled() if include_response is None else include_response
+# The MCP server lists only offline read tools unless the operator sets this (or starts it with
+# --enable-active-tools): then the tools that write local files or reach a service are listed too.
+ACTIVE_TOOLS_ENV = "AUDITEX_MCP_ENABLE_ACTIVE_TOOLS"
+RESPONSE_TOOLS = frozenset({"auditex_list_response_actions", "auditex_run_response_action"})
+
+
+def active_tools_enabled() -> bool:
+    return str(os.environ.get(ACTIVE_TOOLS_ENV, "")).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def iter_tool_specs(*, include_response: bool | None = None, include_active: bool | None = None) -> tuple[dict[str, Any], ...]:
+    """The listed tools. Response tools follow ``AUDITEX_ENABLE_RESPONSE`` alone; every other active tool
+    (``McpToolEntry.active``) follows ``include_active``, by default ``AUDITEX_MCP_ENABLE_ACTIVE_TOOLS``."""
+    response = response_enabled() if include_response is None else include_response
+    active = active_tools_enabled() if include_active is None else include_active
     return tuple(
         entry.spec()
         for entry in TOOL_REGISTRY
-        if enabled or entry.name not in {"auditex_list_response_actions", "auditex_run_response_action"}
+        if (response if entry.name in RESPONSE_TOOLS else active or not entry.active)
     )
 
 
@@ -308,9 +331,9 @@ def served_handlers(handlers: Mapping[str, Handler], **listing: Any) -> dict[str
     return served
 
 
-def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler]) -> None:
+def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler], *, include_active: bool | None = None) -> None:
     entries = {entry.name: entry for entry in TOOL_REGISTRY}
-    for name, handler in served_handlers(handlers).items():
+    for name, handler in served_handlers(handlers, include_active=include_active).items():
         _tool_decorator(server, entries[name])(handler)
 
 

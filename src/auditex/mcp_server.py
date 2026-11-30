@@ -1053,11 +1053,17 @@ def rules_inventory(
 def _build_mcp_parser() -> argparse.ArgumentParser:
     parser = build_argument_parser(allow_abbrev=False, prog="auditex-mcp", description="Auditex MCP server.")
     parser.add_argument("--version", action="version", version=package_version_line("auditex-mcp"))
+    parser.add_argument(
+        "--enable-active-tools", action="store_true",
+        help="Also list the tools that write local files or reach a service (audits, probes, offline validation, "
+             "Google doctor); by default only offline read tools are listed. Same as AUDITEX_MCP_ENABLE_ACTIVE_TOOLS=1.",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    include_active = None
     if argv:
         if argv[0] in {"-h", "--help", "help"}:
             _build_mcp_parser().print_help()
@@ -1066,7 +1072,8 @@ def main(argv: list[str] | None = None) -> int:
             print(package_version_line("auditex-mcp"))
             return 0
         from azure_tenant_audit.cli_guard import parse_guarded
-        parse_guarded(_build_mcp_parser(), argv)
+        if parse_guarded(_build_mcp_parser(), argv).enable_active_tools:
+            include_active = True
 
     try:
         mcp_root()
@@ -1083,7 +1090,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     server = FastMCP("auditex", instructions=SERVER_INSTRUCTIONS)
-    register_fastmcp_tools(server, tool_handlers())
+    register_fastmcp_tools(server, tool_handlers(), include_active=include_active)
     _install_shutdown_handlers()
     server.run()
     return 0

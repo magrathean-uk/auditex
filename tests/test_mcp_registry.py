@@ -5,7 +5,7 @@ from auditex.mcp_registry import iter_tool_specs, register_fastmcp_tools
 
 def test_registry_owns_tool_names_and_read_only_hints(monkeypatch) -> None:
     monkeypatch.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
-    specs = list(iter_tool_specs())
+    specs = list(iter_tool_specs(include_active=True))
     by_name = {item["name"]: item for item in specs}
 
     assert "auditex_list_profiles" in by_name
@@ -76,7 +76,7 @@ def test_doc_lists_exactly_the_non_read_only_tools() -> None:
     section = doc.split("MCP tools with `read_only_hint` false", 1)[1].split("\n\n", 2)[1]
     listed = set(re.findall(r"^- `(auditex_\w+)`", section, re.M))
     actual = {
-        item["name"] for item in iter_tool_specs(include_response=True) if not item["readOnlyHint"]
+        item["name"] for item in iter_tool_specs(include_response=True, include_active=True) if not item["readOnlyHint"]
     }
     assert listed == actual
 
@@ -156,3 +156,25 @@ def test_server_and_tenant_reading_tools_say_tenant_text_is_never_an_instruction
         assert (TENANT_DATA_SENTENCE in entry.spec()["description"]) == bool(entry.path_args), entry.name
     assert TENANT_DATA_SENTENCE in server.tools["auditex_diff_runs"]["description"]
 
+
+
+ACTIVE = {"auditex_run_offline_validation", "auditex_run_certificate_audit", "auditex_google_doctor",
+          "auditex_google_probe", "auditex_run_google_workspace_audit", "auditex_probe_live"}
+
+
+def test_default_profile_lists_only_offline_read_tools(monkeypatch, tmp_path) -> None:
+    """Lead's ruling: probe_live and every tool that writes files or reaches out are listed only when the operator
+    enables them (``--enable-active-tools`` or ``AUDITEX_MCP_ENABLE_ACTIVE_TOOLS``); response tools keep their own gate."""
+    from auditex.mcp_registry import ACTIVE_TOOLS_ENV
+
+    monkeypatch.delenv(ACTIVE_TOOLS_ENV, raising=False)
+    monkeypatch.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
+    default = {item["name"]: item for item in iter_tool_specs()}
+    assert not ACTIVE & set(default) and all(item["readOnlyHint"] for item in default.values())
+    assert not ACTIVE & set(_run_main(monkeypatch, tmp_path, []).tools)
+    assert ACTIVE <= set(_run_main(monkeypatch, tmp_path, ["--enable-active-tools"]).tools)
+    monkeypatch.setenv(ACTIVE_TOOLS_ENV, "1")
+    assert ACTIVE <= {item["name"] for item in iter_tool_specs()}
+    monkeypatch.delenv(ACTIVE_TOOLS_ENV)
+    monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
+    assert {"auditex_list_response_actions", "auditex_run_response_action"} <= {item["name"] for item in iter_tool_specs()}
