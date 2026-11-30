@@ -244,10 +244,49 @@ def object_rows(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(row, dict) for row in value)
 
 
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _is_flag(value: Any) -> bool:
+    return type(value) is bool
+
+
+def _text_or_null(value: Any) -> bool:
+    return value is None or isinstance(value, str)
+
+
+def _texts(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+# Every property of a row an Exchange cmdlet or the DNS reader returns, with the type its object holds: a cmdlet writes
+# all of an object's properties, each in its own type, so a row missing one or holding another type is no read.
+ROW_TYPES: dict[str, dict[str, Any]] = {
+    "accepted_domains": {"DomainName": _is_text, "Name": _is_text},
+    "remote_domains": {"DomainName": _is_text, "AutoForwardEnabled": _is_flag},
+    "transport_rule": {"State": _is_text, "Mode": _is_text, "FromScope": _text_or_null, "PrependSubject": _text_or_null},
+    "sharing_policy": {"Name": _is_text, "Domains": _texts},
+    "dkim_config": {"Domain": _is_text, "Enabled": _is_flag},
+    "transport_config": {"Name": _is_text, "SmtpClientAuthenticationDisabled": _is_flag},
+    "org_config": {"Identity": _is_text, "Name": _is_text, "AuditDisabled": _is_flag},
+    "spf_records": {"domain": _is_text, "compliant": _is_flag, "message": _is_text, "rdata": _texts},
+    "dkim_records": {"domain": _is_text, "rdata": _texts},
+    "dmarc_records": {"domain": _is_text, "rdata": _texts},
+}
+
+
+def typed_rows(section: str, value: Any) -> bool:
+    """Whether ``value`` is rows of the types ``ROW_TYPES`` names for ``section``."""
+    spec = ROW_TYPES[section]
+    return object_rows(value) and all(all(key in row and check(row[key]) for key, check in spec.items()) for row in value)
+
+
 def export_only(sections: dict[str, Any]) -> list[str]:
-    """The sections only the export can carry: a value that is not a list of objects (a null, text, a number, a list
-    holding a non-object) is a shape no Exchange or DNS collector returns, so the sample cannot hold that tenant."""
-    return sorted(s for s in EXO_SECTIONS if s in sections and not object_rows(sections[s]))
+    """The sections only the export can carry: a value that is not rows of the types the cmdlet returns (a null, text, a
+    list holding a non-object, a flag as text) is a shape no Exchange or DNS collector returns, so the sample cannot hold
+    that tenant."""
+    return sorted(s for s in EXO_SECTIONS if s in sections and not typed_rows(s, sections[s]))
 
 
 def export_view(sections: dict[str, Any]) -> dict[str, Any]:

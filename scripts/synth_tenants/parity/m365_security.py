@@ -273,8 +273,14 @@ def sample_view(sections: dict[str, Any]) -> dict[str, Any]:
 
 
 def export_only(sections: dict[str, Any]) -> list[str]:
-    """Row sections whose value no Security Suite cmdlet returns (anything but a list of objects): export only."""
-    return sorted(s for s in ROW_SECTIONS if s in sections and not object_rows(sections[s]))
+    """Row sections whose value no Security Suite cmdlet returns (anything but a list of objects): export only.
+
+    The Defender licence is not a read of its own: the sample derives it from the two Defender operations, so when one
+    of them cannot be written the licence cannot be derived either and only the export holds it."""
+    held = [s for s in ROW_SECTIONS if s in sections and not object_rows(sections[s])]
+    if sections.get("defender_license") is True and any(s in held for s in DEFENDER_ONLY):
+        held.append("defender_license")
+    return sorted(held)
 
 
 def export_view(sections: dict[str, Any]) -> dict[str, Any]:

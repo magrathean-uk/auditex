@@ -169,3 +169,20 @@ def test_preset_rules_have_their_policies_and_junk_sections_are_export_only() ->
     assert tied
     assert exo.export_only({"transport_rule": None, "remote_domains": [1], "accepted_domains": []}) == [
         "remote_domains", "transport_rule"]
+
+
+def test_rows_of_the_wrong_type_or_missing_a_property_are_export_only() -> None:
+    good = {"spf_records": [{"domain": "a.example", "compliant": True, "message": "ok", "rdata": ["v=spf1 -all"]}],
+            "remote_domains": [{"DomainName": "*", "AutoForwardEnabled": False}]}
+    assert m365_exo.export_only(good) == []
+    bad = copy.deepcopy(good)
+    bad["spf_records"][0]["compliant"] = "true"
+    del bad["remote_domains"][0]["AutoForwardEnabled"]
+    assert m365_exo.export_only(bad) == ["remote_domains", "spf_records"]
+
+
+def test_a_defender_licence_whose_operations_cannot_be_written_is_export_only() -> None:
+    held = {"defender_license": True, "atp_policy_for_o365": None, "atp_policy_rules": []}
+    assert m365_security.export_only(held) == ["atp_policy_for_o365", "defender_license"]
+    assert m365_security.export_only({**held, "atp_policy_for_o365": [{"Identity": "Default"}]}) == []
+    assert m365_security.export_only({"defender_license": False}) == []
