@@ -86,8 +86,11 @@ def test_realistic_and_boundary_shapes_are_reached(gws_pools) -> None:
         group_rows += any(r["unit_kind"] == "group" for r in rows)
         nested += any(r["unit_kind"] == "org_unit" and r["unit"] != "ou:root" for r in rows)
         absent += len({r["section"] for r in rows}) < len(gs.setting_table())
-    assert {"tied_rows", "duplicate_row", "oversize_list", "empty_list", "unusable_value", "leaf_mutation",
-            "unusual_rank"} <= mutators
+    # a tie, a duplicate row or an oversize copy repeats a scope, which Google never returns: those draws are dropped
+    assert {"empty_list", "unusable_value", "leaf_mutation", "unusual_rank"} <= mutators
+    row_level = {d["mutator"] for index in range(100) for d in _tenant(gws_pools, index).draws
+                 if d["section"] == "gws_policies" and d["origin"] == "boundary" and "." not in d["path"]}
+    assert not {"tied_rows", "duplicate_row", "oversize_list"} & row_level  # a value's own list is not a row
     assert group_rows > 20 and nested > 50 and absent > 80  # defaults are left implicit, not written out
 
 
@@ -170,3 +173,24 @@ def test_small_spec_tenants_run_through_the_driver_without_errors(gws_pools) -> 
     policy_ids = json.loads((ROOT / "configs" / "scuba-gws-value-rules.json").read_text())["policy_ids"]
     for tenant_rows in driver.evaluate_rego(opa, checkout, providers[:20]):
         assert sorted(r["PolicyId"] for rows in tenant_rows.values() for r in rows) == sorted(policy_ids)
+
+
+def test_boundary_draws_carry_only_shapes_the_api_returns(gws_pools) -> None:
+    """H2: no leaf is padded, in another case or one of the generator's junk tokens, in the model or in the raw rows."""
+    seen = 0
+    for index in range(SPEC.count):
+        section = _tenant(gws_pools, index).sections["gws_policies"]
+        for row in section["policies"]:
+            assert gs.setting_table()[row["section"]].api_shape(row["value"]), (index, row["section"], row["value"])
+            seen += 1
+        by_scope: dict[tuple[str, str, str], int] = {}
+        for row in section["policies"]:  # Google returns one policy per setting type, unit and rank
+            key = (row["section"], row["unit"], repr(row["sort_order"]))
+            by_scope[key] = by_scope.get(key, 0) + 1
+        assert max(by_scope.values(), default=1) == 1, (index, [k for k, n in by_scope.items() if n > 1])
+    assert seen
+    assert not gs._api_shape({"serviceState": "unknown"}) and not gs._api_shape({"serviceState": "\tENABLED"})  # noqa: SLF001
+    assert not gs._api_shape({"allowedIpAddresses": ["\t192.0.2.1"]})  # noqa: SLF001
+    assert gs._api_shape({"serviceState": "ENABLED"}) and gs._api_shape({"enabled": True, "seconds": "3600s"})  # noqa: SLF001
+    pool = gs.setting_table()["security_two_step_verification_enforcement_factor"]
+    assert not pool.api_shape({"allowedSignInFactorSet": "PASSKEY_ULTRA"})  # a token only a refusal vector uses

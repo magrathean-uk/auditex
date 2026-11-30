@@ -6,8 +6,9 @@ API returns, which is what the offline sample holds and what ScubaGoggles' own p
 
 The table is built at run time from the committed GWS fixtures (the setting pools of the AIRR kit ``gws_corpus.py``),
 one entry per setting section the rules read. Per section one draw decides the shape (plan D5): a pool value, the
-realistic default, or one boundary (an unusable value, a tie, a duplicate row, an oversize list, an empty list, a
-missing or null sort order, a leaf mutation). Realistic shapes include nested OU and group-scoped overrides. A clean
+realistic default, or one boundary (an unusable value, an empty list, an unusual sort order, a leaf mutation). Only
+shapes Google's API returns survive (H2): a tie, a duplicate row or a copy that repeats a scope, a padded, re-cased or
+junk enum and an enum the setting never has are drawn and dropped. Realistic shapes include nested OU and group-scoped overrides. A clean
 tenant (``clean_every``) draws only values the vectors' met, not-met and not-applicable cases use.
 
 Nothing here imports the engine, so the value pool is filtered by vector provenance, not by the collector's own row
@@ -25,7 +26,7 @@ from typing import Any
 
 from .draw import Draw
 from .model import REGISTRY, BuildContext
-from .mutators import CONTAINER_MUTATORS, MISSING, apply_random
+from .mutators import CONTAINER_MUTATORS, MISSING, OUT_OF_CATALOGUE, apply_random
 from .pools import GWS_FIXTURES
 
 SETTING_PREFIX = "settings/"
@@ -79,7 +80,7 @@ def _plain_leaf(key: str, leaf: Any) -> bool:
     if not isinstance(leaf, str):
         return False
     if key == "displayName" or key.lower().endswith(("id", "ids")) or key.endswith(("Allowlist", "Blocklist", "Addresses")):
-        return bool(leaf)
+        return bool(leaf) and leaf == leaf.strip()  # Google never pads an identifier
     if _STAMP.fullmatch(leaf):
         try:
             datetime.strptime(leaf, "%Y-%m-%dT%H:%M:%SZ")
@@ -95,6 +96,13 @@ def _plain(value: Any, key: str = "") -> bool:
     if isinstance(value, list):
         return bool(value) and all(_plain(item, key) for item in value)
     return _plain_leaf(key, value)
+
+
+def _api_shape(value: Any) -> bool:
+    """Whether every leaf is in a form the API sends (:func:`_plain`). A boundary draw may break a value the rules
+    refuse, but not into a spelling Google never returns (another case, padding, or one of the generator's own junk
+    tokens, ``__other__``, ``unknown``, ``UNSUPPORTED_VALUE``, ``NOT_A_REAL_SETTING``)."""
+    return (_plain(value) or not _leaves(value)) and not any(leaf in OUT_OF_CATALOGUE for leaf in _leaves(value))
 
 
 def _named_leaves(value: Any, key: str = "") -> list[tuple[str, Any]]:
@@ -204,6 +212,22 @@ class SettingPool:
         return all("NoneType" not in kinds and kinds <= self._types.get(key, kinds)
                    for key, kinds in _paths(value).items())
 
+    def api_shape(self, value: Any) -> bool:
+        """:func:`_api_shape`, and every upper-case enum and every ``displayName`` is one the clean values show for that
+        field: Google sends a setting's own enum members and alert names, not a token only a refusal vector invented
+        (``PASSKEY_ULTRA``) or a name with its case swapped; a field no schema names is never sent."""
+        if not hasattr(self, "_members"):
+            self._members: dict[str, set[str]] = {}
+            for item in self.clean.values():
+                for name, leaf in _named_leaves(item):
+                    if isinstance(leaf, str) and (name == "displayName" or _ENUM.fullmatch(leaf)):
+                        self._members.setdefault(name, set()).add(leaf)
+        return _api_shape(value) and all(
+            name not in _NOT_RAW_KEYS and not (isinstance(leaf, str) and name in self._members
+                                               and (name == "displayName" or _ENUM.fullmatch(leaf))
+                                               and leaf not in self._members[name])
+            for name, leaf in _named_leaves(value))
+
     def defaults(self) -> list[Any]:
         return [self.met[key] for key in sorted(self.met) if self.safe(self.met[key])] or self.values()
 
@@ -285,8 +309,8 @@ def _section_rows(ctx: BuildContext, section: str, pool: SettingPool, units: lis
         return copy.deepcopy(rng.choice(values)) if origin == "pool" else copy.deepcopy(default)
 
     rows = [_row(ROOT_UNIT, "org_unit", section, 1, value())]
-    for _ in range(rng.choice((0, 0, 1, 2)) if units else 0):  # a nested OU override at its own rank
-        rows.append(_row(rng.choice(units), "org_unit", section, 1, copy.deepcopy(rng.choice(values))))
+    for unit in rng.sample(units, min(rng.choice((0, 0, 1, 2)), len(units))):  # a nested OU override, one per unit
+        rows.append(_row(unit, "org_unit", section, 1, copy.deepcopy(rng.choice(values))))
     if groups and rng.random() < 0.15:  # a group-scoped override beneath an OU, ranked above it
         unit = rng.choice([ROOT_UNIT, *units]) + "/group:" + rng.choice(groups)
         rows.append(_row(unit, "group", section, rng.choice((1, 2, 3)), copy.deepcopy(rng.choice(values))))
@@ -297,23 +321,34 @@ def _section_rows(ctx: BuildContext, section: str, pool: SettingPool, units: lis
     kind = rng.choice(kinds)
     if kind == "unusable":
         candidate = copy.deepcopy(rng.choice(pool.bad()))
-        if pool.safe(candidate):
+        if pool.safe(candidate) and pool.api_shape(candidate):
             rows[rng.randrange(len(rows))]["value"] = candidate
             _note(ctx, path, "boundary", "unusable_value")
     elif kind == "order":
         rows[rng.randrange(len(rows))]["sort_order"] = rng.choice(_UNUSUAL_RANKS)
         _note(ctx, path, "boundary", "unusual_rank")
     elif kind == "leaf":
+        drawn = len(ctx.drawer.draws)
         leafy = ctx.drawer.fill(ctx.section, rows[0]["value"], path)
-        if leafy != rows[0]["value"] and pool.safe(leafy):
+        if leafy != rows[0]["value"] and pool.safe(leafy) and pool.api_shape(leafy):
             rows[0]["value"] = leafy
             _note(ctx, path, "boundary", "leaf_mutation")
+        else:
+            del ctx.drawer.draws[drawn:]  # the mutation was not kept, so it is not a recorded draw
     else:
         hit = apply_random(rng, rows, ctx.drawer.mutation, CONTAINER_MUTATORS, _ROW_BOUNDARY)
+        if hit and not (_one_row_per_scope(hit[1]) and all(pool.api_shape(row.get("value")) for row in hit[1] if isinstance(row, dict))):
+            hit = None  # a twin or copy Google never sends (a second row for one scope, ``unknown``): keep the rows as drawn
         if hit:
             rows = hit[1]
         _note(ctx, path, "boundary", hit[0] if hit else "default")
     return rows
+
+
+def _one_row_per_scope(rows: list[Any]) -> bool:
+    """Google returns one policy per setting type, unit (and group) and rank, so no two rows share all three."""
+    scopes = [(row.get("unit"), row.get("sort_order")) for row in rows if isinstance(row, dict)]
+    return len(set(map(repr, scopes))) == len(scopes)
 
 
 def _referenced_ids(value: Any) -> set[str]:
