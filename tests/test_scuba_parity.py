@@ -835,9 +835,11 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     all_entries = parity.load_divergences()
     assert all_entries == data["entries"]
     legacy = {"gws-design", "m365-spec", "output-contract"}
-    # Parity triage waves add a source of their own ("parity-<slice>") with D ids from 2000 up; they cite their rows
-    # in their own block, so the legacy pins below judge the three original sources only.
+    # Parity triage waves (plan D11, D12) each add a source of their own ("parity-<slice>" or
+    # "parity-triage-<product>") with D ids from 2000 up and a kind; the legacy pins below judge the original sources only.
     assert legacy <= set(data["sources"]) and all(s.startswith("parity-") for s in set(data["sources"]) - legacy)
+    for entry in (e for e in all_entries if e["cite"].split(" ")[0] not in legacy):
+        assert "kind" in entry
     entries = [e for e in all_entries if e["cite"].split(" ")[0] in legacy]
     gws = [e for e in entries if e["policy_id"].startswith("GWS.")]
     m365 = [e for e in entries if e["policy_id"].startswith("MS.")]

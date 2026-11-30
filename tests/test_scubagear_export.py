@@ -1258,6 +1258,40 @@ def test_qualifier_checks_ca_and_roles():
     assert len(CA_RESTRICTION_NAMES) == 16
 
 
+def test_real_export_strength_metadata_and_uncarried_rules_project(tmp_path):
+    # PARITY-GEN2 defects: every real export carries the strength's metadata and the Enablement_ and
+    # AuthenticationContext_ PIM rules; neither may withhold its section (the Graph path decides on both).
+    raw = json.loads(REAL.read_text())
+    ca = deepcopy(raw["conditional_access_policies"])
+    ca[0]["State"] = "enabled"
+    ca[0]["GrantControls"] = {"BuiltInControls": [], "Operator": "OR", "AuthenticationStrength": {
+        "AllowedCombinations": ["windowsHelloForBusiness", "fido2", "x509CertificateMultiFactor"],
+        "DisplayName": "Phishing-resistant MFA", "Id": "00000000-0000-0000-0000-000000000004",
+        "PolicyType": "builtIn", "RequirementsSatisfied": "mfa"}}
+    assert qualifier_check("conditional_access_policies", ca) is None
+    # A populated restriction elsewhere still withholds.
+    ca[0]["Conditions"]["Locations"] = {"IncludeLocations": ["All"]}
+    assert qualifier_check("conditional_access_policies", ca) == {"field": "$", "kind": "unexpected_field"}
+    roles = deepcopy(raw["privileged_roles"])
+    for kind in ("Enablement_Admin_Eligibility", "AuthenticationContext_EndUser_Assignment"):
+        roles[0]["Rules"].append({"Id": kind, "EnabledRules": ["Justification"], "IsEnabled": False,
+                                  "RuleSource": roles[0]["DisplayName"], "RuleSourceType": "Directory Role",
+                                  "Target": {"Caller": "Admin", "Level": "Eligibility", "Operations": ["All"]}})
+    assert qualifier_check("privileged_roles", roles) is None
+    roles[0]["Rules"][0]["Id"] = "Unknown_Mock"
+    assert qualifier_check("privileged_roles", roles) == {"field": "Rules.Id", "kind": "unseen_enum_value"}
+    roles[0]["Rules"][0]["Id"] = raw["privileged_roles"][0]["Rules"][0]["Id"]
+    raw["conditional_access_policies"] = ca[:1]
+    del raw["conditional_access_policies"][0]["Conditions"]["Locations"]
+    raw["privileged_roles"] = roles
+    projection, _ = project_export(load_export(_save(tmp_path, raw)), policy_catalogue()["policies"])
+    assert projection.rule_sections["conditional_access_policies"] != NOT_COLLECTED
+    projected = projection.rule_sections["privileged_roles"]
+    assert projected != NOT_COLLECTED
+    assert not any(rule["Id"].startswith(("Enablement_", "AuthenticationContext_"))
+                   for row in projected for rule in row["Rules"])
+
+
 def _camel(value):
     if isinstance(value, dict):
         return {key[:1].lower() + key[1:]: _camel(child) for key, child in value.items()}
