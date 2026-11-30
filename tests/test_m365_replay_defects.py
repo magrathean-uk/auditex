@@ -322,6 +322,34 @@ def test_a_later_mailbox_operation_still_supersedes_an_earlier_one_whatever_the_
             ("exchange.mailboxCount", "Shared (count)")]
 
 
+@pytest.mark.parametrize("malformed", [{"DomainName": "x.example"}, {"DomainName": None, "AutoForwardEnabled": "yes"}],
+                         ids=["no_flag", "bad_types"])
+@pytest.mark.parametrize("violation_first", [True, False], ids=["violation_first", "malformed_first"])
+def test_a_malformed_sibling_row_does_not_hide_a_forwarding_violation(
+    tmp_path: Path, malformed: dict[str, Any], violation_first: bool
+) -> None:
+    from auditex.rule_assessment import assess_run
+
+    violation = {"DomainName": "partner.example", "AutoForwardEnabled": True}
+    rows = [violation, malformed] if violation_first else [malformed, violation]
+    result = assess_run(_remote_domain_run(tmp_path, rows), policies=["MS.EXO.1.1v2"])
+    precheck = result["policies"][0]["rule_precheck"]
+    assert precheck["cell"] == "flag_bad"
+    section = result["projection"]["sections"]["remote_domains"]
+    assert section["status"] == "not_collected"
+    assert section["rule_view"] == "adapter"
+
+
+def test_a_malformed_sibling_of_clear_rows_reads_not_assessed_with_the_gap(tmp_path: Path) -> None:
+    from auditex.rule_assessment import assess_run
+
+    rows = [{"DomainName": "partner.example", "AutoForwardEnabled": False}, {"DomainName": "x.example"}]
+    result = assess_run(_remote_domain_run(tmp_path, rows), policies=["MS.EXO.1.1v2"])
+    precheck = result["policies"][0]["rule_precheck"]
+    assert precheck["cell"] == "flag_unusable"
+    assert result["projection"]["sections"]["remote_domains"]["rule_view"] == "adapter"
+
+
 def test_sixty_thousand_rows_sharing_keys_are_kept_apart_in_well_under_a_second() -> None:
     import time
 

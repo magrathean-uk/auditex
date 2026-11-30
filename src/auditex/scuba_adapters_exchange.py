@@ -27,12 +27,24 @@ def remote_domains(bundle: Bundle) -> list[dict[str, Any]]:
         # schema names, so the diagnostic validates (M365-REPLAY-DEFECTS 3).
         raise Unavailable(field='$', kind='unseen_shape')
     result = []
+    unusable: Unavailable | None = None
     for row in rows:
-        item = _fields(row, {'DomainName': _text, 'AutoForwardEnabled': _boolean})
+        try:
+            item = _fields(row, {'DomainName': _text, 'AutoForwardEnabled': _boolean})
+            bundle.known_fields(row, {'Name', 'DomainName', 'TrustedMailOutboundEnabled', 'AutoReplyEnabled',
+                                      'AutoForwardEnabled', 'source_name', 'key', 'kind'})
+        except Unavailable as exc:
+            # A malformed row must not hide a confirmed violation on a sibling (M365-REPLAY-REPAIR): it is passed on as
+            # an empty object, which the rule reads as unusable, so a labelled forwarding domain still reads not met and
+            # otherwise the policy reads not assessed. The marker fails the model's shape gate, so the model view is
+            # withheld with the diagnostic while the rule view keeps the valid rows (``rule_view: adapter``).
+            unusable = unusable or exc
+            result.append({})
+            continue
         item['DomainName'] = item['DomainName'].lower()
-        bundle.known_fields(row, {'Name', 'DomainName', 'TrustedMailOutboundEnabled', 'AutoReplyEnabled',
-                                  'AutoForwardEnabled', 'source_name', 'key', 'kind'})
         result.append(item)
+    if unusable is not None and not any(result):
+        raise unusable
     return result
 
 
