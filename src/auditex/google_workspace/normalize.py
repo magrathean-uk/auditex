@@ -751,8 +751,15 @@ def _policy_settings_read(
     coverage_rows: list[dict[str, Any]],
     known_units: set[str],
     root_units: set[str] | frozenset[str] = frozenset(),
+    *,
+    merge_ties: bool = True,
 ) -> tuple[list[dict[str, Any]], bool | None]:
     """``google_policy_settings`` records and whether the read can decide the 2-step verification status.
+
+    ``merge_ties`` is the writer's tie semantics: true (the current writer) merges equal-ranked ``merge`` and
+    ``max_map`` policies field by field, as the rules reduce them; false is the earlier writer, under which any two
+    different values for one identity at one rank made that scope unusable. A reader of a saved bundle rebuilds with
+    either, so a bundle written before the change still reconciles (:func:`scuba_projection._policy_read`).
 
     The records are one per usable Policy API policy plus one read-state record, absent (empty list) when the run
     holds no ``policySettings`` key, so an older bundle is not read as an empty but complete read; a key that holds
@@ -817,7 +824,7 @@ def _policy_settings_read(
         for identity, value in _policy_values_by_identity(setting_section, item["setting"]["value"]):
             by_identity[(*key, identity)].append((sort_order, value))
     for (setting_section, org_unit, group, _), policies in by_identity.items():
-        if _policy_order_conflicts(policies, _policy_reducer(setting_section)):
+        if _policy_order_conflicts(policies, _policy_reducer(setting_section) if merge_ties else "max"):
             scopes.add((setting_section, org_unit, group))
     records: list[dict[str, Any]] = []
     seen: Counter[str] = Counter()

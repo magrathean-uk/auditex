@@ -333,7 +333,7 @@ def _policy(setting: str, value: dict, *, org_unit: str | None = "root01", group
 
 
 def replay(tmp_path: Path, policies: list[dict], *, as_of: datetime | None = None, users=None, org_units=None,
-           sso=None, groups=None, members=None, expect_rc: int = 0) -> Path:
+           sso=None, groups=None, members=None, member_errors=None, expect_rc: int = 0) -> Path:
     two_step = [row for row in policies if row["setting"]["type"].startswith("settings/security.two_step")]
     sample = {
         "google_directory": {
@@ -344,6 +344,7 @@ def replay(tmp_path: Path, policies: list[dict], *, as_of: datetime | None = Non
                  "orgUnitPath": "/Sales"}]},
             "groups": {"value": groups or []},
             "groupMembers": {"value": members or []},
+            **({"groupMembersErrors": {"value": member_errors}} if member_errors is not None else {}),
             "roles": {"value": [{"roleId": "1", "roleName": "_SEED_ADMIN_ROLE", "isSuperAdminRole": True}]},
             "roleAssignments": {"value": [{"roleId": "1", "assignedTo": "u100"}]},
             "orgUnits": {"value": org_units or [
@@ -2520,7 +2521,81 @@ def test_t6_an_offline_replay_reads_complete_member_lists(tmp_path: Path) -> Non
     projection = project_gws_run(replay(
         tmp_path, [ENROLLED], groups=[{"id": "g1", "email": "g1@example.com", "name": "G1"}],
         members=[{"groupEmail": "g1@example.com", "id": "u200", "email": "bo.admin@example.com", "type": "USER"}],
+        member_errors=[],
         sso=[{"targetOrgUnit": "orgUnits/root01", "ssoMode": "SSO_OFF"},
              {"targetGroup": "groups/g1", "ssoMode": "SAML_SSO"}]))
     assert projection["gws_admins"]["memberships_complete"] is True
     assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
+
+
+_ORDINARY = [{"id": "u100", "primaryEmail": "ada.admin@example.com", "isAdmin": True, "isDelegatedAdmin": False,
+              "orgUnitPath": "/"},
+             {"id": "u300", "primaryEmail": "cy.user@example.com", "isAdmin": False, "isDelegatedAdmin": False,
+              "orgUnitPath": "/"}]
+_CY = {"groupEmail": "g1@example.com", "id": "u300", "email": "cy.user@example.com", "type": "USER"}
+
+
+@pytest.mark.parametrize("member,errors", [
+    ({**_CY, "status": "failed"}, []),                                   # a member row marked failed (review rank 2)
+    ({**_CY, "error": "Forbidden"}, []),                                 # a member-level read error
+    ({**_CY, "error_class": "insufficient_permissions"}, []),
+    ({**_CY, "read_state": "failed"}, []),
+    ({**_CY, "collection_status": "not_collected"}, []),
+    (_CY, None),                                                         # no per-group failure list: no evidence
+    (_CY, [{"groupEmail": "g1@example.com", "error_class": "insufficient_permissions"}]),
+], ids=["status_failed", "error", "error_class", "read_state", "collection_status", "no_error_list", "group_error"])
+def test_an_offline_replay_without_complete_member_evidence_keeps_cc_6_1_unknown(tmp_path: Path, member, errors) -> None:
+    """Review rank 2, finding 5: the replay may bypass the per-group ledger only on positive completeness evidence.
+    A failed member read of the SAML group could hide ada.admin, so CC.6.1 must not read met."""
+    projection = project_gws_run(replay(
+        tmp_path, [ENROLLED], users=_ORDINARY, groups=[{"id": "g1", "email": "g1@example.com", "name": "G1"}],
+        members=[member], member_errors=errors,
+        sso=[{"targetOrgUnit": "orgUnits/root01", "ssoMode": "SSO_OFF"},
+             {"targetGroup": "groups/g1", "ssoMode": "SAML_SSO"}]))
+    assert projection["gws_admins"]["memberships_complete"] is False
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1")[0] == "not_assessed"
+
+
+def test_an_offline_replay_with_complete_member_evidence_reads_met(tmp_path: Path) -> None:
+    projection = project_gws_run(replay(
+        tmp_path, [ENROLLED], users=_ORDINARY, groups=[{"id": "g1", "email": "g1@example.com", "name": "G1"}],
+        members=[{**_CY, "status": "ACTIVE"}], member_errors=[],
+        sso=[{"targetOrgUnit": "orgUnits/root01", "ssoMode": "SSO_OFF"},
+             {"targetGroup": "groups/g1", "ssoMode": "SAML_SSO"}]))
+    assert projection["gws_admins"]["memberships_complete"] is True
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("met", "admins_use_google_sign_in")
+
+
+def test_an_older_bundle_with_equal_ranked_merge_policies_keeps_its_other_verdicts(tmp_path: Path) -> None:
+    """Review rank 2, finding 6: a bundle written before equal-ranked merge policies were merged field by field holds
+    the stricter reading (that Groups scope unusable). Re-read now, the saved records must reconcile with the writer
+    that made them, so an unrelated Gmail met stays met and the Groups scope stays unknown, never decided."""
+    from auditex.google_workspace.normalize import _policy_settings_read
+
+    first = _policy("groups_for_business.groups_sharing", {"ownersCanAllowExternalMembers": True})
+    other = _policy("groups_for_business.groups_sharing", {"collaborationCapability": "DOMAIN_USERS_ONLY"})
+    other["name"] += "-2"
+    forwarding = _policy("gmail.auto_forwarding", {"enableAutoForwarding": False})
+    run = replay(tmp_path, [ENROLLED, GROUPS_ON, _policy("gmail.service_status", {"serviceState": "ENABLED"}),
+                            forwarding, first, other])
+    current = project_gws_run(run)
+    assert verdict(current, "GWS.GMAIL.11.1v1") == ("met", "no_unit_violates")
+    assert verdict(current, "GWS.GROUPS.1.2v1") == ("not_met", "unit_violates")
+    # Rewrite the saved records as the earlier writer made them from the same raw rows.
+    units = load(run, "normalized/google_org_units.json")["records"]
+    earlier, _ = _policy_settings_read(
+        load(run, "raw/google_policies.json"), [{"name": "google_policies", "status": "ok"}], [],
+        {row["id"] for row in units if row.get("kind") == "google_org_unit"},
+        {row["id"] for row in units if row.get("is_root") is True}, merge_ties=False)
+    saved = load(run, "normalized/google_policy_settings.json")
+    assert saved["records"] != earlier  # the two writers differ on this tenant
+    write(run, "normalized/google_policy_settings.json", {**saved, "records": earlier})
+    older = project_gws_run(run)
+    assert verdict(older, "GWS.GMAIL.11.1v1") == ("met", "no_unit_violates")
+    assert verdict(older, "GWS.GROUPS.1.2v1") == ("not_assessed", "data_unusable_setting_value")
+    # Records that match neither writer are still rejected.
+    tampered = [dict(row) for row in earlier]
+    next(row for row in tampered if row.get("section") == "gmail_auto_forwarding")["value"] = {
+        "enableAutoForwarding": True}
+    write(run, "normalized/google_policy_settings.json", {**saved, "records": tampered})
+    assert verdict(project_gws_run(run), "GWS.GMAIL.11.1v1")[0] == "not_assessed"

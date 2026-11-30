@@ -642,11 +642,6 @@ def _policy_read(ctx: _Context, data: list[dict], state: dict, org_units: dict[s
                 and _count_agrees(row, len(values)) and row.get("error_class") == "malformed_response"
                 and state.get("complete") is False):
             return False
-    replayed, _ = _policy_settings_read(raw, [_obj(("name", collector), ("status", "ok"))], [],
-                                       {unit[3:] for unit in org_units},
-                                       {unit[3:] for unit, parent in org_units.items() if parent is None})
-    expected, _, read_state = _split(replayed, "google_policy_settings", "google_policy_setting")
-
     def policy_key(row: dict) -> str:
         return _json(_obj(*((key, row.get(key)) for key in
                             ("section", "org_unit", "group", "unit_kind", "sort_order", "value"))))
@@ -655,13 +650,30 @@ def _policy_read(ctx: _Context, data: list[dict], state: dict, org_units: dict[s
             not ctx.read_ok(raw, collector, "twoStepVerificationPolicies", direct_count=False)
             or two_step_subset_differs(raw)):
         return False
-    # Equal policies may repeat: Google writes one value per licence population at one rank, and ScubaGoggles ranks
-    # each copy (DEC-193), so the join counts them.
-    if not _rows_agree(data, True, expected, policy_key, policy_key, repeats=True):
+
+    def agrees(merge_ties: bool) -> dict | None:
+        replayed, _ = _policy_settings_read(raw, [_obj(("name", collector), ("status", "ok"))], [],
+                                           {unit[3:] for unit in org_units},
+                                           {unit[3:] for unit, parent in org_units.items() if parent is None},
+                                           merge_ties=merge_ties)
+        expected, _, rebuilt_state = _split(replayed, "google_policy_settings", "google_policy_setting")
+        # Equal policies may repeat: Google writes one value per licence population at one rank, and ScubaGoggles
+        # ranks each copy (DEC-193), so the join counts them.
+        if not _rows_agree(data, True, expected, policy_key, policy_key, repeats=True):
+            return None
+        if any(key not in state or _json(state[key]) != _json(rebuilt_state.get(key))
+               for key in ("complete", "malformed_count", "unusable_sections", "unusable_scopes")):
+            return None
+        return rebuilt_state
+
+    # The saved records must be what a writer makes of these raw rows: the current one, or for a bundle written before
+    # equal-ranked merge policies were merged field by field, the earlier one, whose stricter reading marked such a
+    # scope unusable. Either agreement is the read as written; the earlier one only withholds more, never decides more.
+    read_state = agrees(True)
+    if read_state is None:
+        read_state = agrees(False)
+    if read_state is None:
         return False
-    for key in ("complete", "malformed_count", "unusable_sections", "unusable_scopes"):
-        if key not in state or _json(state[key]) != _json(read_state.get(key)):
-            return False
     if state.get("complete") is True:
         return True
     # Unattributed malformed rows are counted by the normaliser too. They cannot be restored to a scoped read.
@@ -1406,6 +1418,18 @@ def _normalised_member_key(row: dict) -> tuple | None:
     return _member_key(row.get("group_email"), row.get("email"), row.get("type"), row.get("id"))
 
 
+# The ``status`` values of a Directory API member resource; a replayed row with any other status (``failed``) or with an
+# error, error class or read marker of its own records a read that did not complete.
+_MEMBER_STATUSES = frozenset(("ACTIVE", "ARCHIVED", "SUSPENDED", "UNDEFINED", "UNKNOWN"))
+
+
+def _replayed_member_clean(member: Any) -> bool:
+    return (isinstance(member, dict) and not any(key in member for key in ("error", "error_class"))
+            and member.get("read_state", "collected") == "collected"
+            and member.get("collection_status", "collected") == "collected"
+            and member.get("status", "ACTIVE") in _MEMBER_STATUSES)
+
+
 def _memberships(ctx: _Context, raw: dict[str, Any] | None, known: set[str],
                  emails: dict[str, str]) -> tuple[dict[str, set[str]], bool]:
     """Prove every direct membership and its identity against both lists and each group's coverage."""
@@ -1428,10 +1452,14 @@ def _memberships(ctx: _Context, raw: dict[str, Any] | None, known: set[str],
     if coverage is None or gaps is None:
         return {}, False
     fanout = {name for collector, name in coverage if collector == _DIRECTORY and name.startswith("groupMembers:")}
-    # An offline replay keeps no successful coverage (``read_ok``): with no per-group row at all, a failed member read
-    # still shows in ``groupMembersErrors`` and the section's own markers (checked above), so the replayed lists are
-    # the read. A live run, or a replay that does carry fan-out rows, proves every group's read as before.
-    replayed = ctx.manifest.get("mode") == "offline" and not fanout
+    # An offline replay keeps no successful coverage (``read_ok``), so it bypasses the per-group ledger only on positive
+    # evidence that every group's read completed: the live collector's own per-group failure list
+    # (``groupMembersErrors``) present, whole and empty (checked above), and every member row a clean member resource,
+    # with no failure marker of its own. A replay without that list, or with any member-level read error, proves
+    # nothing about the groups whose reads failed. A live run, or a replay that does carry fan-out rows, proves every
+    # group's read as before.
+    replayed = (ctx.manifest.get("mode") == "offline" and not fanout and "groupMembersErrors" in raw
+                and all(_replayed_member_clean(member) for member in members))
     if kept.keys() - labels.keys() or (not replayed and any(
             not ctx.fanout_ok(_DIRECTORY, "groupMembers:" + label, kept[label]) for label in labels)):
         return {}, False
