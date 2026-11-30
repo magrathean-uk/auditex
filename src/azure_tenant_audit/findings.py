@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -4493,8 +4494,48 @@ def _build_findings(
             )
         )
         findings.extend(_build_detection_findings(normalized_snapshot))
+    findings = _unique_finding_ids(findings)
     waiver_rows = load_waivers(Path(waiver_file)) if waiver_file else []
     return apply_waivers(findings, waiver_rows) if waiver_rows else findings
+
+
+def _unique_finding_ids(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``findings`` with no two sharing an id, whatever order the rows arrived in (M365-REPLAY-DEFECTS).
+
+    An id is named after the record it reads, so a row repeated in the evidence (or a bundle normalised before records
+    were kept apart) would otherwise fail ``duplicate_finding_ids``. A finding identical to an earlier one is the same
+    finding and is kept once. Distinct findings sharing an id are all kept: the one whose canonical content digest sorts
+    first keeps the bare id, each other gets ``~`` and eight hex characters of its own digest (longer if that id is
+    already held), so reordering the rows changes no id.
+    """
+    ids = [str(finding.get("id") or "") for finding in findings]
+    if len(set(ids)) == len(ids):
+        return findings
+    holders: dict[str, list[tuple[str, int]]] = {}
+    unique: list[tuple[str, dict[str, Any]]] = []
+    for finding, finding_id in zip(findings, ids, strict=True):
+        digest = hashlib.sha256(
+            json.dumps(finding, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":")).encode(
+                "utf-8", "surrogatepass"
+            )
+        ).hexdigest()
+        if any(seen == digest for seen, _ in holders.get(finding_id, [])):
+            continue
+        holders.setdefault(finding_id, []).append((digest, len(unique)))
+        unique.append((finding_id, finding))
+    taken = {finding_id for finding_id, _ in unique}
+    renamed: dict[int, dict[str, Any]] = {}
+    for finding_id, group in holders.items():
+        if not finding_id or len(group) < 2:
+            continue
+        for digest, position in sorted(group)[1:]:
+            width = 8
+            while f"{finding_id}~{digest[:width]}" in taken and width < len(digest):
+                width += 4
+            new_id = f"{finding_id}~{digest[:width]}"
+            taken.add(new_id)
+            renamed[position] = {**unique[position][1], "id": new_id}
+    return [renamed.get(position, finding) for position, (_, finding) in enumerate(unique)]
 
 
 def _has_attack_graph(attack_graph: dict[str, Any] | None) -> bool:
