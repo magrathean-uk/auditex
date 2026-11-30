@@ -17,6 +17,10 @@ shows the not-collected marker. The capture is kept in memory; the
 assessment envelope and the sidecar serialise only the model projection and
 safe diagnostics. An unprojected `scuba_config` policy view is not collected
 for both rules and the model, even when the shared base config was projected.
+`sharing_policy` (the pinned exporter's `Get-SharingPolicy` list, `ExportEXOProvider.psm1:79`) reaches
+MS.EXO.6.1 and 6.2 as `Name` and the string list `Domains` only, through the same field gate as the Graph-shaped path; any other
+shape, or a failed `Get-SharingPolicy` command, withholds it from both rules and model. The model view stays withheld
+(no frozen shape digest).
 Capture reuses validated section objects except for `privileged_users`, which
 model redaction edits in place, and keeps the raw section alive for as long as
 the projection lives (about 100 MiB held for a 33 MiB file once the loader is
@@ -137,8 +141,8 @@ These are fixture figures with the gate unedited, plumbing figures, not coverage
 | MS.AAD.5.7v1 | app_management_policies: missing_artifact/-; default_app_management_policy: missing_artifact/- |
 | MS.AAD.6.1v1 | domain_settings: missing_artifact/- |
 | MS.EXO.1.1v2 | remote_domains: missing_artifact/- |
-| MS.EXO.6.1v1 | sharing_policy: incomplete_shape/unseen_shape |
-| MS.EXO.6.2v1 | sharing_policy: incomplete_shape/unseen_shape |
+| MS.EXO.6.1v1 | sharing_policy: incomplete_shape/missing_field |
+| MS.EXO.6.2v1 | sharing_policy: incomplete_shape/missing_field |
 | MS.EXO.7.1v1 | transport_rule: missing_artifact/- |
 | MS.POWERBI.1.1v1 | powerbi_access_denied_reason: missing_artifact/-; powerbi_license_found: missing_artifact/-; powerbi_tenant_settings: missing_artifact/- |
 | MS.POWERBI.2.1v1 | powerbi_access_denied_reason: missing_artifact/-; powerbi_license_found: missing_artifact/-; powerbi_tenant_settings: missing_artifact/- |
@@ -201,8 +205,8 @@ These are fixture figures with the gate unedited, plumbing figures, not coverage
 | MS.AAD.6.1v1 | domain_settings: missing_artifact/- |
 | MS.EXO.1.1v2 | remote_domains: missing_artifact/- |
 | MS.EXO.13.1v1 | org_config: incomplete_shape/unseen_shape |
-| MS.EXO.6.1v1 | sharing_policy: incomplete_shape/unseen_shape |
-| MS.EXO.6.2v1 | sharing_policy: incomplete_shape/unseen_shape |
+| MS.EXO.6.1v1 | sharing_policy: incomplete_shape/missing_field |
+| MS.EXO.6.2v1 | sharing_policy: incomplete_shape/missing_field |
 | MS.EXO.7.1v1 | transport_rule: missing_artifact/- |
 | MS.POWERBI.1.1v1 | powerbi_access_denied_reason: missing_artifact/-; powerbi_license_found: missing_artifact/-; powerbi_tenant_settings: missing_artifact/- |
 | MS.POWERBI.2.1v1 | powerbi_access_denied_reason: missing_artifact/-; powerbi_license_found: missing_artifact/-; powerbi_tenant_settings: missing_artifact/- |

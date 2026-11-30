@@ -625,6 +625,69 @@ def test_export_names_the_rule_view_kept_for_a_withheld_section_in_its_written_a
             and projection.rule_sections.get(name, NOT_COLLECTED) != NOT_COLLECTED} == kept
 
 
+def _sharing_verdicts(tmp_path, rows):
+    """{policy id: (requirement_met, rule cell)} for MS.EXO.6.1 and 6.2 of the provider fixture with these rows."""
+    raw = json.loads(PROVIDER.read_text())
+    raw["sharing_policy"] = rows
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path = _save(tmp_path, raw, "sharing.json")
+    result, _, _ = _assess(tmp_path / "out", path, policies=["MS.EXO.6.1v1", "MS.EXO.6.2v1"])
+    out = {}
+    for item in result["policies"]:
+        met = next(c["value"] for c in item["claims"] if c["id"] == "requirement_met")
+        out[item["policy_id"]] = (met, item["rule_precheck"]["cell"])
+    return out, result["projection"]["sections"]["sharing_policy"]
+
+
+def test_sharing_policy_from_an_export_decides_exo_6_1_and_6_2(tmp_path):
+    # Get-SharingPolicy as the pinned exporter writes it (ExportEXOProvider.psm1:79): a list of objects, Name text and
+    # Domains a list of "<domain>:<action>" strings. EXOConfig.rego:444-498 fails a domain holding "*" and
+    # "Contacts" (6.1) or "Calendar" (6.2).
+    default = {"Name": "Default Sharing Policy", "Enabled": True, "Default": True, "Id": "x",
+               "Domains": ["Anonymous:CalendarSharingFreeBusyReviewer", "*:CalendarSharingFreeBusySimple"]}
+    verdicts, section = _sharing_verdicts(tmp_path / "default", [default])
+    assert verdicts == {"MS.EXO.6.1v1": (True, "all_clear"), "MS.EXO.6.2v1": (False, "flag_bad")}
+    assert section["rule_view"] == "adapter"          # the model view stays withheld: no frozen shape digest
+    contacts = {**default, "Domains": ["*:ContactsSharing"]}
+    verdicts, _ = _sharing_verdicts(tmp_path / "contacts", [contacts])
+    assert verdicts == {"MS.EXO.6.1v1": (False, "flag_bad"), "MS.EXO.6.2v1": (True, "all_clear")}
+    clean = {**default, "Domains": ["Anonymous:CalendarSharingFreeBusyReviewer", "partner.example:ContactsSharing"]}
+    verdicts, _ = _sharing_verdicts(tmp_path / "clean", [clean])
+    assert verdicts == {"MS.EXO.6.1v1": (True, "all_clear"), "MS.EXO.6.2v1": (True, "all_clear")}
+    projection, _ = project_export(load_export(_save(tmp_path, {**json.loads(PROVIDER.read_text()),
+                                                               "sharing_policy": [default]}, "kept.json")),
+                                   policy_catalogue()["policies"])
+    assert projection.rule_sections["sharing_policy"] == [
+        {"Name": "Default Sharing Policy", "Domains": default["Domains"]}]
+
+
+@pytest.mark.parametrize("rows", [
+    {"Name": "Default", "Domains": ["*:ContactsSharing"]},                      # not a list
+    [{"Name": "Default", "Domains": "*:ContactsSharing"}],                      # Domains text, not a list
+    [{"Name": "Default", "Domains": [{"Domain": "*"}]}],                        # Domains not strings
+    [{"Name": "Default", "Domains": None}],
+    [{"Domains": ["*:ContactsSharing"]}],                                       # no Name
+    [{"Name": "", "Domains": ["*:ContactsSharing"]}],
+    [{"Name": 5, "Domains": ["*:ContactsSharing"]}],
+    [{"mock": "value"}],
+    [None],
+    ["Default"],
+])
+def test_a_malformed_sharing_policy_stays_withheld(tmp_path, rows):
+    verdicts, section = _sharing_verdicts(tmp_path, rows)
+    assert verdicts == {pid: (None, "section_not_collected") for pid in ("MS.EXO.6.1v1", "MS.EXO.6.2v1")}
+    assert section["status"] == "not_collected" and "rule_view" not in section
+
+
+def test_a_failed_get_sharing_policy_command_withholds_the_section(tmp_path):
+    raw = json.loads(PROVIDER.read_text())
+    raw["sharing_policy"] = [{"Name": "Default", "Domains": ["*:ContactsSharing"]}]
+    raw["exo_unsuccessful_commands"] = ["Get-SharingPolicy"]
+    projection, _ = project_export(load_export(_save(tmp_path, raw)), policy_catalogue()["policies"])
+    assert projection.rule_sections["sharing_policy"] == NOT_COLLECTED
+    assert projection.report["sections"]["sharing_policy"]["reason"] == "collector_error"
+
+
 def test_baselines_map_and_reasons():
     assert VERDICT_MAP == {"Pass": "pass", "Fail": "fail", "Warning": "fail", "N/A": "not_assessed"}
     raw = json.loads(PROVIDER.read_text())
