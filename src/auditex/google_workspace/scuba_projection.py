@@ -1423,11 +1423,19 @@ def _normalised_member_key(row: dict) -> tuple | None:
 _MEMBER_STATUSES = frozenset(("ACTIVE", "ARCHIVED", "SUSPENDED", "UNDEFINED", "UNKNOWN"))
 
 
+_MEMBER_CUT_FLAGS = ("truncated", "collection_truncated", "collection_limit_reached", "partial")
+
+
 def _replayed_member_clean(member: Any) -> bool:
+    """A member row that proves its own read finished: a string status of a member resource, no failure marker, and
+    every truncation flag either absent or the boolean false (a true or non-boolean flag is not complete evidence)."""
+    status = member.get("status", "ACTIVE") if isinstance(member, dict) else None
     return (isinstance(member, dict) and not any(key in member for key in ("error", "error_class"))
             and member.get("read_state", "collected") == "collected"
             and member.get("collection_status", "collected") == "collected"
-            and member.get("status", "ACTIVE") in _MEMBER_STATUSES)
+            and all(member.get(flag) is False or flag not in member for flag in _MEMBER_CUT_FLAGS)
+            and member.get("truncation_reason") is None
+            and isinstance(status, str) and status in _MEMBER_STATUSES)
 
 
 def _memberships(ctx: _Context, raw: dict[str, Any] | None, known: set[str],

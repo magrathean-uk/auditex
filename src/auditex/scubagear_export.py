@@ -642,7 +642,8 @@ def _config_view(raw: Any, catalogue: dict[str, Any], max_items: int, max_chars:
 
 # Get-SharingPolicy ``Domains`` entries: ``<domain>:<action>[, <action>...]``, the documented Set-SharingPolicy
 # format (the flags enum joins several actions with ", "). The domain is ``*`` (every external domain),
-# ``Anonymous`` (anonymous users) or a domain name, optionally with a ``*.`` subdomain wildcard; the actions are the
+# ``Anonymous`` (anonymous users) or a valid DNS name (labels of 1 to 63 letters, digits and hyphens, none starting or
+# ending with a hyphen, at most 253 characters in all), optionally with a ``*.`` subdomain wildcard; the actions are the
 # four documented SharingPolicyAction members, matched case-sensitively as EXOConfig.rego:444-498 matches them.
 _SHARING_ACTIONS = frozenset(("CalendarSharingFreeBusySimple", "CalendarSharingFreeBusyDetail",
                               "CalendarSharingFreeBusyReviewer", "ContactsSharing"))
@@ -653,7 +654,7 @@ _SHARING_COMMAND = "Get-SharingPolicy"
 
 def _sharing_entry(entry: str) -> bool:
     domain, separator, actions = entry.partition(":")
-    if not separator or not _SHARING_DOMAIN.fullmatch(domain):
+    if not separator or not _SHARING_DOMAIN.fullmatch(domain) or len(domain.removeprefix("*.")) > 253:
         return False
     parts = [part.strip() for part in actions.split(",")]
     return all(part in _SHARING_ACTIONS for part in parts) and len(set(parts)) == len(parts)

@@ -2556,6 +2556,32 @@ def test_an_offline_replay_without_complete_member_evidence_keeps_cc_6_1_unknown
     assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1")[0] == "not_assessed"
 
 
+@pytest.mark.parametrize("member", [
+    {**_CY, "truncated": True}, {**_CY, "truncated": 1}, {**_CY, "truncated": "false"}, {**_CY, "truncated": None},
+    {**_CY, "collection_truncated": True}, {**_CY, "collection_limit_reached": 1}, {**_CY, "partial": True},
+    {**_CY, "truncation_reason": "page_limit"},
+])
+def test_an_offline_replay_member_row_marked_truncated_is_not_complete_evidence(tmp_path: Path, member) -> None:
+    projection = project_gws_run(replay(
+        tmp_path, [ENROLLED], users=_ORDINARY, groups=[{"id": "g1", "email": "g1@example.com", "name": "G1"}],
+        members=[member], member_errors=[],
+        sso=[{"targetOrgUnit": "orgUnits/root01", "ssoMode": "SSO_OFF"},
+             {"targetGroup": "groups/g1", "ssoMode": "SAML_SSO"}]))
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1")[0] == "not_assessed"
+
+
+@pytest.mark.parametrize("status", [{"a": 1}, ["ACTIVE"], 7, True, None])
+def test_a_non_string_member_status_is_malformed_not_a_crash(tmp_path: Path, status) -> None:
+    """CC 6.1 stays unknown; CC 6.2's independent super-admin count still decides."""
+    projection = project_gws_run(replay(
+        tmp_path, [ENROLLED], users=_ORDINARY, groups=[{"id": "g1", "email": "g1@example.com", "name": "G1"}],
+        members=[{**_CY, "status": status}], member_errors=[],
+        sso=[{"targetOrgUnit": "orgUnits/root01", "ssoMode": "SSO_OFF"},
+             {"targetGroup": "groups/g1", "ssoMode": "SAML_SSO"}]))
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1")[0] == "not_assessed"
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1")[0] != "not_assessed"
+
+
 def test_an_offline_replay_with_complete_member_evidence_reads_met(tmp_path: Path) -> None:
     projection = project_gws_run(replay(
         tmp_path, [ENROLLED], users=_ORDINARY, groups=[{"id": "g1", "email": "g1@example.com", "name": "G1"}],

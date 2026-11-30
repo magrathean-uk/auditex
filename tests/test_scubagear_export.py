@@ -701,6 +701,10 @@ def test_a_failed_get_sharing_policy_command_withholds_the_section(tmp_path):
     [":ContactsSharing"],                                      # no domain
     ["bad domain:ContactsSharing"],                            # not a domain name
     ["Anonymous:CalendarSharingFreeBusyReviewer", "*:MeetingRequests"],
+    [".".join(["a" * 63] * 5) + ":ContactsSharing"],            # 319 characters: valid labels, not a DNS name
+    ["*." + ".".join(["a" * 63] * 5) + ":ContactsSharing"],
+    ["a" * 64 + ".example:ContactsSharing"],                  # label over 63
+    ["-bad.example:ContactsSharing"], ["bad-.example:ContactsSharing"],
 ])
 def test_a_sharing_domain_outside_the_documented_format_withholds(tmp_path, domains):
     verdicts, section = _sharing_verdicts(tmp_path, [{"Name": "Default Sharing Policy", "Domains": domains}])
@@ -713,6 +717,7 @@ def test_a_sharing_domain_outside_the_documented_format_withholds(tmp_path, doma
     (["*.partner.example:ContactsSharing"], ((False, "flag_bad"), (True, "all_clear"))),
     (["partner.example:CalendarSharingFreeBusyDetail,ContactsSharing"], ((True, "all_clear"), (True, "all_clear"))),
     ([], ((True, "all_clear"), (True, "all_clear"))),
+    ([".".join(["a" * 63] * 3 + ["b" * 61]) + ":ContactsSharing"], ((True, "all_clear"), (True, "all_clear"))),  # 253
 ])
 def test_documented_sharing_domains_still_decide(tmp_path, domains, expected):
     verdicts, _ = _sharing_verdicts(tmp_path, [{"Name": "Default Sharing Policy", "Domains": domains}])
