@@ -147,7 +147,8 @@ def _dkim_selectors() -> tuple[str, ...]:
 
 def _sso_modes() -> frozenset[str]:
     """The ``InboundSsoAssignment.SsoMode`` values, and the explicit empty mode the engine reads as Google-only
-    (design 8.2, ``identity._sso_modes``); any other text is passed as ``unrecognised`` (an unknown mode)."""
+    (design 8.2, ``identity._sso_modes``); any other text is passed as ``unrecognised`` (an unknown mode, which
+    leaves that assignment unknown, not the read)."""
     return frozenset(("SSO_OFF", "SSO_MODE_UNSPECIFIED", "", "SAML_SSO", "OIDC_SSO", "DOMAIN_WIDE_SAML_IF_ENABLED"))
 
 
@@ -1423,13 +1424,19 @@ def _memberships(ctx: _Context, raw: dict[str, Any] | None, known: set[str],
         return {}, False
     kept = Counter(member["groupEmail"] for member in members)
     labels = {group["email"]: group["id"] for group in raw["groups"]["value"]}
-    if kept.keys() - labels.keys() or any(
-            not ctx.fanout_ok(_DIRECTORY, "groupMembers:" + label, kept[label]) for label in labels):
-        return {}, False
     coverage, gaps = ctx.coverage(), ctx.gaps()
+    if coverage is None or gaps is None:
+        return {}, False
+    fanout = {name for collector, name in coverage if collector == _DIRECTORY and name.startswith("groupMembers:")}
+    # An offline replay keeps no successful coverage (``read_ok``): with no per-group row at all, a failed member read
+    # still shows in ``groupMembersErrors`` and the section's own markers (checked above), so the replayed lists are
+    # the read. A live run, or a replay that does carry fan-out rows, proves every group's read as before.
+    replayed = ctx.manifest.get("mode") == "offline" and not fanout
+    if kept.keys() - labels.keys() or (not replayed and any(
+            not ctx.fanout_ok(_DIRECTORY, "groupMembers:" + label, kept[label]) for label in labels)):
+        return {}, False
     expected = {"groupMembers:" + label for label in labels}
-    if ({name for collector, name in coverage if collector == _DIRECTORY and name.startswith("groupMembers:")}
-            - expected or any(label.startswith("groupMembers:") for label in gaps.get(_DIRECTORY, ()))):
+    if fanout - expected or any(label.startswith("groupMembers:") for label in gaps.get(_DIRECTORY, ())):
         return {}, False
 
     member_of: dict[str, set[str]] = {}
@@ -1448,7 +1455,8 @@ def _memberships(ctx: _Context, raw: dict[str, Any] | None, known: set[str],
 
 
 def _sso_key(org_unit: Any, group: Any, mode: Any) -> tuple | None:
-    if not isinstance(mode, str) or mode not in _sso_modes():
+    # A mode outside the enum is still a read row: it joins as itself and is passed on as ``unrecognised``.
+    if not isinstance(mode, str):
         return None
     if (org_unit is None) == (group is None):
         return None
@@ -1502,7 +1510,9 @@ def _sso(ctx: _Context) -> dict[str, Any]:
         if target is None:
             complete = False
             continue
-        complete = complete and target not in targets and mode in _sso_modes()
+        # An unknown mode leaves only its own assignment unknown (the rule reads ``unrecognised`` where it applies to
+        # a privileged account), never the whole read, as a setting value outside its vocabulary does.
+        complete = complete and target not in targets
         targets.add(target)
         assignments.append(_obj(("target", target), ("sso_mode", mode if mode in _sso_modes() else "unrecognised")))
     return _obj(("complete", complete), ("assignments", assignments))

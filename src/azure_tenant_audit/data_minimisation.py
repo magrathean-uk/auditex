@@ -200,6 +200,8 @@ POLICY_TYPE_PATTERN = (
 POLICY_TYPE_ALLOWED = re.compile(POLICY_TYPE_PATTERN)
 TWO_STEP_SETTING_PREFIX = "settings/security.two_step_verification_"
 UNRECOGNISED_POLICY_SETTING = "unrecognised"
+# An enum field whose text is outside the pinned vocabulary keeps this marker in place of the text.
+UNRECOGNISED_POLICY_VALUE = "unrecognised"
 POLICY_UNIT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 POLICY_QUERY_MAX = 4_096
 _DOMAIN_ENTRY = re.compile(r"^[^@]+\.[^@]+$")
@@ -336,6 +338,11 @@ def _project_policy_field(value: Any, schema: Any) -> Any:
         if not isinstance(value, str):
             return None
         return value if value in POLICY_SYSTEM_ALERT_NAMES else UNRECOGNISED_SYSTEM_ALERT_NAME
+    if isinstance(schema, tuple) and isinstance(value, str) and value not in schema:
+        # An enum member Google added after the pin is still a value that was read: this field alone becomes the
+        # fixed marker (as the setting events do), never a null that leaves the whole policy row unreadable and the
+        # rest of its section unknown. The rules read the marker as an unknown value.
+        return UNRECOGNISED_POLICY_VALUE
     return policy_scalar(value, schema)
 
 

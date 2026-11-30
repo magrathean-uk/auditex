@@ -2439,3 +2439,88 @@ def test_the_duplicate_user_check_is_linear_in_the_user_count() -> None:
     started = time.perf_counter()
     assert user_read_malformed({"users": {"value": rows}}) is False
     assert time.perf_counter() - started < 5
+
+
+# --- T6 (SCuBA parity triage): reader defects found by the parity sweep --------------------------------------------
+
+GROUPS_ON = _policy("groups_for_business.service_status", {"serviceState": "ENABLED"})
+
+
+def test_t6_an_enum_value_outside_the_schema_marks_only_that_field(tmp_path: Path) -> None:
+    """Defect 1: an enum member Google added after the pin voided the whole policy row (value null, value_unreadable),
+    so every other field of the setting and the read state were lost; now that field alone is ``unrecognised``."""
+    from auditex.google_workspace.collectors import policy_problems
+    from azure_tenant_audit.data_minimisation import minimise_policy_settings
+
+    paused = _policy("gmail.service_status", {"serviceState": "PAUSED"})
+    minimised = minimise_policy_settings([paused])[0]
+    assert minimised["setting"]["value"] == {"serviceState": "unrecognised"}
+    assert policy_problems(minimised) == ()
+    sharing = _policy("groups_for_business.groups_sharing",
+                      {"collaborationCapability": "A_NEW_CAPABILITY", "ownersCanAllowExternalMembers": True})
+    projection = project_gws_run(replay(tmp_path, [ENROLLED, paused, GROUPS_ON, sharing]))
+    assert projection["gws_policies"]["complete"] is True
+    assert verdict(projection, "GWS.GROUPS.1.2v1") == ("not_met", "unit_violates")  # the readable field still decides
+    assert verdict(projection, "GWS.GMAIL.1.1v1")[0] == "not_assessed"  # the unknown state stays unknown
+
+
+def test_t6_a_malformed_two_step_row_is_attributed_to_its_own_scope_on_replay(tmp_path: Path) -> None:
+    """Defect 2: the replay wrote a partial row for the 2-step verification list too, which the live read never
+    writes, and the projection then withheld every policy setting; the policySettings row attributes the bad row."""
+    bad = _policy("security.two_step_verification_enforcement_factor", {"allowedSignInFactorSet": 7})
+    projection = project_gws_run(replay(tmp_path, [ENROLLED, bad, GROUPS_ON, _policy(
+        "groups_for_business.groups_sharing", {"ownersCanAllowExternalMembers": False})], expect_rc=1))
+    assert projection["gws_policies"]["complete"] is True
+    assert verdict(projection, "GWS.GROUPS.1.2v1") == ("met", "no_unit_violates")
+    factor = [entry for entry in projection["gws_policies"]["policies"]
+              if entry["section"] == "security_two_step_verification_enforcement_factor"]
+    assert factor and all("value" not in entry for entry in factor)  # the bad scope stays unknown
+
+
+@pytest.mark.parametrize("second,expected", [
+    ({"collaborationCapability": "DOMAIN_USERS_ONLY"}, ("not_met", "unit_violates")),     # disjoint fields merge
+    ({"ownersCanAllowExternalMembers": True}, ("not_met", "unit_violates")),             # agreeing field merges
+    ({"ownersCanAllowExternalMembers": False}, ("not_assessed", "data_unusable_setting_value")),  # a tie stays unknown
+])
+def test_t6_equal_ranked_merge_policies_agree_with_the_rule_per_field(tmp_path: Path, second, expected) -> None:
+    """Defect 3: two policies for one unit, setting and rank with different fields made the whole scope unusable,
+    while the rules (and ScubaGoggles' merge reducer) take each field from its own highest rank."""
+    first = _policy("groups_for_business.groups_sharing", {"ownersCanAllowExternalMembers": True})
+    other = _policy("groups_for_business.groups_sharing", second)
+    other["name"] += "-2"
+    projection = project_gws_run(replay(tmp_path, [ENROLLED, GROUPS_ON, first, other]))
+    assert projection["gws_policies"]["complete"] is True
+    assert verdict(projection, "GWS.GROUPS.1.2v1") == expected
+
+
+OPS_UNITS = [{"orgUnitId": "id:ou0a1", "name": "Sales", "orgUnitPath": "/Sales", "parentOrgUnitPath": "/",
+              "parentOrgUnitId": "id:root01"},
+             {"orgUnitId": "id:ou0b2", "name": "Ops", "orgUnitPath": "/Ops", "parentOrgUnitPath": "/",
+              "parentOrgUnitId": "id:root01"}]
+
+
+@pytest.mark.parametrize("target,expected", [
+    ("orgUnits/ou0b2", ("met", "admins_use_google_sign_in")),                  # no privileged account there
+    ("orgUnits/ou0a1", ("not_assessed", "data_unusable_sso_assignment")),      # it applies to bo.admin
+])
+def test_t6_an_unknown_sso_mode_leaves_only_its_assignment_unknown(tmp_path: Path, target, expected) -> None:
+    """An SSO mode outside the pinned enum made the whole SSO read incomplete (CC.6.1 not_assessed everywhere); it is
+    kept as ``unrecognised`` and decides nothing only where it applies to a privileged account."""
+    projection = project_gws_run(replay(tmp_path, [ENROLLED], org_units=OPS_UNITS, sso=[
+        {"targetOrgUnit": "orgUnits/root01", "ssoMode": "SSO_OFF"},
+        {"targetOrgUnit": target, "ssoMode": "PASSWORDLESS_SSO"}]))
+    assert projection["gws_sso"]["complete"] is True
+    assert "PASSWORDLESS_SSO" not in json.dumps(dict(projection))
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == expected
+
+
+def test_t6_an_offline_replay_reads_complete_member_lists(tmp_path: Path) -> None:
+    """An offline replay keeps no per-group read ledger, so a group-targeted SSO assignment always read as
+    membership_incomplete; failures still travel in the raw section (groupMembersErrors, markers)."""
+    projection = project_gws_run(replay(
+        tmp_path, [ENROLLED], groups=[{"id": "g1", "email": "g1@example.com", "name": "G1"}],
+        members=[{"groupEmail": "g1@example.com", "id": "u200", "email": "bo.admin@example.com", "type": "USER"}],
+        sso=[{"targetOrgUnit": "orgUnits/root01", "ssoMode": "SSO_OFF"},
+             {"targetGroup": "groups/g1", "ssoMode": "SAML_SSO"}]))
+    assert projection["gws_admins"]["memberships_complete"] is True
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
