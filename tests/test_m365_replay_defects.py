@@ -475,3 +475,147 @@ def test_a_conflicting_global_administrator_role_definition_row_is_never_hidden(
     snapshot, _findings = _admin_run(payloads)
     admin = next(r for r in snapshot["effective_admin_set"]["records"] if r.get("principal_id") == "effadm-user-01")
     assert admin["global_administrator"] is True
+
+
+# M365-SUBJECT-DEDUPE: a finding is raised once per subject (the provider id), not once per conflicting row. The read
+# stays partial and the evidence may cite every conflicting row, but two rows of one member are one finding.
+
+
+def _ids_of(findings: list[dict[str, Any]], rule_id: str) -> list[str]:
+    return sorted(finding["id"] for finding in findings if finding["rule_id"] == rule_id)
+
+
+def _conflicting_pair(rows: list[dict[str, Any]], index: int, change: dict[str, Any], changed_first: bool) -> None:
+    original = rows[index]
+    variant = {**original, **change}
+    rows[index : index + 1] = [variant, original] if changed_first else [original, variant]
+
+
+@pytest.mark.parametrize("variant_first", [False, True], ids=["original_first", "variant_first"])
+def test_two_conflicting_unregistered_rows_of_a_privileged_member_are_one_mfa_finding(variant_first: bool) -> None:
+    payloads = _admin_payloads()
+    rows = payloads["auth_methods"]["userRegistrationDetails"]["value"]
+    # The Exchange Administrator guest: privileged, but not a Global Administrator (those have their own rule).
+    rows.append({"id": "effadm-guest-01", "userPrincipalName": "fran.partner@fabrikam.example", "isMfaRegistered": False})
+    _conflicting_pair(rows, len(rows) - 1, {"isMfaCapable": False}, variant_first)
+    _snapshot_, findings = _admin_run(payloads)
+    rule = "identity.privileged_mfa_not_registered"
+    assert _ids_of(findings, rule) == ["identity:privileged_mfa_not_registered:effadm-guest-01"]
+    finding = next(f for f in findings if f["rule_id"] == rule)
+    cited = {ref["record_key"] for ref in finding["evidence_refs"] if ref["artifact_path"].endswith("auth_method_registration_objects.json")}
+    assert len(cited) == 2
+
+
+@pytest.mark.parametrize("variant_first", [False, True], ids=["original_first", "variant_first"])
+def test_two_conflicting_unregistered_rows_of_a_plain_member_are_one_mfa_finding(variant_first: bool) -> None:
+    payloads = _admin_payloads()
+    rows = payloads["auth_methods"]["userRegistrationDetails"]["value"]
+    rows.append({"id": "plain-member-1", "userPrincipalName": "pat.plain@fabrikam.example", "isMfaRegistered": False, "isAdmin": False})
+    _conflicting_pair(rows, len(rows) - 1, {"isMfaCapable": False}, variant_first)
+    _snapshot_, findings = _admin_run(payloads)
+    assert _ids_of(findings, "identity.user_mfa_not_registered") == ["identity:user_mfa_not_registered:plain-member-1"]
+
+
+@pytest.mark.parametrize("variant_first", [False, True], ids=["original_first", "variant_first"])
+def test_a_registered_row_beside_an_unregistered_row_of_a_member_still_raises_the_finding_once(variant_first: bool) -> None:
+    payloads = _admin_payloads()
+    rows = payloads["auth_methods"]["userRegistrationDetails"]["value"]
+    rows.append({"id": "plain-member-1", "userPrincipalName": "pat.plain@fabrikam.example", "isMfaRegistered": False, "isAdmin": False})
+    _conflicting_pair(rows, len(rows) - 1, {"isMfaRegistered": True}, variant_first)
+    _snapshot_, findings = _admin_run(payloads)
+    assert _ids_of(findings, "identity.user_mfa_not_registered") == ["identity:user_mfa_not_registered:plain-member-1"]
+
+
+def _stale_payloads() -> dict[str, Any]:
+    payloads = _admin_payloads()
+    activity = payloads["identity"]["userSignInActivity"]["value"]
+    for user_id in ("effadm-user-04", "plain-member-1"):
+        activity.append({"id": user_id, "signInActivity": {"lastSuccessfulSignInDateTime": "2025-01-01T00:00:00Z"}})
+    payloads["identity"]["users"]["value"].append({
+        "id": "plain-member-1", "displayName": "Pat Plain", "userPrincipalName": "pat.plain@fabrikam.example",
+        "accountEnabled": True, "userType": "Member", "createdDateTime": "2024-01-01T00:00:00Z",
+    })
+    return payloads
+
+
+@pytest.mark.parametrize("variant_first", [False, True], ids=["original_first", "variant_first"])
+@pytest.mark.parametrize(
+    ("user_id", "rule_id", "finding_id"),
+    [
+        ("effadm-guest-02", "identity.stale_guest", "identity:stale_guest:effadm-guest-02"),
+        ("plain-member-1", "identity.stale_enabled_account", "identity:stale_enabled_account:plain-member-1"),
+        ("effadm-user-04", "identity.privileged_stale_account", "identity:privileged_stale_account:effadm-user-04"),
+    ],
+)
+def test_two_conflicting_stale_rows_of_one_account_are_one_finding(
+    user_id: str, rule_id: str, finding_id: str, variant_first: bool
+) -> None:
+    clean_snapshot, clean_findings = _admin_run(_stale_payloads())
+    assert _ids_of(clean_findings, rule_id) == [finding_id]
+    payloads = _stale_payloads()
+    users = payloads["identity"]["users"]["value"]
+    index = next(i for i, user in enumerate(users) if user["id"] == user_id)
+    _conflicting_pair(users, index, {"displayName": "Renamed in the replay"}, variant_first)
+    snapshot, findings = _admin_run(payloads)
+    assert _ids_of(findings, rule_id) == [finding_id]
+    finding = next(f for f in findings if f["id"] == finding_id)
+    cited = {ref["record_key"] for ref in finding["evidence_refs"] if ref["artifact_path"] == "normalized/users.json"}
+    assert cited == {record["key"] for record in snapshot["users"]["records"] if record["id"] == user_id}
+
+
+@pytest.mark.parametrize("annotated_first", [False, True], ids=["plain_first", "annotated_first"])
+def test_user_rows_differing_only_in_an_odata_annotation_are_no_conflict(annotated_first: bool) -> None:
+    baseline_snapshot, baseline_findings = _admin_run(_admin_payloads())
+    payloads = _admin_payloads()
+    users = payloads["identity"]["users"]["value"]
+    _conflicting_pair(users, 0, {"@odata.type": "#microsoft.graph.user"}, annotated_first)
+    snapshot, findings = _admin_run(payloads)
+    assert snapshot["users"] == baseline_snapshot["users"]
+    coverage = _coverage(snapshot, "identity.users")
+    assert coverage["complete"] is True
+    assert not [issue for issue in coverage["issues"] if issue["code"] == "conflicting_rows"]
+    assert [finding["id"] for finding in findings] == [finding["id"] for finding in baseline_findings]
+
+
+@pytest.mark.parametrize("annotated_first", [False, True], ids=["plain_first", "annotated_first"])
+def test_an_annotation_does_not_hide_a_real_conflict_nor_inflate_its_count(annotated_first: bool) -> None:
+    payloads = _admin_payloads()
+    users = payloads["identity"]["users"]["value"]
+    plain = users[0]
+    annotated = {"@odata.type": "#microsoft.graph.user", **plain}
+    other = {**plain, "displayName": "Someone else"}
+    users[0:1] = [annotated, plain, other] if annotated_first else [other, plain, annotated]
+    snapshot, _findings = _admin_run(payloads)
+    assert {"code": "conflicting_rows", "field": "id", "conflicting_ids": 1, "conflicting_rows": 2} in _coverage(
+        snapshot, "identity.users"
+    )["issues"]
+
+
+@pytest.mark.parametrize("variant_first", [False, True], ids=["original_first", "variant_first"])
+def test_two_conflicting_rows_of_one_application_raise_each_credential_finding_once(variant_first: bool) -> None:
+    expired = {"end_date_time": "2025-01-01T00:00:00Z", "display_name": "old secret"}
+    row = {"id": "app-1", "display_name": "Payroll", "app_id": "a-1", "password_credentials": [expired]}
+    rows = [row]
+    _conflicting_pair(rows, 0, {"display_name": "Payroll (renamed)"}, variant_first)
+    snapshot, findings = _admin_run({"app_credentials": {"applicationCredentials": {"value": rows}}})
+    assert _ids_of(findings, "app_credentials.secret_expired") == ["app_credentials:app-1:secret_expired"]
+    finding = next(f for f in findings if f["rule_id"] == "app_credentials.secret_expired")
+    keys = {record["key"] for record in snapshot["application_credential_objects"]["records"]}
+    cited = {ref["record_key"] for ref in finding["evidence_refs"] if ref["artifact_path"].endswith("application_credential_objects.json")}
+    assert len(keys) == 2 and cited == keys
+
+
+@pytest.mark.parametrize("variant_first", [False, True], ids=["original_first", "variant_first"])
+def test_two_conflicting_rows_of_a_privileged_service_principal_are_one_finding(variant_first: bool) -> None:
+    payloads = _admin_payloads()
+    principals = payloads["identity"]["servicePrincipals"]["value"]
+    index = next(i for i, row in enumerate(principals) if row["id"] == "effadm-sp-01")
+    _conflicting_pair(principals, index, {"displayName": "Renamed in the replay"}, variant_first)
+    snapshot, findings = _admin_run(payloads)
+    assert _ids_of(findings, "identity.service_principal_privileged_role") == [
+        "identity:service_principal_privileged_role:effadm-sp-01"
+    ]
+    finding = next(f for f in findings if f["rule_id"] == "identity.service_principal_privileged_role")
+    keys = {record["key"] for record in snapshot["service_principals"]["records"] if record["id"] == "effadm-sp-01"}
+    cited = {ref["record_key"] for ref in finding["evidence_refs"] if ref["artifact_path"] == "normalized/service_principals.json"}
+    assert len(keys) == 2 and cited == keys
