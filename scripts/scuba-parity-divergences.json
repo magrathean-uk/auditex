@@ -10,7 +10,8 @@
     "m365-spec": "Auditex value-rules spec v3.9.1 replay vectors (sha256 3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e): every vector whose disagreement reads 'expected: Dnn', grouped by policy and Dnn",
     "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23 and D24, added after the design addendum; policy scope and verdicts from the shipped rules",
     "parity-t7": "SCuBA parity triage wave T7 (GWS Calendar, Chat, Classroom, Drive and Docs, Gemini, Groups, Meet, Sites, Assured Controls; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence",
-    "parity-triage-aad": "SCuBA parity sweep triage, AAD block D2000-D2199 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold"
+    "parity-triage-aad": "SCuBA parity sweep triage, AAD block D2000-D2199 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
+    "parity-t4": "SCuBA parity triage wave T4 (SharePoint, Teams, Power Platform, Power BI; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe, or a decision in the value-rules spec); the rows text below gives the reason and the evidence"
   },
   "rows": {
     "gws-design": {
@@ -51,6 +52,22 @@
       "D2000": "ScubaGear reads every conditional access policy as given (Utils/AAD.rego:114-205); Auditex withholds conditional_access_policies when an enforced policy carries a populated condition or grant qualifier its shape cannot represent (service principal filter or scope, locations, platforms, devices, session controls, terms of use, custom factors; scubagear_export.qualifier_check, scuba_adapters_aad._ca_rule, review R001), so the policy is not assessed (unknown is not safe)",
       "D2001": "ScubaGear reads privileged roles, users and plans as given (AADConfig.rego:1603-1800); Auditex withholds privileged_roles on a scoped or status-qualified assignment, a rule Target that says more than its id or an unknown rule kind (scuba_projection ROLE_HARMLESS, ASSIGNMENT_HARMLESS, _rule_target), and privileged_users on an entry without OnPremisesImmutableId or DisplayName (_user_entries), so the policy is not assessed (unknown is not safe)",
       "D2002": "a default_app_management_policy holding more than one object: Graph's defaultAppManagementPolicy is a singleton and the pinned exporter writes the one object it returns (ExportAADProvider.psm1:115); ScubaGear reads the copies as one, Auditex reads the section as unusable (as D53)"
+    },
+    "parity-t4": {
+      "D2600": "Power BI licence not detected: ScubaGear fails the policy (\"Unable to evaluate tenant setting\"); Auditex does not assess, because a false licence read can also mean missing permissions or a failed command (unknown is not safe)",
+      "D2601": "Power BI tenant setting absent from the export: ScubaGear fails it (as \"Setting Not Found in JSON\", or as an unreadable tenant setting when the denial field is a JSON null); Auditex does not assess, because an absent setting is unknown, not off",
+      "D2602": "Power BI Admin API denied access: ScubaGear fails the policy; Auditex does not assess, because an unread setting is unknown, not unsafe",
+      "D2603": "powerbi_license_found is not a boolean: Rego reads it as licensed or unlicensed by truthiness; Auditex does not assess (the flag is unusable)",
+      "D2604": "powerbi_access_denied_reason is a JSON null: Rego reads null as a denial (null differs from the empty string) and fails; Auditex reads null as no denial (value-rules spec decision 2, answer c, divergence D12) and decides. The real exporter always writes a string (ConvertTo-Json of the reason, ExportPowerBIProvider.psm1:149)",
+      "D2605": "A cited evidence section is missing from the export: Rego falls back to its defaults (no licence, no policy, empty list) and answers; Auditex does not assess a section it never received",
+      "D2606": "powerbi_tenant_settings is not a list: Rego sees no settings and fails; Auditex does not assess unusable evidence",
+      "D2607": "Power Platform section present but empty: Rego answers its PowerShell Error branch as a fail; Auditex does not assess an empty read (spec D15)",
+      "D2608": "Power Platform DLP policy rows with an unusable structure or an item value of the wrong type: Rego iterates what it can read and answers; Auditex does not assess, because an unreadable policy could be the one that covers an environment (spec D16, D56)",
+      "D2610": "tenant_id carries whitespace or case noise: Auditex canonicalises the GUID (tenant_identity.canonical_tenant_uuid) before it builds the Default-<tenant> environment name, so the default environment is found; Rego compares the raw string and fails. The real exporter writes the tenant GUID from Get-MgOrganization, never padded",
+      "D2611": "Teams section present but empty: Rego answers on an empty list; Auditex does not assess an empty read (spec D15)",
+      "D2612": "Teams meeting policies hold the Global policy twice: Rego judges one row; Auditex does not assess because it cannot tell which Global policy applies (spec D20)",
+      "D2613": "Teams tenant_app_settings with a duplicated setting name, an unreadable shape, or a certificate-auth marker beside a setting: Rego picks one row (or fails the policy outright); Auditex does not assess an ambiguous read (spec D20)",
+      "D2614": "SPO_tenant holds more than one row: Rego judges each row; Auditex does not assess because the tenant has one Get-SPOTenant row and a second one cannot be attributed"
     }
   },
   "entries": [
@@ -17369,6 +17386,1180 @@
       "id": "D2002",
       "kind": "not_expressible",
       "policy_id": "MS.AAD.5.7v1",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2600",
+      "id": "D2600",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.1.1v1",
+      "reason_codes": [
+        "data_unavailable_no_licence"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2600",
+      "id": "D2600",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.2.1v1",
+      "reason_codes": [
+        "data_unavailable_no_licence"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2600",
+      "id": "D2600",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.3.1v1",
+      "reason_codes": [
+        "data_unavailable_no_licence"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2600",
+      "id": "D2600",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.1v1",
+      "reason_codes": [
+        "data_unavailable_no_licence"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2600",
+      "id": "D2600",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.2v1",
+      "reason_codes": [
+        "data_unavailable_no_licence"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2600",
+      "id": "D2600",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.5.1v1",
+      "reason_codes": [
+        "data_unavailable_no_licence"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2600",
+      "id": "D2600",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.6.1v1",
+      "reason_codes": [
+        "data_unavailable_no_licence"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2600",
+      "id": "D2600",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.7.1v1",
+      "reason_codes": [
+        "data_unavailable_no_licence"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2601",
+      "id": "D2601",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.1.1v1",
+      "reason_codes": [
+        "data_unavailable_setting_not_found"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2601",
+      "id": "D2601",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.2.1v1",
+      "reason_codes": [
+        "data_unavailable_setting_not_found"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2601",
+      "id": "D2601",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.3.1v1",
+      "reason_codes": [
+        "data_unavailable_setting_not_found"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2601",
+      "id": "D2601",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.1v1",
+      "reason_codes": [
+        "data_unavailable_setting_not_found"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2601",
+      "id": "D2601",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.2v1",
+      "reason_codes": [
+        "data_unavailable_setting_not_found"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2601",
+      "id": "D2601",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.5.1v1",
+      "reason_codes": [
+        "data_unavailable_setting_not_found"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2601",
+      "id": "D2601",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.6.1v1",
+      "reason_codes": [
+        "data_unavailable_setting_not_found"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2601",
+      "id": "D2601",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.7.1v1",
+      "reason_codes": [
+        "data_unavailable_setting_not_found"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2602",
+      "id": "D2602",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.1.1v1",
+      "reason_codes": [
+        "data_unavailable_access_denied"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2602",
+      "id": "D2602",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.2.1v1",
+      "reason_codes": [
+        "data_unavailable_access_denied"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2602",
+      "id": "D2602",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.3.1v1",
+      "reason_codes": [
+        "data_unavailable_access_denied"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2602",
+      "id": "D2602",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.1v1",
+      "reason_codes": [
+        "data_unavailable_access_denied"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2602",
+      "id": "D2602",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.2v1",
+      "reason_codes": [
+        "data_unavailable_access_denied"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2602",
+      "id": "D2602",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.5.1v1",
+      "reason_codes": [
+        "data_unavailable_access_denied"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2602",
+      "id": "D2602",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.6.1v1",
+      "reason_codes": [
+        "data_unavailable_access_denied"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2602",
+      "id": "D2602",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.7.1v1",
+      "reason_codes": [
+        "data_unavailable_access_denied"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-t4 D2603",
+      "id": "D2603",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.1.1v1",
+      "reason_codes": [
+        "data_unavailable_licence_flag_unusable"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-t4 D2603",
+      "id": "D2603",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.1v1",
+      "reason_codes": [
+        "data_unavailable_licence_flag_unusable"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-t4 D2603",
+      "id": "D2603",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.6.1v1",
+      "reason_codes": [
+        "data_unavailable_licence_flag_unusable"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2603",
+      "id": "D2603",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.7.1v1",
+      "reason_codes": [
+        "data_unavailable_licence_flag_unusable"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2604",
+      "id": "D2604",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.1.1v1",
+      "reason_codes": [
+        "setting_disabled"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2604",
+      "id": "D2604",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.2.1v1",
+      "reason_codes": [
+        "enabled_for_specific_groups",
+        "setting_disabled"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2604",
+      "id": "D2604",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.3.1v1",
+      "reason_codes": [
+        "enabled_for_specific_groups",
+        "setting_disabled"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2604",
+      "id": "D2604",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.1v1",
+      "reason_codes": [
+        "enabled_for_specific_groups",
+        "setting_disabled"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2604",
+      "id": "D2604",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.2v1",
+      "reason_codes": [
+        "enabled_for_specific_groups",
+        "setting_disabled"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2604",
+      "id": "D2604",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.5.1v1",
+      "reason_codes": [
+        "setting_enabled"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2604",
+      "id": "D2604",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.6.1v1",
+      "reason_codes": [
+        "setting_disabled"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2604",
+      "id": "D2604",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.7.1v1",
+      "reason_codes": [
+        "setting_enabled"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.6.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.7.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERPLATFORM.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2605",
+      "id": "D2605",
+      "kind": "intended",
+      "policy_id": "MS.POWERPLATFORM.2.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2606",
+      "id": "D2606",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.1.1v1",
+      "reason_codes": [
+        "data_unusable_settings_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2606",
+      "id": "D2606",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.2.1v1",
+      "reason_codes": [
+        "data_unusable_settings_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2606",
+      "id": "D2606",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.3.1v1",
+      "reason_codes": [
+        "data_unusable_settings_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2606",
+      "id": "D2606",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.1v1",
+      "reason_codes": [
+        "data_unusable_settings_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2606",
+      "id": "D2606",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.4.2v1",
+      "reason_codes": [
+        "data_unusable_settings_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2606",
+      "id": "D2606",
+      "kind": "intended",
+      "policy_id": "MS.POWERBI.6.1v1",
+      "reason_codes": [
+        "data_unusable_settings_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2607",
+      "id": "D2607",
+      "kind": "intended",
+      "policy_id": "MS.POWERPLATFORM.1.1v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2607",
+      "id": "D2607",
+      "kind": "intended",
+      "policy_id": "MS.POWERPLATFORM.1.2v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2607",
+      "id": "D2607",
+      "kind": "intended",
+      "policy_id": "MS.POWERPLATFORM.2.2v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2607",
+      "id": "D2607",
+      "kind": "intended",
+      "policy_id": "MS.POWERPLATFORM.3.1v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t4 D2608",
+      "id": "D2608",
+      "kind": "intended",
+      "policy_id": "MS.POWERPLATFORM.2.2v1",
+      "reason_codes": [
+        "data_unusable_dlp_structure",
+        "data_unusable_item_value"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2610",
+      "id": "D2610",
+      "kind": "intended",
+      "policy_id": "MS.POWERPLATFORM.2.1v1",
+      "reason_codes": [
+        "default_environment_covered"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2611",
+      "id": "D2611",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.1.3v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2611",
+      "id": "D2611",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.1.4v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2611",
+      "id": "D2611",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.1.6v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2611",
+      "id": "D2611",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.1.7v2",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2612",
+      "id": "D2612",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.1.3v1",
+      "reason_codes": [
+        "data_unusable_global_duplicated"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2612",
+      "id": "D2612",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.1.4v1",
+      "reason_codes": [
+        "data_unusable_global_duplicated"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2612",
+      "id": "D2612",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.1.6v1",
+      "reason_codes": [
+        "data_unusable_global_duplicated"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2612",
+      "id": "D2612",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.1.7v2",
+      "reason_codes": [
+        "data_unusable_global_duplicated"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2613",
+      "id": "D2613",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.5.1v2",
+      "reason_codes": [
+        "data_unusable_setting_duplicated",
+        "data_unusable_tenant_app_settings_shape"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2613",
+      "id": "D2613",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.5.2v2",
+      "reason_codes": [
+        "data_unusable_setting_and_certificate_auth",
+        "data_unusable_setting_duplicated",
+        "data_unusable_tenant_app_settings_shape"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2613",
+      "id": "D2613",
+      "kind": "intended",
+      "policy_id": "MS.TEAMS.5.3v2",
+      "reason_codes": [
+        "data_unusable_setting_duplicated",
+        "data_unusable_tenant_app_settings_shape"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-t4 D2614",
+      "id": "D2614",
+      "kind": "intended",
+      "policy_id": "MS.SHAREPOINT.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2614",
+      "id": "D2614",
+      "kind": "intended",
+      "policy_id": "MS.SHAREPOINT.1.2v1",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2614",
+      "id": "D2614",
+      "kind": "intended",
+      "policy_id": "MS.SHAREPOINT.1.3v1",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2614",
+      "id": "D2614",
+      "kind": "intended",
+      "policy_id": "MS.SHAREPOINT.2.1v1",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2614",
+      "id": "D2614",
+      "kind": "intended",
+      "policy_id": "MS.SHAREPOINT.2.2v1",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2614",
+      "id": "D2614",
+      "kind": "intended",
+      "policy_id": "MS.SHAREPOINT.3.1v1",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2614",
+      "id": "D2614",
+      "kind": "intended",
+      "policy_id": "MS.SHAREPOINT.3.2v1",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-t4 D2614",
+      "id": "D2614",
+      "kind": "intended",
+      "policy_id": "MS.SHAREPOINT.3.3v2",
       "reason_codes": [
         "data_unusable_section_not_singleton"
       ]

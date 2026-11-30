@@ -290,8 +290,11 @@ def test_the_parity_tool_still_reads_the_shared_module() -> None:
     sys.modules["scuba_parity_tool_h3"] = tool
     spec.loader.exec_module(tool)
     assert tool.categorise is compare.categorise and tool.CATEGORIES is compare.CATEGORIES
-    # The pre-triage entries default to intended; triage rows (D2000 and up, plan D12) state their kind.
-    assert all(("kind" in entry) == (int(entry["id"][1:]) >= 2000) for entry in tool.load_divergences())
+    # The pre-triage entries default to intended; a triage entry (D2000 and up, cite ``parity-... D<id>``, plan D12)
+    # states its kind, from the harness's divergence kinds.
+    entries = tool.load_divergences()
+    assert all(("kind" in entry) == (int(entry["id"][1:]) >= 2000) for entry in entries)
+    assert all(entry["kind"] in compare.DIVERGENCE_KINDS for entry in entries if "kind" in entry)
 
 
 # --- gated: the real backends --------------------------------------------------------------------------------
