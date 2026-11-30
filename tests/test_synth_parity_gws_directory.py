@@ -108,6 +108,31 @@ def test_event_vocabulary_matches_the_shipped_one() -> None:
     assert {gws_events.CHANGE, gws_events.DELETE, gws_events.TOGGLE} <= set(collectors.SCUBA_ADMIN_EVENTS)
 
 
+def test_every_setting_event_carries_its_services_application_name(gws_pools) -> None:
+    """Upstream routes setting events by APPLICATION_NAME (provider.py:1041-1051): none means it sees no event (H1)."""
+    sys.path.insert(0, str(ROOT / "src"))
+    collectors = importlib.import_module("auditex.google_workspace.collectors")
+    assert set(gws_events.APPLICATIONS) == set(gws_events.SETTINGS)
+    assert all(collectors._scuba_application_allowed(v) for v in gws_events.APPLICATIONS.values())
+    spec, seen = _spec(60), 0
+    for i in range(spec.count):
+        sections = model.build_model(spec, i, gws_pools).sections
+        for event in sections["gws_setting_events"].get("events", []):
+            if event["event"] == gws_events.TOGGLE:
+                assert event["application"] is None
+            else:
+                assert event["application"] == gws_events.APPLICATIONS[event["setting"]]
+        for activity in gws_events.render_events(sections)["google_setting_events"]["settingEvents"].get("value", []):
+            for item in activity["events"]:
+                names = {p["name"]: p["value"] for p in item["parameters"]}
+                if item["name"] == gws_events.TOGGLE:
+                    assert "APPLICATION_NAME" not in names
+                else:
+                    assert names["APPLICATION_NAME"] == gws_events.APPLICATIONS[names["SETTING_NAME"]]
+                    seen += 1
+    assert seen
+
+
 @pytest.mark.parametrize("mix", [(0.0, 1.0, 0.0), (0.5, 0.5, 0.0)])
 def test_offline_path_agrees_with_the_model_sections(gws_pools, base_sample, tmp_path, mix) -> None:
     """Lane B for this slice: the raw view replays offline, and our path answers each policy the model's sections decide

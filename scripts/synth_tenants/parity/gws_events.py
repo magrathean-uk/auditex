@@ -5,7 +5,7 @@ events inside it (``time``, ``event``, ``setting``, ``new_value``, ``unit``, ``a
 a setting from the last event per unit, so the builder writes chains: several events on one setting at one or more
 units, deletes, ties at the same instant, a group-scoped event and events at the retention edge of the window.
 :func:`render_events` renders the section as the raw ``google_setting_events`` payload, Reports activity rows with
-``SETTING_NAME``, ``NEW_VALUE``, ``ORG_UNIT_NAME`` (the unit's name, as Reports writes it) or ``GROUP_EMAIL`` parameters, in section order.
+``SETTING_NAME``, ``NEW_VALUE``, ``APPLICATION_NAME`` (the setting's service), ``ORG_UNIT_NAME`` (the unit's name, as Reports writes it) or ``GROUP_EMAIL`` parameters, in section order.
 
 The setting vocabulary is the shipped one, copied here because the generator imports nothing from ``src/``; a test
 compares it with ``auditex.google_workspace.collectors``.
@@ -54,6 +54,31 @@ SETTINGS = {
     "AttachmentDeepScanningSettingsProto deep_scanning_enabled": ON_OFF,
     "MeetGenAiSmartNotesDocAccessProto manage_smart_notes_doc_access": ON_OFF,
     "MeetGenAiSmartNotesDocAccessProto default_smart_notes_doc_access": ("EVERYONE", "HOSTS_AND_COHOSTS_ONLY", "IN_DOMAIN"),
+}
+# The Reports API writes the service a setting belongs to as APPLICATION_NAME on every setting event. ScubaGoggles routes
+# each CHANGE, CREATE or DELETE_APPLICATION_SETTING event to a product by it (provider.py:1041-1051), so an event
+# without one is invisible to upstream. Each value is the first entry of the product's list there
+# (provider.py:1005-1035) and one the shipped collector keeps; a test checks the second.
+APPLICATIONS = {
+    "CalendarNonRegionalizedFunctionalityStateSettingsProto state": "Data regions",
+    "DocsNonRegionalizedFunctionalityStateSettingsProto state": "Data regions",
+    "GmailNonRegionalizedFunctionalityStateSettingsProto state": "Data regions",
+    "ChatNonRegionalizedFunctionalityStateSettingsProto state": "Data regions",
+    "MeetNonRegionalizedFunctionalityStateSettingsProto state": "Data regions",
+    "GeminiNonRegionalizedFunctionalityStateSettingsProto state": "Data regions",
+    "ContentReportingProto one_on_one_reporting": "Google Chat",
+    "ContentReportingProto group_chat_reporting": "Google Chat",
+    "ContentReportingProto room_reporting": "Google Chat",
+    "ContentReportingProto room_restrictions": "Google Chat",
+    "SsoPolicyProto challenge_selection_behavior": "Security",
+    "SsoPolicyProto sso_profile_challenge_selection_behavior": "Security",
+    "BardNonDuetEnablementProto enable_bard_non_duet_access": "Gemini app",
+    "Beta Gemini Features Beta Features enabled": "Gemini app",
+    "GenAiAlphaSettingsProto alpha_enabled": "Gemini app",
+    "OutOfDomainWarningProto disable_untrusted_recipient_warning": "Gmail",
+    "AttachmentDeepScanningSettingsProto deep_scanning_enabled": "Gmail",
+    "MeetGenAiSmartNotesDocAccessProto manage_smart_notes_doc_access": "Google Meet",
+    "MeetGenAiSmartNotesDocAccessProto default_smart_notes_doc_access": "Google Meet",
 }
 EVENT_KEYS = ("time", "event", "setting", "new_value", "unit", "application")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
@@ -190,6 +215,7 @@ def _drawn(
         event["new_value"] = UNRECOGNISED
     if event["event"] == DELETE:
         event["new_value"] = None
+    event["application"] = APPLICATIONS.get(event["setting"] or "")  # the domain-wide toggle names no setting: none
     return event
 
 
