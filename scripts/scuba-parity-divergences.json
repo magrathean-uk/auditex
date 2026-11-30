@@ -8,7 +8,8 @@
   "sources": {
     "gws-design": "Auditex M13 design for SCuBA on Google Workspace (gws-scuba/design.md, owner records): section 8.3 rows D1-D10 and the 25 Nov 2026 addendum rows D11-D22 (cited as 8.3a); policy scope from its section 14 per-policy table (kind and not_assessed reasons)",
     "m365-spec": "Auditex value-rules spec v3.9.1 replay vectors (sha256 3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e): every vector whose disagreement reads 'expected: Dnn', grouped by policy and Dnn",
-    "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23 and D24, added after the design addendum; policy scope and verdicts from the shipped rules"
+    "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23 and D24, added after the design addendum; policy scope and verdicts from the shipped rules",
+    "parity-t7": "SCuBA parity triage wave T7 (GWS Calendar, Chat, Classroom, Drive and Docs, Gemini, Groups, Meet, Sites, Assured Controls; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence"
   },
   "rows": {
     "gws-design": {
@@ -38,6 +39,12 @@
     "output-contract": {
         "D23": "ScubaGoggles: GMAIL.14.1 counts the allow-list only with Gmail on at the top unit; Auditex: with Gmail on in any unit",
         "D24": "ScubaGoggles: CC.6.1 privileged accounts are super and delegated admins only; Auditex adds privileged role holders, and an unproven role holder is unplaceable"
+    },
+    "parity-t7": {
+      "D3200": "A service-status record tied at the top unit (two equal-ranked rows with different states, or a state outside ENABLED and DISABLED): ScubaGoggles reads the first row, finds the service on and judges the setting, so it can fail the policy; Auditex reads a tied or unknown status as unknown (spec D11, D12), so a violation under it is not_assessed with the service-status reason, because the unit may be off. Evidence: ScubaGoggles Utils.rego:605-625 (AppEnabled); reproducers seed 7102 index 37 (DRIVEDOCS.1.5, ENABLED against unknown), 1031 (CHAT.2.1) and 71 (CHAT.1.1)",
+      "D3201": "An event value outside the pinned values (the collector writes the string unrecognised): ScubaGoggles flags only the bad value (Meet.rego:281-292 and 350-361, Gemini.rego:29-41 and 117-128, Assuredcontrols.rego:128-141, Chat.rego:315-318), so any other string passes; Auditex reads a value outside its good and bad values as unusable, not compliant (design 8.3a D16 covers the policies where the Rego fails on anything but the good value). Reproducers seed 7102 index 12 (MEET.6.1), 17 (GEMINI.2.1)",
+      "D3202": "GEMINI.1.1 with the service status unknown at every unit that could take the event: ScubaGoggles' AppEnabled is false there, so no unit is non-compliant and the policy passes; Auditex does not conclude on an unknown service state (design 8.3 D3, here for the one event policy that has a service gate). Reproducer seed 7102 index 43",
+      "D3203": "GEMINI.1.1 with no top-level event and the service off everywhere: ScubaGoggles answers its NoSuchEvent row (default safe, manual check recommended) whatever the service state (Gemini.rego:46-58); Auditex reads the service gate first and answers not_applicable. Reproducer seed 7102 index 10"
     }
   },
   "entries": [
@@ -1178,6 +1185,56 @@
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D15", "id": "D15", "policy_id": "MS.TEAMS.5.3v2", "reason_codes": ["data_unavailable_section_empty"]},
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D16", "id": "D16", "policy_id": "MS.TEAMS.5.3v2", "reason_codes": ["data_unusable_item_value"]},
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D17", "id": "D17", "policy_id": "MS.TEAMS.5.3v2", "reason_codes": ["data_unusable_item_label_absent"]},
-    {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D20", "id": "D20", "policy_id": "MS.TEAMS.5.3v2", "reason_codes": ["data_unusable_setting_duplicated"]}
+    {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D20", "id": "D20", "policy_id": "MS.TEAMS.5.3v2", "reason_codes": ["data_unusable_setting_duplicated"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CALENDAR.1.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CALENDAR.1.2v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CALENDAR.2.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CALENDAR.3.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CALENDAR.4.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CHAT.1.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CHAT.1.2v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CHAT.2.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CHAT.3.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CHAT.4.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CLASSROOM.1.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CLASSROOM.1.2v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CLASSROOM.2.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CLASSROOM.3.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CLASSROOM.4.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CLASSROOM.5.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.1.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.1.2v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.1.3v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.1.4v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.1.5v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.1.6v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.1.7v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.1.8v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.1.9v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.2.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.2.2v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.3.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.4.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.DRIVEDOCS.5.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.GROUPS.1.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.GROUPS.1.2v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.GROUPS.1.3v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.GROUPS.2.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.GROUPS.3.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.GROUPS.4.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.MEET.1.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.MEET.2.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.MEET.3.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.MEET.4.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.MEET.5.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.MEET.5.2v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "parity-t7 D3201", "id": "D3201", "policy_id": "GWS.ASSUREDCONTROLS.2.1v1", "reason_codes": ["data_unusable_event_value"]},
+    {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "parity-t7 D3201", "id": "D3201", "policy_id": "GWS.CHAT.5.1v1", "reason_codes": ["data_unusable_event_value"]},
+    {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "parity-t7 D3201", "id": "D3201", "policy_id": "GWS.GEMINI.1.1v1", "reason_codes": ["data_unusable_event_value"]},
+    {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "parity-t7 D3201", "id": "D3201", "policy_id": "GWS.GEMINI.2.1v1", "reason_codes": ["data_unusable_event_value"]},
+    {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "parity-t7 D3201", "id": "D3201", "policy_id": "GWS.MEET.6.1v1", "reason_codes": ["data_unusable_event_value"]},
+    {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "parity-t7 D3201", "id": "D3201", "policy_id": "GWS.MEET.6.2v1", "reason_codes": ["data_unusable_event_value"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-t7 D3202", "id": "D3202", "policy_id": "GWS.GEMINI.1.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
+    {"auditex": ["not_applicable"], "cisa": ["no_events"], "cite": "parity-t7 D3203", "id": "D3203", "policy_id": "GWS.GEMINI.1.1v1", "reason_codes": ["service_off_everywhere"]}
   ]
 }
