@@ -11,7 +11,8 @@
     "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23 and D24, added after the design addendum; policy scope and verdicts from the shipped rules",
     "parity-t7": "SCuBA parity triage wave T7 (GWS Calendar, Chat, Classroom, Drive and Docs, Gemini, Groups, Meet, Sites, Assured Controls; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence",
     "parity-triage-aad": "SCuBA parity sweep triage, AAD block D2000-D2199 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
-    "parity-t4": "SCuBA parity triage wave T4 (SharePoint, Teams, Power Platform, Power BI; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe, or a decision in the value-rules spec); the rows text below gives the reason and the evidence"
+    "parity-t4": "SCuBA parity triage wave T4 (SharePoint, Teams, Power Platform, Power BI; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe, or a decision in the value-rules spec); the rows text below gives the reason and the evidence",
+    "parity-t2": "SCuBA parity triage wave T2 (Exchange Online and DNS policies MS.EXO.*; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence"
   },
   "rows": {
     "gws-design": {
@@ -68,6 +69,9 @@
       "D2612": "Teams meeting policies hold the Global policy twice: Rego judges one row; Auditex does not assess because it cannot tell which Global policy applies (spec D20)",
       "D2613": "Teams tenant_app_settings with a duplicated setting name, an unreadable shape, or a certificate-auth marker beside a setting: Rego picks one row (or fails the policy outright); Auditex does not assess an ambiguous read (spec D20)",
       "D2614": "SPO_tenant holds more than one row: Rego judges each row; Auditex does not assess because the tenant has one Get-SPOTenant row and a second one cannot be attributed"
+    },
+    "parity-t2": {
+      "D2200": "The ScubaGear-export path withholds the sharing_policy section whatever the export holds: the exporter does write it (ExportEXOProvider.psm1:79 and :131, Get-SharingPolicy), but the export projection has no pinned real-export shape digest for it and refuses it before any shape check (src/auditex/scubagear_export.py, the sharing_policy early exit; docs/development/scubagear-export-adapter.md lists MS.EXO.6.1 and 6.2 as withheld, no digest added), so a sharing policy that shares contacts or calendar with all domains cannot be told from one that does not and the policy is not_assessed (unknown is not safe). ScubaGear decides from input.sharing_policy (EXOConfig.rego:444-466 and 476-498: a Domains entry containing both * and Contacts or Calendar fails the policy, anything else passes). The Graph-shaped sample path decides these two policies; only the export path differs. Follow-up for the owner: pin a real Get-SharingPolicy export shape and project Name and Domains through the same string-list gate. Reproducer seed 7101 index 1 (cluster 4d103ea389f2)"
     }
   },
   "entries": [
@@ -18563,6 +18567,38 @@
       "reason_codes": [
         "data_unusable_section_not_singleton"
       ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t2 D2200",
+      "id": "D2200",
+      "policy_id": "MS.EXO.6.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-t2 D2200",
+      "id": "D2200",
+      "policy_id": "MS.EXO.6.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
     }
   ]
 }
