@@ -98,6 +98,17 @@ def test_directory_and_events_render_to_raw_rows_both_readers_can_join(gws_pools
                     assert parameter["value"] in group_emails
 
 
+def test_sso_modes_are_ones_the_api_returns(gws_pools) -> None:
+    """T6: pooled vector spellings (re-cased, look-alike, SSO_MODE_UNSPECIFIED) are not API shapes; an enum name this
+    pin does not know still is."""
+    spec, seen = _spec(400, mix=(0.6, 0.1, 0.3)), set()
+    for i in range(spec.count):
+        sso = model.build_model(spec, i, gws_pools).sections["gws_sso"]
+        seen.update(row["sso_mode"] for row in sso.get("assignments", []))
+    assert seen and all(gws_directory.API_SSO_MODE.fullmatch(mode) for mode in seen)
+    assert "SSO_MODE_UNSPECIFIED" not in seen
+
+
 def test_event_vocabulary_matches_the_shipped_one() -> None:
     sys.path.insert(0, str(ROOT / "src"))
     collectors = importlib.import_module("auditex.google_workspace.collectors")

@@ -1122,13 +1122,14 @@ def test_r2_b4_no_local_path_reaches_a_raw_or_normalised_policy_file(tmp_path: P
     }
     rc, run_dir = _replay(tmp_path, _widened([keyed, factor]))
 
-    assert rc == 1  # the factor set cannot be read
+    # A factor set outside the enum is the fixed marker (T6 defect 1): the row stays readable and no text survives.
+    assert rc == 0
     assert "/srv/synthetic" not in _bundle_text(run_dir)
     raw = json.loads((run_dir / "raw" / "google_policies.json").read_text(encoding="utf-8"))
-    assert [row["setting"]["value"] for row in raw["policySettings"]["value"]] == [{}, {"allowedSignInFactorSet": None}]
+    assert [row["setting"]["value"] for row in raw["policySettings"]["value"]] == [
+        {}, {"allowedSignInFactorSet": "unrecognised"}]
     records = json.loads((run_dir / "normalized" / "google_policy_settings.json").read_text(encoding="utf-8"))["records"]
-    assert [r["value"] for r in records if r["id"] != "read_state"] == [{}]
-    assert not (run_dir / "normalized" / "google_two_step_policies.json").exists()
+    assert [r["value"] for r in records if r["id"] != "read_state"] == [{}, {"allowedSignInFactorSet": "unrecognised"}]
 
 
 def test_r2_b5_replayed_and_live_policy_errors_carry_fixed_text_only(tmp_path: Path) -> None:
@@ -1280,8 +1281,10 @@ _FIELD_TABLE: list[tuple[tuple[str, ...], Any, tuple[str, ...]]] = [
     (("setting", "value", "enforced_from"), "2021-01-01T00:00:00Z", ("two_step_value_conflict",)),
     (("setting", "value", "enforced_from"), "2020-01-01T00:00:00Z", ()),
     (("setting", "value", "allowEnrollment"), "yes", ("two_step_value_invalid",)),
-    (("setting", "value", "allowedSignInFactorSet"), "/srv/synthetic/notes.txt", ("two_step_value_invalid",)),
-    (("setting", "value", "allowedSignInFactorSet"), "passkey only", ("two_step_value_invalid",)),
+    # Text outside the enum is kept as the fixed marker ``unrecognised`` (T6 defect 1); a non-text value is invalid.
+    (("setting", "value", "allowedSignInFactorSet"), "/srv/synthetic/notes.txt", ()),
+    (("setting", "value", "allowedSignInFactorSet"), "passkey only", ()),
+    (("setting", "value", "allowedSignInFactorSet"), 7, ("two_step_value_invalid",)),
     (("setting", "value", "enrollmentGracePeriod"), "7 days", ("two_step_value_invalid",)),
     (("setting", "value", "enrollmentGracePeriod"), "604800s", ()),
     (("policyQuery",), _MISSING, ("query_object_invalid",)),
@@ -1849,7 +1852,6 @@ def test_policy_allow_list_marks_unreadable_typed_fields_partial() -> None:
         ("gmail.auto_forwarding", {"enableAutoForwarding": "false"}, {"enableAutoForwarding": None}),
         ("rule.system_defined_alerts", {"state": "INACTIVE"}, {"displayName": None, "state": "INACTIVE"}),
         ("rule.system_defined_alerts", {"displayName": False, "state": "INACTIVE"}, {"displayName": None, "state": "INACTIVE"}),
-        ("meet.safety_access", {"meetingsAllowedToJoin": "INCIDENT_1234"}, {"meetingsAllowedToJoin": None}),
         ("security.password", {"minimumLength": True}, {"minimumLength": None}),
         ("security.password", {"minimumLength": 10**30}, {"minimumLength": None}),
         ("security.password", {"expirationDuration": []}, {"expirationDuration": None}),
@@ -1874,6 +1876,12 @@ def test_policy_allow_list_marks_unreadable_typed_fields_partial() -> None:
         assert result.payload["policySettings"]["value"][0]["setting"]["value"] == expected, section
         state = _read_state(_normalise(result.payload, result.status, result.coverage, _SALES_DIRECTORY))
         assert (state["record_count"], state["malformed_count"], state["complete"]) == (0, 1, False), section
+    # An enum text outside the vocabulary (T6 defect 1) is the fixed marker for that field only: the read is complete.
+    result, _ = _collect([{"policies": [_policy_setting("meet.safety_access", {"meetingsAllowedToJoin": "INCIDENT_1234"})]}])
+    assert result.status == "ok"
+    assert result.payload["policySettings"]["value"][0]["setting"]["value"] == {"meetingsAllowedToJoin": "unrecognised"}
+    state = _read_state(_normalise(result.payload, result.status, result.coverage, _SALES_DIRECTORY))
+    assert (state["record_count"], state["malformed_count"], state["complete"]) == (1, 0, True)
 
 
 def test_licence_inclusion_and_exclusion_stand_as_the_unit_setting_on_replay(tmp_path: Path) -> None:

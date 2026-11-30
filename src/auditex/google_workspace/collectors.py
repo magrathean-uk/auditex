@@ -683,7 +683,7 @@ POLICY_SECTIONS = ("twoStepVerificationPolicies", "policySettings")
 # | policyQuery.query_scope     | fine                | fine              | descriptive only; an unknown word replays as ``unreadable`` |
 # | 2SV enforcedFrom            | fine (not enforced) | two_step_value_invalid | blank or not an RFC 3339 timestamp    |
 # | 2SV allowEnrollment         | fine                | two_step_value_invalid | not a Boolean                         |
-# | 2SV allowedSignInFactorSet  | fine                | two_step_value_invalid | not a documented enum member           |
+# | 2SV allowedSignInFactorSet  | fine                | two_step_value_invalid | not a documented member: kept as ``unrecognised`` |
 # | 2SV enrollmentGracePeriod   | fine                | two_step_value_invalid | not a ``<seconds>s`` duration         |
 # | 2SV camelCase vs snake_case | -                   | -                 | both present and different: two_step_value_conflict |
 
@@ -837,13 +837,22 @@ def two_step_subset_differs(payload: dict[str, Any]) -> bool:
     return canonical(listed) != canonical([row for row in read if _is_two_step_policy(row)])
 
 
+def _two_step_carried(payload: dict[str, Any]) -> bool:
+    """Whether the replayed ``policySettings`` list holds the 2-step verification list (its widened read)."""
+    settings = payload.get("policySettings")
+    return (isinstance(settings, dict) and isinstance(settings.get("value"), list) and bool(settings["value"])
+            and not (settings.get("error") or settings.get("error_class") or section_was_cut(settings))
+            and not two_step_subset_differs(payload))
+
+
 def policy_replay_rows(collector: str, payload: Any) -> list[dict[str, Any]]:
     """Coverage rows for a replayed ``google_policies`` payload whose sections cannot be read.
 
     A section present under its name but not an object with a ``value`` list (``null``, a list, a string) is a failed
     read, and so is a ``policySettings`` list with no policies (every read of the allow-listed types returns some). A
     section with policies that cannot be read (:func:`policy_problems`), or a 2-step verification list that is not the
-    subset of the widened read, is a partial read. A section the sample leaves out is the older shape and gets no row
+    subset of the widened read, is a partial read; a 2-step verification list that is that subset gets no row for its
+    unreadable policies, since the ``policySettings`` row counts them and attributes each to its scope, as live. A section the sample leaves out is the older shape and gets no row
     here, and a section that carries an error or a cut marker is already replayed from that marker.
     """
     if collector != "google_policies" or not isinstance(payload, dict):
@@ -860,6 +869,11 @@ def policy_replay_rows(collector: str, payload: Any) -> list[dict[str, Any]]:
             status, item_count, error = "failed", 0, f"google_policies.{name}: the offline sample holds no readable policies in this section."
         else:
             bad = sum(1 for policy in values if not policy_row_readable(policy))
+            if bad and name == "twoStepVerificationPolicies" and _two_step_carried(payload):
+                # The live collector writes one row, for policySettings, whose row validation already counts these
+                # rows and attributes each to its own setting and scope. A second partial row here would make the
+                # whole policy read incomplete on replay where the live run is complete but for those scopes.
+                continue
             if bad:
                 status, item_count, error = "partial", len(values), _malformed_policy_error(bad, len(values))
             elif name == "twoStepVerificationPolicies" and two_step_subset_differs(payload):
@@ -1202,14 +1216,21 @@ def minimise_breach_activity(item: Any, event_name: str | None = None) -> dict[s
     return {"event_time": timestamp, "events": kept} if kept else None
 
 
+UNRECOGNISED_SSO_MODE = "unrecognised"
+
+
 def minimise_scuba_assignment(item: Any) -> dict[str, Any] | None:
     if not isinstance(item, dict):
         return None
     targets = [key for key in ("targetOrgUnit", "targetGroup") if key in item]
     mode = item.get("ssoMode")
-    if len(targets) != 1 or mode not in ("SSO_OFF", "SAML_SSO", "OIDC_SSO", "DOMAIN_WIDE_SAML_IF_ENABLED"):
+    if len(targets) != 1 or not isinstance(mode, str) or mode in ("", "SSO_MODE_UNSPECIFIED"):
         # The API declares SSO_MODE_UNSPECIFIED invalid. Missing or blank mode cannot prove SSO_OFF.
         return None
+    if mode not in ("SSO_OFF", "SAML_SSO", "OIDC_SSO", "DOMAIN_WIDE_SAML_IF_ENABLED"):
+        # A mode this pin does not know (one Google added) is still a read assignment: it is kept as the fixed marker,
+        # so only this target's mode is unknown (as an unknown setting value or event value is), never the whole read.
+        mode = UNRECOGNISED_SSO_MODE
     key = targets[0]
     target = item[key]
     prefix = "orgUnits/" if key == "targetOrgUnit" else "groups/"

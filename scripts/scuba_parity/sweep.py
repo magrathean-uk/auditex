@@ -112,14 +112,24 @@ def template_hash(details: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-def theirs_from_rows(rows: Iterable[dict[str, Any]], provider: str) -> dict[str, Theirs]:
+def _failed_prerequisite(row: dict[str, Any], failed_calls: frozenset[str]) -> bool:
+    """ScubaGoggles' reporter shows Error for a test whose API prerequisite upstream recorded as an unsuccessful call
+    (SG:scubagoggles/reporter/reporter.py:355-379 and 580-597). Only the recorded failures are read here; the
+    reporter's other clauses (a call never made, a missing policy section) are not applied by the sweep."""
+    prerequisites = row.get("Prerequisites")
+    return isinstance(prerequisites, list) and any(
+        isinstance(item, str) and not item.startswith("policy/") and item in failed_calls for item in prerequisites)
+
+
+def theirs_from_rows(rows: Iterable[dict[str, Any]], provider: str,
+                     failed_calls: frozenset[str] = frozenset()) -> dict[str, Theirs]:
     """Upstream Rego rows to one :class:`Theirs` per policy: the reporters' Result mapped by ``cisa_class``; two rows of
     one policy that disagree are ``conflicting_rows``, as the parity tool reads a ScubaGoggles result."""
     tool = "scubagear" if provider == "m365" else "scubagoggles"
     found: dict[str, list[Theirs]] = {}
     for row in rows:
         try:
-            literal = cisa_class(row, provider=tool)
+            literal = "Error" if _failed_prerequisite(row, failed_calls) else cisa_class(row, provider=tool)
         except (ValueError, KeyError, AttributeError, TypeError):
             literal = "Error"
         details = str(row.get("ReportDetails", ""))
@@ -662,25 +672,19 @@ def module_renderer(provider: str) -> Callable[[TenantModel], Views]:
 def gws_model_only(sections: dict[str, Any], sample: dict[str, Any]) -> frozenset[str]:
     """Google Workspace sections the raw sample cannot hold as the model does.
 
-    The model keeps a malformed 2-step verification policy row as one unusable setting (as the vectors do); in a raw
-    read the same row makes the replay's ``twoStepVerificationPolicies`` list a partial read (the product's own
-    ``policy_replay_rows``), and the projection then withholds every policy setting. The model's ``gws_policies`` is
-    then a tenant no raw read expresses, so lane B classifies those policies not_expressible.
+    A section the model marks ``not_collected`` (the setting events, the inbound SSO assignments) is rendered as the
+    collector's failure envelope, the only unread state a raw sample has for it, which the replay reads as an
+    incomplete read: a different reason code from the model's section not collected, with not_assessed on both, so
+    that section is model-only.
 
-    The setting-event section the model marks ``not_collected`` is rendered as the collector's failure envelope (the
-    only unread state a raw sample has for it), which the replay reads as an incomplete event read, a different reason
-    code from the model's section not collected; the verdict is not_assessed on both, so that section is model-only
-    too."""
-    from auditex.google_workspace.collectors import policy_replay_rows
+    A malformed 2-step verification row is no longer model-only: the replay attributes it to its own setting and
+    scope through the ``policySettings`` row, as the live read does (T6 reader defect 2), so lane B compares it."""
+    del sample  # kept in the signature: a later sample-side shape can again be model-only
     held: set[str] = set()
-    events = sections.get("gws_setting_events")
-    if isinstance(events, dict) and events.get("collection_status") == "not_collected":
-        held.add("gws_setting_events")
-    policies = sections.get("gws_policies")
-    if isinstance(policies, dict) and policies.get("complete") is True:
-        rows = policy_replay_rows("google_policies", sample.get("google_policies"))
-        if any(row.get("name") == "twoStepVerificationPolicies" for row in rows):
-            held.add("gws_policies")
+    for name in ("gws_setting_events", "gws_sso"):
+        section = sections.get(name)
+        if isinstance(section, dict) and section.get("collection_status") == "not_collected":
+            held.add(name)
     return frozenset(held)
 
 
@@ -732,7 +736,8 @@ def gws_upstream(opa: Path, checkout: Path, venv: Path) -> Callable[[list[Views]
             Failure("driver: " + error_shape(str(p["driver_error"]))) if "driver_error" in p else Failure("") for p in providers]
         for i, per_product in zip(good, rows, strict=True):
             out[i] = per_product if isinstance(per_product, Failure) else theirs_from_rows(
-                [row for product in per_product.values() for row in product], "gws")
+                [row for product in per_product.values() for row in product], "gws",
+                frozenset(str(call) for call in providers[i].get("unsuccessful_calls") or ()))
         return out
 
     return call

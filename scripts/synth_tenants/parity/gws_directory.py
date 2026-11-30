@@ -20,6 +20,7 @@ at those names; that part is not modelled.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -30,6 +31,7 @@ from .mutators import MISSING
 ROOT_UNIT = "ou:root"
 GROUP_PREFIX = "group:"
 SSO_MODES = ("SSO_OFF", "SAML_SSO", "DOMAIN_WIDE_SAML_IF_ENABLED")
+API_SSO_MODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}", re.ASCII)
 DKIM_SELECTORS = ("google", "selector1", "selector2")
 SPF_DEFAULTS = (
     "v=spf1 include:_spf.google.com ~all", "v=spf1 include:_spf.google.com -all", "v=spf1 -all",
@@ -185,7 +187,13 @@ def build_sso(ctx: BuildContext) -> dict[str, Any]:
             pick_known(target, units, "su") if not target.startswith(GROUP_PREFIX) else units[0])
         if target not in seen:  # one assignment per target, as Google holds them
             seen.add(target)
-            assignments.append({"target": target, "sso_mode": row["sso_mode"]})
+            # The API returns an enum name (one this pin may not know), never a re-cased, padded or look-alike
+            # spelling, and never SSO_MODE_UNSPECIFIED (declared invalid; the collector refuses it); a pooled vector
+            # string of that kind is replaced, so both views hold what a read can return.
+            mode = row["sso_mode"]
+            if not API_SSO_MODE.fullmatch(mode) or mode == "SSO_MODE_UNSPECIFIED":
+                mode = rng.choice(SSO_MODES)
+            assignments.append({"target": target, "sso_mode": mode})
     if not_collected(ctx):
         return dict(NOT_COLLECTED)
     return {"complete": True, "assignments": assignments}

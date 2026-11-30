@@ -29,6 +29,7 @@ from azure_tenant_audit.distinct_records import (
     distinct_record_keys as _distinct_record_keys,
 )
 from azure_tenant_audit.google_policy_schema import policy_enforced_at
+from azure_tenant_audit.value_rules.gws.catalogue import catalogue as gws_rule_catalogue
 
 from .client import (
     BREACH_ADMIN_EVENTS,
@@ -711,10 +712,33 @@ def _policy_values_by_identity(section: str, value: dict[str, Any]) -> list[tupl
     return [(sha256(rule[identity].encode()).hexdigest(), rule) for rule in value.get(field, [])]
 
 
-def _policy_order_conflicts(policies: list[tuple[int | float | None, dict[str, Any]]]) -> bool:
-    """Different values for one identity need distinct, known orders."""
+def _policy_reducer(section: str) -> str:
+    """The pinned reducer of a section the SCuBA rules read (``max`` for any other section)."""
+    semantics = gws_rule_catalogue()["section_semantics"].get(section)
+    return semantics["reducer"] if isinstance(semantics, dict) else "max"
+
+
+def _policy_canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=repr)
+
+
+def _policy_order_conflicts(policies: list[tuple[int | float | None, dict[str, Any]]], reducer: str = "max") -> bool:
+    """Different values for one identity need distinct, known orders, judged as the rules' reducer reads them.
+
+    ``merge`` and ``max_map`` take each field from the
+    highest rank that holds it, so two equal-ranked policies conflict only when they disagree on a field at that
+    field's own deciding rank (``value_rules.gws.reduce._decided``; SG:scubagoggles/policy_api.py:1042-1067): one
+    policy holding a field the other leaves out is merged, as the rules and ScubaGoggles merge it.
+    """
     if any(order is None or not finite_policy_number(order) for order, _ in policies):
         return any(value != policies[0][1] for _, value in policies[1:])
+    if reducer in {"merge", "max_map"} and all(isinstance(value, dict) for _, value in policies):
+        for name in {field for _, value in policies for field in value}:
+            holders = [(order, value[name]) for order, value in policies if name in value]
+            top = max(order for order, _ in holders)
+            if len({_policy_canonical(part) for order, part in holders if order == top}) > 1:
+                return True
+        return False
     # D11 applies at the effective rank only: a tie below the winning rank is shadowed by the policy above it.
     top = max(order for order, _ in policies)
     winners = [value for order, value in policies if order == top]
@@ -793,7 +817,7 @@ def _policy_settings_read(
         for identity, value in _policy_values_by_identity(setting_section, item["setting"]["value"]):
             by_identity[(*key, identity)].append((sort_order, value))
     for (setting_section, org_unit, group, _), policies in by_identity.items():
-        if _policy_order_conflicts(policies):
+        if _policy_order_conflicts(policies, _policy_reducer(setting_section)):
             scopes.add((setting_section, org_unit, group))
     records: list[dict[str, Any]] = []
     seen: Counter[str] = Counter()
