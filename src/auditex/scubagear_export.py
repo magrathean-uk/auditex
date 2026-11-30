@@ -400,6 +400,25 @@ CA_RESTRICTION_NAMES = {"locations", "devices", "platforms", "sessionControls", 
                         "servicePrincipalFilter", "id", "displayName"}
 
 
+_CA_STRENGTH = "[].GrantControls.AuthenticationStrength"
+# The PIM rule kinds the Graph artefact does not carry (privileged_roles._rule) and no AAD Rego reads (it matches only
+# Expiration_, Notification_ and Approval_ ids, AADConfig.rego:1683-1798). The pinned exporter stores every rule Graph
+# returns, so a real export always holds them; they are dropped from the projected view, never read as an unknown kind.
+_UNCARRIED_RULE_KINDS = ("Enablement_", "AuthenticationContext_")
+
+
+def _uncarried_rule(rule: Any) -> bool:
+    return isinstance(rule, dict) and isinstance(rule.get("Id"), str) and rule["Id"].startswith(_UNCARRIED_RULE_KINDS)
+
+
+def drop_uncarried_rules(value: Any) -> Any:
+    """privileged_roles without the rule kinds the Graph artefact never carries; anything else is returned unchanged."""
+    if not isinstance(value, list):
+        return value
+    return [{**row, "Rules": [rule for rule in row["Rules"] if not _uncarried_rule(rule)]}
+            if isinstance(row, dict) and isinstance(row.get("Rules"), list) else row for row in value]
+
+
 def qualifier_check(section: str, value: Any) -> dict[str, str] | None:
     """Mirror the bundle's restrictions before a proof-gated prune; type faults stay with the gate."""
     if section == "conditional_access_policies" and isinstance(value, list):
@@ -423,6 +442,11 @@ def qualifier_check(section: str, value: Any) -> dict[str, str] | None:
                         if isinstance(child, dict):
                             stack.append((child, field, False))
                         continue
+                    if path == _CA_STRENGTH:
+                        # The strength's own metadata (Id, DisplayName, PolicyType, RequirementsSatisfied, dates,
+                        # combination configurations) qualifies nothing the rules read: only AllowedCombinations is
+                        # read (Utils/AAD.rego:192,205), and the Graph rule view drops the same keys (_ca_rule).
+                        continue
                     name = key[:1].lower() + key[1:]
                     restricted = name in CA_RESTRICTION_NAMES and (not root or name != "id")
                     if restricted and not _blank(child) or not restricted and not root and child not in (None, [], {}, ""):
@@ -442,7 +466,7 @@ def qualifier_check(section: str, value: Any) -> dict[str, str] | None:
                     checks.append((assignment, {"PrincipalId", "StartDateTime", "EndDateTime"}, "Assignments",
                                    {**ASSIGNMENT_HARMLESS, "RoleDefinitionId": same_role}))
             for rule in row.get("Rules", []) if isinstance(row.get("Rules"), list) else []:
-                if not isinstance(rule, dict):
+                if not isinstance(rule, dict) or _uncarried_rule(rule):
                     continue
                 parts = rule.get("Id").split("_") if isinstance(rule.get("Id"), str) else []
                 checks.append((rule, {"Id", "RuleSource", "RuleSourceType", "IsExpirationRequired",
@@ -461,7 +485,7 @@ def qualifier_check(section: str, value: Any) -> dict[str, str] | None:
             for rule in row.get("Rules", []) if isinstance(row.get("Rules"), list) else []:
                 if isinstance(rule, dict) and isinstance(rule.get("Id"), str) and not rule["Id"].startswith(
                     ("Expiration_", "Notification_", "Approval_")
-                ):
+                ) and not _uncarried_rule(rule):
                     return {"field": "Rules.Id", "kind": "unseen_enum_value"}
     return None
 
@@ -640,6 +664,8 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                         canonicalised = {"applied": applied, "entries": len(value) if applied else 0}
                     if section == "conditional_access_policies" and isinstance(value, list):
                         raw_ca = value
+                    if section == "privileged_roles":
+                        value = drop_uncarried_rules(value)
                     if section in {"conditional_access_policies", "privileged_roles"}:
                         marker = qualifier_check(section, value)
                         if marker:
