@@ -54,7 +54,9 @@ def test_table_covers_the_vectors_and_every_clean_value_is_what_the_collector_re
             item = {"policyQuery": {"orgUnit": "orgUnits/root-ou", "sortOrder": 1}, "type": "ADMIN",
                     "setting": {"type": gs.section_type(section), "value": raw}}
             assert not policy_problems((minimise_policy_settings([item]) or [item])[0]), (section, value)
-            if section != "gmail_email_address_lists":  # raw address lists are summarised, by design
+            if section == "gmail_spam_override_lists":  # the raw row adds the description the collector drops again
+                assert minimise_policy_value(gs.section_type(section), raw) == value, (section, value)
+            elif section != "gmail_email_address_lists":  # raw address lists are summarised, by design
                 assert minimise_policy_value(gs.section_type(section), raw) == raw, (section, value)
 
 
@@ -102,6 +104,14 @@ def test_address_lists_are_rendered_with_their_names_and_counts() -> None:
     gs._resolve_references(rows)
     listed = next(r for r in rows if r["section"] == "gmail_email_address_lists")["value"]["emailAddressList"]
     assert [e["id"] for e in listed] == ["l7", "l8"]
+
+
+def test_spam_overrides_carry_the_description_the_upstream_parser_reads() -> None:
+    value = {"spamOverride": [{"ruleId": "o1", "bypassSelectedSenders": True, "bypassSenderAllowlist": ["l1"]},
+                              {"ruleId": "o2", "description": "kept"}]}
+    raw = gs._raw_value("gmail_spam_override_lists", value, "salt")
+    assert [r["description"] for r in raw["spamOverride"]] == ["Override o1", "kept"]
+    assert "description" not in value["spamOverride"][0]  # the model row is untouched: rules never read it
 
 
 def _replay(tmp_path, gws_pools, index):

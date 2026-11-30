@@ -369,6 +369,12 @@ def _raw_value(section: str, value: Any, salt: str) -> Any:
     if section == "api_controls_google_services" and isinstance(value, dict) and isinstance(value.get("services"), list):
         # Google sends the flag with every listed group; the model value keeps the group names the rule reads.
         return {"services": [{"isEnabled": True, **item} if isinstance(item, dict) else item for item in value["services"]]}
+    if section == "gmail_spam_override_lists" and isinstance(value, dict) and isinstance(value.get("spamOverride"), list):
+        # Google sends the description the admin typed with every override; ScubaGoggles' parser reads it (a missing
+        # one is a KeyError in gmail_rules_parser.py, a shape the API never has).
+        return {**copy.deepcopy(value), "spamOverride": [
+            {"description": f"Override {item.get('ruleId')}", **copy.deepcopy(item)} if isinstance(item, dict) else copy.deepcopy(item)
+            for item in value["spamOverride"]]}
     if section != "gmail_email_address_lists" or not isinstance(value, dict) or not isinstance(value.get("emailAddressList"), list):
         return copy.deepcopy(value)
     lists = []
