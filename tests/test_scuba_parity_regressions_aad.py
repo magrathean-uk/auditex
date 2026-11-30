@@ -3,6 +3,7 @@ fix changed our verdict. ``was`` is the verdict before the fix; the row must now
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -29,3 +30,72 @@ def test_rows_are_well_formed():
 def test_regression_row_replays(row):
     got = assess_export_in_memory(row["input"], policies=[row["policy"]])[row["policy"]]
     assert {"verdict": got["verdict"], "reason_code": got["reason_code"]} == row["expect"]
+
+
+# --- Review rank 2 (PARITY-PRODFIX): the T1 fixes must not let malformed export rows read met -----------------------
+
+_ROWS = {row["id"]: row for row in _rows()}
+_PRINCIPAL = "00000000-0000-4000-8000-000000000099"
+
+
+def _verdict(document: dict, policy: str) -> tuple[str, str]:
+    got = assess_export_in_memory(document, policies=[policy])[policy]
+    return got["verdict"], got["reason_code"]
+
+
+def _strength(**patch) -> dict:
+    document = deepcopy(_ROWS["T1-R1"]["input"])
+    document["conditional_access_policies"][0]["GrantControls"]["AuthenticationStrength"].update(patch)
+    return document
+
+
+@pytest.mark.parametrize("patch", [
+    {"Id": {"Value": "00000000-0000-0000-0000-000000000004"}},    # object-valued Id (finding 3)
+    {"Id": "not-a-guid"},
+    {"DisplayName": ["Phishing-resistant MFA"]},
+    {"PolicyType": "mystery"},
+    {"RequirementsSatisfied": True},
+    {"CreatedDateTime": {"DateTime": "2026-01-01"}},
+    {"Mock": "value"},                                            # an unrecognised populated field
+    {"CombinationConfigurations": [{"Id": "x"}]},
+])
+def test_unrecognised_or_mistyped_strength_metadata_withholds_aad_3_1(patch):
+    assert _verdict(_strength(**patch), "MS.AAD.3.1v1") == (
+        "not_assessed", "required_evidence_section_not_collected")
+
+
+def test_the_full_real_strength_metadata_still_reads_met():
+    document = _strength(Description="Phishing-resistant, passwordless methods", PolicyType="builtIn",
+                         CreatedDateTime="/Date(1700000000000)/", ModifiedDateTime=None,
+                         CombinationConfigurations=[], AdditionalProperties={})
+    assert _verdict(document, "MS.AAD.3.1v1") == ("met", "policy_meets_requirement")
+
+
+def _role(rules=None, assignments=None) -> dict:
+    document = deepcopy(_ROWS["T1-R2"]["input"])
+    role = document["privileged_roles"][0]
+    if rules is not None:
+        role["Rules"] = [rule for rule in role["Rules"] if rule["Id"].startswith(rules)]
+    if assignments is not None:
+        role["Assignments"] = assignments
+    return document
+
+
+@pytest.mark.parametrize("document", [
+    _role(rules=("Enablement_", "AuthenticationContext_")),                   # placeholders only (finding 4)
+    _role(assignments=[{"PrincipalId": _PRINCIPAL, "StartDateTime": {"x": 1}, "EndDateTime": None}]),
+    _role(rules=("Enablement_",), assignments=[{"PrincipalId": _PRINCIPAL, "StartDateTime": {"x": 1},
+                                                "EndDateTime": None}]),
+    _role(assignments=[{"PrincipalId": _PRINCIPAL, "StartDateTime": "2026-01-01T00:00:00Z", "EndDateTime": None}]),
+    _role(assignments=[{"PrincipalId": 7, "StartDateTime": None, "EndDateTime": None}]),
+], ids=["placeholders_only", "object_date", "both", "iso_date", "principal_not_text"])
+def test_a_role_failing_native_validation_is_not_evidence_for_aad_7(document):
+    for policy in ("MS.AAD.7.5v1", "MS.AAD.7.6v1"):
+        assert _verdict(document, policy) == ("not_assessed", "required_evidence_section_not_collected"), policy
+
+
+def test_a_valid_role_with_typed_assignment_dates_still_decides():
+    document = _role(assignments=[{"PrincipalId": _PRINCIPAL, "StartDateTime": "/Date(1700000000000)/",
+                                   "EndDateTime": None}])
+    assert _verdict(document, "MS.AAD.7.6v1") == ("met", "no_violation_found")
+    assert _verdict(document, "MS.AAD.7.5v1")[0] in {"met", "not_met"}

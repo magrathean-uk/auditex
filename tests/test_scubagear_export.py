@@ -625,10 +625,12 @@ def test_export_names_the_rule_view_kept_for_a_withheld_section_in_its_written_a
             and projection.rule_sections.get(name, NOT_COLLECTED) != NOT_COLLECTED} == kept
 
 
-def _sharing_verdicts(tmp_path, rows):
+def _sharing_verdicts(tmp_path, rows, successful=("Get-SharingPolicy",), unsuccessful=()):
     """{policy id: (requirement_met, rule cell)} for MS.EXO.6.1 and 6.2 of the provider fixture with these rows."""
     raw = json.loads(PROVIDER.read_text())
     raw["sharing_policy"] = rows
+    raw["exo_successful_commands"] = list(successful)
+    raw["exo_unsuccessful_commands"] = list(unsuccessful)
     tmp_path.mkdir(parents=True, exist_ok=True)
     path = _save(tmp_path, raw, "sharing.json")
     result, _, _ = _assess(tmp_path / "out", path, policies=["MS.EXO.6.1v1", "MS.EXO.6.2v1"])
@@ -655,6 +657,7 @@ def test_sharing_policy_from_an_export_decides_exo_6_1_and_6_2(tmp_path):
     verdicts, _ = _sharing_verdicts(tmp_path / "clean", [clean])
     assert verdicts == {"MS.EXO.6.1v1": (True, "all_clear"), "MS.EXO.6.2v1": (True, "all_clear")}
     projection, _ = project_export(load_export(_save(tmp_path, {**json.loads(PROVIDER.read_text()),
+                                                               "exo_successful_commands": ["Get-SharingPolicy"],
                                                                "sharing_policy": [default]}, "kept.json")),
                                    policy_catalogue()["policies"])
     assert projection.rule_sections["sharing_policy"] == [
@@ -686,6 +689,61 @@ def test_a_failed_get_sharing_policy_command_withholds_the_section(tmp_path):
     projection, _ = project_export(load_export(_save(tmp_path, raw)), policy_catalogue()["policies"])
     assert projection.rule_sections["sharing_policy"] == NOT_COLLECTED
     assert projection.report["sections"]["sharing_policy"]["reason"] == "collector_error"
+
+
+@pytest.mark.parametrize("domains", [
+    ["*:"],                                                    # blank action (review rank 2, finding 1)
+    ["*:Contacts"],                                            # not a documented SharingPolicyAction
+    ["*:contactssharing"],                                     # wrong case: the Rego's substring match misses it
+    ["*:CalendarSharingFreeBusySimple,,ContactsSharing"],      # an empty action between commas
+    ["*:ContactsSharing, ContactsSharing"],                    # a repeated action
+    ["*"],                                                     # no action at all
+    [":ContactsSharing"],                                      # no domain
+    ["bad domain:ContactsSharing"],                            # not a domain name
+    ["Anonymous:CalendarSharingFreeBusyReviewer", "*:MeetingRequests"],
+])
+def test_a_sharing_domain_outside_the_documented_format_withholds(tmp_path, domains):
+    verdicts, section = _sharing_verdicts(tmp_path, [{"Name": "Default Sharing Policy", "Domains": domains}])
+    assert verdicts == {pid: (None, "section_not_collected") for pid in ("MS.EXO.6.1v1", "MS.EXO.6.2v1")}
+    assert section["status"] == "not_collected"
+
+
+@pytest.mark.parametrize("domains,expected", [
+    (["*:CalendarSharingFreeBusySimple, ContactsSharing"], ((False, "flag_bad"), (False, "flag_bad"))),
+    (["*.partner.example:ContactsSharing"], ((False, "flag_bad"), (True, "all_clear"))),
+    (["partner.example:CalendarSharingFreeBusyDetail,ContactsSharing"], ((True, "all_clear"), (True, "all_clear"))),
+    ([], ((True, "all_clear"), (True, "all_clear"))),
+])
+def test_documented_sharing_domains_still_decide(tmp_path, domains, expected):
+    verdicts, _ = _sharing_verdicts(tmp_path, [{"Name": "Default Sharing Policy", "Domains": domains}])
+    assert (verdicts["MS.EXO.6.1v1"], verdicts["MS.EXO.6.2v1"]) == expected
+
+
+def test_exo_6_is_gated_on_the_exports_own_get_sharing_policy_entry(tmp_path):
+    """Review rank 2, finding 2: sharing rows count only beside a successful Get-SharingPolicy entry, and only that
+    command's failure withholds them."""
+    rows = [{"Name": "Default Sharing Policy", "Domains": ["*:ContactsSharing"]}]
+    withheld = {pid: (None, "section_not_collected") for pid in ("MS.EXO.6.1v1", "MS.EXO.6.2v1")}
+    # No Get-SharingPolicy entry in the ledger: the rows prove nothing.
+    verdicts, section = _sharing_verdicts(tmp_path / "absent", rows, successful=("Get-Mock",))
+    assert verdicts == withheld and section["status"] == "not_collected"
+    verdicts, _ = _sharing_verdicts(tmp_path / "empty", rows, successful=())
+    assert verdicts == withheld
+    # A failed Get-RemoteDomain says nothing about sharing: the rows still decide.
+    verdicts, _ = _sharing_verdicts(tmp_path / "remote", rows, successful=("Get-SharingPolicy",),
+                                    unsuccessful=("Get-RemoteDomain",))
+    assert verdicts == {"MS.EXO.6.1v1": (False, "flag_bad"), "MS.EXO.6.2v1": (True, "all_clear")}
+    # Get-SharingPolicy itself failed: withheld even with a success entry beside it.
+    verdicts, _ = _sharing_verdicts(tmp_path / "failed", rows, successful=("Get-SharingPolicy",),
+                                    unsuccessful=("Get-SharingPolicy",))
+    assert verdicts == withheld
+    # Other EXO sections keep the provider-wide rule: any failed EXO command withholds them.
+    raw = json.loads(PROVIDER.read_text())
+    raw["exo_successful_commands"], raw["exo_unsuccessful_commands"] = ["Get-SharingPolicy"], ["Get-RemoteDomain"]
+    raw["sharing_policy"] = rows
+    projection, _ = project_export(load_export(_save(tmp_path, raw, "ledger.json")), policy_catalogue()["policies"])
+    assert projection.rule_sections["sharing_policy"] == rows
+    assert projection.rule_sections["transport_config"] == NOT_COLLECTED
 
 
 def test_baselines_map_and_reasons():

@@ -44,6 +44,8 @@ from .scuba_projection import (
     _json,
     _oversize,
     _redact,
+    _role_date,
+    _roles,
     _rule_target,
     _seen_shape,
     _strings,
@@ -404,6 +406,19 @@ CA_RESTRICTION_NAMES = {"locations", "devices", "platforms", "sessionControls", 
 
 
 _CA_STRENGTH = "[].GrantControls.AuthenticationStrength"
+# The authenticationStrengthPolicy metadata the pinned exporter writes beside AllowedCombinations
+# (Get-MgBetaIdentityConditionalAccessPolicy | ConvertTo-Json, Windows PowerShell 5.1): Id a GUID, DisplayName and
+# Description text, PolicyType builtIn or custom, RequirementsSatisfied mfa or none, and the two dates as
+# ``/Date(ms)/``. Each may also be null; anything else populated under the strength withholds.
+_STRENGTH_METADATA = {
+    "Id": lambda value: _canonical_uuid(value.lower() if isinstance(value, str) else value) is not None,
+    "DisplayName": lambda value: isinstance(value, str),
+    "Description": lambda value: isinstance(value, str),
+    "PolicyType": lambda value: value in ("builtIn", "custom"),
+    "RequirementsSatisfied": lambda value: value in ("mfa", "none"),
+    "CreatedDateTime": _role_date,
+    "ModifiedDateTime": _role_date,
+}
 # The PIM rule kinds the Graph artefact does not carry (privileged_roles._rule) and no AAD Rego reads (it matches only
 # Expiration_, Notification_ and Approval_ ids, AADConfig.rego:1683-1798). The pinned exporter stores every rule Graph
 # returns, so a real export always holds them; they are dropped from the projected view, never read as an unknown kind.
@@ -412,6 +427,31 @@ _UNCARRIED_RULE_KINDS = ("Enablement_", "AuthenticationContext_")
 
 def _uncarried_rule(rule: Any) -> bool:
     return isinstance(rule, dict) and isinstance(rule.get("Id"), str) and rule["Id"].startswith(_UNCARRIED_RULE_KINDS)
+
+
+class _RoleRows(Bundle):
+    """A bundle whose normalised ``privileged_roles`` are the export's rows: the native role reader validates them."""
+
+    def __init__(self, rows: list[Any]):
+        super().__init__(Path("."), 1, 1, 1)
+        self._rows = rows
+
+    def collector_health(self, collector: str, reads: Any, licence_optional: frozenset[str] = frozenset()) -> None:
+        return None  # the export's own command ledger is the health check (project_export)
+
+    def normalised(self, name: str) -> list[dict[str, Any]]:
+        return self._rows
+
+
+def validate_roles(value: Any) -> None:
+    """Apply the native privileged-roles validation (``scuba_projection._roles``) to the export's filtered rows.
+
+    After the uncarried rule kinds are dropped a role must still hold a non-empty rule list of known kinds with their
+    required, typed fields, and each assignment typed dates (``/Date(ms)/`` or null): a role left with placeholders
+    only, or an object-valued date, is not evidence for MS.AAD.7.x and withholds the section."""
+    if not isinstance(value, list):
+        raise Unavailable(kind="invalid_type")
+    _roles(_RoleRows(value))
 
 
 def drop_uncarried_rules(value: Any) -> Any:
@@ -445,11 +485,14 @@ def qualifier_check(section: str, value: Any) -> dict[str, str] | None:
                         if isinstance(child, dict):
                             stack.append((child, field, False))
                         continue
-                    if path == _CA_STRENGTH:
-                        # The strength's own metadata (Id, DisplayName, PolicyType, RequirementsSatisfied, dates,
-                        # combination configurations) qualifies nothing the rules read: only AllowedCombinations is
-                        # read (Utils/AAD.rego:192,205), and the Graph rule view drops the same keys (_ca_rule).
-                        continue
+                    if path == _CA_STRENGTH and key in _STRENGTH_METADATA:
+                        # The strength's own metadata qualifies nothing the rules read: only AllowedCombinations is
+                        # read (Utils/AAD.rego:192,205), and the Graph rule view drops the same keys (_ca_rule). Each
+                        # known field must hold the pinned exporter's type; a mistyped one, or any other populated
+                        # field, withholds as an unknown qualifier does.
+                        if child is None or _STRENGTH_METADATA[key](child):
+                            continue
+                        return {"field": "$", "kind": "unexpected_field"}
                     name = key[:1].lower() + key[1:]
                     restricted = name in CA_RESTRICTION_NAMES and (not root or name != "id")
                     if restricted and not _blank(child) or not restricted and not root and child not in (None, [], {}, ""):
@@ -597,16 +640,55 @@ def _config_view(raw: Any, catalogue: dict[str, Any], max_items: int, max_chars:
     return base, views, synthesis
 
 
+# Get-SharingPolicy ``Domains`` entries: ``<domain>:<action>[, <action>...]``, the documented Set-SharingPolicy
+# format (the flags enum joins several actions with ", "). The domain is ``*`` (every external domain),
+# ``Anonymous`` (anonymous users) or a domain name, optionally with a ``*.`` subdomain wildcard; the actions are the
+# four documented SharingPolicyAction members, matched case-sensitively as EXOConfig.rego:444-498 matches them.
+_SHARING_ACTIONS = frozenset(("CalendarSharingFreeBusySimple", "CalendarSharingFreeBusyDetail",
+                              "CalendarSharingFreeBusyReviewer", "ContactsSharing"))
+_SHARING_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_SHARING_DOMAIN = re.compile(rf"\*|Anonymous|(?:\*\.)?{_SHARING_LABEL}(?:\.{_SHARING_LABEL})+")
+_SHARING_COMMAND = "Get-SharingPolicy"
+
+
+def _sharing_entry(entry: str) -> bool:
+    domain, separator, actions = entry.partition(":")
+    if not separator or not _SHARING_DOMAIN.fullmatch(domain):
+        return False
+    parts = [part.strip() for part in actions.split(",")]
+    return all(part in _SHARING_ACTIONS for part in parts) and len(set(parts)) == len(parts)
+
+
 def _sharing_policy(value: Any) -> list[dict[str, Any]]:
     """Name and Domains of each Get-SharingPolicy row, the only fields MS.EXO.6.1 and 6.2 read.
 
     The pinned exporter writes ``@(Get-SharingPolicy)`` as a list of objects whose ``Name`` is text and whose
-    ``Domains`` is a list of ``<domain>:<action>`` strings. Any other shape withholds the section; the other
-    sharing-policy settings (Id, Enabled, Default and the rest) are dropped, never read.
+    ``Domains`` is a list of ``<domain>:<action>`` strings. Any other shape, and any entry outside that format (a
+    blank or unknown action such as ``*:``, a malformed domain), withholds the section: the rule reads the entries as
+    text, so an entry it cannot match must never read clear. The other sharing-policy settings (Id, Enabled, Default
+    and the rest) are dropped, never read.
     """
     if not isinstance(value, list):
         raise Unavailable()
-    return [_fields(row, {"Name": _text, "Domains": _strings}) for row in value]
+    rows = [_fields(row, {"Name": _text, "Domains": _strings}) for row in value]
+    if not all(_sharing_entry(entry) for row in rows for entry in row["Domains"]):
+        raise Unavailable(field="Domains", kind="unseen_enum_value")
+    return rows
+
+
+def _ledger_failed(raw: dict[str, Any], section: str) -> bool:
+    """Whether the export's own command ledger names a failure for this section.
+
+    EXO 6.x reads only Get-SharingPolicy, so only that command's failure withholds it (a failed Get-RemoteDomain says
+    nothing about sharing rows); every other section keeps the provider-wide rule.
+    """
+    for prefix in SECTION_LEDGERS[section]:
+        bad = raw.get(prefix + "_unsuccessful_commands")
+        if not isinstance(bad, list) or not bad:
+            continue
+        if section != "sharing_policy" or _SHARING_COMMAND in bad:
+            return True
+    return False
 
 
 def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: bool = True,
@@ -650,12 +732,7 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                     rule_value, rule_views, rule_synthesis = _config_view(
                         raw[section], catalogue, max_items, max_chars, rule_view=True)
                 else:
-                    failed = False
-                    for prefix in SECTION_LEDGERS[section]:
-                        bad = raw.get(prefix + "_unsuccessful_commands")
-                        if isinstance(bad, list) and bad:
-                            failed = True
-                    if failed:
+                    if _ledger_failed(raw, section):
                         exc = Unavailable("collector_error")
                         exc.detail = {"error_class": "command_error"}
                         raise exc
@@ -667,6 +744,11 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                         raise Unavailable()
                     value = raw[section]
                     if section == "sharing_policy":
+                        # Sharing rows are evidence only when the export's own ledger records Get-SharingPolicy as
+                        # run successfully; rows beside a ledger that never ran it prove nothing.
+                        if not any(_SHARING_COMMAND in raw[prefix + "_successful_commands"]
+                                   for prefix in SECTION_LEDGERS[section]):
+                            raise Unavailable(field="exo_successful_commands", kind="missing_field")
                         value = _sharing_policy(value)
                     if section == "tenant_id":
                         value = canonical_tenant_uuid(value)
@@ -688,6 +770,8 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                                 pruning[section]["qualifier_withheld"] = True
                             exc = Unavailable(field=marker["field"], kind=marker["kind"])
                             raise exc
+                    if section == "privileged_roles":
+                        validate_roles(value)
                     users_ok = True
                     if section == "privileged_users":
                         try:
