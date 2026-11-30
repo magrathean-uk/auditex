@@ -301,7 +301,8 @@ def test_confined_handler_keeps_its_signature_for_schema_generation(registered: 
     wrapped, _ = registered.tools["auditex_summarize_run"]
     original = tool_handlers()["auditex_summarize_run"]
 
-    assert list(inspect.signature(wrapped).parameters) == list(inspect.signature(original).parameters)
+    # Read-only tools gain result_page (the response budget, mcp_text.fit_result) after their own arguments.
+    assert list(inspect.signature(wrapped).parameters) == [*inspect.signature(original).parameters, "result_page"]
     assert wrapped.__name__ == "auditex_summarize_run"
 
 

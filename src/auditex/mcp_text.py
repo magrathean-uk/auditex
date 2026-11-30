@@ -19,6 +19,7 @@ as an argument, and a tenant or run name an MCP tool is given must already be un
 """
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from typing import Any
@@ -165,3 +166,235 @@ def mark_tenant_text(tool: str, result: Any) -> Any:
 def shape_result(tool: str, result: Any) -> Any:
     """What the MCP client receives: the result shaped (``shape_value``) and its tenant text marked."""
     return mark_tenant_text(tool, shape_value(result))
+
+
+# ----------------------------------------------------------------------------------------- response budget (F-B)
+
+# MCP clients cap a tool result at tens of kilobytes, and a longer one can overrun the model's context. Every result is
+# held to this many bytes of compact JSON, measured as ``auditex_summarize_run`` measures its own cap.
+RESULT_BUDGET_BYTES = 48_000
+# Verdict and status fields come first, in this order, in every result.
+_FIRST_KEYS = (
+    "status", "reason", "verdict", "valid", "handoff_status", "status_reasons", "error_class", "error", "summary",
+    "counts", "count", "compare_context", "finding_delta", "result_truncated", "tenant_text_note", "tenant_text_paths",
+)
+# Top-level containers that are never cut (top-level scalars never are either).
+_KEPT_WHOLE = frozenset({"status_reasons", "summary", "counts", "compare_context", "result_truncated", "tenant_text_paths"})
+_MIN_STRING_CHARS = 256
+_CUTS_LISTED = 20
+
+
+def _size(value: Any) -> int:
+    return len(json.dumps(value, default=str))
+
+
+def _ordered(result: dict[str, Any]) -> dict[str, Any]:
+    first = {key: result[key] for key in _FIRST_KEYS if key in result}
+    return {**first, **{key: value for key, value in result.items() if key not in first}}
+
+
+def _pointer(tokens: tuple[Any, ...]) -> str:
+    return "".join("/" + str(token).replace("~", "~0").replace("/", "~1") for token in tokens)
+
+
+def _candidates(work: dict[str, Any]) -> list[tuple[int, tuple[Any, ...], Any]]:
+    """(size, path, node) of every cuttable list, dict and long string outside the top-level fields kept whole."""
+    found: list[tuple[int, tuple[Any, ...], Any]] = []
+
+    def walk(node: Any, tokens: tuple[Any, ...]) -> int:
+        if isinstance(node, dict):
+            size = 2 + sum(walk(item, (*tokens, key)) + _size(str(key)) + 3 for key, item in node.items())
+        elif isinstance(node, list):
+            size = 2 + sum(walk(item, (*tokens, index)) + 2 for index, item in enumerate(node))
+        else:
+            size = _size(node)
+        if tokens and not (len(tokens) == 1 and tokens[0] in _KEPT_WHOLE):
+            if (isinstance(node, (list, dict)) and node) or (isinstance(node, str) and len(node) > _MIN_STRING_CHARS):
+                found.append((size, tokens, node))
+        return size
+
+    for key, item in work.items():
+        if key not in _KEPT_WHOLE:
+            walk(item, (key,))
+    return found
+
+
+def _get(root: Any, tokens: tuple[Any, ...]) -> Any:
+    for token in tokens:
+        root = root[token]
+    return root
+
+
+def _set(root: Any, tokens: tuple[Any, ...], value: Any) -> None:
+    _get(root, tokens[:-1])[tokens[-1]] = value
+
+
+def _cut_once(work: dict[str, Any], excess: int, cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> bool:
+    """Shorten the largest list or string (a dict only when none is left) by about ``excess`` bytes."""
+    candidates = _candidates(work)
+    sequences = [item for item in candidates if not isinstance(item[2], dict)]
+    pool = sequences or candidates
+    if not pool:
+        return False
+    size, tokens, node = max(pool, key=lambda item: item[0])
+    if isinstance(node, str):
+        kept = max(_MIN_STRING_CHARS, len(node) - max(excess, 1)) if len(node) > _MIN_STRING_CHARS else 0
+        kept = min(kept, len(node) - 1)
+        unit, total, new = "chars", len(node), node[:kept]
+    else:
+        items = list(node.items()) if isinstance(node, dict) else list(node)
+        room, kept = size - excess, 0
+        for item in items:
+            room -= _size(item) + 2
+            if room < 0:
+                break
+            kept += 1
+        kept = min(kept, len(items) - 1)
+        unit, total = ("keys", len(items)) if isinstance(node, dict) else ("items", len(items))
+        new = dict(items[:kept]) if isinstance(node, dict) else items[:kept]
+    previous = cuts.get(tokens)
+    cuts[tokens] = (unit, previous[1] if previous else total, kept)
+    _set(work, tokens, new)
+    return True
+
+
+def _live_cuts(original: Any, cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> list[tuple[tuple[Any, ...], str, int, int]]:
+    """The cuts that still apply (not inside a part a later cut dropped whole), in document order."""
+    live: list[tuple[tuple[Any, ...], str, int, int]] = []
+
+    def walk(node: Any, tokens: tuple[Any, ...]) -> None:
+        kept = None
+        if tokens in cuts:
+            unit, total, kept = cuts[tokens]
+            live.append((tokens, unit, total, kept))
+        if isinstance(node, dict):
+            for index, (key, item) in enumerate(node.items()):
+                if kept is None or index < kept:
+                    walk(item, (*tokens, key))
+        elif isinstance(node, list):
+            for index, item in enumerate(node[: kept if kept is not None else len(node)]):
+                walk(item, (*tokens, index))
+
+    walk(original, ())
+    return live
+
+
+def _remainder(original: Any, live: list[tuple[tuple[Any, ...], str, int, int]], chunk_chars: int) -> list[dict[str, Any]]:
+    """What the cuts left out, as page entries in document order."""
+    entries: list[dict[str, Any]] = []
+    for tokens, unit, total, kept in live:
+        node = _get(original, tokens)
+        pointer = _pointer(tokens)
+        if unit == "chars":
+            for offset in range(kept, total, chunk_chars):
+                entries.append({"pointer": pointer, "offset": offset, "text": node[offset:offset + chunk_chars]})
+        elif unit == "keys":
+            entries.extend({"pointer": pointer, "key": key, "item": item} for key, item in list(node.items())[kept:])
+        else:
+            entries.extend({"pointer": pointer, "index": index, "item": node[index]} for index in range(kept, total))
+    return entries
+
+
+def _marker(tool: str, live: list[tuple[tuple[Any, ...], str, int, int]], page: int, pages: int, pageable: bool,
+            budget: int) -> dict[str, Any]:
+    marker: dict[str, Any] = {"page": page, "pages": pages, "budget_bytes": budget}
+    if live:
+        marker["cuts"] = [{"pointer": _pointer(tokens), "returned": kept, "total": total, "cut_unit": unit}
+                          for tokens, unit, total, kept in live[:_CUTS_LISTED]]
+        if len(live) > _CUTS_LISTED:
+            marker["more_cuts"] = len(live) - _CUTS_LISTED
+    if not pageable:
+        marker["rest"] = "This tool's result is not paged; read the full output from the files the tool wrote."
+    elif page < pages:
+        marker["next"] = f"Call {tool} again with the same arguments and result_page={page + 1} for the rest."
+    return marker
+
+
+def _skeleton(work: dict[str, Any]) -> dict[str, Any]:
+    """The verdict block every page repeats: top-level scalars and the fields kept whole."""
+    return {key: value for key, value in work.items()
+            if key in _KEPT_WHOLE or not isinstance(value, (dict, list))}
+
+
+def _squeeze_skeleton(skeleton: dict[str, Any], budget: int) -> dict[str, Any]:
+    """Last resort for a verdict block that alone is over budget: long strings clipped, big containers counted."""
+    if _size(skeleton) <= budget:
+        return skeleton
+    squeezed: dict[str, Any] = {}
+    for key, value in skeleton.items():
+        if isinstance(value, str) and len(value) > _MIN_STRING_CHARS:
+            value = value[:_MIN_STRING_CHARS] + f"…<{len(value) - _MIN_STRING_CHARS} chars omitted>"
+        elif isinstance(value, (dict, list)) and _size(value) > budget // 8 and key != "result_truncated":
+            value = {"omitted": True, "bytes": _size(value)}
+        squeezed[key] = value
+    return squeezed
+
+
+def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, budget: int | None = None) -> Any:
+    """The result held to ``RESULT_BUDGET_BYTES``, verdict fields first (``_FIRST_KEYS``) and never cut.
+
+    A result over budget has its largest lists and strings (then dicts) cut from the end, and gains
+    ``result_truncated``: the page, the page count, each cut (its pointer, how many items, keys or characters this
+    page returns of how many) and how to read the next page. Page 2 onwards repeats the verdict block and carries the
+    cut parts in ``page_items`` (``pointer`` plus ``index``, ``key`` or ``offset``). A part too large for a page of its
+    own is cut again inside its entry (``item_truncated``) and not paged further.
+    """
+    if not isinstance(result, dict):
+        return result
+    budget = RESULT_BUDGET_BYTES if budget is None else budget
+    ordered = _ordered(result)
+    if page == 1 and _size(ordered) <= budget:
+        return ordered
+    ordered = json.loads(json.dumps(ordered, default=str))
+    work = json.loads(json.dumps(ordered))
+    cuts: dict[tuple[Any, ...], tuple[str, int, int]] = {}
+    while True:
+        live = _live_cuts(ordered, cuts)
+        work["result_truncated"] = _marker(tool, live, 1, 999_999, pageable, budget)
+        excess = _size(work) - budget
+        if excess <= 0 or not _cut_once(work, excess, cuts):
+            break
+    work = _ordered(work)
+    if _size(work) > budget:  # nothing left to cut outside the verdict block
+        work = _ordered({**_squeeze_skeleton(_skeleton(work), budget), "result_truncated": work["result_truncated"]})
+    live = _live_cuts(ordered, cuts)
+    pages = _pages(tool, ordered, work, live, budget) if pageable else []
+    total = 1 + len(pages)
+    if page == 1:
+        work["result_truncated"] = _marker(tool, live, 1, total, pageable, budget)
+        return work
+    skeleton = _squeeze_skeleton(_skeleton(work), budget)
+    if page > total:
+        return _ordered({**skeleton, "result_truncated": {"page": page, "pages": total, "error": f"no page {page}; this result has {total}"}})
+    return _ordered({**skeleton, "result_truncated": _marker(tool, [], page, total, True, budget), "page_items": pages[page - 2]})
+
+
+def _pages(tool: str, ordered: dict[str, Any], work: dict[str, Any], live: list, budget: int) -> list[list[dict[str, Any]]]:
+    """The cut parts packed into pages 2 onwards, each page within ``budget`` with the verdict block repeated."""
+    marker = _marker(tool, [], 999_998, 999_999, True, budget)
+    base = _size({**_squeeze_skeleton(_skeleton(work), budget), "result_truncated": marker, "page_items": []})
+    room = budget - base - 16
+    pages: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    used = 0
+    for entry in _remainder(ordered, live, max(64, room // 16)):
+        size = _size(entry) + 2
+        if size > room:
+            entry = _fit_entry(entry, room)
+            size = _size(entry) + 2
+        if current and used + size > room:
+            pages.append(current)
+            current, used = [], 0
+        current.append(entry)
+        used += size
+    if current:
+        pages.append(current)
+    return pages
+
+
+def _fit_entry(entry: dict[str, Any], room: int) -> dict[str, Any]:
+    """An entry too large for a page of its own, its item cut to fit (``item_truncated`` lists the cuts)."""
+    head = {key: value for key, value in entry.items() if key != "item"}
+    fitted = fit_result("", {"item": entry["item"]}, pageable=False, budget=max(1_024, room - _size(head) - 64))
+    cuts = fitted.get("result_truncated", {}).get("cuts", [])
+    return {**head, "item": fitted.get("item"), "item_truncated": [{**cut, "pointer": cut["pointer"].removeprefix("/item")} for cut in cuts]}

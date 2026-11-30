@@ -8,7 +8,7 @@ from typing import Any
 
 from .features import response_enabled
 from .mcp_paths import McpPathError, confine_handler
-from .mcp_text import shape_result, shape_text
+from .mcp_text import fit_result, shape_result, shape_text
 
 Handler = Callable[..., dict[str, Any]]
 
@@ -257,13 +257,19 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
     """The handler as the MCP client calls it: arguments confined (``mcp_paths``), the result shaped (``mcp_text``).
 
     A tenant or run name that shaping would change is refused, so a run directory the server names round-trips. An
-    error message that shaping would change is raised again as ``McpToolError`` with the shaped message.
+    error message that shaping would change is raised again as ``McpToolError`` with the shaped message. The result is
+    then held to the response budget (``mcp_text.fit_result``); a read-only tool takes ``result_page`` to read the
+    rest of a cut result (a tool that writes is not run again to page, so its cut result is not paged).
     """
     confined = confine_handler(entry, handler)
     signature = inspect.signature(confined)
+    pageable = entry.read_only_hint
 
     @functools.wraps(confined)
     def served(*args: Any, **kwargs: Any) -> Any:
+        page = kwargs.pop("result_page", 1) if pageable else 1
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            raise ValueError("result_page must be a whole number from 1")
         bound = signature.bind_partial(*args, **kwargs)
         for name in entry.name_args:
             value = bound.arguments.get(name)
@@ -276,8 +282,11 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
             if shape_text(message) != message:
                 raise McpToolError(shape_text(message)) from None
             raise
-        return shape_result(entry.name, result)
+        return fit_result(entry.name, shape_result(entry.name, result), page=page, pageable=pageable)
 
+    if pageable:
+        extra = inspect.Parameter("result_page", inspect.Parameter.KEYWORD_ONLY, default=1, annotation=int)
+        served.__signature__ = signature.replace(parameters=[*signature.parameters.values(), extra])  # type: ignore[attr-defined]
     return served
 
 

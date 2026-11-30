@@ -491,6 +491,10 @@ def fresh_surface(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     for name in [n for n in os.environ if n.startswith(SCRUBBED_PREFIXES) and n not in KEPT_ENV]:
         mp.delenv(name)
     mp.setenv("AUDITEX_MCP_ROOT", str(root))
+    # The map traces text forms over whole results; the response budget has its own test (test_mcp_response_budget).
+    from auditex import mcp_text
+
+    mp.setattr(mcp_text, "RESULT_BUDGET_BYTES", 10**9)
 
     def no_network(self: socket.socket, address: Any) -> None:
         raise AssertionError(f"the surface sweep must stay offline, got a connect to {address!r}")
