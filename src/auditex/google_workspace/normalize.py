@@ -1429,6 +1429,22 @@ def build_google_normalized_snapshot(
         for item in _values(collector_payloads.get("google_calendar_posture", {}), "calendarAclsErrors")
         if item.get("calendarId")
     ]
+    # Two different calendars (or groups) can share one id in a read. A child row joins its parent only by that id, so
+    # identical child rows under it may be each parent's own row: they are kept once per parent, never collapsed into
+    # one, so no finding on either parent is dropped (GWS-R4).
+    calendar_payload = collector_payloads.get("google_calendar_posture", {})
+    calendar_parents = _shared_parent_ids(
+        (_values(calendar_payload, "calendars"), lambda item: item.get("id")),
+        # The collector reads a resource's ACL under its address, as it does a calendar's under its id.
+        (_values(calendar_payload, "calendarResources"),
+         lambda item: item.get("resourceEmail") or item.get("id") or item.get("resourceId")),
+    )
+    calendar_acls = _repeats_per_shared_parent(calendar_acls, "calendar_id", calendar_parents)
+    group_parents = _shared_parent_ids(
+        (_values(collector_payloads.get("google_directory", {}), "groups"), lambda item: item.get("email")),
+    )
+    group_members = _repeats_per_shared_parent(group_members, "group_email", group_parents)
+    group_settings = _repeats_per_shared_parent(group_settings, "email", group_parents)
     activity_records: list[dict[str, Any]] = []
     for source, payload in collector_payloads.get("google_reports", {}).items():
         for item in _values({"items": payload}, "items"):
@@ -1597,6 +1613,45 @@ def _distinct_record_keys(section: str, records: list[dict[str, Any]]) -> list[d
                 distinct["id"] = f"{distinct['id']}~{suffix}"
             renamed[position] = distinct
     return [renamed.get(position, record) for position, (_, record) in enumerate(unique)]
+
+
+def _shared_parent_ids(*sources: tuple[list[dict[str, Any]], Any]) -> dict[str, int]:
+    """Each id that two or more different parent rows share, with how many differ; an identical repeat is one parent.
+
+    The id is an opaque join key: it is compared exactly as read, never folded or parsed (GWS-R1)."""
+    distinct: dict[str, set[str]] = defaultdict(set)
+    for rows, parent_id in sources:
+        for row in rows:
+            value = parent_id(row)
+            if value not in (None, ""):
+                distinct[str(value)].add(row_content_key(row))
+    return {key: len(contents) for key, contents in distinct.items() if len(contents) > 1}
+
+
+def _repeats_per_shared_parent(
+    records: list[dict[str, Any]], parent_field: str, parents: dict[str, int]
+) -> list[dict[str, Any]]:
+    """``records`` with identical rows under a shared parent id kept apart, up to one copy per parent (GWS-R4).
+
+    ``_distinct_record_keys`` collapses identical records, which is right for a replayed row. Under an id that ``n``
+    different parents share, an identical child row (the same domain-wide ACL on two calendars with one id) may be
+    each parent's own, so up to ``n`` copies are kept: every copy after the first carries ``shared_parent_copy`` (2 to
+    ``n``), which makes its content, and so its digest-suffixed key, distinct. A copy beyond ``n`` is a replay and
+    collapses as before. The copies are identical, so which one is numbered does not depend on list order."""
+    if not parents:
+        return records
+    seen: Counter[str] = Counter()
+    kept: list[dict[str, Any]] = []
+    for record in records:
+        limit = parents.get(str(record.get(parent_field)), 1)
+        if limit < 2:
+            kept.append(record)
+            continue
+        digest = _record_digest(record)
+        seen[digest] += 1
+        copy = seen[digest]
+        kept.append({**record, "shared_parent_copy": copy} if 1 < copy <= limit else record)
+    return kept
 
 
 def _record_digest(record: dict[str, Any]) -> str:

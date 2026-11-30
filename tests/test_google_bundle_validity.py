@@ -435,3 +435,72 @@ def test_more_than_five_super_admins_give_the_sprawl_finding_and_a_valid_bundle(
     cited = {ref["record_key"] for ref in sprawl[0]["evidence_refs"]}
     assert cited and cited <= held
     assert cited == {f"google_user:u-{n}" for n in range(1, 7)}
+
+
+# GWS-R4: round 4 planted a second calendar's id onto a calendar (``calendars.id`` collision). Both calendars carried
+# the same domain-wide ACL, so their two ACL rows became identical and collapsed as a replay: one open medium
+# ``google.calendar_domain_acl`` finding disappeared with exit 0 and a valid bundle.
+DOMAIN_READER = {"id": "domain:example.com", "role": "reader", "scope": {"type": "domain", "value": "example.com"}}
+SHARED_ID = "cal-1@example.com"
+
+
+def _calendar_posture(calendars: list[dict[str, Any]], acls: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"google_calendar_posture": {
+        "calendarResources": {"value": []},
+        "calendars": {"value": calendars},
+        "calendarAcls": {"value": acls},
+        "calendarAclsErrors": {"value": []},
+    }}
+
+
+def test_two_calendars_sharing_an_id_each_keep_their_domain_acl_finding(tmp_path: Path) -> None:
+    calendars = [
+        {"accessRole": "owner", "id": SHARED_ID, "summary": "Operations calendar one"},
+        {"accessRole": "owner", "id": SHARED_ID, "summary": "Operations calendar two"},
+    ]
+    acls = [{"calendarId": SHARED_ID, **DOMAIN_READER}, {"calendarId": SHARED_ID, **DOMAIN_READER}]
+    rc, run_dir = _run(tmp_path, _sample(**_calendar_posture(calendars, acls)))
+    assert rc == 0
+    _assert_valid_with_pack(tmp_path, run_dir)
+    domain = sorted(item["id"] for item in _findings(run_dir) if item["rule_id"] == "google.calendar_domain_acl")
+    assert len(domain) == 2 and len(set(domain)) == 2
+    assert {item["returned_value"]["calendar"] for item in _findings(run_dir)
+            if item["rule_id"] == "google.calendar_domain_acl"} == {SHARED_ID}
+    assert len(_records(run_dir, "google_calendars")) == 2
+
+
+def test_a_replayed_acl_row_on_one_calendar_still_collapses_to_one_finding() -> None:
+    snapshot = _snapshot(**_calendar_posture(
+        [{"id": SHARED_ID, "summary": "Only"}, {"id": SHARED_ID, "summary": "Only"}],
+        [{"calendarId": SHARED_ID, **DOMAIN_READER}] * 3,
+    ))
+    assert len(snapshot["google_calendar_acls"]["records"]) == 1
+    rules = [item["rule_id"] for item in build_google_findings(snapshot)]
+    assert rules.count("google.calendar_domain_acl") == 1
+
+
+def test_more_identical_acl_rows_than_calendars_sharing_the_id_keep_one_per_calendar() -> None:
+    snapshot = _snapshot(**_calendar_posture(
+        [{"id": SHARED_ID, "summary": "One"}, {"id": SHARED_ID, "summary": "Two"}],
+        [{"calendarId": SHARED_ID, **DOMAIN_READER}] * 3,
+    ))
+    keys = [row["key"] for row in snapshot["google_calendar_acls"]["records"]]
+    assert len(keys) == len(set(keys)) == 2
+
+
+def test_two_groups_sharing_an_address_each_keep_their_settings_and_member_findings(tmp_path: Path) -> None:
+    groups = [
+        {"id": "g-1", "email": "team@example.com", "name": "Team one"},
+        {"id": "g-2", "email": "team@example.com", "name": "Team two"},
+    ]
+    setting = {"email": "team@example.com", "whoCanJoin": "ANYONE_CAN_JOIN"}
+    member = {"groupEmail": "team@example.com", "id": "m-1", "email": "guest@partner.test", "type": "USER"}
+    sample = _sample(groups=groups)
+    sample["google_directory"]["groupMembers"] = {"value": [member, dict(member)]}
+    sample["google_groups_settings"] = {"groupSettings": {"value": [setting, dict(setting)]}}
+    rc, run_dir = _run(tmp_path, sample)
+    assert rc == 0
+    _assert_valid_with_pack(tmp_path, run_dir)
+    rules = [item["rule_id"] for item in _findings(run_dir)]
+    assert rules.count("google.group_anyone_can_join") == 2
+    assert rules.count("google.group_external_member") == 2
