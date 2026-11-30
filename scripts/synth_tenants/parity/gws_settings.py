@@ -146,6 +146,15 @@ def _objects(value: Any, path: str = "") -> list[tuple[str, set[str]]]:
     return []
 
 
+def _distinct(value: Any) -> bool:
+    """Whether every list in ``value`` holds each member once (as the API returns them)."""
+    if isinstance(value, list):
+        return len({_text(item) for item in value}) == len(value) and all(map(_distinct, value))
+    if isinstance(value, dict):
+        return all(map(_distinct, value.values()))
+    return True
+
+
 class SettingPool:
     """The values one setting section takes: ``clean`` (met, not-met and not-applicable vectors), ``met`` (the
     realistic defaults) and ``unusable`` (values the vectors use for a setting the read refuses)."""
@@ -189,6 +198,8 @@ class SettingPool:
                 for key, kinds in _paths(item).items():
                     self._types.setdefault(key, set()).update(kinds)
         if any(not self._fixed.get(where, set()) <= keys for where, keys in _objects(value)):
+            return False
+        if not _distinct(value):  # Google never lists one member twice; the raw read cannot hold such a value
             return False
         return all("NoneType" not in kinds and kinds <= self._types.get(key, kinds)
                    for key, kinds in _paths(value).items())

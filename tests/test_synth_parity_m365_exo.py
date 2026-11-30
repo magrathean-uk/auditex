@@ -62,7 +62,9 @@ def test_models_are_byte_identical_and_clean_tenants_keep_their_types(spec, m365
 
 
 def test_boundary_draws_reach_the_new_sections(spec, m365_pools) -> None:
-    models = [model.build_model(spec, i, m365_pools) for i in range(100)]
+    # boundary draws land in one or two focus sections per tenant, so this takes a wider index range
+    wide = parse_parity_spec({**SPEC, "count": 600})
+    models = [model.build_model(wide, i, m365_pools) for i in range(600)]
     hits = {(d["section"], d["mutator"]) for m in models if not m.clean for d in m.draws if d["origin"] == "boundary"}
     assert {s for s, _ in hits} >= {"spf_records", "dmarc_records", "anti_phish_policies", "protection_alerts"}
     assert len({mutator for _, mutator in hits}) >= 8
@@ -144,3 +146,26 @@ def test_clean_tenants_replay_to_a_valid_bundle_and_both_views_agree(tmp_path, s
         for section in shaped:  # the sections with pack shape digests are projected on both paths
             assert result["reports"]["sample"][section]["status"] == "projected", (name, section)
             assert result["reports"]["export"][section]["status"] == "projected", (name, section)
+
+
+def test_preset_rules_have_their_policies_and_junk_sections_are_export_only() -> None:
+    from synth_tenants.parity import m365_exo as exo
+    from synth_tenants.parity import m365_security as sec
+    from synth_tenants.parity import model as pmodel
+    from synth_tenants.parity.pools import load_pools
+    from synth_tenants.spec import parse_parity_spec
+    spec = parse_parity_spec({"family": "parity", "seed": 3, "provider": "m365", "count": 20, "as_of": "2026-11-25",
+                              "mix": {"pool": 0.0, "default": 1.0, "boundary": 0.0}})
+    pools = load_pools("m365")
+    tied = 0
+    for index in range(spec.count):
+        sections = pmodel.build_model(spec, index, pools).sections
+        for rule in sections["protection_policy_rules"]:
+            for section, (link, _number, kind) in sec.PRESET_POLICIES.items():
+                if kind == "eop":
+                    assert [p["Identity"] for p in sections[section]].count(rule[link]) == 1
+                    tied += 1
+        assert exo.export_only(sections) == [] and sec.export_only(sections) == []
+    assert tied
+    assert exo.export_only({"transport_rule": None, "remote_domains": [1], "accepted_domains": []}) == [
+        "remote_domains", "transport_rule"]

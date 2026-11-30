@@ -284,3 +284,31 @@ def test_generator_imports_nothing_from_the_network_or_the_tenant_side() -> None
             for name in names:
                 top = name.split(".")[0]
                 assert top not in banned and not (top == "azure_tenant_audit" and file.name != "synth-tenants.py"), (file.name, name)
+
+
+def test_m365_boundary_draws_stay_in_the_focus_sections() -> None:
+    """Microsoft 365 tenants take boundary draws in one or two focus sections only (plus any boosted section); a clean
+    tenant has none, and a Google Workspace tenant keeps the per-leaf mix everywhere."""
+    from synth_tenants.parity import model as pmodel
+    from synth_tenants.parity.pools import load_pools
+    from synth_tenants.spec import parse_parity_spec
+    pmodel.load_builders()
+    raw = {"family": "parity", "seed": 5, "provider": "m365", "count": 40, "as_of": "2026-11-25", "clean_every": 10,
+           "mix": {"pool": 0.4, "default": 0.4, "boundary": 0.2}}
+    spec = parse_parity_spec(raw)
+    pools = load_pools("m365")
+    focus_seen = set()
+    for index in range(spec.count):
+        model = pmodel.build_model(spec, index, pools)
+        boundary = {d["section"] for d in model.draws if d["origin"] == "boundary"}
+        assert boundary <= set(model.focus)
+        if model.clean:
+            assert model.focus == []
+        else:
+            assert 1 <= len(model.focus) <= 2
+        focus_seen.update(model.focus)
+    assert len(focus_seen) > 10
+    boosted = parse_parity_spec({**raw, "boosts": [{"section": "SPO_tenant", "mix": [0, 0, 1]}]})
+    assert "SPO_tenant" in pmodel.build_model(boosted, 1, pools).focus
+    gws = parse_parity_spec({**raw, "provider": "gws"})
+    assert pmodel.build_model(gws, 1, load_pools("gws")).focus == []

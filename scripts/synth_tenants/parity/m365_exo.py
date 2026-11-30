@@ -239,6 +239,17 @@ def sample_view(sections: dict[str, Any]) -> dict[str, Any]:
     return view
 
 
+def object_rows(value: Any) -> bool:
+    """Whether ``value`` is what a PowerShell read returns: a list of objects."""
+    return isinstance(value, list) and all(isinstance(row, dict) for row in value)
+
+
+def export_only(sections: dict[str, Any]) -> list[str]:
+    """The sections only the export can carry: a value that is not a list of objects (a null, text, a number, a list
+    holding a non-object) is a shape no Exchange or DNS collector returns, so the sample cannot hold that tenant."""
+    return sorted(s for s in EXO_SECTIONS if s in sections and not object_rows(sections[s]))
+
+
 def export_view(sections: dict[str, Any]) -> dict[str, Any]:
     """The ProviderSettingsExport keys for the sections this module owns, with the EXO command ledger."""
     view = {s: copy.deepcopy(sections[s]) for s in EXO_SECTIONS if s in sections}

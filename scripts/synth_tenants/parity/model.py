@@ -100,13 +100,14 @@ class TenantModel:
     pool_id: str
     clean: bool = False
     sections: dict[str, Any] = field(default_factory=dict)
+    focus: list[str] = field(default_factory=list)  # Microsoft 365: the sections that took boundary draws
     draws: list[dict[str, Any]] = field(default_factory=list)  # pool and boundary draws; defaults are implied
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "version": PARITY_VERSION, "seed": self.seed, "index": self.index, "provider": self.provider,
             "as_of": self.as_of, "users": self.users, "pool_id": self.pool_id,
-            "clean": self.clean,
+            "clean": self.clean, "focus": self.focus,
             "sections": self.sections, "draws": self.draws,
         }
 
@@ -136,6 +137,25 @@ def spec_boosts(spec: ParitySpec, clean: bool = False) -> tuple[Boost, ...]:
     )
 
 
+# Microsoft 365 boundary draws land in one or two focus sections per tenant (plan D5 at section grain). The M365
+# projections withhold a whole section on any one unreadable leaf, and a policy cites up to ten sections, so per-leaf
+# boundary draws everywhere left almost no policy with all its sections readable (P1: 95,144 lane A judgements
+# auditex_not_assessed). Inside a focus section the spec's mix applies leaf by leaf; every other section takes the clean
+# mix (pool and default, renormalised), which the builders also conform to the shapes the collectors return.
+FOCUS_SECTIONS = (1, 1, 2)
+
+
+def focus_sections(spec: ParitySpec, index: int, sections: list[str], clean: bool) -> list[str]:
+    """The sections of a Microsoft 365 tenant that take boundary draws: none for a clean tenant, else one or two drawn
+    from their own stream, plus every section a pass-2 boost names (a boost exists to reach that section's cells)."""
+    if clean or spec.provider != "m365" or not sections:
+        return []
+    rng = tenant_rng(f"{spec.seed}:{spec.provider}:focus", index)
+    chosen = set(rng.sample(sorted(sections), min(len(sections), rng.choice(FOCUS_SECTIONS))))
+    chosen |= {b["section"] for b in spec.boosts if b.get("section") in sections}
+    return sorted(chosen)
+
+
 def build_model(spec: ParitySpec, index: int, pools: Pools, registry: Registry = REGISTRY) -> TenantModel:
     """The tenant for ``(spec.seed, index)``. The same inputs give the same model, byte for byte."""
     if not 0 <= index < spec.count:
@@ -145,11 +165,15 @@ def build_model(spec: ParitySpec, index: int, pools: Pools, registry: Registry =
     mutation = MutationContext(as_of=as_of)
     clean = spec.is_clean(index)
     mix, boosts = spec_mix(spec, clean), spec_boosts(spec, clean)
+    calm = spec_mix(spec, True)
     shared: dict[str, Any] = {}
     model = TenantModel(spec.seed, index, spec.provider, iso(as_of), users, pools.digest(), clean)
-    for entry in registry.entries(spec.provider):
+    entries = registry.entries(spec.provider)
+    model.focus = focus_sections(spec, index, [e.section for e in entries], clean)
+    for entry in entries:
         rng = tenant_rng(f"{spec.seed}:{spec.provider}:{entry.section}", index)
-        drawer = Drawer(rng, pools, mutation, mix, boosts)
+        own = mix if spec.provider != "m365" or entry.section in model.focus else calm
+        drawer = Drawer(rng, pools, mutation, own, boosts)
         ctx = BuildContext(entry.section, spec.provider, rng, drawer, as_of, iso(as_of), users, shared)
         value = entry.builder(ctx)
         if value is not MISSING:

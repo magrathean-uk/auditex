@@ -4,4 +4,4 @@ Internal and unshipped. Local files only: no network, Google, Graph or tenant-bo
 the individual providers live in sibling modules (``m365_*.py``, ``gws_*.py``) and register themselves with
 ``model.REGISTRY``; ``model.load_builders`` imports whichever of them exist.
 """
-PARITY_VERSION = "1"
+PARITY_VERSION = "2"

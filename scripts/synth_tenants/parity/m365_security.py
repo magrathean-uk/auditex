@@ -14,7 +14,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from .m365_exo import LEDGER_SECURITY, draw_rows, envelope, tenant_domains
+from .m365_exo import LEDGER_SECURITY, draw_rows, envelope, object_rows, tenant_domains
 from .model import REGISTRY, BuildContext
 from .mutators import MISSING
 
@@ -103,24 +103,66 @@ def _preset(identity: str, state: str, **extra: Any) -> dict[str, Any]:
     return {"Identity": identity, "State": state, **_NO_SCOPE, **extra}
 
 
+# The policy each preset tier's rule names, per policy section (EOP rule: 1 to 3; Defender rule: 4 and 5). Turning a
+# preset on creates its policies, so a tenant with a preset rule also lists one policy of that tier in each section;
+# without them the rules read the rule as tied to nothing (data_unusable_preset_topology), a state no tenant has.
+PRESET_POLICIES = {"hosted_content_filter_policies": ("HostedContentFilterPolicy", 1, "eop"),
+                   "anti_phish_policies": ("AntiPhishPolicy", 2, "eop"),
+                   "anti_malware_policies": ("MalwareFilterPolicy", 3, "eop"),
+                   "safe_attachment_policies": ("SafeAttachmentPolicy", 4, "atp"),
+                   "safe_links_policies": ("SafeLinksPolicy", 5, "atp")}
+
+
+def _presets(ctx: BuildContext) -> dict[str, list[tuple[str, str]]]:
+    """The preset tiers turned on (tier, rule state) for the EOP and Defender rules, drawn once per tenant."""
+    held = ctx.shared.get("ss.presets")
+    if held is None:
+        eop = [(label, state) for label, state in (("Standard", "Enabled"), ("Strict", "Disabled")) if ctx.rng.random() < 0.5]
+        atp = [("Standard", "Enabled")] if ctx.rng.random() < 0.5 else []
+        held = ctx.shared["ss.presets"] = {"eop": eop, "atp": atp}
+    return held
+
+
+def _preset_name(label: str, number: int) -> str:
+    return f"{label} Preset Security Policy{number}"
+
+
+def _with_presets(section: str, rows: list[dict[str, Any]], ctx: BuildContext) -> list[dict[str, Any]]:
+    """``rows`` plus one policy per preset tier this section's rule kind has, cloned from the first row."""
+    link, number, kind = PRESET_POLICIES[section]
+    out = list(rows)
+    for label, _state in _presets(ctx)[kind] if ctx.shared.get("ss.defender", True) or kind == "eop" else []:
+        row = copy.deepcopy(rows[0])
+        name = _preset_name(label, number)
+        row.update({"Identity": name, **({"Name": name} if "Name" in row else {}),
+                    **({"IsDefault": False} if "IsDefault" in row else {}),
+                    **({"RecommendedPolicyType": label} if "RecommendedPolicyType" in row else {})})
+        out.append(row)
+    return out
+
+
 def _protection_rules(ctx: BuildContext) -> Any:
     domains = tenant_domains(ctx)
-    rows: list[dict[str, Any]] = []
-    for label, state in (("Standard", "Enabled"), ("Strict", "Disabled")):
-        if ctx.rng.random() < 0.5:
-            rows.append(_preset(f"{label} Preset Security Policy", state, **{
-                "HostedContentFilterPolicy": f"{label} Preset Security Policy1",
-                "AntiPhishPolicy": f"{label} Preset Security Policy2",
-                "MalwareFilterPolicy": f"{label} Preset Security Policy3",
-                "RecipientDomainIs": domains[:-1] if state == "Enabled" else None,
-            }))
+    rows = [_preset(f"{label} Preset Security Policy", state, **{
+        **{link: _preset_name(label, number) for link, number, kind in PRESET_POLICIES.values() if kind == "eop"},
+        "RecipientDomainIs": domains[:-1] if state == "Enabled" else None,
+    }) for label, state in _presets(ctx)["eop"]]
     return draw_rows(ctx, rows)
 
 
 def _atp_rules(ctx: BuildContext) -> Any:
     domains = tenant_domains(ctx)
-    rows = [_preset("Standard Preset Security Policy", "Enabled", RecipientDomainIs=domains[:-1])] if ctx.rng.random() < 0.5 else []
+    rows = [_preset(f"{label} Preset Security Policy", state, **{
+        **{link: _preset_name(label, number) for link, number, kind in PRESET_POLICIES.values() if kind == "atp"},
+        "RecipientDomainIs": domains[:-1]}) for label, state in _presets(ctx)["atp"]]
     return draw_rows(ctx, rows)
+
+
+def _policies(section: str, *rows: dict[str, Any]):
+    def builder(ctx: BuildContext) -> Any:
+        return draw_rows(ctx, _with_presets(section, [copy.deepcopy(r) for r in rows], ctx))
+
+    return builder
 
 
 def _anti_phish(ctx: BuildContext) -> Any:
@@ -134,7 +176,7 @@ def _anti_phish(ctx: BuildContext) -> Any:
         "EnableSimilarDomainsSafetyTips": True, "EnableUnusualCharactersSafetyTips": True,
         "EnableViaTag": True, "EnableUnauthenticatedSender": True,
     }
-    return draw_rows(ctx, [row])
+    return draw_rows(ctx, _with_presets("anti_phish_policies", [row], ctx))
 
 
 def _hosted_content(ctx: BuildContext) -> Any:
@@ -143,7 +185,7 @@ def _hosted_content(ctx: BuildContext) -> Any:
         "HighConfidenceSpamAction": "Quarantine", "PhishSpamAction": "Quarantine", "HighConfidencePhishAction": "Quarantine",
         "AllowedSenderDomains": [],
     }
-    return draw_rows(ctx, [row])
+    return draw_rows(ctx, _with_presets("hosted_content_filter_policies", [row], ctx))
 
 
 def _safe_links(ctx: BuildContext) -> Any:
@@ -152,7 +194,7 @@ def _safe_links(ctx: BuildContext) -> Any:
         "EnableSafeLinksForOffice": True, "EnableForInternalSenders": True, "ScanUrls": True,
         "DeliverMessageAfterScan": True, "TrackClicks": True,
     }
-    return draw_rows(ctx, [row])
+    return draw_rows(ctx, _with_presets("safe_links_policies", [row], ctx))
 
 
 def _dlp_policies(ctx: BuildContext) -> Any:
@@ -188,9 +230,10 @@ _BUILDERS = {
     "built_in_protection_rules": _rows({"Identity": "ATP Built-In Protection Rule", **{
         k: None for k in ("ExceptIfSentTo", "ExceptIfSentToMemberOf", "ExceptIfRecipientDomainIs")}}),
     "atp_policy_for_o365": _defender_gate(_rows({"Identity": "Default", "EnableATPForSPOTeamsODB": True})),
-    "anti_malware_policies": _rows({"Identity": "Default", "EnableFileFilter": True, "FileTypes": _FILE_TYPES, "ZapEnabled": True}),
+    "anti_malware_policies": _policies("anti_malware_policies", {"Identity": "Default", "EnableFileFilter": True,
+                                                                 "FileTypes": _FILE_TYPES, "ZapEnabled": True}),
     "anti_malware_rules": _rows(),
-    "safe_attachment_policies": _rows({"Identity": "Built-In Protection Policy", "Action": "Block"}),
+    "safe_attachment_policies": _policies("safe_attachment_policies", {"Identity": "Built-In Protection Policy", "Action": "Block"}),
     "safe_attachment_rules": _rows(),
     "anti_phish_policies": _anti_phish,
     "anti_phish_rules": _rows(),
@@ -227,6 +270,11 @@ def sample_view(sections: dict[str, Any]) -> dict[str, Any]:
             for name in ("dlpCompliancePolicies", "dlpComplianceRules"):
                 policy[name] = copy.deepcopy(refused)
     return {"exchange_policy": policy} if policy else {}
+
+
+def export_only(sections: dict[str, Any]) -> list[str]:
+    """Row sections whose value no Security Suite cmdlet returns (anything but a list of objects): export only."""
+    return sorted(s for s in ROW_SECTIONS if s in sections and not object_rows(sections[s]))
 
 
 def export_view(sections: dict[str, Any]) -> dict[str, Any]:

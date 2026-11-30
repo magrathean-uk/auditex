@@ -208,7 +208,7 @@ def _tenant_id_default(rng: random.Random, ctx: BuildContext) -> Any:
 def _powerbi_settings_default(rng: random.Random, ctx: BuildContext) -> Any:
     rows = []
     for name, group, title in POWERBI_SETTINGS:
-        if rng.random() < 0.15:
+        if rng.random() < 0.05:  # a setting the tenant's API version does not list
             continue
         enabled = rng.random() < 0.5
         row: dict[str, Any] = {"canSpecifySecurityGroups": True, "enabled": enabled, "settingName": name,
@@ -223,11 +223,11 @@ def _powerbi_settings_default(rng: random.Random, ctx: BuildContext) -> Any:
 
 
 def _license_default(rng: random.Random, ctx: BuildContext) -> Any:
-    return rng.random() < 0.75
+    return rng.random() < 0.9
 
 
 def _denied_default(rng: random.Random, ctx: BuildContext) -> Any:
-    return DENIAL.format(status=rng.choice((401, 403))) if rng.random() < 0.15 else ""
+    return DENIAL.format(status=rng.choice((401, 403))) if rng.random() < 0.05 else ""
 
 
 DEFAULTS = {
@@ -503,6 +503,29 @@ def support_sample(sections: dict[str, Any]) -> dict[str, Any]:
                   "provisioningStatus": "Success"}] if found else []
         out["licensing"] = {"subscribedSkus": {"value": [{"skuPartNumber": "ENTERPRISEPACK", "servicePlans": plans}]}}
     return out
+
+
+def _sample_holds(section: str, value: Any) -> bool:
+    """Whether ``sample_view`` writes ``value`` as a collector would return it (the mirror of its own guards)."""
+    rows = _dict_rows(value)
+    if section == "SPO_tenant":
+        return rows is not None and len(rows) == 1
+    if section == "tenant_app_settings":
+        return rows is not None and (rows == [CERTIFICATE_AUTH_MARKER] or all("SettingName" in r for r in rows))
+    if section == "dlp_policies":
+        return (isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict)
+                and _dict_rows(value[0].get("value")) is not None)
+    if section == "powerbi_access_denied_reason" or section == "tenant_id":
+        return isinstance(value, str)
+    if section == "powerbi_license_found":
+        return _bool(value)
+    return rows is not None
+
+
+def export_only(sections: dict[str, Any]) -> list[str]:
+    """The sections only the export can carry: a model value the collectors never return in that shape (the sample
+    leaves it out, and the replay would read the base tenant or nothing in its place)."""
+    return sorted(s for s in SECTIONS if s in sections and not _is_marker(sections[s]) and not _sample_holds(s, sections[s]))
 
 
 def export_view(sections: dict[str, Any]) -> dict[str, Any]:

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core import days_before, new_guid
+from .m365_exo import conform
 from .model import REGISTRY, BuildContext
 from .mutators import MISSING
 
@@ -55,6 +56,21 @@ _PLANS = (("AAD_PREMIUM_P2", "eec0eb4f-6444-4f95-aba0-50c24d67f998"), ("AAD_PREM
           ("AAD_PREMIUM_P1", "c7d91867-e1ce-4402-8d4f-22188b44b6c2"), ("MFA_PREMIUM", "8a256a2b-b617-496d-b51b-e76466e88db0"),
           ("EXCHANGE_S_ENTERPRISE", "efb87545-963c-4e0d-99df-69c6916d9eb0"))
 _DATE = re.compile(r"/Date\((-?\d+)\)/")
+# The guest role templates Entra ID offers (restricted, limited, same as members); a random GUID is none of them.
+GUEST_ROLES = ("2af84b1e-32c8-42b7-82bc-daa82404023b", "10dae51f-b6af-4016-8d66-8c2a99b929b3",
+               "a0b1b346-4d3e-4e8b-98f8-753987be4970")
+# Every rule id ``/policies/roleManagementPolicies/{id}/rules`` returns; ScubaGear's exporter stores them all
+# (ExportAADProvider.psm1 at 2446ad723b7f, no filter in ScubaGearApiCatalog.json).
+GRAPH_RULE_IDS = frozenset({
+    "Expiration_Admin_Eligibility", "Expiration_Admin_Assignment", "Expiration_EndUser_Assignment",
+    "Enablement_Admin_Eligibility", "Enablement_Admin_Assignment", "Enablement_EndUser_Assignment",
+    "Notification_Admin_Admin_Eligibility", "Notification_Requestor_Admin_Eligibility",
+    "Notification_Approver_Admin_Eligibility", "Notification_Admin_Admin_Assignment",
+    "Notification_Requestor_Admin_Assignment", "Notification_Approver_Admin_Assignment",
+    "Notification_Admin_EndUser_Assignment", "Notification_Requestor_EndUser_Assignment",
+    "Notification_Approver_EndUser_Assignment", "Approval_EndUser_Assignment", "AuthenticationContext_EndUser_Assignment",
+})
+FULL_RULES_SHARE = 0.1  # tenants whose role rules also hold the enablement and authentication-context rules
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -85,9 +101,13 @@ def _lower_first(value: Any, drop: frozenset[str] = frozenset()) -> Any:
 
 def _ca(name: str, users: dict[str, Any], grant: dict[str, Any], *, apps: list[str] | None = None,
         client_types: list[str] | None = None, sign_in_risk: list[str] | None = None,
-        user_risk: list[str] | None = None, state: str = "enabled") -> dict[str, Any]:
+        user_risk: list[str] | None = None, state: str = "enabled", agent_risk: str | None = None,
+        agents: list[str] | None = None) -> dict[str, Any]:
     return {
         "Conditions": {
+            # Graph (and so ScubaGear's export) writes the agent identity conditions on every policy, null when unset.
+            "AgentIdRiskLevels": agent_risk,
+            "ClientApplications": {"IncludeAgentIdServicePrincipals": agents} if agents else None,
             "Applications": {"ExcludeApplications": [], "IncludeApplications": apps or ["All"], "IncludeUserActions": []},
             "AuthenticationFlows": {"TransferMethods": None},
             "ClientAppTypes": client_types or ["all"],
@@ -99,9 +119,11 @@ def _ca(name: str, users: dict[str, Any], grant: dict[str, Any], *, apps: list[s
     }
 
 
-def default_conditional_access(admin_roles: list[str]) -> list[dict[str, Any]]:
+def default_conditional_access(admin_roles: list[str], *, agents: bool = False) -> list[dict[str, Any]]:
     role_ids = [ROLE_IDS[r] for r in admin_roles if r in ROLE_IDS] or [ROLE_IDS["Global Administrator"]]
-    return [
+    extra = [_ca("Block high-risk agents", {"IncludeUsers": ["All"]}, {"BuiltInControls": ["block"]},
+                 agent_risk="high", agents=["All"])] if agents else []
+    return extra + [
         _ca("Block legacy authentication", {"IncludeUsers": ["All"]}, {"BuiltInControls": ["block"]},
             client_types=["other", "exchangeActiveSync"]),
         _ca("Require MFA for all users", {"IncludeUsers": ["All"]}, {"BuiltInControls": ["mfa"]}),
@@ -144,25 +166,35 @@ def default_domains(domains: list[str]) -> list[dict[str, Any]]:
              "SupportedServices": ["Email"]} for i, name in enumerate(domains)]
 
 
-def _restrictions(kind: str, moment: str) -> list[dict[str, Any]]:
+def _restrictions(kind: str, moment: str, lifetime: str = "P365D") -> list[dict[str, Any]]:
     kinds = {"PasswordCredentials": ("symmetricKeyAddition", "customPasswordAddition", "passwordAddition"),
-             "KeyCredentials": ("trustedCertificateAuthority",)}[kind]
-    return [{"MaxLifetime": None, "RestrictForAppsCreatedAfterDateTime": moment, "RestrictionType": t, "State": "enabled"}
-            for t in kinds]
+             "KeyCredentials": ("trustedCertificateAuthority", "asymmetricKeyLifetime")}[kind]
+    return [{"MaxLifetime": lifetime if t == "asymmetricKeyLifetime" else None,
+             "RestrictForAppsCreatedAfterDateTime": moment, "RestrictionType": t, "State": "enabled"} for t in kinds]
 
 
-def default_app_management_policy(guid: str) -> list[dict[str, Any]]:
+def default_app_management_policy(guid: str, lifetime: str = "P365D") -> list[dict[str, Any]]:
     moment = "/Date(-62135596800000)/"
-    scope = {"KeyCredentials": _restrictions("KeyCredentials", moment), "PasswordCredentials": _restrictions("PasswordCredentials", moment)}
+    scope = {"KeyCredentials": _restrictions("KeyCredentials", moment, lifetime),
+             "PasswordCredentials": _restrictions("PasswordCredentials", moment)}
     return [{"ApplicationRestrictions": copy.deepcopy(scope), "DisplayName": "Default app management tenant policy",
              "Id": guid, "IsEnabled": True, "ServicePrincipalRestrictions": copy.deepcopy(scope)}]
 
 
-def _rules(role: str, expire_days: int) -> list[dict[str, Any]]:
+def _rules(role: str, expire_days: int, *, full: bool = False) -> list[dict[str, Any]]:
     base = {"RuleSource": role, "RuleSourceType": "Directory Role"}
-    return [
+    extra = [
+        {"Id": "Enablement_Admin_Eligibility", "EnabledRules": [], **base},
+        {"Id": "Enablement_Admin_Assignment", "EnabledRules": ["Justification"], **base},
+        {"Id": "Enablement_EndUser_Assignment", "EnabledRules": ["MultiFactorAuthentication", "Justification"], **base},
+        {"Id": "AuthenticationContext_EndUser_Assignment", "IsEnabled": False, "ClaimValue": None, **base},
+    ] if full else []
+    return extra + [
         {"Id": "Expiration_Admin_Assignment", "IsExpirationRequired": False, "MaximumDuration": f"P{expire_days}D", **base},
         {"Id": "Expiration_EndUser_Assignment", "IsExpirationRequired": True, "MaximumDuration": "PT8H", **base},
+        {"Id": "Expiration_Admin_Eligibility", "IsExpirationRequired": True, "MaximumDuration": "P365D", **base},
+        {"Id": "Notification_Admin_Admin_Eligibility", "NotificationRecipients": [], "NotificationType": "Email", **base},
+        {"Id": "Notification_Admin_EndUser_Assignment", "NotificationRecipients": [], "NotificationType": "Email", **base},
         {"Id": "Notification_Admin_Admin_Assignment", "NotificationRecipients": [], "NotificationType": "Email", **base},
         {"Id": "Notification_Requestor_Admin_Assignment", "NotificationRecipients": [], "NotificationType": "Email", **base},
         {"Id": "Notification_Approver_Admin_Assignment", "NotificationRecipients": [], "NotificationType": "Email", **base},
@@ -188,10 +220,75 @@ def _draw(ctx: BuildContext, rows: list[Any]) -> Any:
     null) at the root, and drawing them at the full mix would leave most tenants with an unusable section.
     """
     value = [ctx.drawer.fill(ctx.section, row, "[]") for row in rows]
+    if ctx.drawer.mix.boundary == 0:  # a clean section: pooled values in the shapes Graph and ScubaGear return
+        return [_conform_row(ctx.section, d, v) for d, v in zip(rows, value, strict=True)]
     value = [row for row in value if row is not MISSING]
     if ctx.drawer.mix.boundary > 0 and ctx.rng.random() < 0.05:
         return ctx.pick("", value, container=True)
     return value
+
+
+def _graph_rule(rule: Any) -> bool:
+    """Whether a rule row is one Graph returns: a known id with the fields its kind always carries."""
+    if not (isinstance(rule, dict) and rule.get("Id") in GRAPH_RULE_IDS):
+        return False
+    kind = rule["Id"].split("_", 1)[0]
+    if kind == "Expiration":
+        return isinstance(rule.get("IsExpirationRequired"), bool) and isinstance(rule.get("MaximumDuration"), str) \
+            and bool(rule["MaximumDuration"])
+    if kind == "Notification":
+        recipients = rule.get("NotificationRecipients")
+        return (isinstance(recipients, list) and all(isinstance(r, str) for r in recipients)
+                and (rule.get("NotificationType") is None or isinstance(rule.get("NotificationType"), str)))
+    if kind == "Approval":
+        setting = rule.get("Setting")
+        return isinstance(setting, dict) and isinstance(setting.get("IsApprovalRequired"), bool)
+    return True
+
+
+def _conform_rules(rules: Any, default: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A clean section's rules: rows Graph can return (``_graph_rule``, each id once), a pooled row Graph cannot
+    return swapped for the default row of its id; none left is the default set. The pools hold the vectors' Rego
+    unit-test rows (invented ids such as "Other_Rule", kinds missing their fields): boundary shapes."""
+    if not isinstance(rules, list):
+        return copy.deepcopy(default)
+    by_id = {rule["Id"]: rule for rule in default}
+    kept, seen = [], set()
+    for rule in rules:
+        if not _graph_rule(rule):
+            rule = by_id.get(rule.get("Id")) if isinstance(rule, dict) else None
+        if rule is not None and rule["Id"] not in seen:
+            seen.add(rule["Id"])
+            kept.append(copy.deepcopy(rule))
+    return kept or copy.deepcopy(default)
+
+
+def _graph_date(value: Any) -> bool:
+    return value is None or isinstance(value, str) and _DATE.fullmatch(value) is not None
+
+
+CA_STATES = ("enabled", "disabled", "enabledForReportingButNotEnforced")
+INVITES = ("none", "adminsAndGuestInviters", "adminsGuestInvitersAndAllMembers", "everyone")
+
+
+def _conform_row(section: str, default: Any, drawn: Any) -> Any:
+    """One row of a clean section: ``conform`` (the default's keys and JSON types), plus the enumerations Graph keeps
+    to its own values. A conditional access policy keeps a pooled authentication strength in a shape Graph returns."""
+    out = conform(default, drawn)
+    if section == "conditional_access_policies" and isinstance(out, dict) and out.get("State") not in CA_STATES:
+        out["State"] = default["State"]  # Graph's three states; the vectors' others are boundary shapes
+    if section == "conditional_access_policies" and isinstance(drawn, dict):
+        strength = (drawn.get("GrantControls") or {}).get("AuthenticationStrength") if isinstance(
+            drawn.get("GrantControls"), dict) else None
+        combos = strength.get("AllowedCombinations") if isinstance(strength, dict) else None
+        if isinstance(combos, list) and combos and all(isinstance(c, str) for c in combos):
+            out["GrantControls"]["AuthenticationStrength"] = copy.deepcopy(strength)
+    if section == "authorization_policies" and isinstance(out, dict):
+        if out.get("GuestUserRoleId") not in GUEST_ROLES:
+            out["GuestUserRoleId"] = default["GuestUserRoleId"]
+        if out.get("AllowInvitesFrom") not in INVITES:
+            out["AllowInvitesFrom"] = default["AllowInvitesFrom"]
+    return out
 
 
 def _build_privileged_users(ctx: BuildContext) -> Any:
@@ -211,6 +308,15 @@ def _build_privileged_users(ctx: BuildContext) -> Any:
             "id": guid,
             "roles": ctx.pick(f"User{number}.roles", roles, container=True),
         }
+        if ctx.drawer.mix.boundary == 0:
+            # ScubaGear writes every key of a user (a null when Graph has none) and Graph names are text.
+            if not (isinstance(entry["DisplayName"], str) and entry["DisplayName"].strip()):
+                entry["DisplayName"] = name
+            if not (entry["OnPremisesImmutableId"] is None or isinstance(entry["OnPremisesImmutableId"], str)):
+                entry["OnPremisesImmutableId"] = immutable
+            drawn = entry["roles"]
+            if not (isinstance(drawn, list) and drawn and all(isinstance(r, str) and r in ROLE_IDS for r in drawn)):
+                entry["roles"] = roles
         users[guid] = {k: v for k, v in entry.items() if v is not MISSING}
         held[guid] = [r for r in (users[guid].get("roles") or []) if isinstance(r, str)]
     facts["admins"] = held
@@ -222,6 +328,7 @@ def _build_privileged_roles(ctx: BuildContext) -> Any:
     facts = _tenant_facts(ctx)
     admins: dict[str, list[str]] = facts.get("admins", {})
     names = sorted({r for roles in admins.values() for r in roles} | set(ctx.rng.sample(_ADMIN_ROLES, 2)))
+    full = ctx.rng.random() < FULL_RULES_SHARE
     rows = []
     for name in names:
         holders = sorted(g for g, roles in admins.items() if name in roles)
@@ -232,15 +339,22 @@ def _build_privileged_roles(ctx: BuildContext) -> Any:
             assignments.append({"EndDateTime": end, "PrincipalId": guid, "StartDateTime": start})
         rows.append({"Assignments": assignments, "DisplayName": name,
                      "RoleTemplateId": ROLE_IDS.get(name) or new_guid(ctx.rng),
-                     "Rules": _rules(name, ctx.rng.choice((15, 90, 180, 365)))})
+                     "Rules": _rules(name, ctx.rng.choice((15, 90, 180, 365)), full=full)})
     # A row ties the role, its policy and its holders together by id, so the row and its ids are never drawn; the
     # rules and the assignment dates are.
+    clean = ctx.drawer.mix.boundary == 0
     for row in rows:
+        default_rules = row["Rules"]
+        default_assignments = copy.deepcopy(row["Assignments"])
         row["Rules"] = ctx.drawer.fill(ctx.section, row["Rules"], "[].Rules")
         row["Assignments"] = [
             {k: (v if k == "PrincipalId" else ctx.drawer.fill(ctx.section, v, f"[].Assignments[].{k}"))
              for k, v in a.items()} for a in row["Assignments"]]
         row["Assignments"] = [{k: v for k, v in a.items() if v is not MISSING} for a in row["Assignments"]]
+        if clean:
+            row["Rules"] = _conform_rules(row["Rules"], default_rules)
+            row["Assignments"] = [a if set(a) == set(d) and all(_graph_date(a[k]) for k in ("StartDateTime", "EndDateTime"))
+                                  else d for a, d in zip(row["Assignments"], default_assignments, strict=True)]
         if row["Rules"] is MISSING:
             del row["Rules"]
     if ctx.drawer.mix.boundary > 0 and ctx.rng.random() < 0.05:
@@ -250,11 +364,12 @@ def _build_privileged_roles(ctx: BuildContext) -> Any:
 
 def _build_ca(ctx: BuildContext) -> Any:
     roles = ctx.shared.get("aad_roles_used") or ["Global Administrator"]
-    return _draw(ctx, default_conditional_access(roles))
+    return _draw(ctx, default_conditional_access(roles, agents=ctx.rng.random() < 0.4))
 
 
 def _build_authorization(ctx: BuildContext) -> Any:
-    return _draw(ctx, default_authorization(new_guid(ctx.rng), new_guid(ctx.rng)))
+    guest = ctx.rng.choices(GUEST_ROLES, weights=(25, 60, 15))[0]  # limited is the tenant default
+    return _draw(ctx, default_authorization(new_guid(ctx.rng), guest))
 
 
 def _build_authentication_method(ctx: BuildContext) -> Any:
@@ -270,7 +385,8 @@ def _build_domains(ctx: BuildContext) -> Any:
 
 
 def _build_default_app_policy(ctx: BuildContext) -> Any:
-    return _draw(ctx, default_app_management_policy(new_guid(ctx.rng)))
+    guid = new_guid(ctx.rng)
+    return _draw(ctx, default_app_management_policy(guid, ctx.rng.choice(("P90D", "P180D", "P365D", "P365D", "P730D"))))
 
 
 def _build_app_policies(ctx: BuildContext) -> Any:
@@ -303,7 +419,10 @@ def _build_risky(ctx: BuildContext) -> Any:
 
 
 def _build_plans(ctx: BuildContext) -> Any:
-    chosen = ctx.rng.sample(_PLANS, ctx.rng.randint(1, 3))
+    # Most tenants a SCuBA audit runs on hold Entra ID P2 (the PIM and risk policies need it); some do not.
+    chosen = ctx.rng.sample(_PLANS[1:], ctx.rng.randint(0, 2))
+    if ctx.rng.random() < 0.8 or not chosen:
+        chosen.append(_PLANS[0])
     return _draw(ctx, [{"ServicePlanId": plan_id, "ServicePlanName": name} for name, plan_id in sorted(chosen)])
 
 
@@ -631,6 +750,11 @@ def sample_fragment(sections: dict[str, Any], *, tenant: str = "t00000") -> dict
 def view_gaps(sections: dict[str, Any]) -> list[str]:
     """The sections ``sample_fragment`` leaves out because the Graph shapes cannot hold their model value."""
     return render_sample(sections)[1]
+
+
+def export_only(sections: dict[str, Any]) -> list[str]:
+    """The sections only the export can carry (``view_gaps``)."""
+    return view_gaps(sections)
 
 
 def new_id(tenant: str, kind: str, index: int) -> str:

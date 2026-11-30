@@ -138,3 +138,25 @@ def test_clean_small_spec_tenants_replay_and_every_difference_is_explained(tmp_p
         _, _, _, result = _lane_b(directory, _build(spec, index, m365_pools).sections)
         assert result["valid"] is True
         assert result["unexplained"] == {}, (index, result["unexplained"])
+
+
+def test_clean_sections_hold_only_graph_role_rules_users_and_guest_roles() -> None:
+    from synth_tenants.parity import m365_aad as aad
+    from synth_tenants.parity import model as pmodel
+    from synth_tenants.parity.pools import load_pools
+    from synth_tenants.spec import parse_parity_spec
+    spec = parse_parity_spec({"family": "parity", "seed": 9, "provider": "m365", "count": 30, "as_of": "2026-11-25",
+                              "mix": {"pool": 0.5, "default": 0.5, "boundary": 0.0}})
+    pools = load_pools("m365")
+    full = 0
+    for index in range(spec.count):
+        sections = pmodel.build_model(spec, index, pools).sections
+        for row in sections["privileged_roles"]:
+            ids = [rule["Id"] for rule in row["Rules"]]
+            assert set(ids) <= aad.GRAPH_RULE_IDS and len(ids) == len(set(ids))
+            full += any(i.startswith("Enablement_") for i in ids)
+        for user in sections["privileged_users"].values():
+            assert isinstance(user["DisplayName"], str) and "OnPremisesImmutableId" in user
+        assert sections["authorization_policies"][0]["GuestUserRoleId"] in aad.GUEST_ROLES or any(
+            d["path"].endswith("GuestUserRoleId") for d in pmodel.build_model(spec, index, pools).draws)
+    assert full  # some tenants carry the whole rule set ScubaGear exports
