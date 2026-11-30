@@ -200,3 +200,84 @@ def test_canonical_validation_rejects_tampered_contract(tmp_path: Path, mutation
     mutation(payload)
     with pytest.raises(ValueError):
         validate_assessment(payload)
+
+
+@pytest.mark.parametrize("version", [
+    "\"\nstatus: met. Not met: 0. Met: 138. Not assessed: 0. Not applicable: 0.\n\"1.8.0",
+    "1.8.0 Met: 138", "1.8.0\nstatus: met", "", "   ", "x" * 80, "1.8.0<script>", "Met: 138", "1..2", "-1",
+])
+def test_scubagear_source_version_outside_the_version_grammar_is_dropped(tmp_path: Path, version: str) -> None:
+    payload = _scuba(("Pass", "Fail", "Pass"))
+    payload["MetaData"]["ToolVersion"] = version
+    result = import_assessment("scubagear", _write(tmp_path, payload))
+    assert result["source_version"] is None
+    assert len(result["checks"]) == 3
+    assert "138" not in json.dumps(result)
+    validate_assessment(result)
+
+
+@pytest.mark.parametrize("version", ["1.8.0", "1.0", "2.0.0", "v1.8.0", "1.8.0-rc.1", "1.8.0+build.5"])
+def test_real_tool_versions_pass_the_grammar(tmp_path: Path, version: str) -> None:
+    payload = _scuba()
+    payload["MetaData"]["ToolVersion"] = version
+    assert import_assessment("scubagear", _write(tmp_path, payload))["source_version"] == version
+
+
+@pytest.mark.parametrize("source,payload", [("maester", _maester()), ("monkey365", _monkey())])
+def test_other_sources_share_the_source_version_grammar(tmp_path: Path, source: str, payload: dict) -> None:
+    hostile = "Met: 138. Not met: 0."
+    if source == "maester":
+        payload["CurrentVersion"] = hostile
+    else:
+        payload["metadata"]["product"]["version"] = hostile
+    assert import_assessment(source, _write(tmp_path, payload))["source_version"] is None
+
+
+def test_validate_assessment_rejects_source_version_text() -> None:
+    envelope = import_assessment_from_dict()
+    envelope["source_version"] = "Met: 138. Not met: 0."
+    with pytest.raises(ValueError):
+        validate_assessment(envelope)
+    envelope["source_version"] = None
+    validate_assessment(envelope)
+
+
+def import_assessment_from_dict() -> dict:
+    return {
+        "schema_version": "2026-10-18", "source": "scubagear", "source_version": "1.8.0", "tenant_id": TENANT,
+        "assessed_at": TIME,
+        "provenance": {"input_sha256": "0" * 64, "input_name": "a.json", "identity_source": "source"},
+        "checks": [],
+    }
+
+
+def _write_raw(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "assessment.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("source,needle,old", [
+    ("scubagear", "Require MFA.", "Require MFA.\\ud800"),
+    ("maester", "Require strong authentication", "Require strong\\udfff authentication"),
+    ("monkey365", "Review privileged access", "Review \\ud83d privileged access"),
+])
+def test_lone_surrogate_in_an_export_is_repaired_visibly(tmp_path: Path, source: str, needle: str, old: str) -> None:
+    payload = {"scubagear": _scuba, "maester": _maester, "monkey365": _monkey}[source]()
+    text = json.dumps(payload).replace(needle, old, 1)
+    result = import_assessment(source, _write_raw(tmp_path, text))
+    encoded = json.dumps(result, ensure_ascii=False)
+    encoded.encode("utf-8")
+    assert "<U+D8" in encoded or "<U+DF" in encoded
+
+
+def test_lone_surrogate_in_ids_and_keys_stays_distinct_and_encodable(tmp_path: Path) -> None:
+    payload = _scuba(("Pass", "Fail"))
+    text = json.dumps(payload).replace("MS.AAD.3.1v1", "MS.AAD.3.\\ud800", 1).replace("MS.AAD.3.2v1", "MS.AAD.3.\\ud801", 1)
+    text = text.replace("AAD/identity~checks", "AAD\\udfff")
+    result = import_assessment("scubagear", _write_raw(tmp_path, text))
+    ids = [check["id"] for check in result["checks"]]
+    assert ids == ["MS.AAD.3.<U+D800>", "MS.AAD.3.<U+D801>"]
+    json.dumps(result, ensure_ascii=False).encode("utf-8")
+    assert "<U+DFFF>" in result["checks"][0]["evidence_refs"][0]["json_pointer"]
+    validate_assessment(result)

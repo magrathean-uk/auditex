@@ -16,12 +16,19 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from azure_tenant_audit.text_validity import valid_text
+
 SCHEMA_VERSION = "2026-10-18"
 SOURCES = ("maester", "scubagear", "monkey365")
 STATUSES = {"pass", "fail", "unknown", "not_applicable", "error"}
 SEVERITIES = {"critical", "high", "medium", "low", "info", "unknown"}
 _SHA = re.compile(r"^[0-9a-f]{64}$")
 _POINTER = re.compile(r"^(?:/(?:[^~]|~[01])*)*$")
+# A tool version as ScubaGear, Maester and Monkey365 write it: dotted numbers, an optional leading "v" and an
+# optional short pre-release or build suffix. Nothing else (no space, colon or newline) can ride in a version.
+_VERSION = re.compile(r"^v?[0-9]+(?:\.[0-9]+){0,3}(?:[-+][0-9A-Za-z]+(?:[.-][0-9A-Za-z]+){0,5})?$")
+_VERSION_MAX = 40
+_ESCAPE = re.compile(r"<U\+D[89A-F][0-9A-F]{2}>")
 
 
 def _object(value: Any, label: str) -> dict:
@@ -40,6 +47,14 @@ def _text(value: Any, label: str, *, nullable: bool = False) -> str | None:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{label} must be a nonempty string")
     return value.strip()
+
+
+def _version(value: Any) -> str | None:
+    """The tool version when it has the version grammar, else None: a version never carries other text."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text if len(text) <= _VERSION_MAX and _VERSION.fullmatch(text) else None
 
 
 def _list(value: Any, label: str) -> list:
@@ -132,9 +147,14 @@ class _PlainTitle(HTMLParser):
 def _scuba_title(value: Any) -> str:
     # Scuba appends an HTML badge div to the requirement in its JSON output.
     title = _text(value, "ScubaGear requirement").split("<div", 1)[0]
+    # A repaired lone surrogate reads <U+D800>; the HTML reader would take it for a tag and drop it, so it is set
+    # aside while the markup is stripped and put back after.
+    held: list[str] = []
+    title = _ESCAPE.sub(lambda match: held.append(match.group(0)) or f"\x00{len(held) - 1}\x00", title)
     parser = _PlainTitle()
     parser.feed(title)
-    return " ".join("".join(parser.parts).split())
+    plain = " ".join("".join(parser.parts).split())
+    return re.sub("\x00([0-9]+)\x00", lambda match: held[int(match.group(1))], plain)
 
 
 def _maester(payload: Any, digest: str) -> tuple[list[dict], list[Any], Any, Any]:
@@ -207,7 +227,7 @@ def _monkey365(payload: Any, digest: str) -> tuple[list[dict], list[Any], Any, A
         # Azure cloud.account.id is a subscription ID, not the tenant ID.
         if str(cloud.get("provider", "")).casefold() in {"microsoft365", "entraid"}:
             tenant_ids.append(_optional_object(cloud.get("account"), "Monkey365 account").get("id"))
-        version = _text(product.get("version"), "Monkey365 version", nullable=True)
+        version = _version(_text(product.get("version"), "Monkey365 version", nullable=True))
         if version is not None:
             versions.add(version)
         timestamp = _timestamp(row.get("time"))
@@ -236,7 +256,8 @@ def validate_assessment(payload: Any) -> dict:
         raise ValueError("unsupported or malformed external assessment envelope")
     if not isinstance(root.get("source"), str) or root["source"] not in SOURCES:
         raise ValueError("unsupported assessment source")
-    _text(root["source_version"], "source_version", nullable=True)
+    if root["source_version"] is not None and _version(root["source_version"]) != root["source_version"]:
+        raise ValueError("source_version must be a tool version number or null")
     if _tenant(root["tenant_id"]) != root["tenant_id"]:
         raise ValueError("canonical tenant ID must be a normalized UUID or null")
     _timestamp(root["assessed_at"])
@@ -293,8 +314,10 @@ def import_assessment(source: str, input_path: str | Path, tenant_id: str | None
         raise ValueError("external assessment exceeds 64 MiB")
     invalid = False
     try:
-        # json.loads recognizes PowerShell UTF-8/UTF-16 BOMs as well as UTF-8.
-        payload = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid_constant)
+        # json.loads recognizes PowerShell UTF-8/UTF-16 BOMs as well as UTF-8. A JSON \ud800 escape decodes to a lone
+        # surrogate that cannot be encoded; it becomes a visible <U+D800> before any parser reads the payload.
+        payload, _ = valid_text(
+            json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid_constant), escape=True)
     except (UnicodeError, json.JSONDecodeError, RecursionError):
         invalid = True
     if invalid:
@@ -309,7 +332,7 @@ def import_assessment(source: str, input_path: str | Path, tenant_id: str | None
     identified = next(iter(explicit_ids), supplied)
     return validate_assessment({
         "schema_version": SCHEMA_VERSION, "source": source,
-        "source_version": _text(version, "source version", nullable=True),
+        "source_version": _version(version),
         "tenant_id": identified, "assessed_at": _timestamp(timestamp),
         "provenance": {
             "input_sha256": digest, "input_name": path.name,
