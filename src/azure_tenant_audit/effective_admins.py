@@ -206,6 +206,9 @@ def _privileged_roles(role_definitions: Iterable[Mapping[str, Any]]) -> dict[str
         if not role_id:
             continue
         is_global = name.lower() == GLOBAL_ADMINISTRATOR_NAME or role_id == GLOBAL_ADMINISTRATOR_TEMPLATE_ID
+        if role_id in roles and roles[role_id][1] and not is_global:
+            # Conflicting rows of one role id: a row naming Global Administrator is never hidden by a sibling.
+            continue
         if is_global or "administrator" in name.lower() or role_id in PRIVILEGED_ROLE_TEMPLATE_IDS:
             roles[role_id] = (name or "Global Administrator", is_global)
     return roles
@@ -365,6 +368,20 @@ def _licence_reasons(evidence: AdminSetEvidence) -> list[str]:
     return reasons
 
 
+def _user_view(user_rows: Sequence[Mapping[str, Any]]) -> tuple[str, Any]:
+    """``(user_type, enabled)`` over every row of one user id.
+
+    One row (every tenant without a conflict) gives its own values. Conflicting rows never hide a risk: a guest row
+    makes the administrator a guest, and an ``enabled`` the rows disagree on is unknown (``None``).
+    """
+    types = [_text(row.get("user_type")) for row in user_rows]
+    guest = next((value for value in types if value.lower() == "guest"), None)
+    enabled = {row.get("enabled") for row in user_rows}
+    return guest or next((value for value in types if value), ""), (
+        next(iter(enabled)) if len(enabled) == 1 else None
+    )
+
+
 def build_effective_admin_set(
     *,
     users: Sequence[Mapping[str, Any]],
@@ -383,7 +400,13 @@ def build_effective_admin_set(
     ``group_membership_edges``). ``evidence`` says how completely each underlying source was read.
     """
     privileged = _privileged_roles(role_definitions)
-    users_by_id = {_key(item.get("id")): item for item in users if item.get("id")}
+    # Every row of a user id: conflicting rows of one id (a ``conflicting_rows`` read) are all kept, and the row a
+    # principal is described from never hides what another of its rows shows (M365-REPLAY-REPAIR2).
+    user_rows_by_id: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for item in users:
+        if item.get("id"):
+            user_rows_by_id[_key(item.get("id"))].append(item)
+    users_by_id = {principal: user_rows[0] for principal, user_rows in user_rows_by_id.items()}
     groups_by_id = {_key(item.get("id")): item for item in groups if item.get("id")}
     sps_by_id = {_key(item.get("id")): item for item in service_principals if item.get("id")}
 
@@ -547,7 +570,7 @@ def build_effective_admin_set(
         user = users_by_id.get(principal) or {}
         group = groups_by_id.get(principal) or {}
         sp = sps_by_id.get(principal) or {}
-        user_type = _text(user.get("user_type"))
+        user_type, user_enabled = _user_view(user_rows_by_id.get(principal) or [])
         routes = sorted({entry["route"] for entry in entries})
         scopes = {entry.get("scope") for entry in entries}
         scope = "tenant" if "/" in scopes else "scoped" if scopes and None not in scopes else "unknown"
@@ -560,7 +583,7 @@ def build_effective_admin_set(
             "principal_name": user.get("principal_name"),
             "user_type": user_type or None,
             "is_guest": (user_type.lower() == "guest") if user_type else None,
-            "enabled": user.get("enabled") if kind == TYPE_USER else sp.get("enabled") if kind == TYPE_SERVICE_PRINCIPAL else None,
+            "enabled": user_enabled if kind == TYPE_USER else sp.get("enabled") if kind == TYPE_SERVICE_PRINCIPAL else None,
             "roles": [{key: value for key, value in entry.items() if value not in (None, [], {}, "")} for entry in entries],
             "role_names": sorted({entry["role"] for entry in entries}),
             "routes": routes,

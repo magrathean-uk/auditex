@@ -8,17 +8,20 @@ Three tools, applied in this order by the Microsoft 365 normaliser:
 
 - :func:`collapse_repeated_rows` drops a raw row identical to an earlier one before anything reads it, so a repeat
   changes no record key, finding id, count or evidence ref.
-- :func:`resolve_conflicting_rows` handles distinct raw rows that carry one provider id (a user's directory id, a role
-  assignment id) that other sections join on: one row wins by content order and the caller records the conflict as a
-  normalisation issue, so the id is never rewritten and the read says it is incomplete.
-- :func:`distinct_record_keys` is the last guard on a normalised section: distinct records that still share a key are
-  kept apart by a content suffix on the key.
+- :func:`conflicting_rows_issue` names distinct raw rows that carry one provider id (a user's directory id, a role
+  assignment id) that other sections join on. No row is picked over another: every row is kept, the id is never
+  rewritten, and the caller records the issue so the read says it is incomplete. Each record keeps its own key
+  (:func:`distinct_record_keys`), and :func:`rows_by_id` lets a rule see every row of an id, so a risk any of them
+  shows is raised whatever the order or content of the others.
+- :func:`distinct_record_keys` is the guard on a normalised section: distinct records that share a key are kept apart
+  by a content suffix on the key.
 """
 
 from __future__ import annotations
 
 import json
 from collections import Counter
+from collections.abc import Iterable
 from hashlib import sha256
 from typing import Any
 
@@ -68,42 +71,41 @@ def collapse_repeated_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return kept
 
 
-def resolve_conflicting_rows(
-    rows: list[dict[str, Any]], field: str = "id"
-) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """One row per provider id: ``(rows, issue)``, where ``issue`` describes any conflict and is ``None`` without one.
+def conflicting_rows_issue(rows: list[dict[str, Any]], field: str = "id") -> dict[str, Any] | None:
+    """The ``conflicting_rows`` issue for distinct rows that share one provider id, or ``None`` without a conflict.
 
-    Call after :func:`collapse_repeated_rows`, so rows sharing ``field`` differ. The row whose canonical content sorts
-    first wins and takes the place of the first row with that id; the others are dropped. The id is never rewritten:
-    other sections join on it. Content order, never list order, decides, so a reordered read gives the same winner.
-    The caller records the issue so the read is incomplete and every rule built on it says so.
+    Call after :func:`collapse_repeated_rows`, so rows sharing ``field`` differ. Nothing is dropped and no id is
+    rewritten (other sections join on it): every row reaches the rules, which read them through :func:`rows_by_id`. The
+    caller records the issue so the read is incomplete and every rule built on it says so.
     """
-    ids = [row.get(field) if isinstance(row.get(field), str) and row.get(field) else None for row in rows]
-    counts = Counter(value for value in ids if value is not None)
-    shared = {value for value, count in counts.items() if count > 1}
+    counts = Counter(row.get(field) for row in rows if isinstance(row.get(field), str) and row.get(field))
+    shared = {value: count for value, count in counts.items() if count > 1}
     if not shared:
-        return rows, None
-    winners: dict[str, tuple[str, dict[str, Any]]] = {}
-    for row, value in zip(rows, ids, strict=True):
-        if value in shared:
-            text = canonical_text(row)
-            if value not in winners or text < winners[value][0]:
-                winners[value] = (text, row)
-    kept: list[dict[str, Any]] = []
-    placed: set[str] = set()
-    for row, value in zip(rows, ids, strict=True):
-        if value not in shared:
-            kept.append(row)
-        elif value not in placed:
-            placed.add(value)
-            kept.append(winners[value][1])
-    issue = {
+        return None
+    return {
         "code": "conflicting_rows",
         "field": field,
         "conflicting_ids": len(shared),
-        "dropped_rows": len(rows) - len(kept),
+        "conflicting_rows": sum(shared.values()),
     }
-    return kept, issue
+
+
+def rows_by_id(
+    records: Iterable[dict[str, Any]], field: str = "id", *, fold_case: bool = True
+) -> dict[str, list[dict[str, Any]]]:
+    """Every record of each ``field`` value, in list order: a join that keeps all rows of a conflicting id.
+
+    A rule reads every row of an id and raises a risk any of them shows, so a conflicting row can neither hide a finding
+    nor lend its content to another subject. A tenant with no conflict has one row per id.
+    """
+    index: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        value = record.get(field)
+        if value in (None, ""):
+            continue
+        name = str(value).lower() if fold_case else str(value)
+        index.setdefault(name, []).append(record)
+    return index
 
 
 def distinct_record_keys(

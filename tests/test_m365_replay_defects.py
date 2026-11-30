@@ -213,20 +213,84 @@ def _coverage(snapshot: dict[str, Any], source: str) -> dict[str, Any]:
     return next(row for row in rows if row["source"] == source)
 
 
+# Final round (M365-REPLAY-REPAIR2): conflicting rows of one provider id are all kept and every rule sees every row, so
+# no row order or content order can hide a risk one of them shows.
+
+
+@pytest.mark.parametrize("annotated", [False, True], ids=["plain", "odata_annotated_enabled_row"])
 @pytest.mark.parametrize("disabled_first", [False, True], ids=["enabled_first", "disabled_first"])
-def test_conflicting_rows_of_one_user_keep_the_real_id_and_the_disabled_global_admin_finding(disabled_first: bool) -> None:
+def test_conflicting_rows_of_one_user_keep_the_real_id_and_the_disabled_global_admin_finding(
+    disabled_first: bool, annotated: bool
+) -> None:
     payloads = _admin_payloads()
     users = payloads["identity"]["users"]["value"]
     enabled = users[0]
-    disabled = {**enabled, "accountEnabled": False, "displayName": "Fixture person renamed"}
+    if annotated:
+        # An annotation sorts the enabled row first by content: it must not pick a winner that hides the disabled row.
+        enabled = {"@odata.type": "#microsoft.graph.user", **enabled}
+    disabled = {**users[0], "accountEnabled": False, "displayName": "Fixture person renamed"}
     users[0:1] = [disabled, enabled] if disabled_first else [enabled, disabled]
     snapshot, findings = _admin_run(payloads)
-    records = [record for record in snapshot["users"]["records"] if record["id"].startswith(enabled["id"])]
-    assert [record["id"] for record in records] == [enabled["id"]]
-    assert f"identity:global_admin_disabled:{enabled['id']}" in {finding["id"] for finding in findings}
+    records = [record for record in snapshot["users"]["records"] if record["id"] == enabled["id"]]
+    assert sorted(record["enabled"] for record in records) == [False, True]
+    assert len({record["key"] for record in records}) == 2
+    assert all(record["id"] == enabled["id"] for record in snapshot["users"]["records"] if record["id"].startswith(enabled["id"]))
+    finding = next(f for f in findings if f["id"] == f"identity:global_admin_disabled:{enabled['id']}")
+    disabled_key = next(record["key"] for record in records if record["enabled"] is False)
+    cited = {ref["record_key"] for ref in finding["evidence_refs"] if ref.get("artifact_path") == "normalized/users.json"}
+    assert disabled_key in cited
     coverage = _coverage(snapshot, "identity.users")
     assert coverage["complete"] is False
-    assert {"code": "conflicting_rows", "field": "id", "conflicting_ids": 1, "dropped_rows": 1} in coverage["issues"]
+    assert {"code": "conflicting_rows", "field": "id", "conflicting_ids": 1, "conflicting_rows": 2} in coverage["issues"]
+
+
+@pytest.mark.parametrize("second_first", [False, True], ids=["first_assignment_first", "second_assignment_first"])
+def test_role_assignments_sharing_an_id_keep_every_administrator_and_their_findings(second_first: bool) -> None:
+    payloads = _admin_payloads()
+    assignments = payloads["identity"]["roleAssignments"]["value"]
+    assignments[1]["id"] = assignments[0]["id"]
+    if second_first:
+        assignments[0], assignments[1] = assignments[1], assignments[0]
+    for user in payloads["identity"]["users"]["value"][:2]:
+        user["accountEnabled"] = False
+    snapshot, findings = _admin_run(payloads)
+    shared = [record for record in snapshot["role_assignments"]["records"] if record["id"] == "effadm-ra-1"]
+    assert sorted(record["principal_id"] for record in shared) == ["effadm-user-01", "effadm-user-02"]
+    admins = {r["principal_id"]: r for r in snapshot["effective_admin_set"]["records"] if r.get("principal_id")}
+    by_key = {record["key"]: record for record in snapshot["role_assignments"]["records"]}
+    for principal in ("effadm-user-01", "effadm-user-02"):
+        assert admins[principal]["global_administrator"] is True
+        cited = [ref["key"] for role in admins[principal]["roles"] for ref in role["records"]
+                 if ref["section"] == "role_assignments"]
+        assert cited and all(by_key[key]["principal_id"] == principal for key in cited)
+        assert f"identity:global_admin_disabled:{principal}" in {finding["id"] for finding in findings}
+    assert _coverage(snapshot, "identity.roleAssignments")["complete"] is False
+
+
+@pytest.mark.parametrize("guest_first", [False, True], ids=["member_first", "guest_first"])
+def test_a_conflicting_guest_row_of_an_administrator_raises_the_guest_finding(guest_first: bool) -> None:
+    payloads = _admin_payloads()
+    users = payloads["identity"]["users"]["value"]
+    member = users[0]
+    guest = {**member, "userType": "Guest", "displayName": "Fixture guest"}
+    users[0:1] = [guest, member] if guest_first else [member, guest]
+    snapshot, findings = _admin_run(payloads)
+    admin = next(r for r in snapshot["effective_admin_set"]["records"] if r.get("principal_id") == member["id"])
+    assert admin["is_guest"] is True
+    assert f"identity:guest_with_privileged_role:{member['id']}" in {finding["id"] for finding in findings}
+
+
+@pytest.mark.parametrize("unregistered_first", [False, True], ids=["registered_first", "unregistered_first"])
+def test_a_conflicting_unregistered_row_of_a_global_admin_raises_the_mfa_finding(unregistered_first: bool) -> None:
+    payloads = _admin_payloads()
+    rows = payloads["auth_methods"]["userRegistrationDetails"]["value"]
+    registered = rows[0]
+    unregistered = {**registered, "isMfaRegistered": False}
+    rows[0:1] = [unregistered, registered] if unregistered_first else [registered, unregistered]
+    baseline = {finding["id"] for finding in _admin_run(_admin_payloads())[1]}
+    _snapshot_, findings = _admin_run(payloads)
+    raised = {finding["id"] for finding in findings} - baseline
+    assert any(registered["id"] in finding_id for finding_id in raised), raised
 
 
 def test_an_identical_repeat_of_a_user_row_changes_nothing() -> None:
@@ -368,3 +432,46 @@ def test_sixty_thousand_rows_sharing_keys_are_kept_apart_in_well_under_a_second(
     assert len({finding["id"] for finding in unique}) == len(unique) == 60_000
     # About a quarter of a second each here; the quadratic lookup took 35 seconds.
     assert keys_elapsed < 1.0 and ids_elapsed < 1.0, (keys_elapsed, ids_elapsed)
+
+
+@pytest.mark.parametrize("malformed", [None, "x.example", 7, ["x.example"], {}],
+                         ids=["null", "string", "number", "list", "empty_object"])
+@pytest.mark.parametrize("violation_first", [True, False], ids=["violation_first", "malformed_first"])
+def test_a_sibling_that_is_not_an_object_does_not_hide_a_forwarding_violation(
+    tmp_path: Path, malformed: Any, violation_first: bool
+) -> None:
+    from auditex.rule_assessment import assess_run
+
+    violation = {"DomainName": "partner.example", "AutoForwardEnabled": True}
+    rows = [violation, malformed] if violation_first else [malformed, violation]
+    result = assess_run(_remote_domain_run(tmp_path, rows), policies=["MS.EXO.1.1v2"])
+    assert result["policies"][0]["rule_precheck"]["cell"] == "flag_bad"
+    section = result["projection"]["sections"]["remote_domains"]
+    assert section["status"] == "not_collected"
+    assert section["rule_view"] == "adapter"
+
+
+@pytest.mark.parametrize("malformed", [None, "x.example", 7, ["x.example"]], ids=["null", "string", "number", "list"])
+def test_a_sibling_that_is_not_an_object_among_clear_rows_reads_not_assessed_with_the_gap(
+    tmp_path: Path, malformed: Any
+) -> None:
+    from auditex.rule_assessment import assess_run
+
+    rows = [{"DomainName": "partner.example", "AutoForwardEnabled": False}, malformed]
+    result = assess_run(_remote_domain_run(tmp_path, rows), policies=["MS.EXO.1.1v2"])
+    assert result["policies"][0]["rule_precheck"]["cell"] == "flag_unusable"
+    assert result["projection"]["sections"]["remote_domains"]["rule_view"] == "adapter"
+
+
+@pytest.mark.parametrize("global_first", [False, True], ids=["other_first", "global_first"])
+def test_a_conflicting_global_administrator_role_definition_row_is_never_hidden(global_first: bool) -> None:
+    payloads = _admin_payloads()
+    definitions = payloads["identity"]["roleDefinitions"]["value"]
+    ga = next(row for row in definitions if row["displayName"] == "Global Administrator")
+    custom = {**ga, "id": "11111111-2222-4333-8444-555555555555", "displayName": "Global Administrator"}
+    other = {**custom, "displayName": "Helpdesk Administrator"}
+    definitions.extend([custom, other] if global_first else [other, custom])
+    payloads["identity"]["roleAssignments"]["value"][0]["roleDefinitionId"] = custom["id"]
+    snapshot, _findings = _admin_run(payloads)
+    admin = next(r for r in snapshot["effective_admin_set"]["records"] if r.get("principal_id") == "effadm-user-01")
+    assert admin["global_administrator"] is True

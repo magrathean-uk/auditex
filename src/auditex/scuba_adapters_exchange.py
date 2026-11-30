@@ -14,14 +14,16 @@ from auditex.scuba_projection import (
 )
 
 
-def _exchange_rows(bundle: Bundle, operation: str) -> list[dict[str, Any]]:
+def _exchange_rows(bundle: Bundle, operation: str, *, keep_malformed: bool = False) -> list[Any]:
     """Read health-checked rows for EXO 1.1, 6.1, 6.2 and 7.1 without projecting message content."""
-    return bundle.operation('exchange_policy', operation)
+    return bundle.operation('exchange_policy', operation, keep_malformed=keep_malformed)
 
 
 def remote_domains(bundle: Bundle) -> list[dict[str, Any]]:
     """Project the domain and forwarding flag read by MS.EXO.1.1 without names or other remote-domain settings."""
-    rows = _exchange_rows(bundle, 'remoteDomains')
+    # A row that is not an object (null, a string, a number, a list) is kept as a sibling to mark unusable, never a
+    # reason to withhold the rows beside it (M365-REPLAY-REPAIR2).
+    rows = _exchange_rows(bundle, 'remoteDomains', keep_malformed=True)
     if not rows:
         # An empty list proves nothing about forwarding: the section is withheld. The kind is one the assessment
         # schema names, so the diagnostic validates (M365-REPLAY-DEFECTS 3).
@@ -34,10 +36,11 @@ def remote_domains(bundle: Bundle) -> list[dict[str, Any]]:
             bundle.known_fields(row, {'Name', 'DomainName', 'TrustedMailOutboundEnabled', 'AutoReplyEnabled',
                                       'AutoForwardEnabled', 'source_name', 'key', 'kind'})
         except Unavailable as exc:
-            # A malformed row must not hide a confirmed violation on a sibling (M365-REPLAY-REPAIR): it is passed on as
-            # an empty object, which the rule reads as unusable, so a labelled forwarding domain still reads not met and
-            # otherwise the policy reads not assessed. The marker fails the model's shape gate, so the model view is
-            # withheld with the diagnostic while the rule view keeps the valid rows (``rule_view: adapter``).
+            # A malformed row (an object without the fields, or not an object at all) must not hide a confirmed
+            # violation on a sibling (M365-REPLAY-REPAIR, M365-REPLAY-REPAIR2): it is passed on as an empty object,
+            # which the rule reads as unusable, so a labelled forwarding domain still reads not met and otherwise the
+            # policy reads not assessed. The marker fails the model's shape gate, so the model view is withheld with
+            # the diagnostic while the rule view keeps the valid rows (``rule_view: adapter``).
             unusable = unusable or exc
             result.append({})
             continue
