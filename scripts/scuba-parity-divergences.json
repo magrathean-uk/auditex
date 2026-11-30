@@ -13,7 +13,8 @@
     "parity-triage-aad": "SCuBA parity sweep triage, AAD block D2000-D2199 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
     "parity-t4": "SCuBA parity triage wave T4 (SharePoint, Teams, Power Platform, Power BI; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe, or a decision in the value-rules spec); the rows text below gives the reason and the evidence",
     "parity-t2": "SCuBA parity triage wave T2 (Exchange Online and DNS policies MS.EXO.*; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence",
-    "parity-triage-securitysuite": "SCuBA parity sweep triage, Security Suite block D2400-D2599 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold"
+    "parity-triage-securitysuite": "SCuBA parity sweep triage, Security Suite block D2400-D2599 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
+    "parity-triage-gmail": "SCuBA parity triage wave T5 (Google Workspace Gmail, DNS rows 2.1, 3.1, 4.1 to 4.4, and the Gmail settings and event rows that stayed open; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants; the rows text gives the reason and the evidence (ScubaGoggles rego/Gmail.rego and provider.py at the pinned commit 08a08ce1, with the minimised tenant as seed 7102 and its index)"
   },
   "rows": {
     "gws-design": {
@@ -81,6 +82,21 @@
       "D2403": "a custom anti-phish policy that could qualify exists while the exported rule list is empty (which can also mean a failed command), so whether it applies to anyone is unknown; ScubaGear passes on the default policy and does not weigh the unscoped custom one (widens D95, which holds only the Fail side)",
       "D2404": "a Security Suite list section (accepted_domains, protection_policy_rules, the anti-malware or anti-spam lists) holding null or text: no Exchange cmdlet returns it, so the sample path cannot carry that tenant (lane B classes it not_expressible) and only a hand-edited export holds it; ScubaGear iterates nothing and answers Fail, Auditex reads the section as unusable (as D14, which holds only the Pass side of 1.1 and 6.1)",
       "D2405": "a protection or anti-spam rule whose State is neither Enabled nor Disabled: ScubaGear treats anything but Enabled as inactive (SecuritySuiteConfig.rego:850-857) and goes on to Fail; Auditex cannot tell whether the rule is active and does not assess (as D47, which does not list 6.2)"
+    },
+    "parity-triage-gmail": {
+      "D2800": "A domain whose DNS read failed (resolver_error, so the collector marks the section incomplete): Auditex reads it as unknown and, with no violation among the domains it did read, answers not_assessed (design 8.4: a resolver failure is unknown, never a missing record). ScubaGoggles' DNS client turns a failed query into an empty answer, so SPF and DKIM read as absent and the policy fails; for DMARC its tree walk (provider.py:486-569) goes on to the parent domain after a failed author-level query and can read the parent's record, so the same state can pass (4.4, reproducer seed 7102 index 1714). Reproducers seed 7102 index 5 (GMAIL.2.1), 8 (3.1 and 4.4), 443 (4.4, resolver_error)",
+      "D2801": "The DNS section was never collected (gws_dns is a not_collected marker): ScubaGoggles has no collection step to skip, so its offline driver serves every DNS query an empty answer and each domain fails; Auditex does not judge a section it never received (design 8.3 D10) and answers not_assessed. The state is a fact about the collection, not about the tenant, and ScubaGoggles' input cannot hold it. Reproducer seed 7102 index 31",
+      "D2802": "DKIM: ScubaGoggles queries the selectors google, selector1 and selector2 in turn and stops at the first selector that returns any TXT answer, whatever the answer says (provider.py:417-440, the test is len(answers) == 0); Gmail.rego:120-123 then wants v=DKIM1; in what it kept. A non-DKIM answer at google (for example k=rsa; p=... with no v tag) therefore hides a valid v=DKIM1; record at selector1 or selector2 and the domain fails. Auditex reads all three pinned selectors, so a tenant that publishes a DKIM record at any of them is met. Reproducer seed 7102 index 165",
+      "D2803": "SPF recognised by case-sensitive string tests where RFC 7208 reads the record: a TXT record is an SPF record when it starts with v=spf1 followed by a space or the end (RFC 7208 4.5, case-insensitive), so V=SPF1 -all is one record and v=spf1x ~all is not an SPF record at all; the final all is read case-insensitively (RFC 7208 12) and modifiers such as exp= may follow it (RFC 7208 4.6.1). ScubaGoggles keeps every answer that starts with the lower-case text v=spf1 (provider.py:383) and tests endswith(record, \"-all\") (Gmail.rego:171), so it counts v=spf1x as a second record, drops V=SPF1, and fails -ALL and -all followed by exp=. Reproducers seed 7102 index 1 (v=spf1x), 14 (V=SPF1), 265 (-ALL), 26 (exp= after -all)",
+      "D2804": "SPF records that receivers cannot evaluate pass: ScubaGoggles passes any record that ends in -all or contains the text redirect (Gmail.rego:167-172). Auditex parses the record as RFC 7208 4.6 to 7 do and fails what is not a usable policy: an unknown mechanism, an out-of-range CIDR or IP address, a malformed macro, an empty label in a domain-spec, an empty redirect= or exp=, a second redirect=, a version token such as v=spf1-garbage (not an SPF record), a record with +all or a non-final all, and a redirect= text inside another term (include:redirect.example.com +all). Each of these makes a receiver return permerror or accept everything. Reproducers seed 7102 index 0 (ip4:300.1.1.1), 357 (foo:bar), 6 (include:redirect.example.com +all), 143 (+all with redirect=)",
+      "D2805": "A DMARC record whose rua or ruf URI carries mailto header fields (mailto:?subject=x or mailto:?to=a@example.com, RFC 6068 2; a valid RFC 7489 6.4 dmarc-uri) is discarded whole by ScubaGoggles: _parse_dmarc_record rejects any tag with more than one equals sign (provider.py:476-479), so the author-level record counts as absent, the tree walk finds nothing and the domain fails 4.1, 4.2 and 4.4. Auditex reads the tag as an RFC 7489 6.4 URI list, so the record exists and the other tags are judged. Reproducers seed 7102 index 97 (?subject=), 103 (?to=)",
+      "D2806": "DMARC policy values compared case-sensitively: Gmail.rego:293 and 306 look for the text ;p=reject; (and ;sp=reject;) in the record, so p=REJECT fails. The policy values are RFC 7489 6.4 ABNF literals, which are case-insensitive (RFC 5234 2.3); Auditex reads p=REJECT as reject. Reproducer seed 7102 index 2775 (GMAIL.4.2)",
+      "D2807": "The CISA DMARC reporting address compared case-sensitively: Gmail.rego:349 tests contains(Rdata, \"mailto:reports@dmarc.cyber.dhs.gov\") on the raw record, so rua=MAILTO:reports@DMARC.Cyber.DHS.gov fails. The mailto scheme and the host part are case-insensitive (RFC 3986 3.1 and 3.2.2, RFC 5321 2.4 for the domain); Auditex matches them in any case and keeps the local part exact. Reproducers seed 7102 index 0 and 539 (GMAIL.4.3)",
+      "D2808": "GMAIL.4.4 counts every comma-separated item that starts with mailto: as a reporting address, whether or not it names a recipient (Gmail.rego:391-426): mailto:,mailto: with an empty ruf, mailto:b (no domain), an unencoded domain literal (mailto:a@[192.0.2.1], RFC 6068 2 wants the brackets percent-encoded) and a percent-decoded byte that is not valid text all pass. Auditex counts only URIs that name a valid recipient (RFC 6068, RFC 5322 addr-spec), so the policy fails there. Reproducers seed 7102 index 1358 (empty mailto:), 690 (mailto:b), 2031 (domain literal), 315 (%FF)",
+      "D2809": "GMAIL.4.4 counts recipients, ScubaGoggles counts URIs: one mailto URI with two percent-encoded recipients (mailto:a@example.com%2Cb@example.org, RFC 6068 2) is two reporting addresses to Auditex and one to ScubaGoggles, which splits the tag on commas only (Gmail.rego:391-426). Reproducer seed 7102 index 1012",
+      "D2810": "GMAIL.7.5 (protect your Groups from inbound emails spoofing your domain) reads the GMAIL.7.3 field: Gmail.rego:978 takes detectDomainSpoofingFromUnauthenticatedSenders where the baseline names the Groups setting (detectGroupsSpoofing, a field the pinned policy_api.py:255 knows). With no Groups setting in the policy rows Auditex has nothing to read and answers not_assessed (design 8.3 D2), while ScubaGoggles judges the 7.3 field and can fail. Same defect as D4, here for the absent-setting cell. Reproducer seed 7102 index 192",
+      "D2811": "A unit that holds the service status but no value of its own: Auditex judges the value the unit inherits from the top unit (storage rule or spam-override rule with its rule state), so a violating top-level value under a unit with Gmail on is not_met. ScubaGoggles' parser adds the enabled flag only to a unit that has its own section (gmail_rules_parser.py:44-69) and the Rego loops over each unit's own settings (Gmail.rego:1560-1680), so it judges no unit and passes; same reading as D21 (design 8.3a), here for the three rule-state policies. Reproducers seed 7102 index 170 (GMAIL.17.1), 1328 (18.1), 2847 (18.2)",
+      "D2812": "An event value outside the pinned values (the collector writes the string unrecognised): ScubaGoggles flags only new_value == \"false\" for AttachmentDeepScanningSettingsProto deep_scanning_enabled (Gmail.rego:1505-1519), so any other string passes; Auditex reads a value outside its good and bad values as unusable, not compliant. Same class as D3201 (T7) for the Gmail event policy. Reproducers seed 7102 index 2 and 44"
     }
   },
   "entries": [
@@ -18808,6 +18824,423 @@
       "policy_id": "MS.SECURITYSUITE.6.2v1",
       "reason_codes": [
         "data_unusable_rule_state"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2800",
+      "id": "D2800",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.2.1v1",
+      "reason_codes": [
+        "data_unavailable_dns_read_incomplete",
+        "data_unavailable_resolver_error"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2800",
+      "id": "D2800",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.3.1v1",
+      "reason_codes": [
+        "data_unavailable_dns_read_incomplete",
+        "data_unavailable_resolver_error"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2800",
+      "id": "D2800",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.4.1v1",
+      "reason_codes": [
+        "data_unavailable_dns_read_incomplete",
+        "data_unavailable_resolver_error"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2800",
+      "id": "D2800",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.4.2v1",
+      "reason_codes": [
+        "data_unavailable_dns_read_incomplete",
+        "data_unavailable_resolver_error"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2800",
+      "id": "D2800",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.4.3v1",
+      "reason_codes": [
+        "data_unavailable_dns_read_incomplete",
+        "data_unavailable_resolver_error"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2800",
+      "id": "D2800",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.4.4v1",
+      "reason_codes": [
+        "data_unavailable_dns_read_incomplete",
+        "data_unavailable_resolver_error"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2801",
+      "id": "D2801",
+      "kind": "not_expressible",
+      "policy_id": "GWS.GMAIL.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2801",
+      "id": "D2801",
+      "kind": "not_expressible",
+      "policy_id": "GWS.GMAIL.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2801",
+      "id": "D2801",
+      "kind": "not_expressible",
+      "policy_id": "GWS.GMAIL.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2801",
+      "id": "D2801",
+      "kind": "not_expressible",
+      "policy_id": "GWS.GMAIL.4.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2801",
+      "id": "D2801",
+      "kind": "not_expressible",
+      "policy_id": "GWS.GMAIL.4.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2801",
+      "id": "D2801",
+      "kind": "not_expressible",
+      "policy_id": "GWS.GMAIL.4.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2802",
+      "id": "D2802",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.2.1v1",
+      "reason_codes": [
+        "no_domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2803",
+      "id": "D2803",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.3.1v1",
+      "reason_codes": [
+        "no_domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2804",
+      "id": "D2804",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.3.1v1",
+      "reason_codes": [
+        "domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2805",
+      "id": "D2805",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.4.1v1",
+      "reason_codes": [
+        "no_domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2805",
+      "id": "D2805",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.4.2v1",
+      "reason_codes": [
+        "no_domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2805",
+      "id": "D2805",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.4.4v1",
+      "reason_codes": [
+        "no_domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2806",
+      "id": "D2806",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.4.2v1",
+      "reason_codes": [
+        "no_domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2807",
+      "id": "D2807",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.4.3v1",
+      "reason_codes": [
+        "no_domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2808",
+      "id": "D2808",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.4.4v1",
+      "reason_codes": [
+        "domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2809",
+      "id": "D2809",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.4.4v1",
+      "reason_codes": [
+        "no_domain_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-gmail D2810",
+      "id": "D2810",
+      "kind": "upstream_bug",
+      "policy_id": "GWS.GMAIL.7.5v1",
+      "reason_codes": [
+        "data_unavailable_setting_absent"
+      ]
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2811",
+      "id": "D2811",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.17.1v1",
+      "reason_codes": [
+        "unit_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2811",
+      "id": "D2811",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.18.1v1",
+      "reason_codes": [
+        "unit_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2811",
+      "id": "D2811",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.18.2v1",
+      "reason_codes": [
+        "unit_violates"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-gmail D2812",
+      "id": "D2812",
+      "kind": "intended",
+      "policy_id": "GWS.GMAIL.16.1v1",
+      "reason_codes": [
+        "data_unusable_event_value"
       ]
     }
   ]
