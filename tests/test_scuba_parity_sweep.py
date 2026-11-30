@@ -523,6 +523,31 @@ def test_m365_views_mark_export_only_sections_and_never_fall_back_to_the_demo_te
     assert "remoteDomains" not in views.sample["exchange_policy"]
 
 
+def test_m365_views_mark_the_licence_and_accepted_domains_the_sample_path_cannot_derive() -> None:
+    raw = {**RAW, "provider": "m365", "count": 4}
+    spec = parse_parity_spec(raw)
+    pmodel.load_builders()
+    render = sweep.module_renderer("m365")
+    pools = load_pools("m365")
+    # The sample derives defender_license from the two Defender reads: a read no cmdlet returns leaves it unknown there.
+    model = pmodel.build_model(spec, 1, pools)
+    model.sections["defender_license"] = True
+    model.sections["atp_policy_for_o365"] = None
+    assert {"atp_policy_for_o365", "defender_license"} <= render(model).export_only
+    model = pmodel.build_model(spec, 1, pools)
+    model.sections["atp_policy_rules"] = [{"Identity": "x"}]
+    assert "defender_license" not in render(model).export_only
+    # The collector projection withholds accepted domains on a missing text field or on one Name used twice.
+    for rows in ([{"Name": "a.example"}], [{"Name": "a.example", "DomainName": None}],
+                 [{"Name": "a.example", "DomainName": "a.example"}, {"Name": "a.example", "DomainName": "b.example"}]):
+        model = pmodel.build_model(spec, 1, pools)
+        model.sections["accepted_domains"] = rows
+        assert "accepted_domains" in render(model).export_only
+    model = pmodel.build_model(spec, 1, pools)
+    model.sections["accepted_domains"] = [{"Name": "a.example", "DomainName": "a.example"}]
+    assert "accepted_domains" not in render(model).export_only
+
+
 def test_gws_marks_policies_model_only_when_a_two_step_row_breaks_the_raw_read() -> None:
     sections = {"gws_policies": {"complete": True, "policies": []}}
     bad = {"type": "ADMIN", "policyQuery": {"orgUnit": "orgUnits/root-ou", "sortOrder": 1},
