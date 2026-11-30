@@ -2382,7 +2382,8 @@ def build_google_findings(
     # The external-principal rules need the set of internal domains. When it is missing or limited to the
     # --domain label that is reported, never a silent clean result.
     external_inputs = [
-        (section, collector, records[0])
+        # The first record by its stable key, so reordering a list never changes which record is cited.
+        (section, collector, min(records, key=lambda record: str(record.get("key") or record.get("id") or "")))
         for section, collector in (
             ("google_group_members", "google_directory"),
             ("google_mailbox_settings", "google_gmail_settings"),

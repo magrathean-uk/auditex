@@ -439,68 +439,152 @@ def test_more_than_five_super_admins_give_the_sprawl_finding_and_a_valid_bundle(
 
 # GWS-R4: round 4 planted a second calendar's id onto a calendar (``calendars.id`` collision). Both calendars carried
 # the same domain-wide ACL, so their two ACL rows became identical and collapsed as a replay: one open medium
-# ``google.calendar_domain_acl`` finding disappeared with exit 0 and a valid bundle.
+# ``google.calendar_domain_acl`` finding disappeared with exit 0 and a valid bundle. An ACL (or a group member or
+# setting) joins its parent only by that id, so whose row it is cannot be known: the run reports the collision as a
+# collector issue naming the id, the read for it partial and exit 1, and the finding on the id is raised once, as
+# two users sharing an id are reported (GWS-R1). Two reads of one parent are no collision.
 DOMAIN_READER = {"id": "domain:example.com", "role": "reader", "scope": {"type": "domain", "value": "example.com"}}
 SHARED_ID = "cal-1@example.com"
 
 
-def _calendar_posture(calendars: list[dict[str, Any]], acls: list[dict[str, Any]]) -> dict[str, Any]:
+def _calendar_posture(
+    calendars: list[dict[str, Any]], acls: list[dict[str, Any]], resources: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     return {"google_calendar_posture": {
-        "calendarResources": {"value": []},
+        "calendarResources": {"value": resources or []},
         "calendars": {"value": calendars},
         "calendarAcls": {"value": acls},
         "calendarAclsErrors": {"value": []},
     }}
 
 
-def test_two_calendars_sharing_an_id_each_keep_their_domain_acl_finding(tmp_path: Path) -> None:
+def _issue(run_dir: Path, finding_id: str) -> dict[str, Any] | None:
+    return next((item for item in _findings(run_dir) if item["id"] == finding_id), None)
+
+
+def _coverage(run_dir: Path) -> list[dict[str, Any]]:
+    lines = (run_dir / "index" / "coverage.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line.strip()]
+
+
+def test_two_calendars_sharing_an_id_report_the_collision_and_raise_the_domain_acl_finding_once(tmp_path: Path) -> None:
     calendars = [
         {"accessRole": "owner", "id": SHARED_ID, "summary": "Operations calendar one"},
         {"accessRole": "owner", "id": SHARED_ID, "summary": "Operations calendar two"},
     ]
     acls = [{"calendarId": SHARED_ID, **DOMAIN_READER}, {"calendarId": SHARED_ID, **DOMAIN_READER}]
     rc, run_dir = _run(tmp_path, _sample(**_calendar_posture(calendars, acls)))
-    assert rc == 0
+    assert rc == 1
     _assert_valid_with_pack(tmp_path, run_dir)
-    domain = sorted(item["id"] for item in _findings(run_dir) if item["rule_id"] == "google.calendar_domain_acl")
-    assert len(domain) == 2 and len(set(domain)) == 2
-    assert {item["returned_value"]["calendar"] for item in _findings(run_dir)
-            if item["rule_id"] == "google.calendar_domain_acl"} == {SHARED_ID}
+    issue = _issue(run_dir, "google.collector_issue:google_calendar_posture:calendar-acls")
+    assert issue is not None and issue["returned_value"]["objects"] == [SHARED_ID]
+    assert [row["status"] for row in _coverage(run_dir) if row["name"] == f"calendarAcls:{SHARED_ID}"] == ["partial"]
+    domain = [item for item in _findings(run_dir) if item["rule_id"] == "google.calendar_domain_acl"]
+    assert len(domain) == 1 and domain[0]["returned_value"]["calendar"] == SHARED_ID
     assert len(_records(run_dir, "google_calendars")) == 2
 
 
-def test_a_replayed_acl_row_on_one_calendar_still_collapses_to_one_finding() -> None:
-    snapshot = _snapshot(**_calendar_posture(
+def test_a_room_listed_as_a_resource_and_as_a_calendar_is_one_calendar(tmp_path: Path) -> None:
+    resources = [{"resourceId": "room-1", "resourceEmail": SHARED_ID, "resourceName": "Board Room"}]
+    calendars = [{"id": SHARED_ID, "summary": "Board Room"}]
+    acls = [{"calendarId": SHARED_ID, **DOMAIN_READER}] * 2
+    rc, run_dir = _run(tmp_path, _sample(**_calendar_posture(calendars, acls, resources)))
+    assert rc == 0
+    _assert_valid_with_pack(tmp_path, run_dir)
+    assert _issue(run_dir, "google.collector_issue:google_calendar_posture:calendar-acls") is None
+    assert [item["rule_id"] for item in _findings(run_dir)].count("google.calendar_domain_acl") == 1
+
+
+def test_two_resources_with_different_resource_ids_sharing_an_address_are_a_collision() -> None:
+    from auditex.google_workspace.normalize import shared_parent_rows
+
+    resources = [{"resourceId": "room-1", "resourceEmail": SHARED_ID}, {"resourceId": "room-2", "resourceEmail": SHARED_ID}]
+    rows = shared_parent_rows(_calendar_posture([{"id": SHARED_ID}], [], resources), [])
+    assert [(row["collector"], row["name"], row["status"]) for row in rows] == [
+        ("google_calendar_posture", f"calendarAcls:{SHARED_ID}", "partial")
+    ]
+    # Two reads of one resource (one resource id) are one calendar, whatever else differs.
+    resources[1]["resourceId"] = "room-1"
+    assert shared_parent_rows(_calendar_posture([], [], resources), []) == []
+
+
+def test_a_replayed_calendar_and_acl_row_still_collapse_to_one_finding() -> None:
+    from auditex.google_workspace.normalize import shared_parent_rows
+
+    payloads = _calendar_posture(
         [{"id": SHARED_ID, "summary": "Only"}, {"id": SHARED_ID, "summary": "Only"}],
         [{"calendarId": SHARED_ID, **DOMAIN_READER}] * 3,
-    ))
+    )
+    assert shared_parent_rows(payloads, []) == []
+    snapshot = _snapshot(**payloads)
     assert len(snapshot["google_calendar_acls"]["records"]) == 1
     rules = [item["rule_id"] for item in build_google_findings(snapshot)]
     assert rules.count("google.calendar_domain_acl") == 1
 
 
-def test_more_identical_acl_rows_than_calendars_sharing_the_id_keep_one_per_calendar() -> None:
-    snapshot = _snapshot(**_calendar_posture(
-        [{"id": SHARED_ID, "summary": "One"}, {"id": SHARED_ID, "summary": "Two"}],
-        [{"calendarId": SHARED_ID, **DOMAIN_READER}] * 3,
-    ))
-    keys = [row["key"] for row in snapshot["google_calendar_acls"]["records"]]
-    assert len(keys) == len(set(keys)) == 2
-
-
-def test_two_groups_sharing_an_address_each_keep_their_settings_and_member_findings(tmp_path: Path) -> None:
-    groups = [
-        {"id": "g-1", "email": "team@example.com", "name": "Team one"},
-        {"id": "g-2", "email": "team@example.com", "name": "Team two"},
-    ]
-    setting = {"email": "team@example.com", "whoCanJoin": "ANYONE_CAN_JOIN"}
+def _group_sample(groups: list[dict[str, Any]]) -> dict[str, Any]:
     member = {"groupEmail": "team@example.com", "id": "m-1", "email": "guest@partner.test", "type": "USER"}
+    setting = {"email": "team@example.com", "whoCanJoin": "ANYONE_CAN_JOIN"}
     sample = _sample(groups=groups)
     sample["google_directory"]["groupMembers"] = {"value": [member, dict(member)]}
     sample["google_groups_settings"] = {"groupSettings": {"value": [setting, dict(setting)]}}
-    rc, run_dir = _run(tmp_path, sample)
+    return sample
+
+
+def test_two_groups_sharing_an_address_report_the_collision_and_raise_each_finding_once(tmp_path: Path) -> None:
+    rc, run_dir = _run(tmp_path, _group_sample([
+        {"id": "g-1", "email": "team@example.com", "name": "Team one"},
+        {"id": "g-2", "email": "team@example.com", "name": "Team two"},
+    ]))
+    assert rc == 1
+    _assert_valid_with_pack(tmp_path, run_dir)
+    for finding_id in ("google.collector_issue:google_directory:group-members",
+                       "google.collector_issue:google_groups_settings:group-settings"):
+        issue = _issue(run_dir, finding_id)
+        assert issue is not None and issue["returned_value"]["objects"] == ["team@example.com"]
+    rules = [item["rule_id"] for item in _findings(run_dir)]
+    assert rules.count("google.group_anyone_can_join") == 1
+    assert rules.count("google.group_external_member") == 1
+
+
+def test_two_reads_of_one_group_with_different_member_counts_are_one_group(tmp_path: Path) -> None:
+    rc, run_dir = _run(tmp_path, _group_sample([
+        {"id": "g-1", "email": "team@example.com", "name": "Team", "directMembersCount": "3"},
+        {"id": "g-1", "email": "team@example.com", "name": "Team", "directMembersCount": "4"},
+    ]))
     assert rc == 0
     _assert_valid_with_pack(tmp_path, run_dir)
+    assert not [item for item in _findings(run_dir) if item["rule_id"] == "google.collector_issue"]
     rules = [item["rule_id"] for item in _findings(run_dir)]
-    assert rules.count("google.group_anyone_can_join") == 2
-    assert rules.count("google.group_external_member") == 2
+    assert rules.count("google.group_anyone_can_join") == 1
+    assert rules.count("google.group_external_member") == 1
+
+
+def test_a_large_bucket_of_colliding_records_is_kept_apart_in_linear_time() -> None:
+    import time
+
+    from auditex.google_workspace.normalize import _distinct_record_keys
+
+    # The review of GWS-R4 timed the old scan of every earlier digest under a key: 4,000 to 8,000 rows nearly
+    # quadrupled. 30,000 rows took about 9 s with it and take well under a second with a set.
+    records = [{"kind": "google_drive_file", "key": "google_drive_file:f", "id": "f", "n": n} for n in range(30_000)]
+    started = time.perf_counter()
+    kept = _distinct_record_keys("google_drive_files", records + records[:10])
+    assert time.perf_counter() - started < 3.0
+    assert len(kept) == len({row["key"] for row in kept}) == 30_000
+
+
+def test_the_internal_domains_citation_does_not_follow_list_order() -> None:
+    acls = [
+        {"calendarId": "b@example.com", "id": "user:x@partner.test", "role": "reader",
+         "scope": {"type": "user", "value": "x@partner.test"}},
+        {"calendarId": "a@example.com", "id": "user:y@partner.test", "role": "reader",
+         "scope": {"type": "user", "value": "y@partner.test"}},
+    ]
+
+    def cited(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        findings = build_google_findings(_snapshot(**_calendar_posture([], rows)))
+        return next(item for item in findings if item["rule_id"] == "google.internal_domains_unknown")["evidence_refs"]
+
+    assert cited(acls) == cited(acls[::-1])
+    assert cited(acls)[0]["record_key"] == "google_calendar_acl:a@example.com:user:y@partner.test"

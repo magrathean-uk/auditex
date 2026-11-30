@@ -1859,6 +1859,59 @@ class GoogleGroupsSettingsCollector:
         )
 
 
+# Two parents (calendars, groups) that share the one id their child rows (ACLs, members, settings) join them by: the
+# children cannot be told apart, so that id's read is incomplete, never silently merged or counted twice (GWS-R4).
+SHARED_PARENT_ERROR_CLASS = "malformed_response"
+SHARED_CALENDAR_ERROR = "Two or more calendars share this calendar id, so its ACL rows cannot be told apart."
+SHARED_GROUP_ERROR = "Two or more Directory groups share this group address, so its {rows} cannot be told apart."
+
+
+def calendar_resource_address(resource: dict[str, Any]) -> str:
+    """The calendar id a calendar resource's ACL is read under: its address, as a room's calendar is listed."""
+    return str(resource.get("resourceEmail") or resource.get("id") or resource.get("resourceId") or "")
+
+
+def _parent_identity(row: dict[str, Any], *fields: str) -> tuple[str, str]:
+    """A parent's stable identity: its first stable id field, else its whole content (a row with no id at all)."""
+    for name in fields:
+        if row.get(name) not in (None, ""):
+            return name, str(row[name])
+    return "row", json.dumps(row, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
+
+
+def shared_calendar_ids(resources: Any, calendars: Any) -> list[str]:
+    """Calendar ids that two or more different calendars share once the two inventories are reconciled (GWS-R4).
+
+    A room is listed both as a calendar resource and, under its address, as a calendar: those two entries are one
+    calendar. Resources are told apart by their stable resource id, so two reads of one resource are one calendar
+    whatever else differs. Calendar-list entries carry only the id itself, so two different entries under one id
+    are two calendars and an identical repeat is one. The id is an opaque join key, compared exactly (GWS-R1)."""
+    by_resource: dict[str, set[tuple[str, str]]] = {}
+    by_entry: dict[str, set[tuple[str, str]]] = {}
+    for resource in resources if isinstance(resources, list) else []:
+        if isinstance(resource, dict) and (address := calendar_resource_address(resource)):
+            by_resource.setdefault(address, set()).add(_parent_identity(resource, "resourceId"))
+    for calendar in calendars if isinstance(calendars, list) else []:
+        if isinstance(calendar, dict) and calendar.get("id") not in (None, ""):
+            by_entry.setdefault(str(calendar["id"]), set()).add(_parent_identity(calendar))
+    return sorted(
+        calendar_id for calendar_id in by_resource.keys() | by_entry.keys()
+        if max(len(by_resource.get(calendar_id, ())), len(by_entry.get(calendar_id, ()))) > 1
+    )
+
+
+def shared_group_addresses(groups: Any) -> list[str]:
+    """Group addresses that two or more Directory groups with different stable ids share (GWS-R4).
+
+    Members and settings join their group only by this address (as the collectors read them). Two reads of one group
+    (one Directory id) are one group, whatever else differs, such as a member count."""
+    owners: dict[str, set[tuple[str, str]]] = {}
+    for group in groups if isinstance(groups, list) else []:
+        if isinstance(group, dict) and (address := str(group.get("email") or group.get("id") or "")):
+            owners.setdefault(address, set()).add(_parent_identity(group, "id"))
+    return sorted(address for address, identities in owners.items() if len(identities) > 1)
+
+
 class GoogleCalendarPostureCollector:
     name = "google_calendar_posture"
     description = (
@@ -1903,9 +1956,12 @@ class GoogleCalendarPostureCollector:
             if calendar_id and calendar_id not in calendar_ids:
                 calendar_ids.append(calendar_id)
         for resource in resources[:top]:
-            calendar_id = str(resource.get("resourceEmail") or resource.get("id") or resource.get("resourceId") or "")
+            calendar_id = calendar_resource_address(resource)
             if calendar_id and calendar_id not in calendar_ids:
                 calendar_ids.append(calendar_id)
+        # An id two calendars share is read once (the API names a calendar only by its id), and its ACLs cannot be
+        # given to either: the read stays visibly incomplete for that id (GWS-R4).
+        shared = set(shared_calendar_ids(resources[:top], calendars[:top]))
 
         acl_rows: list[dict[str, Any]] = []
         acl_errors: list[dict[str, Any]] = []
@@ -1920,6 +1976,8 @@ class GoogleCalendarPostureCollector:
                 subject_scoped=SUBJECT_SCOPE_ADMIN,
             )
             coverage_row = next((row for row in reversed(coverage) if row.get("name") == f"calendarAcls:{calendar_id}"), None)
+            if calendar_id in shared and isinstance(coverage_row, dict) and coverage_row.get("status") == "ok":
+                coverage_row.update(status="partial", error_class=SHARED_PARENT_ERROR_CLASS, error=SHARED_CALENDAR_ERROR)
             if isinstance(coverage_row, dict) and coverage_row.get("status") != "ok":
                 acl_errors.append(
                     {

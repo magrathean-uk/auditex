@@ -1892,6 +1892,43 @@ def test_google_calendar_posture_collector_keeps_acl_errors() -> None:
     ]
 
 
+def test_google_calendar_posture_collector_marks_a_calendar_id_two_calendars_share() -> None:
+    """GWS-R4: the API names a calendar only by its id, so an id two calendars share is read once and its ACLs cannot
+    be given to either: that read is incomplete (partial, with an ACL error row), never a silent success. A room
+    listed as a resource and as a calendar is one calendar."""
+    from auditex.google_workspace.collectors import GoogleCalendarPostureCollector
+
+    class _FakeClient:
+        def __init__(self) -> None:
+            self.acl_calls: list[str] = []
+
+        def list_calendar_resources(self, **_kwargs):
+            return [{"resourceId": "room-1", "resourceEmail": "room-1@example.com"}]
+
+        def list_calendar_list(self, **_kwargs):
+            return [
+                {"id": "room-1@example.com", "summary": "Board Room"},
+                {"id": "ops@example.com", "summary": "Operations one"},
+                {"id": "ops@example.com", "summary": "Operations two"},
+            ]
+
+        def list_calendar_acl(self, calendar_id: str, **_kwargs):
+            self.acl_calls.append(calendar_id)
+            return [{"id": "domain:example.com", "scope": {"type": "domain", "value": "example.com"}, "role": "reader"}]
+
+    client = _FakeClient()
+    result = GoogleCalendarPostureCollector().run({"client": client, "top": 10})
+
+    assert client.acl_calls == ["room-1@example.com", "ops@example.com"]
+    assert result.status == "partial"
+    rows = {row["name"]: row for row in result.coverage}
+    assert rows["calendarAcls:room-1@example.com"]["status"] == "ok"
+    assert rows["calendarAcls:ops@example.com"]["status"] == "partial"
+    assert rows["calendarAcls:ops@example.com"]["error_class"] == "malformed_response"
+    assert [row["calendarId"] for row in result.payload["calendarAclsErrors"]["value"]] == ["ops@example.com"]
+    assert len(result.payload["calendarAcls"]["value"]) == 2
+
+
 def test_google_calendar_findings_from_sample() -> None:
     from auditex.google_workspace.findings import build_google_findings
     from auditex.google_workspace.normalize import build_google_normalized_snapshot
