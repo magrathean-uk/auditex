@@ -12,7 +12,8 @@
     "parity-t7": "SCuBA parity triage wave T7 (GWS Calendar, Chat, Classroom, Drive and Docs, Gemini, Groups, Meet, Sites, Assured Controls; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence",
     "parity-triage-aad": "SCuBA parity sweep triage, AAD block D2000-D2199 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
     "parity-t4": "SCuBA parity triage wave T4 (SharePoint, Teams, Power Platform, Power BI; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe, or a decision in the value-rules spec); the rows text below gives the reason and the evidence",
-    "parity-t2": "SCuBA parity triage wave T2 (Exchange Online and DNS policies MS.EXO.*; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence"
+    "parity-t2": "SCuBA parity triage wave T2 (Exchange Online and DNS policies MS.EXO.*; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence",
+    "parity-triage-securitysuite": "SCuBA parity sweep triage, Security Suite block D2400-D2599 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold"
   },
   "rows": {
     "gws-design": {
@@ -72,6 +73,14 @@
     },
     "parity-t2": {
       "D2200": "The ScubaGear-export path withholds the sharing_policy section whatever the export holds: the exporter does write it (ExportEXOProvider.psm1:79 and :131, Get-SharingPolicy), but the export projection has no pinned real-export shape digest for it and refuses it before any shape check (src/auditex/scubagear_export.py, the sharing_policy early exit; docs/development/scubagear-export-adapter.md lists MS.EXO.6.1 and 6.2 as withheld, no digest added), so a sharing policy that shares contacts or calendar with all domains cannot be told from one that does not and the policy is not_assessed (unknown is not safe). ScubaGear decides from input.sharing_policy (EXOConfig.rego:444-466 and 476-498: a Domains entry containing both * and Contacts or Calendar fails the policy, anything else passes). The Graph-shaped sample path decides these two policies; only the export path differs. Follow-up for the owner: pin a real Get-SharingPolicy export shape and project Name and Domains through the same string-list gate. Reproducer seed 7101 index 1 (cluster 4d103ea389f2)"
+    },
+    "parity-triage-securitysuite": {
+      "D2400": "an export with no atp_policy_for_o365 (a tenant without Defender for Office 365 Plan 1 or 2, or the exporter's read refused): ScubaGear counts the missing list as no enabled policy and answers Fail with its licence note (SecuritySuiteConfig.rego:206-231, ApplyLicenseWarning); Auditex reads the absent section as not collected, not as a policy that is off (unknown is not safe, as D21)",
+      "D2401": "Auditex judges Safe Links against the Built-In Protection rule's exclusions (a built_in_protection_rules section that holds more than one rule, an exclusion list that is not a list of names, or a partly scoped preset or rule that may cover the excluded recipients is unreadable); ScubaGear 7.1 to 7.3 never read built_in_protection_rules and decide from safe_links_policies and the preset rules alone (SecuritySuiteConfig.rego:1165-1295), so the same tenant is Pass or Fail there",
+      "D2402": "the Built-In Protection rule excludes recipients that no Safe Links rule or fully applied preset covers, so they get no Safe Links policy; the Rego falls back to 'Built-In Protection Policy' for everyone (SecuritySuiteConfig.rego:1183, default AppliedPolicy) and reads that policy's flags, and its preset test reads only the EOP rule (PresetRecipientsCovered, Utils/SecuritySuite.rego:542-550), so it answers Pass; reproducer and draft issue text in the parity-t3 job folder (not filed)",
+      "D2403": "a custom anti-phish policy that could qualify exists while the exported rule list is empty (which can also mean a failed command), so whether it applies to anyone is unknown; ScubaGear passes on the default policy and does not weigh the unscoped custom one (widens D95, which holds only the Fail side)",
+      "D2404": "a Security Suite list section (accepted_domains, protection_policy_rules, the anti-malware or anti-spam lists) holding null or text: no Exchange cmdlet returns it, so the sample path cannot carry that tenant (lane B classes it not_expressible) and only a hand-edited export holds it; ScubaGear iterates nothing and answers Fail, Auditex reads the section as unusable (as D14, which holds only the Pass side of 1.1 and 6.1)",
+      "D2405": "a protection or anti-spam rule whose State is neither Enabled nor Disabled: ScubaGear treats anything but Enabled as inactive (SecuritySuiteConfig.rego:850-857) and goes on to Fail; Auditex cannot tell whether the rule is active and does not assess (as D47, which does not list 6.2)"
     }
   },
   "entries": [
@@ -18599,6 +18608,207 @@
         "required_evidence_section_not_collected"
       ],
       "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-securitysuite D2400",
+      "id": "D2400",
+      "kind": "intended",
+      "policy_id": "MS.SECURITYSUITE.1.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-securitysuite D2401",
+      "id": "D2401",
+      "kind": "intended",
+      "policy_id": "MS.SECURITYSUITE.7.1v1",
+      "reason_codes": [
+        "data_unusable_builtin_rule",
+        "data_unusable_partial_tier_may_cover"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-securitysuite D2401",
+      "id": "D2401",
+      "kind": "intended",
+      "policy_id": "MS.SECURITYSUITE.7.2v1",
+      "reason_codes": [
+        "data_unusable_builtin_rule",
+        "data_unusable_partial_tier_may_cover"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-securitysuite D2401",
+      "id": "D2401",
+      "kind": "intended",
+      "policy_id": "MS.SECURITYSUITE.7.3v1",
+      "reason_codes": [
+        "data_unusable_builtin_rule",
+        "data_unusable_partial_tier_may_cover"
+      ]
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-securitysuite D2402",
+      "id": "D2402",
+      "kind": "upstream_bug",
+      "policy_id": "MS.SECURITYSUITE.7.1v1",
+      "reason_codes": [
+        "no_policy_covers_all_recipients"
+      ]
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-securitysuite D2402",
+      "id": "D2402",
+      "kind": "upstream_bug",
+      "policy_id": "MS.SECURITYSUITE.7.2v1",
+      "reason_codes": [
+        "no_policy_covers_all_recipients"
+      ]
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-securitysuite D2402",
+      "id": "D2402",
+      "kind": "upstream_bug",
+      "policy_id": "MS.SECURITYSUITE.7.3v1",
+      "reason_codes": [
+        "no_policy_covers_all_recipients"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-triage-securitysuite D2403",
+      "id": "D2403",
+      "kind": "intended",
+      "policy_id": "MS.SECURITYSUITE.2.2v1",
+      "reason_codes": [
+        "data_unavailable_custom_policy_without_rule"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-securitysuite D2404",
+      "id": "D2404",
+      "kind": "not_expressible",
+      "policy_id": "MS.SECURITYSUITE.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-securitysuite D2404",
+      "id": "D2404",
+      "kind": "not_expressible",
+      "policy_id": "MS.SECURITYSUITE.1.2v1",
+      "reason_codes": [
+        "data_unusable_section_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-securitysuite D2404",
+      "id": "D2404",
+      "kind": "not_expressible",
+      "policy_id": "MS.SECURITYSUITE.6.1v1",
+      "reason_codes": [
+        "data_unusable_section_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-securitysuite D2404",
+      "id": "D2404",
+      "kind": "not_expressible",
+      "policy_id": "MS.SECURITYSUITE.6.2v1",
+      "reason_codes": [
+        "data_unusable_section_not_a_list"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-triage-securitysuite D2405",
+      "id": "D2405",
+      "kind": "intended",
+      "policy_id": "MS.SECURITYSUITE.6.2v1",
+      "reason_codes": [
+        "data_unusable_rule_state"
+      ]
     }
   ]
 }

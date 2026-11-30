@@ -519,6 +519,18 @@ def _join(*views: dict[str, Any]) -> dict[str, Any]:
     return merge_views(*views)
 
 
+def _accepted_domains_readable(rows: Any) -> bool:
+    """Whether the sample path can hold these accepted domain rows (a section the draw dropped holds nothing to differ)."""
+    if not isinstance(rows, list):
+        return True  # absent or not a list: the builder modules already class it export-only
+    names = []
+    for row in rows:
+        if not isinstance(row, dict) or any(not isinstance(row.get(key), str) or not row[key] for key in ("Name", "DomainName")):
+            return False
+        names.append(row["Name"])
+    return len(set(names)) == len(names)
+
+
 def _render_m365(modules: list[Any], sections: dict[str, Any]) -> Views:
     """One tenant, two views. The sample is the demo tenant (every collector the replay wants, none of its rule
     inputs surviving: the builders overwrite them collector by collector) with each module's operations laid over it;
@@ -542,6 +554,14 @@ def _render_m365(modules: list[Any], sections: dict[str, Any]) -> Views:
             exports.append(module.export_view(sections))
         if hasattr(module, "support_sample"):
             support = module.support_sample(sections)
+    if export_only & {"atp_policy_for_o365", "atp_policy_rules"}:
+        # The sample derives the Defender licence fact from those two reads (``_defender_license``), so a read no cmdlet
+        # returns (null, text) leaves the licence unknown there while the export carries the flag the model drew.
+        export_only.add("defender_license")
+    if not _accepted_domains_readable(sections.get("accepted_domains")):
+        # The collector projection (``PS_SECTIONS``) withholds the whole section on a row without a text Name and
+        # DomainName, or on two rows with one Name (the record key); the export reads such rows as they are.
+        export_only.add("accepted_domains")
     sample = json.loads(_M365_BASE[0].replace(_DEMO_TENANT_ID, json.dumps(tenant)[1:-1]))  # the replay rejects two tenant identities
     for name in _BASE_DROP:
         sample.pop(name, None)
