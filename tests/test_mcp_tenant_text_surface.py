@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from synth_tenants import gws, m365  # noqa: E402
 from synth_tenants.spec import parse_spec  # noqa: E402
 
-SNAPSHOT_VERSION = 1
+SNAPSHOT_VERSION = 2
 CORE = re.compile(r"ZQ\d{3}")
 GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
@@ -275,9 +275,22 @@ def masked_pointers(control: Any, planted: Any, markers: dict[str, dict[str, Any
 
 
 def _handlers():
+    """The handlers as an MCP client calls them: confined arguments, shaped and marked results (``mcp_registry``)."""
     from auditex import mcp_server
+    from auditex.mcp_registry import served_handlers
 
-    return mcp_server.tool_handlers()
+    return served_handlers(mcp_server.tool_handlers(), include_response=False)
+
+
+def unmarked(label: str, result: Any, found: dict[str, dict[str, str]]) -> list[str]:
+    """Pointers a marker reaches that the result's own ``tenant_text_paths`` do not cover."""
+    from auditex.mcp_text import pointer_matches
+
+    patterns = result.get("tenant_text_paths", []) if isinstance(result, dict) else []
+    return sorted(
+        f"{label} {pointer}" for pointers in found.values() for pointer in pointers
+        if not any(pointer_matches(pointer.removesuffix("#key"), pattern) for pattern in patterns)
+    )
 
 
 def _call_run_tools(handlers: dict[str, Any], control: Path, planted: Path, control_copy: Path) -> dict[str, Any]:
@@ -332,6 +345,7 @@ def _record(table: dict, key: str, variant: str, tool: str, pointers: dict[str, 
 def build_surface(tmp: Path) -> dict[str, Any]:
     handlers = _handlers()
     surface: dict[str, Any] = {"version": SNAPSHOT_VERSION, "variants": list(VARIANTS), "sources": {}}
+    missed: set[str] = set()
     for provider, (_module, _variant, fields) in PROVIDERS.items():
         base_sample, meta = _build_base(provider)
         work = tmp / provider
@@ -352,14 +366,17 @@ def build_surface(tmp: Path) -> dict[str, Any]:
                 control_calls["auditex_verify_customer_pack"] = handlers["auditex_verify_customer_pack"](
                     pack_dir=str(_pack(control, work / "pack-ctl")))
             for label, result in calls.items():
-                for core, pointers in trace(result, markers, variant).items():
+                found = trace(result, markers, variant)
+                missed.update(unmarked(label, result, found))
+                for core, pointers in found.items():
                     _record(reached, core, variant, label, pointers)
                 for core, pointers in masked_pointers(control_calls[label], result, markers).items():
                     for pointer in pointers:
                         masked[core].setdefault(label, {}).setdefault(pointer, {})[variant] = "masked"
         surface["sources"][provider] = _fold(markers, reached, masked)
-    surface["sources"]["external_scubagear"] = _external_surface(handlers, tmp / "external")
+    surface["sources"]["external_scubagear"] = _external_surface(handlers, tmp / "external", missed)
     surface["summary"] = _summary(surface["sources"])
+    surface["summary"]["unmarked"] = sorted(missed)
     surface["sources"] = {source: _compact(body) for source, body in surface["sources"].items()}
     return surface
 
@@ -406,7 +423,7 @@ def _fold(markers: dict[str, dict[str, Any]], reached: dict, masked: dict) -> di
     return {"fields": dict(sorted(fields.items())), "not_returned": sorted(only)}
 
 
-def _external_surface(handlers: dict[str, Any], tmp: Path) -> dict[str, Any]:
+def _external_surface(handlers: dict[str, Any], tmp: Path, missed: set[str]) -> dict[str, Any]:
     tmp.mkdir(parents=True, exist_ok=True)
     reached: dict[str, dict] = defaultdict(dict)
     seen: set[str] = set()
@@ -423,7 +440,9 @@ def _external_surface(handlers: dict[str, Any], tmp: Path) -> dict[str, Any]:
             except Exception as exc:  # a refusal is a result: the planted field is rejected, nothing returns it
                 calls[tool] = {"refused": type(exc).__name__}
         for tool, result in calls.items():
-            for found, pointers in trace(result, markers, variant).items():
+            traced = trace(result, markers, variant)
+            missed.update(unmarked(tool, result, traced))
+            for found, pointers in traced.items():
                 _record(reached, field, variant, tool, pointers)
                 assert found == core
     fields = {f: {t: dict(p) for t, p in tools.items()} for f, tools in reached.items()}
@@ -513,3 +532,9 @@ def test_snapshot_is_clean_and_names_what_reaches_the_agent() -> None:
     assert set(summary["slots"]) == {"m365", "gws", "external_scubagear"}
     assert all(summary["slots"][source] for source in summary["slots"])
     assert "auditex_summarize_run" in summary["tools_reached"]
+    # F-A: no chat special token, bidi control or tag character reaches a result raw, and every place tenant text
+    # reaches is named by that result's tenant_text_paths.
+    assert summary["tools_by_form"]["raw"]["token"] == []
+    assert summary["tools_by_form"]["raw"]["bidi"] == []
+    assert summary["tools_by_form"]["raw"]["tag"] == []
+    assert summary["unmarked"] == []

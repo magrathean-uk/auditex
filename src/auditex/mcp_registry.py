@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import functools
+import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from .features import response_enabled
-from .mcp_paths import confine_handler
+from .mcp_paths import McpPathError, confine_handler
+from .mcp_text import shape_result, shape_text
 
 Handler = Callable[..., dict[str, Any]]
 
@@ -246,16 +249,55 @@ def iter_tool_specs(*, include_response: bool | None = None) -> tuple[dict[str, 
     )
 
 
-def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler]) -> None:
-    enabled_names = {item["name"] for item in iter_tool_specs()}
+class McpToolError(RuntimeError):
+    """A tool error whose message carried text that shaping changed; the client receives the shaped message."""
+
+
+def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
+    """The handler as the MCP client calls it: arguments confined (``mcp_paths``), the result shaped (``mcp_text``).
+
+    A tenant or run name that shaping would change is refused, so a run directory the server names round-trips. An
+    error message that shaping would change is raised again as ``McpToolError`` with the shaped message.
+    """
+    confined = confine_handler(entry, handler)
+    signature = inspect.signature(confined)
+
+    @functools.wraps(confined)
+    def served(*args: Any, **kwargs: Any) -> Any:
+        bound = signature.bind_partial(*args, **kwargs)
+        for name in entry.name_args:
+            value = bound.arguments.get(name)
+            if isinstance(value, str) and shape_text(value) != value:
+                raise McpPathError(f"{name} must not contain control, format or tag characters or chat special tokens")
+        try:
+            result = confined(*args, **kwargs)
+        except Exception as exc:
+            message = str(exc)
+            if shape_text(message) != message:
+                raise McpToolError(shape_text(message)) from None
+            raise
+        return shape_result(entry.name, result)
+
+    return served
+
+
+def served_handlers(handlers: Mapping[str, Handler], **listing: Any) -> dict[str, Handler]:
+    """The listed tools' handlers as served (``serve_handler``); ``listing`` goes to ``iter_tool_specs``."""
+    enabled_names = {item["name"] for item in iter_tool_specs(**listing)}
+    served: dict[str, Handler] = {}
     for entry in TOOL_REGISTRY:
-        if entry.name not in enabled_names:
-            continue
-        if entry.name not in handlers:
+        if entry.name not in enabled_names or entry.name not in handlers:
             continue
         handler = handlers[entry.name]
         handler.__name__ = entry.name
-        _tool_decorator(server, entry)(confine_handler(entry, handler))
+        served[entry.name] = serve_handler(entry, handler)
+    return served
+
+
+def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler]) -> None:
+    entries = {entry.name: entry for entry in TOOL_REGISTRY}
+    for name, handler in served_handlers(handlers).items():
+        _tool_decorator(server, entries[name])(handler)
 
 
 def _tool_decorator(server: Any, entry: McpToolEntry) -> Callable[[Handler], Handler]:
