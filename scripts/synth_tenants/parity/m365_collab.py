@@ -394,9 +394,42 @@ def _make_builder(section: str):
             del drawer.draws[:]
             value = copy.deepcopy(default)
         ctx.drawer.draws.extend(drawer.draws)
-        return value
+        return _keys_once(section, value)
 
     return build
+
+
+# Sections whose rows a read returns once per key: the Power BI admin API lists each tenant setting once, and the Teams
+# app settings read returns one row per setting name. Rows drawn field by field from the pools can repeat a key with
+# another value, which no tenant has (ScubaGear's keyed rules then stop on an OPA conflict: PowerBIConfig.rego:50,
+# TeamsConfig.rego:501, 668, 835).
+KEYED = {"powerbi_tenant_settings": "settingName", "tenant_app_settings": "SettingName"}
+
+
+# Sections a read returns as one object (Get-TenantSettings, the tenant isolation policy): a second row that disagrees
+# with the first is no read, and ScubaGear answers it with one passing and one failing test row. An exact copy (a
+# repeated page) stays.
+SINGLE = ("environment_creation", "tenant_isolation")
+
+
+def _keys_once(section: str, value: Any) -> Any:
+    """The rows of a keyed section with a repeated key dropped after its first row (other rows untouched); the rows of
+    a single-object section that differ from its first row."""
+    if section in SINGLE and isinstance(value, list) and value:
+        return [row for row in value if row == value[0]]
+    key = KEYED.get(section)
+    if key is None or not isinstance(value, list):
+        return value
+    seen: set[str] = set()
+    out = []
+    for row in value:
+        name = row.get(key) if isinstance(row, dict) else None
+        if isinstance(name, str):
+            if name in seen:
+                continue
+            seen.add(name)
+        out.append(row)
+    return out
 
 
 def _tenant_id(ctx: BuildContext) -> Any:

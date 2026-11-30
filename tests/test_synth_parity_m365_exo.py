@@ -18,9 +18,8 @@ SPEC = json.loads((REPO / "scripts/synth_tenants/specs/parity-small.json").read_
 RULES = json.loads((REPO / "configs/scuba-value-rules.json").read_text(encoding="utf-8"))["policies"]
 POLICIES = sorted(p for p in RULES if p.startswith(("MS.EXO.", "MS.SECURITYSUITE.")))
 MINE = {*m365_exo.EXO_SECTIONS, *m365_security.SECURITY_SECTIONS}
-# The export projection never reads a sharing policy (scubagear_export raises Unavailable for it), so EXO 6.1 and 6.2
-# are the one lane B difference every tenant shows: a projection lead for H3, not a generator defect.
-EXPORT_WITHHELD = {"MS.EXO.6.1v1", "MS.EXO.6.2v1"}
+# Both paths read the sharing policy (57397358), so a clean tenant shows no lane B difference at all.
+EXPORT_WITHHELD: set[str] = set()
 
 
 @pytest.fixture(scope="module")
@@ -218,3 +217,20 @@ def test_keep_domains_and_accepted_rows_repair_only_the_broken_leaves() -> None:
     assert all(r["DomainName"] and r["Name"] for r in fixed) and len({r["Name"] for r in fixed}) == 4
     assert [r["DomainName"] for r in fixed] == ["x", "x", "y", "z"]
     assert m365_exo.keep_accepted_rows([], defaults) == []
+
+
+def test_a_sharing_entry_exchange_never_writes_is_export_only() -> None:
+    # F1 lane B: the export withholds an entry outside <domain>:<action> (7facd9a8) while the sample read it.
+    good = {"sharing_policy": [{"Name": "Default Sharing Policy",
+                                "Domains": ["Anonymous:CalendarSharingFreeBusyReviewer",
+                                            "*.partner.example:CalendarSharingFreeBusyDetail, ContactsSharing"]}]}
+    assert m365_exo.export_only(good) == []
+    for entry in ("*:CalendarSharing", "domain1", "domain1:ContactsSharing", "*:", "*:ContactsSharing, ContactsSharing"):
+        bad = copy.deepcopy(good)
+        bad["sharing_policy"][0]["Domains"].append(entry)
+        assert m365_exo.export_only(bad) == ["sharing_policy"], entry
+
+
+def test_an_empty_remote_domain_read_is_export_only() -> None:
+    assert m365_exo.export_only({"remote_domains": []}) == ["remote_domains"]
+    assert m365_exo.export_only({"transport_rule": []}) == []

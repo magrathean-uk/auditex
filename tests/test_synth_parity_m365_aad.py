@@ -254,3 +254,27 @@ def test_the_administrator_reads_stand_when_the_role_rules_cannot_be_written() -
     fragment, gaps = aad.render_sample(sections)
     assert gaps == ["privileged_roles"]
     assert set(fragment["identity_governance"]) == {"roleAssignmentSchedules", "roleEligibilitySchedules"}
+
+
+def test_a_rule_holding_another_kinds_field_is_no_graph_rule() -> None:
+    # F1 lane B: the exporter never writes a Setting on a notification rule; the export withholds the roles for it.
+    rule = {"Id": "Notification_Admin_Admin_Eligibility", "NotificationRecipients": [], "NotificationType": "Email",
+            "RuleSource": "User Administrator", "RuleSourceType": "Directory Role"}
+    assert aad._graph_rule(rule)
+    assert not aad._graph_rule({**rule, "Setting": None})
+    assert not aad._graph_rule({**rule, "MaximumDuration": "P1D"})
+    approval = {"Id": "Approval_EndUser_Assignment", "Setting": {"IsApprovalRequired": True},
+                "RuleSource": "User Administrator", "RuleSourceType": "Directory Role"}
+    assert aad._graph_rule(approval) and not aad._graph_rule({**approval, "EnabledRules": []})
+
+
+def test_reads_graph_never_returns_empty_or_null_are_export_only() -> None:
+    # F1 lane B: the export reads [] as an empty section and a null grant list as a value; the replay withholds both.
+    assert set(aad.view_gaps({"authorization_policies": [], "privileged_roles": []})) >= {
+        "authorization_policies", "privileged_roles"}
+    row = {"Id": "authorizationPolicy", "GuestUserRoleId": aad.GUEST_ROLES[0], "AllowInvitesFrom": "everyone",
+           "DefaultUserRolePermissions": {"AllowedToCreateApps": False},
+           "PermissionGrantPolicyIdsAssignedToDefaultUserRole": []}
+    assert "authorization_policies" not in aad.view_gaps({"authorization_policies": [row]})
+    row["PermissionGrantPolicyIdsAssignedToDefaultUserRole"] = None
+    assert "authorization_policies" in aad.view_gaps({"authorization_policies": [row]})

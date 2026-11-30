@@ -79,8 +79,11 @@ def _plain_leaf(key: str, leaf: Any) -> bool:
         return leaf >= 0
     if not isinstance(leaf, str):
         return False
-    if key == "displayName" or key.lower().endswith(("id", "ids")) or key.endswith(("Allowlist", "Blocklist", "Addresses")):
-        return bool(leaf) and leaf == leaf.strip()  # Google never pads an identifier
+    if key == "displayName":
+        return bool(leaf) and leaf == leaf.strip()  # Google never pads a name
+    if key.lower().endswith(("id", "ids")) or key.endswith(("Allowlist", "Blocklist", "Addresses")):
+        # An identifier holds no whitespace at all (the reader keeps only opaque references, google_policy_schema.py).
+        return bool(leaf) and not any(c.isspace() for c in leaf)
     if _STAMP.fullmatch(leaf):
         try:
             datetime.strptime(leaf, "%Y-%m-%dT%H:%M:%SZ")

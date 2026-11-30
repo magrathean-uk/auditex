@@ -194,3 +194,11 @@ def test_boundary_draws_carry_only_shapes_the_api_returns(gws_pools) -> None:
     assert gs._api_shape({"serviceState": "ENABLED"}) and gs._api_shape({"enabled": True, "seconds": "3600s"})  # noqa: SLF001
     pool = gs.setting_table()["security_two_step_verification_enforcement_factor"]
     assert not pool.api_shape({"allowedSignInFactorSet": "PASSKEY_ULTRA"})  # a token only a refusal vector uses
+
+
+def test_an_identifier_with_inner_whitespace_is_no_api_value() -> None:
+    # F1 lane B (seed 7102 index 9810): an address-list id "l 2" the reader drops as no opaque reference.
+    assert gs._plain_leaf("id", "l2") and gs._plain_leaf("ruleId", "o1")
+    for bad in ("l 2", " l2", "l2\n", "l\t2"):
+        assert not gs._plain_leaf("id", bad), bad
+    assert gs._plain_leaf("displayName", "Sales team") and not gs._plain_leaf("displayName", " Sales")
