@@ -41,6 +41,8 @@ from synth_tenants.parity.pools import PoolError, load_pools  # noqa: E402
 from synth_tenants.parity.shard import parse_shard  # noqa: E402
 from synth_tenants.spec import SpecError, parse_parity_spec  # noqa: E402
 
+from azure_tenant_audit.argument_parser import build_argument_parser  # noqa: E402
+
 DIVERGENCE_FILE = Path(__file__).with_name("scuba-parity-divergences.json")
 PROVIDERS = ("m365", "gws")
 SAMPLE_EVERY = coverage.SAMPLE_EVERY
@@ -51,7 +53,7 @@ class SweepError(Exception):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    parser = build_argument_parser(prog="scuba-parity-sweep", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
 
     def tools(sub: argparse.ArgumentParser) -> None:

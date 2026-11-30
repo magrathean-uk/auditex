@@ -275,7 +275,8 @@ def test_coverage_lists_unhit_thin_and_off_catalogue_cells() -> None:
 def test_parser_refuses_abbreviations_and_modules_import_no_network_code(capsys) -> None:
     with pytest.raises(SystemExit):
         cli.main(["run", "--spe", "x", "--provider", "gws", "--out", "y"])
-    assert "required: --spec" in capsys.readouterr().err  # --spe is not taken for --spec
+    # --spe is not taken for --spec; the privacy-safe parser names no argument in its error
+    assert "error: invalid arguments" in capsys.readouterr().err
     names = ("sweep", "cluster", "minimise", "coverage", "summary", "compare")
     for name in names:
         text = (ROOT / "scripts" / "scuba_parity" / f"{name}.py").read_text()

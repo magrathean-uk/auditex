@@ -14,7 +14,6 @@ This module imports only the standard library: the same source is executed in th
 are reached through ``sys.modules`` and ``importlib``. No CLI flag carries a secret.
 """
 
-import argparse
 import copy
 import json
 import os
@@ -498,7 +497,10 @@ def _child_main(payload: dict) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    # The parent's CLI only (main never runs in the child, which imports the standard library alone).
+    from azure_tenant_audit.argument_parser import build_argument_parser
+
+    parser = build_argument_parser(prog="goggles-driver", description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     venv = commands.add_parser("venv", help="create the driver venv from the hashed requirements",
                                allow_abbrev=False)

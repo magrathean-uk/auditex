@@ -77,6 +77,9 @@ SCRIPT_BUILDERS = [
     ("scuba-parity.py", "main"),
     ("breach-proof.py", "build_parser"),
     ("synth-tenants.py", "build_parser"),
+    ("scuba-parity-sweep.py", "build_parser"),
+    ("scuba-upstream-fetch.py", "main"),
+    ("scuba_parity/goggles_driver.py", "main"),
 ]
 
 

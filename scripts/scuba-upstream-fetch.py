@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Fetch the pinned, unvendored SCuBA oracles and OPA into a chosen directory."""
 
-import argparse
 import hashlib
 import os
 import platform
@@ -13,6 +12,7 @@ from pathlib import Path
 from scuba_parity.pins import GOGGLES_REGO_SHA256, SCUBAGEAR_COMMIT, SCUBAGOGGLES_COMMIT
 
 from auditex.scubagear_prune_proof import REGO_SHA256
+from azure_tenant_audit.argument_parser import build_argument_parser
 
 # Published GitHub release asset SHA-256 digests for OPA 1.20.2.
 OPA_ASSETS = {
@@ -43,7 +43,7 @@ def checkout(root: Path, name: str, commit: str, rego: str, hashes: dict[str, st
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = build_argument_parser(prog="scuba-upstream-fetch", description=__doc__)
     parser.add_argument("--directory", type=Path, required=True, help="directory for external upstream checkouts")
     args = parser.parse_args()
     root = args.directory.resolve()
