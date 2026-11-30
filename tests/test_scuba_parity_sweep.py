@@ -533,3 +533,10 @@ def test_gws_marks_policies_model_only_when_a_two_step_row_breaks_the_raw_read()
     assert sweep.gws_model_only(sections, sample) == {"gws_policies"}
     clean = {"google_policies": {"twoStepVerificationPolicies": {"value": []}, "policySettings": {"value": [good]}}}
     assert sweep.gws_model_only(sections, clean) == frozenset()
+
+
+def test_gws_marks_an_unread_event_section_model_only() -> None:
+    """The raw sample can only say an event read failed; the replay then reads it incomplete, not not-collected."""
+    sections = {"gws_setting_events": {"collection_status": "not_collected"}}
+    assert sweep.gws_model_only(sections, {}) == {"gws_setting_events"}
+    assert sweep.gws_model_only({"gws_setting_events": {"complete": True, "events": []}}, {}) == frozenset()
