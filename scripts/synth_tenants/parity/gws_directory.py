@@ -19,6 +19,7 @@ at those names; that part is not modelled.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import re
 from collections.abc import Callable
@@ -224,6 +225,22 @@ def _dns_row(ctx: BuildContext, name: str, kind: str, parent: str | None) -> dic
     return row
 
 
+def settle_dns_rows(rows: list[dict[str, Any]], parent: str) -> None:
+    """Make the drawn rows ones the collector writes. A failed read (``resolver_error``) holds no answers, so every
+    record list of that row is empty; an inherited DMARC row is the parent's answer, so it carries a copy of the
+    parent's own records (two different records for one name would read as two DMARC records)."""
+    for row in rows:
+        if row["resolver_error"] is True:
+            row["dmarc"]["records"] = []
+            if "spf" in row:
+                row["spf"]["records"] = []
+                row["dkim"]["selectors"] = {selector: [] for selector in row["dkim"]["selectors"]}
+    own = next((row for row in rows if row["domain"] == parent), None)
+    for row in rows:
+        if row["dmarc"]["inherited"] and row["resolver_error"] is not True and own is not None and row is not own:
+            row["dmarc"]["records"] = copy.deepcopy(own["dmarc"]["records"])
+
+
 def build_dns(ctx: BuildContext) -> dict[str, Any]:
     facts = ctx.shared["facts"]
     domains = _domain_rows(facts)
@@ -236,6 +253,7 @@ def build_dns(ctx: BuildContext) -> dict[str, Any]:
             for selector, records in row["dkim"]["selectors"].items():
                 row["dkim"]["selectors"][selector] = _records(ctx, f"domains[].dkim.selectors.{selector}", records)
         row["resolver_error"] = _pick(ctx, "domains[].resolver_error", False, _is_bool)
+    settle_dns_rows(rows, facts["domain"])
     if not_collected(ctx):
         return dict(NOT_COLLECTED)
     # A failed resolver read on a base domain leaves the section unproven; the projection accounts for an alias's own.

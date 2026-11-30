@@ -203,3 +203,37 @@ def _has_tie(events: list[dict]) -> bool:
     """Two events of one setting at one unit at one instant: upstream's ``GetLastEvent`` then has two answers."""
     seen = [(e["setting"], e["unit"], e["time"]) for e in events]
     return len(seen) != len(set(seen))
+
+
+def test_dns_rows_match_what_the_collector_writes(gws_pools) -> None:
+    """An inherited DMARC row copies its parent's records; a row whose resolver failed holds no records at all."""
+    spec = _spec(300, mix=(0.3, 0.3, 0.4))
+    inherited = errored = 0
+    for i in range(spec.count):
+        dns = model.build_model(spec, i, gws_pools).sections["gws_dns"]
+        rows = dns.get("domains")
+        if not isinstance(rows, list):
+            continue
+        parent = next((r for r in rows if r.get("domain") and not r["dmarc"]["inherited"] and not r["alias"]), None)
+        for row in rows:
+            if row["resolver_error"] is True:
+                errored += 1
+                assert row["dmarc"]["records"] == [] and all(
+                    not v for v in row.get("dkim", {}).get("selectors", {}).values()) and not row.get("spf", {}).get("records")
+            elif row["dmarc"]["inherited"] and parent is not None:
+                inherited += 1
+                assert row["dmarc"]["records"] == parent["dmarc"]["records"]
+    assert inherited and errored
+
+
+def test_settle_dns_rows_blanks_failed_reads_before_the_parent_is_copied() -> None:
+    def row(name, dmarc, **extra):
+        return {"domain": name, "alias": False, "resolver_error": False, "spf": {"records": ["v=spf1 -all"]},
+                "dkim": {"selectors": {"google": ["k"]}}, "dmarc": {"query_name": f"_dmarc.{name}", "inherited": False,
+                                                                    "records": dmarc}, **extra}
+    parent = row("a.example", ["v=DMARC1; p=none"], resolver_error=True)
+    child = row("b.example", ["v=DMARC1; p=reject"])
+    child["dmarc"]["inherited"] = True
+    gws_directory.settle_dns_rows([parent, child], "a.example")
+    assert parent["spf"]["records"] == [] and parent["dkim"]["selectors"] == {"google": []}
+    assert child["dmarc"]["records"] == [] and child["spf"]["records"]

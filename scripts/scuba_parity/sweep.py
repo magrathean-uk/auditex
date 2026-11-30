@@ -572,6 +572,10 @@ def _render_m365(modules: list[Any], sections: dict[str, Any]) -> Views:
         # The collector projection (``PS_SECTIONS``) withholds the whole section on a row without a text Name and
         # DomainName, or on two rows with one Name (the record key); the export reads such rows as they are.
         export_only.add("accepted_domains")
+    if "sharing_policy" in sections:
+        # The ScubaGear export path withholds the sharing policy whole (``scubagear_export`` has no shape for it: D2200),
+        # while the sample reads it, so the two paths never judge the same section; EXO 6.1 and 6.2 are classified.
+        export_only.add("sharing_policy")
     sample = json.loads(_M365_BASE[0].replace(_DEMO_TENANT_ID, json.dumps(tenant)[1:-1]))  # the replay rejects two tenant identities
     for name in _BASE_DROP:
         sample.pop(name, None)

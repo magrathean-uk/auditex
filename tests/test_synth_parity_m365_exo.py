@@ -186,3 +186,35 @@ def test_a_defender_licence_whose_operations_cannot_be_written_is_export_only() 
     assert m365_security.export_only(held) == ["atp_policy_for_o365", "defender_license"]
     assert m365_security.export_only({**held, "atp_policy_for_o365": [{"Identity": "Default"}]}) == []
     assert m365_security.export_only({"defender_license": False}) == []
+
+
+def test_dns_domains_are_text_and_accepted_rows_stay_readable_across_boundary_tenants(m365_pools) -> None:
+    """Boundary draws may break a row, but never into a non-text domain or an accepted row the sample cannot hold."""
+    wide = parse_parity_spec({**SPEC, "count": 400, "mix": {"pool": 0.2, "default": 0.2, "boundary": 0.6}})
+    seen = 0
+    for index in range(wide.count):
+        sections = model.build_model(wide, index, m365_pools).sections
+        for name in m365_exo.DNS_SECTIONS:
+            rows = sections.get(name)
+            if isinstance(rows, list):
+                assert all(isinstance(r["domain"], str) for r in rows if isinstance(r, dict) and "domain" in r), (index, name)
+        accepted = sections.get("accepted_domains")
+        if isinstance(accepted, list) and accepted:
+            seen += 1
+            assert all(isinstance(r, dict) and r.get("DomainName") and r.get("Name") for r in accepted), index
+            assert len({r["Name"] for r in accepted}) == len(accepted), index
+    assert seen
+
+
+def test_keep_domains_and_accepted_rows_repair_only_the_broken_leaves() -> None:
+    defaults = ["a.example", "b.example"]
+    rows = [{"domain": None, "rdata": []}, {"domain": 5}, {"domain": "c.example"}, {"rdata": []}, "junk"]
+    kept = m365_exo.keep_domains(rows, defaults, "domain")
+    assert [r.get("domain") if isinstance(r, dict) else r for r in kept] == ["a.example", "b.example", "c.example", None, "junk"]
+    assert m365_exo.keep_domains(None, defaults, "domain") is None
+    fixed = m365_exo.keep_accepted_rows(
+        [{"DomainName": None, "Name": "x"}, {"Name": "x"}, {"DomainName": "y", "Name": ""}, {"DomainName": "z", "Name": "z"}],
+        defaults)
+    assert all(r["DomainName"] and r["Name"] for r in fixed) and len({r["Name"] for r in fixed}) == 4
+    assert [r["DomainName"] for r in fixed] == ["x", "x", "y", "z"]
+    assert m365_exo.keep_accepted_rows([], defaults) == []

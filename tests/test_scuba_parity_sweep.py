@@ -550,6 +550,12 @@ def test_m365_views_mark_the_licence_and_accepted_domains_the_sample_path_cannot
     model = pmodel.build_model(spec, 1, pools)
     model.sections["accepted_domains"] = [{"Name": "a.example", "DomainName": "a.example"}]
     assert "accepted_domains" not in render(model).export_only
+    # The export projection withholds a sharing policy whole, so EXO 6.1 and 6.2 cannot be compared across the paths.
+    model = pmodel.build_model(spec, 1, pools)
+    model.sections["sharing_policy"] = [{"Name": "Default", "Domains": ["*:CalendarSharingFreeBusySimple"]}]
+    assert "sharing_policy" in render(model).export_only
+    del model.sections["sharing_policy"]
+    assert "sharing_policy" not in render(model).export_only
 
 
 def test_gws_no_longer_marks_policies_model_only_for_a_malformed_two_step_row() -> None:
