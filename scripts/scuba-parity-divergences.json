@@ -9,6 +9,7 @@
     "gws-design": "Auditex M13 design for SCuBA on Google Workspace (gws-scuba/design.md, owner records): section 8.3 rows D1-D10 and the 25 Nov 2026 addendum rows D11-D22 (cited as 8.3a); policy scope from its section 14 per-policy table (kind and not_assessed reasons)",
     "m365-spec": "Auditex value-rules spec v3.9.1 replay vectors (sha256 3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e): every vector whose disagreement reads 'expected: Dnn', grouped by policy and Dnn",
     "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23 and D24, added after the design addendum; policy scope and verdicts from the shipped rules",
+    "parity-t2": "SCuBA parity triage wave T2 (Exchange Online and DNS policies MS.EXO.*; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence",
     "parity-t7": "SCuBA parity triage wave T7 (GWS Calendar, Chat, Classroom, Drive and Docs, Gemini, Groups, Meet, Sites, Assured Controls; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence"
   },
   "rows": {
@@ -39,6 +40,9 @@
     "output-contract": {
         "D23": "ScubaGoggles: GMAIL.14.1 counts the allow-list only with Gmail on at the top unit; Auditex: with Gmail on in any unit",
         "D24": "ScubaGoggles: CC.6.1 privileged accounts are super and delegated admins only; Auditex adds privileged role holders, and an unproven role holder is unplaceable"
+    },
+    "parity-t2": {
+        "D2200": "The ScubaGear-export path withholds the sharing_policy section whatever the export holds: the exporter does write it (ExportEXOProvider.psm1:79 and :131, Get-SharingPolicy), but the export projection has no pinned real-export shape digest for it and refuses it before any shape check (src/auditex/scubagear_export.py, the sharing_policy early exit; docs/development/scubagear-export-adapter.md lists MS.EXO.6.1 and 6.2 as withheld, no digest added), so a sharing policy that shares contacts or calendar with all domains cannot be told from one that does not and the policy is not_assessed (unknown is not safe). ScubaGear decides from input.sharing_policy (EXOConfig.rego:444-466 and 476-498: a Domains entry containing both * and Contacts or Calendar fails the policy, anything else passes). The Graph-shaped sample path decides these two policies; only the export path differs. Follow-up for the owner: pin a real Get-SharingPolicy export shape and project Name and Domains through the same string-list gate. Reproducer seed 7101 index 1 (cluster 4d103ea389f2)"
     },
     "parity-t7": {
       "D3200": "A service-status record tied at the top unit (two equal-ranked rows with different states, or a state outside ENABLED and DISABLED): ScubaGoggles reads the first row, finds the service on and judges the setting, so it can fail the policy; Auditex reads a tied or unknown status as unknown (spec D11, D12), so a violation under it is not_assessed with the service-status reason, because the unit may be off. Evidence: ScubaGoggles Utils.rego:605-625 (AppEnabled); reproducers seed 7102 index 37 (DRIVEDOCS.1.5, ENABLED against unknown), 1031 (CHAT.2.1) and 71 (CHAT.1.1)",
@@ -1186,6 +1190,8 @@
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D16", "id": "D16", "policy_id": "MS.TEAMS.5.3v2", "reason_codes": ["data_unusable_item_value"]},
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D17", "id": "D17", "policy_id": "MS.TEAMS.5.3v2", "reason_codes": ["data_unusable_item_label_absent"]},
     {"auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-spec D20", "id": "D20", "policy_id": "MS.TEAMS.5.3v2", "reason_codes": ["data_unusable_setting_duplicated"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-t2 D2200", "id": "D2200", "policy_id": "MS.EXO.6.1v1", "reason_codes": ["required_evidence_section_not_collected"]},
+    {"auditex": ["not_assessed"], "cisa": ["fail", "pass"], "cite": "parity-t2 D2200", "id": "D2200", "policy_id": "MS.EXO.6.2v1", "reason_codes": ["required_evidence_section_not_collected"]},
     {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CALENDAR.1.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
     {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CALENDAR.1.2v1", "reason_codes": ["data_unavailable_service_status_absent"]},
     {"auditex": ["not_assessed"], "cisa": ["fail"], "cite": "parity-t7 D3200", "id": "D3200", "policy_id": "GWS.CALENDAR.2.1v1", "reason_codes": ["data_unavailable_service_status_absent"]},
