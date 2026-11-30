@@ -130,3 +130,23 @@ def test_clean_tenants_replay_pass_the_shape_gates_and_agree_on_both_paths(tmp_p
         sample_side, export_side = _verdicts(ours), _verdicts(theirs)
         assert len(sample_side) == 38  # SHAREPOINT 8, TEAMS 14, POWERPLATFORM 8, POWERBI 8
         assert sample_side == export_side, {p: (sample_side[p], export_side[p]) for p in sample_side if sample_side[p] != export_side[p]}
+
+
+def test_a_row_with_a_property_in_the_wrong_type_is_export_only() -> None:
+    def _held(sections):
+        return collab.export_only({**sections, "powerbi_license_found": True})
+
+    meeting = {"AllowAnonymousUsersToStartMeeting": False, "AllowCloudRecording": True,
+               "AllowExternalParticipantGiveRequestControl": False, "AllowPSTNUsersToBypassLobby": False,
+               "AutoAdmittedUsers": "Everyone", "Identity": "Global"}
+    assert _held({"meeting_policies": [meeting]}) == []
+    assert _held({"meeting_policies": [{**meeting, "AllowCloudRecording": "true"}]}) == ["meeting_policies"]
+    assert _held({"meeting_policies": [{k: v for k, v in meeting.items() if k != "Identity"}]}) == [
+        "meeting_policies"]
+    assert _held({"powerbi_tenant_settings": [{"settingName": "PublishToWeb", "enabled": "yes"}]}) == [
+        "powerbi_tenant_settings"]
+
+
+def test_a_missing_power_bi_licence_fact_is_export_only() -> None:
+    assert collab.export_only({"powerbi_license_found": False}) == []
+    assert collab.export_only({"powerbi_tenant_settings": []}) == ["powerbi_license_found"]

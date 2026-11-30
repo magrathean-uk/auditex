@@ -160,3 +160,97 @@ def test_clean_sections_hold_only_graph_role_rules_users_and_guest_roles() -> No
         assert sections["authorization_policies"][0]["GuestUserRoleId"] in aad.GUEST_ROLES or any(
             d["path"].endswith("GuestUserRoleId") for d in pmodel.build_model(spec, index, pools).draws)
     assert full  # some tenants carry the whole rule set ScubaGear exports
+
+
+# A value Graph cannot return is written by nobody: the sample view leaves its section out and names it, so lane B treats
+# the section as one only the export carries.
+def _graph_impossible():
+    def ca(change):
+        def apply(sections):
+            change(sections["conditional_access_policies"][0])
+        return apply
+
+    def first(section, change):
+        def apply(sections):
+            change(sections[section][0])
+        return apply
+
+    def set_key(key, value):
+        return lambda row: row.__setitem__(key, value)
+
+    yield "conditional_access_policies", "guest exclusion as text", ca(
+        lambda row: row["Conditions"]["Users"].__setitem__("ExcludeGuestsOrExternalUsers", "b2bCollaborationGuest"))
+    yield "conditional_access_policies", "strength not an object", ca(
+        lambda row: row["GrantControls"].__setitem__("AuthenticationStrength", "mfa"))
+    yield "conditional_access_policies", "unknown state", ca(set_key("State", "on"))
+    yield "service_plans", "P2 name under the P1 id", lambda s: s["service_plans"].__setitem__(
+        0, {"ServicePlanId": "c7d91867-e1ce-4402-8d4f-22188b44b6c2", "ServicePlanName": "AAD_PREMIUM_P2"})
+    yield "service_plans", "one id under two names", lambda s: s["service_plans"].append(
+        {**s["service_plans"][0], "ServicePlanName": "OTHER_PLAN"})
+    yield "service_plans", "null plan name", lambda s: s["service_plans"].append(
+        {"ServicePlanId": "11111111-2222-4333-8444-555555555555", "ServicePlanName": None})
+    yield "authentication_method", "migration state not text", first(
+        "authentication_method", lambda row: row["authentication_method_policy"].__setitem__("PolicyMigrationState", 3))
+    yield "authorization_policies", "invites outside the enumeration", first(
+        "authorization_policies", set_key("AllowInvitesFrom", "anyone"))
+    yield "directory_settings", "no display name", first("directory_settings", lambda row: row.pop("DisplayName"))
+    yield "privileged_roles", "a rule without its source", first(
+        "privileged_roles", lambda row: row["Rules"][0].pop("RuleSource"))
+    yield "privileged_roles", "another role's rule source", first(
+        "privileged_roles", lambda row: row["Rules"][0].__setitem__("RuleSource", "Someone Else"))
+    yield "default_app_management_policy", "a lifetime that is no duration", first(
+        "default_app_management_policy",
+        lambda row: row["ApplicationRestrictions"]["KeyCredentials"][0].__setitem__("MaxLifetime", "P-5D"))
+    yield "risky_delegated_permission_classifications", "an empty classification row", lambda s: s[
+        "risky_delegated_permission_classifications"].append({"AppId": "00000003-0000-0000-c000-000000000000",
+                                                              "DisplayName": "Microsoft Graph", "ObjectId": "o",
+                                                              "RiskyPermClassifications": []})
+
+
+@pytest.mark.parametrize(("section", "label", "change"), list(_graph_impossible()),
+                         ids=[f"{s}-{label}" for s, label, _ in _graph_impossible()])
+def test_a_value_graph_cannot_return_is_export_only(section, label, change, m365_pools) -> None:
+    spec = _spec(mix={"pool": 0.0, "default": 1.0, "boundary": 0.0})
+    for index in range(6):
+        sections = copy.deepcopy(_build(spec, index, m365_pools).sections)
+        if section not in sections or not sections[section]:
+            continue
+        assert aad.view_gaps(sections) == []
+        try:
+            change(sections)
+        except (KeyError, IndexError):  # this tenant has no row to change
+            continue
+        assert aad.view_gaps(sections) == [section], (index, label)
+        assert section in aad.export_only(sections)
+        return
+    pytest.fail(f"no default tenant held a row for {label}")
+
+
+def test_a_custom_app_policy_entry_must_carry_the_policy_level_applies_to() -> None:
+    target = [{"Id": "22222222-2222-4222-8222-222222222222"}]
+    entry = {"AppliesTo": copy.deepcopy(target), "MaxLifetime": None, "RestrictForAppsCreatedAfterDateTime": None,
+             "RestrictionType": "trustedCertificateAuthority", "State": "enabled"}
+    row = {"AppliesTo": target, "DisplayName": "Custom", "Id": "33333333-3333-4333-8333-333333333333", "IsEnabled": True,
+           "Restrictions": {"KeyCredentials": [entry], "PasswordCredentials": []}}
+    assert aad.view_gaps({"app_management_policies": [row]}) == []
+    other = copy.deepcopy(row)
+    other["Restrictions"]["KeyCredentials"][0]["AppliesTo"] = [{"Id": "44444444-4444-4444-8444-444444444444"}]
+    assert aad.view_gaps({"app_management_policies": [other]}) == ["app_management_policies"]
+
+
+def test_clean_tenants_hold_only_values_graph_returns(m365_pools) -> None:
+    spec = _spec()
+    clean = [i for i in range(spec.count) if spec.is_clean(i)][:12]
+    assert clean
+    for index in clean:
+        assert aad.view_gaps(_build(spec, index, m365_pools).sections) == [], index
+
+
+def test_the_administrator_reads_stand_when_the_role_rules_cannot_be_written() -> None:
+    admin = {"id": "55555555-5555-4555-8555-555555555555", "DisplayName": "Ada Brennan", "OnPremisesImmutableId": None,
+             "roles": ["Global Administrator"]}
+    sections = {"privileged_users": {admin["id"]: admin}, "privileged_roles": [{"DisplayName": "Global Administrator",
+                "RoleTemplateId": aad.ROLE_IDS["Global Administrator"], "Assignments": [], "Rules": [{"Id": "Other_Rule"}]}]}
+    fragment, gaps = aad.render_sample(sections)
+    assert gaps == ["privileged_roles"]
+    assert set(fragment["identity_governance"]) == {"roleAssignmentSchedules", "roleEligibilitySchedules"}

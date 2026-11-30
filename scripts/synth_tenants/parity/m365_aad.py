@@ -19,6 +19,7 @@ import copy
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -221,11 +222,23 @@ def _draw(ctx: BuildContext, rows: list[Any]) -> Any:
     """
     value = [ctx.drawer.fill(ctx.section, row, "[]") for row in rows]
     if ctx.drawer.mix.boundary == 0:  # a clean section: pooled values in the shapes Graph and ScubaGear return
-        return [_conform_row(ctx.section, d, v) for d, v in zip(rows, value, strict=True)]
+        return _clean(ctx.section, rows, [_conform_row(ctx.section, d, v) for d, v in zip(rows, value, strict=True)])
     value = [row for row in value if row is not MISSING]
     if ctx.drawer.mix.boundary > 0 and ctx.rng.random() < 0.05:
         return ctx.pick("", value, container=True)
     return value
+
+
+def _clean(section: str, defaults: list[Any], rows: list[Any]) -> list[Any]:
+    """A clean section's rows, each a row Graph can return (the default row stands in for one that is not), and the
+    section whole when the rows still cannot stand together (an id twice, a plan under two names)."""
+    row_ok = ROW_OK.get(section)
+    if row_ok is not None:
+        rows = [row if row_ok(row) else copy.deepcopy(default) for default, row in zip(defaults, rows, strict=True)]
+    section_ok = SECTION_OK.get(section)
+    if section_ok is not None and not section_ok(rows):
+        return copy.deepcopy(defaults)
+    return rows
 
 
 def _graph_rule(rule: Any) -> bool:
@@ -283,12 +296,195 @@ def _conform_row(section: str, default: Any, drawn: Any) -> Any:
         combos = strength.get("AllowedCombinations") if isinstance(strength, dict) else None
         if isinstance(combos, list) and combos and all(isinstance(c, str) for c in combos):
             out["GrantControls"]["AuthenticationStrength"] = copy.deepcopy(strength)
+    if section == "authentication_method" and isinstance(out, dict):
+        # A method configuration is named by its id and keeps it, as the rows' own names do elsewhere.
+        for config, held in zip(out.get("authentication_method_feature_settings") or [],
+                                default.get("authentication_method_feature_settings") or [], strict=False):
+            config["Id"] = held["Id"]
     if section == "authorization_policies" and isinstance(out, dict):
         if out.get("GuestUserRoleId") not in GUEST_ROLES:
             out["GuestUserRoleId"] = default["GuestUserRoleId"]
         if out.get("AllowInvitesFrom") not in INVITES:
             out["AllowInvitesFrom"] = default["AllowInvitesFrom"]
     return out
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# What Graph can return. The sample view carries only values the real collectors return, in their shapes; a section whose
+# model value is not one is left out of it and named by ``view_gaps`` (export-only: lane B does not count it). Graph
+# returns every property of a resource (null when unset), never a wrong type, and one id once.
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _is_strings(value: Any) -> bool:
+    """A list of strings; Graph's null list is read as empty, so null passes."""
+    return value is None or (isinstance(value, list) and all(isinstance(v, str) for v in value))
+
+
+def _is_flag(value: Any) -> bool:
+    return type(value) is bool
+
+
+def _text_or_null(value: Any) -> bool:
+    return value is None or isinstance(value, str)
+
+
+def _object(spec: dict[str, Any]) -> Any:
+    """A check for a JSON object holding every key of ``spec`` with a value its check accepts (extra keys are Graph
+    properties this model does not name)."""
+    def check(value: Any) -> bool:
+        return isinstance(value, dict) and all(key in value and rule(value[key]) for key, rule in spec.items())
+    return check
+
+
+def _or_null(rule: Any) -> Any:
+    return lambda value: value is None or rule(value)
+
+
+def _each(rule: Any) -> Any:
+    return lambda value: isinstance(value, list) and all(rule(item) for item in value)
+
+
+def _one_of(domain: tuple[str, ...]) -> Any:
+    return lambda value: isinstance(value, str) and value in domain
+
+
+_CA_GUESTS = _or_null(_object({"GuestOrExternalUserTypes": _text_or_null}))
+_CA_ROW = _object({
+    "DisplayName": _is_text, "State": _one_of(CA_STATES),
+    "Conditions": _object({
+        "Applications": _object({k: _is_strings for k in ("ExcludeApplications", "IncludeApplications", "IncludeUserActions")}),
+        "ClientAppTypes": _is_strings, "SignInRiskLevels": _is_strings, "UserRiskLevels": _is_strings,
+        "AgentIdRiskLevels": _text_or_null,
+        "ClientApplications": _or_null(_object({"IncludeAgentIdServicePrincipals": _is_strings})),
+        "AuthenticationFlows": _or_null(_object({"TransferMethods": _text_or_null})),
+        "Users": _object({**{k: _is_strings for k in ("ExcludeGroups", "ExcludeRoles", "ExcludeUsers", "IncludeRoles",
+                                                       "IncludeUsers")}, "ExcludeGuestsOrExternalUsers": _CA_GUESTS})}),
+    "GrantControls": _or_null(_object({
+        "BuiltInControls": _is_strings,
+        "AuthenticationStrength": _or_null(_object({"AllowedCombinations": _is_strings}))})),
+})
+_AUTHORIZATION_ROW = _object({
+    "Id": lambda v: isinstance(v, str) and bool(v), "GuestUserRoleId": _one_of(GUEST_ROLES),
+    "AllowInvitesFrom": _one_of(INVITES), "DefaultUserRolePermissions": _object({"AllowedToCreateApps": _is_flag}),
+    "PermissionGrantPolicyIdsAssignedToDefaultUserRole": _is_strings,
+})
+_TARGET = _object({"Id": _text_or_null})
+FEATURE_STATES = ("enabled", "disabled", "default")
+MIGRATION_STATES = ("preMigration", "migrationInProgress", "migrationComplete", "unknownFutureValue")
+METHOD_IDS = ("MicrosoftAuthenticator", "Sms", "Voice", "Email", "Fido2", "SoftwareOath", "HardwareOath",
+              "TemporaryAccessPass", "X509Certificate", "QRCodePin")  # gitleaks:allow (Graph's method configuration names)
+_FEATURE_BLOCK = _or_null(_object({"State": _one_of(FEATURE_STATES), "IncludeTarget": _or_null(_TARGET),
+                                   "ExcludeTarget": _or_null(_TARGET)}))
+_METHOD_CONFIG = _object({"Id": _one_of(METHOD_IDS), "State": _one_of(("enabled", "disabled"))})
+_DIRECTORY_SETTING = _object({
+    "DisplayName": _is_text, "Id": lambda v: isinstance(v, str) and bool(v), "TemplateId": _is_text,
+    "Values": _each(_object({"Name": _is_text, "Value": _text_or_null}))})
+RESTRICTION_TYPES = ("passwordAddition", "customPasswordAddition", "symmetricKeyAddition", "passwordLifetime",
+                     "symmetricKeyLifetime", "trustedCertificateAuthority", "asymmetricKeyLifetime")
+_DURATION = re.compile(r"P(?=\d|T\d)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?")
+
+
+def _is_duration(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and _DURATION.fullmatch(value) is not None)
+
+
+_RESTRICTION = _object({"RestrictionType": _one_of(RESTRICTION_TYPES), "State": _one_of(("enabled", "disabled")),
+                        "RestrictForAppsCreatedAfterDateTime": _graph_date, "MaxLifetime": _is_duration})
+_SCOPE = _or_null(_object({"KeyCredentials": _or_null(_each(_RESTRICTION)), "PasswordCredentials": _or_null(_each(_RESTRICTION))}))
+_DEFAULT_POLICY = _object({"DisplayName": _is_text, "Id": lambda v: isinstance(v, str) and bool(v), "IsEnabled": _is_flag,
+                           "ApplicationRestrictions": _SCOPE, "ServicePrincipalRestrictions": _SCOPE})
+
+
+def _graph_risky_row(row: Any) -> bool:
+    """A risky classification row as the exporter writes it: an app the catalogue knows, and at least one permission
+    (the exporter writes a row only when the count is above zero) that app's catalogue lists."""
+    catalogue = _risky_catalogue()
+    if not (_object({"AppId": _is_text, "DisplayName": _is_text, "ObjectId": _is_text,
+                      "RiskyPermClassifications": _each(_is_text)})(row) and row["AppId"] in catalogue["resources"]
+            and row["RiskyPermClassifications"]):
+        return False
+    delegated = catalogue["permissions"].get(catalogue["resources"][row["AppId"]], {}).get("Delegated", {})
+    return {v["Name"] for v in delegated.values()} >= set(row["RiskyPermClassifications"])
+
+
+def _graph_authentication_row(row: Any) -> bool:
+    """The authentication methods row: the policy (migration state text or null) and each configuration once by id."""
+    if not _object({"authentication_method_policy": _object({"PolicyMigrationState": _or_null(
+            _one_of(MIGRATION_STATES))})})(row):
+        return False
+    configs = row.get("authentication_method_feature_settings")
+    if not (isinstance(configs, list) and all(_METHOD_CONFIG(c) for c in configs) and _ids_once(configs)):
+        return False
+    for config in configs:
+        features = config.get("FeatureSettings")
+        if "IsSoftwareOathEnabled" in config and not _is_flag(config["IsSoftwareOathEnabled"]):
+            return False
+        if features is not None and not (isinstance(features, dict) and all(
+                _FEATURE_BLOCK(features[k]) for k in ("DisplayAppInformationRequiredState",
+                                                      "DisplayLocationInformationRequiredState") if k in features)):
+            return False
+    return True
+
+
+def _graph_plans(plans: Any) -> bool:
+    """Service plans as a licence read returns them: each plan once, id and name both text, and a Microsoft plan under
+    its own id (``AAD_PREMIUM_P2`` never carries P1's)."""
+    if not (isinstance(plans, list) and all(_object({"ServicePlanId": _is_text, "ServicePlanName": _is_text})(p) for p in plans)):
+        return False
+    known = dict(_PLANS)
+    ids, names = [p["ServicePlanId"] for p in plans], [p["ServicePlanName"] for p in plans]
+    return (len(set(ids)) == len(ids) and len(set(names)) == len(names)
+            and all(known.get(p["ServicePlanName"], p["ServicePlanId"]) == p["ServicePlanId"] for p in plans)
+            and all(p["ServicePlanName"] == next((n for n, i in _PLANS if i == p["ServicePlanId"]), p["ServicePlanName"])
+                    for p in plans))
+
+
+def _graph_app_policy(row: Any) -> bool:
+    """A custom app management policy as the exporter writes it: every entry carries the policy-level AppliesTo."""
+    if not _object({"Id": lambda v: isinstance(v, str) and bool(v), "DisplayName": _is_text, "IsEnabled": _is_flag,
+                    "AppliesTo": _each(_object({"Id": lambda v: isinstance(v, str) and bool(v)})),
+                    "Restrictions": _SCOPE})(row):
+        return False
+    entries = [e for kind in (row["Restrictions"] or {}).values() for e in kind or []]
+    return all(e.get("AppliesTo") == row["AppliesTo"] for e in entries)
+
+
+def _graph_role(row: dict[str, Any]) -> bool:
+    """A role row as Graph and the exporter return it: its rules are its own (the exporter stamps every rule with the
+    role's name as ``RuleSource``), each a rule Graph returns, and its assignments carry a principal and dates."""
+    rules, assignments = row.get("Rules"), row.get("Assignments")
+    return (isinstance(rules, list) and all(
+        _graph_rule(r) and r.get("RuleSource") == row.get("DisplayName") and isinstance(r.get("RuleSourceType"), str)
+        for r in rules)
+        and isinstance(assignments, list) and all(
+            isinstance(a, dict) and isinstance(a.get("PrincipalId"), str) and "StartDateTime" in a and "EndDateTime" in a
+            and _graph_date(a["StartDateTime"]) and _graph_date(a["EndDateTime"]) for a in assignments))
+
+
+def _ids_once(rows: Any) -> bool:
+    ids = [r.get("Id") for r in rows if isinstance(r, dict)]
+    return len(set(map(json.dumps, ids))) == len(ids)
+
+
+# The checks a clean tenant's rows and sections pass (``_clean``): the model's sections whose values Graph can return.
+ROW_OK = {
+    "conditional_access_policies": _CA_ROW, "authorization_policies": _AUTHORIZATION_ROW,
+    "authentication_method": _graph_authentication_row, "directory_settings": _DIRECTORY_SETTING,
+    "default_app_management_policy": _DEFAULT_POLICY, "app_management_policies": _graph_app_policy,
+    "risky_delegated_permission_classifications": _graph_risky_row,
+}
+SECTION_OK = {
+    "service_plans": _graph_plans, "authorization_policies": _ids_once, "directory_settings": _ids_once,
+    "app_management_policies": _ids_once,
+}
+
+
+def _need(condition: bool) -> None:
+    if not condition:
+        raise ValueError("a value Graph cannot return")
 
 
 def _build_privileged_users(ctx: BuildContext) -> Any:
@@ -352,7 +548,9 @@ def _build_privileged_roles(ctx: BuildContext) -> Any:
              for k, v in a.items()} for a in row["Assignments"]]
         row["Assignments"] = [{k: v for k, v in a.items() if v is not MISSING} for a in row["Assignments"]]
         if clean:
-            row["Rules"] = _conform_rules(row["Rules"], default_rules)
+            # The exporter stamps every rule of a role with the role's own name, whatever the pooled row carried.
+            row["Rules"] = [{**rule, "RuleSource": row["DisplayName"], "RuleSourceType": "Directory Role"}
+                            for rule in _conform_rules(row["Rules"], default_rules)]
             row["Assignments"] = [a if set(a) == set(d) and all(_graph_date(a[k]) for k in ("StartDateTime", "EndDateTime"))
                                   else d for a, d in zip(row["Assignments"], default_assignments, strict=True)]
         if row["Rules"] is MISSING:
@@ -401,6 +599,7 @@ def _build_app_policies(ctx: BuildContext) -> Any:
     return _draw(ctx, rows)
 
 
+@lru_cache(maxsize=1)
 def _risky_catalogue() -> dict[str, Any]:
     return json.loads(RISKY_PERMISSIONS.read_text(encoding="utf-8"))
 
@@ -489,10 +688,12 @@ def _directory_part(sections: dict[str, Any], tenant: str, names: dict[str, str]
         raise ValueError("user map required")
     if isinstance(users, dict):
         rows, assignments = [], []
-        for number, (key, entry) in enumerate(sorted(users.items()), 1):
+        for number, (_key, entry) in enumerate(sorted(users.items()), 1):
             if not isinstance(entry, dict):
                 continue
-            principal = entry.get("id") if isinstance(entry.get("id"), str) else key
+            _need(isinstance(entry.get("id"), str) and isinstance(entry.get("DisplayName"), str)
+                  and _text_or_null(entry.get("OnPremisesImmutableId")))
+            principal = entry["id"]
             row = {"id": principal, "userPrincipalName": f"admin{number}@{tenant}.example", "userType": "Member",
                    "accountEnabled": True}
             if "DisplayName" in entry:
@@ -522,6 +723,7 @@ def _governance_part(sections: dict[str, Any], tenant: str, names: dict[str, str
     rows = [r for r in roles if isinstance(r, dict)]
     _unique([str(r.get("RoleTemplateId") or names.get(r.get("DisplayName"), "")).lower() for r in rows])
     for number, row in enumerate(rows):
+        _need(_graph_role(row))
         role_id = row.get("RoleTemplateId") or names.get(row.get("DisplayName"), "")
         _unique([rule.get("Id") for rule in row.get("Rules") or []])
         policy = f"DirectoryRole_{tenant}_{role_id}"
@@ -542,8 +744,8 @@ def _governance_part(sections: dict[str, Any], tenant: str, names: dict[str, str
               "input_complete": True, "input_collection_limited": False, "fanout_total": len(roles),
               "fanout_target_count": len(roles), "fanout_omitted_count": 0, "failed_operation_count": 0,
               "malformed_rule_count": 0, "collection_truncated": False, "fanout_complete": True}
-    return {"roleAssignmentScheduleInstances": _rows(instances), "roleAssignmentSchedules": _rows([]),
-            "roleEligibilitySchedules": _rows([]), "roleManagementPolicyAssignments": _rows(policy_assignments),
+    return {"roleAssignmentScheduleInstances": _rows(instances),
+            "roleManagementPolicyAssignments": _rows(policy_assignments),
             "roleManagementPolicyRules": {"fanout": fanout, "collection_truncated": False, "value": rules}}
 
 
@@ -552,8 +754,7 @@ def _risky_rows(rows: Any) -> list[dict[str, Any]]:
     catalogue = _risky_catalogue()
     out = []
     for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict):
-            continue
+        _need(_graph_risky_row(row))
         delegated = catalogue["permissions"].get(catalogue["resources"].get(row.get("AppId"), ""), {}).get("Delegated", {})
         by_name = {v["Name"]: pid for pid, v in delegated.items()}
         if any(n not in by_name for n in row.get("RiskyPermClassifications") or []):
@@ -572,6 +773,7 @@ def _method_rows(sections: dict[str, Any]) -> dict[str, Any]:
     held = row.get("authentication_method_policy")
     if not isinstance(held, dict):
         raise ValueError("policy object required")
+    _need(_graph_authentication_row(row))
     policy = {"id": "authenticationMethodsPolicy"}
     if "PolicyMigrationState" in held:
         policy["policyMigrationState"] = held["PolicyMigrationState"]
@@ -641,9 +843,18 @@ def render_sample(sections: dict[str, Any], *, tenant: str = "t00000") -> tuple[
 
         def governance() -> None:
             if "privileged_roles" in sections:
-                out["identity_governance"] = _governance_part(sections, tenant, names)
+                out.setdefault("identity_governance", {}).update(_governance_part(sections, tenant, names))
 
         part(("privileged_roles",), governance)
+
+        def schedules() -> None:
+            # The effective administrator set reads the schedule lists beside the directory role assignments, so the
+            # users' reads stand whether or not the role rules could be written (a tenant without PIM activity: empty).
+            if "privileged_users" in sections:
+                out.setdefault("identity_governance", {}).update(
+                    {"roleAssignmentSchedules": _rows([]), "roleEligibilitySchedules": _rows([])})
+
+        part(("privileged_users",), schedules)
 
     def domains() -> None:
         out.setdefault("identity", {}).update(_domains_part(sections))
@@ -653,6 +864,7 @@ def render_sample(sections: dict[str, Any], *, tenant: str = "t00000") -> tuple[
     def conditional() -> None:
         ca = sections["conditional_access_policies"]
         _need_list(ca)
+        _need(all(_CA_ROW(p) for p in ca))
         if isinstance(ca, list):
             out["conditional_access"] = {"conditionalAccessPolicies": _rows([
                 {"id": new_id(tenant, "ca", i), **_lower_first(p)} if isinstance(p, dict) else p for i, p in enumerate(ca)])}
@@ -662,6 +874,7 @@ def render_sample(sections: dict[str, Any], *, tenant: str = "t00000") -> tuple[
     def authorization() -> None:
         authz = sections["authorization_policies"]
         _need_list(authz)
+        _need(all(_AUTHORIZATION_ROW(r) for r in authz))
         if isinstance(authz, list):
             _unique([r.get("Id") for r in authz if isinstance(r, dict)])
             rows = []
@@ -686,6 +899,7 @@ def render_sample(sections: dict[str, Any], *, tenant: str = "t00000") -> tuple[
 
     def directory_settings() -> None:
         _need_list(sections["directory_settings"])
+        _need(all(_DIRECTORY_SETTING(r) for r in sections["directory_settings"]))
         if isinstance(sections["directory_settings"], list):
             _unique([r.get("Id") for r in sections["directory_settings"] if isinstance(r, dict)])
             out.setdefault("consent_policy", {})["directorySettings"] = _rows(_lower_first(sections["directory_settings"]))
@@ -696,6 +910,7 @@ def render_sample(sections: dict[str, Any], *, tenant: str = "t00000") -> tuple[
         default = sections["default_app_management_policy"]
         if not (isinstance(default, list) and len(default) == 1 and isinstance(default[0], dict)):
             raise ValueError("one policy object required")
+        _need(_DEFAULT_POLICY(default[0]))
         if isinstance(default, list) and len(default) == 1 and isinstance(default[0], dict):
             out.setdefault("consent_policy", {})["defaultAppManagementPolicy"] = _rows([_lower_first(default[0])])
 
@@ -704,6 +919,7 @@ def render_sample(sections: dict[str, Any], *, tenant: str = "t00000") -> tuple[
     def custom_policies() -> None:
         custom = sections["app_management_policies"]
         _need_list(custom)
+        _need(all(_graph_app_policy(r) for r in custom))
         if isinstance(custom, list):
             graph, fanout = [], []
             for row in custom:
@@ -728,6 +944,7 @@ def render_sample(sections: dict[str, Any], *, tenant: str = "t00000") -> tuple[
     def plans() -> None:
         listed = sections["service_plans"]
         _need_list(listed)
+        _need(_graph_plans(listed))
         if isinstance(listed, list):
             out["licensing"] = {"subscribedSkus": _rows([{
                 "skuId": _stable_guid(tenant + "sku"), "skuPartNumber": "SPE_E5", "capabilityStatus": "Enabled",

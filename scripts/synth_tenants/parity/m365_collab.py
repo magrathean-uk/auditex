@@ -524,8 +524,15 @@ def _sample_holds(section: str, value: Any) -> bool:
 
 def export_only(sections: dict[str, Any]) -> list[str]:
     """The sections only the export can carry: a model value the collectors never return in that shape (the sample
-    leaves it out, and the replay would read the base tenant or nothing in its place)."""
-    return sorted(s for s in SECTIONS if s in sections and not _is_marker(sections[s]) and not _sample_holds(s, sections[s]))
+    leaves it out, and the replay would read the base tenant or nothing in its place). The shape is the one a clean
+    tenant keeps (``CLEAN_OK``): every property of a row present in its own type, which is what a collector returns."""
+    held = {s for s in SECTIONS if s in sections and not _is_marker(sections[s])
+            and not (_sample_holds(s, sections[s]) and CLEAN_OK[s](sections[s]))}
+    if "powerbi_license_found" not in sections:
+        # The sample says "no Power BI plan" by leaving the plan out of the licence read, so it cannot say "licence
+        # read missing", which is what an export without the key means.
+        held.add("powerbi_license_found")
+    return sorted(held)
 
 
 def export_view(sections: dict[str, Any]) -> dict[str, Any]:
