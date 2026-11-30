@@ -83,6 +83,11 @@ class Unavailable(ValueError):
         super().__init__(reason)
 
 
+# The diagnostic kinds model_assessment.schema.json (projection_detail) accepts.
+PROJECTION_DETAIL_KINDS = frozenset({
+    "missing_field", "unexpected_field", "unseen_enum_value", "unseen_shape", "invalid_type", "scan_bound"})
+
+
 def _require(condition: bool, field: str = "$", kind: str = "unseen_shape") -> None:
     if not condition:
         raise Unavailable(field=field, kind=kind)
@@ -1777,6 +1782,9 @@ def project_run(run_dir: str | Path, *, redact: bool = True,
                 # Only the private rule view carries the cause. Prompt evidence remains the exact marker.
                 result.rule_sections[section] = {**NOT_COLLECTED, "reason": reason}
             detail = getattr(exc, "detail", {"field": "$", "kind": "unseen_shape"})
+            if "kind" in detail and detail["kind"] not in PROJECTION_DETAIL_KINDS:
+                # An adapter's own kind never reaches the file: the schema names these and no others.
+                detail = {"field": "$", "kind": "unseen_shape"}
             report[section] = {"status": "not_collected", "reason": reason, "source": list(bundle.sources)}
             # A projected-object bound is plain ``oversize``; the scan bounds say which one ran out.
             if reason in {"incomplete_shape", "collector_error"} or reason == "oversize" and detail.get("kind") == "scan_bound":

@@ -203,7 +203,7 @@ def test_empty_collections(tmp_path, section):
     if section == 'remote_domains':
         with pytest.raises(projection.Unavailable) as exc:
             exchange.remote_domains(bundle)
-        assert exc.value.detail == {'field': '$', 'kind': 'empty_remote_domains'}
+        assert exc.value.detail == {'field': '$', 'kind': 'unseen_shape'}
     else:
         assert exchange.ADAPTERS[section](bundle) == []
         assert bundle.complete

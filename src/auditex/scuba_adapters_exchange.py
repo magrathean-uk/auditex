@@ -23,7 +23,9 @@ def remote_domains(bundle: Bundle) -> list[dict[str, Any]]:
     """Project the domain and forwarding flag read by MS.EXO.1.1 without names or other remote-domain settings."""
     rows = _exchange_rows(bundle, 'remoteDomains')
     if not rows:
-        raise Unavailable(field='$', kind='empty_remote_domains')
+        # An empty list proves nothing about forwarding: the section is withheld. The kind is one the assessment
+        # schema names, so the diagnostic validates (M365-REPLAY-DEFECTS 3).
+        raise Unavailable(field='$', kind='unseen_shape')
     result = []
     for row in rows:
         item = _fields(row, {'DomainName': _text, 'AutoForwardEnabled': _boolean})

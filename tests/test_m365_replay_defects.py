@@ -14,6 +14,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from azure_tenant_audit import cli
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.normalize import build_normalized_snapshot
@@ -121,3 +123,65 @@ def test_findings_over_colliding_saved_records_get_unique_ids_whatever_the_order
 def test_findings_over_identical_saved_records_are_one_finding() -> None:
     ids = [f["id"] for f in build_findings([], normalized_snapshot=_saved_snapshot([{}, {}]))]
     assert len(ids) == 1
+
+
+# Defect 3: ValueError at remote_domains.detail
+
+
+def _remote_domain_run(root: Path, value: Any) -> Path:
+    for relative, data in {
+        "run-manifest.json": {
+            "run_id": "t", "platform": "m365", "tenant_id": "11111111-1111-4111-8111-111111111111"},
+        "raw/exchange_policy.json": {"remoteDomains": {"value": value, "status": "ok"}},
+    }.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+    return root
+
+
+@pytest.mark.parametrize("value", [
+    [],
+    [None],
+    ["contoso.example"],
+    [{"DomainName": "contoso.example"}],
+    [{"DomainName": None, "AutoForwardEnabled": "yes"}],
+], ids=["empty", "null_row", "string_row", "no_flag", "bad_types"])
+def test_a_malformed_remote_domain_list_reads_not_assessed_and_never_raises(tmp_path: Path, value: Any) -> None:
+    from auditex.rule_assessment import assess_run
+
+    result = assess_run(_remote_domain_run(tmp_path, value), policies=["MS.EXO.1.1v2"])
+    section = result["projection"]["sections"]["remote_domains"]
+    assert section["status"] == "not_collected"
+    assert section["detail"]["kind"] in {"unseen_shape", "missing_field", "invalid_type"}
+    precheck = result["policies"][0]["rule_precheck"]
+    assert precheck["cell"] == "section_not_collected"
+    assert precheck["reason_code"] == "required_evidence_section_not_collected"
+    assert "remote_domains" in precheck["reason_text"]
+
+
+def test_an_adapter_diagnostic_kind_outside_the_schema_is_written_as_unseen_shape(tmp_path: Path, monkeypatch) -> None:
+    from auditex import scuba_adapters_exchange as exchange
+    from auditex import scuba_projection as projection
+    from auditex.rule_assessment import assess_run
+
+    def odd(_bundle: Any) -> list[dict[str, Any]]:
+        raise projection.Unavailable(field="$", kind="some_private_kind")
+
+    monkeypatch.setitem(exchange.ADAPTERS, "remote_domains", odd)
+    result = assess_run(_remote_domain_run(tmp_path, [{"DomainName": "a.example", "AutoForwardEnabled": True}]),
+                        policies=["MS.EXO.1.1v2"])
+    assert result["projection"]["sections"]["remote_domains"]["detail"] == {"field": "$", "kind": "unseen_shape"}
+
+
+@pytest.mark.parametrize("value", [[], [None], "contoso.example", {"DomainName": "x"}],
+                         ids=["empty", "null_row", "string", "object"])
+def test_a_malformed_remote_domain_section_in_a_scubagear_export_reads_not_assessed(tmp_path: Path, value: Any) -> None:
+    from auditex.rule_assessment import assess_scubagear_export
+
+    export = {"remote_domains": value, "exo_successful_commands": [], "exo_unsuccessful_commands": []}
+    source = tmp_path / "export.json"
+    source.write_text(json.dumps(export), encoding="utf-8")
+    result = assess_scubagear_export(source, tmp_path / "out", policies=["MS.EXO.1.1v2"])
+    assert result["projection"]["sections"]["remote_domains"]["status"] == "not_collected"
+    assert result["policies"][0]["rule_precheck"]["cell"] == "section_not_collected"
