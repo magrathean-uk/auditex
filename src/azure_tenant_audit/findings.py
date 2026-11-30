@@ -4512,6 +4512,7 @@ def _unique_finding_ids(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if len(set(ids)) == len(ids):
         return findings
     holders: dict[str, list[tuple[str, int]]] = {}
+    seen: set[tuple[str, str]] = set()
     unique: list[tuple[str, dict[str, Any]]] = []
     for finding, finding_id in zip(findings, ids, strict=True):
         digest = hashlib.sha256(
@@ -4519,8 +4520,9 @@ def _unique_finding_ids(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "utf-8", "surrogatepass"
             )
         ).hexdigest()
-        if any(seen == digest for seen, _ in holders.get(finding_id, [])):
+        if (finding_id, digest) in seen:
             continue
+        seen.add((finding_id, digest))
         holders.setdefault(finding_id, []).append((digest, len(unique)))
         unique.append((finding_id, finding))
     taken = {finding_id for finding_id, _ in unique}

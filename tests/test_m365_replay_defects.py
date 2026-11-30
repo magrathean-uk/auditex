@@ -185,3 +185,158 @@ def test_a_malformed_remote_domain_section_in_a_scubagear_export_reads_not_asses
     result = assess_scubagear_export(source, tmp_path / "out", policies=["MS.EXO.1.1v2"])
     assert result["projection"]["sections"]["remote_domains"]["status"] == "not_collected"
     assert result["policies"][0]["rule_precheck"]["cell"] == "section_not_collected"
+
+
+# Repair round (review of M365-REPLAY-DEFECTS): provider ids stay real, identical repeats change nothing, conflicts are
+# explicit, mailbox merges keep distinct rows, a malformed sibling never hides a violation, and large inputs stay fast.
+
+ADMIN_FIXTURE = Path(__file__).resolve().parents[1] / "examples" / "sample_audit_bundle" / "admin_set_result.json"
+
+
+def _admin_payloads() -> dict[str, Any]:
+    payload = json.loads(ADMIN_FIXTURE.read_text(encoding="utf-8"))
+    return {name: value for name, value in payload.items() if not name.startswith("_")}
+
+
+def _admin_run(payloads: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    from datetime import UTC, datetime
+
+    as_of = datetime(2026, 11, 11, tzinfo=UTC)
+    snapshot = build_normalized_snapshot(
+        tenant_name="contoso", run_id="replay", collector_payloads=payloads, as_of=as_of
+    )
+    return snapshot, build_findings([], normalized_snapshot=snapshot, now=as_of)
+
+
+def _coverage(snapshot: dict[str, Any], source: str) -> dict[str, Any]:
+    rows = snapshot["normalization_coverage"]["records"]
+    return next(row for row in rows if row["source"] == source)
+
+
+@pytest.mark.parametrize("disabled_first", [False, True], ids=["enabled_first", "disabled_first"])
+def test_conflicting_rows_of_one_user_keep_the_real_id_and_the_disabled_global_admin_finding(disabled_first: bool) -> None:
+    payloads = _admin_payloads()
+    users = payloads["identity"]["users"]["value"]
+    enabled = users[0]
+    disabled = {**enabled, "accountEnabled": False, "displayName": "Fixture person renamed"}
+    users[0:1] = [disabled, enabled] if disabled_first else [enabled, disabled]
+    snapshot, findings = _admin_run(payloads)
+    records = [record for record in snapshot["users"]["records"] if record["id"].startswith(enabled["id"])]
+    assert [record["id"] for record in records] == [enabled["id"]]
+    assert f"identity:global_admin_disabled:{enabled['id']}" in {finding["id"] for finding in findings}
+    coverage = _coverage(snapshot, "identity.users")
+    assert coverage["complete"] is False
+    assert {"code": "conflicting_rows", "field": "id", "conflicting_ids": 1, "dropped_rows": 1} in coverage["issues"]
+
+
+def test_an_identical_repeat_of_a_user_row_changes_nothing() -> None:
+    baseline_snapshot, baseline_findings = _admin_run(_admin_payloads())
+    payloads = _admin_payloads()
+    users = payloads["identity"]["users"]["value"]
+    users.append(dict(users[0]))
+    snapshot, findings = _admin_run(payloads)
+    assert snapshot["users"] == baseline_snapshot["users"]
+    assert _coverage(snapshot, "identity.users")["complete"] is True
+    assert [finding["id"] for finding in findings] == [finding["id"] for finding in baseline_findings]
+
+
+def test_role_assignments_sharing_an_id_never_make_evidence_cite_another_administrator() -> None:
+    payloads = _admin_payloads()
+    assignments = payloads["identity"]["roleAssignments"]["value"]
+    assignments[1]["id"] = assignments[0]["id"]
+    payloads["identity"]["users"]["value"][1]["accountEnabled"] = False
+    snapshot, findings = _admin_run(payloads)
+    by_key = {record["key"]: record for record in snapshot["role_assignments"]["records"]}
+    assert len(by_key) == len(snapshot["role_assignments"]["records"])
+    assert all("~" not in record["id"] for record in by_key.values())
+    for admin in snapshot["effective_admin_set"]["records"]:
+        for role in admin.get("roles") or []:
+            for ref in role.get("records") or []:
+                if ref["section"] == "role_assignments":
+                    holder = role["group_id"] if role["route"] == "via_group" else admin["principal_id"]
+                    assert by_key[ref["key"]]["principal_id"] == holder
+    admins = {record["key"]: record for record in snapshot["effective_admin_set"]["records"]}
+    for finding in findings:
+        refs = finding.get("evidence_refs") or []
+        cited = {ref["record_key"] for ref in refs if ref.get("artifact_path") == "normalized/role_assignments.json"}
+        held = {
+            ref["key"]
+            for admin_ref in refs
+            if admin_ref.get("artifact_path") == "normalized/effective_admin_set.json"
+            for role in admins[admin_ref["record_key"]].get("roles") or []
+            for ref in role.get("records") or []
+        }
+        assert cited <= held, finding["id"]
+    assert _coverage(snapshot, "identity.roleAssignments")["complete"] is False
+    summary = next(r for r in snapshot["effective_admin_set"]["records"] if r["key"].endswith(":summary"))
+    assert summary["state"] == "unknown"
+
+
+def test_an_identical_federation_repeat_keeps_the_finding_id_so_a_waiver_still_matches() -> None:
+    from azure_tenant_audit.waivers import apply_waivers
+
+    waiver = {"finding_id": "teams_policy:Global:external_federation_open", "owner": "demo", "reason": "approved",
+              "expires_on": "2099-01-01"}
+    for rows in ([FEDERATION], [FEDERATION, dict(FEDERATION)]):
+        findings = apply_waivers(build_findings([], normalized_snapshot=_snapshot(_teams(rows))), [waiver])
+        assert [(finding["id"], finding["status"]) for finding in findings] == [
+            ("teams_policy:Global:external_federation_open", "accepted_risk")]
+
+
+def test_policies_of_two_operations_sharing_an_identity_are_still_qualified_by_operation() -> None:
+    payloads = {"teams_policy": {
+        "tenantFederationConfiguration": {"value": [FEDERATION]},
+        "messagingPolicies": {"value": [{"Identity": "Global"}]},
+    }}
+    records = _snapshot(payloads)["teams_policy_objects"]["records"]
+    assert sorted(record["key"].split(":", 1)[1] for record in records) == [
+        "messagingPolicies:Global", "tenantFederationConfiguration:Global"]
+
+
+MAILBOX = {"ExternalDirectoryObjectId": "mbx-1", "DisplayName": "Shared", "PrimarySmtpAddress": "shared@contoso.example",
+           "RecipientTypeDetails": "SharedMailbox"}
+
+
+def _mailboxes(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    return _snapshot({"exchange": payload})["mailboxes"]["records"]
+
+
+def test_distinct_mailbox_rows_of_one_operation_are_kept_apart_whatever_the_order() -> None:
+    other = {**MAILBOX, "RecipientTypeDetails": "UserMailbox"}
+    forward = _mailboxes({"mailboxInventory": {"value": [MAILBOX, other]}})
+    backward = _mailboxes({"mailboxInventory": {"value": [other, MAILBOX]}})
+    assert len(forward) == 2
+    assert {record["id"] for record in forward} == {"mbx-1"}
+    assert len({record["key"] for record in forward}) == 2
+    assert sorted(forward, key=lambda r: r["key"]) == sorted(backward, key=lambda r: r["key"])
+    assert _mailboxes({"mailboxInventory": {"value": [MAILBOX, dict(MAILBOX)]}}) == _mailboxes(
+        {"mailboxInventory": {"value": [MAILBOX]}})
+
+
+def test_a_later_mailbox_operation_still_supersedes_an_earlier_one_whatever_the_row_order() -> None:
+    other = {**MAILBOX, "RecipientTypeDetails": "UserMailbox"}
+    count_row = {**MAILBOX, "DisplayName": "Shared (count)"}
+    for inventory in ([MAILBOX, other], [other, MAILBOX]):
+        records = _mailboxes({"mailboxInventory": {"value": inventory}, "mailboxCount": {"value": [count_row]}})
+        assert [(record["source"], record["display_name"]) for record in records] == [
+            ("exchange.mailboxCount", "Shared (count)")]
+
+
+def test_sixty_thousand_rows_sharing_keys_are_kept_apart_in_well_under_a_second() -> None:
+    import time
+
+    from azure_tenant_audit.distinct_records import distinct_record_keys
+    from azure_tenant_audit.findings import _unique_finding_ids
+
+    records = [{"key": "policy:Global", "id": "Global", "n": index} for index in range(60_000)]
+    findings = [{"id": "teams_policy:Global:open", "n": index} for index in range(60_000)]
+    started = time.perf_counter()
+    kept = distinct_record_keys("teams_policy_objects", records + records[:1000])
+    keys_elapsed = time.perf_counter() - started
+    started = time.perf_counter()
+    unique = _unique_finding_ids(findings + findings[:1000])
+    ids_elapsed = time.perf_counter() - started
+    assert len({record["key"] for record in kept}) == len(kept) == 60_000
+    assert len({finding["id"] for finding in unique}) == len(unique) == 60_000
+    # About a quarter of a second each here; the quadratic lookup took 35 seconds.
+    assert keys_elapsed < 1.0 and ids_elapsed < 1.0, (keys_elapsed, ids_elapsed)
