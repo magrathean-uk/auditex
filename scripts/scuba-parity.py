@@ -43,6 +43,7 @@ from scuba_parity.compare import (  # noqa: E402,F401  (re-exported: the tests a
     MS_ID,
     ORIGINAL_RESULT_FIELDS,
     REASON_CODE,
+    RELEASE_DELTA_CISA,
     categorise,
     classify,
     matching_divergences,
@@ -76,7 +77,7 @@ TOOLS = {
 # Verdict pairs on which the pinned release is known to differ from the rule oracle, each with a cited reason. A pair is
 # labelled release_delta only when the CISA tool's version is the pinned one and the policy, the CISA class and the
 # Auditex verdict all match an entry here; every other non-agreement stays a disagreement, and an Error row is never
-# matched (name only the classes in DIVERGENCE_CISA). ScubaGear 2446ad72..v2.0.0 changed MS.AAD.3.2v2 (#2515, exclusions
+# matched (name only the classes in RELEASE_DELTA_CISA). ScubaGear 2446ad72..v2.0.0 changed MS.AAD.3.2v2 (#2515, exclusions
 # read), MS.AAD.5.5v1 (#2513, a missing password-addition restriction in either scope), MS.AAD.5.6v1 (the same change
 # through the lifetime check) and MS.AAD.9.1v1 (#2522, agent exclusions and the no-licence N/A). Each effect depends on
 # the export, not on a verdict pair, so none can be named from verdicts alone: a difference on those policies is a
