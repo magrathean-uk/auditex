@@ -178,8 +178,12 @@ def test_small_spec_tenants_run_through_the_driver_without_errors(gws_pools) -> 
         read = {d["mutator"] for d in _tenant(gws_pools, index).draws if d["path"] == "read"}
         assert read or provider["unsuccessful_calls"] == [] and provider["driver_warnings"] == [], index
     policy_ids = json.loads((ROOT / "configs" / "scuba-gws-value-rules.json").read_text())["policy_ids"]
-    for tenant_rows in driver.evaluate_rego(opa, checkout, providers[:20]):
-        assert sorted(r["PolicyId"] for rows in tenant_rows.values() for r in rows) == sorted(policy_ids)
+    for index, tenant_rows in enumerate(driver.evaluate_rego(opa, checkout, providers[:20])):
+        found = sorted(r["PolicyId"] for rows in tenant_rows.values() for r in rows)
+        if {d["mutator"] for d in _tenant(gws_pools, index).draws if d["path"] == "read"}:
+            assert set(found) <= set(policy_ids)  # a malformed row can leave upstream without a test row (its Error)
+        else:
+            assert found == sorted(policy_ids), index
 
 
 def test_boundary_draws_carry_only_shapes_the_api_returns(gws_pools) -> None:
@@ -188,8 +192,8 @@ def test_boundary_draws_carry_only_shapes_the_api_returns(gws_pools) -> None:
     for index in range(SPEC.count):
         section = _tenant(gws_pools, index).sections["gws_policies"]
         for row in section.get("policies", []):
-            if gs.malformed(row):
-                continue  # the projection's valueless entry; its raw row is the malformed one by design
+            if gs.malformed(row) or row["value"] == {"serviceState": gs.UNRECOGNISED}:
+                continue  # the projection's valueless entry or unrecognised state; the raw row holds the bad value
             assert gs.setting_table()[row["section"]].api_shape(row["value"]), (index, row["section"], row["value"])
             seen += 1
         by_scope: dict[tuple[str, str, str], int] = {}

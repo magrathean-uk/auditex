@@ -202,7 +202,11 @@ def test_upstream_reads_the_rendered_tenants_without_driver_errors(gws_pools, ba
         except RuntimeError as error:
             assert i in tied and "eval_conflict_error" in str(error), (i, error)
             continue
-        assert sorted(r["PolicyId"] for product in tenant_rows.values() for r in product) == policy_ids
+        found = sorted(r["PolicyId"] for product in tenant_rows.values() for r in product)
+        if any(d["path"] == "read" and d["mutator"] == "malformed_value" for d in models[i].draws):
+            assert set(found) <= set(policy_ids)  # a malformed policy row can leave upstream without a test row
+        else:
+            assert found == policy_ids, i
 
 
 def _has_tie(events: list[dict]) -> bool:

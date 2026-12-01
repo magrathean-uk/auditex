@@ -63,6 +63,9 @@ READ_MALFORMED = 0.5
 NOT_COLLECTED = {"collection_status": "not_collected"}
 UNPLACED_UNITS = ("ou:gone", "ou:moved")  # never in the tree: the core model names units ou:root, ou:a, ou:b, ...
 SERVICE_STATES = ({"serviceState": "DISABLED"}, {"serviceState": "ENABLED"})
+UNRECOGNISED, RAW_UNKNOWN_STATE = "unrecognised", "SUSPENDED"  # the projection's word for a state outside the vocabulary
+GMAIL_PARSED = frozenset({"gmail_rule_states", "gmail_spam_override_lists", "gmail_blocked_sender_lists",
+                          "gmail_email_address_lists"})
 
 
 # The services of the Policy API setting types (``<service>.<setting>``); a section name is the type with its dot
@@ -462,9 +465,15 @@ def _read_boundary(ctx: BuildContext, section: dict[str, Any]) -> dict[str, Any]
         _note(ctx, "read", "boundary", "unplaced_unit")
     if rng.random() < boundary * READ_MALFORMED:
         candidates = [i for i, row in enumerate(section["policies"])
-                      if row["unit_kind"] == "org_unit" and row["unit"] not in UNPLACED_UNITS and _corrupted(row["section"])]
+                      if row["unit_kind"] == "org_unit" and row["unit"] not in UNPLACED_UNITS
+                      and (_corrupted(row["section"]) or row["section"].endswith("_service_status"))]
         for i in rng.sample(candidates, min(len(candidates), rng.randint(1, 5))):
             row = section["policies"][i]
+            if row["section"].endswith("_service_status"):
+                # A state outside the vocabulary (a state Google added after the pin): the projection keeps the row
+                # and writes the value as unrecognised; ScubaGoggles' str.lower read takes it without a crash.
+                row["value"] = {"serviceState": UNRECOGNISED}
+                continue
             section["policies"][i] = {"unit": row["unit"], "unit_kind": "org_unit", "section": row["section"],
                                       "sort_order": None}
         if candidates:
@@ -476,17 +485,17 @@ def _corrupted(section: str) -> dict[str, Any] | None:
     """The raw value of a malformed row of ``section``: its default value with the first field given the wrong type
     (a number for text, a flag or a list; text for a number). None when the default has no field to break."""
     table = setting_table()
-    if section not in table or section.endswith("_service_status"):
-        return None  # ScubaGoggles reads a service state with str.lower (policy_api.py:71): a number is its crash
+    if section not in table or section.endswith("_service_status") or section in GMAIL_PARSED:
+        # ScubaGoggles reads a service state with str.lower (policy_api.py:71) and iterates the Gmail rule lists
+        # (gmail_rules_parser.py:292): a number there is its crash, not an answer.
+        return None
     value = _default_value(section, table[section])
-    # A scalar field only: ScubaGoggles' Gmail rule parser iterates list fields (gmail_rules_parser.py:292).
-    keys = sorted(k for k, v in value.items() if isinstance(v, (bool, int, str)) and v not in ("ENABLED", "DISABLED")) \
-        if isinstance(value, dict) else []
+    keys = sorted(value) if isinstance(value, dict) else []
     if not keys:
         return None
     key = keys[0]
     item = value[key]
-    value[key] = "5" if isinstance(item, int) and not isinstance(item, bool) else 5
+    value[key] = "5" if isinstance(item, int) and not isinstance(item, bool) else 5  # a number for text, a flag, a list
     return value
 
 
@@ -522,6 +531,8 @@ def _raw_value(section: str, value: Any, salt: str) -> Any:
         return {**copy.deepcopy(value), "spamOverride": [
             {"description": f"Override {item.get('ruleId')}", **copy.deepcopy(item)} if isinstance(item, dict) else copy.deepcopy(item)
             for item in value["spamOverride"]]}
+    if section.endswith("_service_status") and isinstance(value, dict) and value.get("serviceState") == UNRECOGNISED:
+        return {**value, "serviceState": RAW_UNKNOWN_STATE}
     if section != "gmail_email_address_lists" or not isinstance(value, dict) or not isinstance(value.get("emailAddressList"), list):
         return copy.deepcopy(value)
     lists = []

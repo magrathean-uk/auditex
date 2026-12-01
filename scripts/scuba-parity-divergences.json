@@ -135,7 +135,8 @@
       "D3301": "A rule-input section not collected (no Policy API read in the bundle, or another input section absent): the projection writes the not-collected marker and Auditex answers not_assessed required_evidence_section_not_collected (record.py _not_collected). ScubaGoggles' Rego judges an empty input on its defaults. Reproducer: parity-full seed 7102, the gws_policies not_collected draw",
       "D3302": "Policy rows on an org unit the Directory read does not list (an OU created, moved or deleted between the two reads) or a privileged account on such a unit: the engine cannot place the scope and Auditex answers not_assessed data_unusable_section_shape (settings.py:221-224, identity.py:221-222 and 365-367). ScubaGoggles keys the row by the unknown OU id and judges it as any other unit, or ignores it. Reproducer: parity-full seed 7102, the gws_policies unplaced_unit and gws_admins unplaced_unit draws",
       "D3303": "A user read that returned one account twice with different content (it changed between pages): the projection proves no super admin count (scuba_projection._admins) and Auditex answers not_assessed data_unavailable_user_read_incomplete. ScubaGoggles counts the super admins in the rows it got. Reproducer: parity-full seed 7102, the gws_admins user_read_cut draw",
-      "D3400": "A section absent from the export (no key for it: an export written by a ScubaGear release that did not read it, or a run whose scope left the read out; the collector path likewise has no operation for it): Auditex answers not_assessed with required_evidence_section_not_collected (unknown is not safe, value_rules record._not_collected), while ScubaGear's Rego reads the missing key as an empty input and decides. Found by the coverage draw SECTION_DROP_SHARE (scripts/synth_tenants/parity/m365_exo.py)."
+      "D3400": "A section absent from the export (no key for it: an export written by a ScubaGear release that did not read it, or a run whose scope left the read out; the collector path likewise has no operation for it): Auditex answers not_assessed with required_evidence_section_not_collected (unknown is not safe, value_rules record._not_collected), while ScubaGear's Rego reads the missing key as an empty input and decides. Found by the coverage draw SECTION_DROP_SHARE (scripts/synth_tenants/parity/m365_exo.py).",
+      "D3304": "A service-status row whose state is outside ENABLED and DISABLED (a state Google added after the pin): the projection writes it as unrecognised and Auditex reads the service state as unknown, so with no violation read it answers not_assessed data_unavailable_service_status_absent (design D3 and D12, settings.py:227-231 and 256, multi.py:304-308, lists.py:208-212). ScubaGoggles' state check rejects the value (policy_api.py:71) and its Rego judges the unit's settings as if the service were on, so it fails a violating unit. Reproducer: parity-full seed 7102, the gws_policies malformed_value draw on a *_service_status row"
     }
   },
   "entries": [
@@ -25827,6 +25828,441 @@
       "policy_id": "MS.TEAMS.5.3v2",
       "reason_codes": [
         "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.COMMONCONTROLS.12.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.1.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.10.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.11.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.12.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.14.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.15.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.17.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.18.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.18.2v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.18.3v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.5.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.5.2v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.5.3v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.5.4v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.5.5v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.6.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.6.2v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.6.3v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.6.4v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.7.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.7.2v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.7.3v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.7.4v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.7.5v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.7.6v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.7.7v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.8.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3304",
+      "id": "D3304",
+      "policy_id": "GWS.GMAIL.9.1v1",
+      "reason_codes": [
+        "data_unavailable_service_status_absent"
       ],
       "kind": "intended"
     }
