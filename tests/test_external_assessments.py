@@ -293,19 +293,26 @@ def test_lone_surrogate_in_an_export_is_repaired_visibly(tmp_path: Path, source:
     assert "<U+D8" in encoded or "<U+DF" in encoded
 
 
-def test_lone_surrogate_in_ids_is_encoded_losslessly_and_never_merges_with_its_literal_spelling(tmp_path: Path) -> None:
+@pytest.mark.parametrize("field", ["Control ID", "resource"])
+def test_a_malformed_join_id_is_refused_and_a_literal_escape_spelling_is_kept_exactly(tmp_path: Path, field: str) -> None:
     payload = _scuba(("Pass", "Fail", "Pass"))
     controls = payload["Results"]["AAD/identity~checks"][0]["Controls"]
-    controls[2]["Control ID"] = "MS.AAD.3.<U+D800>"  # the literal spelling of the repair
-    text = json.dumps(payload).replace("MS.AAD.3.1v1", "MS.AAD.3.\\ud800", 1).replace("MS.AAD.3.2v1", "MS.AAD.3.\\ud801", 1)
-    result = import_assessment("scubagear", _write_raw(tmp_path, text))
+    controls[2]["Control ID"] = "MS.AAD.3.<U+D800>"  # the spelling a repaired surrogate (or a legacy file) would hold
+    result = import_assessment("scubagear", _write_raw(tmp_path, json.dumps(payload)))
     ids = [check["id"] for check in result["checks"]]
-    assert ids == ["MS.AAD.3.<U+D800>", "MS.AAD.3.<U+D801>", "MS.AAD.3.<U+003C>U+D800>"]
-    assert [check["control_ids"] for check in result["checks"]] == [[value] for value in ids]
+    assert ids[2] == "MS.AAD.3.<U+D800>" and result["checks"][2]["control_ids"] == ["MS.AAD.3.<U+D800>"]
     pointers = [check["evidence_refs"][0]["json_pointer"] for check in result["checks"]]
     assert pointers == [f"/Results/AAD~1identity~0checks/0/Controls/{index}" for index in range(3)]
-    json.dumps(result, ensure_ascii=False).encode("utf-8")
     validate_assessment(result)
+    if field == "Control ID":
+        text = json.dumps(payload).replace("MS.AAD.3.1v1", "MS.AAD.3.\\ud800", 1)
+        source = "scubagear"
+    else:
+        text = json.dumps(_maester()).replace('"Id": "principal-1"', '"Id": "principal-\\ud800"', 1)
+        source = "maester"
+        assert text != json.dumps(_maester())
+    with pytest.raises(ValueError, match="lone surrogate"):
+        import_assessment(source, _write_raw(tmp_path, text))
 
 
 def test_a_key_on_the_evidence_path_that_is_not_valid_text_is_refused_not_rewritten(tmp_path: Path) -> None:

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from azure_tenant_audit.text_validity import surrogate_escape, valid_text
+from azure_tenant_audit.text_validity import valid_text
 
 SCHEMA_VERSION = "2026-10-18"
 SOURCES = ("maester", "scubagear", "monkey365")
@@ -29,9 +29,6 @@ _POINTER = re.compile(r"^(?:/(?:[^~]|~[01])*)*$")
 _VERSION = re.compile(r"^v?[0-9]+(?:\.[0-9]+){0,3}(?:[-+][0-9A-Za-z]+(?:[.-][0-9A-Za-z]+){0,5})?$")
 _VERSION_MAX = 40
 _SURROGATE = re.compile("[\ud800-\udfff]")
-# The start of text that reads like a code point escape (<U+D800>). In a join ID it is written <U+003C>U+D800>, so a
-# repaired lone surrogate and the same escape typed literally in an export stay two IDs (``_join_id``).
-_ESCAPE_LIKE = re.compile(r"<(?=U\+[0-9A-Fa-f]{4,6}>)")
 
 
 def _object(value: Any, label: str) -> dict:
@@ -58,18 +55,16 @@ def _display(text: str) -> str:
 
 
 def _join_id(value: Any, label: str) -> str:
-    """A check, control or resource ID, encoded losslessly so it stays valid text and distinct.
+    """A check, control or resource ID exactly as the export wrote it.
 
     An ID is a join key: two exports agree on a control only when its IDs are equal. A lone surrogate (from a JSON
-    ``\\ud800`` escape) cannot be written as UTF-8, so it becomes ``<U+D800>``; text that already reads like such an
-    escape gets its ``<`` written as ``<U+003C>`` first. Decoding every ``<U+XXXX>`` gives the exact source ID back, so
-    a malformed ID never joins the literal spelling of its repair.
+    ``\\ud800`` escape) cannot be written as valid text, and any repaired spelling of it is text an earlier import (or
+    another export) may already hold literally, so a malformed ID is refused rather than repaired: it never joins.
     """
     text = _text(value, label)
-    if not _SURROGATE.search(text) and "<" not in text:
-        return text
-    text = _ESCAPE_LIKE.sub(surrogate_escape(ord("<")), text)
-    return _SURROGATE.sub(lambda match: surrogate_escape(ord(match.group(0))), text)
+    if _SURROGATE.search(text):
+        raise ValueError(f"a {label} is not valid text (a lone surrogate), so it cannot be kept exactly as a join key")
+    return text
 
 
 def _version(value: Any) -> str | None:
@@ -344,7 +339,7 @@ def import_assessment(source: str, input_path: str | Path, tenant_id: str | None
     invalid = False
     try:
         # json.loads recognizes PowerShell UTF-8/UTF-16 BOMs as well as UTF-8. A JSON \ud800 escape decodes to a lone
-        # surrogate: the parsers read the payload as written, IDs are encoded losslessly (``_join_id``), titles are
+        # surrogate: the parsers read the payload as written, a malformed ID is refused (``_join_id``), titles are
         # made visible (``_display``) and a pointer that would need one is refused (``_pointer``).
         payload = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid_constant)
     except (UnicodeError, json.JSONDecodeError, RecursionError):

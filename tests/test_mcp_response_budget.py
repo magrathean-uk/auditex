@@ -173,4 +173,5 @@ def test_a_pointer_longer_than_a_page_is_named_not_lost_silently() -> None:
     pages = _pages("auditex_diff_runs", result, 2_500)
     assert all(mcp_text.emitted_size(page) <= 2_500 for page in pages)
     unfit = [entry for page in pages[1:] for entry in page["page_items"] if "omitted_bytes" in entry]
-    assert unfit and all(entry["pointer_chars"] > len(entry["pointer"]) for entry in unfit)
+    assert unfit and all(entry["pointer_chars"] > len(entry["pointer"]) or len(entry.get("key", key)) < len(key)
+                         for entry in unfit)

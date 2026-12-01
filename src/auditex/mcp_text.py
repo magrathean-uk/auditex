@@ -9,14 +9,17 @@ anything else:
   set is generated from the tokenizer definitions of the supported agent families (``mcp_special_tokens``, written by
   ``scripts/generate-mcp-special-tokens.py``: Mistral and Ministral ``[INST]``, ``[TOOL_CALLS]``, ``[ARGS]``,
   ``[CALL_ID]``; Qwen and ChatML ``<|im_start|>``, ``<tool_call>``; Llama, Harmony, Gemma, EuroLLM, DeepSeek, Phi,
-  GLM, Granite, Kimi and Hermes), matched case-insensitively and with inner spaces ignored; any ``<|...`` or
-  ``...|>`` marker and the Llama 2 ``<<SYS>>`` template markers are escaped too;
+  GLM, Granite, Kimi and Hermes), matched case-insensitively and with inner spaces ignored wherever one starts in a
+  string, nested ones included; any ``<|...`` or ``<...|>`` marker and the Llama 2 ``<<SYS>>`` template markers are
+  escaped too;
 - format and control characters (bidi controls, zero-width, other ``Cf``, ``Cc`` other than tab, line feed and
   carriage return, line and paragraph separators, filler and variation selectors) and lone surrogates become
   ``<U+XXXX>``;
 - each run of Unicode tag characters becomes one ``<U+E00XX>`` for its first character and a count of the rest.
 
-Keys are shaped like values. Every string is shaped, identifiers included: no tool takes a tenant-sourced value back
+Keys are shaped like values. An evidence pointer (``json_pointer``) is never rewritten: it passes through, or is
+carried in its exact URI fragment form when shaping would change it (``pointer_fragment``). Every other string is
+shaped, identifiers included: no tool takes a tenant-sourced value back
 as an argument, and a tenant or run name an MCP tool is given must already be unchanged by shaping
 (``mcp_registry``), so every run directory the MCP server names round-trips.
 """
@@ -39,20 +42,58 @@ def _normal(text: str) -> str:
     return "".join(text.split()).casefold()
 
 
-# Special tokens of the supported agent families (``mcp_special_tokens``), compared case-insensitively and with inner
-# spaces ignored: escaping a near-token costs nothing, missing a real one hands the model a role boundary.
-_KNOWN_TOKENS = frozenset(_normal(token) for token in TOKENS)
-_NUMBERED_TOKEN = re.compile("|".join(f"{re.escape(_normal(prefix))}[0-9]+{re.escape(_normal(suffix))}"
-                                      for prefix, suffix in NUMBERED) or "(?!)")
-_BRACKETED = (("<", ">"), ("[", "]"))
-_LOOSE_TOKENS = sorted((token for token in TOKENS if (token[0], token[-1]) not in _BRACKETED), key=len, reverse=True)
-_PIPES = ("|", "｜")
+# Special tokens of the supported agent families (``mcp_special_tokens``) as one matcher, compared case-insensitively
+# and with inner spaces ignored: escaping a near-token costs nothing, missing a real one hands the model a role
+# boundary. The generated tokens form a character trie whose alternatives put the longer continuation first, so the
+# longest token wins wherever two share a start; the numbered runs, the Llama 2 ``<<SYS>>`` template markers and any
+# ``<|...`` or ``<...|>`` pipe marker follow. ``shape_text`` tries it at every character, so a token is found wherever
+# it sits: nested in text, next to other characters, inside brackets or inside another marker.
+_GAP = r"\s*"
+_PIPES = "|｜"
+
+
+def _trie_pattern(tokens: tuple[str, ...]) -> str:
+    trie: dict[str, Any] = {}
+    for token in tokens:
+        node = trie
+        for char in _normal(token):
+            node = node.setdefault(char, {})
+        node[""] = {}
+
+    def emit(node: dict[str, Any], first: bool) -> str:
+        children = sorted((char for char in node if char), key=lambda char: -_depth(node[char]))
+        branches = [("" if first else _GAP) + re.escape(char) + emit(node[char], False) for char in children]
+        if not branches:
+            return ""
+        body = branches[0] if len(branches) == 1 else "(?:" + "|".join(branches) + ")"
+        return f"(?:{body})?" if "" in node else body
+
+    return emit(trie, True)
+
+
+def _depth(node: dict[str, Any]) -> int:
+    return max((1 + _depth(child) for char, child in node.items() if char), default=0)
+
+
+def _spaced(text: str) -> str:
+    return _GAP.join(re.escape(char) for char in _normal(text))
+
+
 _SPECIAL_TOKEN = re.compile(
-    r"<<\s*/?\s*SYS\s*>>"                 # Llama 2 template markers (template text, not a tokenizer token)
-    r"|<[^<>\n]{0,128}>|\[[^\[\]\n]{0,64}\]"  # every bracketed candidate, looked up in the generated set
-    + "".join(f"|{re.escape(token)}" for token in _LOOSE_TOKENS),
+    "|".join((
+        _trie_pattern(TOKENS),
+        *(f"{_spaced(prefix)}(?:{_GAP}[0-9])+{_GAP}{_spaced(suffix)}"
+          for prefix, suffix in sorted(NUMBERED, key=lambda pair: -len(pair[0] + pair[1]))),
+        r"<<\s*/?\s*SYS\s*>>",                       # Llama 2 template markers (template text, not a tokenizer token)
+        rf"<\s*[{_PIPES}]",                           # any <|... opener: <|im_start|>, Gemma 4's one-sided <|turn>
+        rf"<[^<>\n]{{0,128}}[{_PIPES}]\s*>",          # any ...|> closer: Gemma 4's <turn|>
+    )),
     re.IGNORECASE,
 )
+# Every character a match can start with: only those positions are tried.
+_TOKEN_START = re.compile("[" + re.escape("".join(sorted({*(_normal(token)[0] for token in TOKENS),
+                                                           *(_normal(prefix)[0] for prefix, _ in NUMBERED), "<"})))
+                          + "]", re.IGNORECASE)
 _TAG_RUN = re.compile("[\U000E0000-\U000E007F]+")
 _KEPT_CONTROLS = frozenset("\t\n\r")
 
@@ -76,34 +117,69 @@ def _tag_run(match: re.Match[str]) -> str:
 
 
 def is_special_token(text: str) -> bool:
-    """Whether ``text`` (one bracketed candidate or a loose token) is a special token ``shape_text`` escapes."""
-    normal = _normal(text)
-    if normal.startswith("<<") or normal in _KNOWN_TOKENS or _NUMBERED_TOKEN.fullmatch(normal):
-        return True
-    if normal[:1] == "<" and (normal[1:2] in _PIPES or normal[-2:-1] in _PIPES):
-        return True  # <|...|>, and Gemma 4's one-sided <|turn> and <turn|>
-    return normal[:1] not in ("<", "[") and bool(normal)
+    """Whether ``text`` as a whole is something ``shape_text`` escapes (a generated token, a numbered run or a marker)."""
+    return _SPECIAL_TOKEN.fullmatch(text) is not None
 
 
-def _token(match: re.Match[str]) -> str:
-    text = match.group(0)
-    if not is_special_token(text):
+def _escape_tokens(text: str) -> str:
+    starts = [match.start() for match in _TOKEN_START.finditer(text) if _SPECIAL_TOKEN.match(text, match.start())]
+    if not starts:
         return text
-    return f"<U+{ord(text[0]):04X}>{text[1:]}"
+    parts: list[str] = []
+    previous = 0
+    for start in starts:
+        parts.append(text[previous:start])
+        parts.append(f"<U+{ord(text[start]):04X}>")
+        previous = start + 1
+    parts.append(text[previous:])
+    return "".join(parts)
 
 
 def shape_text(text: str) -> str:
-    """``text`` with special tokens, hidden characters and tag runs made visible; anything else unchanged."""
+    """``text`` with special tokens, hidden characters and tag runs made visible; anything else unchanged.
+
+    Every place a special token starts has that first character written as a code point, so a token nested inside
+    another, or inside brackets, is escaped as well."""
     text = _TAG_RUN.sub(_tag_run, text)
     if any(_hidden(char) for char in text):
         text = "".join(f"<U+{ord(char):04X}>" if _hidden(char) else char for char in text)
-    return _SPECIAL_TOKEN.sub(_token, text)
+    return _escape_tokens(text)
+
+
+# An evidence pointer (RFC 6901) is data a client resolves, not display text, so shaping never rewrites it. One that
+# shaping would change is carried in its RFC 6901 URI fragment form instead: ``#`` and the pointer's UTF-8 with every
+# byte outside the unreserved characters and ``/`` percent-encoded. That form decodes to the exact pointer, and carries
+# no special token or hidden character. Every other pointer passes through unchanged.
+_POINTER_KEYS = frozenset({"json_pointer"})
+_JSON_POINTER = re.compile(r"(?:/(?:[^~]|~[01])*)*")
+_FRAGMENT_SAFE = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+
+
+def pointer_fragment(pointer: str) -> str:
+    """The RFC 6901 URI fragment form of a JSON pointer (``#/a%5Bb``), every byte outside ``[A-Za-z0-9-._~/]``
+    percent-encoded, and every byte but ``/`` when a loose token (``/nothink``) would remain;
+    ``urllib.parse.unquote(form[1:])`` gives the pointer back."""
+    data = pointer.encode("utf-8")
+    form = "#" + "".join(chr(byte) if byte in _FRAGMENT_SAFE else f"%{byte:02X}" for byte in data)
+    if shape_text(form) != form:
+        form = "#" + "".join("/" if byte == 0x2F else f"%{byte:02X}" for byte in data)
+    return form
+
+
+def _shape_pointer(value: str) -> str:
+    if shape_text(value) == value:
+        return value
+    if _JSON_POINTER.fullmatch(value) and not any("\ud800" <= char <= "\udfff" for char in value):
+        return pointer_fragment(value)
+    return shape_text(value)  # not a JSON pointer: display text like any other
 
 
 def shape_value(value: Any) -> Any:
     """A copy of a JSON-like value with every string and key shaped (``shape_text``); other leaves unchanged.
 
-    Two keys that shape to the same text keep both entries: the later one gains `` <dup N>``."""
+    An evidence pointer (``json_pointer``) is never rewritten: it passes through, or is carried in its URI fragment
+    form when shaping would change it (``pointer_fragment``). Two keys that shape to the same text keep both entries:
+    the later one gains `` <dup N>``."""
     if isinstance(value, str):
         return shape_text(value)
     if isinstance(value, dict):
@@ -115,7 +191,10 @@ def shape_value(value: Any) -> Any:
                 while f"{new_key} <dup {number}>" in shaped:
                     number += 1
                 new_key = f"{new_key} <dup {number}>"
-            shaped[new_key] = shape_value(item)
+            if key in _POINTER_KEYS and isinstance(item, str):
+                shaped[new_key] = _shape_pointer(item)
+            else:
+                shaped[new_key] = shape_value(item)
         return shaped
     if isinstance(value, (list, tuple)):
         return [shape_value(item) for item in value]
@@ -256,8 +335,11 @@ def shape_result(tool: str, result: Any) -> Any:
 # ----------------------------------------------------------------------------------------- response budget (F-B)
 
 # MCP clients cap a tool result at tens of kilobytes, and a longer one can overrun the model's context. Every result is
-# held to this many bytes as FastMCP emits it: the JSON text with two-space indentation, in UTF-8 (``emitted_size``).
+# held to this many bytes as the client receives it: the whole tools/call response, with the result both as FastMCP's
+# text content and as its structured content, in UTF-8 (``emitted_size``).
 RESULT_BUDGET_BYTES = 48_000
+# The JSON-RPC message around the result ({"jsonrpc":"2.0","id":...,"result":...}), with room for a long request ID.
+_ENVELOPE_BYTES = 128
 # Verdict and status fields come first, in this order, in every result.
 _FIRST_KEYS = (
     "status", "reason", "verdict", "valid", "handoff_status", "status_reasons", "error_class", "error", "summary",
@@ -280,11 +362,20 @@ _VERDICT_TEXT_CHARS = 80
 _SPLIT_FLOOR = 64
 
 
-def emitted_size(value: Any) -> int:
-    """Bytes of ``value`` as FastMCP writes a tool result for the client: JSON, two-space indent, UTF-8."""
+def _json_bytes(value: Any, *, indent: int | None = None) -> bytes:
     if _to_json is not None:
-        return len(_to_json(value, fallback=str, indent=2))
-    return len(json.dumps(value, indent=2, ensure_ascii=False, default=str).encode("utf-8"))
+        return _to_json(value, fallback=str, indent=indent)
+    separators = None if indent else (",", ":")
+    return json.dumps(value, indent=indent, separators=separators, ensure_ascii=False, default=str).encode("utf-8")
+
+
+def emitted_size(value: Any) -> int:
+    """Bytes of the whole tools/call response the client receives for the result ``value``: FastMCP's text content
+    (the JSON with two-space indentation) and its structured content (``{"result": value}``) in one compact message,
+    plus the JSON-RPC envelope, in UTF-8."""
+    text = _json_bytes(value, indent=2).decode("utf-8")
+    response = {"content": [{"type": "text", "text": text}], "structuredContent": {"result": value}, "isError": False}
+    return len(_json_bytes(response)) + _ENVELOPE_BYTES
 
 
 _size = emitted_size
@@ -455,9 +546,14 @@ def _remainder(original: Any, live: list[tuple[tuple[Any, ...], str, int, int]])
     return entries
 
 
+_EMPTY_ENTRY_SIZE: list[int] = []
+
+
 def _entry_size(entry: dict[str, Any]) -> int:
-    """Bytes an entry takes inside ``page_items`` (two levels deep, as on a page)."""
-    return _size([[entry]]) - 6
+    """Bytes an entry adds to a response inside ``page_items`` (two levels deep, as on a page)."""
+    if not _EMPTY_ENTRY_SIZE:
+        _EMPTY_ENTRY_SIZE.append(_size([[]]))
+    return _size([[entry]]) - _EMPTY_ENTRY_SIZE[0]
 
 
 def _unfit(entry: dict[str, Any], room: int) -> dict[str, Any]:
@@ -468,6 +564,8 @@ def _unfit(entry: dict[str, Any], room: int) -> dict[str, Any]:
         unfit["key"] = entry["key"][:keep]
     elif "index" in entry:
         unfit["index"] = entry["index"]
+    if entry.get("tenant_text"):
+        unfit["tenant_text"] = True
     return unfit
 
 
@@ -559,6 +657,44 @@ def _squeeze_skeleton(skeleton: dict[str, Any], budget: int) -> dict[str, Any]:
     return squeezed
 
 
+def _omitted(value: Any) -> Any:
+    if isinstance(value, str):
+        return f"…<{len(value)} chars omitted>"
+    return {"omitted": True, "bytes": _size(value), "see": "result_verdicts"}
+
+
+def _within(doc: dict[str, Any], budget: int) -> dict[str, Any]:
+    """Last resort for a response still over ``budget`` (a skeleton too large even when squeezed): its largest
+    top-level values (the tenant text marking and the verdict block last, the scalars of ``_FIRST_KEYS`` never) are
+    replaced by a note of what was omitted, then the marker lists fewer cuts, until it fits."""
+    if _size(doc) <= budget:
+        return doc
+    doc = dict(doc)
+    keep = {"result_truncated", *(key for key in _FIRST_KEYS if not isinstance(doc.get(key), (dict, list, str)))}
+    victims = sorted((key for key in doc if key not in keep), key=lambda key: _flat(doc[key]), reverse=True)
+    victims.sort(key=lambda key: key in ("tenant_text_note", "tenant_text_paths", "result_verdicts"))
+    for key in victims:
+        if _size(doc) <= budget:
+            return doc
+        if _flat(doc[key]) > 96:
+            doc[key] = _omitted(doc[key])
+    marker = doc.get("result_truncated")
+    if isinstance(marker, dict) and marker.get("cuts"):
+        marker = dict(marker)
+        doc["result_truncated"] = marker
+        while marker["cuts"] and _size(doc) > budget:
+            marker["cuts"] = marker["cuts"][:-1]
+            marker["more_cuts"] = marker.get("more_cuts", 0) + 1
+    return doc
+
+
+def _page_skeleton(work: dict[str, Any], budget: int) -> dict[str, Any]:
+    """The block pages 2 onwards repeat (each page adds its own marker), held under the budget by enough that a page
+    has room for its marker and items."""
+    skeleton = {key: value for key, value in _skeleton(work).items() if key != "result_truncated"}
+    return _within(_squeeze_skeleton(skeleton, budget), budget - max(16 * _SPLIT_FLOOR, budget // 16))
+
+
 def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, budget: int | None = None) -> Any:
     """The result held to ``RESULT_BUDGET_BYTES`` as emitted (``emitted_size``), verdict fields first and never cut.
 
@@ -584,8 +720,12 @@ def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, 
     while True:
         live = _live_cuts(ordered, cuts)
         work["result_truncated"] = _marker(tool, live, 1, 999_999, pageable, budget)
-        excess = _size(work) - budget
-        if excess <= 0 or not _cut_once(work, excess, cuts):
+        size = _size(work)
+        if size <= budget:
+            break
+        # The cut sizes are compact JSON (``_flat``): the excess is scaled from emitted bytes to those.
+        excess = (size - budget) * _flat(work) // size + 1
+        if not _cut_once(work, excess, cuts):
             break
     work = _ordered(work)
     if _size(work) > budget:  # nothing left to cut outside the skeleton
@@ -595,8 +735,8 @@ def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, 
     total = 1 + len(pages)
     if page == 1:
         work["result_truncated"] = _marker(tool, live, 1, total, pageable, budget)
-        return work
-    skeleton = _squeeze_skeleton(_skeleton(work), budget)
+        return _ordered(_within(work, budget))
+    skeleton = _page_skeleton(work, budget)
     if page > total:
         return _ordered({**skeleton, "result_truncated": {"page": page, "pages": total, "error": f"no page {page}; this result has {total}"}})
     return _ordered({**skeleton, "result_truncated": _marker(tool, [], page, total, True, budget), "page_items": pages[page - 2]})
@@ -604,7 +744,7 @@ def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, 
 
 def _pages(tool: str, ordered: dict[str, Any], work: dict[str, Any], live: list, budget: int) -> list[list[dict[str, Any]]]:
     """The cut parts packed into pages 2 onwards, each page measured as emitted and held within ``budget``."""
-    skeleton = _squeeze_skeleton(_skeleton(work), budget)
+    skeleton = _page_skeleton(work, budget)
 
     def page_of(items: list[dict[str, Any]]) -> dict[str, Any]:
         return _ordered({**skeleton, "result_truncated": _marker(tool, [], 999_998, 999_999, True, budget), "page_items": items})
@@ -632,6 +772,8 @@ def _pages(tool: str, ordered: dict[str, Any], work: dict[str, Any], live: list,
         take = len(items)
         while take > 1 and _size(page_of(items[:take])) > budget:
             take -= 1
+        if _size(page_of(items[:1])) > budget:  # one entry over a page on its own: named, its value omitted
+            items = [_unfit(items[0], room), *items[1:]]
         checked.append(items[:take])
         if take < len(items):
             queue.insert(0, items[take:])
