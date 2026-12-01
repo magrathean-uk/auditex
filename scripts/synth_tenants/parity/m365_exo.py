@@ -16,6 +16,7 @@ import copy
 import re
 from typing import Any
 
+from .draw import Draw
 from .model import REGISTRY, BuildContext
 from .mutators import MISSING
 
@@ -120,6 +121,43 @@ def _draw_rows(ctx: BuildContext, rows: list[dict[str, Any]]) -> Any:
             if item is not MISSING:
                 out.append(item)
     return out
+
+
+# Read-level boundary draw (F1 coverage): a section absent from both views (no key in the export, no operation in the
+# sample), as an export written by a ScubaGear release that did not yet read that key, or a run whose scope left the
+# read out, leaves it. The projection marks it not collected on both paths (``required_evidence_section_not_collected``).
+# A share of the section's boundary mix, so a clean tenant and a section outside the tenant's focus never draw it. Only
+# the sections whose policies no other draw leaves uncollected; the licence reads, the Defender reads the sample derives
+# the licence from, the DLP lists (the sample reads the DLP licence from them) and the service plans are left out,
+# because the sample derives other facts from them.
+SECTION_DROP_SHARE = 0.5
+DROPPABLE = frozenset({
+    "conditional_access_policies", "authentication_method", "authorization_policies", "risky_delegated_permission_classifications",
+    "directory_settings", "app_management_policies", "default_app_management_policy", "domain_settings",
+    "remote_domains", "org_config", "spf_records", "dkim_config", "dkim_records", "dmarc_records", "transport_config",
+    "transport_rule", "accepted_domains", "environment_creation", "dlp_policies", "environment_list",
+    "tenant_isolation", "anti_malware_policies", "anti_malware_rules", "protection_policy_rules",
+    "anti_phish_policies", "anti_phish_rules",
+    "defender_dlp_license", "protection_alerts", "admin_audit_log_config", "hosted_content_filter_policies",
+    "hosted_content_filter_rules", "conn_filter", "SPO_tenant", "meeting_policies", "broadcast_policies",
+    "federation_configuration", "client_configuration", "app_policies", "tenant_app_settings",
+})
+
+
+def droppable(section: str, build: Any) -> Any:
+    """``build`` with the read-level drop (``SECTION_DROP_SHARE``) for a ``DROPPABLE`` section. The draw comes after
+    every draw of the builder, so it moves no other value of the section."""
+    if section not in DROPPABLE:
+        return build
+
+    def builder(ctx: BuildContext) -> Any:
+        value = build(ctx)
+        if value is not MISSING and ctx.rng.random() < ctx.drawer.mix.boundary * SECTION_DROP_SHARE:
+            ctx.drawer.draws.append(Draw(section, "", "boundary", "not_collected"))
+            return MISSING
+        return value
+
+    return builder
 
 
 def tenant_domains(ctx: BuildContext) -> list[str]:
@@ -240,12 +278,37 @@ def _dmarc(ctx: BuildContext) -> Any:
     return keep_domains(draw_rows(ctx, rows), domains, "domain")
 
 
+# The operator's ScubaGear configuration (F1 coverage): ScubaGear writes the M365Environment it ran with, one of
+# commercial, gcc, gcchigh and dod. A tenant whose scuba_config takes boundary draws runs in a US Government cloud
+# with ``ENV_SHARE``; every other tenant is commercial. The sample path derives the cloud from the tenant's own reads
+# (OpenID discovery, licence SKUs), which the generator does not model, so a government tenant's scuba_config is
+# export only (``export_only``).
+ENVIRONMENTS = ("gcc", "gcchigh", "dod")
+ENV_SHARE = 0.75
+
+
+def _scuba_config(ctx: BuildContext) -> Any:
+    if ctx.drawer.mix.boundary > 0 and ctx.rng.random() < ENV_SHARE:
+        environment = ctx.rng.choice(ENVIRONMENTS)
+        ctx.drawer.draws.append(Draw(ctx.section, "M365Environment", "boundary", "environment"))
+        return {"M365Environment": environment}
+    return dict(SCUBA_CONFIG)
+
+
+def scuba_config(sections: dict[str, Any]) -> dict[str, Any]:
+    """The tenant's scuba_config (commercial when the model has none)."""
+    value = sections.get("scuba_config")
+    return copy.deepcopy(value) if isinstance(value, dict) else dict(SCUBA_CONFIG)
+
+
+REGISTRY.register(PROVIDER, "scuba_config", _scuba_config, order=29)
+
 for _order, (_section, _builder) in enumerate((
     ("accepted_domains", _accepted), ("remote_domains", _remote_domains), ("transport_rule", _transport_rule),
     ("sharing_policy", _sharing_policy), ("dkim_config", _dkim_config), ("transport_config", _transport_config),
     ("org_config", _org_config), ("spf_records", _spf), ("dkim_records", _dkim_records), ("dmarc_records", _dmarc),
 ), start=30):
-    REGISTRY.register(PROVIDER, _section, _builder, order=_order)
+    REGISTRY.register(PROVIDER, _section, droppable(_section, _builder), order=_order)
 
 
 def merge_views(*views: dict[str, Any]) -> dict[str, Any]:
@@ -356,8 +419,11 @@ def export_only(sections: dict[str, Any]) -> list[str]:
     """The sections only the export can carry: a value that is not rows of the types the cmdlet returns (a null, text, a
     list holding a non-object, a flag as text) is a shape no Exchange or DNS collector returns, so the sample cannot hold
     that tenant."""
-    return sorted(s for s in EXO_SECTIONS if s in sections and (
-        not typed_rows(s, sections[s]) or (s in NEVER_EMPTY and sections[s] == [])))
+    held = [s for s in EXO_SECTIONS if s in sections and (
+        not typed_rows(s, sections[s]) or (s in NEVER_EMPTY and sections[s] == []))]
+    if scuba_config(sections) != SCUBA_CONFIG:
+        held.append("scuba_config")
+    return sorted(held)
 
 
 # Get-RemoteDomain always returns the Default (``*``) row, so an empty read is none Exchange returns.
@@ -374,5 +440,5 @@ def export_view(sections: dict[str, Any]) -> dict[str, Any]:
             view[f"{prefix}_successful_commands"] = list(EXO_COMMANDS if prefix == LEDGER_EXO else SECURITY_COMMANDS)
             view[f"{prefix}_unsuccessful_commands"] = []
         # The operator's ScubaGear configuration (EXO 1.1 reads it): a run synthesises it, an export must carry it.
-        view["scuba_config"] = dict(SCUBA_CONFIG)
+        view["scuba_config"] = scuba_config(sections)
     return view

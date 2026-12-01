@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import Any
 
 from ..core import days_before, new_guid
-from .m365_exo import conform
+from .draw import Draw
+from .m365_exo import conform, droppable
 from .model import REGISTRY, BuildContext
 from .mutators import MISSING
 
@@ -577,7 +578,15 @@ def _build_privileged_roles(ctx: BuildContext) -> Any:
 
 def _build_ca(ctx: BuildContext) -> Any:
     roles = ctx.shared.get("aad_roles_used") or ["Global Administrator"]
-    return _draw(ctx, default_conditional_access(roles, agents=ctx.rng.random() < 0.4))
+    drawn = _draw(ctx, default_conditional_access(roles, agents=ctx.rng.random() < 0.4))
+    if isinstance(drawn, list) and ctx.drawer.mix.boundary > 0 and ctx.rng.random() < CA_NONE_SHARE:
+        # F1 coverage: a tenant with no Conditional Access policy at all (Graph returns an empty list).
+        ctx.drawer.draws.append(Draw(ctx.section, "", "boundary", "no_policies"))
+        return []
+    return drawn
+
+
+CA_NONE_SHARE = 0.2
 
 
 def _build_authorization(ctx: BuildContext) -> Any:
@@ -648,7 +657,7 @@ for _section, _builder, _order in (
     ("app_management_policies", _build_app_policies, 3),
     ("risky_delegated_permission_classifications", _build_risky, 3), ("service_plans", _build_plans, 3),
 ):
-    REGISTRY.register(PROVIDER, _section, _builder, _order)
+    REGISTRY.register(PROVIDER, _section, droppable(_section, _builder), _order)
 
 
 # ----------------------------------------------------------------------------------------------------------------------

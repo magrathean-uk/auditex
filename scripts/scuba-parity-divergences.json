@@ -17,7 +17,7 @@
     "parity-triage-gmail": "SCuBA parity triage wave T5 (Google Workspace Gmail, DNS rows 2.1, 3.1, 4.1 to 4.4, and the Gmail settings and event rows that stayed open; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants; the rows text gives the reason and the evidence (ScubaGoggles rego/Gmail.rego and provider.py at the pinned commit 08a08ce1, with the minimised tenant as seed 7102 and its index)",
     "parity-triage-commoncontrols": "SCuBA parity triage wave T6 (GWS Common Controls, D3000-D3199; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe) or an upstream limit; the rows text gives the reason and the evidence",
     "parity-f1t": "SCuBA parity F1 triage (100k M365 plus 100k GWS generated tenants on Isambard, run f1-20261130; 30 Nov 2026): one entry per policy for each lane A cluster left open by the full run whose reading is a design choice, an upstream limit or upstream bug; the rows text gives the reason, the upstream file and line and a reproducer (seed and index)",
-    "parity-coverage": "SCuBA parity coverage slice (F1 coverage criterion, 1 Dec 2026): generator draws for the read-level states a collector writes (a Policy API read absent or failed, rows on an org unit the Directory read does not list, a user read that repeats an account); one entry per policy for each non-agreement class they produce; the rows text gives the reason and the evidence"
+    "parity-coverage": "SCuBA parity coverage slice (F1 coverage criterion, 1 Dec 2026): generator draws for the read-level states a collector writes (GWS: a Policy API read absent or failed, rows on an org unit the Directory read does not list, a user read that repeats an account; Microsoft 365: a section absent from the export); one entry per policy for each non-agreement class they produce; the rows text gives the reason and the evidence"
   },
   "rows": {
     "gws-design": {
@@ -134,7 +134,8 @@
       "D3300": "A Policy API read that failed (the collector's error envelope): the projection marks gws_policies incomplete and Auditex answers not_assessed data_unavailable_policy_read_incomplete for every setting rule (unknown is not safe, design 8.4). ScubaGoggles' Rego judges the empty policy table it is given and passes or fails on its defaults; its reporter would show the missing policy prerequisites as Error (reporter.py:355-379), a clause the sweep does not apply. Reproducer: parity-full seed 7102, any tenant with the gws_policies read_failed draw",
       "D3301": "A rule-input section not collected (no Policy API read in the bundle, or another input section absent): the projection writes the not-collected marker and Auditex answers not_assessed required_evidence_section_not_collected (record.py _not_collected). ScubaGoggles' Rego judges an empty input on its defaults. Reproducer: parity-full seed 7102, the gws_policies not_collected draw",
       "D3302": "Policy rows on an org unit the Directory read does not list (an OU created, moved or deleted between the two reads) or a privileged account on such a unit: the engine cannot place the scope and Auditex answers not_assessed data_unusable_section_shape (settings.py:221-224, identity.py:221-222 and 365-367). ScubaGoggles keys the row by the unknown OU id and judges it as any other unit, or ignores it. Reproducer: parity-full seed 7102, the gws_policies unplaced_unit and gws_admins unplaced_unit draws",
-      "D3303": "A user read that returned one account twice with different content (it changed between pages): the projection proves no super admin count (scuba_projection._admins) and Auditex answers not_assessed data_unavailable_user_read_incomplete. ScubaGoggles counts the super admins in the rows it got. Reproducer: parity-full seed 7102, the gws_admins user_read_cut draw"
+      "D3303": "A user read that returned one account twice with different content (it changed between pages): the projection proves no super admin count (scuba_projection._admins) and Auditex answers not_assessed data_unavailable_user_read_incomplete. ScubaGoggles counts the super admins in the rows it got. Reproducer: parity-full seed 7102, the gws_admins user_read_cut draw",
+      "D3400": "A section absent from the export (no key for it: an export written by a ScubaGear release that did not read it, or a run whose scope left the read out; the collector path likewise has no operation for it): Auditex answers not_assessed with required_evidence_section_not_collected (unknown is not safe, value_rules record._not_collected), while ScubaGear's Rego reads the missing key as an empty input and decides. Found by the coverage draw SECTION_DROP_SHARE (scripts/synth_tenants/parity/m365_exo.py)."
     }
   },
   "entries": [
@@ -24853,6 +24854,979 @@
       "policy_id": "GWS.COMMONCONTROLS.6.2v1",
       "reason_codes": [
         "data_unavailable_user_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.3.3v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.3.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.3.5v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.5.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.5.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.5.5v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.5.6v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.5.7v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.6.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.8.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.AAD.8.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.1.1v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.13.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.2.2v3",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.4.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.4.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.4.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.EXO.7.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.POWERPLATFORM.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.POWERPLATFORM.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.POWERPLATFORM.2.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.POWERPLATFORM.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.POWERPLATFORM.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.POWERPLATFORM.6.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.1.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.2.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.3.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.6.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.6.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.8.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SECURITYSUITE.8.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SHAREPOINT.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SHAREPOINT.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SHAREPOINT.1.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SHAREPOINT.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SHAREPOINT.2.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SHAREPOINT.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SHAREPOINT.3.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.SHAREPOINT.3.3v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.1.2v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.1.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.1.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.1.5v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.1.6v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.1.7v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.2.1v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.2.2v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.2.3v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.5.1v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.5.2v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3400",
+      "id": "D3400",
+      "policy_id": "MS.TEAMS.5.3v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
       ],
       "kind": "intended"
     }
