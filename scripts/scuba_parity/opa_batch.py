@@ -13,15 +13,33 @@ def _compact(stderr: str) -> str:
     return _PATHS.sub(r"\1", stderr.strip())
 
 
+def clock(now_ns: int | None) -> str:
+    """The ``with`` clause that replaces upstream's ``time.now_ns()`` with a fixed instant (empty for the wall clock)."""
+    if now_ns is None:
+        return ""
+    if type(now_ns) is not int:
+        raise ValueError("now_ns must be an integer")
+    return f" with time.now_ns as {now_ns}"
+
+
+def as_of_ns(as_of: str) -> int:
+    """A spec's ``as_of`` date as the instant our side evaluates at (12:00 UTC, ``synth_tenants.core.as_of_instant``
+    and ``--as-of``), in nanoseconds since the epoch."""
+    from datetime import UTC, datetime
+    moment = datetime.strptime(as_of, "%Y-%m-%d").replace(hour=12, tzinfo=UTC)
+    return int(moment.timestamp()) * 1_000_000_000
+
+
 def evaluate(opa: Path, package: str, rego_paths: list[Path], tenants: list[dict], *,
-             v0_compatible: bool = False, timeout: int = 120) -> list[list[dict]]:
-    """Return each input's complete Rego rows in input order, preserving empty sets."""
+             v0_compatible: bool = False, timeout: int = 120, now_ns: int | None = None) -> list[list[dict]]:
+    """Return each input's complete Rego rows in input order, preserving empty sets. ``now_ns`` pins the clock
+    upstream reads (``time.now_ns()``, ScubaGoggles' 2SV enforcement date) to one instant instead of the wall clock."""
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", package):
         raise ValueError("invalid Rego package")
     if not tenants:
         return []
     # An array comprehension preserves the index even if a package returns an empty set.
-    query = f"[rows | tenant := input.tenants[_]; rows := data.{package}.tests with input as tenant]"
+    query = f"[rows | tenant := input.tenants[_]; rows := data.{package}.tests with input as tenant{clock(now_ns)}]"
     command = [str(opa), "eval", "--format", "values", "--stdin-input"]
     if v0_compatible:
         command.append("--v0-compatible")

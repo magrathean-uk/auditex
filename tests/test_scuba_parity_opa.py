@@ -112,3 +112,48 @@ def test_batch_order_and_empty_rows(tmp_path):
     assert evaluate(opa, "sample", [rego], []) == []
     with pytest.raises(ValueError):
         evaluate(opa, "sample; bad", [rego], [{}])
+
+
+def test_clock_clause_and_as_of_instant():
+    from scuba_parity.opa_batch import as_of_ns, clock
+    assert clock(None) == ""
+    assert clock(5) == " with time.now_ns as 5"
+    with pytest.raises(ValueError):
+        clock("5; data.x")  # only an integer reaches the query text
+    # The instant our side evaluates at: 12:00 UTC on the as-of date (synth_tenants.core.as_of_instant, --as-of).
+    assert as_of_ns("2026-11-25") == 1795608000 * 10**9
+
+
+def test_pinned_clock_replaces_the_wall_clock_in_upstream_rego(tmp_path):
+    """The 2SV enforcement date (Commoncontrols.rego ``Today := time.now_ns()``) is read against the pinned instant:
+    an enforcement date after the as-of is not yet enforced on any run day, and one before it is."""
+    opa = _pinned_opa()
+    rego = tmp_path / "clock.rego"
+    rego.write_text('package clock\nToday := time.now_ns()\ntests := [{"Today": Today, "x": input.x}]\n')
+    from scuba_parity.opa_batch import as_of_ns
+    pinned = as_of_ns("2026-11-25")
+    rows = evaluate(opa, "clock", [rego], [{"x": 1}, {"x": 2}], now_ns=pinned)
+    assert [r[0]["Today"] for r in rows] == [pinned, pinned]
+    wall = evaluate(opa, "clock", [rego], [{"x": 1}])[0][0]["Today"]
+    assert wall > pinned  # unpinned, the wall clock (after the as-of) is what upstream reads
+
+    checkout = os.getenv("AUDITEX_TEST_SCUBAGOGGLES")
+    if not checkout or not Path(checkout).is_dir():
+        return
+    goggles = Path(checkout) / "scubagoggles" / "rego"
+    _verify(goggles, {name: GOGGLES_REGO_SHA256[name] for name in ("Commoncontrols.rego", "Utils.rego")})
+    paths = [goggles / "Commoncontrols.rego", goggles / "Utils.rego"]
+    query = "data.commoncontrols.Is2SVEnforced(input.when)"
+
+    def enforced(when: str, now_ns: int | None) -> bool:
+        from scuba_parity.opa_batch import clock
+        command = [str(opa), "eval", "--format", "values", "--stdin-input"]
+        for path in paths:
+            command.extend(["--data", str(path)])
+        command.append(query + clock(now_ns))
+        out = subprocess.run(command, input=json.dumps({"when": when}), text=True, capture_output=True, check=True)
+        return json.loads(out.stdout)[0]
+
+    after, before = "2026-11-26T00:00:00Z", "2026-11-24T00:00:00Z"
+    assert enforced(after, pinned) is False and enforced(before, pinned) is True
+    assert enforced(after, None) is True  # the wall clock has passed it: the drift the pin removes

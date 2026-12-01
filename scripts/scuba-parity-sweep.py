@@ -81,7 +81,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="write a minimised reproducer for the N largest open clusters of each provider")
     report.add_argument("--minimise-tests", type=int, default=150, help="pipeline runs allowed per reproducer")
     report.add_argument("--rego-coverage", action="store_true", help="measure Rego line coverage on a 1%% sample")
-    report.add_argument("--unreachable", type=Path, help="JSON list of 'policy|verdict/reason' cells known unreachable")
+    report.add_argument("--unreachable", type=Path,
+                        help="cells known unreachable: scripts/scuba-parity-unreachable.json (or a JSON list of "
+                             "'policy|verdict/reason' strings)")
     report.add_argument("--strict", action="store_true", help="exit 1 when any item is open")
     tools(report)
     return parser
@@ -120,7 +122,7 @@ def pins() -> dict[str, str]:
     from auditex.scubagear_prune_proof import REGO_SHA256
     table = json.dumps({"gear": sorted(REGO_SHA256.items()), "goggles": sorted(GOGGLES_REGO_SHA256.items())})
     return {"scubagear": SCUBAGEAR_COMMIT[:12], "scubagoggles": SCUBAGOGGLES_COMMIT[:8], "opa": OPA_VERSION,
-            "rego_sha256": hashlib.sha256(table.encode()).hexdigest()[:16]}
+            "rego_sha256": hashlib.sha256(table.encode()).hexdigest()[:16], "upstream_clock": "spec as_of 12:00 UTC"}
 
 
 def _need(value: Path | None, what: str) -> Path:
@@ -196,12 +198,15 @@ def rego_lines(provider: str, spec: Any, args: argparse.Namespace, backends: swe
     pools = load_pools(spec.provider)
     views = _regenerated(spec, list(range(0, spec.count, SAMPLE_EVERY)), pools, backends)
     opa = _need(args.opa, "OPA")
+    from scuba_parity.opa_batch import as_of_ns
+    now_ns = as_of_ns(spec.as_of)
     parts = []
     if provider == "m365":
         rego = sweep.scubagear_rego(_need(args.scubagear, "the ScubaGear checkout"))
         exports = [v.export for v in views]
         for package, filename in sweep.M365_PACKAGES.items():
-            parts.append(coverage.rego_coverage(opa, package, [rego / f"{filename}.rego", rego / "Utils"], exports))
+            parts.append(coverage.rego_coverage(opa, package, [rego / f"{filename}.rego", rego / "Utils"], exports,
+                                                now_ns=now_ns))
     else:
         from scuba_parity import goggles_driver as driver
         checkout = _need(args.scubagoggles, "the ScubaGoggles checkout")
@@ -211,7 +216,7 @@ def rego_lines(provider: str, spec: Any, args: argparse.Namespace, backends: swe
         rego = checkout / "scubagoggles" / "rego"
         for product in driver.PRODUCTS:
             parts.append(coverage.rego_coverage(opa, product, [rego / f"{product.capitalize()}.rego", rego / "Utils.rego"],
-                                                providers))
+                                                providers, now_ns=now_ns))
     return {**coverage.merge_rego(parts), "tenants": len(views)}
 
 
@@ -226,7 +231,7 @@ def report_command(args: argparse.Namespace) -> int:
     unreachable = []
     if args.unreachable:
         try:
-            unreachable = json.loads(args.unreachable.read_text(encoding="utf-8"))
+            unreachable = coverage.load_unreachable(json.loads(args.unreachable.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             raise SweepError("the unreachable list cannot be read") from None
     aggregates, specs, all_clusters, cells_cov, rego_cov = {}, {}, [], {}, {}
