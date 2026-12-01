@@ -221,7 +221,8 @@ TOOL_REGISTRY: tuple[McpToolEntry, ...] = (
         name="auditex_proof_table",
         description=(
             "Read finding-to-evidence proof rows from a completed run bundle. counts.proof_rows is the total over "
-            "all rules in the run; counts.by_rule gives each rule's own rows and highest severity."
+            "all rules in the run; proof_rows_by_rule gives each shipped Auditex rule's own rows and highest severity "
+            "(rows naming no shipped rule are counted in counts.proof_rows_unrecognised_rule)."
         ),
         read_only_hint=True,
         path_args=("run_dir",),

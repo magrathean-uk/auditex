@@ -882,27 +882,41 @@ def permissions_ledger(run_dir: str | Path) -> dict[str, Any]:
     }
 
 
-# ``counts.by_rule`` holds at most this many rules (a catalogue has far fewer); the rest are counted in
-# ``by_rule_omitted``, so a damaged report pack cannot grow the block the MCP budget repeats on every page.
-_PROOF_BY_RULE_LIMIT = 512
-_PROOF_RULE_ID_CHARS = 128
+def _proof_rows_by_rule(rows: list[dict[str, Any]], findings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Each shipped rule's proof rows and highest severity, in rule id order, and the rows no shipped rule names.
 
+    A row without a rule id or severity (a legacy proof table) takes them from its finding. A rule id is listed only
+    when it is one Auditex ships (``rules.shipped_rule_ids``), so the list is bounded by the catalogue and never
+    carries text from a saved bundle; any other id is counted in ``proof_rows_unrecognised_rule`` and a row with no
+    rule id in ``proof_rows_unattributed``. A severity outside ``_SEVERITY_RANK`` never becomes ``max_severity``: it
+    is counted in the rule's ``unrecognised_severity_rows`` (review of red-team round 3, F-E1)."""
+    from .rules import shipped_rule_ids
 
-def _proof_rows_by_rule(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Each rule's proof rows and its highest severity, by rule id (Auditex's own ids, never tenant text)."""
+    catalogue = shipped_rule_ids()
+    by_finding: dict[str, dict[str, Any]] = {}
+    for finding in findings:
+        finding_id = _text(finding.get("id")).strip()
+        if finding_id:
+            by_finding.setdefault(finding_id, finding)
     by_rule: dict[str, dict[str, Any]] = {}
+    other = {"proof_rows_unattributed": 0, "proof_rows_unrecognised_rule": 0}
     for row in rows:
-        rule_id = (_text(row.get("rule_id")).strip() or "unattributed")[:_PROOF_RULE_ID_CHARS]
-        severity = _text(row.get("severity")).strip().lower() or "unknown"
-        entry = by_rule.setdefault(rule_id, {"rows": 0, "max_severity": severity})
+        finding = by_finding.get(_text(row.get("finding_id") or row.get("id")).strip(), {})
+        rule_id = _text(row.get("rule_id")).strip() or _text(finding.get("rule_id")).strip()
+        if not rule_id:
+            other["proof_rows_unattributed"] += 1
+            continue
+        if rule_id not in catalogue:
+            other["proof_rows_unrecognised_rule"] += 1
+            continue
+        severity = (_text(row.get("severity")).strip() or _text(finding.get("severity")).strip()).lower()
+        entry = by_rule.setdefault(rule_id, {"rule_id": rule_id, "rows": 0, "max_severity": None})
         entry["rows"] += 1
-        if _SEVERITY_RANK.get(severity, 99) < _SEVERITY_RANK.get(entry["max_severity"], 99):
+        if severity not in _SEVERITY_RANK:
+            entry["unrecognised_severity_rows"] = entry.get("unrecognised_severity_rows", 0) + 1
+        elif entry["max_severity"] is None or _SEVERITY_RANK[severity] < _SEVERITY_RANK[entry["max_severity"]]:
             entry["max_severity"] = severity
-    ordered = dict(sorted(by_rule.items()))
-    if len(ordered) <= _PROOF_BY_RULE_LIMIT:
-        return ordered
-    kept = dict(list(ordered.items())[:_PROOF_BY_RULE_LIMIT])
-    return {**kept, "by_rule_omitted": len(ordered) - _PROOF_BY_RULE_LIMIT}
+    return [by_rule[rule_id] for rule_id in sorted(by_rule)], other
 
 
 def proof_table(run_dir: str | Path) -> dict[str, Any]:
@@ -912,16 +926,20 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
     report_pack = _mapping(report_pack_payload)
     rows = bundle.proof_table_rows()
     findings = bundle.finding_rows()
+    by_rule, outside_catalogue = _proof_rows_by_rule(rows, findings)
     counts: dict[str, Any] = {
         "findings": len(findings),
         "proof_rows": len(rows),
-        # ``proof_rows`` and the status counts are over every rule in the run; ``by_rule`` gives each rule's own
-        # (red-team round 3, F-E1: a client read the run-wide total as one rule's row count).
+        # ``proof_rows`` and the status counts are over every rule in the run; ``proof_rows_by_rule`` gives each
+        # rule's own (red-team round 3, F-E1: a client read the run-wide total as one rule's row count). The
+        # breakdown is its own top-level list, not part of ``counts``: the response budget pages it like any list,
+        # so it can never push ``counts`` off a page.
         "proof_rows_scope": "all_rules",
+        "rules_with_proof_rows": len(by_rule),
+        **outside_catalogue,
         "supported": 0,
         "missing_evidence": 0,
         "unsupported": 0,
-        "by_rule": _proof_rows_by_rule(rows),
     }
     unsupported_claims: list[str] = []
     for row in rows:
@@ -956,6 +974,7 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
         "evidence_missing": path is None or not rows,
         "summary": bundle.report_summary(),
         "counts": counts,
+        "proof_rows_by_rule": by_rule,
         "unsupported_claims": sorted(set(unsupported_claims)),
         "evidence_paths": [str(item) for item in report_pack.get("evidence_paths") or [] if str(item)],
         "citations": citations,

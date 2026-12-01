@@ -206,7 +206,10 @@ def shape_value(value: Any) -> Any:
 # a planted marker reaches is covered here).
 _TOP_FINDINGS = "/risk/top_open_findings/**"
 _DIFF = ("/changes/**", "/drift_summary/**", "/finding_delta/**", "/left_run" + _TOP_FINDINGS, "/right_run" + _TOP_FINDINGS)
-_SUMMARY = ("/action_plan/*/id", "/action_plan/*/title", "/metadata" + _TOP_FINDINGS)
+# A breach signal's finding ids name tenant objects (``mailbox_forwarding:<account>:<rule>``); its id, status, reason
+# and limits are Auditex's own codes.
+_SUMMARY = ("/action_plan/*/id", "/action_plan/*/title", "/metadata" + _TOP_FINDINGS,
+            "/breach_sweep/signals/*/finding_ids/*", "/breach_sweep/signals/*/supporting_finding_ids/*")
 # An external check as normalised (its IDs and title come from the export), and where comparison output repeats it.
 _CHECK = ("/id", "/title", "/control_ids/*", "/resource_ids/*")
 _SUPPORT = ("/check_ids/*", "/resource_ids/*", *("/checks/*" + path for path in _CHECK))
@@ -351,6 +354,12 @@ _FIRST_KEYS = (
 # and statuses sit beside its counts on every page (red-team round 3, F-E2).
 _KEPT_WHOLE = frozenset({"status_reasons", "summary", "counts", "compare_context", "result_truncated",
                          "result_verdicts", "tenant_text_paths", "breach_sweep"})
+# Fields kept whole that the last-resort fallbacks for an over-budget page (``_squeeze_skeleton``, ``_within``) never
+# drop: ``counts`` keeps the run-wide totals and ``breach_sweep`` each signal's id and status on page 1 whatever else
+# the page holds. Only when the page cannot hold one whole even after everything else is gone does it keep its core
+# (``_core``: numbers, ids and statuses; review of red-team round 3, F-E2).
+_NEVER_DROPPED = ("counts", "breach_sweep")
+_CORE_TEXT_CHARS = 128
 _MIN_STRING_CHARS = 256
 _CUTS_LISTED = 20
 # The verdict block (``result_verdicts``) repeated on every page of a cut result: every scalar inside the top-level
@@ -498,8 +507,12 @@ def _cut_note(unit: str, total: int, first: int | None = _PAGE_PLACEHOLDER, last
     return note
 
 
+def _is_emptied(unit: str, kept: int) -> bool:
+    return kept == 0 and unit != "chars"
+
+
 def _emptied(cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> set[tuple[Any, ...]]:
-    return {tokens for tokens, (unit, _total, kept) in cuts.items() if kept == 0 and unit != "chars"}
+    return {tokens for tokens, (unit, _total, kept) in cuts.items() if _is_emptied(unit, kept)}
 
 
 def _cut_once(work: dict[str, Any], excess: int, cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> bool:
@@ -663,12 +676,23 @@ def _split(entry: dict[str, Any], room: int, patterns: tuple[str, ...]) -> list[
 
 def _marker(tool: str, live: list[tuple[tuple[Any, ...], str, int, int]], page: int, pages: int, pageable: bool,
             budget: int) -> dict[str, Any]:
+    """The ``result_truncated`` block. It lists every cut to nothing (``returned`` 0), whatever the cap on the other
+    cuts: a mapping that looks like a cut note is one exactly when its pointer is listed there with ``returned`` 0, so
+    tenant or product data with the same keys is never taken for one (review of red-team round 3, F-E2)."""
     marker: dict[str, Any] = {"page": page, "pages": pages, "budget_bytes": budget}
     if live:
-        marker["cuts"] = [{"pointer": _pointer(tokens), "returned": kept, "total": total, "cut_unit": unit}
-                          for tokens, unit, total, kept in live[:_CUTS_LISTED]]
-        if len(live) > _CUTS_LISTED:
-            marker["more_cuts"] = len(live) - _CUTS_LISTED
+        listed: list[dict[str, Any]] = []
+        others = more = 0
+        for tokens, unit, total, kept in live:
+            emptied = _is_emptied(unit, kept)
+            if emptied or others < _CUTS_LISTED:
+                listed.append({"pointer": _pointer(tokens), "returned": kept, "total": total, "cut_unit": unit})
+                others += 0 if emptied else 1
+            else:
+                more += 1
+        marker["cuts"] = listed
+        if more:
+            marker["more_cuts"] = more
     if not pageable:
         marker["rest"] = "This tool's result is not paged; read the full output from the files the tool wrote."
     elif page < pages:
@@ -693,7 +717,7 @@ def _squeeze_skeleton(skeleton: dict[str, Any], budget: int) -> dict[str, Any]:
         if isinstance(value, str) and len(value) > _MIN_STRING_CHARS:
             value = value[:_MIN_STRING_CHARS] + f"…<{len(value) - _MIN_STRING_CHARS} chars omitted>"
         elif (isinstance(value, (dict, list)) and _size(value) > budget // 8
-              and key not in {"result_truncated", "result_verdicts", "tenant_text_paths"}):
+              and key not in {"result_truncated", "result_verdicts", "tenant_text_paths", *_NEVER_DROPPED}):
             value = {"omitted": True, "bytes": _size(value), "see": "result_verdicts"}
         squeezed[key] = value
     return squeezed
@@ -705,28 +729,69 @@ def _omitted(value: Any) -> Any:
     return {"omitted": True, "bytes": _size(value), "see": "result_verdicts"}
 
 
+def _core(value: Any, row: bool = False) -> Any:
+    """What a field in ``_NEVER_DROPPED`` keeps when a page cannot hold it whole: its numbers, booleans, nulls, ids,
+    verdict strings (``_verdict_key``) and mappings, and of each mapping in a list only its id and verdicts, so each
+    breach signal keeps its id, status and finding count. Finding ids, titles and other text are left out."""
+    if isinstance(value, dict):
+        return {key: _core(item) for key, item in value.items() if _core_kept(key, item, row)}
+    if isinstance(value, list):
+        return [_core(item, True) for item in value if isinstance(item, dict)]
+    if isinstance(value, str):
+        return value[:_CORE_TEXT_CHARS]
+    return value
+
+
+def _core_kept(key: Any, value: Any, row: bool) -> bool:
+    if key == "id" or _verdict_key(key):
+        return not isinstance(value, (dict, list))
+    if row:
+        return False
+    if isinstance(value, str):
+        return isinstance(key, str) and key.endswith("_scope")
+    if isinstance(value, list):
+        return any(isinstance(item, dict) for item in value)
+    return True
+
+
 def _within(doc: dict[str, Any], budget: int) -> dict[str, Any]:
     """Last resort for a response still over ``budget`` (a skeleton too large even when squeezed): its largest
     top-level values (the tenant text marking and the verdict block last, the scalars of ``_FIRST_KEYS`` never) are
-    replaced by a note of what was omitted, then the marker lists fewer cuts, until it fits."""
+    replaced by a note of what was omitted, then the marker lists fewer cuts (cuts to nothing last), until it fits.
+    A field in ``_NEVER_DROPPED`` goes last of all and keeps its core (``_core``); it is omitted only when a budget
+    is too small for that core."""
     if _size(doc) <= budget:
         return doc
     doc = dict(doc)
     keep = {"result_truncated", *(key for key in _FIRST_KEYS if not isinstance(doc.get(key), (dict, list, str)))}
     victims = sorted((key for key in doc if key not in keep), key=lambda key: _flat(doc[key]), reverse=True)
-    victims.sort(key=lambda key: key in ("tenant_text_note", "tenant_text_paths", "result_verdicts"))
+    victims.sort(key=lambda key: (key in _NEVER_DROPPED, key in ("tenant_text_note", "tenant_text_paths", "result_verdicts")))
+    replaced: list[tuple[str, Any]] = []
     for key in victims:
         if _size(doc) <= budget:
-            return doc
+            break
         if _flat(doc[key]) > 96:
-            doc[key] = _omitted(doc[key])
+            replaced.append((key, doc[key]))
+            doc[key] = _core(doc[key]) if key in _NEVER_DROPPED else _omitted(doc[key])
+    for key, original in reversed(replaced[:-1]):  # what fits again beside the last replacement goes back
+        if _size({**doc, key: original}) <= budget:
+            doc[key] = original
+    if _size(doc) <= budget:
+        return doc
     marker = doc.get("result_truncated")
     if isinstance(marker, dict) and marker.get("cuts"):
         marker = dict(marker)
         doc["result_truncated"] = marker
-        while marker["cuts"] and _size(doc) > budget:
-            marker["cuts"] = marker["cuts"][:-1]
+        cuts = list(marker["cuts"])
+        marker["cuts"] = cuts
+        while cuts and _size(doc) > budget:
+            partial = [index for index, cut in enumerate(cuts)
+                       if not _is_emptied(str(cut.get("cut_unit")), int(cut.get("returned") or 0))]
+            del cuts[partial[-1] if partial else -1]
             marker["more_cuts"] = marker.get("more_cuts", 0) + 1
+    for key in _NEVER_DROPPED:
+        if _size(doc) > budget and isinstance(doc.get(key), (dict, list)) and _flat(doc[key]) > 96:
+            doc[key] = _omitted(doc[key])
     return doc
 
 

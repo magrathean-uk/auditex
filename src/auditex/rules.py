@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -329,6 +330,15 @@ def _matches(
     if audit_level and audit_level not in row.get("audit_levels", []):
         return False
     return True
+
+
+@functools.cache
+def shipped_rule_ids() -> frozenset[str]:
+    """Every rule id Auditex ships (the M365 templates and control mappings, the Google Workspace rules, the packs).
+
+    Output that presents a rule id as Auditex's own (``reporting.proof_table`` ``proof_rows_by_rule``) checks it here;
+    any other id in a saved bundle is imported text."""
+    return frozenset(row["name"] for row in _all_rule_rows() if isinstance(row.get("name"), str))
 
 
 def list_rule_inventory(
