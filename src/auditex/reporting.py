@@ -885,31 +885,35 @@ def permissions_ledger(run_dir: str | Path) -> dict[str, Any]:
 def _proof_rows_by_rule(rows: list[dict[str, Any]], findings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Each shipped rule's proof rows and highest severity, in rule id order, and the rows no shipped rule names.
 
-    A row without a rule id or severity (a legacy proof table) takes them from its finding. A rule id is listed only
-    when it is one Auditex ships (``rules.shipped_rule_ids``), so the list is bounded by the catalogue and never
-    carries text from a saved bundle; any other id is counted in ``proof_rows_unrecognised_rule`` and a row with no
-    rule id in ``proof_rows_unattributed``. A severity outside ``_SEVERITY_RANK`` never becomes ``max_severity``: it
-    is counted in the rule's ``unrecognised_severity_rows`` (review of red-team round 3, F-E1)."""
+    A row joins the finding whose id is exactly its finding id (no stripping or other normalisation, so two distinct
+    ids never join). When a finding matches, the finding's rule id and severity are used and the row's saved fields
+    are ignored; the saved fields count only for a row no finding matches (a legacy table has none, so its row is
+    unattributed). A rule id is listed only when it is exactly one Auditex ships (``rules.shipped_rule_ids``), so the
+    list is bounded by the catalogue and never carries text from a saved bundle; any other id is counted in
+    ``proof_rows_unrecognised_rule`` and a row with no rule id in ``proof_rows_unattributed``. A severity outside
+    ``_SEVERITY_RANK`` never becomes ``max_severity``: it is counted in the rule's ``unrecognised_severity_rows``
+    (review of red-team round 3, F-E1; check of 7642bb55, items 3 and 5)."""
     from .rules import shipped_rule_ids
 
     catalogue = shipped_rule_ids()
     by_finding: dict[str, dict[str, Any]] = {}
     for finding in findings:
-        finding_id = _text(finding.get("id")).strip()
-        if finding_id:
+        finding_id = _text(finding.get("id"))
+        if finding_id.strip():
             by_finding.setdefault(finding_id, finding)
     by_rule: dict[str, dict[str, Any]] = {}
     other = {"proof_rows_unattributed": 0, "proof_rows_unrecognised_rule": 0}
     for row in rows:
-        finding = by_finding.get(_text(row.get("finding_id") or row.get("id")).strip(), {})
-        rule_id = _text(row.get("rule_id")).strip() or _text(finding.get("rule_id")).strip()
-        if not rule_id:
+        finding = by_finding.get(_text(row.get("finding_id") or row.get("id")))
+        source = finding if finding is not None else row
+        rule_id = _text(source.get("rule_id"))
+        if not rule_id.strip():
             other["proof_rows_unattributed"] += 1
             continue
         if rule_id not in catalogue:
             other["proof_rows_unrecognised_rule"] += 1
             continue
-        severity = (_text(row.get("severity")).strip() or _text(finding.get("severity")).strip()).lower()
+        severity = _text(source.get("severity")).strip().lower()
         entry = by_rule.setdefault(rule_id, {"rule_id": rule_id, "rows": 0, "max_severity": None})
         entry["rows"] += 1
         if severity not in _SEVERITY_RANK:
@@ -937,18 +941,19 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
         "proof_rows_scope": "all_rules",
         "rules_with_proof_rows": len(by_rule),
         **outside_catalogue,
-        "supported": 0,
-        "missing_evidence": 0,
-        "unsupported": 0,
     }
+    # Saved status strings are counted in their own mapping of the known statuses only, so a saved value that names
+    # a product counter (``rules_with_proof_rows`` and the like) can never move it (check of 7642bb55, new high).
+    status_counts = {"supported": 0, "missing_evidence": 0, "unsupported": 0}
     unsupported_claims: list[str] = []
     for row in rows:
         status = _text(row.get("proof_status"), "unsupported") or "unsupported"
-        if status in counts:
-            counts[status] += 1
+        if status in status_counts:
+            status_counts[status] += 1
         finding_id = _text(row.get("finding_id") or row.get("id"))
         if status != "supported" and finding_id:
             unsupported_claims.append(finding_id)
+    counts.update(status_counts)
     citations = (
         [_citation(_relative_source(path, run_path), reason="Proof table source for finding-to-evidence mapping.")]
         if path is not None

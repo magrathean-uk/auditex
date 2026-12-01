@@ -37,8 +37,9 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 - MCP `auditex_proof_table` gains `proof_rows_by_rule` (each shipped rule's proof rows and highest severity, paged
   like any list) and `counts` gains `proof_rows_scope: "all_rules"`, `rules_with_proof_rows`,
   `proof_rows_unattributed` and `proof_rows_unrecognised_rule`, so the run-wide `proof_rows` total is not read as one
-  rule's row count (red-team round 3, F-E1). A legacy row takes its rule and severity from its finding; a rule id
-  Auditex does not ship and a severity outside the scale are counted, never shown as Auditex data.
+  rule's row count (red-team round 3, F-E1). A row joins the finding with exactly its id, whose rule and severity win
+  over the row's saved ones; a rule id Auditex does not ship and a severity outside the scale are counted, never shown
+  as Auditex data, and a saved `proof_status` moves only the `supported`, `missing_evidence` and `unsupported` counts.
 - Tenant free text that is JSON nested past about 95 levels no longer refuses every export and the customer pack;
   the whole string is withheld as `<redacted-text>` and the people named in it are still masked elsewhere.
 - The bundle validator compares proof-table row ids and finding ids exactly, so a finding id with edge whitespace is

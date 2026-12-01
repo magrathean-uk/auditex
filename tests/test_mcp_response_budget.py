@@ -468,6 +468,68 @@ def test_proof_rows_by_rule_takes_legacy_rows_from_their_finding_and_names_only_
     assert "QA label" not in breakdown and "archived note" not in breakdown and long_id not in breakdown
 
 
+def _proof_table_of(monkeypatch, control, rows, findings):
+    from auditex.reporting import proof_table
+    from auditex.run_bundle import RunBundle
+
+    monkeypatch.setattr(RunBundle, "proof_table_rows", lambda self: [dict(row) for row in rows])
+    monkeypatch.setattr(RunBundle, "finding_rows", lambda self: [dict(row) for row in findings])
+    return proof_table(control)
+
+
+def test_a_legacy_row_joins_only_the_finding_with_exactly_its_id(flood_pair, monkeypatch) -> None:
+    """Check of 7642bb55 (item 3): a row for " f " took finding f's rule and severity while both findings existed."""
+    root, control, _flood = flood_pair
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(root))
+    first_rule, second_rule = sorted(json.loads(_CATALOGUE.read_text(encoding="utf-8")))[:2]
+    rows = [{"finding_id": " f ", "proof_status": "supported"}]
+    findings = [
+        {"id": "f", "rule_id": first_rule, "severity": "critical"},
+        {"id": " f ", "rule_id": second_rule, "severity": "low"},
+    ]
+    result = _proof_table_of(monkeypatch, control, rows, findings)
+    assert result["proof_rows_by_rule"] == [{"rule_id": second_rule, "rows": 1, "max_severity": "low"}]
+    only_f = _proof_table_of(monkeypatch, control, rows, findings[:1])
+    assert only_f["proof_rows_by_rule"] == [] and only_f["counts"]["proof_rows_unattributed"] == 1
+
+
+def test_a_matching_finding_rule_and_severity_win_over_the_saved_row(flood_pair, monkeypatch) -> None:
+    """Check of 7642bb55 (item 5): a saved catalogue rule id and "critical" overrode the matching finding's own rule
+    and "low". Saved fields count only when no finding matches, and only within the catalogue and severity enum."""
+    root, control, _flood = flood_pair
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(root))
+    first_rule, second_rule = sorted(json.loads(_CATALOGUE.read_text(encoding="utf-8")))[:2]
+    rows = [
+        {"finding_id": "f", "rule_id": second_rule, "severity": "critical", "proof_status": "supported"},
+        {"finding_id": "g", "rule_id": "QA label", "severity": "critical", "proof_status": "supported"},
+        {"finding_id": "h", "rule_id": second_rule, "severity": "loud", "proof_status": "supported"},
+    ]
+    findings = [{"id": "f", "rule_id": first_rule, "severity": "low"}]
+    result = _proof_table_of(monkeypatch, control, rows, findings)
+    assert result["proof_rows_by_rule"] == [
+        {"rule_id": first_rule, "rows": 1, "max_severity": "low"},
+        {"rule_id": second_rule, "rows": 1, "max_severity": None, "unrecognised_severity_rows": 1},
+    ]
+    assert result["counts"]["proof_rows_unrecognised_rule"] == 1
+
+
+@pytest.mark.parametrize(
+    "status",
+    ["rules_with_proof_rows", "proof_rows_unattributed", "proof_rows_unrecognised_rule", "proof_rows", "findings"],
+)
+def test_a_saved_proof_status_never_moves_a_product_counter(flood_pair, monkeypatch, status) -> None:
+    """Check of 7642bb55 (new high): a saved proof_status of "rules_with_proof_rows" counted itself into that
+    counter (1 -> 2); the attribution counters shared the same key space."""
+    root, control, _flood = flood_pair
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(root))
+    first_rule = sorted(json.loads(_CATALOGUE.read_text(encoding="utf-8")))[0]
+    rows = [{"finding_id": "f", "rule_id": first_rule, "severity": "low", "proof_status": status}]
+    counts = _proof_table_of(monkeypatch, control, rows, [])["counts"]
+    assert counts["findings"] == 0 and counts["proof_rows"] == 1 and counts["rules_with_proof_rows"] == 1
+    assert counts["proof_rows_unattributed"] == 0 and counts["proof_rows_unrecognised_rule"] == 0
+    assert (counts["supported"], counts["missing_evidence"], counts["unsupported"]) == (0, 0, 0)
+
+
 def test_a_cut_note_is_always_listed_in_result_truncated_so_a_lookalike_mapping_is_not_one() -> None:
     """Review of d20c3f1c (medium): with more than 20 cuts, a cut note past the listed cuts looked exactly like a
     mapping with the same keys."""
