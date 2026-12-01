@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from azure_tenant_audit.text_validity import valid_text
+from azure_tenant_audit.text_validity import surrogate_escape, valid_text
 
 SCHEMA_VERSION = "2026-10-18"
 SOURCES = ("maester", "scubagear", "monkey365")
@@ -28,7 +28,10 @@ _POINTER = re.compile(r"^(?:/(?:[^~]|~[01])*)*$")
 # optional short pre-release or build suffix. Nothing else (no space, colon or newline) can ride in a version.
 _VERSION = re.compile(r"^v?[0-9]+(?:\.[0-9]+){0,3}(?:[-+][0-9A-Za-z]+(?:[.-][0-9A-Za-z]+){0,5})?$")
 _VERSION_MAX = 40
-_ESCAPE = re.compile(r"<U\+D[89A-F][0-9A-F]{2}>")
+_SURROGATE = re.compile("[\ud800-\udfff]")
+# The start of text that reads like a code point escape (<U+D800>). In a join ID it is written <U+003C>U+D800>, so a
+# repaired lone surrogate and the same escape typed literally in an export stay two IDs (``_join_id``).
+_ESCAPE_LIKE = re.compile(r"<(?=U\+[0-9A-Fa-f]{4,6}>)")
 
 
 def _object(value: Any, label: str) -> dict:
@@ -47,6 +50,26 @@ def _text(value: Any, label: str, *, nullable: bool = False) -> str | None:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{label} must be a nonempty string")
     return value.strip()
+
+
+def _display(text: str) -> str:
+    """Display text (a title): each lone surrogate becomes a visible <U+D800>, the rest is unchanged."""
+    return valid_text(text, escape=True)[0]
+
+
+def _join_id(value: Any, label: str) -> str:
+    """A check, control or resource ID, encoded losslessly so it stays valid text and distinct.
+
+    An ID is a join key: two exports agree on a control only when its IDs are equal. A lone surrogate (from a JSON
+    ``\\ud800`` escape) cannot be written as UTF-8, so it becomes ``<U+D800>``; text that already reads like such an
+    escape gets its ``<`` written as ``<U+003C>`` first. Decoding every ``<U+XXXX>`` gives the exact source ID back, so
+    a malformed ID never joins the literal spelling of its repair.
+    """
+    text = _text(value, label)
+    if not _SURROGATE.search(text) and "<" not in text:
+        return text
+    text = _ESCAPE_LIKE.sub(surrogate_escape(ord("<")), text)
+    return _SURROGATE.sub(lambda match: surrogate_escape(ord(match.group(0))), text)
 
 
 def _version(value: Any) -> str | None:
@@ -96,7 +119,7 @@ def _pairs(pairs: list[tuple[str, Any]]) -> dict:
     result: dict = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
+            raise ValueError(f"duplicate JSON key: {_display(key)}")
         result[key] = value
     return result
 
@@ -118,6 +141,10 @@ def _severity(value: Any) -> str:
 
 
 def _pointer(*parts: Any) -> str:
+    """The exact JSON pointer into the source export. A key that is not valid text (a lone surrogate) cannot be
+    written exactly, and an evidence pointer is never rewritten, so such an export is refused."""
+    if any(isinstance(part, str) and _SURROGATE.search(part) for part in parts):
+        raise ValueError("an object key on an evidence path is not valid text, so its JSON pointer cannot be kept exactly")
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
 
 
@@ -125,12 +152,12 @@ def _check(source: str, digest: str, pointer: str, *, check_id: Any, title: Any,
            status: str, severity: Any = None, controls: list[str] | None = None,
            resources: list[str] | None = None) -> dict:
     return {
-        "id": _text(check_id, "check ID"),
-        "title": _text(title, "check title"),
+        "id": _join_id(check_id, "check ID"),
+        "title": _display(_text(title, "check title")),
         "status": status,
         "severity": _severity(severity),
-        "control_ids": list(dict.fromkeys(controls or [])),
-        "resource_ids": list(dict.fromkeys(resources or [])),
+        "control_ids": list(dict.fromkeys(_join_id(control, "control ID") for control in controls or [])),
+        "resource_ids": list(dict.fromkeys(_join_id(resource, "resource ID") for resource in resources or [])),
         "evidence_refs": [{"source": source, "input_sha256": digest, "json_pointer": pointer}],
     }
 
@@ -147,14 +174,10 @@ class _PlainTitle(HTMLParser):
 def _scuba_title(value: Any) -> str:
     # Scuba appends an HTML badge div to the requirement in its JSON output.
     title = _text(value, "ScubaGear requirement").split("<div", 1)[0]
-    # A repaired lone surrogate reads <U+D800>; the HTML reader would take it for a tag and drop it, so it is set
-    # aside while the markup is stripped and put back after.
-    held: list[str] = []
-    title = _ESCAPE.sub(lambda match: held.append(match.group(0)) or f"\x00{len(held) - 1}\x00", title)
+    # The markup is stripped from the title as read; a lone surrogate in it is made visible afterwards (``_check``).
     parser = _PlainTitle()
     parser.feed(title)
-    plain = " ".join("".join(parser.parts).split())
-    return re.sub("\x00([0-9]+)\x00", lambda match: held[int(match.group(1))], plain)
+    return " ".join("".join(parser.parts).split())
 
 
 def _maester(payload: Any, digest: str) -> tuple[list[dict], list[Any], Any, Any]:
@@ -248,16 +271,22 @@ def _monkey365(payload: Any, digest: str) -> tuple[list[dict], list[Any], Any, A
     return checks, tenant_ids, next(iter(versions), None), max(timestamps, default=None)
 
 
-def validate_assessment(payload: Any) -> dict:
-    """Validate the strict canonical envelope; return it unchanged or raise ValueError."""
+def validate_assessment(payload: Any, *, strict: bool = False) -> dict:
+    """Validate the strict canonical envelope; return it unchanged or raise ValueError.
+
+    ``source_version`` is a nonempty string or null in a file written before the version grammar (legacy files stay
+    readable); ``strict`` (every new import) also requires the grammar. Readers that show it pass it through
+    ``source_version`` so text in a legacy file never reaches a summary.
+    """
     root = _object(payload, "external assessment")
     expected = {"schema_version", "source", "source_version", "tenant_id", "assessed_at", "provenance", "checks"}
     if set(root) != expected or root.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("unsupported or malformed external assessment envelope")
     if not isinstance(root.get("source"), str) or root["source"] not in SOURCES:
         raise ValueError("unsupported assessment source")
-    if root["source_version"] is not None and _version(root["source_version"]) != root["source_version"]:
+    if strict and root["source_version"] is not None and _version(root["source_version"]) != root["source_version"]:
         raise ValueError("source_version must be a tool version number or null")
+    _text(root["source_version"], "source_version", nullable=True)
     if _tenant(root["tenant_id"]) != root["tenant_id"]:
         raise ValueError("canonical tenant ID must be a normalized UUID or null")
     _timestamp(root["assessed_at"])
@@ -315,9 +344,9 @@ def import_assessment(source: str, input_path: str | Path, tenant_id: str | None
     invalid = False
     try:
         # json.loads recognizes PowerShell UTF-8/UTF-16 BOMs as well as UTF-8. A JSON \ud800 escape decodes to a lone
-        # surrogate that cannot be encoded; it becomes a visible <U+D800> before any parser reads the payload.
-        payload, _ = valid_text(
-            json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid_constant), escape=True)
+        # surrogate: the parsers read the payload as written, IDs are encoded losslessly (``_join_id``), titles are
+        # made visible (``_display``) and a pointer that would need one is refused (``_pointer``).
+        payload = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid_constant)
     except (UnicodeError, json.JSONDecodeError, RecursionError):
         invalid = True
     if invalid:
@@ -330,7 +359,7 @@ def import_assessment(source: str, input_path: str | Path, tenant_id: str | None
     if len(explicit_ids) > 1 or (explicit_ids and supplied and supplied not in explicit_ids):
         raise ValueError("conflicting tenant IDs in source or operator binding")
     identified = next(iter(explicit_ids), supplied)
-    return validate_assessment({
+    canonical = {
         "schema_version": SCHEMA_VERSION, "source": source,
         "source_version": _version(version),
         "tenant_id": identified, "assessed_at": _timestamp(timestamp),
@@ -339,4 +368,12 @@ def import_assessment(source: str, input_path: str | Path, tenant_id: str | None
             "identity_source": "source" if explicit_ids else "operator" if supplied else "unverified",
         },
         "checks": checks,
-    })
+    }
+    if valid_text(canonical)[1]:
+        raise ValueError("external assessment holds text that is not valid Unicode outside its IDs and titles")
+    return validate_assessment(canonical, strict=True)
+
+
+def source_version(value: Any) -> str | None:
+    """The tool version to show: a legacy file's ``source_version`` outside the version grammar shows as null."""
+    return _version(value)

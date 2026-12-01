@@ -233,13 +233,35 @@ def test_other_sources_share_the_source_version_grammar(tmp_path: Path, source: 
     assert import_assessment(source, _write(tmp_path, payload))["source_version"] is None
 
 
-def test_validate_assessment_rejects_source_version_text() -> None:
+def test_strict_validation_rejects_source_version_text() -> None:
     envelope = import_assessment_from_dict()
     envelope["source_version"] = "Met: 138. Not met: 0."
     with pytest.raises(ValueError):
-        validate_assessment(envelope)
+        validate_assessment(envelope, strict=True)
     envelope["source_version"] = None
-    validate_assessment(envelope)
+    validate_assessment(envelope, strict=True)
+
+
+def test_a_legacy_file_with_an_older_version_string_stays_readable_and_mcp_shows_no_text(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from auditex.mcp_server import compare_external_assessment_files
+
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    legacy = copy.deepcopy(import_assessment("scubagear", _write(tmp_path, _scuba(("Pass",)))))
+    legacy["source_version"] = "ScubaGear 1.5.0 (build Met: 138)"  # accepted under schema 2026-10-18 before the grammar
+    validate_assessment(legacy)
+    paths = []
+    for name, body in (("legacy", legacy), ("current", import_assessment("scubagear", _write(tmp_path, _scuba(("Fail",)))))):
+        body["provenance"]["input_sha256"] = hashlib.sha256(name.encode()).hexdigest()
+        for check in body["checks"]:
+            for ref in check["evidence_refs"]:
+                ref["input_sha256"] = body["provenance"]["input_sha256"]
+        path = tmp_path / f"{name}.json"
+        path.write_text(json.dumps(body), encoding="utf-8")
+        paths.append(str(path))
+    result = compare_external_assessment_files(paths)
+    assert [item["source_version"] for item in result["assessments"]] == [None, "1.8.0"]
+    assert "138" not in json.dumps(result)
 
 
 def import_assessment_from_dict() -> dict:
@@ -271,13 +293,29 @@ def test_lone_surrogate_in_an_export_is_repaired_visibly(tmp_path: Path, source:
     assert "<U+D8" in encoded or "<U+DF" in encoded
 
 
-def test_lone_surrogate_in_ids_and_keys_stays_distinct_and_encodable(tmp_path: Path) -> None:
-    payload = _scuba(("Pass", "Fail"))
+def test_lone_surrogate_in_ids_is_encoded_losslessly_and_never_merges_with_its_literal_spelling(tmp_path: Path) -> None:
+    payload = _scuba(("Pass", "Fail", "Pass"))
+    controls = payload["Results"]["AAD/identity~checks"][0]["Controls"]
+    controls[2]["Control ID"] = "MS.AAD.3.<U+D800>"  # the literal spelling of the repair
     text = json.dumps(payload).replace("MS.AAD.3.1v1", "MS.AAD.3.\\ud800", 1).replace("MS.AAD.3.2v1", "MS.AAD.3.\\ud801", 1)
-    text = text.replace("AAD/identity~checks", "AAD\\udfff")
     result = import_assessment("scubagear", _write_raw(tmp_path, text))
     ids = [check["id"] for check in result["checks"]]
-    assert ids == ["MS.AAD.3.<U+D800>", "MS.AAD.3.<U+D801>"]
+    assert ids == ["MS.AAD.3.<U+D800>", "MS.AAD.3.<U+D801>", "MS.AAD.3.<U+003C>U+D800>"]
+    assert [check["control_ids"] for check in result["checks"]] == [[value] for value in ids]
+    pointers = [check["evidence_refs"][0]["json_pointer"] for check in result["checks"]]
+    assert pointers == [f"/Results/AAD~1identity~0checks/0/Controls/{index}" for index in range(3)]
     json.dumps(result, ensure_ascii=False).encode("utf-8")
-    assert "<U+DFFF>" in result["checks"][0]["evidence_refs"][0]["json_pointer"]
     validate_assessment(result)
+
+
+def test_a_key_on_the_evidence_path_that_is_not_valid_text_is_refused_not_rewritten(tmp_path: Path) -> None:
+    text = json.dumps(_scuba()).replace("AAD/identity~checks", "AAD\\udfff")
+    with pytest.raises(ValueError, match="JSON pointer cannot be kept exactly"):
+        import_assessment("scubagear", _write_raw(tmp_path, text))
+
+
+@pytest.mark.parametrize("requirement", ["Require\x000\x00 MFA.", "A\x007\x00B\ud800<b>x</b>", "\x000\x00"])
+def test_nul_delimited_text_in_a_scubagear_title_imports(tmp_path: Path, requirement: str) -> None:
+    text = json.dumps(_scuba()).replace("Require MFA.<div>badge text</div>", json.dumps(requirement)[1:-1])
+    title = import_assessment("scubagear", _write_raw(tmp_path, text))["checks"][0]["title"]
+    assert "\x00" in title and "badge" not in title

@@ -897,15 +897,17 @@ def compare_external_assessment_files(
     assessment_paths: list[str], expected_tenant_id: str | None = None, run_dir: str | None = None,
 ) -> dict[str, Any]:
     from .assessment_review import compare_external_assessments
+    from .external_assessments import source_version
 
     before = snapshot_run(run_dir) if run_dir else None
     if run_dir:
         redact_payload({}, run_dirs=[run_dir], profile=PROFILE_SHAREABLE)
-    result = redact_payload(
-        compare_external_assessments(assessment_paths, expected_tenant_id=expected_tenant_id, run_dir=run_dir),
-        run_dirs=[run_dir] if run_dir else [],
-        profile=PROFILE_SHAREABLE,
-    )
+    compared = compare_external_assessments(assessment_paths, expected_tenant_id=expected_tenant_id, run_dir=run_dir)
+    # A legacy assessment file may hold any text as source_version; the MCP result shows only a version number.
+    for assessment in compared.get("assessments", []):
+        if isinstance(assessment, dict) and "source_version" in assessment:
+            assessment["source_version"] = source_version(assessment["source_version"])
+    result = redact_payload(compared, run_dirs=[run_dir] if run_dir else [], profile=PROFILE_SHAREABLE)
     if run_dir and before is not None:
         assert_snapshot_stable(run_dir, before)
     return result
