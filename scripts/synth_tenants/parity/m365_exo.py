@@ -13,6 +13,7 @@ modules) into one sample or export. Internal and unshipped: local values only, n
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 
 from .model import REGISTRY, BuildContext
@@ -195,7 +196,13 @@ def _sharing_policy(ctx: BuildContext) -> Any:
     domains = ["Anonymous:CalendarSharingFreeBusyReviewer"]
     if ctx.rng.random() < 0.5:
         domains.append("*:CalendarSharingFreeBusySimple")
-    return draw_rows(ctx, [{"Name": "Default Sharing Policy", "Domains": domains}])
+    default = {"Name": "Default Sharing Policy", "Domains": domains}
+    drawn = draw_rows(ctx, [default])
+    if ctx.drawer.mix.boundary == 0 and isinstance(drawn, list):
+        # A clean tenant's entries are ones Exchange writes; a pooled unit-test entry is a boundary shape.
+        drawn = [row if isinstance(row, dict) and _sharing_domains(row.get("Domains")) else copy.deepcopy(default)
+                 for row in drawn]
+    return drawn
 
 
 def _dkim_config(ctx: BuildContext) -> Any:
@@ -300,13 +307,36 @@ def _texts(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
+# Get-SharingPolicy writes each Domains entry as ``<domain>:<action>[, <action>...]``: the domain is ``*``, ``Anonymous``
+# or a DNS name (optionally ``*.``-prefixed), each action one of the four SharingPolicyAction members, none twice
+# (Set-SharingPolicy refuses anything else). The vectors' Rego unit-test entries (``domain1``, ``*:CalendarSharing``)
+# are no read Exchange returns.
+_SHARING_ACTIONS = frozenset(("CalendarSharingFreeBusySimple", "CalendarSharingFreeBusyDetail",
+                              "CalendarSharingFreeBusyReviewer", "ContactsSharing"))
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_SHARING_DOMAIN = re.compile(rf"\*|Anonymous|(?:\*\.)?{_LABEL}(?:\.{_LABEL})+")
+
+
+def _sharing_entry(entry: Any) -> bool:
+    if not isinstance(entry, str):
+        return False
+    domain, separator, actions = entry.partition(":")
+    parts = [part.strip() for part in actions.split(",")]
+    return (bool(separator) and _SHARING_DOMAIN.fullmatch(domain) is not None and len(domain.removeprefix("*.")) <= 253
+            and all(part in _SHARING_ACTIONS for part in parts) and len(set(parts)) == len(parts))
+
+
+def _sharing_domains(value: Any) -> bool:
+    return isinstance(value, list) and all(_sharing_entry(v) for v in value)
+
+
 # Every property of a row an Exchange cmdlet or the DNS reader returns, with the type its object holds: a cmdlet writes
 # all of an object's properties, each in its own type, so a row missing one or holding another type is no read.
 ROW_TYPES: dict[str, dict[str, Any]] = {
     "accepted_domains": {"DomainName": _is_text, "Name": _is_text},
     "remote_domains": {"DomainName": _is_text, "AutoForwardEnabled": _is_flag},
     "transport_rule": {"State": _is_text, "Mode": _is_text, "FromScope": _text_or_null, "PrependSubject": _text_or_null},
-    "sharing_policy": {"Name": _is_text, "Domains": _texts},
+    "sharing_policy": {"Name": _is_text, "Domains": _sharing_domains},
     "dkim_config": {"Domain": _is_text, "Enabled": _is_flag},
     "transport_config": {"Name": _is_text, "SmtpClientAuthenticationDisabled": _is_flag},
     "org_config": {"Identity": _is_text, "Name": _is_text, "AuditDisabled": _is_flag},
@@ -326,7 +356,12 @@ def export_only(sections: dict[str, Any]) -> list[str]:
     """The sections only the export can carry: a value that is not rows of the types the cmdlet returns (a null, text, a
     list holding a non-object, a flag as text) is a shape no Exchange or DNS collector returns, so the sample cannot hold
     that tenant."""
-    return sorted(s for s in EXO_SECTIONS if s in sections and not typed_rows(s, sections[s]))
+    return sorted(s for s in EXO_SECTIONS if s in sections and (
+        not typed_rows(s, sections[s]) or (s in NEVER_EMPTY and sections[s] == [])))
+
+
+# Get-RemoteDomain always returns the Default (``*``) row, so an empty read is none Exchange returns.
+NEVER_EMPTY = ("remote_domains",)
 
 
 def export_view(sections: dict[str, Any]) -> dict[str, Any]:

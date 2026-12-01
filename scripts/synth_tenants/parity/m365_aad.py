@@ -241,11 +241,25 @@ def _clean(section: str, defaults: list[Any], rows: list[Any]) -> list[Any]:
     return rows
 
 
+# The fields each rule kind's Graph type carries; a field of another kind (a ``Setting`` on a notification rule, from
+# the vectors' Rego unit-test rows) is on no rule Graph returns, so the exporter never writes it.
+RULE_KIND_FIELDS = {
+    "Expiration": frozenset({"IsExpirationRequired", "MaximumDuration"}),
+    "Notification": frozenset({"NotificationRecipients", "NotificationType"}),
+    "Approval": frozenset({"Setting"}),
+    "Enablement": frozenset({"EnabledRules"}),
+    "AuthenticationContext": frozenset({"IsEnabled", "ClaimValue"}),
+}
+
+
 def _graph_rule(rule: Any) -> bool:
-    """Whether a rule row is one Graph returns: a known id with the fields its kind always carries."""
+    """Whether a rule row is one Graph returns: a known id with the fields its kind always carries and none another
+    kind carries."""
     if not (isinstance(rule, dict) and rule.get("Id") in GRAPH_RULE_IDS):
         return False
     kind = rule["Id"].split("_", 1)[0]
+    if any(key in fields for other, fields in RULE_KIND_FIELDS.items() if other != kind for key in rule):
+        return False
     if kind == "Expiration":
         return isinstance(rule.get("IsExpirationRequired"), bool) and isinstance(rule.get("MaximumDuration"), str) \
             and bool(rule["MaximumDuration"])
@@ -369,7 +383,8 @@ _CA_ROW = _object({
 _AUTHORIZATION_ROW = _object({
     "Id": lambda v: isinstance(v, str) and bool(v), "GuestUserRoleId": _one_of(GUEST_ROLES),
     "AllowInvitesFrom": _one_of(INVITES), "DefaultUserRolePermissions": _object({"AllowedToCreateApps": _is_flag}),
-    "PermissionGrantPolicyIdsAssignedToDefaultUserRole": _is_strings,
+    # Graph returns permissionGrantPoliciesAssigned as a list, never null, and the replay withholds a null one.
+    "PermissionGrantPolicyIdsAssignedToDefaultUserRole": lambda v: v is not None and _is_strings(v),
 })
 _TARGET = _object({"Id": _text_or_null})
 FEATURE_STATES = ("enabled", "disabled", "default")
@@ -964,9 +979,15 @@ def sample_fragment(sections: dict[str, Any], *, tenant: str = "t00000") -> dict
     return render_sample(sections, tenant=tenant)[0]
 
 
+# Reads that are never empty: a tenant always has its one authorization policy and its Global Administrator role, so
+# an empty list is no read Graph returns (the export reads it as an empty section, the replay as an uncollected one).
+NEVER_EMPTY = ("authorization_policies", "privileged_roles")
+
+
 def view_gaps(sections: dict[str, Any]) -> list[str]:
     """The sections ``sample_fragment`` leaves out because the Graph shapes cannot hold their model value."""
-    return render_sample(sections)[1]
+    gaps = render_sample(sections)[1]
+    return sorted({*gaps, *(s for s in NEVER_EMPTY if sections.get(s) == [])})
 
 
 def export_only(sections: dict[str, Any]) -> list[str]:

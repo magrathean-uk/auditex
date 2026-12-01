@@ -150,3 +150,20 @@ def test_a_row_with_a_property_in_the_wrong_type_is_export_only() -> None:
 def test_a_missing_power_bi_licence_fact_is_export_only() -> None:
     assert collab.export_only({"powerbi_license_found": False}) == []
     assert collab.export_only({"powerbi_tenant_settings": []}) == ["powerbi_license_found"]
+
+
+def test_a_keyed_section_never_repeats_a_key() -> None:
+    # F1: pooled names gave two rows one settingName; no read returns that and ScubaGear stops on an OPA conflict.
+    rows = [{"SettingName": "PrivateApp", "SettingValue": "x"}, {"SettingName": "DefaultApp", "SettingValue": "All"},
+            {"SettingName": "PrivateApp", "SettingValue": "None"}, {"SettingValue": "None"}]
+    assert collab._keys_once("tenant_app_settings", rows) == [rows[0], rows[1], rows[3]]
+    settings = [{"settingName": "Mid", "enabled": True}, {"settingName": "Mid", "enabled": False}]
+    assert collab._keys_once("powerbi_tenant_settings", settings) == [settings[0]]
+    assert collab._keys_once("meeting_policies", settings) == settings
+
+
+def test_a_single_object_section_keeps_only_copies_of_its_first_row() -> None:
+    # F1 (seed 7101 index 791): two disagreeing Get-TenantSettings rows; ScubaGear answered with conflicting rows.
+    first, other = {"disableEnvironmentCreationByNonAdminUsers": False}, {"disableEnvironmentCreationByNonAdminUsers": True}
+    assert collab._keys_once("environment_creation", [first, other, dict(first)]) == [first, first]
+    assert collab._keys_once("environment_creation", []) == []

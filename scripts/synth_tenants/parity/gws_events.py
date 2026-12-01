@@ -164,9 +164,11 @@ def _apart(events: list[dict[str, Any]], end: str) -> list[dict[str, Any]]:
 def _tie(ctx: BuildContext, events: list[dict[str, Any]]) -> None:
     """Boundary draw: a second event for one setting and unit at the same instant with another value. ScubaGoggles'
     own latest-event rule has no single answer there, so such a tenant is where the two sides can part."""
-    if not events or ctx.rng.random() >= ctx.drawer.mix.boundary * TIE_SHARE:
+    changes = [e for e in events if e["event"] == CHANGE]
+    if not changes or ctx.rng.random() >= ctx.drawer.mix.boundary * TIE_SHARE:
+        # Only a change carries a value to disagree on: a deletion with a NEW_VALUE is no event Reports returns.
         return
-    base = ctx.rng.choice([e for e in events if e["event"] == CHANGE] or events)
+    base = ctx.rng.choice(changes)
     twin = dict(base)
     twin["new_value"] = ctx.rng.choice([v for v in _vocabulary(base) if v != base["new_value"]] or [UNRECOGNISED])
     events.insert(events.index(base) + 1, twin)

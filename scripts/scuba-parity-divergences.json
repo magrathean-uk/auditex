@@ -15,7 +15,8 @@
     "parity-t2": "SCuBA parity triage wave T2 (Exchange Online and DNS policies MS.EXO.*; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence",
     "parity-triage-securitysuite": "SCuBA parity sweep triage, Security Suite block D2400-D2599 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
     "parity-triage-gmail": "SCuBA parity triage wave T5 (Google Workspace Gmail, DNS rows 2.1, 3.1, 4.1 to 4.4, and the Gmail settings and event rows that stayed open; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants; the rows text gives the reason and the evidence (ScubaGoggles rego/Gmail.rego and provider.py at the pinned commit 08a08ce1, with the minimised tenant as seed 7102 and its index)",
-    "parity-triage-commoncontrols": "SCuBA parity triage wave T6 (GWS Common Controls, D3000-D3199; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe) or an upstream limit; the rows text gives the reason and the evidence"
+    "parity-triage-commoncontrols": "SCuBA parity triage wave T6 (GWS Common Controls, D3000-D3199; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe) or an upstream limit; the rows text gives the reason and the evidence",
+    "parity-f1t": "SCuBA parity F1 triage (100k M365 plus 100k GWS generated tenants on Isambard, run f1-20261130; 30 Nov 2026): one entry per policy for each lane A cluster left open by the full run whose reading is a design choice, an upstream limit or upstream bug; the rows text gives the reason, the upstream file and line and a reproducer (seed and index)"
   },
   "rows": {
     "gws-design": {
@@ -107,6 +108,26 @@
       "D3003": "CC.6.1 with an SSO mode outside the pinned enum, or two disagreeing assignments on one target, applying to a privileged account: ScubaGoggles reads any mode but SSO_OFF as external and fails (Commoncontrols.rego:1045-1060) and folds non-ASCII look-alikes onto SSO_OFF with upper() (pass); Auditex does not conclude on an unknown or ambiguous mode (design 8.3a D14). Reproducer seed 7102 index 79",
       "D3004": "CC.6.2 when only a privileged user's group lookup fails: ScubaGoggles Provider.get_privileged_users (scubagoggles/provider.py:688-711) wraps the users, roles, role-assignments and every per-user groups.list(userKey=...) lookup in one try, so one failed group lookup (a 403 on a member read) adds directory/v1/users/list, directory/v1/roles/list and directory/v1/roleAssignments/list to unsuccessful_calls, and the reporter marks every test naming one of them as Error (reporter/reporter.py:355-379, 580-597), CC.6.2 included (prerequisite directory/v1/users/list, Commoncontrols.rego:1146-1147) although get_super_admins read the users in full; the super-admin count is known and Auditex judges it. Upstream bug (not filed): 6.2 should be judged on the super-admin read, only 6.1 depends on the group lookup. Reproducer seed 7102 index 50",
       "D3005": "CC.6.1 when a group lookup fails and no inbound SSO assignment targets a group: the same try block (scubagoggles/provider.py:688-711) sets privileged_users_error on one failed groups.list(userKey=...), so 6.1 answers its NoSuchEvent row (Commoncontrols.rego:1076-1110) and the reporter marks it Error (reporter/reporter.py:355-379, 580-597); with no group-targeted assignment, group membership cannot change any privileged user's mode (Commoncontrols.rego:1015-1043), so the OU lineage decides, and Auditex reads memberships only when a group is targeted (identity.py admin_sso). Upstream bug (not filed). Reproducer seed 7102 index 8"
+    },
+    "parity-f1t": {
+      "D2813": "GMAIL.18.3, the third rule-state policy D2811 covers for 18.1 and 18.2: a unit with Gmail on and no spam override section of its own is judged by the top unit's override (lists.py _scan, own-else-top as D21), which hides the warning banner for all, so Auditex reads unit_violates; ScubaGoggles judges each unit only on the settings it holds itself (Gmail.rego:1693-1704) and passes. Reproducer seed 7102 index 5520",
+      "D3204": "A unit below the first level of the OU tree with its own Gemini service DISABLED and a latest enabling event: ScubaGoggles keys such a unit's policy rows as 'name (in parent)' (policy_api.py:795-803) while the log event names it plain, so policies[name] is undefined and AppEnabled falls back to the top unit (Utils.rego:614-625), which reports the unit non-compliant (Gemini.rego:20-31); Auditex reads the unit's own DISABLED service, so the unit is off and the policy is met. Upstream bug (not filed). Reproducers seed 7102 index 39373, 35309, 81070, 26886, 5166, 86213, 76827",
+      "D3205": "D15 and D3204 together: the top unit's latest event deletes the setting (Auditex: no setting event, D15; ScubaGoggles counts the deletion as an event) and a nested unit with its own DISABLED service fails upstream through the policy-key mismatch of D3204 (policy_api.py:795-803, Utils.rego:614-625, Gemini.rego:20-31). Upstream bug (not filed). Reproducers seed 7102 index 38600, 15248, 78340",
+      "D2003": "D53 against a fail: authentication_method holds copies of the policy (Graph's authentication methods policy is a singleton, ExportAADProvider.psm1:87-97); ScubaGear reads equal copies as one and judges the row (AADConfig.rego:473-477, 547-550), Auditex reads the section as unusable (as D53 and D2002). Reproducers seed 7101 index 21603 (3.3), 14926 (3.4)",
+      "D2004": "D16 against a fail: the default user role's permission grant list holds a non-string entry beside the low-consent grant; ScubaGear's membership test finds the grant and fails with a risky classification (AADConfig.rego 5.2 block), Auditex does not read a grant list it cannot read whole (aad_pilot.py _consent). Graph returns the list as strings only. Reproducer seed 7101 index 19770",
+      "D2005": "A directory setting group with EnableAdminConsentRequests true and no DisplayName: ScubaGear builds a consent setting only from a group with a DisplayName (AADConfig.rego:1041-1050), so the enabled workflow is never seen and the policy fails; Auditex reads the Values only (aad_pilot.py _admin_consent) and the workflow is on. Get-MgBetaDirectorySetting always writes DisplayName, so only a generated export reaches it. Upstream bug (not filed). Reproducer seed 7101 index 1304",
+      "D2203": "D17 against a fail: a DNS row with no domain (or no text label) beside a labelled row ScubaGear counts as a violation; ScubaGear ignores the unlabelled row (its set element is undefined) and fails on the other (EXOConfig.rego SPF and DMARC blocks), Auditex reports the unlabelled row first (helpers.py _scan_bad_wins, dns.py _scan_domains). The DNS reader always writes the domain. Reproducers seed 7101 index 10166 (2.2), 27863 (4.1), 6152 (4.2, 4.4), 10441 (4.3)",
+      "D2204": "D26 for 4.3: a DMARC record whose version tag is not DMARC1 exactly (v=dmarc1): Auditex reads it as no DMARC record (dns.py _DMARC_V, RFC 7489 section 6.4) and the domain fails; ScubaGear checks only the rua address and passes. Reproducer seed 7101 index 1255",
+      "D2205": "A remote domain row whose DomainName is not text beside a forwarding domain: ScubaGear joins the flagged names with concat (EXOConfig.rego:26, 70-79), Rego raises on the null member, the test row is never produced and the reporter prints Error - Test results missing (CreateReport.psm1:384-386); Auditex decides from the well-formed forwarding row. No collector writes a null DomainName. Upstream bug (not filed). Reproducer seed 7101 index 27957",
+      "D2406": "The Built-In Protection Policy's Action is null beside a partial-tier policy that allows: Rego raises on the null in SecuritySuiteConfig.rego:170-178, the test row is never produced and the reporter prints Error - Test results missing (CreateReport.psm1:384-386); Auditex decides from the partial-tier policy. No collector writes a null Action. Upstream bug (not filed). Reproducers seed 7101 index 81171, 94982",
+      "D2615": "A flagged meeting policy whose Identity is not text beside a well-formed violating policy: ScubaGear joins the labels (Utils/ReportDetails.rego:87-91 via TeamsConfig.rego:32, 57, 179), Rego raises on the null member, the test row is never produced and the reporter prints Error - Test results missing (CreateReport.psm1:384-386); Auditex decides from the well-formed policy. No collector writes a null Identity. Upstream bug (not filed). Reproducers seed 7101 index 15924, 16871, 5616",
+      "D2616": "An app permission policy whose Identity is not text: ScubaGear joins the policy names (Utils/ReportDetails.rego:87-91 via TeamsConfig.rego:564, 731, 898), Rego raises on the null member, the test row is never produced and the reporter prints Error - Test results missing (CreateReport.psm1:384-386), although its own status agrees; Auditex decides from the org setting and the well-formed policies. No collector writes a null Identity. Upstream bug (not filed). Reproducers seed 7101 index 48402, 4449, 12447, 16352, 33870",
+      "D2617": "A tenant id with surrounding whitespace and one DLP policy excluding Default-<tenant>: Auditex canonicalises the tenant GUID and finds the default environment excluded; ScubaGear compares the raw text, never matches the name and passes (PowerPlatformConfig.rego:96-118). An exporter never pads the tenant id. Reproducer seed 7101 index 62044",
+      "D2618": "D2613 for 5.1 to 5.3: tenant_app_settings holds settings rows and a certificate-auth row; ScubaGear judges the rows it can read (it warns that the org-wide settings cannot be read with certificate auth, then passes or fails on the settings and legacy policies, TeamsConfig.rego:495-622, 662-789, 829-956), Auditex does not assess an ambiguous read. Reproducers seed 7101 index 27228, 41267 (fail); 3826, 235, 3379 (pass, pass-2 spec)",
+      "D2006": "D15 against a fail: default_app_management_policy is an empty read (Graph always returns the tenant's default app management policy) beside a custom policy with an exemption; ScubaGear judges the custom policies alone and fails on the exemption (AADConfig.rego 5.5 to 5.7 blocks), Auditex does not assess the restriction without the tenant default. Reproducers seed 7101 index 1241, 10336 (5.7), 10604, 12202 (5.5), 95482 (5.6), pass-2 spec",
+      "D2407": "The anti-malware policy ScubaGear judges has no EnableFileFilter: the test's ActualValue reads Policy.EnableFileFilter (SecuritySuiteConfig.rego:80-101), so the test row is undefined and the reporter prints Error - Test results missing (CreateReport.psm1:384-386); Auditex decides from the preset policy that disables the file filter. Get-MalwareFilterPolicy always writes EnableFileFilter. Upstream bug (not filed). Reproducer seed 7101 index 44282",
+      "D2408": "D16 against a pass: a safe attachment policy whose Action Auditex cannot read beside a preset policy ScubaGear picks as the highest-priority one covering all users and passes (SecuritySuiteConfig.rego 1.3 block); Auditex does not conclude while a policy in scope has an unreadable action. Reproducer seed 7101 index 45966, pass-2 spec",
+      "D2620": "A null powerbi_access_denied_reason beside a tenant setting row with no enabled flag: ScubaGear reads any reason but the empty string as access denied and warns that the setting cannot be evaluated (PowerBIConfig.rego:27-46), Auditex reads the setting row as unusable. The exporter writes an empty string or the denial text, and the admin API always returns enabled. Reproducers seed 7101 index 1156, 1396, 3546, 1335, 692, 1069, 2070, 1401, pass-2 spec"
     }
   },
   "entries": [
@@ -19432,6 +19453,588 @@
       "policy_id": "MS.EXO.6.2v1",
       "reason_codes": [
         "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-f1t D2813",
+      "id": "D2813",
+      "policy_id": "GWS.GMAIL.18.3v1",
+      "reason_codes": [
+        "unit_violates"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D3204",
+      "id": "D3204",
+      "policy_id": "GWS.GEMINI.1.1v1",
+      "reason_codes": [
+        "no_unit_violates"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D3205",
+      "id": "D3205",
+      "policy_id": "GWS.GEMINI.1.1v1",
+      "reason_codes": [
+        "data_unavailable_no_setting_event"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2003",
+      "id": "D2003",
+      "policy_id": "MS.AAD.3.3v2",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2003",
+      "id": "D2003",
+      "policy_id": "MS.AAD.3.4v1",
+      "reason_codes": [
+        "data_unusable_section_not_singleton"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2004",
+      "id": "D2004",
+      "policy_id": "MS.AAD.5.2v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2005",
+      "id": "D2005",
+      "policy_id": "MS.AAD.5.3v1",
+      "reason_codes": [
+        "admin_consent_workflow_on"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2203",
+      "id": "D2203",
+      "policy_id": "MS.EXO.2.2v3",
+      "reason_codes": [
+        "data_unusable_item_label_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2203",
+      "id": "D2203",
+      "policy_id": "MS.EXO.4.1v1",
+      "reason_codes": [
+        "data_unusable_item_label_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2203",
+      "id": "D2203",
+      "policy_id": "MS.EXO.4.2v1",
+      "reason_codes": [
+        "data_unusable_item_label_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2203",
+      "id": "D2203",
+      "policy_id": "MS.EXO.4.3v1",
+      "reason_codes": [
+        "data_unusable_item_label_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2203",
+      "id": "D2203",
+      "policy_id": "MS.EXO.4.4v1",
+      "reason_codes": [
+        "data_unusable_item_label_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-f1t D2204",
+      "id": "D2204",
+      "policy_id": "MS.EXO.4.3v1",
+      "reason_codes": [
+        "domain_noncompliant"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-f1t D2205",
+      "id": "D2205",
+      "policy_id": "MS.EXO.1.1v2",
+      "reason_codes": [
+        "violation_found"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-f1t D2406",
+      "id": "D2406",
+      "policy_id": "MS.SECURITYSUITE.1.3v1",
+      "reason_codes": [
+        "partial_tier_policy_noncompliant"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-f1t D2615",
+      "id": "D2615",
+      "policy_id": "MS.TEAMS.1.1v1",
+      "reason_codes": [
+        "violation_found"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-f1t D2615",
+      "id": "D2615",
+      "policy_id": "MS.TEAMS.1.2v2",
+      "reason_codes": [
+        "violation_found"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-f1t D2615",
+      "id": "D2615",
+      "policy_id": "MS.TEAMS.1.5v1",
+      "reason_codes": [
+        "violation_found"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "met",
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-f1t D2616",
+      "id": "D2616",
+      "policy_id": "MS.TEAMS.5.1v2",
+      "reason_codes": [
+        "org_setting_none",
+        "org_setting_not_none",
+        "legacy_policy_blocked_list"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "met",
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-f1t D2616",
+      "id": "D2616",
+      "policy_id": "MS.TEAMS.5.2v2",
+      "reason_codes": [
+        "org_setting_none",
+        "org_setting_not_none",
+        "legacy_policy_blocked_list"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "met",
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-f1t D2616",
+      "id": "D2616",
+      "policy_id": "MS.TEAMS.5.3v2",
+      "reason_codes": [
+        "org_setting_none",
+        "org_setting_not_none",
+        "legacy_policy_blocked_list"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-f1t D2617",
+      "id": "D2617",
+      "policy_id": "MS.POWERPLATFORM.2.1v1",
+      "reason_codes": [
+        "default_environment_not_covered"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2006",
+      "id": "D2006",
+      "policy_id": "MS.AAD.5.5v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2006",
+      "id": "D2006",
+      "policy_id": "MS.AAD.5.6v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2006",
+      "id": "D2006",
+      "policy_id": "MS.AAD.5.7v1",
+      "reason_codes": [
+        "data_unavailable_section_empty"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-f1t D2407",
+      "id": "D2407",
+      "policy_id": "MS.SECURITYSUITE.1.1v1",
+      "reason_codes": [
+        "partial_tier_policy_noncompliant"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-f1t D2408",
+      "id": "D2408",
+      "policy_id": "MS.SECURITYSUITE.1.3v1",
+      "reason_codes": [
+        "data_unusable_attachment_action"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-f1t D2618",
+      "id": "D2618",
+      "policy_id": "MS.TEAMS.5.1v2",
+      "reason_codes": [
+        "data_unusable_setting_and_certificate_auth"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-f1t D2618",
+      "id": "D2618",
+      "policy_id": "MS.TEAMS.5.2v2",
+      "reason_codes": [
+        "data_unusable_setting_and_certificate_auth"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-f1t D2618",
+      "id": "D2618",
+      "policy_id": "MS.TEAMS.5.3v2",
+      "reason_codes": [
+        "data_unusable_setting_and_certificate_auth"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2620",
+      "id": "D2620",
+      "policy_id": "MS.POWERBI.1.1v1",
+      "reason_codes": [
+        "data_unusable_enabled_missing"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2620",
+      "id": "D2620",
+      "policy_id": "MS.POWERBI.2.1v1",
+      "reason_codes": [
+        "data_unusable_enabled_missing"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2620",
+      "id": "D2620",
+      "policy_id": "MS.POWERBI.3.1v1",
+      "reason_codes": [
+        "data_unusable_enabled_missing"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2620",
+      "id": "D2620",
+      "policy_id": "MS.POWERBI.4.1v1",
+      "reason_codes": [
+        "data_unusable_enabled_missing"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2620",
+      "id": "D2620",
+      "policy_id": "MS.POWERBI.4.2v1",
+      "reason_codes": [
+        "data_unusable_enabled_missing"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2620",
+      "id": "D2620",
+      "policy_id": "MS.POWERBI.5.1v1",
+      "reason_codes": [
+        "data_unusable_enabled_missing"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2620",
+      "id": "D2620",
+      "policy_id": "MS.POWERBI.6.1v1",
+      "reason_codes": [
+        "data_unusable_enabled_missing"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-f1t D2620",
+      "id": "D2620",
+      "policy_id": "MS.POWERBI.7.1v1",
+      "reason_codes": [
+        "data_unusable_enabled_missing"
       ],
       "kind": "intended"
     }
