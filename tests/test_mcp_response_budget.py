@@ -48,9 +48,10 @@ def test_cut_result_keeps_its_verdict_on_every_page_and_pages_every_item() -> No
         assert page["result_truncated"]["page"] == number
     assert "result_page=2" in pages[0]["result_truncated"]["next"]
     assert "next" not in pages[-1]["result_truncated"]
+    assert not _bare_empties(pages[0], result)
     for name in ("added", "changed"):
         pointer = f"/changes/applications/{name}"
-        seen = pages[0]["changes"]["applications"][name] + [
+        seen = _unmarked(pages[0])["changes"]["applications"][name] + [
             entry["item"] for page in pages[1:] for entry in page["page_items"] if entry["pointer"] == pointer]
         assert seen == result["changes"]["applications"][name]
     assert fit_result("auditex_diff_runs", result, page=99, budget=budget)["result_truncated"]["error"]
@@ -73,9 +74,36 @@ def _tokens(doc, pointer: str) -> list:
     return tokens
 
 
+_CUT_MARKER_KEYS = {"omitted", "cut_unit", "page", "last_page"}
+
+
+def _is_cut_marker(node) -> bool:
+    """The note a page puts in place of a list or mapping the budget cut to nothing (F-E2)."""
+    return (isinstance(node, dict) and {"omitted", "cut_unit"} <= set(node) <= _CUT_MARKER_KEYS
+            and node["cut_unit"] in ("items", "keys"))
+
+
+def _cut_markers(node, tokens: tuple = ()) -> list[tuple[str, dict]]:
+    if _is_cut_marker(node):
+        return [("".join("/" + str(t).replace("~", "~0").replace("/", "~1") for t in tokens), node)]
+    children = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
+    return [found for key, item in children for found in _cut_markers(item, (*tokens, key))]
+
+
+def _unmarked(node):
+    """``node`` with each cut marker back to the empty list or mapping a client fills from the later pages."""
+    if _is_cut_marker(node):
+        return [] if node["cut_unit"] == "items" else {}
+    if isinstance(node, dict):
+        return {key: _unmarked(item) for key, item in node.items()}
+    if isinstance(node, list):
+        return [_unmarked(item) for item in node]
+    return node
+
+
 def _rebuild(pages: list[dict]) -> dict:
     """The full result put back together from its pages, as a client following result_page would."""
-    doc = json.loads(json.dumps(pages[0]))
+    doc = _unmarked(json.loads(json.dumps(pages[0])))
     for key in ("result_truncated", "result_verdicts"):
         doc.pop(key, None)
     for page in pages[1:]:
@@ -175,3 +203,73 @@ def test_a_pointer_longer_than_a_page_is_named_not_lost_silently() -> None:
     unfit = [entry for page in pages[1:] for entry in page["page_items"] if "omitted_bytes" in entry]
     assert unfit and all(entry["pointer_chars"] > len(entry["pointer"]) or len(entry.get("key", key)) < len(key)
                          for entry in unfit)
+
+
+def _bare_empties(node, source, tokens: tuple = ()) -> list[tuple]:
+    """Places where a page holds an empty list or mapping although the source result there is not empty."""
+    if isinstance(node, (list, dict)) and not node:
+        value = source
+        for token in tokens:
+            value = value[token]
+        return [tokens] if value else []
+    children = node.items() if isinstance(node, dict) else enumerate(node) if isinstance(node, list) else ()
+    return [found for key, item in children if key not in ("result_truncated", "result_verdicts", "page_items")
+            for found in _bare_empties(item, source, (*tokens, key))]
+
+
+def _holds(page: dict, pointer: str) -> bool:
+    return any(entry["pointer"] == pointer or entry["pointer"].startswith(pointer + "/") for entry in page["page_items"])
+
+
+@pytest.mark.parametrize("budget", [2_500, 4_000, 6_000])
+def test_a_list_cut_to_nothing_is_marked_in_place_with_its_count_and_page(budget: int) -> None:
+    """Red-team round 3 F-E2: a bare [] beside a count reads as "none"; the place says how many and where."""
+    result = {"status": "ok", "counts": {"rows": 6, "notes": 4},
+              "rows": [{"id": f"r{i}", "note": "x" * 900} for i in range(6)],
+              "notes": {f"n{i}": "y" * 900 for i in range(4)}, "tags": ["t" * 700] * 5}
+    pages = _pages("auditex_proof_table", result, budget)
+    assert all(mcp_text.emitted_size(page) <= budget for page in pages)
+    assert not _bare_empties(pages[0], result)
+    markers = _cut_markers(pages[0])
+    assert markers
+    for pointer, marker in markers:
+        source = result
+        for token in _tokens(result, pointer):
+            source = source[token]
+        assert marker["omitted"] == len(source) and marker["cut_unit"] == ("items" if isinstance(source, list) else "keys")
+        assert _holds(pages[marker["page"] - 1], pointer)
+        assert not any(_holds(page, pointer) for page in pages[1:marker["page"] - 1])
+        last = marker.get("last_page", marker["page"])
+        assert last >= marker["page"] and _holds(pages[last - 1], pointer)
+        assert not any(_holds(page, pointer) for page in pages[last:])
+    assert _rebuild(pages) == result
+
+
+def _served_pages(served, tool: str, **kwargs) -> list[dict]:
+    first = served[tool](**kwargs)
+    total = first.get("result_truncated", {}).get("pages", 1)
+    return [first] + [served[tool](**kwargs, result_page=page) for page in range(2, total + 1)]
+
+
+def test_summarize_keeps_breach_sweep_whole_on_every_page_and_never_a_bare_empty(flood_pair, monkeypatch) -> None:
+    """Red-team round 3 F-E2 (P7): page 1 showed breach_sweep.counts.found beside breach_sweep.signals []."""
+    from auditex.mcp_registry import served_handlers
+    from auditex.mcp_server import summarize_run, tool_handlers
+
+    root, control, _flood = flood_pair
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(root))
+    served = served_handlers(tool_handlers(), include_response=False)
+    pages = _served_pages(served, "auditex_summarize_run", run_dir=str(control))
+    assert len(pages) > 2  # the base sample's summary is over the budget and pages
+    source = json.loads(json.dumps(mcp_text.shape_result("auditex_summarize_run", summarize_run(str(control))), default=str))
+    sweep = source["breach_sweep"]
+    found = [row["id"] for row in sweep["signals"] if row["status"] == "found"]
+    assert found and sweep["counts"]["found"] == len(found)
+    for page in pages:
+        assert mcp_text.emitted_size(page) <= mcp_text.RESULT_BUDGET_BYTES
+        assert page["breach_sweep"] == sweep
+    assert {row["id"]: row["status"] for row in pages[0]["breach_sweep"]["signals"]} == {
+        row["id"]: row["status"] for row in sweep["signals"]}
+    assert not _bare_empties(pages[0], source)
+    for pointer, marker in _cut_markers(pages[0]):
+        assert _holds(pages[marker["page"] - 1], pointer)

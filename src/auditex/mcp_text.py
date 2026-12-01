@@ -346,9 +346,11 @@ _FIRST_KEYS = (
     "counts", "count", "compare_context", "finding_delta", "result_truncated", "result_verdicts", "tenant_text_note",
     "tenant_text_paths",
 )
-# Top-level containers that are never cut (top-level scalars never are either).
+# Top-level containers that are never cut (top-level scalars never are either). ``breach_sweep`` is the run summary's
+# small "already breached?" answer (``mcp_server._SUMMARY_CORE_KEYS``, compacted to a few kilobytes): its signal ids
+# and statuses sit beside its counts on every page (red-team round 3, F-E2).
 _KEPT_WHOLE = frozenset({"status_reasons", "summary", "counts", "compare_context", "result_truncated",
-                         "result_verdicts", "tenant_text_paths"})
+                         "result_verdicts", "tenant_text_paths", "breach_sweep"})
 _MIN_STRING_CHARS = 256
 _CUTS_LISTED = 20
 # The verdict block (``result_verdicts``) repeated on every page of a cut result: every scalar inside the top-level
@@ -480,9 +482,30 @@ def _set(root: Any, tokens: tuple[Any, ...], value: Any) -> None:
     _get(root, tokens[:-1])[tokens[-1]] = value
 
 
+# A list or mapping cut to nothing is never left as a bare ``[]`` or ``{}`` (read as "none"): this note takes its place,
+# with how many items or keys the later pages hold and the first page that holds them (``last_page`` when they run
+# on). While the cut is measured the pages are not known yet, so the note is sized with placeholder pages at least
+# as long as the real ones (red-team round 3, F-E2).
+_PAGE_PLACEHOLDER = 999_999
+
+
+def _cut_note(unit: str, total: int, first: int | None = _PAGE_PLACEHOLDER, last: int | None = _PAGE_PLACEHOLDER) -> dict[str, Any]:
+    note: dict[str, Any] = {"omitted": total, "cut_unit": unit}
+    if first is not None:
+        note["page"] = first
+        if last is not None and (last != first or first == _PAGE_PLACEHOLDER):
+            note["last_page"] = last
+    return note
+
+
+def _emptied(cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> set[tuple[Any, ...]]:
+    return {tokens for tokens, (unit, _total, kept) in cuts.items() if kept == 0 and unit != "chars"}
+
+
 def _cut_once(work: dict[str, Any], excess: int, cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> bool:
     """Shorten the largest list or string (a dict only when none is left) by about ``excess`` bytes."""
-    candidates = _candidates(work)
+    emptied = _emptied(cuts)
+    candidates = [item for item in _candidates(work) if item[1] not in emptied]
     sequences = [item for item in candidates if not isinstance(item[2], dict)]
     pool = sequences or candidates
     if not pool:
@@ -506,8 +529,27 @@ def _cut_once(work: dict[str, Any], excess: int, cuts: dict[tuple[Any, ...], tup
         new = dict(items[:kept]) if isinstance(node, dict) else items[:kept]
     previous = cuts.get(tokens)
     cuts[tokens] = (unit, previous[1] if previous else total, kept)
-    _set(work, tokens, new)
+    _set(work, tokens, new if kept or unit == "chars" else _cut_note(unit, cuts[tokens][1]))
     return True
+
+
+def _note_pages(work: dict[str, Any], live: list[tuple[tuple[Any, ...], str, int, int]], pages: list[list[dict[str, Any]]],
+                pageable: bool) -> None:
+    """Each cut-to-nothing note on page 1 given the pages that hold its items (none for a result that is not paged)."""
+    for tokens, unit, total, kept in live:
+        if kept or unit == "chars":
+            continue
+        try:
+            placed = _get(work, tokens)
+        except (KeyError, IndexError, TypeError):
+            continue
+        if not (isinstance(placed, dict) and "cut_unit" in placed):  # gone with a skeleton squeezed to fit
+            continue
+        pointer = _pointer(tokens)
+        held = [number for number, items in enumerate(pages, start=2)
+                if any(entry["pointer"] == pointer or entry["pointer"].startswith(pointer + "/") for entry in items)]
+        _set(work, tokens, _cut_note(unit, total, held[0] if pageable and held else None,
+                                     held[-1] if pageable and held else None))
 
 
 def _live_cuts(original: Any, cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> list[tuple[tuple[Any, ...], str, int, int]]:
@@ -734,6 +776,7 @@ def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, 
     pages = _pages(tool, ordered, work, live, budget) if pageable else []
     total = 1 + len(pages)
     if page == 1:
+        _note_pages(work, live, pages, pageable)
         work["result_truncated"] = _marker(tool, live, 1, total, pageable, budget)
         return _ordered(_within(work, budget))
     skeleton = _page_skeleton(work, budget)
