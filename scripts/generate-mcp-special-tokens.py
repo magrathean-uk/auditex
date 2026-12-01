@@ -14,7 +14,6 @@ file already there. Offline afterwards: the generated module is the only thing t
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import re
@@ -113,7 +112,10 @@ def _collapse(tokens: set[str]) -> tuple[list[str], list[tuple[str, str]]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from azure_tenant_audit.argument_parser import build_argument_parser
+
+    parser = build_argument_parser(prog="generate-mcp-special-tokens", description=__doc__.splitlines()[0])
     parser.add_argument("--cache", type=Path, default=None)
     args = parser.parse_args(argv)
     cache = args.cache or Path(tempfile.mkdtemp(prefix="mcp-tokens-"))

@@ -80,6 +80,7 @@ SCRIPT_BUILDERS = [
     ("scuba-parity-sweep.py", "build_parser"),
     ("scuba-upstream-fetch.py", "main"),
     ("scuba_parity/goggles_driver.py", "main"),
+    ("generate-mcp-special-tokens.py", "main"),
 ]
 
 
