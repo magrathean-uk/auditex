@@ -57,29 +57,39 @@ def load_unreachable(document: Any) -> list[str]:
     return cells
 
 
+def cell_hits(cells: dict[str, Any]) -> dict[str, int]:
+    """``{"policy|verdict/reason": hits}`` from an aggregate's ``cells`` mapping (every CISA class and category)."""
+    return {f"{policy}|{cell}": sum(n for by_category in by_class.values() for n in by_category.values())
+            for policy, by_cell in sorted(cells.items()) for cell, by_class in sorted(by_cell.items())}
+
+
 def cell_coverage(cells: dict[str, Any], catalogue: dict[str, set[str]], unreachable: Iterable[str] = ()) -> dict[str, Any]:
-    """Hits per (policy, cell) from an aggregate's ``cells`` mapping, against the catalogue."""
+    """Hits per (policy, cell) from an aggregate's ``cells`` mapping, against the catalogue. A listed cell is neither
+    unhit nor thin; one that a judgement hits anyway is reported in ``cells_unreachable_hit`` with its count (its
+    listing says which tenant shape reaches it, a vector value no real export writes, or it is a wrong listing)."""
     hits: dict[str, dict[str, int]] = {}
-    for policy, by_cell in cells.items():
-        for cell, by_class in by_cell.items():
-            total = sum(n for by_category in by_class.values() for n in by_category.values())
-            hits.setdefault(policy, {})[cell] = total
+    for key, total in cell_hits(cells).items():
+        policy, cell = key.split("|", 1)
+        hits.setdefault(policy, {})[cell] = total
     skip = set(unreachable)
     unhit, thin, off = [], [], []
     for policy in sorted(catalogue):
         for cell in sorted(catalogue[policy]):
             count = hits.get(policy, {}).get(cell, 0)
             key = f"{policy}|{cell}"
-            if count == 0 and key not in skip:
+            if key in skip:
+                continue
+            if count == 0:
                 unhit.append(key)
-            elif 0 < count < TARGET_HITS:
+            elif count < TARGET_HITS:
                 thin.append({"cell": key, "hits": count})
     for policy in sorted(hits):
         for cell in sorted(hits[policy]):
             if cell not in catalogue.get(policy, set()):
                 off.append({"cell": f"{policy}|{cell}", "hits": hits[policy][cell]})
     # A cell listed unreachable that a judgement hit is a wrong listing: reported, so the list is corrected.
-    contradicted = sorted(key for key in skip if hits.get(key.split("|", 1)[0], {}).get(key.split("|", 1)[1], 0))
+    contradicted = [{"cell": key, "hits": hits[key.split("|", 1)[0]][key.split("|", 1)[1]]} for key in sorted(skip)
+                    if hits.get(key.split("|", 1)[0], {}).get(key.split("|", 1)[1], 0)]
     listed = sum(len(c) for c in catalogue.values())
     reached = sum(1 for p, cs in catalogue.items() for c in cs if hits.get(p, {}).get(c, 0) > 0)
     return {"target_hits": TARGET_HITS, "catalogue_cells": listed, "cells_hit": reached,
