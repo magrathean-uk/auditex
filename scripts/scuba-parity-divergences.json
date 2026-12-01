@@ -16,7 +16,8 @@
     "parity-triage-securitysuite": "SCuBA parity sweep triage, Security Suite block D2400-D2599 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
     "parity-triage-gmail": "SCuBA parity triage wave T5 (Google Workspace Gmail, DNS rows 2.1, 3.1, 4.1 to 4.4, and the Gmail settings and event rows that stayed open; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants; the rows text gives the reason and the evidence (ScubaGoggles rego/Gmail.rego and provider.py at the pinned commit 08a08ce1, with the minimised tenant as seed 7102 and its index)",
     "parity-triage-commoncontrols": "SCuBA parity triage wave T6 (GWS Common Controls, D3000-D3199; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe) or an upstream limit; the rows text gives the reason and the evidence",
-    "parity-f1t": "SCuBA parity F1 triage (100k M365 plus 100k GWS generated tenants on Isambard, run f1-20261130; 30 Nov 2026): one entry per policy for each lane A cluster left open by the full run whose reading is a design choice, an upstream limit or upstream bug; the rows text gives the reason, the upstream file and line and a reproducer (seed and index)"
+    "parity-f1t": "SCuBA parity F1 triage (100k M365 plus 100k GWS generated tenants on Isambard, run f1-20261130; 30 Nov 2026): one entry per policy for each lane A cluster left open by the full run whose reading is a design choice, an upstream limit or upstream bug; the rows text gives the reason, the upstream file and line and a reproducer (seed and index)",
+    "parity-coverage": "SCuBA parity coverage slice (F1 coverage criterion, 1 Dec 2026): generator draws for the read-level states a collector writes (a Policy API read absent or failed, rows on an org unit the Directory read does not list, a user read that repeats an account); one entry per policy for each non-agreement class they produce; the rows text gives the reason and the evidence"
   },
   "rows": {
     "gws-design": {
@@ -128,6 +129,12 @@
       "D2407": "The anti-malware policy ScubaGear judges has no EnableFileFilter: the test's ActualValue reads Policy.EnableFileFilter (SecuritySuiteConfig.rego:80-101), so the test row is undefined and the reporter prints Error - Test results missing (CreateReport.psm1:384-386); Auditex decides from the preset policy that disables the file filter. Get-MalwareFilterPolicy always writes EnableFileFilter. Upstream bug (not filed). Reproducer seed 7101 index 44282",
       "D2408": "D16 against a pass: a safe attachment policy whose Action Auditex cannot read beside a preset policy ScubaGear picks as the highest-priority one covering all users and passes (SecuritySuiteConfig.rego 1.3 block); Auditex does not conclude while a policy in scope has an unreadable action. Reproducer seed 7101 index 45966, pass-2 spec",
       "D2620": "A null powerbi_access_denied_reason beside a tenant setting row with no enabled flag: ScubaGear reads any reason but the empty string as access denied and warns that the setting cannot be evaluated (PowerBIConfig.rego:27-46), Auditex reads the setting row as unusable. The exporter writes an empty string or the denial text, and the admin API always returns enabled. Reproducers seed 7101 index 1156, 1396, 3546, 1335, 692, 1069, 2070, 1401, pass-2 spec"
+    },
+    "parity-coverage": {
+      "D3300": "A Policy API read that failed (the collector's error envelope): the projection marks gws_policies incomplete and Auditex answers not_assessed data_unavailable_policy_read_incomplete for every setting rule (unknown is not safe, design 8.4). ScubaGoggles' Rego judges the empty policy table it is given and passes or fails on its defaults; its reporter would show the missing policy prerequisites as Error (reporter.py:355-379), a clause the sweep does not apply. Reproducer: parity-full seed 7102, any tenant with the gws_policies read_failed draw",
+      "D3301": "A rule-input section not collected (no Policy API read in the bundle, or another input section absent): the projection writes the not-collected marker and Auditex answers not_assessed required_evidence_section_not_collected (record.py _not_collected). ScubaGoggles' Rego judges an empty input on its defaults. Reproducer: parity-full seed 7102, the gws_policies not_collected draw",
+      "D3302": "Policy rows on an org unit the Directory read does not list (an OU created, moved or deleted between the two reads) or a privileged account on such a unit: the engine cannot place the scope and Auditex answers not_assessed data_unusable_section_shape (settings.py:221-224, identity.py:221-222 and 365-367). ScubaGoggles keys the row by the unknown OU id and judges it as any other unit, or ignores it. Reproducer: parity-full seed 7102, the gws_policies unplaced_unit and gws_admins unplaced_unit draws",
+      "D3303": "A user read that returned one account twice with different content (it changed between pages): the projection proves no super admin count (scuba_projection._admins) and Auditex answers not_assessed data_unavailable_user_read_incomplete. ScubaGoggles counts the super admins in the rows it got. Reproducer: parity-full seed 7102, the gws_admins user_read_cut draw"
     }
   },
   "entries": [
@@ -20035,6 +20042,4817 @@
       "policy_id": "MS.POWERBI.7.1v1",
       "reason_codes": [
         "data_unusable_enabled_missing"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.ASSUREDCONTROLS.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.ASSUREDCONTROLS.1.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CALENDAR.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CALENDAR.1.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CALENDAR.2.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CALENDAR.3.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CALENDAR.4.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CHAT.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CHAT.1.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CHAT.2.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CHAT.3.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CHAT.4.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CLASSROOM.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CLASSROOM.1.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CLASSROOM.2.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CLASSROOM.3.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CLASSROOM.4.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.CLASSROOM.5.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.1.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.1.3v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.1.4v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.1.5v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.10.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.10.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.10.3v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.10.4v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.10.5v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.11.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.12.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.13.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.15.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.15.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.16.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.16.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.17.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.4.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.5.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.5.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.5.3v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.5.4v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.5.5v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.5.6v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.7.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.8.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.COMMONCONTROLS.8.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.1.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.1.3v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.1.4v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.1.5v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.1.6v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.1.7v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.1.8v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.1.9v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.2.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.2.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.3.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.4.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.DRIVEDOCS.5.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GEMINI.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.10.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.11.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.12.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.14.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.15.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.17.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.18.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.18.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.18.3v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.5.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.5.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.5.3v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.5.4v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.5.5v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.6.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.6.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.6.3v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.6.4v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.7.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.7.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.7.3v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.7.4v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.7.5v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.7.6v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.7.7v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.8.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GMAIL.9.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GROUPS.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GROUPS.1.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GROUPS.1.3v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GROUPS.2.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GROUPS.3.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.GROUPS.4.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.MEET.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.MEET.2.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.MEET.3.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.MEET.4.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.MEET.5.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.MEET.5.2v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3300",
+      "id": "D3300",
+      "policy_id": "GWS.SITES.1.1v1",
+      "reason_codes": [
+        "data_unavailable_policy_read_incomplete"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.ASSUREDCONTROLS.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.ASSUREDCONTROLS.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.ASSUREDCONTROLS.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CALENDAR.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CALENDAR.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CALENDAR.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CALENDAR.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CALENDAR.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CHAT.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CHAT.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CHAT.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CHAT.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CHAT.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CHAT.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CHAT.5.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CLASSROOM.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CLASSROOM.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CLASSROOM.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CLASSROOM.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CLASSROOM.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.CLASSROOM.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.1.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.1.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.1.5v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.10.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.10.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.10.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.10.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.10.5v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.11.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.12.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.13.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.15.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.15.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.16.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.16.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.17.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.3.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.5.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.5.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.5.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.5.5v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.5.6v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.6.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.6.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.7.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.8.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.COMMONCONTROLS.8.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.1.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.1.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.1.5v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.1.6v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.1.7v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.1.8v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.1.9v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.2.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.DRIVEDOCS.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GEMINI.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GEMINI.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.10.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.11.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.12.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.13.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.14.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.15.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.16.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.17.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.18.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.18.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.18.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.4.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.5.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.5.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.5.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.5.5v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.6.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.6.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.6.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.6.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.7.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.7.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.7.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.7.4v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.7.5v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.7.6v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.7.7v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.8.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GMAIL.9.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GROUPS.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GROUPS.1.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GROUPS.1.3v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GROUPS.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GROUPS.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.GROUPS.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.MEET.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.MEET.2.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.MEET.3.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.MEET.4.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.MEET.5.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.MEET.5.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.MEET.6.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.MEET.6.2v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3301",
+      "id": "D3301",
+      "policy_id": "GWS.SITES.1.1v1",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.ASSUREDCONTROLS.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.ASSUREDCONTROLS.1.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CALENDAR.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CALENDAR.1.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CALENDAR.2.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CALENDAR.3.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CALENDAR.4.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CHAT.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CHAT.1.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CHAT.2.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CHAT.3.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CLASSROOM.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CLASSROOM.1.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CLASSROOM.2.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CLASSROOM.3.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CLASSROOM.4.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.CLASSROOM.5.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.1.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.1.3v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.1.4v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.1.5v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.10.3v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.10.4v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.10.5v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.15.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.15.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.16.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.16.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.17.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.4.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.5.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.5.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.5.3v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.5.4v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.5.5v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.5.6v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.6.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.7.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.8.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.COMMONCONTROLS.8.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.DRIVEDOCS.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.DRIVEDOCS.1.6v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.DRIVEDOCS.1.8v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.DRIVEDOCS.1.9v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.DRIVEDOCS.2.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.DRIVEDOCS.2.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.DRIVEDOCS.4.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.10.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.11.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.12.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.15.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.5.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.5.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.5.3v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.5.4v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.6.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.6.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.6.3v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.6.4v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.7.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.7.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.7.3v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.7.4v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.7.5v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.7.7v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GMAIL.8.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GROUPS.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GROUPS.1.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GROUPS.1.3v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GROUPS.2.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.GROUPS.3.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.MEET.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.MEET.2.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.MEET.3.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.MEET.4.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.MEET.5.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.MEET.5.2v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-coverage D3302",
+      "id": "D3302",
+      "policy_id": "GWS.SITES.1.1v1",
+      "reason_codes": [
+        "data_unusable_section_shape"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail"
+      ],
+      "cite": "parity-coverage D3303",
+      "id": "D3303",
+      "policy_id": "GWS.COMMONCONTROLS.6.2v1",
+      "reason_codes": [
+        "data_unavailable_user_read_incomplete"
       ],
       "kind": "intended"
     }

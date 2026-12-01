@@ -115,6 +115,8 @@ def test_event_vocabulary_matches_the_shipped_one() -> None:
     shipped = collectors._event_value_fields()
     assert set(gws_events.SETTINGS) <= set(shipped)
     for setting, values in gws_events.SETTINGS.items():
+        if all(value.startswith("[") for value in values):  # a list setting: every listed category is shipped
+            values = {item.strip() for value in values for item in value[1:-1].split(",") if item.strip()}
         assert set(values) <= shipped[setting][0]
     assert {gws_events.CHANGE, gws_events.DELETE, gws_events.TOGGLE} <= set(collectors.SCUBA_ADMIN_EVENTS)
 
@@ -181,7 +183,11 @@ def test_upstream_reads_the_rendered_tenants_without_driver_errors(gws_pools, ba
     providers = driver.run_providers([sample_of(base_sample, m.sections) for m in models], checkout=Path(checkout),
                                      python=driver.venv_python(Path(venv)))
     assert [p.get("driver_error") for p in providers] == [None] * spec.count
-    assert all(p["unsuccessful_calls"] == [] for p in providers)
+    for m, provider in zip(models, providers, strict=True):  # an unsuccessful call only where the sample shows a failed read
+        sample = sample_of(base_sample, m.sections)
+        failed = any(isinstance(item, dict) and "error_class" in item
+                     for section in sample.values() if isinstance(section, dict) for item in section.values())
+        assert failed or provider["unsuccessful_calls"] == [], m.index
     policy_ids = sorted(json.loads((ROOT / "configs/scuba-gws-value-rules.json").read_text())["policy_ids"])
     opa_path, rows = Path(opa), None
     try:

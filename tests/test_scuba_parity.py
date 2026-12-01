@@ -184,8 +184,8 @@ def test_scubagoggles_two_input_divergences_and_no_events(tmp_path, capsys):
         # D2 is scoped to its reason code: the same pair with another reason is not documented.
         "GWS.ASSUREDCONTROLS.1.1v1": ("documented_divergence", ["D2"], "Pass", "pass", "not_assessed",
                                       "data_unavailable_setting_absent"),
-        # Listed once the M13 GWS catalogue is on main.
-        "GWS.ASSUREDCONTROLS.1.2v1": ("auditex_not_assessed", [], "Pass", "pass", "not_assessed",
+        # An incomplete policy read: Auditex withholds, ScubaGoggles judges what it holds (parity-coverage D3300).
+        "GWS.ASSUREDCONTROLS.1.2v1": ("documented_divergence", ["D3300"], "Pass", "pass", "not_assessed",
                                       "data_unavailable_policy_read_incomplete"),
     }
 
@@ -886,8 +886,8 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     ("GWS.GMAIL.14.1v1", "no_events", "not_met", "unit_violates", []),
     # LIVE-FIX-5 M2: the unplaceable role holder and an unplaceable flagged admin give the same shape answer, so it is
     # never labelled D24: it reports as auditex_not_assessed.
-    ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unusable_section_shape", []),
-    ("GWS.COMMONCONTROLS.6.1v1", "fail", "not_assessed", "data_unusable_section_shape", []),
+    ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unusable_section_shape", ["D3302"]),
+    ("GWS.COMMONCONTROLS.6.1v1", "fail", "not_assessed", "data_unusable_section_shape", ["D3302"]),
     ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_met", "admin_uses_external_sso", ["D24"]),
     ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unavailable_sso_read_incomplete", []),
     ("GWS.COMMONCONTROLS.6.1v1", "fail", "met", "admins_use_google_sign_in", []),

@@ -54,7 +54,24 @@ SETTINGS = {
     "AttachmentDeepScanningSettingsProto deep_scanning_enabled": ON_OFF,
     "MeetGenAiSmartNotesDocAccessProto manage_smart_notes_doc_access": ON_OFF,
     "MeetGenAiSmartNotesDocAccessProto default_smart_notes_doc_access": ("EVERYONE", "HOSTS_AND_COHOSTS_ONLY", "IN_DOMAIN"),
+    # Chat's reporting categories (CHAT.5.2), as the Reports API lists them: every category, a few, none.
+    "ContentReportingProto report_types": tuple("[" + ", ".join(f"system_violation: {c}" for c in cats) + "]" for cats in (
+        ("CONFIDENTIAL_INFORMATION", "DISCRIMINATION", "EXPLICIT_CONTENT", "HARASSMENT", "OTHER", "SENSITIVE_INFORMATION",
+         "SPAM"),
+        ("HARASSMENT", "SPAM", "OTHER"), ())),
 }
+# Settings a rule reads together at the top unit (every slot must have a current event): a tenant that configured the
+# whole family, with the compliant value of each (ASSUREDCONTROLS.2.1 data regions, CHAT.5.1 and 5.2 reporting).
+FAMILIES = (
+    {f"{app}NonRegionalizedFunctionalityStateSettingsProto state": "DISABLED"
+     for app in ("Calendar", "Docs", "Gmail", "Chat", "Meet", "Gemini")},
+    {"ContentReportingProto one_on_one_reporting": "CONTENT_REPORTING_STATE_ENABLED",
+     "ContentReportingProto group_chat_reporting": "CONTENT_REPORTING_STATE_ENABLED",
+     "ContentReportingProto room_reporting": "CONTENT_REPORTING_STATE_ENABLED",
+     "ContentReportingProto room_restrictions": "SPACE_RESTRICTIONS_NO_RESTRICTIONS",
+     "ContentReportingProto report_types": None},  # None: the first value of SETTINGS (every category)
+)
+FAMILY_SHARE = 0.08
 # The Reports API writes the service a setting belongs to as APPLICATION_NAME on every setting event. ScubaGoggles routes
 # each CHANGE, CREATE or DELETE_APPLICATION_SETTING event to a product by it (provider.py:1041-1051), so an event
 # without one is invisible to upstream. Each value is the first entry of the product's list there
@@ -79,10 +96,12 @@ APPLICATIONS = {
     "AttachmentDeepScanningSettingsProto deep_scanning_enabled": "Gmail",
     "MeetGenAiSmartNotesDocAccessProto manage_smart_notes_doc_access": "Google Meet",
     "MeetGenAiSmartNotesDocAccessProto default_smart_notes_doc_access": "Google Meet",
+    "ContentReportingProto report_types": "Google Chat",
 }
 EVENT_KEYS = ("time", "event", "setting", "new_value", "unit", "application")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 TIE_SHARE = 0.5  # of the boundary share: a tenant gets one tied pair
+READ_FAILED = 0.05  # of the boundary share: the events read failed (after the not-collected draw, so no value moves)
 UNRECOGNISED = "unrecognised"  # what the collector writes for a value outside the setting's vocabulary
 
 
@@ -128,12 +147,30 @@ def build_events(ctx: BuildContext) -> dict[str, Any]:
     if rng.random() < 0.15:  # TOGGLE_CAA_ENABLEMENT has no setting and no unit: one domain-wide switch
         stamp = iso(ctx.as_of.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=rng.randint(1, 150)))
         events.append(_event(stamp, TOGGLE, None, rng.choice(("ENABLED", "DISABLED")), None))
+    if rng.random() < FAMILY_SHARE:
+        # The whole family set at the top unit after anything else above, mostly compliant, now and then one value off.
+        family = rng.choice(FAMILIES)
+        last = datetime.strptime(end, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) - timedelta(hours=rng.randint(2, 48))
+        for number, (setting, good) in enumerate(sorted(family.items())):
+            value = SETTINGS[setting][0] if good is None else good
+            if rng.random() < 0.1:
+                value = rng.choice(SETTINGS[setting])
+            events.append(_event(iso(last + timedelta(seconds=number)), CHANGE, setting, value, ROOT_UNIT))
     events = _apart([_drawn(ctx, event, units, groups, start, end) for event in events], end)
     events.sort(key=lambda e: e["time"])  # a listing is in time order; stable, so ties keep their order
     _tie(ctx, events)
     if not_collected(ctx):
         return dict(NOT_COLLECTED)
+    if rng.random() < ctx.drawer.mix.boundary * READ_FAILED:
+        # The read failed: the collector's error envelope, which the projection reads as an incomplete read (the
+        # rules' ``event_read_incomplete``); the not-collected marker above is the model-only twin (gws_model_only).
+        ctx.drawer.draws.append(Draw(ctx.section, "complete", "boundary", "read_failed"))
+        return {"complete": False, "window_start": start, "window_end": end, "events": []}
     return {"complete": True, "window_start": start, "window_end": end, "events": events}
+
+
+def read_failed(section: dict[str, Any]) -> bool:
+    return section.get("complete") is False and section.get("events") == []
 
 
 def _carryable(event: dict[str, Any]) -> bool:
@@ -223,7 +260,7 @@ def _drawn(
 
 def render_events(sections: dict[str, Any]) -> dict[str, Any]:
     section = sections["gws_setting_events"]
-    if unread(section):
+    if unread(section) or read_failed(section):
         return {"google_setting_events": {"settingEvents": {"error": "Forbidden", "error_class": "insufficient_permissions"}}}
     domain = sections["gws_directory"]["domain"]
     units = set(sections["gws_tenant"]["org_units"])
