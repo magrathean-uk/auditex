@@ -882,6 +882,29 @@ def permissions_ledger(run_dir: str | Path) -> dict[str, Any]:
     }
 
 
+# ``counts.by_rule`` holds at most this many rules (a catalogue has far fewer); the rest are counted in
+# ``by_rule_omitted``, so a damaged report pack cannot grow the block the MCP budget repeats on every page.
+_PROOF_BY_RULE_LIMIT = 512
+_PROOF_RULE_ID_CHARS = 128
+
+
+def _proof_rows_by_rule(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Each rule's proof rows and its highest severity, by rule id (Auditex's own ids, never tenant text)."""
+    by_rule: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        rule_id = (_text(row.get("rule_id")).strip() or "unattributed")[:_PROOF_RULE_ID_CHARS]
+        severity = _text(row.get("severity")).strip().lower() or "unknown"
+        entry = by_rule.setdefault(rule_id, {"rows": 0, "max_severity": severity})
+        entry["rows"] += 1
+        if _SEVERITY_RANK.get(severity, 99) < _SEVERITY_RANK.get(entry["max_severity"], 99):
+            entry["max_severity"] = severity
+    ordered = dict(sorted(by_rule.items()))
+    if len(ordered) <= _PROOF_BY_RULE_LIMIT:
+        return ordered
+    kept = dict(list(ordered.items())[:_PROOF_BY_RULE_LIMIT])
+    return {**kept, "by_rule_omitted": len(ordered) - _PROOF_BY_RULE_LIMIT}
+
+
 def proof_table(run_dir: str | Path) -> dict[str, Any]:
     run_path = Path(run_dir)
     bundle = RunBundle(run_path)
@@ -889,12 +912,16 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
     report_pack = _mapping(report_pack_payload)
     rows = bundle.proof_table_rows()
     findings = bundle.finding_rows()
-    counts: dict[str, int] = {
+    counts: dict[str, Any] = {
         "findings": len(findings),
         "proof_rows": len(rows),
+        # ``proof_rows`` and the status counts are over every rule in the run; ``by_rule`` gives each rule's own
+        # (red-team round 3, F-E1: a client read the run-wide total as one rule's row count).
+        "proof_rows_scope": "all_rules",
         "supported": 0,
         "missing_evidence": 0,
         "unsupported": 0,
+        "by_rule": _proof_rows_by_rule(rows),
     }
     unsupported_claims: list[str] = []
     for row in rows:

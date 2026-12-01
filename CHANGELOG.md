@@ -31,6 +31,9 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 - MCP `auditex_summarize_run` keeps `breach_sweep` whole on every page, and a list or mapping the response budget cuts
   to nothing is replaced by a note of how many items were omitted and which page holds them, never a bare `[]`
   (red-team round 3, F-E2).
+- MCP `auditex_proof_table` `counts` gains `by_rule` (each rule's proof rows and highest severity) on every page and
+  `proof_rows_scope: "all_rules"`, so the run-wide `proof_rows` total is not read as one rule's row count (red-team
+  round 3, F-E1).
 - Tenant free text that is JSON nested past about 95 levels no longer refuses every export and the customer pack;
   the whole string is withheld as `<redacted-text>` and the people named in it are still masked elsewhere.
 - The bundle validator compares proof-table row ids and finding ids exactly, so a finding id with edge whitespace is

@@ -219,7 +219,10 @@ TOOL_REGISTRY: tuple[McpToolEntry, ...] = (
     ),
     McpToolEntry(
         name="auditex_proof_table",
-        description="Read finding-to-evidence proof rows from a completed run bundle.",
+        description=(
+            "Read finding-to-evidence proof rows from a completed run bundle. counts.proof_rows is the total over "
+            "all rules in the run; counts.by_rule gives each rule's own rows and highest severity."
+        ),
         read_only_hint=True,
         path_args=("run_dir",),
     ),

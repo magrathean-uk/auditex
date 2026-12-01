@@ -273,3 +273,31 @@ def test_summarize_keeps_breach_sweep_whole_on_every_page_and_never_a_bare_empty
     assert not _bare_empties(pages[0], source)
     for pointer, marker in _cut_markers(pages[0]):
         assert _holds(pages[marker["page"] - 1], pointer)
+
+
+_SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
+
+
+def test_proof_table_counts_rows_per_rule_on_every_page(flood_pair, monkeypatch) -> None:
+    """Red-team round 3 F-E1 (P6): counts.proof_rows is the run-wide total and was read as one rule's row count."""
+    from auditex.mcp_registry import served_handlers
+    from auditex.mcp_server import tool_handlers
+    from auditex.reporting import proof_table
+
+    root, control, _flood = flood_pair
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(root))
+    expected: dict[str, dict] = {}
+    for row in proof_table(control)["proof_table"]:
+        entry = expected.setdefault(row["rule_id"], {"rows": 0, "max_severity": row["severity"]})
+        entry["rows"] += 1
+        if _SEVERITY_ORDER.index(row["severity"]) < _SEVERITY_ORDER.index(entry["max_severity"]):
+            entry["max_severity"] = row["severity"]
+    assert len(expected) > 3 and any(entry["rows"] > 1 for entry in expected.values())
+    served = served_handlers(tool_handlers(), include_response=False)
+    pages = _served_pages(served, "auditex_proof_table", run_dir=str(control))
+    assert len(pages) > 1
+    total = sum(entry["rows"] for entry in expected.values())
+    for page in pages:
+        assert page["counts"]["by_rule"] == expected
+        assert page["counts"]["proof_rows"] == total and page["counts"]["proof_rows_scope"] == "all_rules"
+    assert not _bare_empties(pages[0], json.loads(json.dumps(proof_table(control), default=str)))
