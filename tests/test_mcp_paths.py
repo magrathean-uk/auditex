@@ -415,7 +415,8 @@ def test_the_server_gets_past_the_root_check_with_a_project_directory(monkeypatc
     from auditex.mcp_server import main
 
     monkeypatch.setenv(MCP_ROOT_ENV, str(tmp_path))
-    monkeypatch.setitem(__import__("sys").modules, "mcp", None)  # the optional extra is absent: main stops at that, after the root check
+    for name in ("mcp", "mcp.server", "mcp.server.fastmcp"):  # the optional extra is absent (even if another test loaded it)
+        monkeypatch.setitem(__import__("sys").modules, name, None)  # main stops at that, after the root check
 
     assert main([]) == 2
     assert "pip install" in capsys.readouterr().err

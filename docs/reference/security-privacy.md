@@ -171,6 +171,11 @@ which reaches Google with credentials. The operator lists them by starting the s
 the variable carry no secret. Then a tool result's text, whatever it says, can only lead a model to tools the operator
 chose to offer. The response tools keep their own gate, `AUDITEX_ENABLE_RESPONSE`.
 
+What a client reads back is shaped as described in the output contract (MCP section): special tokens of the supported
+agent families, generated from their tokenizer definitions, are escaped, and a failed call never echoes a submitted
+argument value: an argument the MCP SDK rejects is named with the reason only, and every error text is shaped and
+bounded.
+
 No tool whose `read_only_hint` is true ever writes a run. Tools that derive pseudonyms from a run
 (summaries, diffs, comparisons, previews, notifications, the inventory and handoff tools) only read its key;
 they never create one. A keyless run (made by 1.4.0 or earlier, copied without `operator-inputs/`, or sealed on

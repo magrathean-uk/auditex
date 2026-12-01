@@ -56,14 +56,75 @@ def test_cut_result_keeps_its_verdict_on_every_page_and_pages_every_item() -> No
     assert fit_result("auditex_diff_runs", result, page=99, budget=budget)["result_truncated"]["error"]
 
 
-def test_long_text_pages_in_order_and_an_oversized_item_is_cut_inside_its_entry() -> None:
+def test_long_text_pages_in_order() -> None:
     text = "".join(f"line {i}\n" for i in range(4_000))
     pages = _pages("auditex_report_preview", {"status": "ok", "content": text}, 5_000)
     rebuilt = pages[0]["content"] + "".join(entry["text"] for page in pages[1:] for entry in page["page_items"])
     assert rebuilt == text and all(_size(page) <= 5_000 for page in pages)
-    huge = {"status": "ok", "rows": [{"id": "small"}, {"id": "big", "values": [f"v{i}" for i in range(3_000)]}]}
-    entries = [e for page in _pages("auditex_proof_table", huge, 4_000)[1:] for e in page["page_items"]]
-    assert any(entry.get("item_truncated") for entry in entries)
+
+
+def _tokens(doc, pointer: str) -> list:
+    tokens, node = [], doc
+    for raw in pointer.split("/")[1:]:
+        token = raw.replace("~1", "/").replace("~0", "~")
+        token = int(token) if isinstance(node, list) else token
+        tokens.append(token)
+        node = node[token]
+    return tokens
+
+
+def _rebuild(pages: list[dict]) -> dict:
+    """The full result put back together from its pages, as a client following result_page would."""
+    doc = json.loads(json.dumps(pages[0]))
+    for key in ("result_truncated", "result_verdicts"):
+        doc.pop(key, None)
+    for page in pages[1:]:
+        for entry in page["page_items"]:
+            assert "omitted_bytes" not in entry, entry
+            tokens = _tokens(doc, entry["pointer"])
+            if "text" in entry:
+                parent = doc
+                for token in tokens[:-1]:
+                    parent = parent[token]
+                assert len(parent[tokens[-1]]) == entry["offset"]
+                parent[tokens[-1]] += entry["text"]
+                continue
+            container = doc
+            for token in tokens:
+                container = container[token]
+            value = {"keys": {}, "items": [], "chars": ""}[entry["item_split"]] if "item_split" in entry else entry["item"]
+            if "key" in entry:
+                container[entry["key"]] = value
+            else:
+                assert entry["index"] == len(container)
+                container.append(value)
+    return doc
+
+
+@pytest.mark.parametrize("budget", [2_000, 3_000, 4_000, 48_000])
+def test_an_oversized_page_item_is_split_across_pages_and_nothing_is_lost(budget: int) -> None:
+    huge = {"status": "ok", "rows": [{"id": "small"}, {"id": "big", "values": [f"v{i}" for i in range(3_000)],
+                                                       "note": "n" * (budget * 3), "nested": {"deep": ["d" * 40] * 900}}]}
+    pages = _pages("auditex_proof_table", huge, budget)
+    assert all(mcp_text.emitted_size(page) <= budget for page in pages)
+    assert any(entry.get("item_split") for page in pages[1:] for entry in page["page_items"])
+    rebuilt = _rebuild(pages)
+    rebuilt.pop("status")
+    assert rebuilt == {"rows": huge["rows"]}
+
+
+@pytest.mark.parametrize("budget", [2_500, 4_000, 8_000])
+def test_tight_budgets_with_long_pointers_and_escaped_text_fit_every_page(budget: int) -> None:
+    key = "k" * 300
+    text = '"\\' * 3_000 + "end"  # every character escapes to two in JSON
+    result = {"status": "ok", "changes": {key: {"added": [text, {key: text}], "note": text}}}
+    pages = _pages("auditex_diff_runs", result, budget)  # raised KeyError before: a text entry reached _fit_entry
+    assert all(mcp_text.emitted_size(page) <= budget for page in pages)
+    rebuilt = _rebuild(pages)
+    rebuilt.pop("status")
+    for name in ("tenant_text_note", "tenant_text_paths"):
+        rebuilt.pop(name, None)
+    assert rebuilt == {"changes": result["changes"]}
 
 
 def test_served_read_tools_take_result_page_and_write_tools_do_not() -> None:
@@ -104,3 +165,12 @@ def test_cap_flood_diff_fits_with_status_first(flood_pair, monkeypatch) -> None:
     assert list(result)[0] == "status"
     compare = served["auditex_compare_runs"](run_dirs=[str(control), str(flood)])
     assert _size(compare) <= mcp_text.RESULT_BUDGET_BYTES and list(compare)[0] == "compare_context"
+
+
+def test_a_pointer_longer_than_a_page_is_named_not_lost_silently() -> None:
+    key = "k" * 2_000
+    result = {"status": "ok", "changes": {key: {key: ["x" * 50] * 4}}}
+    pages = _pages("auditex_diff_runs", result, 2_500)
+    assert all(mcp_text.emitted_size(page) <= 2_500 for page in pages)
+    unfit = [entry for page in pages[1:] for entry in page["page_items"] if "omitted_bytes" in entry]
+    assert unfit and all(entry["pointer_chars"] > len(entry["pointer"]) for entry in unfit)
