@@ -136,7 +136,9 @@
       "D3302": "Policy rows on an org unit the Directory read does not list (an OU created, moved or deleted between the two reads) or a privileged account on such a unit: the engine cannot place the scope and Auditex answers not_assessed data_unusable_section_shape (settings.py:221-224, identity.py:221-222 and 365-367). ScubaGoggles keys the row by the unknown OU id and judges it as any other unit, or ignores it. Reproducer: parity-full seed 7102, the gws_policies unplaced_unit and gws_admins unplaced_unit draws",
       "D3303": "A user read that returned one account twice with different content (it changed between pages): the projection proves no super admin count (scuba_projection._admins) and Auditex answers not_assessed data_unavailable_user_read_incomplete. ScubaGoggles counts the super admins in the rows it got. Reproducer: parity-full seed 7102, the gws_admins user_read_cut draw",
       "D3400": "A section absent from the export (no key for it: an export written by a ScubaGear release that did not read it, or a run whose scope left the read out; the collector path likewise has no operation for it): Auditex answers not_assessed with required_evidence_section_not_collected (unknown is not safe, value_rules record._not_collected), while ScubaGear's Rego reads the missing key as an empty input and decides. Found by the coverage draw SECTION_DROP_SHARE (scripts/synth_tenants/parity/m365_exo.py).",
-      "D3304": "A service-status row whose state is outside ENABLED and DISABLED (a state Google added after the pin): the projection writes it as unrecognised and Auditex reads the service state as unknown, so with no violation read it answers not_assessed data_unavailable_service_status_absent (design D3 and D12, settings.py:227-231 and 256, multi.py:304-308, lists.py:208-212). ScubaGoggles' state check rejects the value (policy_api.py:71) and its Rego judges the unit's settings as if the service were on, so it fails a violating unit. Reproducer: parity-full seed 7102, the gws_policies malformed_value draw on a *_service_status row"
+      "D3304": "A service-status row whose state is outside ENABLED and DISABLED (a state Google added after the pin): the projection writes it as unrecognised and Auditex reads the service state as unknown, so with no violation read it answers not_assessed data_unavailable_service_status_absent (design D3 and D12, settings.py:227-231 and 256, multi.py:304-308, lists.py:208-212). ScubaGoggles' state check rejects the value (policy_api.py:71) and its Rego judges the unit's settings as if the service were on, so it fails a violating unit. Reproducer: parity-full seed 7102, the gws_policies malformed_value draw on a *_service_status row",
+      "D3401": "SECURITYSUITE.1.3 with the Strict preset's safe attachments rule beside a custom safe attachments rule that names a policy the policy read does not list: ScubaGear's HighestPriorityActiveSafeAttachmentPolicyName has no value, so SecurySuite_1_3_Result is undefined and the 1.3 test row is never written (SecuritySuiteConfig.rego:149-202); its reporter shows the control as an error. Auditex judges the Strict preset that covers every recipient. Reproducer: parity-full seed 7101 index 45705",
+      "D3402": "A Teams policy that does not apply in the tenant's government cloud (M365Environment gcc, gcchigh or dod) with its Teams configuration read missing: Auditex answers not_applicable from the environment alone; ScubaGear's rule reads the missing configuration, stays undefined and writes no test row (its reporter shows Error). Reproducer: parity-full seed 7101 index 54334"
     }
   },
   "entries": [
@@ -26265,6 +26267,84 @@
         "data_unavailable_service_status_absent"
       ],
       "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_applicable"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-coverage D3402",
+      "id": "D3402",
+      "policy_id": "MS.AAD.9.1v1",
+      "reason_codes": [
+        "policy_not_applicable_environment"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_applicable"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-coverage D3402",
+      "id": "D3402",
+      "policy_id": "MS.TEAMS.2.2v2",
+      "reason_codes": [
+        "policy_not_applicable_environment"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_applicable"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-coverage D3402",
+      "id": "D3402",
+      "policy_id": "MS.TEAMS.2.3v2",
+      "reason_codes": [
+        "policy_not_applicable_environment"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_applicable"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-coverage D3402",
+      "id": "D3402",
+      "policy_id": "MS.TEAMS.4.1v1",
+      "reason_codes": [
+        "policy_not_applicable_environment"
+      ],
+      "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "met"
+      ],
+      "cisa": [
+        "error"
+      ],
+      "cite": "parity-coverage D3401",
+      "id": "D3401",
+      "policy_id": "MS.SECURITYSUITE.1.3v1",
+      "reason_codes": [
+        "built_in_protection_policy_applies_compliant",
+        "custom_policy_covers_all_recipients_compliant",
+        "standard_preset_covers_all_recipients_compliant",
+        "strict_preset_covers_all_recipients_compliant"
+      ],
+      "kind": "upstream_bug"
     }
   ]
 }

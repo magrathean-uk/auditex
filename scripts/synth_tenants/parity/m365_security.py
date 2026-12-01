@@ -363,7 +363,10 @@ def _dlp_rules(ctx: BuildContext) -> Any:
     }
     drawn = draw_rows(ctx, [row])
     if (isinstance(drawn, list) and drawn and isinstance(drawn[0], dict) and ctx.drawer.mix.boundary > 0
-            and ctx.rng.random() < DLP_VARIANT_SHARE):
+            and ctx.rng.random() < DLP_VARIANT_SHARE and isinstance(drawn[0].get("Name"), str)
+            and isinstance(drawn[0].get("BlockAccess"), bool)):
+        # Only on a rule as Get-DlpComplianceRule writes it (a named rule, a boolean flag): a variant on a mangled row
+        # makes ScubaGear drop the SS 3.4 test row, a shape no export holds.
         # F1 coverage: a full-protection rule that does not block for everyone or notifies nobody, as an admin sets it.
         variant = ctx.rng.choice(DLP_VARIANTS)
         drawn[0] = {**drawn[0], **copy.deepcopy(variant)}
