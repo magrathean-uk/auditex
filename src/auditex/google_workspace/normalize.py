@@ -417,10 +417,12 @@ def _event_org_units(directory: dict[str, Any], unit_ids: set[str]) -> dict[str,
             if unit_id in seen_ids:
                 return {}
             seen_ids.add(unit_id)
-            if isinstance(name := unit.get("name"), str) and name and name == name.strip():
+            # Names and paths are identity keys matched exactly: edge whitespace (a trailing line separator) is
+            # part of the label the Reports event carries too.
+            if identity_key(name := unit.get("name")):
                 by_name[name].add(unit_id)
                 named_ids.add(unit_id)
-            if isinstance(path := unit.get("orgUnitPath"), str) and path.startswith("/") and path == path.strip():
+            if org_unit_path(path := unit.get("orgUnitPath")):
                 by_path[path].add(unit_id)
     if named_ids == unit_ids:
         for label, ids in by_name.items():
