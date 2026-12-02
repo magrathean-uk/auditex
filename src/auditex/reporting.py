@@ -4440,16 +4440,16 @@ def _figure(label: str, metric: Any = None, unit: str = "", note: str = "") -> s
     return f'<div class="figure"><dt class="figure-label">{_html(label)}</dt>{value}</div>'
 
 
-def _render_figures(selected_sections: Mapping[str, Any]) -> str:
+def _render_figures(selected_sections: Mapping[str, Any], *, findings_available: bool = True) -> str:
     """Four figures read from the same sources as the first-reader summary, so the two never disagree."""
     summary = _mapping(selected_sections.get("summary"))
     count = summary.get("finding_count")
     if not _is_count(count):
-        count = len(_dict_rows(selected_sections.get("findings"))) if "findings" in selected_sections else None
+        count = len(_dict_rows(selected_sections.get("findings"))) if findings_available and "findings" in selected_sections else None
     surfaces = _first_reader_coverage_rows(selected_sections, "surface_coverage")
     unavailable = _first_reader_unavailable(selected_sections)
     complete = sum(1 for row in surfaces if _text(row.get("status")) == "complete")
-    sources = len(unavailable) if surfaces or unavailable else None
+    sources = len(unavailable) if unavailable or (surfaces and complete == len(surfaces)) else None
     risk = _mapping(summary.get("risk"))
     score = risk.get("score")
     if isinstance(score, bool) or not isinstance(score, (int, float)):
@@ -4487,7 +4487,8 @@ def _render_bundle_reference(key: str) -> str:
             f'<code class="id">{_html(path)}</code>{detail}</p></section>')
 
 
-def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = None) -> str:
+def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = None,
+                 findings_available: bool = True) -> str:
     summary = _mapping(selected_sections.get("summary"))
     status = summary.get("overall_status")
     sections = [
@@ -4501,7 +4502,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
         *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html")),
         "</ul></section>",
-        _render_figures(selected_sections),
+        _render_figures(selected_sections, findings_available=findings_available),
         "<p class=\"facts\">",
         f"<span><strong>Tenant:</strong> {_html(summary.get('tenant_name') or 'unknown')}</span> ",
         f"<span><strong>Status:</strong> {_status_word(status) if status else _unavailable('unknown')}</span>",
@@ -5276,11 +5277,17 @@ def preview_report(
         bundle=RunBundle(run_path),
         selected_sections=selected,
     )
+    _, pack_data = RunBundle(run_path).report_pack()
+    _, finding_data = RunBundle(run_path).findings()
+    pack_findings = _mapping(pack_data).get("findings")
+    findings_available = (isinstance(pack_findings, list) and all(isinstance(row, Mapping) for row in pack_findings)) or (
+        isinstance(finding_data, list) and all(isinstance(row, Mapping) for row in finding_data)
+    )
     renderers = {
         "json": _render_json,
         "md": functools.partial(_render_markdown, policy_heading=heading),
         "csv": _render_csv,
-        "html": functools.partial(_render_html, policy_heading=heading),
+        "html": functools.partial(_render_html, policy_heading=heading, findings_available=findings_available),
         "sarif": _render_sarif,
         "oscal": _render_oscal,
     }

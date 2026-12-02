@@ -763,3 +763,22 @@ def test_html_report_names_the_bundle_file_for_each_raw_reference_section_instea
         assert raw not in page
     assert "<h2>Limitations</h2>" in page
     assert '<section id="findings"><h2>Findings</h2>' in page
+
+
+def test_html_preview_distinguishes_missing_and_empty_findings_and_unknown_sources(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    report = run_dir / "reports" / "report-pack.json"
+    payload = json.loads(report.read_text())
+    payload["summary"].pop("finding_count")
+    payload.pop("findings")
+    report.write_text(json.dumps(payload))
+    (run_dir / "findings" / "findings.json").unlink()
+    (run_dir / "summary.json").write_text(json.dumps({"surface_coverage": [{"surface": "mail", "status": "partial"}]}))
+    (run_dir / "live-readiness.json").write_text("{}")
+    page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
+    assert '<dt class="figure-label">Findings</dt><dd class="figure-value figure-unavailable">Unavailable</dd>' in page
+    assert '<dt class="figure-label">Unavailable sources</dt><dd class="figure-value figure-unavailable">Unavailable</dd>' in page
+    (run_dir / "findings" / "findings.json").write_text("[]")
+    page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
+    assert '<dt class="figure-label">Findings</dt><dd class="figure-value"><span class="figure-metric">0</span>' in page
