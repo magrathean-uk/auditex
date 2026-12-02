@@ -320,3 +320,63 @@ def test_mcp_review_helpers_delegate_in_memory(monkeypatch, tmp_path: Path) -> N
     assert mcp_server.compare_external_assessment_files(["normalized.json"], TENANT) == {"compared": True}
     assert calls == [("maester", "input.json", TENANT), (["normalized.json"], {"expected_tenant_id": TENANT, "run_dir": None})]
     assert not list(tmp_path.iterdir())
+
+
+def test_legacy_repaired_control_is_inconclusive_against_literal_current_id(tmp_path: Path) -> None:
+    legacy = _assessment(tmp_path, "maester", [_check("old", control="CISA.<U+D800>")])
+    current = _assessment(tmp_path, "scubagear", [_check("new", control="CISA.<U+D800>")],
+                          schema_version="2026-12-02")
+    before = legacy.read_bytes()
+    result = compare_external_assessments([legacy, current])
+    assert result["agreements"] == []
+    assert result["disagreements"] == []
+    assert result["coverage_gaps"][0]["outcome"] == "coverage_gap"
+    assert result["coverage_gaps"][0]["reason"] == "ambiguous_legacy_identifier"
+    assert "A legacy identifier may be a repaired surrogate or literal text; its identity cannot be confirmed." in result["caveats"]
+    assert legacy.read_bytes() == before
+
+
+def test_legacy_repaired_resource_scope_is_inconclusive(tmp_path: Path) -> None:
+    legacy = _assessment(tmp_path, "maester", [_check("old", resource_ids=["principal-<U+DFFF>"])])
+    current = _assessment(tmp_path, "scubagear", [_check("new", resource_ids=["principal-<U+DFFF>"])],
+                          schema_version="2026-12-02")
+    result = compare_external_assessments([legacy, current])
+    assert result["agreements"] == []
+    assert result["coverage_gaps"][0]["reason"] == "ambiguous_legacy_identifier"
+
+
+def test_current_literal_escape_ids_round_trip_and_compare_exactly(tmp_path: Path) -> None:
+    from auditex.external_assessments import import_assessment, validate_assessment
+
+    source = {"MetaData": {"Tool": "ScubaGear", "TenantId": TENANT, "ToolVersion": "1.8.0",
+                           "TimestampZulu": "2026-10-18T10:00:00Z"},
+              "Results": {"AAD": [{"Controls": [
+                  {"Control ID": "CISA.<U+D800>", "Requirement": "First", "Result": "Pass"},
+                  {"Control ID": "CISA.<U+D801>", "Requirement": "Second", "Result": "Fail"},
+              ]}]}}
+    original = tmp_path / "source.json"
+    original.write_text(json.dumps(source), encoding="utf-8")
+    first = import_assessment("scubagear", original)
+    assert first["schema_version"] == "2026-12-02"
+    assert [row["control_ids"] for row in first["checks"]] == [["CISA.<U+D800>"], ["CISA.<U+D801>"]]
+    assert validate_assessment(json.loads(json.dumps(first))) == first
+    other = _assessment(tmp_path, "maester", [_check("same", control="CISA.<U+D800>"),
+                                             _check("different", "fail", "CISA.<U+D801>")],
+                        schema_version="2026-12-02")
+    saved = tmp_path / "current.json"
+    saved.write_text(json.dumps(first), encoding="utf-8")
+    result = compare_external_assessments([saved, other])
+    assert result["summary"]["agreement_pair_count"] == 2
+    assert result["summary"]["coverage_gap_count"] == 0
+
+
+def test_legacy_unambiguous_envelope_still_validates_and_compares(tmp_path: Path) -> None:
+    from auditex.external_assessments import validate_assessment
+
+    old = _assessment(tmp_path, "maester", [_check("old")])
+    current = _assessment(tmp_path, "scubagear", [_check("new")], schema_version="2026-12-02")
+    payload = json.loads(old.read_text())
+    assert validate_assessment(payload) == payload
+    result = compare_external_assessments([old, current])
+    assert result["summary"]["agreement_pair_count"] == 1
+    assert result["summary"]["coverage_gap_count"] == 0

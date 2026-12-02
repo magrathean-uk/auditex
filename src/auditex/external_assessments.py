@@ -18,7 +18,8 @@ from uuid import UUID
 
 from azure_tenant_audit.text_validity import valid_text
 
-SCHEMA_VERSION = "2026-10-18"
+SCHEMA_VERSION = "2026-12-02"
+LEGACY_SCHEMA_VERSION = "2026-10-18"
 SOURCES = ("maester", "scubagear", "monkey365")
 STATUSES = {"pass", "fail", "unknown", "not_applicable", "error"}
 SEVERITIES = {"critical", "high", "medium", "low", "info", "unknown"}
@@ -275,7 +276,7 @@ def validate_assessment(payload: Any, *, strict: bool = False) -> dict:
     """
     root = _object(payload, "external assessment")
     expected = {"schema_version", "source", "source_version", "tenant_id", "assessed_at", "provenance", "checks"}
-    if set(root) != expected or root.get("schema_version") != SCHEMA_VERSION:
+    if set(root) != expected or root.get("schema_version") not in (LEGACY_SCHEMA_VERSION, SCHEMA_VERSION):
         raise ValueError("unsupported or malformed external assessment envelope")
     if not isinstance(root.get("source"), str) or root["source"] not in SOURCES:
         raise ValueError("unsupported assessment source")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections import defaultdict
 from hashlib import sha256
 from itertools import combinations
@@ -16,9 +17,10 @@ from uuid import UUID
 
 from azure_tenant_audit.run_files import read_run_file
 
-from .external_assessments import validate_assessment
+from .external_assessments import LEGACY_SCHEMA_VERSION, validate_assessment
 
 SCHEMA_VERSION = "2026-10-18"
+_LEGACY_ESCAPE = re.compile(r"<U\+D[89A-F][0-9A-F]{2}>")
 _DECISIVE_STATUSES = {"pass", "fail"}
 _CAVEATS = [
     "Agreement is a comparison of reported outcomes, not independent validation or a gold label.",
@@ -105,6 +107,7 @@ def _external_assessment(path: Path, position: int) -> dict[str, Any]:
         })
     return {
         "assessment_id": f"external:{position}",
+        "schema_version": assessment["schema_version"],
         "source": assessment["source"],
         "source_version": assessment["source_version"],
         "tenant_id": assessment["tenant_id"],
@@ -237,7 +240,9 @@ def _support(assessment: dict[str, Any], checks: list[dict[str, Any]]) -> dict[s
     }
 
 
-def _compare_pair(left: dict[str, Any], right: dict[str, Any]) -> tuple[str, str]:
+def _compare_pair(left: dict[str, Any], right: dict[str, Any], *, ambiguous: bool) -> tuple[str, str]:
+    if ambiguous:
+        return "coverage_gap", "ambiguous_legacy_identifier"
     if left["status"] not in _DECISIVE_STATUSES or right["status"] not in _DECISIVE_STATUSES:
         return "coverage_gap", "nondecisive_or_mixed_status"
     if left["resource_ids"] != right["resource_ids"]:
@@ -305,7 +310,16 @@ def compare_external_assessments(
             continue
         comparisons = []
         for left, right in combinations(supports, 2):
-            outcome, reason = _compare_pair(left, right)
+            ambiguous = any(
+                assessment.get("schema_version") == LEGACY_SCHEMA_VERSION
+                and (_LEGACY_ESCAPE.search(control_id) or any(
+                    _LEGACY_ESCAPE.search(resource)
+                    for check in grouped[assessment["assessment_id"]] for resource in check["resource_ids"]
+                ))
+                for assessment in assessments
+                if assessment["assessment_id"] in {left["assessment_id"], right["assessment_id"]}
+            )
+            outcome, reason = _compare_pair(left, right, ambiguous=ambiguous)
             row = {
                 "control_id": control_id,
                 "left_assessment": left["assessment_id"],
@@ -325,6 +339,8 @@ def compare_external_assessments(
         controls.append({"control_id": control_id, "assessments": supports, "comparisons": comparisons})
 
     caveats = list(_CAVEATS)
+    if any(gap.get("reason") == "ambiguous_legacy_identifier" for gap in coverage_gaps):
+        caveats.append("A legacy identifier may be a repaired surrogate or literal text; its identity cannot be confirmed.")
     caveats.extend(limit for assessment in assessments for limit in assessment.get("limitations", []))
     if any(assessment["provenance"].get("identity_source") == "operator" for assessment in assessments):
         caveats.append("Some tenant identities were supplied by the operator and were not verified from source metadata.")
