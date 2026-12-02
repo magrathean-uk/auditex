@@ -249,7 +249,7 @@ _CC61_WALK = [
     ("user-whitespace-only", ("gws_admins", "privileged", 0, "user"), " \t\n", _SHAPE),
     ("user-padded-is-the-same-account", ("gws_admins", "privileged", 0, "user"), " p1\t", _MET),
     ("org-unit-absent", ("gws_admins", "privileged", 0, "org_unit"), _DROP, _SHAPE),
-    ("org-unit-null", ("gws_admins", "privileged", 0, "org_unit"), None, _SHAPE),
+    ("org-unit-null", ("gws_admins", "privileged", 0, "org_unit"), None, _LINEAGE),  # unplaceable account (W08)
     ("org-unit-wrong-type", ("gws_admins", "privileged", 0, "org_unit"), 1, _SHAPE),
     ("org-unit-blank", ("gws_admins", "privileged", 0, "org_unit"), "", _SHAPE),
     ("org-unit-a-group", ("gws_admins", "privileged", 0, "org_unit"), "group:g1", _SHAPE),

@@ -27,10 +27,10 @@ def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _one_tenant_corpus(tmp_path: Path, variant: str, provider: str = "m365") -> Path:
+def _one_tenant_corpus(tmp_path: Path, variant: str | list[str], provider: str = "m365", count: int = 1) -> Path:
     spec = tmp_path / "spec.json"
     spec.write_text(
-        json.dumps({"seed": 9, "provider": provider, "count": 1, "as_of": "2026-11-11", "users": [10, 12], "variants": [variant]}),
+        json.dumps({"seed": 9, "provider": provider, "count": count, "as_of": "2026-11-11", "users": [10, 12], "variants": variant if isinstance(variant, list) else [variant]}),
         encoding="utf-8",
     )
     corpus = tmp_path / "corpus"
@@ -181,3 +181,117 @@ def test_the_harness_has_no_network_graph_google_or_bootstrap_imports() -> None:
             continue
         for name in names:
             assert not forbidden.search(name), f"breach-proof.py imports {name}"
+
+
+# ------------------------------------------------------------------------------------------ W10: gaps need the expected row
+
+
+def _gap_row(label: dict, signals: list[dict], provider: str = "m365") -> dict:
+    meta = {"provider": provider, "variant": f"gap:{label['signal']}", "seed": 1, "index": 0}
+    labels = {"breach_rule_ids": [], "plants": [], "traps": [], "gaps": [label]}
+    run = {"valid": True, "findings": [], "block": {"signals": signals}}
+    return proof.score_tenant("t", meta, labels, run, 0, {})
+
+
+def _signal(signal_id: str, status: str, reason: str | None, wave: int = 1, provider: str = "m365") -> dict:
+    return {"id": signal_id, "provider": provider, "wave": wave, "status": status, "reason": reason}
+
+
+FEDERATION_NOT_ASSESSED = {"signal": "m365.domain_federation", "status": "not_assessed", "reason": "collector_blocked:identity"}
+FEDERATION_PARTIAL = {"signal": "m365.domain_federation", "status": "partial", "reason": "retention_limited:7"}
+
+
+def test_a_gap_whose_signal_row_is_missing_is_rejected_not_passed() -> None:
+    other = _signal("m365.app_credential", "clear", None)
+    row = _gap_row(FEDERATION_NOT_ASSESSED, [other])
+    assert row["gaps"][0]["status"] == "absent" and row["gaps"][0]["matched"] is False
+    assert row["gaps"][0]["miss"] == ["signal_missing"]
+    report = proof.summarise([row], ["m365.app_credential"])
+    assert report["ok"] is False
+    assert report["totals"]["gap_mismatches"] == 1 and report["totals"]["wrongly_clear"] == 0
+    assert report["problems"]["gap_mismatches"][0]["miss"] == ["signal_missing"]
+    assert report["gaps"] == {"m365.domain_federation": {"absent": 1}}
+
+
+def test_a_gap_row_from_another_provider_or_wave_does_not_stand_in_for_the_signal() -> None:
+    wrong_wave = _signal("m365.domain_federation", "not_assessed", "collector_blocked:identity", wave=2)
+    wrong_provider = _signal("m365.domain_federation", "not_assessed", "collector_blocked:identity", provider="gws")
+    assert _gap_row(FEDERATION_NOT_ASSESSED, [wrong_wave, wrong_provider])["gaps"][0]["miss"] == ["signal_missing"]
+
+
+def test_a_not_assessed_gap_passes_only_with_the_labelled_status_and_reason() -> None:
+    good = _gap_row(FEDERATION_NOT_ASSESSED, [_signal("m365.domain_federation", "not_assessed", "collector_blocked:identity")])
+    assert good["gaps"][0]["matched"] is True and good["gaps"][0]["miss"] == []
+    wrong_reason = _gap_row(FEDERATION_NOT_ASSESSED, [_signal("m365.domain_federation", "not_assessed", "collector_not_run")])
+    assert wrong_reason["gaps"][0]["miss"] == ["reason_collector_not_run_expected_collector_blocked:identity"]
+    wrong_status = _gap_row(FEDERATION_NOT_ASSESSED, [_signal("m365.domain_federation", "partial", "collector_blocked:identity")])
+    assert wrong_status["gaps"][0]["miss"] == ["status_partial_expected_not_assessed"]
+    no_reason = _gap_row(FEDERATION_NOT_ASSESSED, [_signal("m365.domain_federation", "not_assessed", None)])
+    assert no_reason["gaps"][0]["miss"] == ["reason_missing_expected_collector_blocked:identity"]
+
+
+def test_a_partial_gap_passes_only_with_partial_and_the_labelled_reason_prefix() -> None:
+    good = _gap_row(FEDERATION_PARTIAL, [_signal("m365.domain_federation", "partial", "retention_limited:7")])
+    assert good["gaps"][0]["matched"] is True
+    prefix = _gap_row({**FEDERATION_PARTIAL, "reason": "retention_limited"}, [_signal("m365.domain_federation", "partial", "retention_limited:7")])
+    assert prefix["gaps"][0]["matched"] is True
+    lookalike = _gap_row({**FEDERATION_PARTIAL, "reason": "retention"}, [_signal("m365.domain_federation", "partial", "retention_limited:7")])
+    assert lookalike["gaps"][0]["miss"] == ["reason_retention_limited:7_expected_retention"]
+    not_assessed = _gap_row(FEDERATION_PARTIAL, [_signal("m365.domain_federation", "not_assessed", "retention_limited:7")])
+    assert not_assessed["gaps"][0]["miss"] == ["status_not_assessed_expected_partial"]
+
+
+def test_a_gap_that_reads_clear_or_found_is_a_mismatch_and_clear_is_wrongly_clear() -> None:
+    clear = _gap_row(FEDERATION_NOT_ASSESSED, [_signal("m365.domain_federation", "clear", None)])
+    assert clear["gaps"][0]["wrongly_clear"] is True and clear["gaps"][0]["matched"] is False
+    found = _gap_row(FEDERATION_NOT_ASSESSED, [_signal("m365.domain_federation", "found", None)])
+    assert found["gaps"][0]["wrongly_clear"] is False and found["gaps"][0]["miss"][0] == "status_found_expected_not_assessed"
+    report = proof.summarise([clear, found], ["m365.domain_federation"])
+    assert report["ok"] is False and report["totals"]["wrongly_clear"] == 1 and report["totals"]["gap_mismatches"] == 2
+
+
+def test_a_gap_label_without_status_or_reason_still_needs_the_row_and_forbids_clear() -> None:
+    bare = {"signal": "m365.domain_federation"}
+    assert _gap_row(bare, [_signal("m365.domain_federation", "partial", "x")])["gaps"][0]["matched"] is True
+    assert _gap_row(bare, [_signal("m365.domain_federation", "not_assessed", None)])["gaps"][0]["matched"] is True
+    assert _gap_row(bare, [])["gaps"][0]["miss"] == ["signal_missing"]
+    assert _gap_row(bare, [_signal("m365.domain_federation", "clear", None)])["gaps"][0]["miss"] == ["status_clear_expected_not_clear"]
+    assert _gap_row(bare, [_signal("m365.domain_federation", "weird", None)])["gaps"][0]["miss"] == ["status_weird_expected_not_clear"]
+
+
+def test_a_known_positive_needs_its_signal_row_and_a_found_status() -> None:
+    meta = {"provider": "m365", "variant": "single:m365.consent_grant", "seed": 1, "index": 0}
+    labels = {"breach_rule_ids": ["breach.consent_grant"], "plants": [{"signal": "m365.consent_grant", "object_ids": ["app-1"],
+                                                       "rule_ids": ["breach.consent_grant"]}], "traps": [], "gaps": []}
+    finding = {"rule_id": "breach.consent_grant", "evidence": ["app-1"]}
+    found = {"valid": True, "findings": [finding], "block": {"signals": [_signal("m365.consent_grant", "found", None)]}}
+    row = proof.score_tenant("t", meta, labels, found, 0, {})
+    assert row["plants"] == [{"signal": "m365.consent_grant", "kind": None, "found": True, "miss": [], "rule_ids": ["breach.consent_grant"]}]
+    deleted = {**found, "block": {"signals": []}}
+    row = proof.score_tenant("t", meta, labels, deleted, 0, {})
+    assert row["plants"][0]["found"] is False and row["plants"][0]["miss"] == ["block_reads_absent"]
+    partial = {**found, "block": {"signals": [_signal("m365.consent_grant", "partial", "collector_partial:app_consent")]}}
+    assert proof.score_tenant("t", meta, labels, partial, 0, {})["plants"][0]["miss"] == ["block_reads_partial"]
+
+
+def test_deleting_one_signal_from_a_real_gap_replay_makes_the_proof_fail(tmp_path: Path) -> None:
+    corpus = _one_tenant_corpus(tmp_path, ["single:m365.consent_grant", "gap:m365.domain_federation"], count=2)
+    (tmp_path / "intact").mkdir()
+    code, report = _prove(tmp_path / "intact", corpus)
+    assert code == 0 and report["totals"]["gap_mismatches"] == 0 and report["totals"]["gap_reads"] == 1
+    real = proof.load_run
+
+    def without_signal(run: Path) -> dict:
+        loaded = real(run)
+        loaded["block"] = {**loaded["block"], "signals": [row for row in loaded["block"]["signals"] if row["id"] != "m365.domain_federation"]}
+        return loaded
+
+    proof.load_run = without_signal
+    try:
+        (tmp_path / "deleted").mkdir()
+        code, report = _prove(tmp_path / "deleted", corpus)
+    finally:
+        proof.load_run = real
+    assert code == 1 and report["ok"] is False
+    assert report["totals"]["gap_mismatches"] == 1 and report["gaps"] == {"m365.domain_federation": {"absent": 1}}
+    assert report["problems"]["gap_mismatches"][0]["miss"] == ["signal_missing"]

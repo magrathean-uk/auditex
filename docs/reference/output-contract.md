@@ -483,6 +483,39 @@ older live bundles derive it from the recorded start and duration when both are 
 
 New bundles also include `data-handling.json`, `audit-plan.json`, and `api-inventory.json`; validation keeps the required artifact list stable so older bundles remain readable.
 
+## Evidence eligibility at projection boundaries
+
+The following is the internal contract for adapters and their consumers. It does
+not change public JSON, migrate old bundles, or itself change a verdict. An
+adapter carries `EvidenceRead` alongside each affected value: the read state,
+the actual read and population scope, and its source observation timestamp (or
+unknown). A consumer checks that the scope, time, type, precedence and every
+required read satisfy its own policy before reducing evidence. A timestamp from
+a different read is not a substitute. Unknown time cannot prove a time window.
+
+| Input state | Eligible conclusions |
+| --- | --- |
+| Absent | No value is proved; withhold the affected decision as `not_assessed`. |
+| Denied | A failed required read is unknown, even if a value is present. A separately successful observation can still prove a violation or hit when the rule makes it independently decisive. |
+| Truncated | A valid observed violation or hit can be decisive where the rule's quantifier permits it; an unseen member may exist, so universal passes and no-hit conclusions require complete coverage. |
+| Malformed | The malformed part proves no value. A separately valid observation can be decisive only where the rule permits it; otherwise withhold the decision. |
+| Complete-empty | An explicitly successful, complete empty read proves absence within its scope and time. The rule may require a member and fail, or may allow an empty set; emptiness alone is not a pass or `not_applicable`. |
+| Complete-valid | Apply the rule to the valid values only after all required reads, scope, precedence and time preconditions are satisfied. |
+| Before-change | Read and validate the historical representation under its published contract. Missing read state, scope, time or ambiguous precedence is unknown, not proof of completeness; retain an established decision only when the old evidence actually supports it. |
+
+An observed violation is independently decisive only when the particular rule
+requires no other unknown antecedent or overriding precedence to establish it.
+Likewise a breach hit can establish a finding within its observed scope without
+proving tenant-wide coverage. A universal `met` or breach `clear` requires all
+relevant reads and members to be complete, valid and in scope for the required
+time window. Existential passes also require an eligible witness. A closed
+applicability gate yields `not_applicable` only when its antecedent is positively
+proved and the rule specifies that outcome; absent, denied, truncated,
+malformed or old evidence alone never proves the gate. SCuBA verdicts remain
+solely the value rules' decisions; breach statuses retain their own vocabulary.
+`NOT_COLLECTED` remains `{"collection_status": "not_collected"}`. These internal
+states are not new public verdicts or required bundle fields.
+
 ## Evidence discipline
 
 `model_assessment.json` is an optional root artefact written by `auditex assess`.
@@ -1819,7 +1852,7 @@ Each pinned event stream is read over the Reports API retention window with a 20
 
 `normalized/google_sso_assignments.json` records the OU or group resource and its SSO mode. Both sections have a read-state record with `complete` and `record_count`. A failed or cut page, a malformed activity envelope or an unreadable SSO assignment leaves the corresponding read incomplete, including after offline replay. A blank SSO mode makes its assignment unreadable; a mode outside the documented values is recorded as `unrecognised` and leaves only that assignment unknown. An offline replay keeps no per-group read ledger, so complete raw member lists with no `groupMembersErrors` and no cut or error marker read as complete memberships. Bundles collected without these reads can omit the sections.
 
-`normalized/google_org_units.json` contains OU IDs, parent IDs and the root marker, with a read-state record. Directory `allIncludingParent` supplies the root row at `/`, including for a tenant with one OU. A complete legacy tree can still identify the root from a top-level unit's parent. An empty list supplies no root ID. An OU target absent from a complete tree makes the policy read partial in live and offline runs. A Directory user whose `orgUnitPath` is absent from a complete tree cannot be placed: the run adds a `google_directory` coverage row `userPlacement`, status `partial`, `malformed_response`, with the number of such users, so the identity surface is a coverage gap and the run exits non-zero. COMMONCONTROLS.6.1 is then `not_assessed` for the unplaceable privileged account; verdicts that need no user placement (the super admin count of COMMONCONTROLS.6.2, unit policies) are kept. Without a complete org unit read (no `orgUnits` section, or a partial or malformed one) no target is called absent: policies that target an org unit stay `unclassified` and the 2SV status is `unknown`. An `orgUnits` section that is present but malformed (not a list, or rows or a tree that cannot be read) makes the Directory collector and the run partial, with a non-zero exit.
+`normalized/google_org_units.json` contains OU IDs, parent IDs and the root marker, with a read-state record. Directory `allIncludingParent` supplies the root row at `/`, including for a tenant with one OU. A complete legacy tree can still identify the root from a top-level unit's parent. An empty list supplies no root ID. An OU target absent from a complete tree makes the policy read partial in live and offline runs. A Directory user whose `orgUnitPath` is absent from a complete tree cannot be placed: the run adds a `google_directory` coverage row `userPlacement`, status `partial`, `malformed_response`, with the number of such users, so the identity surface is a coverage gap and the run exits non-zero. COMMONCONTROLS.6.1 is then `not_assessed` (`data_unavailable_org_unit_lineage`) for the unplaceable privileged account unless its own group assignment decides, or another privileged account is read signing in through an external identity provider, which stays `not_met`; verdicts that need no user placement (the super admin count of COMMONCONTROLS.6.2, unit policies) are kept. Without a complete org unit read (no `orgUnits` section, or a partial or malformed one) no target is called absent: policies that target an org unit stay `unclassified` and the 2SV status is `unknown`. An `orgUnits` section that is present but malformed (not a list, or rows or a tree that cannot be read) makes the Directory collector and the run partial, with a non-zero exit.
 
 `normalized/google_two_step_policies.json` retains the legacy 2SV fields and classifies placement as `organisation`, `org_unit`, `group` or `unclassified`. An organisation-wide result requires readable enforcement evidence for the independently identified root. The snapshot reports `enforcing` when the root policy is in force, `partial` when only subordinate or group policies enforce, `scheduled` when no policy is in force and a readable date is in the future, `not_enforced` when readable policies show no enforcement, or `unknown` when evidence is insufficient. Enforcement timestamps are converted to UTC and compared to the run's evaluation instant at nanosecond precision. The per-user `isEnforcedIn2Sv` flag determines whether an individual is covered.
 
@@ -1959,7 +1992,7 @@ The reason codes are `required_evidence_section_not_collected`, `data_unavailabl
 | D21 | Top unit with the service off: sub-units without their own values are not judged | the top unit's values are judged for a sub-unit that turns the service on and inherits them | Google applies the inherited value there |
 | D22 | TXT records at `_dmarc` that are not DMARC are ignored | they are ignored too, and exactly one valid DMARC record must remain: none or several give the domain no DMARC record | a set that is not one policy is not read as one |
 | D23 | GMAIL.14.1 gates on the top unit's Gmail status | the rule applies when Gmail is on in any unit | an enabled unit is in scope |
-| D24 | CC.6.1 privileged accounts are `isAdmin`, `isDelegatedAdmin` and role assignees whose `assigneeType` is `USER` (the API writes `user`, so no role assignee is added); only `users.list` rows are judged | every user holding a highly privileged role is privileged too. An assignee absent from a complete user read whose every privileged assignment reads assignee type `user` in both the raw and normalised files is a non-user principal (the Directory Sync service account) and is left out. A group assignee, another, missing or contradicted type, or any outside assignee while the user read is incomplete adds an unplaceable entry: `not_assessed`, `data_unusable_section_shape` | a role holder that may be a person cannot be ruled out; a service account has no interactive sign-in, so inbound SSO cannot apply |
+| D24 | CC.6.1 privileged accounts are `isAdmin`, `isDelegatedAdmin` and role assignees whose `assigneeType` is `USER` (the API writes `user`, so no role assignee is added); only `users.list` rows are judged | every user holding a highly privileged role is privileged too. An assignee absent from a complete user read whose every privileged assignment reads assignee type `user` in both the raw and normalised files is a non-user principal (the Directory Sync service account) and is left out. A group assignee, another, missing or contradicted type, or any outside assignee while the user read is incomplete adds an unplaceable entry: `not_assessed`, `data_unavailable_org_unit_lineage`, unless another privileged account is read signing in through an external identity provider (`not_met`) | a role holder that may be a person cannot be ruled out; a service account has no interactive sign-in, so inbound SSO cannot apply |
 
 The DRIVEDOCS.1.8 default is copied, not diverged: ScubaGoggles' pinned default is Google's documented default, and a
 tenant on it fails the baseline.

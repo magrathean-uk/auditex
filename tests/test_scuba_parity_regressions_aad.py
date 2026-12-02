@@ -98,4 +98,35 @@ def test_a_valid_role_with_typed_assignment_dates_still_decides():
     document = _role(assignments=[{"PrincipalId": _PRINCIPAL, "StartDateTime": "/Date(1700000000000)/",
                                    "EndDateTime": None}])
     assert _verdict(document, "MS.AAD.7.6v1") == ("met", "no_violation_found")
-    assert _verdict(document, "MS.AAD.7.5v1")[0] in {"met", "not_met"}
+    assert _verdict(document, "MS.AAD.7.5v1") == ("met", "no_violation_found")
+
+
+def test_aad_7_5_malformed_role_does_not_prove_every_assignment_is_eligible():
+    from azure_tenant_audit.value_rules import assess
+
+    sections = deepcopy(_ROWS["T1-R2"]["input"])
+    sections["privileged_roles"][0]["Assignments"] = [
+        {"PrincipalId": _PRINCIPAL, "StartDateTime": "/Date(1700000000000)/", "EndDateTime": None}
+    ]
+    sections["privileged_roles"].append(None)
+    result = assess("MS.AAD.7.5v1", sections)
+    assert (result["verdict"], result["reason_code"], result["cell"], result["cited_sections"]) == (
+        "not_assessed", "data_unusable_item_value", "role_field_unusable", ["privileged_roles"])
+
+
+def test_aad_7_5_dated_assignment_and_before_change_missing_start():
+    from azure_tenant_audit.value_rules import as_pack_response, assess
+
+    sections = deepcopy(_ROWS["T1-R2"]["input"])
+    assignment = {"PrincipalId": _PRINCIPAL, "StartDateTime": "/Date(1700000000000)/", "EndDateTime": None}
+    sections["privileged_roles"][0]["Assignments"] = [assignment]
+    result = assess("MS.AAD.7.5v1", sections)
+    assert (result["verdict"], result["reason_code"], result["cell"], result["cited_sections"]) == (
+        "met", "no_violation_found", "all_clear", None)
+    claim = as_pack_response(result, "Shall", ["privileged_roles", "service_plans"])["claims"][0]
+    assert claim == {"id": "requirement_met", "status": "confirmed", "value": True,
+                     "evidence_ids": ["e0", "e1", "e2"]}
+    del assignment["StartDateTime"]
+    result = assess("MS.AAD.7.5v1", sections)
+    assert (result["verdict"], result["reason_code"], result["cell"], result["cited_sections"]) == (
+        "not_assessed", "data_unusable_item_value", "role_field_unusable", ["privileged_roles"])
