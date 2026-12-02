@@ -2504,3 +2504,25 @@ def test_w19_an_unusable_join_records_its_gap_for_the_three_controls(tmp_path: P
     assert (rc, status) == (1, "partial")
     assert gaps == [("identity", "partial", ["google_directory"])]
     assert controls == expected
+
+
+_REL213_ADMIN_ROOT = '"suspended": false,\n          "isDelegatedAdmin": false,\n          "orgUnitPath": "/"'
+
+
+def test_rel213_a_user_outside_the_complete_ou_index_is_a_recorded_gap(tmp_path: Path) -> None:
+    """2.1.3 review finding 5: the super admin placed in /Departed, a unit the complete Directory OU read does not
+    hold, cannot be placed for COMMONCONTROLS.6.1. That is a recorded identity gap (partial, exit 1), never a silent
+    not_assessed under an ok run; the verdicts that need no user placement stay not_met."""
+    rc, status, controls, gaps = _w19_replay(
+        tmp_path / "run", (_REL213_ADMIN_ROOT, _REL213_ADMIN_ROOT.replace('"/"', '"/Departed"')))
+    assert (rc, status) == (1, "partial")
+    assert gaps == [("identity", "partial", ["google_directory"])]
+    assert controls == {
+        "GWS.ASSUREDCONTROLS.1.1v1": ("not_met", "unit_violates"),
+        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unusable_section_shape"),
+        "GWS.COMMONCONTROLS.6.2v1": ("not_met", "count_out_of_range"),
+    }
+    coverage = load(tmp_path / "run" / "out" / "ci-google", "coverage.json")
+    placement = [(row["collector"], row["status"], row["error"]) for row in coverage if row["name"] == "userPlacement"]
+    assert placement == [("google_directory", "partial",
+                          "1 Directory users are in organisational units absent from the complete Directory read.")]

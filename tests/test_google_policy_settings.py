@@ -710,6 +710,8 @@ def _replay(
     sample = json.loads(Path("examples/google_workspace_sample.json").read_text(encoding="utf-8"))
     sample["google_policies"] = policies
     sample["google_directory"]["orgUnits"] = (directory if directory is not None else _SALES_DIRECTORY)["orgUnits"]
+    if directory is not None and "users" in directory:
+        sample["google_directory"]["users"] = directory["users"]
     tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "sample.json"
     path.write_text(json.dumps(sample), encoding="utf-8")
@@ -1761,7 +1763,10 @@ def test_m13_followup_n2_single_ou_keeps_root_settings_and_the_two_step_finding(
     client = _client(_Policies([]))
     assert client._services is not None
     client._services[("admin", "directory_v1")] = Directory()
-    directory = {"orgUnits": {"value": client.list_directory("orgUnits")}}
+    # A single-OU tenant holds every user at the root; a /Sales user would be unplaceable (2.1.3 review finding 5).
+    users = json.loads(Path("examples/google_workspace_sample.json").read_text(encoding="utf-8"))["google_directory"]["users"]
+    users = {"value": [{**row, "orgUnitPath": "/"} for row in users["value"]]}
+    directory = {"orgUnits": {"value": client.list_directory("orgUnits")}, "users": users}
     for name, value, status in (("disabled", {}, "not_enforced"), ("enabled", _ENFORCED, "enforcing")):
         rc, run_dir = _replay(tmp_path / name, _widened([_two_step(value=value), _gmail_row()]), directory=directory)
         assert (rc, _bundle_two_step_status(run_dir), _bundle_state(run_dir)["complete"]) == (0, status, True)

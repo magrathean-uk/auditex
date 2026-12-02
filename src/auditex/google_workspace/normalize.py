@@ -34,6 +34,7 @@ from .client import (
     gmail_mail_service_not_enabled,
     gmail_setting_malformed,
     gmail_setting_malformed_error,
+    gmail_setting_observed,
     gmail_settings_status,
 )
 from .collectors import (
@@ -545,6 +546,30 @@ def unplaced_policy_count(payloads: dict[str, dict[str, Any]], coverage_rows: li
     )
 
 
+def unplaced_user_count(payloads: dict[str, dict[str, Any]], coverage_rows: list[dict[str, Any]]) -> int:
+    """Count Directory users whose OU path the complete Directory org unit read does not hold.
+
+    Such a user cannot be placed in the unit tree, so a placement-dependent verdict (the privileged-account SSO
+    check) cannot be reached for it; the run records that as a gap instead of a silent ``not_assessed`` (2.1.3 review
+    finding 5). Without a complete, joinable unit read nothing can be called absent: that read is its own gap. A
+    user with no OU path or one outside the path grammar is counted by :func:`user_read_malformed` or left as read.
+    """
+    directory = payloads.get("google_directory")
+    topology = _org_unit_topology(directory, coverage_rows)
+    if topology is None or not topology[0]:
+        return 0
+    index = org_unit_paths(directory["orgUnits"]["value"])
+    if index is None:
+        return 0
+    # The root always exists, even when a root-only tenant lists no unit (an empty tree names no root id).
+    paths = set(index[1]) | {"/"}
+    unplaced = {
+        row_content_key(row) for row in _values(directory, "users")
+        if org_unit_path(row.get("orgUnitPath")) and row["orgUnitPath"] not in paths
+    }
+    return len(unplaced)
+
+
 def _policy_read_state(complete: bool, records: int, malformed: int, unusable: set[str], scopes: set[tuple[str, str, str]]) -> dict[str, Any]:
     return {
         "kind": "google_policy_settings_read_state",
@@ -887,12 +912,15 @@ def _mailbox_record(item: dict[str, Any], placeholder: str | None = None) -> dic
 def _settings_record(item: dict[str, Any], object_id: str, **identity: Any) -> dict[str, Any]:
     """One ``google_mailbox_setting`` carrying the row's minimised settings and their read errors. A setting in a
     shape the collector never writes is kept empty and its read error says it was malformed (R3), so it is reported
-    as a collector issue and never evaluated or crashed on."""
+    as a collector issue and never evaluated or crashed on. Only an observed setting (:func:`gmail_setting_observed`)
+    keeps its value: one named in ``skippedSettings`` or beside its own read error is kept empty, so the coverage row
+    and the findings judge the same settings (2.1.3 review finding 4)."""
     minimised = minimise_gmail_settings(item)
 
     def setting(name: str) -> Any:
         value = minimised.get(name)
-        return value if isinstance(value, GMAIL_SETTING_SHAPES[name]) else GMAIL_SETTING_SHAPES[name]()
+        observed = gmail_setting_observed(item, name) and isinstance(value, GMAIL_SETTING_SHAPES[name])
+        return value if observed else GMAIL_SETTING_SHAPES[name]()
 
     def error(name: str) -> dict[str, Any]:
         if gmail_setting_malformed(item, name):
@@ -905,7 +933,7 @@ def _settings_record(item: dict[str, Any], object_id: str, **identity: Any) -> d
         "google_gmail_settings.mailboxSettings",
         object_id,
         **identity,
-        auto_forwarding=item.get("autoForwarding") if isinstance(item.get("autoForwarding"), dict) else None,
+        auto_forwarding=item["autoForwarding"] if gmail_setting_observed(item, "autoForwarding") else None,
         auto_forwarding_error=error("autoForwarding"),
         filters=setting("filters"),
         filters_error=error("filters"),
