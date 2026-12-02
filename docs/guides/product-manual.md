@@ -337,7 +337,11 @@ The HTML report is one ruled sheet that reads with no script and prints as it sh
 "Read this first" summary, then four labelled figures (findings recorded, surfaces complete, unavailable sources,
 risk score), each with its unit apart from the number and "Unavailable" where the bundle does not record the value,
 never a zero. The findings, proof, next-action, limitation and blocker registers follow, then the summary facts and
-the reference sections. Each finding row shows its full ID and rule ID (one click selects either whole), severity
+the reference sections. The raw records (Attack Paths, Baseline Alignment, API Calls and Normalized Evidence) are not
+printed in the HTML report: each of those sections is one line naming the run-bundle file that holds it
+(`reports/report-pack.json` for attack paths and baseline alignment, `api-inventory.json`, `normalized/`). The JSON
+report keeps all four and the explorer shows attack paths and baselines; excluding one with `--exclude-section` drops
+its line. Each finding row shows its full ID and rule ID (one click selects either whole), severity
 and status as words, its evidence references (artifact and record key) and the time each source was collected. Web
 addresses appear as links whose text is the destination. The JSON, Markdown and CSV outputs keep their own layout.
 

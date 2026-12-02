@@ -302,7 +302,9 @@ def test_render_report_supports_md_csv_and_html(tmp_path: Path) -> None:
     assert "Executive Summary" in html_content
     assert "Reviewer Index" in html_content
     assert "Report QA" in html_content
-    assert "admin.directory.users.list" in html_content
+    assert "admin.directory.users.list" not in html_content  # the HTML names the file; report.md keeps the calls
+    assert ('<h2>API Calls</h2><p class="bundle-ref">In the run bundle: <code class="id">api-inventory.json</code></p>'
+            in html_content)
 
 
 def test_preview_report_returns_content_without_writing(tmp_path: Path) -> None:
@@ -736,3 +738,28 @@ def test_html_reader_registers_come_before_the_reference_sections() -> None:
              "<h2>Manifest</h2>"]
 
     assert [page.index(marker) for marker in order] == sorted(page.index(marker) for marker in order)
+
+
+def test_html_report_names_the_bundle_file_for_each_raw_reference_section_instead_of_printing_it() -> None:
+    sections = {
+        **_REGISTER_SECTIONS,
+        "attack_paths": [{"id": "path-1", "source": "user:alice", "target": "role:global_admin"}],
+        "baseline_alignment": {"frameworks": {"cis": {"controls": [{"id": "CIS-1.1"}]}}},
+        "api_inventory": {"calls": [{"endpoint": "/v1.0/users", "method": "GET"}]},
+        "normalized": {"users": [{"id": "user-1", "display_name": "Alice"}]},
+    }
+    page = _render_html(sections)
+
+    assert ('<section><h2>Attack Paths</h2><p class="bundle-ref">In the run bundle: '
+            '<code class="id">reports/report-pack.json</code> (<code class="id">attack_paths</code>)</p></section>') in page
+    assert ('<section><h2>Baseline Alignment</h2><p class="bundle-ref">In the run bundle: '
+            '<code class="id">reports/report-pack.json</code> (<code class="id">baseline_alignment</code>)</p></section>'
+            ) in page
+    assert ('<section><h2>API Calls</h2><p class="bundle-ref">In the run bundle: '
+            '<code class="id">api-inventory.json</code></p></section>') in page
+    assert ('<section><h2>Normalized Evidence</h2><p class="bundle-ref">In the run bundle: '
+            '<code class="id">normalized/</code> (one file a collector)</p></section>') in page
+    for raw in ("path-1", "role:global_admin", "CIS-1.1", "/v1.0/users", "display_name"):
+        assert raw not in page
+    assert "<h2>Limitations</h2>" in page
+    assert '<section id="findings"><h2>Findings</h2>' in page
