@@ -111,10 +111,10 @@
       "MS.AAD.7.4v1:role_unlabelled": 3,
       "MS.AAD.7.4v1:section_not_a_list": 5,
       "MS.AAD.7.4v1:section_not_collected": 20,
-      "MS.AAD.7.5v1:all_clear": 15,
+      "MS.AAD.7.5v1:all_clear": 14,
       "MS.AAD.7.5v1:licence_not_detected": 8,
       "MS.AAD.7.5v1:no_usable_items": 2,
-      "MS.AAD.7.5v1:role_field_unusable": 3,
+      "MS.AAD.7.5v1:role_field_unusable": 4,
       "MS.AAD.7.5v1:role_flagged": 10,
       "MS.AAD.7.5v1:role_unlabelled": 1,
       "MS.AAD.7.5v1:section_not_a_list": 5,
@@ -199,14 +199,14 @@
       "pack-validation": 62
     },
     "by_verdict": {
-      "met": 1545,
+      "met": 1544,
       "not_applicable": 16,
-      "not_assessed": 3452,
+      "not_assessed": 3453,
       "not_met": 2942
     },
     "rows": 7955,
     "selection": "constructed and training-pack train/validation (licensed twins included); held-out test split and pilot rows (sealed AAD v2.1 freeze included) excluded",
-    "sha256": "93556157bb4b92aae27372881333a0535d33b52c2f918da4388bb13d3f4c758b",
+    "sha256": "250560df02204f5f0caa668ac115864853db0ec6c3c33e00f496820d42827bbd",
     "source_sha256": "3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e",
     "spec_version": "v3.9.1",
     "stage": 7
