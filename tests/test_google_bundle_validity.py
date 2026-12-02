@@ -360,7 +360,7 @@ def test_two_unreadable_mailbox_addresses_give_each_its_own_placeholder_and_a_va
     records = _records(run_dir, "google_mailbox_settings")
     keys = [row["key"] for row in records]
     assert len(keys) == len(set(keys)) == 3
-    unreadable = [row for row in records if row.get("mail_service") == "unreadable"]
+    unreadable = [row for row in records if row.get("mailbox_address") == "unreadable"]
     assert [row["id"] for row in unreadable] == ["redacted:mailbox:unreadable-1", "redacted:mailbox:unreadable-2"]
     # The placeholder never carries the unreadable text itself.
     assert {row["user_email"] for row in unreadable} == {"redacted:mailbox"}

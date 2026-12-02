@@ -856,8 +856,13 @@ def test_live_fix_1_r2_b7_one_mailbox_address_or_me(user_email: str, readable: b
     kept = minimise_gmail_settings(marker)["userEmail"]
     assert kept == (user_email if readable else "redacted:mailbox")
     status = gmail_settings_status({"userEmail": user_email, "imap": {"enabled": False}})
+    # R3: an unreadable address with a readable setting is a partial read evaluated under a placeholder, never ok.
     assert status == (("ok", None, None) if readable else
-                      ("failed", "malformed_response", "The Gmail settings row names no readable mailbox."))
+                      ("partial", "malformed_response", "The Gmail settings row names no readable mailbox. "
+                       "Its settings are evaluated under a placeholder mailbox."))
+    if not readable:
+        assert gmail_settings_status({"userEmail": user_email}) == (
+            "failed", "malformed_response", "The Gmail settings row names no readable mailbox.")
 
 
 @pytest.mark.parametrize("row", [
@@ -884,11 +889,14 @@ def test_live_fix_1_r2_b7_an_unreadable_identifier_fails_the_replay_and_never_re
     assert "archive.txt" not in text and "synthetic/mailbox" not in text and ",broken" not in text
     records = json.loads((run / "normalized" / "google_mailbox_settings.json").read_text(encoding="utf-8"))
     records = records if isinstance(records, list) else records["records"]
+    # R3: a row whose settings were read keeps them under the placeholder; a mail service marker keeps none.
+    marker = "mailService" in row
     assert [(record.get("user_email"), record.get("mail_service"), "imap" in record) for record in records
-            if record.get("kind") == "google_mailbox_setting"] == [("redacted:mailbox", "unreadable", False)]
+            if record.get("kind") == "google_mailbox_setting"] == [
+        ("redacted:mailbox", "unreadable" if marker else None, not marker)]
     findings = json.loads((run / "findings" / "findings.json").read_text(encoding="utf-8"))
     rules = {item.get("rule_id") for item in (findings if isinstance(findings, list) else findings.get("findings", []))}
-    assert "google.gmail_imap_enabled" not in rules
+    assert ("google.gmail_imap_enabled" in rules) is (not marker)
 
 
 @pytest.mark.parametrize("users", [[], [{"primaryEmail": ""}], [{"id": "u1"}]])

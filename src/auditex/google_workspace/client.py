@@ -223,13 +223,22 @@ def gmail_settings_status(payload: dict[str, Any]) -> tuple[str, str | None, str
     Every settings read failing is ``failed``; some failing is ``partial``; none failing is ``ok``. A mailbox whose
     user has no Gmail service (:func:`gmail_mail_service_not_enabled`) is ``ok``: there is nothing to read. A
     ``mailService`` key in any other shape is an unreadable row, never a mailbox without Gmail.
+
+    A row naming no readable mailbox is never ``ok``: with no readable setting it is ``failed``; when some setting
+    was read it is ``partial`` (R3), because those settings are still evaluated under the row's placeholder object
+    and a proven finding is never dropped (DEC-114), while the unreadable address stays a visible gap.
     """
     if gmail_mail_service_not_enabled(payload):
         return "ok", None, None
     if "mailService" in payload:
         return "failed", "malformed_response", "The Gmail settings row carries an unreadable mail service marker."
     if not gmail_mailbox_identifier(payload.get("userEmail")):
-        return "failed", "malformed_response", "The Gmail settings row names no readable mailbox."
+        unreadable = "The Gmail settings row names no readable mailbox."
+        settings_status, _, settings_error = gmail_settings_status({**payload, "userEmail": "me"})
+        if settings_status == "failed":
+            return "failed", "malformed_response", unreadable
+        detail = " Its settings are evaluated under a placeholder mailbox."
+        return "partial", "malformed_response", unreadable + detail + (f" {settings_error}" if settings_error else "")
     skipped = set(payload.get("skippedSettings") or ())
     attempted = [name for name in GMAIL_SETTING_NAMES if name not in skipped]
     failures = {
