@@ -25,6 +25,7 @@ as an argument, and a tenant or run name an MCP tool is given must already be un
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unicodedata
@@ -330,9 +331,31 @@ def mark_tenant_text(tool: str, result: Any) -> Any:
     return marked
 
 
+# Identifier-only fields in external assessments. Resource IDs and titles remain display text.
+_ID_PATTERNS = {
+    tool: tuple(path for path in TENANT_TEXT_PATHS[tool]
+                if path.endswith(("/id", "/control_id", "/control_ids/*", "/check_ids/*",
+                                  "/left_check_ids/*", "/right_check_ids/*")))
+    for tool in ("auditex_normalize_external_assessment", "auditex_compare_external_assessments")
+}
+_ID_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@#+-]{0,127}\Z")
+
+
+def _hide_invalid_ids(value: Any, patterns: tuple[str, ...], tokens: tuple[str, ...] = ()) -> Any:
+    if isinstance(value, dict):
+        return {key: _hide_invalid_ids(item, patterns, (*tokens, str(key))) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_hide_invalid_ids(item, patterns, (*tokens, str(index))) for index, item in enumerate(value)]
+    if isinstance(value, str) and any(pointer_matches("/" + "/".join(tokens), path) for path in patterns):
+        if not _ID_SHAPE.fullmatch(value):
+            digest = hashlib.sha256(value.encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
+            return f"<id not shown: {len(value)} chars, sha256 {digest}; see evidence_refs>"
+    return value
+
+
 def shape_result(tool: str, result: Any) -> Any:
     """What the MCP client receives: the result shaped (``shape_value``) and its tenant text marked."""
-    return mark_tenant_text(tool, shape_value(result))
+    return mark_tenant_text(tool, shape_value(_hide_invalid_ids(result, _ID_PATTERNS.get(tool, ()))))
 
 
 # ----------------------------------------------------------------------------------------- response budget (F-B)

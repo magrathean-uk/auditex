@@ -79,13 +79,13 @@ def confine_path(value: str, *, argument: str = "path", root: Path | None = None
     if "\x00" in value:
         raise McpPathError(f"{argument} contains a NUL byte")
     if value.startswith("~"):
-        raise McpPathError(f"{argument} must not start with '~'; give a path under {base}")
+        raise McpPathError(f"{argument} must not start with '~'; give a path relative to the MCP root")
     candidate = Path(value)
     if ".." in candidate.parts:
         raise McpPathError(f"{argument} must not contain '..'")
     resolved = (candidate if candidate.is_absolute() else base / candidate).resolve()
     if resolved != base and base not in resolved.parents:
-        raise McpPathError(f"{argument} is outside the MCP root {base}")
+        raise McpPathError(f"{argument} is outside the MCP root")
     # Keep the lexical path for the descriptor guard: resolving here would
     # erase a symlink before the consumer can refuse it.
     return os.path.abspath(candidate if candidate.is_absolute() else base / candidate)
@@ -126,13 +126,13 @@ def confine_handler(entry: McpToolEntry, handler: Callable[..., Any]) -> Callabl
             value = bound.arguments[name]
             optional = name in OPTIONAL_PATH_ARGS or signature.parameters[name].default is None
             if value == "" and not optional:
-                raise McpPathError(f"{name} must not be empty; give a path under {root}")
+                raise McpPathError(f"{name} must not be empty; give a path relative to the MCP root")
             bound.arguments[name] = confine_value(value, argument=name, root=root)
         for name in entry.resource_args:
             value = bound.arguments[name]
             if value != signature.parameters[name].default:
                 if value == "":
-                    raise McpPathError(f"{name} must not be empty; omit it for the shipped default or give a path under {root}")
+                    raise McpPathError(f"{name} must not be empty; omit it for the shipped default or give a path relative to the MCP root")
                 bound.arguments[name] = confine_value(value, argument=name, root=root)
         return handler(*bound.args, **bound.kwargs)
 
