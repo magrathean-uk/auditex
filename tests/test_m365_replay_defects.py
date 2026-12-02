@@ -414,24 +414,28 @@ def test_a_malformed_sibling_of_clear_rows_reads_not_assessed_with_the_gap(tmp_p
     assert result["projection"]["sections"]["remote_domains"]["rule_view"] == "adapter"
 
 
-def test_sixty_thousand_rows_sharing_keys_are_kept_apart_in_well_under_a_second() -> None:
+def test_sixty_thousand_rows_sharing_keys_are_kept_apart_without_quadratic_scaling() -> None:
     import time
 
     from azure_tenant_audit.distinct_records import distinct_record_keys
     from azure_tenant_audit.findings import _unique_finding_ids
 
-    records = [{"key": "policy:Global", "id": "Global", "n": index} for index in range(60_000)]
-    findings = [{"id": "teams_policy:Global:open", "n": index} for index in range(60_000)]
-    started = time.perf_counter()
-    kept = distinct_record_keys("teams_policy_objects", records + records[:1000])
-    keys_elapsed = time.perf_counter() - started
-    started = time.perf_counter()
-    unique = _unique_finding_ids(findings + findings[:1000])
-    ids_elapsed = time.perf_counter() - started
-    assert len({record["key"] for record in kept}) == len(kept) == 60_000
-    assert len({finding["id"] for finding in unique}) == len(unique) == 60_000
-    # About a quarter of a second each here; the quadratic lookup took 35 seconds.
-    assert keys_elapsed < 1.0 and ids_elapsed < 1.0, (keys_elapsed, ids_elapsed)
+    times = []
+    for size, expected in ((6_000, 6_000), (60_000, 60_000)):
+        records = [{"key": "policy:Global", "id": "Global", "n": index} for index in range(size)]
+        findings = [{"id": "teams_policy:Global:open", "n": index} for index in range(size)]
+        started = time.process_time()
+        kept = distinct_record_keys("teams_policy_objects", records + records[:1000])
+        keys_elapsed = time.process_time() - started
+        started = time.process_time()
+        unique = _unique_finding_ids(findings + findings[:1000])
+        ids_elapsed = time.process_time() - started
+        assert len({record["key"] for record in kept}) == len(kept) == expected
+        assert len({finding["id"] for finding in unique}) == len(unique) == expected
+        times.append((keys_elapsed, ids_elapsed))
+    # Ten times the input should cost far less than the 100-fold quadratic growth.
+    assert times[1][0] < 35 * times[0][0], times
+    assert times[1][1] < 35 * times[0][1], times
 
 
 @pytest.mark.parametrize("malformed", [None, "x.example", 7, ["x.example"], {}],
