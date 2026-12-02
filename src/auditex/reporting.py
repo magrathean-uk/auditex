@@ -2099,13 +2099,14 @@ def render_ce_plus_html(payload: Mapping[str, Any]) -> str:
 
 
 def _write_text_artifact(
-    path: Path, content: str, context: RedactionContext | None = None, settle: Callable[[str], str] | None = None
+    path: Path, content: str, context: RedactionContext | None = None, settle: Callable[[str], str] | None = None,
+    *, writer: Callable[[Path, str], Any] = write_private_text,
 ) -> dict[str, Any]:
     # Every generated customer-pack file passes the shared output redaction at the last step; the digest the
     # manifest records is therefore the digest of what the customer receives. ``settle`` lets one payload kind put
     # back its own fixed field names after that pass (``ce_plus.restore_fixed_fields``).
     text = redact_output(content, profile=PROFILE_CUSTOMER_PACK, context=context, markup=True)
-    write_private_text(path, settle(text) if settle is not None else text)
+    writer(path, settle(text) if settle is not None else text)
     return {
         "path": str(path),
         "name": path.name,
@@ -2185,6 +2186,8 @@ def _copy_source_artifact(
     listed: set[str] | None = None,
     context: RedactionContext | None = None,
     admit: Callable[[Path], None] | None = None,
+    text_writer: Callable[[Path, str], Any] = write_private_text,
+    bytes_writer: Callable[[Path, bytes], Any] = write_private_bytes,
 ) -> dict[str, Any]:
     """Copy one run artifact into the pack as a private file.
 
@@ -2242,7 +2245,7 @@ def _copy_source_artifact(
         if temporary:
             manifest_copy = {**manifest_copy, "pseudonym_notice": TEMPORARY_KEY_NOTICE}
         admit_destination(destination)
-        write_private_text(destination, json.dumps(manifest_copy, indent=2, ensure_ascii=False) + "\n")
+        text_writer(destination, json.dumps(manifest_copy, indent=2, ensure_ascii=False) + "\n")
     elif isinstance(payload, (Mapping, list)):
         local_free = _relabel_path_fields(
             _pack_payload(payload, run_path) if isinstance(payload, Mapping) else _pack_safe(payload, run_path)
@@ -2255,14 +2258,14 @@ def _copy_source_artifact(
                 return row
             # Copy the same bytes that passed the redaction check, not a reopened path.
             admit_destination(destination)
-            write_private_bytes(destination, source_bytes)
+            bytes_writer(destination, source_bytes)
         else:
             row["source_sha256"] = hashlib.sha256(source_bytes).hexdigest()
             row["transformed"] = _REDACTED_DERIVATIVE
             if temporary and isinstance(derived, Mapping):
                 derived = {**derived, "pseudonym_notice": TEMPORARY_KEY_NOTICE}
             admit_destination(destination)
-            write_private_text(destination, json.dumps(derived, indent=2, ensure_ascii=False) + "\n")
+            text_writer(destination, json.dumps(derived, indent=2, ensure_ascii=False) + "\n")
     else:
         # Not JSON the product can parse and redact as structure: nothing is copied (a customer file is never raw).
         row["customer_safe"] = False
@@ -2393,7 +2396,7 @@ def _render_pack_readme(manifest: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _write_checksums(pack_dir: Path, rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _write_checksums(pack_dir: Path, rows: list[dict[str, Any]], *, writer: Callable[[Path, str], Any] = write_private_text) -> dict[str, Any]:
     lines = []
     for row in rows:
         digest = row.get("sha256")
@@ -2401,7 +2404,7 @@ def _write_checksums(pack_dir: Path, rows: list[dict[str, Any]]) -> dict[str, An
         if digest and path:
             lines.append(f"{digest}  {_pack_relative(pack_dir, path)}")
     lines.sort()
-    return _write_text_artifact(pack_dir / "checksums.sha256", "\n".join(lines) + ("\n" if lines else ""))
+    return _write_text_artifact(pack_dir / "checksums.sha256", "\n".join(lines) + ("\n" if lines else ""), writer=writer)
 
 
 _PACK_KIND = "auditex_enterprise_handoff_pack"
@@ -2561,14 +2564,15 @@ class _PackRebuild:
         self.target_dir = target_dir
         self.verified = dict(verified or {})
         self.written: set[str] = set()
+        self.new: set[str] = set()
 
     def _relative(self, path: Path) -> str:
         return Path(os.path.abspath(path)).relative_to(Path(os.path.abspath(self.target_dir))).as_posix()
 
-    def _check(self, relative: str) -> None:
+    def _check(self, relative: str) -> bool:
         path = self.target_dir / relative
         if not os.path.lexists(path):
-            return
+            return False
         if relative not in self.verified:
             raise PackOutputError(
                 f"refusing to write a customer pack: '{relative}' appeared in the pack folder after the folder was "
@@ -2580,15 +2584,32 @@ class _PackRebuild:
                 "as it is. Move it out, or choose a new, empty output folder"
             )
 
+        return True
+
     def admit(self, path: Path) -> None:
         relative = self._relative(path)
         if relative not in self.written:
-            self._check(relative)
+            if not self._check(relative):
+                self.new.add(relative)
             self.written.add(relative)
+
+    def _write(self, path: Path, data: str | bytes) -> None:
+        relative = self._relative(path)
+        try:
+            if isinstance(data, str):
+                write_private_text(path, data, no_clobber=relative in self.new)
+            else:
+                write_private_bytes(path, data, no_clobber=relative in self.new)
+        except FileExistsError:
+            raise PackOutputError(
+                f"refusing to write a customer pack: '{relative}' appeared in the pack folder after the folder was "
+                "checked; it was left as it is. Move it out, or choose a new, empty output folder"
+            ) from None
 
     def withdraw(self, path: Path) -> None:
         """A destination admitted but not written after all: a listed copy there is a leftover again."""
         self.written.discard(self._relative(path))
+        self.new.discard(self._relative(path))
 
     def remove_leftovers(self, still_to_write: Iterable[str] = ()) -> None:
         """Remove the listed entries neither written nor named in ``still_to_write`` (pack-relative paths the
@@ -2704,7 +2725,7 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
         if name.endswith(".md") and name != "report.md":  # the report carries its own notice (preview_report)
             content = _with_temporary_key_notice(content, "md", redaction)
         rebuild.admit(target_dir / name)
-        row = _write_text_artifact(target_dir / name, content, redaction, settle)
+        row = _write_text_artifact(target_dir / name, content, redaction, settle, writer=rebuild._write)
         row["path"] = name
         return row
 
@@ -2739,7 +2760,8 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
     listed = listed_artifact_paths(run_path)
     source_artifacts = []
     for relative, purpose in _CUSTOMER_SAFE_SOURCE_ARTIFACTS:
-        row = _copy_source_artifact(run_path, source_dir, relative, purpose, listed, redaction, admit=rebuild.admit)
+        row = _copy_source_artifact(run_path, source_dir, relative, purpose, listed, redaction, admit=rebuild.admit,
+                                    text_writer=rebuild._write, bytes_writer=rebuild._write)
         if row.get("path"):
             row["path"] = f"source-artifacts/{relative}"
         else:
@@ -2775,7 +2797,8 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
     }
     rebuild.admit(target_dir / "README.md")
     readme = _write_text_artifact(
-        target_dir / "README.md", _with_temporary_key_notice(_render_pack_readme(manifest), "md", redaction), redaction
+        target_dir / "README.md", _with_temporary_key_notice(_render_pack_readme(manifest), "md", redaction), redaction,
+        writer=rebuild._write,
     )
     readme["path"] = "README.md"
     manifest["generated_files"].append(readme)
@@ -2783,6 +2806,7 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
     checksum = _write_checksums(
         target_dir,
         [*manifest["generated_files"], *[row for row in source_artifacts if row.get("present")]],
+        writer=rebuild._write,
     )
     checksum["path"] = "checksums.sha256"
     manifest["generated_files"].append(checksum)
@@ -2792,7 +2816,7 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
     safe_manifest = _settle_citations(redact_output(manifest, profile=PROFILE_CUSTOMER_PACK, context=redaction))
     notice = {"pseudonym_notice": TEMPORARY_KEY_NOTICE} if redaction.temporary_key else {}
     rebuild.admit(manifest_path)
-    write_private_text(manifest_path, _json({**safe_manifest, **notice}) + "\n")
+    rebuild._write(manifest_path, _json({**safe_manifest, **notice}) + "\n")
     harden_tree(target_dir)
     result = redact_output(
         {**safe_manifest, "pack_dir": str(target_dir), "pack_manifest_path": str(manifest_path)},
