@@ -116,7 +116,8 @@ def coverage_brief(cells: dict[str, Any]) -> dict[str, Any]:
     """The counts of a ``coverage.cell_coverage`` result, for the summary (the lists stay in coverage.json)."""
     return {"target_hits": cells["target_hits"], "catalogue_cells": cells["catalogue_cells"],
             "cells_hit": cells["cells_hit"], "unhit": len(cells["cells_unhit"]), "thin": len(cells["cells_thin"]),
-            "off_catalogue": len(cells["cells_off_catalogue"]), "unreachable": len(cells["cells_unreachable"])}
+            "off_catalogue": len(cells["cells_off_catalogue"]), "unreachable": len(cells["cells_unreachable"]),
+            "unreachable_hit": len(cells.get("cells_unreachable_hit", ()))}
 
 
 def digest(document: Any) -> str:

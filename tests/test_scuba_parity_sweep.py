@@ -381,7 +381,8 @@ def test_goggles_rego_fault_falls_back_per_tenant_without_rerunning_the_driver(m
         runs.append(len(samples))
         return [{"tenant": s["n"]} for s in samples]
 
-    def evaluate_rego(opa, checkout, providers):
+    def evaluate_rego(opa, checkout, providers, now_ns=None):
+        assert now_ns is None  # gws_upstream passes the clock it was built with
         if any(p["tenant"] == 3 for p in providers):
             raise RuntimeError(CONFLICT)
         return [{"chat": [{"PolicyId": P1, "RequirementMet": True, "Criticality": "Shall", "ReportDetails": "ok"}]}
@@ -587,3 +588,83 @@ def test_gws_marks_an_unread_event_section_model_only() -> None:
     sections = {"gws_setting_events": {"collection_status": "not_collected"}}
     assert sweep.gws_model_only(sections, {}) == {"gws_setting_events"}
     assert sweep.gws_model_only({"gws_setting_events": {"complete": True, "events": []}}, {}) == frozenset()
+
+
+def test_unreachable_list_loads_cells_with_reasons_and_flags_a_hit_listing() -> None:
+    from scuba_parity import coverage
+    cell = "GWS.CALENDAR.1.1v1|not_assessed/data_unusable_setting_value"
+    assert coverage.load_unreachable({"cells": [{"cell": cell, "reason": "settings.py:1 - why"}]}) == [cell]
+    assert coverage.load_unreachable([cell]) == [cell]
+    for bad in ({"cells": [{"cell": cell}]}, {"cells": [cell, cell]}, ["GWS.CALENDAR.1.1v1|bogus"], {"cells": 3}):
+        with pytest.raises(ValueError):
+            coverage.load_unreachable(bad)
+    catalogue = {"GWS.CALENDAR.1.1v1": {"met/no_unit_violates", "not_assessed/data_unusable_setting_value"}}
+    cells = {"GWS.CALENDAR.1.1v1": {"met/no_unit_violates": {"pass": {"agree": 60}}}}
+    result = coverage.cell_coverage(cells, catalogue, [cell])
+    assert result["cells_unhit"] == [] and result["cells_unreachable_hit"] == []
+    cells["GWS.CALENDAR.1.1v1"]["not_assessed/data_unusable_setting_value"] = {"pass": {"documented_divergence": 2}}
+    result = coverage.cell_coverage(cells, catalogue, [cell])
+    assert result["cells_unreachable_hit"] == [{"cell": cell, "hits": 2}] and result["cells_thin"] == []
+    assert coverage.cell_coverage(cells, catalogue)["cells_thin"] == [{"cell": cell, "hits": 2}]
+
+
+def test_coverage_command_adds_hits_across_runs(tmp_path) -> None:
+    from scuba_parity import coverage
+    catalogue = coverage.catalogue_cells("gws")
+    policy = sorted(catalogue)[0]
+    cell = sorted(catalogue[policy])[0]
+    for name, hits in (("a.json", 30), ("b.json", 25)):
+        (tmp_path / name).write_text(json.dumps({"gws": {f"{policy}|{cell}": hits}}))
+    out = tmp_path / "combined.json"
+    assert cli.main(["coverage", "--hits", str(tmp_path / "a.json"), str(tmp_path / "b.json"), "--write", str(out)]) == 0
+    combined = json.loads(out.read_text())["cells"]["gws"]
+    assert f"{policy}|{cell}" not in combined["cells_unhit"]
+    assert all(item["cell"] != f"{policy}|{cell}" for item in combined["cells_thin"])  # 30 + 25 reaches the target
+
+
+def test_shipped_unreachable_list_is_valid_and_names_catalogue_cells() -> None:
+    from scuba_parity import coverage
+    path = ROOT / "scripts" / "scuba-parity-unreachable.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    cells = coverage.load_unreachable(document)
+    known = {f"{p}|{c}" for provider in ("m365", "gws") for p, cs in coverage.catalogue_cells(provider).items() for c in cs}
+    assert set(cells) <= known
+
+
+# ScubaGear's PowerShell export providers live in the pinned upstream checkout, not in this repository.
+_UPSTREAM_MODULES = {"ExportAADProvider.psm1", "ExportSecuritySuiteProvider.psm1", "ExportPowerPlatformProvider.psm1"}
+
+
+def _rule_sources(reason: str) -> list[tuple[str, list[int]]]:
+    import re
+    found = []
+    for match in re.finditer(r"([\w/.-]+\.(?:py|psm1))(?::([\d,\- ]+\d))?", reason):
+        lines = [int(n) for n in re.findall(r"\d+", match.group(2) or "")]
+        found.append((match.group(1), lines))
+    return found
+
+
+def test_every_unreachable_cell_cites_a_rule_line_that_exists() -> None:
+    """Each claimed unreachable cell names the rule line that cannot produce it: a file of this repository (a full
+    path, or a module name under src/ that resolves) at lines the file holds, or a pinned ScubaGear export provider."""
+    from scuba_parity import coverage
+    document = json.loads((ROOT / "scripts" / "scuba-parity-unreachable.json").read_text(encoding="utf-8"))
+    cells = coverage.load_unreachable(document)
+    assert (len(cells), sum(c.startswith("GWS.") for c in cells), sum(c.startswith("MS.") for c in cells)) == (325, 176, 149)
+    sources = {path.name: [] for path in (ROOT / "src").rglob("*.py")}
+    for path in (ROOT / "src").rglob("*.py"):
+        sources[path.name].append(path)
+    unexplained = []
+    for entry in document["cells"]:
+        cited = _rule_sources(entry["reason"])
+        ok = bool(cited) and any(lines for _, lines in cited)
+        for name, lines in cited:
+            if Path(name).name in _UPSTREAM_MODULES:
+                continue
+            candidates = [ROOT / name] if "/" in name else sources.get(name, [])
+            sizes = [len(p.read_text(encoding="utf-8").splitlines()) for p in candidates if p.is_file()]
+            if not sizes or (lines and not any(max(lines) <= size for size in sizes)):
+                ok = False
+        if not ok:
+            unexplained.append(entry["cell"])
+    assert unexplained == []

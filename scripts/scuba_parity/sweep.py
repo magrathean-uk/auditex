@@ -702,7 +702,7 @@ def scubagear_rego(path: Path) -> Path:
     raise ValueError("no ScubaGear Rego directory under the given checkout")
 
 
-def m365_upstream(opa: Path, checkout: Path) -> Callable[[list[Views]], list[dict[str, Theirs] | Failure]]:
+def m365_upstream(opa: Path, checkout: Path, now_ns: int | None = None) -> Callable[[list[Views]], list[dict[str, Theirs] | Failure]]:
     from auditex.scubagear_prune_proof import REGO_SHA256
     from scuba_parity.opa_batch import evaluate
     rego = scubagear_rego(checkout)
@@ -713,14 +713,15 @@ def m365_upstream(opa: Path, checkout: Path) -> Callable[[list[Views]], list[dic
         per_tenant: list[list[dict[str, Any]]] = [[] for _ in exports]
         for package, filename in M365_PACKAGES.items():
             for rows, found in zip(per_tenant, evaluate(opa, package, [rego / f"{filename}.rego", rego / "Utils"],
-                                                        exports), strict=True):
+                                                        exports, now_ns=now_ns), strict=True):
                 rows.extend(found)
         return [theirs_from_rows(rows, "m365") for rows in per_tenant]
 
     return call
 
 
-def gws_upstream(opa: Path, checkout: Path, venv: Path) -> Callable[[list[Views]], list[dict[str, Theirs] | Failure]]:
+def gws_upstream(opa: Path, checkout: Path, venv: Path,
+                 now_ns: int | None = None) -> Callable[[list[Views]], list[dict[str, Theirs] | Failure]]:
     from scuba_parity import goggles_driver as driver
     from scuba_parity.pins import GOGGLES_REGO_SHA256
     _verify_digests(checkout / "scubagoggles" / "rego", GOGGLES_REGO_SHA256)
@@ -731,7 +732,7 @@ def gws_upstream(opa: Path, checkout: Path, venv: Path) -> Callable[[list[Views]
         good = [i for i, p in enumerate(providers) if "driver_error" not in p]
         # One Rego fault (an eval_conflict_error on a tenant's tied events) must not fail the batch, and the driver is
         # not rerun for it: bisect over the Rego step only, so the one tenant is a Failure and the rest are judged.
-        rows = bisect(lambda part: driver.evaluate_rego(opa, checkout, part), [providers[i] for i in good])
+        rows = bisect(lambda part: driver.evaluate_rego(opa, checkout, part, now_ns=now_ns), [providers[i] for i in good])
         out: list[dict[str, Theirs] | Failure] = [
             Failure("driver: " + error_shape(str(p["driver_error"]))) if "driver_error" in p else Failure("") for p in providers]
         for i, per_product in zip(good, rows, strict=True):
@@ -798,13 +799,15 @@ def real_backends(provider: str, spec: ParitySpec, *, opa: Path, scubagear: Path
                   scubagoggles: Path | None = None, goggles_venv: Path | None = None,
                   render: Callable[[TenantModel], Views] | None = None) -> Backends:
     from scuba_parity import assess
+    from scuba_parity.opa_batch import as_of_ns
+    now_ns = as_of_ns(spec.as_of)  # upstream reads the clock at the spec's as-of, as our side does (plan D8)
     if provider == "m365":
         if scubagear is None:
             raise ValueError("Microsoft 365 needs the pinned ScubaGear checkout")
         from azure_tenant_audit.scuba_assessment import policy_catalogue
         from azure_tenant_audit.value_rules import catalogue as rules
         policies = tuple(sorted(policy_catalogue()["policies"]))
-        upstream = m365_upstream(opa, scubagear)
+        upstream = m365_upstream(opa, scubagear, now_ns)
 
         def ours(model: TenantModel, views: Views) -> Verdicts:
             return assess.assess_export(views.export)
@@ -818,7 +821,7 @@ def real_backends(provider: str, spec: ParitySpec, *, opa: Path, scubagear: Path
             raise ValueError("Google Workspace needs the pinned ScubaGoggles checkout and the driver venv")
         from azure_tenant_audit.value_rules import gws as rules
         policies = tuple(rules.policy_ids())
-        upstream = gws_upstream(opa, scubagoggles, goggles_venv)
+        upstream = gws_upstream(opa, scubagoggles, goggles_venv, now_ns)
 
         def ours(model: TenantModel, views: Views) -> Verdicts:
             return assess.assess_gws_sections(model.sections)

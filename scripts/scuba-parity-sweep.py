@@ -81,8 +81,15 @@ def build_parser() -> argparse.ArgumentParser:
                         help="write a minimised reproducer for the N largest open clusters of each provider")
     report.add_argument("--minimise-tests", type=int, default=150, help="pipeline runs allowed per reproducer")
     report.add_argument("--rego-coverage", action="store_true", help="measure Rego line coverage on a 1%% sample")
-    report.add_argument("--unreachable", type=Path, help="JSON list of 'policy|verdict/reason' cells known unreachable")
+    report.add_argument("--unreachable", type=Path,
+                        help="cells known unreachable: scripts/scuba-parity-unreachable.json (or a JSON list of "
+                             "'policy|verdict/reason' strings)")
     report.add_argument("--strict", action="store_true", help="exit 1 when any item is open")
+    combine = commands.add_parser("coverage", allow_abbrev=False,
+                                  help="cell coverage over several reports' cell-hits.json (pass 1 plus pass 2, plan D6)")
+    combine.add_argument("--hits", type=Path, nargs="+", required=True, help="cell-hits.json files written by report")
+    combine.add_argument("--unreachable", type=Path, help="the unreachable list (scripts/scuba-parity-unreachable.json)")
+    combine.add_argument("--write", type=Path, required=True, help="the combined coverage JSON to write")
     tools(report)
     return parser
 
@@ -120,7 +127,7 @@ def pins() -> dict[str, str]:
     from auditex.scubagear_prune_proof import REGO_SHA256
     table = json.dumps({"gear": sorted(REGO_SHA256.items()), "goggles": sorted(GOGGLES_REGO_SHA256.items())})
     return {"scubagear": SCUBAGEAR_COMMIT[:12], "scubagoggles": SCUBAGOGGLES_COMMIT[:8], "opa": OPA_VERSION,
-            "rego_sha256": hashlib.sha256(table.encode()).hexdigest()[:16]}
+            "rego_sha256": hashlib.sha256(table.encode()).hexdigest()[:16], "upstream_clock": "spec as_of 12:00 UTC"}
 
 
 def _need(value: Path | None, what: str) -> Path:
@@ -196,12 +203,15 @@ def rego_lines(provider: str, spec: Any, args: argparse.Namespace, backends: swe
     pools = load_pools(spec.provider)
     views = _regenerated(spec, list(range(0, spec.count, SAMPLE_EVERY)), pools, backends)
     opa = _need(args.opa, "OPA")
+    from scuba_parity.opa_batch import as_of_ns
+    now_ns = as_of_ns(spec.as_of)
     parts = []
     if provider == "m365":
         rego = sweep.scubagear_rego(_need(args.scubagear, "the ScubaGear checkout"))
         exports = [v.export for v in views]
         for package, filename in sweep.M365_PACKAGES.items():
-            parts.append(coverage.rego_coverage(opa, package, [rego / f"{filename}.rego", rego / "Utils"], exports))
+            parts.append(coverage.rego_coverage(opa, package, [rego / f"{filename}.rego", rego / "Utils"], exports,
+                                                now_ns=now_ns))
     else:
         from scuba_parity import goggles_driver as driver
         checkout = _need(args.scubagoggles, "the ScubaGoggles checkout")
@@ -211,7 +221,7 @@ def rego_lines(provider: str, spec: Any, args: argparse.Namespace, backends: swe
         rego = checkout / "scubagoggles" / "rego"
         for product in driver.PRODUCTS:
             parts.append(coverage.rego_coverage(opa, product, [rego / f"{product.capitalize()}.rego", rego / "Utils.rego"],
-                                                providers))
+                                                providers, now_ns=now_ns))
     return {**coverage.merge_rego(parts), "tenants": len(views)}
 
 
@@ -226,10 +236,10 @@ def report_command(args: argparse.Namespace) -> int:
     unreachable = []
     if args.unreachable:
         try:
-            unreachable = json.loads(args.unreachable.read_text(encoding="utf-8"))
+            unreachable = coverage.load_unreachable(json.loads(args.unreachable.read_text(encoding="utf-8")))
         except (OSError, ValueError):
             raise SweepError("the unreachable list cannot be read") from None
-    aggregates, specs, all_clusters, cells_cov, rego_cov = {}, {}, [], {}, {}
+    aggregates, specs, all_clusters, cells_cov, rego_cov, cell_hits = {}, {}, [], {}, {}, {}
     headers = {}
     for path in runs:
         header = json.loads(path.read_text(encoding="utf-8"))
@@ -262,6 +272,7 @@ def report_command(args: argparse.Namespace) -> int:
         all_clusters.extend({**item, "provider": provider} for item in found)
         cells_cov[provider] = coverage.cell_coverage(aggregates[provider]["cells"], coverage.catalogue_cells(provider),
                                                      unreachable)
+        cell_hits[provider] = coverage.cell_hits(aggregates[provider]["cells"])
         if args.rego_coverage:
             spec = parse_parity_spec(header["spec"])
             rego_cov[provider] = rego_lines(provider, spec, args, make_backends(provider, spec, args))
@@ -275,6 +286,7 @@ def report_command(args: argparse.Namespace) -> int:
     document = summary.summarise(aggregates, pins=pins(), specs=specs, coverage=brief, harness_clusters=harness)
     _json_write(args.out / "clusters.json", all_clusters)
     _json_write(args.out / "coverage.json", {"cells": cells_cov, "rego": rego_cov})
+    _json_write(args.out / "cell-hits.json", cell_hits)
     _json_write(args.out / "summary.json", document)
     (args.out / "summary.md").write_text(summary.render_markdown(document), encoding="utf-8")
     opened = sum(block["headline"]["open"] + block["harness_failures"] + block["lane_b"]["differences"]
@@ -282,6 +294,37 @@ def report_command(args: argparse.Namespace) -> int:
     print(json.dumps({"providers": sorted(aggregates), "clusters": len(all_clusters), "open": opened,
                       "publishable": all(b["publishable"] for b in document["providers"].values())}, sort_keys=True))
     return 1 if args.strict and opened else 0
+
+
+def coverage_command(args: argparse.Namespace) -> int:
+    """Cell coverage of several runs together: hits add up per (policy, cell) across the given cell-hits.json files."""
+    unreachable = []
+    if args.unreachable:
+        try:
+            unreachable = coverage.load_unreachable(json.loads(args.unreachable.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            raise SweepError("the unreachable list cannot be read") from None
+    totals: dict[str, dict[str, int]] = {}
+    for path in args.hits:
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise SweepError(f"cannot read {path.name}") from None
+        for provider, hits in document.items():
+            held = totals.setdefault(provider, {})
+            for key, count in hits.items():
+                held[key] = held.get(key, 0) + int(count)
+    result = {}
+    for provider, hits in sorted(totals.items()):
+        nested: dict[str, dict[str, Any]] = {}
+        for key, count in hits.items():
+            policy, cell = key.split("|", 1)
+            nested.setdefault(policy, {})[cell] = {"-": {"hits": count}}
+        listed = [cell for cell in unreachable if cell.startswith("GWS.") == (provider == "gws")]
+        result[provider] = coverage.cell_coverage(nested, coverage.catalogue_cells(provider), listed)
+    _json_write(args.write, {"runs": [path.name for path in args.hits], "cells": result})
+    print(json.dumps({p: summary.coverage_brief(c) for p, c in result.items()}, sort_keys=True))
+    return 0
 
 
 def _sections_of(provider: str) -> dict[str, list[str]]:
@@ -297,7 +340,8 @@ def _sections_of(provider: str) -> dict[str, list[str]]:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return run_command(args) if args.command == "run" else report_command(args)
+        commands = {"run": run_command, "report": report_command, "coverage": coverage_command}
+        return commands[args.command](args)
     except (SweepError, ValueError) as exc:
         print(f"scuba-parity-sweep: {exc}", file=sys.stderr)
         return 2

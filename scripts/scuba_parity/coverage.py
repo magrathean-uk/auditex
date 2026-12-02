@@ -10,6 +10,7 @@ Rego: ``opa eval --coverage`` on a sample of the tenants, per package, as the co
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
@@ -33,38 +34,74 @@ def catalogue_cells(provider: str) -> dict[str, set[str]]:
     return out
 
 
+_CELL = re.compile(r"(?:MS|GWS)\.[A-Z0-9]+\.[0-9]+\.[0-9]+v[0-9]+\|(?:met|not_met|not_applicable|not_assessed)/[a-z0-9_]+")
+
+
+def load_unreachable(document: Any) -> list[str]:
+    """The cells of an unreachable list: ``scripts/scuba-parity-unreachable.json`` (``{"cells": [{"cell", "reason"}]}``,
+    every cell with the rule line that cannot produce it) or a bare list of cell strings. Raises ``ValueError``."""
+    items = document.get("cells") if isinstance(document, dict) else document
+    if not isinstance(items, list):
+        raise ValueError("unreachable: expected a list of cells")
+    cells = []
+    for item in items:
+        if isinstance(item, dict):
+            if set(item) != {"cell", "reason"} or not isinstance(item["reason"], str) or not item["reason"].strip():
+                raise ValueError("unreachable: each entry needs a cell and a reason")
+            item = item["cell"]
+        if not isinstance(item, str) or not _CELL.fullmatch(item):
+            raise ValueError("unreachable: a cell is written policy|verdict/reason_code")
+        cells.append(item)
+    if len(set(cells)) != len(cells):
+        raise ValueError("unreachable: a cell is listed twice")
+    return cells
+
+
+def cell_hits(cells: dict[str, Any]) -> dict[str, int]:
+    """``{"policy|verdict/reason": hits}`` from an aggregate's ``cells`` mapping (every CISA class and category)."""
+    return {f"{policy}|{cell}": sum(n for by_category in by_class.values() for n in by_category.values())
+            for policy, by_cell in sorted(cells.items()) for cell, by_class in sorted(by_cell.items())}
+
+
 def cell_coverage(cells: dict[str, Any], catalogue: dict[str, set[str]], unreachable: Iterable[str] = ()) -> dict[str, Any]:
-    """Hits per (policy, cell) from an aggregate's ``cells`` mapping, against the catalogue."""
+    """Hits per (policy, cell) from an aggregate's ``cells`` mapping, against the catalogue. A listed cell is neither
+    unhit nor thin; one that a judgement hits anyway is reported in ``cells_unreachable_hit`` with its count (its
+    listing says which tenant shape reaches it, a vector value no real export writes, or it is a wrong listing)."""
     hits: dict[str, dict[str, int]] = {}
-    for policy, by_cell in cells.items():
-        for cell, by_class in by_cell.items():
-            total = sum(n for by_category in by_class.values() for n in by_category.values())
-            hits.setdefault(policy, {})[cell] = total
+    for key, total in cell_hits(cells).items():
+        policy, cell = key.split("|", 1)
+        hits.setdefault(policy, {})[cell] = total
     skip = set(unreachable)
     unhit, thin, off = [], [], []
     for policy in sorted(catalogue):
         for cell in sorted(catalogue[policy]):
             count = hits.get(policy, {}).get(cell, 0)
             key = f"{policy}|{cell}"
-            if count == 0 and key not in skip:
+            if key in skip:
+                continue
+            if count == 0:
                 unhit.append(key)
-            elif 0 < count < TARGET_HITS:
+            elif count < TARGET_HITS:
                 thin.append({"cell": key, "hits": count})
     for policy in sorted(hits):
         for cell in sorted(hits[policy]):
             if cell not in catalogue.get(policy, set()):
                 off.append({"cell": f"{policy}|{cell}", "hits": hits[policy][cell]})
+    # A cell listed unreachable that a judgement hit is a wrong listing: reported, so the list is corrected.
+    contradicted = [{"cell": key, "hits": hits[key.split("|", 1)[0]][key.split("|", 1)[1]]} for key in sorted(skip)
+                    if hits.get(key.split("|", 1)[0], {}).get(key.split("|", 1)[1], 0)]
     listed = sum(len(c) for c in catalogue.values())
     reached = sum(1 for p, cs in catalogue.items() for c in cs if hits.get(p, {}).get(c, 0) > 0)
     return {"target_hits": TARGET_HITS, "catalogue_cells": listed, "cells_hit": reached,
             "cells_unhit": unhit, "cells_thin": thin, "cells_off_catalogue": off,
-            "cells_unreachable": sorted(skip)}
+            "cells_unreachable": sorted(skip), "cells_unreachable_hit": contradicted}
 
 
 def rego_coverage(opa: Path, package: str, rego_paths: list[Path], tenants: list[dict], *,
-                  v0_compatible: bool = False, timeout: int = 300) -> dict[str, Any]:
+                  v0_compatible: bool = False, timeout: int = 300, now_ns: int | None = None) -> dict[str, Any]:
     """``{"files": {name: {"covered", "total"}}, "covered", "total"}`` for one batched evaluation of ``package``."""
-    query = f"[rows | tenant := input.tenants[_]; rows := data.{package}.tests with input as tenant]"
+    from scuba_parity.opa_batch import clock
+    query = f"[rows | tenant := input.tenants[_]; rows := data.{package}.tests with input as tenant{clock(now_ns)}]"
     command = [str(opa), "eval", "--coverage", "--format", "json", "--stdin-input"]
     if v0_compatible:
         command.append("--v0-compatible")
@@ -80,12 +117,13 @@ def rego_coverage(opa: Path, package: str, rego_paths: list[Path], tenants: list
         good = []
         for tenant in tenants:
             try:
-                evaluate(opa, package, rego_paths, [tenant], v0_compatible=v0_compatible, timeout=timeout)
+                evaluate(opa, package, rego_paths, [tenant], v0_compatible=v0_compatible, timeout=timeout, now_ns=now_ns)
             except RuntimeError:
                 continue
             good.append(tenant)
         if good and len(good) < len(tenants):
-            return rego_coverage(opa, package, rego_paths, good, v0_compatible=v0_compatible, timeout=timeout)
+            return rego_coverage(opa, package, rego_paths, good, v0_compatible=v0_compatible, timeout=timeout,
+                                 now_ns=now_ns)
     if proc.returncode:
         raise RuntimeError(f"OPA coverage failed: {(proc.stderr or proc.stdout).strip()[:300]}")
     files = json.loads(proc.stdout)["coverage"]["files"]
