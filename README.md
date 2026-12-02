@@ -62,6 +62,8 @@ pipx install --force "auditex[google,mcp]"
 extras named on its last install. On a computer without Auditex yet, `pipx install "auditex[google,mcp]"` installs
 it with the extras in one step.
 
+First report with no access grant: `auditex demo --no-pause`, then `auditex report verify-pack outputs/demo/customer-pack` (the report is `outputs/demo/customer-pack/report.md`). The [install guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/install-guide.md#first-report-in-five-commands) shows the whole route, including the Google offline run and WSL2.
+
 Upgrade with `pipx upgrade auditex`. The [install guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/install-guide.md) walks through every step on
 each system, from installing Python and pipx to a first offline run, upgrading, uninstalling and troubleshooting.
 

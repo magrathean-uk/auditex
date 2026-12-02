@@ -12,6 +12,37 @@ auditex --version
 auditex doctor
 ```
 
+## First report in five commands
+
+This is the whole route from nothing to a verified report. It uses a fictional company replayed offline: no
+access grant, no tenant, no credentials and no local model. Run it in an empty folder (on Windows, inside the WSL2
+Ubuntu window, never PowerShell; Step 1 sets WSL2 up).
+
+```bash
+pipx install auditex
+auditex doctor
+auditex demo --no-pause
+ls outputs/demo/customer-pack/report.md
+auditex report verify-pack outputs/demo/customer-pack
+```
+
+The demo ends by printing `Pack written: <folder>/outputs/demo/customer-pack  (22 files checked)` and the
+explorer address `file://<folder>/outputs/demo/explorer.html`. The report is `report.md` inside that pack folder;
+the pack also holds `handoff.md` and `checksums.sha256`. `verify-pack` prints JSON that includes
+`"valid": true`, `"issue_count": 0` and `"checked_file_count": 22`, and exits 0.
+
+The Google Workspace equivalent also runs offline, on the built-in sample, and needs no extra:
+
+```bash
+auditex google run --offline
+```
+
+It prints nothing on success and writes `outputs/google/google-workspace-run_<date>_<time>/` with `summary.md`
+and `validation.json`.
+
+A run can be incomplete: a partial run means some reads were blocked or skipped, and every rule that could not
+be judged from complete data is reported as `not_assessed`, never as a pass.
+
 The rest of this guide explains each step, what you should see, and what to do when something goes wrong.
 
 ## What you need
