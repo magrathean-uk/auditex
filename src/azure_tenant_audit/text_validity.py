@@ -6,6 +6,10 @@ sample, each collector's payload, the raw, chunk and export records): every lone
 replacement character, and the rest of the value is unchanged. A high and a low surrogate side by side are one valid
 character and are joined into it, not replaced. A repaired dictionary key never overwrites another entry: when its
 repaired name is taken it gets a ``~2``, ``~3`` suffix.
+
+With ``escape=True`` (the Google Workspace runs) each lone surrogate becomes a visible escape of its code point,
+``<U+D800>``, instead of U+FFFD, so two raw values that differ only in their lone surrogates (``cal\\ud800`` and
+``cal\\ud801``) stay two distinct values after repair: ids, record keys, joins and findings never merge them.
 """
 from __future__ import annotations
 
@@ -17,10 +21,17 @@ _SURROGATE = re.compile("[\ud800-\udfff]")
 _PAIR_OR_LONE = re.compile("([\ud800-\udbff][\udc00-\udfff])|[\ud800-\udfff]")
 
 
-def valid_text(value: Any) -> tuple[Any, int]:
-    """``value`` with each lone surrogate in its strings and keys replaced by U+FFFD, and how many were replaced.
+def surrogate_escape(code_point: int) -> str:
+    """The visible, reversible text written for one lone surrogate under ``escape=True``: ``<U+D800>``."""
+    return f"<U+{code_point:04X}>"
 
-    JSON-shaped values only (dicts, lists, tuples, strings, scalars). An unchanged container is returned as itself.
+
+def valid_text(value: Any, *, escape: bool = False) -> tuple[Any, int]:
+    """``value`` with each lone surrogate in its strings and keys replaced, and how many were replaced.
+
+    A lone surrogate becomes U+FFFD, or with ``escape`` its visible escape ``<U+D800>`` (distinct raw values stay
+    distinct). JSON-shaped values only (dicts, lists, tuples, strings, scalars). An unchanged container is returned
+    as itself.
     """
     count = 0
 
@@ -35,7 +46,7 @@ def valid_text(value: Any) -> tuple[Any, int]:
             if pair:
                 return chr(0x10000 + ((ord(pair[0]) - 0xD800) << 10) + (ord(pair[1]) - 0xDC00))
             count += 1
-            return REPLACEMENT
+            return surrogate_escape(ord(match.group(0))) if escape else REPLACEMENT
         return _PAIR_OR_LONE.sub(one, text)
 
     def walk(item: Any) -> Any:
@@ -70,8 +81,17 @@ def valid_text(value: Any) -> tuple[Any, int]:
     return walk(value), count
 
 
-def lone_surrogate_note(count: int) -> str:
-    """The plain-words data-quality note for ``count`` replaced characters."""
-    noun = "character" if count == 1 else "characters"
-    return (f"{count} invalid {noun} in tenant text (lone UTF-16 surrogates) replaced with the Unicode replacement "
-            "character U+FFFD before the evidence was saved; the rest of each value is unchanged.")
+def lone_surrogate_note(count: int, escaped: int = 0) -> str:
+    """The plain-words data-quality note for ``count`` replaced characters, ``escaped`` of them as ``<U+D800>``."""
+    replaced = count - escaped
+    parts = []
+    if replaced > 0:
+        noun = "character" if replaced == 1 else "characters"
+        parts.append(f"{replaced} invalid {noun} in tenant text (lone UTF-16 surrogates) replaced with the Unicode "
+                     "replacement character U+FFFD before the evidence was saved; the rest of each value is unchanged.")
+    if escaped > 0:
+        noun = "character" if escaped == 1 else "characters"
+        parts.append(f"{escaped} invalid {noun} in tenant text (lone UTF-16 surrogates) written as a visible escape of "
+                     "the code point, such as <U+D800>, before the evidence was saved, so values that differed only "
+                     "there stay distinct; the rest of each value is unchanged.")
+    return " ".join(parts)

@@ -903,8 +903,9 @@ def run_google_offline(
     ), ids)
     writer = AuditWriter(out, tenant_name=config.tenant_name, run_name=config.run_name)
     # Tenant text is made valid once, here, as the live run does for each collector payload: a lone UTF-16 surrogate
-    # becomes U+FFFD before any id, record key, finding id or evidence ref is derived from it, so they all agree.
-    sample = writer.valid_text(sample)
+    # becomes its visible escape (``<U+D800>``) before any id, record key, finding id or evidence ref is derived from
+    # it, so they all agree, and two ids that differ only there stay two ids (never one U+FFFD form that merges them).
+    sample = writer.valid_text(sample, escape=True)
     writer.log_event(
         "run.started",
         "Google Workspace offline run started",
@@ -1103,9 +1104,11 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         # A list read that failed, was cut or held unreadable rows is marked on its raw section too, so an offline
         # replay, compare or drift of the raw evidence sees the same gap as this run (LIVE-FIX-6 B1a).
         payload, changed = ids.evidence(mark_incomplete_sections(name, output.result.payload, output.coverage_rows))
-        payload = writer.valid_text(payload)
-        rows = writer.valid_text(ids.scrub(output.coverage_rows))
-        row = writer.valid_text(ids.scrub(dict(output.result_row)))
+        # The same repair as the offline sample's: a lone surrogate becomes its visible escape, so distinct raw ids
+        # stay distinct in the payload and in the coverage rows that name them.
+        payload = writer.valid_text(payload, escape=True)
+        rows = writer.valid_text(ids.scrub(output.coverage_rows), escape=True)
+        row = writer.valid_text(ids.scrub(dict(output.result_row)), escape=True)
         if changed:
             rows.append(withheld_coverage_row(name))
             row["coverage_rows"] = len(rows)

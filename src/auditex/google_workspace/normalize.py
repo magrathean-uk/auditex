@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -1290,6 +1291,8 @@ def build_google_normalized_snapshot(
     bounded_samples = bounded_sample_records(coverage_rows, collector_payloads)
     if bounded_samples:
         sections[BOUNDED_SAMPLE_SECTION] = bounded_samples
+    # Repeated records collapse and colliding ones are kept apart before anything is counted (GWS-R2).
+    sections = {name: _distinct_record_keys(name, records) for name, records in sections.items()}
     object_counts = {name: len(records) for name, records in sections.items()}
     status_counts = Counter(str(row.get("status") or "unknown") for row in result_rows if isinstance(row, dict))
     truncated_sections = sorted({f"{item['collector']}.{item['list']}" for item in truncations})
@@ -1339,37 +1342,56 @@ def build_google_normalized_snapshot(
     normalized: dict[str, dict[str, Any]] = {"snapshot": snapshot}
     for name, records in sections.items():
         if records:
-            normalized[name] = {"kind": name, "records": _distinct_record_keys(name, records)}
+            normalized[name] = {"kind": name, "records": records}
     return normalized
 
 
 def _distinct_record_keys(section: str, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """``records`` with no two sharing a record key, every record kept (GWS-R2).
+    """``records`` with no two sharing a record key (GWS-R2).
 
     Google can return one id twice in a list (a repeated user, group or Drive file id). The evidence index holds one
     row per record key, so a repeat would leave a finding's evidence ref pointing at the wrong record and the bundle
-    failing its contract. As a repaired text key is kept apart (``text_validity``), the second and later holders of a
-    key get the first free ``~2``, ``~3`` suffix on their key and id; a suffix never lands on a key another record
-    already holds. The key is the one the contract check reads (``key``, then ``id`` and the other fallbacks).
+    failing its contract. The key is the one the contract check reads (``key``, then ``id`` and the other fallbacks).
+
+    - A record identical to an earlier one (same key, same content: a replayed row) is the same evidence and is kept
+      once, so no count (super admins, users, files) is inflated by the repeat.
+    - Records that share a key but differ are all kept. Which one keeps the bare key, and the suffix each other one
+      gets on its ``key`` and ``id``, follow from the records' content, never from their order in the list: the
+      record whose canonical content digest sorts first keeps the bare key, each other gets ``~`` and the first eight
+      hex characters of its digest (longer if that key is already held). Reordering the list changes no key, finding
+      id or evidence ref, so compare and drift see no change.
     """
     keys = [_record_key_for_check(record, section, index) for index, record in enumerate(records)]
     if len(set(keys)) == len(keys):
         return records
-    taken = set(keys)
-    seen: set[str] = set()
-    out: list[dict[str, Any]] = []
+    holders: dict[str, list[tuple[str, int]]] = {}
+    unique: list[tuple[str, dict[str, Any]]] = []
     for record, key in zip(records, keys, strict=True):
-        if key not in seen:
-            seen.add(key)
-            out.append(record)
+        digest = _record_digest(record)
+        if any(seen == digest for seen, _ in holders.get(key, [])):
             continue
-        suffix = 2
-        while f"{key}~{suffix}" in taken:
-            suffix += 1
-        taken.add(f"{key}~{suffix}")
-        seen.add(f"{key}~{suffix}")
-        distinct = {**record, "key": f"{key}~{suffix}"}
-        if distinct.get("id") not in (None, ""):
-            distinct["id"] = f"{distinct['id']}~{suffix}"
-        out.append(distinct)
-    return out
+        holders.setdefault(key, []).append((digest, len(unique)))
+        unique.append((key, record))
+    taken = {key for key, _ in unique}
+    renamed: dict[int, dict[str, Any]] = {}
+    for key, group in holders.items():
+        if len(group) < 2:
+            continue
+        for digest, position in sorted(group)[1:]:
+            width = 8
+            while f"{key}~{digest[:width]}" in taken and width < len(digest):
+                width += 4
+            suffix = digest[:width]
+            taken.add(f"{key}~{suffix}")
+            record = unique[position][1]
+            distinct = {**record, "key": f"{key}~{suffix}"}
+            if distinct.get("id") not in (None, ""):
+                distinct["id"] = f"{distinct['id']}~{suffix}"
+            renamed[position] = distinct
+    return [renamed.get(position, record) for position, (_, record) in enumerate(unique)]
+
+
+def _record_digest(record: dict[str, Any]) -> str:
+    """The SHA-256 of a record's canonical JSON (sorted keys), the content that orders and names colliding records."""
+    text = json.dumps(record, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
+    return sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
