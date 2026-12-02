@@ -90,3 +90,13 @@ A run that never collected any breach evidence carries no block.
 
 Breach findings use stable ids, so a waiver clears a legitimate case for good (a planned credential rotation, an expected
 backup tool, a new IT administrator). The signal then reads `clear` or `found` on the remaining findings.
+
+## Synthetic proof
+
+`scripts/breach-proof.py` replays a generated synthetic corpus offline and scores each tenant against the generator's
+labels. A gap variant passes only when the named signal row exists in the sweep block and reads the labelled status
+and reason (`partial` or `not_assessed`); a missing row, `clear`, `found` or a different status or reason fails the
+proof as a gap mismatch. The earlier "236/236" figure (236 of 236 planted signals found, 109 gap reads reading partial
+or not assessed) is a historical measurement taken with the older scorer, which passed any gap whose status was not
+`clear`, so a deleted signal row could pass. It was not re-run against the whole corpus with the stricter scorer, and it
+does not prove that every unknown is handled.
