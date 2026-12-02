@@ -1,6 +1,7 @@
 """Write local evidence to private files through admitted descriptors."""
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from collections.abc import Callable
@@ -86,7 +87,7 @@ def _write_private(path: str | Path, emit: Callable[[int], None], *, no_clobber:
                 if not _safe_directory(os.fstat(parent)) or temporary.parent != target.parent:
                     raise UnsafeRunFileError("output")
                 temp_name = temporary.name
-                flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
+                flags = (os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
                          | getattr(os, "O_CLOEXEC", 0))
                 fd = os.open(temp_name, flags, PRIVATE_FILE_MODE, dir_fd=parent)
                 created = True
@@ -95,7 +96,22 @@ def _write_private(path: str | Path, emit: Callable[[int], None], *, no_clobber:
                 emit(fd)
                 context._check_file(os.fstat(fd), "output", None)
                 if no_clobber:
-                    os.link(temp_name, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                    try:
+                        os.link(temp_name, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                    except OSError as error:
+                        if error.errno not in {errno.EPERM, errno.ENOTSUP, errno.EXDEV, errno.EOPNOTSUPP}:
+                            raise
+                        # Exclusive creation refuses a racing file, but exposes the copy in progress.
+                        destination = os.open(name, flags, PRIVATE_FILE_MODE, dir_fd=parent)
+                        try:
+                            context._check_file(os.fstat(destination), "output", None)
+                            os.fchmod(destination, PRIVATE_FILE_MODE)
+                            os.lseek(fd, 0, os.SEEK_SET)
+                            while data := os.read(fd, 1024 * 1024):
+                                _write_all(destination, data)
+                            context._check_file(os.fstat(destination), "output", None)
+                        finally:
+                            os.close(destination)
                     os.unlink(temp_name, dir_fd=parent)
                     created = False
                 else:
@@ -136,7 +152,7 @@ def _write_private(path: str | Path, emit: Callable[[int], None], *, no_clobber:
 
 
 def write_private_bytes(path: str | Path, data: bytes, *, no_clobber: bool = False) -> Path:
-    """Atomically write to an admitted destination, refusing links and private identities."""
+    """Write privately; no-clobber publication can be non-atomic without hard links."""
     return _write_private(path, lambda fd: _write_all(fd, data), no_clobber=no_clobber)
 
 

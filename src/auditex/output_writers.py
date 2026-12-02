@@ -93,15 +93,13 @@ _NOTIFY_VIA = "auditex.notify:send_notification"
 SINK_INVENTORY: tuple[SinkEntry, ...] = (
     # -- routed through the redaction ---------------------------------------------------------------------------
     SinkEntry("auditex.reporting:render_report", "profiled", "local report by default; built-in exporters select shareable", "auditex.reporting:preview_report"),
-    SinkEntry("auditex.reporting:_write_text_artifact", "routed", "every generated customer-pack file", "auditex.reporting:_write_text_artifact"),
-    SinkEntry("auditex.reporting:_copy_source_artifact", "routed", "every source artifact is a redacted derivative (run-manifest.json made pack-relative, the other JSON files under customer_pack with the run's pseudonym key, and with a keyless run's temporary key each gains the pseudonym_notice); the hash manifest is copied only when redaction leaves it unchanged; operator-inputs/ is never copied", "auditex.reporting:_copy_source_artifact"),
-    SinkEntry("auditex.reporting:write_enterprise_handoff_pack", "routed", "pack manifest", "auditex.reporting:write_enterprise_handoff_pack"),
     SinkEntry("auditex.cli:_emit_report_payload", "routed", "report payload files and stdout", "auditex.cli:_emit_report_payload"),
     SinkEntry("auditex.notify:_send_webhook", "routed", "webhook body: the payload is the redacted envelope", _NOTIFY_VIA),
     SinkEntry("auditex.notify:_send_smtp", "routed", "e-mail body: the payload is the redacted envelope", _NOTIFY_VIA),
     SinkEntry("auditex.notify:_send_jira", "routed", "Jira issue: the payload is the redacted envelope", _NOTIFY_VIA),
     SinkEntry("auditex.notify:_send_github", "routed", "GitHub issue: the payload is the redacted envelope", _NOTIFY_VIA),
     # -- private: operator-only files, terminal output, configuration, collection --------------------------------
+    SinkEntry("auditex.reporting:_PackRebuild._write", "private", "pack output primitive; callers supply already-redacted customer-pack content"),
     SinkEntry("auditex.notify:_jira_search_existing", "private", "GET carrying the project key and the fingerprint digest only"),
     SinkEntry("auditex.notify:_github_search_existing_issue", "private", "GET carrying the repository and the fingerprint digest only"),
     SinkEntry("auditex.google_workspace.auth:build_google_credentials", "private", "operator's Google credential file (0600)"),
