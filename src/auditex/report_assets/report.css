@@ -1,14 +1,67 @@
 /* Auditex HTML report. Names the magra-v1 tokens (magra-v1.css, embedded before this sheet);
-   no raw colour, font file or URL. The ruled-register layout is a later piece. */
+   no raw colour, font file or URL. Laid out as one ruled sheet (W17): a band with the first-reader
+   summary and four figures, then registers with rules and hairlines instead of boxes. */
 html, body { background: var(--bg); color: var(--text); }
-body { margin: 0; padding: var(--s8); font-family: var(--font-sans); font-size: var(--fs-body); line-height: var(--lh-body); font-weight: var(--fw-regular); }
-h1 { margin: 0 0 var(--s4); font-size: var(--fs-title); line-height: var(--lh-title); font-weight: var(--fw-semibold); letter-spacing: var(--track-title); }
-h2, h3 { margin: var(--s6) 0 var(--s2); font-weight: var(--fw-semibold); letter-spacing: var(--track-section); }
+body { margin: 0 auto; max-width: calc(var(--measure) * 3); padding: var(--s8) var(--pad); font-family: var(--font-sans); font-size: var(--fs-body); line-height: var(--lh-body); font-weight: var(--fw-regular); -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
+h1 { margin: 0 0 var(--s2); font-size: var(--fs-title); line-height: var(--lh-title); font-weight: var(--fw-semibold); letter-spacing: var(--track-title); text-wrap: balance; }
+h2, h3 { margin: var(--s6) 0 var(--s2); font-size: var(--fs-body); line-height: var(--lh-body); font-weight: var(--fw-semibold); letter-spacing: var(--track-section); }
+h4 { margin: var(--s3) 0 var(--s1); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: var(--fw-regular); letter-spacing: var(--track-kicker); text-transform: uppercase; color: var(--text-2); }
+p { margin: 0 0 var(--s2); }
 a { color: var(--accent); }
 :focus-visible { outline: var(--focus-w) solid var(--focus-ring); outline-offset: var(--focus-w); }
-table { border-collapse: collapse; width: 100%; margin: var(--s4) 0; }
-th, td { border: var(--rule-w) solid var(--rule); padding: var(--s2); text-align: left; vertical-align: top; }
-th { background: var(--frame); font-weight: var(--fw-semibold); }
-pre { white-space: pre-wrap; background: var(--frame); padding: var(--s4); overflow: auto; font-family: var(--font-mono); font-size: var(--fs-caption); line-height: var(--lh-caption); }
 code { font-family: var(--font-mono); }
-.report-disclaimer { color: var(--text-2); }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+
+/* Plain tables (the CE+ practice page) keep simple rules. */
+table { border-collapse: collapse; width: 100%; margin: var(--s2) 0 0; }
+th, td { border-top: var(--hairline-w) solid var(--hairline); padding: var(--s3) var(--inset); text-align: left; vertical-align: top; }
+thead th { border-top: 0; border-bottom: var(--rule-w) solid var(--rule); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: var(--fw-regular); letter-spacing: var(--track-kicker); text-transform: uppercase; color: var(--text-2); padding: var(--s2) var(--inset); }
+
+/* Band: title, disclaimer, the first-reader summary, the four figures and the facts line. */
+.band { padding-bottom: var(--s4); }
+.report-disclaimer { color: var(--text-2); max-width: var(--measure); text-wrap: pretty; }
+.first-reader { border-top: var(--rule-w) solid var(--rule); margin-top: var(--s4); }
+.first-reader h2 { margin: 0; padding: var(--s3) 0; }
+.first-reader ul { list-style: none; margin: 0; padding: 0; }
+.first-reader li { padding: var(--s2) 0; border-top: var(--hairline-w) solid var(--hairline); color: var(--text-2); max-width: calc(var(--measure) * 2); text-wrap: pretty; }
+.first-reader li strong { color: var(--text); font-weight: var(--fw-semibold); }
+.figures { display: flex; flex-wrap: wrap; gap: var(--rule-w); margin: var(--s4) 0 0; background: var(--lattice); border-block: var(--rule-w) solid var(--rule); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.figure { flex: 1 1 calc(var(--measure) / 3); display: flex; flex-direction: column; gap: var(--s1); padding: var(--s3) var(--s4); background: var(--bg); }
+.figure-label { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-2); }
+.figure-value { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1); }
+.figure-metric { font-size: var(--fs-metric); line-height: var(--lh-metric); font-weight: var(--fw-semibold); letter-spacing: var(--track-title); font-variant-numeric: tabular-nums; }
+.figure-unit { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--text-2); }
+.figure-unavailable { font-size: var(--fs-metric); line-height: var(--lh-metric); font-weight: var(--fw-semibold); color: var(--text-2); }
+.figure-note { margin: 0; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-2); }
+.facts { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s6); margin: var(--s3) 0 0; color: var(--text-2); }
+.facts strong { color: var(--text); font-weight: var(--fw-semibold); }
+
+/* Sheet: each section opens with a rule; records sit in registers separated by hairlines. */
+main > section { border-top: var(--rule-w) solid var(--rule); margin-top: var(--s6); }
+main > section > h2 { margin: 0; padding: var(--s3) 0; }
+.register { margin: 0; }
+.register td { overflow-wrap: break-word; }
+.register thead th { white-space: nowrap; }
+.register td > p:last-child { margin-bottom: 0; }
+.register-facts th[scope="row"] { width: calc(100% / 3); font-weight: var(--fw-regular); color: var(--text-2); }
+.register .register { margin: 0; }
+.register .register th, .register .register td { padding: var(--s1) var(--s2); }
+.row-title { font-weight: var(--fw-semibold); }
+.id { font-size: var(--fs-caption); line-height: var(--lh-caption); user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
+.refs { list-style: none; margin: 0; padding: 0; }
+.refs li + li { margin-top: var(--s1); }
+time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.status { font-weight: var(--fw-semibold); white-space: nowrap; }
+.status-success { color: var(--success); }
+.status-danger { color: var(--danger); }
+.status-warning { color: var(--warning); }
+.status-info { color: var(--info); }
+.status-neutral { color: var(--text-2); }
+.unavailable, .empty { color: var(--text-2); }
+
+@media print {
+  body { max-width: none; padding: 0; }
+  main > section > h2 { break-after: avoid; }
+  .register tr, .figure, .first-reader li { break-inside: avoid; }
+  thead { display: table-header-group; }
+}

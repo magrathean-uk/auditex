@@ -87,7 +87,8 @@ The pack includes:
 ## What The First Reader Sees
 
 `report.md`, and the HTML report rendered from the same run, open with a "Read this first" block, above the summary
-figures and any finding or remediation text. The Markdown and HTML say the same thing in the same words:
+figures and any finding or remediation text. In the HTML report the block is followed by four labelled figures and
+then the findings register. The Markdown and HTML say the same thing in the same words:
 
 - **Result**: `complete` (the run status is `ok`, coverage per surface is recorded and every surface was read in
   full), `complete, no findings` (an empty result from complete reads, not a skipped check), `incomplete` (some reads

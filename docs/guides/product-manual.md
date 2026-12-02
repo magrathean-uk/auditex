@@ -333,6 +333,14 @@ auditex export run html <run-dir> --output reports/client-report.html
 auditex export run json <run-dir> --output reports/client-report.json
 ```
 
+The HTML report is one ruled sheet that reads with no script and prints as it shows. The band opens with the
+"Read this first" summary, then four labelled figures (findings recorded, surfaces complete, unavailable sources,
+risk score), each with its unit apart from the number and "Unavailable" where the bundle does not record the value,
+never a zero. The findings, proof, next-action, limitation and blocker registers follow, then the summary facts and
+the reference sections. Each finding row shows its full ID and rule ID (one click selects either whole), severity
+and status as words, its evidence references (artifact and record key) and the time each source was collected. Web
+addresses appear as links whose text is the destination. The JSON, Markdown and CSV outputs keep their own layout.
+
 `auditex export run` takes the same formats (`csv`, `html`, `json`, `md`, `oscal`, `sarif`) and the same
 `--include-section` and `--exclude-section` options. Both commands refuse an unknown section name with exit status 2:
 they print "Unknown report section(s): X. Valid sections: ..." and write nothing.

@@ -580,3 +580,159 @@ def test_html_report_carries_the_same_first_reader_wording(tmp_path: Path) -> No
     ) in html_text
     assert html_text.index("Read this first") < html_text.index("<strong>Tenant:</strong>")
     assert html_text.index("Read this first") < html_text.index("Disable unapproved forwarding.")
+
+
+# W17: the HTML report as a ruled register. Literal sections in, literal markup out.
+from auditex.reporting import _render_html  # noqa: E402
+
+_REGISTER_SECTIONS = {
+    "summary": {
+        "tenant_name": "acme",
+        "overall_status": "partial",
+        "finding_count": 2,
+        "risk": {"score": 40, "grade": "high"},
+        "surface_coverage": [{"surface": "identity", "status": "complete"}, {"surface": "mail", "status": "partial"}],
+        "coverage_gaps": [{"surface": "mail", "collectors": ["google_gmail_settings"], "error_classes": ["invalid_scope"]}],
+    },
+    "findings": [
+        {
+            "id": "exchange_remote_domain:Default:auto_forward_enabled",
+            "rule_id": "exchange.remote_domain_auto_forward_enabled",
+            "severity": "high",
+            "status": "open",
+            "title": "Remote domain permits automatic forwarding",
+            "impact": "Mail leaves the tenant boundary.",
+            "remediation": "Disable unapproved forwarding.",
+            "evidence_refs": [
+                {
+                    "artifact_path": "normalized/exchange_policy_objects.json",
+                    "record_key": "exchange_policy_object:Default",
+                    "collected_at": "2026-12-02T17:47:19.770921Z",
+                }
+            ],
+        },
+        {"id": "f-2", "rule_id": "r.two", "severity": "low", "status": "resolved", "title": "No evidence row"},
+    ],
+    "limitations": [{"surface": "mail", "status": "partial", "message": "Gmail settings unreadable."}],
+}
+
+
+def test_html_report_shows_four_labelled_figures_with_metric_and_unit_apart() -> None:
+    page = _render_html(_REGISTER_SECTIONS)
+
+    assert (
+        '<dl class="figures" aria-label="Key figures">'
+        '<div class="figure"><dt class="figure-label">Findings</dt><dd class="figure-value">'
+        '<span class="figure-metric">2</span> <span class="figure-unit">recorded</span></dd></div>'
+        '<div class="figure"><dt class="figure-label">Surfaces complete</dt><dd class="figure-value">'
+        '<span class="figure-metric">1</span> <span class="figure-unit">of 2</span></dd></div>'
+        '<div class="figure"><dt class="figure-label">Unavailable sources</dt><dd class="figure-value">'
+        '<span class="figure-metric">1</span> <span class="figure-unit">collector</span></dd></div>'
+        '<div class="figure"><dt class="figure-label">Risk score</dt><dd class="figure-value">'
+        '<span class="figure-metric">40</span></dd><dd class="figure-note">Grade: high</dd></div>'
+        "</dl>"
+    ) in page
+
+
+def test_html_report_figures_name_missing_values_unavailable_never_zero() -> None:
+    page = _render_html({"summary": {"tenant_name": "acme", "overall_status": "ok"}})
+
+    unavailable = ('<dd class="figure-value figure-unavailable">Unavailable</dd>'
+                   '<dd class="figure-note">Not recorded in this bundle</dd>')
+    for label in ("Findings", "Surfaces complete", "Unavailable sources", "Risk score"):
+        assert f'<div class="figure"><dt class="figure-label">{label}</dt>{unavailable}</div>' in page
+    assert '<span class="figure-metric">0</span>' not in page
+
+
+def test_html_findings_register_keeps_whole_ids_status_words_evidence_and_source_time() -> None:
+    page = _render_html(_REGISTER_SECTIONS)
+
+    assert (
+        '<section id="findings"><h2>Findings</h2><table class="register register-findings"><thead><tr>'
+        '<th scope="col">ID</th><th scope="col">Rule</th><th scope="col">Finding</th><th scope="col">Severity</th>'
+        '<th scope="col">Status</th><th scope="col">Evidence</th><th scope="col">Collected</th></tr></thead><tbody>'
+        '<tr><td><code class="id">exchange_remote_domain:Default:auto_forward_enabled</code></td>'
+        '<td><code class="id">exchange.remote_domain_auto_forward_enabled</code></td>'
+        '<td><p class="row-title">Remote domain permits automatic forwarding</p>'
+        "<p><strong>Impact:</strong> Mail leaves the tenant boundary.</p>"
+        "<p><strong>Remediation:</strong> Disable unapproved forwarding.</p></td>"
+        '<td><span class="status status-warning">high</span></td>'
+        '<td><span class="status status-danger">open</span></td>'
+        '<td><ul class="refs"><li><code class="id">normalized/exchange_policy_objects.json</code> record '
+        '<code class="id">exchange_policy_object:Default</code></li></ul></td>'
+        '<td><time datetime="2026-12-02T17:47:19.770921Z">2026-12-02T17:47:19.770921Z</time></td></tr>'
+        '<tr><td><code class="id">f-2</code></td><td><code class="id">r.two</code></td>'
+        '<td><p class="row-title">No evidence row</p></td>'
+        '<td><span class="status status-neutral">low</span></td>'
+        '<td><span class="status status-success">resolved</span></td>'
+        '<td><span class="unavailable">None recorded</span></td>'
+        '<td><span class="unavailable">Not recorded</span></td></tr>'
+        "</tbody></table></section>"
+    ) in page
+
+
+def test_html_reader_sections_are_registers_not_raw_json() -> None:
+    page = _render_html(_REGISTER_SECTIONS)
+
+    assert (
+        '<section><h2>Limitations</h2><table class="register"><thead><tr>'
+        '<th scope="col">surface</th><th scope="col">status</th><th scope="col">message</th></tr></thead><tbody>'
+        '<tr><td>mail</td><td><span class="status status-warning">partial</span></td>'
+        "<td>Gmail settings unreadable.</td></tr></tbody></table></section>"
+    ) in page
+    assert "<pre>[" not in page
+
+
+def test_html_register_links_only_plain_web_addresses_and_shows_the_destination() -> None:
+    page = _render_html({"limitations": [
+        {"message": "see", "url": "https://learn.microsoft.com/exchange/remote-domains"},
+        {"message": "bad", "url": "javascript:alert(1)"},
+    ]})
+
+    assert ('<td><a href="https://learn.microsoft.com/exchange/remote-domains">'
+            "https://learn.microsoft.com/exchange/remote-domains</a></td>") in page
+    assert "<td>javascript:alert(1)</td>" in page
+    assert 'href="javascript' not in page
+
+
+def test_html_report_reads_whole_without_script_and_prints_the_first_reader_summary_first() -> None:
+    page = _render_html(_REGISTER_SECTIONS)
+
+    assert "<script" not in page.lower()
+    assert page.index('<section class="first-reader">') < page.index('<dl class="figures"')
+    assert page.index('<dl class="figures"') < page.index("<h2>Findings</h2>")
+    assert '<a href="#findings">Findings register</a>' in page
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page
+    style = page[page.index("<style>"):page.index("</style>")]
+    assert "@media print" in style.split("Auditex HTML report", 1)[1]
+
+
+def test_html_nested_mappings_read_as_fact_registers_and_mixed_lists_stay_whole() -> None:
+    page = _render_html({"summary": {"assurance": {"score": 100, "grade": "complete"}, "mixed": [1, [2, 3]]}})
+
+    assert (
+        '<tr><th scope="row">assurance</th><td><table class="register register-facts"><tbody>'
+        '<tr><th scope="row">grade</th><td>complete</td></tr>'
+        '<tr><th scope="row">score</th><td>100</td></tr></tbody></table></td></tr>'
+    ) in page
+    assert '<tr><th scope="row">mixed</th><td><pre class="value">[\n  1,\n  [\n    2,\n    3\n  ]\n]</pre></td></tr>' in page
+
+
+def test_html_no_findings_state_is_a_named_empty_register_and_a_zero_count() -> None:
+    page = _render_html({"summary": {"finding_count": 0}, "findings": [], "proof_table": []})
+
+    assert '<section id="findings"><h2>Findings</h2><p class="empty">No findings recorded in this bundle.</p></section>' in page
+    assert '<section><h2>Proof Table</h2><p class="empty">No proof rows recorded in this bundle.</p></section>' in page
+    assert ('<dt class="figure-label">Findings</dt><dd class="figure-value"><span class="figure-metric">0</span> '
+            '<span class="figure-unit">recorded</span></dd>') in page
+
+
+def test_html_reader_registers_come_before_the_reference_sections() -> None:
+    sections = {**_REGISTER_SECTIONS, "proof_table": [], "next_actions": [], "executive_summary": {"headline": "x"},
+                "manifest": {"run_id": "run-1"}}
+    page = _render_html(sections)
+    order = ["<h2>Read this first</h2>", '<dl class="figures"', "<h2>Findings</h2>", "<h2>Proof Table</h2>",
+             "<h2>Next Actions</h2>", "<h2>Limitations</h2>", "<h2>Summary</h2>", "<h2>Executive Summary</h2>",
+             "<h2>Manifest</h2>"]
+
+    assert [page.index(marker) for marker in order] == sorted(page.index(marker) for marker in order)

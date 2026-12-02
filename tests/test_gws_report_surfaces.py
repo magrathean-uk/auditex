@@ -85,8 +85,9 @@ def test_html_preserves_formatter_and_multiline_text_newlines() -> None:
                 "limitations": [{"message": "A\u202eB"}],
                 "local_answer": {"text": "first\nsecond\u202e"}}
     output = _render_html(sections)
-    assert '<h2>Limitations</h2><pre>[\n' in output
-    assert '<td>{\n' in output
+    assert '<h2>Limitations</h2><table class="register">' in output
+    assert ('<th scope="row">nested</th><td><table class="register register-facts"><tbody>'
+            '<tr><th scope="row">value</th><td>A&lt;U+202E&gt;B</td></tr></tbody></table></td>') in output
     assert '<h2>Local answer</h2><pre>first\nsecond&lt;U+202E&gt;</pre>' in output
     assert "U+000A" not in output
     row = {"policy_id": "MS.AAD.1.1v1", "verdict": "not_met",
@@ -124,8 +125,8 @@ def test_literal_escape_marker_in_a_label_renders_differently_from_the_real_cont
     assert 'K<U+202E>"": ""Zo\\u00eb' in _render_csv(nested)
     assert '"K&lt;U+003C>U+202E>": "V&lt;U+003C>U+202E>", "K&lt;U+202E>": "Zo\\u00eb"' in _render_markdown(nested)
     assert "U+003C>U+003C" not in _render_markdown(nested)
-    assert ("&quot;K&lt;U+003C&gt;U+202E&gt;&quot;: &quot;V&lt;U+003C&gt;U+202E&gt;&quot;,\n"
-            "  &quot;K&lt;U+202E&gt;&quot;: &quot;Zo\u00eb&quot;") in _render_html(nested)
+    assert ('<tr><th scope="row">K&lt;U+003C&gt;U+202E&gt;</th><td>V&lt;U+003C&gt;U+202E&gt;</td></tr>'
+            '<tr><th scope="row">K&lt;U+202E&gt;</th><td>Zo\u00eb</td></tr>') in _render_html(nested)
     assert "Zo\u00eb Caf\u00e9" in _render_html({"findings": [{"id": "x", "title": "Zo\u00eb Caf\u00e9"}]})
 
 

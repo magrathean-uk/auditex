@@ -4214,39 +4214,175 @@ def _html_lines(value: str) -> str:
     return "\n".join(_html(line) for line in value.split("\n"))
 
 
+# The ruled register (W17): reader sections are registers of whole values, never raw JSON blocks. A status is a
+# word in its tone, an identifier is shown whole and selects as one piece, a missing value is named, never zeroed.
+_STATUS_KEYS = frozenset({"status", "proof_status", "verdict", "result", "overall_status", "trust_level"})
+_SEVERITY_KEYS = frozenset({"severity", "risk_rating"})
+_ID_KEYS = frozenset({"id", "key", "record_key", "collector", "artifact_path", "json_pointer", "policy_id",
+                      "control_id", "check_id", "finding_id"})
+_TIME_KEYS = frozenset({"as_of", "timestamp"})
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ][0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?)?")
+_WEB_ADDRESS = re.compile(r"https?://[^\s<>\"'`]+")
+_STATUS_TONES = {
+    **dict.fromkeys(("met", "pass", "passed", "ok", "complete", "completed", "resolved", "verified", "clean", "fixed",
+                     "compliant", "covered", "valid"), "success"),
+    **dict.fromkeys(("open", "fail", "failed", "not_met", "critical", "error", "blocked", "invalid", "denied",
+                     "missing", "unresolved", "not_covered"), "danger"),
+    **dict.fromkeys(("partial", "not_assessed", "warning", "unknown", "skipped", "stale", "incomplete", "degraded",
+                     "unverified", "pending"), "warning"),
+    **dict.fromkeys(("running", "in_progress", "planned"), "info"),
+}
+_SEVERITY_TONES = {"critical": "danger", "high": "warning", "medium": "info"}
+
+
+def _status_word(value: Any, *, severity: bool = False) -> str:
+    word = display_text(value)
+    tones = _SEVERITY_TONES if severity else _STATUS_TONES
+    tone = tones.get(word.strip().lower().replace(" ", "_"), "neutral")
+    return f'<span class="status status-{tone}">{_html(word)}</span>'
+
+
+def _id_html(value: Any) -> str:
+    return f'<code class="id">{_html(value)}</code>'
+
+
+def _time_html(value: Any) -> str:
+    return f'<time datetime="{_html(value)}">{_html(value)}</time>'
+
+
+def _unavailable(text: str) -> str:
+    return f'<span class="unavailable">{_html(text)}</span>'
+
+
+def _is_time_key(key: str) -> bool:
+    return key in _TIME_KEYS or key.endswith(("_at", "_utc"))
+
+
+def _is_id_key(key: str) -> bool:
+    return key in _ID_KEYS or key.endswith(("_id", "_ids", "_key", "_path"))
+
+
+def _scalar_html(key: str, value: Any) -> str:
+    if value is None or value == "":
+        return _unavailable("Not recorded")
+    if isinstance(value, bool):
+        return _html(str(value).lower())
+    if isinstance(value, str):
+        if key in _STATUS_KEYS:
+            return _status_word(value)
+        if key in _SEVERITY_KEYS:
+            return _status_word(value, severity=True)
+        if _is_time_key(key) and _ISO_DATE.fullmatch(value):
+            return _time_html(value)
+        # Only a plain web address whose text shows exactly where it goes becomes a link; the destination is the
+        # visible text, so print and copy keep it.
+        if _WEB_ADDRESS.fullmatch(value) and display_text(value) == value:
+            return f'<a href="{_html(value)}">{_html(value)}</a>'
+        if _is_id_key(key):
+            return _id_html(value)
+    return _html(value)
+
+
+def _value_html(key: str, value: Any) -> str:
+    """One register cell: a scalar as a word, ID or date; scalar lists in order; records as a nested register."""
+    if isinstance(value, list) and value and all(isinstance(item, Mapping) for item in value):
+        return _register_table(value)
+    if isinstance(value, list) and all(not isinstance(item, (Mapping, list)) for item in value):
+        return ", ".join(_scalar_html(key, item) for item in value) if value else _unavailable("None recorded")
+    if isinstance(value, Mapping):
+        return _facts_table(value) if value else _unavailable("None recorded")
+    if isinstance(value, list):
+        return f'<pre class="value">{html.escape(_json(_display_data(value)), quote=True)}</pre>'
+    return _scalar_html(key, value)
+
+
+def _register_table(rows: Iterable[Mapping[str, Any]], css_class: str = "register") -> str:
+    rows = [row for row in rows if isinstance(row, Mapping)]
+    columns: list[str] = []
+    for row in rows:
+        columns.extend(key for key in row if key not in columns)
+    head = "".join(f'<th scope="col">{_html(column)}</th>' for column in columns)
+    body = "".join(
+        "<tr>" + "".join(f"<td>{_value_html(column, row.get(column))}</td>" for column in columns) + "</tr>"
+        for row in rows
+    )
+    return f'<table class="{css_class}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+
+
+def _render_register_section(title: str, payload: Any) -> str:
+    """A reader section as a register: records as rows, a mapping as labelled facts, nothing as a named empty state."""
+    if isinstance(payload, Mapping):
+        return _render_key_values(title, payload)
+    if isinstance(payload, list) and payload and all(isinstance(item, Mapping) for item in payload):
+        return f"<section><h2>{_html(title)}</h2>{_register_table(payload)}</section>"
+    if isinstance(payload, list) and payload:
+        return f"<section><h2>{_html(title)}</h2><p>{_value_html('', payload)}</p></section>"
+    return f'<section><h2>{_html(title)}</h2><p class="empty">Nothing recorded in this bundle.</p></section>'
+
+
+def _facts_table(values: Mapping[str, Any]) -> str:
+    rows = "".join(f'<tr><th scope="row">{_html(key)}</th><td>{_value_html(str(key), values[key])}</td></tr>'
+                   for key in sorted(values, key=str))
+    return f'<table class="register register-facts"><tbody>{rows}</tbody></table>'
+
+
 def _render_key_values(title: str, values: Mapping[str, Any]) -> str:
-    rows = []
-    for key in sorted(values):
-        value = values[key]
-        if isinstance(value, (dict, list)):
-            rendered = html.escape(_json(_display_data(value)), quote=True)
-        else:
-            rendered = _html(value)
-        rows.append(f"<tr><th scope=\"row\">{_html(key)}</th><td>{rendered}</td></tr>")
-    if not rows:
-        rows.append("<tr><td colspan=\"2\">No data</td></tr>")
-    return f"<section><h2>{_html(title)}</h2><table><tbody>{''.join(rows)}</tbody></table></section>"
+    if not values:
+        return f'<section><h2>{_html(title)}</h2><p class="empty">Nothing recorded in this bundle.</p></section>'
+    return f"<section><h2>{_html(title)}</h2>{_facts_table(values)}</section>"
 
 
-def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]]) -> str:
+def _evidence_refs_html(item: Mapping[str, Any]) -> tuple[str, str]:
+    """The evidence references of a finding and the source time of each, distinct and in order."""
+    refs, times = [], []
+    for ref in _dict_rows(item.get("evidence_refs")):
+        artifact = _text(ref.get("artifact_path")).strip()
+        record = _text(ref.get("record_key")).strip()
+        if artifact or record:
+            text = _id_html(artifact) if artifact else _unavailable("Artifact not recorded")
+            refs.append(f"<li>{text}{f' record {_id_html(record)}' if record else ''}</li>")
+        collected = _text(ref.get("collected_at")).strip()
+        if collected and collected not in times:
+            times.append(collected)
+    for key in ("collected_at", "observed_at"):
+        collected = _text(item.get(key)).strip()
+        if collected and collected not in times:
+            times.append(collected)
+    ref_html = f'<ul class="refs">{"".join(refs)}</ul>' if refs else _unavailable("None recorded")
+    time_html = "<br>".join(_time_html(value) for value in times) if times else _unavailable("Not recorded")
+    return ref_html, time_html
+
+
+def _cell_or_missing(value: Any, render: Callable[[Any], str]) -> str:
+    return render(value) if value not in (None, "") else _unavailable("Not recorded")
+
+
+def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor: str = "") -> str:
     body = []
     for item in rows:
+        text = [f'<p class="row-title">{_html(item.get("title"))}</p>'] if item.get("title") not in (None, "") else []
+        for label, key in (("Impact", "impact"), ("Remediation", "remediation")):
+            if item.get(key) not in (None, ""):
+                text.append(f"<p><strong>{label}:</strong> {_html(item.get(key))}</p>")
+        refs, times = _evidence_refs_html(item)
         body.append(
             "<tr>"
-            f"<td>{_html(item.get('id'))}</td>"
-            f"<td>{_html(item.get('rule_id'))}</td>"
-            f"<td>{_html(item.get('severity'))}</td>"
-            f"<td>{_html(item.get('status'))}</td>"
-            f"<td>{_html(item.get('title'))}</td>"
-            f"<td>{_html(item.get('impact'))}</td>"
-            f"<td>{_html(item.get('remediation'))}</td>"
+            f"<td>{_cell_or_missing(item.get('id'), _id_html)}</td>"
+            f"<td>{_cell_or_missing(item.get('rule_id'), _id_html)}</td>"
+            f"<td>{''.join(text) or _unavailable('Not recorded')}</td>"
+            f"<td>{_cell_or_missing(item.get('severity'), lambda v: _status_word(v, severity=True))}</td>"
+            f"<td>{_cell_or_missing(item.get('status'), _status_word)}</td>"
+            f"<td>{refs}</td>"
+            f"<td>{times}</td>"
             "</tr>"
         )
+    opening = f'<section id="{anchor}">' if anchor else "<section>"
     if not body:
-        body.append("<tr><td colspan=\"7\">No rows</td></tr>")
+        return f'{opening}<h2>{_html(title)}</h2><p class="empty">No {_html(title.lower())} recorded in this bundle.</p></section>'
     return (
-        f"<section><h2>{_html(title)}</h2>"
-        "<table><thead><tr><th>ID</th><th>Rule</th><th>Severity</th><th>Status</th><th>Title</th><th>Impact</th><th>Remediation</th></tr></thead>"
+        f'{opening}<h2>{_html(title)}</h2><table class="register register-findings"><thead><tr>'
+        '<th scope="col">ID</th><th scope="col">Rule</th><th scope="col">Finding</th><th scope="col">Severity</th>'
+        '<th scope="col">Status</th><th scope="col">Evidence</th><th scope="col">Collected</th></tr></thead>'
         f"<tbody>{''.join(body)}</tbody></table></section>"
     )
 
@@ -4256,26 +4392,23 @@ def _render_proof_table(rows: Iterable[Mapping[str, Any]]) -> str:
     for item in rows:
         body.append(
             "<tr>"
-            f"<td>{_html(item.get('finding_id') or item.get('id'))}</td>"
-            f"<td>{_html(item.get('rule_id'))}</td>"
-            f"<td>{_html(item.get('proof_status'))}</td>"
-            f"<td>{_html(item.get('collector'))}</td>"
-            f"<td>{_html(item.get('artifact_path'))}</td>"
-            f"<td>{_html(item.get('record_key'))}</td>"
-            f"<td>{_html(item.get('json_pointer'))}</td>"
+            f"<td>{_cell_or_missing(item.get('finding_id') or item.get('id'), _id_html)}</td>"
+            f"<td>{_cell_or_missing(item.get('rule_id'), _id_html)}</td>"
+            f"<td>{_cell_or_missing(item.get('proof_status'), _status_word)}</td>"
+            f"<td>{_cell_or_missing(item.get('collector'), _id_html)}</td>"
+            f"<td>{_cell_or_missing(item.get('artifact_path'), _id_html)}</td>"
+            f"<td>{_cell_or_missing(item.get('record_key'), _id_html)}</td>"
+            f"<td>{_cell_or_missing(item.get('json_pointer'), _id_html)}</td>"
             "</tr>"
         )
     if not body:
-        body.append("<tr><td colspan=\"7\">No rows</td></tr>")
+        return '<section><h2>Proof Table</h2><p class="empty">No proof rows recorded in this bundle.</p></section>'
     return (
-        "<section><h2>Proof Table</h2>"
-        "<table><thead><tr><th>Finding</th><th>Rule</th><th>Proof</th><th>Collector</th><th>Artifact</th><th>Record</th><th>Pointer</th></tr></thead>"
+        '<section><h2>Proof Table</h2><table class="register register-proof"><thead><tr>'
+        '<th scope="col">Finding</th><th scope="col">Rule</th><th scope="col">Proof</th><th scope="col">Collector</th>'
+        '<th scope="col">Artifact</th><th scope="col">Record</th><th scope="col">Pointer</th></tr></thead>'
         f"<tbody>{''.join(body)}</tbody></table></section>"
     )
-
-
-def _render_json_section(title: str, payload: Any) -> str:
-    return f"<section><h2>{_html(title)}</h2><pre>{html.escape(_json(_display_data(payload)), quote=True)}</pre></section>"
 
 
 def _render_policy_explanations_html(rows: list[dict[str, Any]], heading: Any = None) -> str:
@@ -4294,27 +4427,84 @@ def _render_policy_explanations_html(rows: list[dict[str, Any]], heading: Any = 
     return "".join(parts) + "</section>"
 
 
+def _figure(label: str, metric: Any = None, unit: str = "", note: str = "") -> str:
+    """One labelled figure: the metric and its unit apart, or the value named Unavailable, never zero."""
+    if metric is None:
+        value = ('<dd class="figure-value figure-unavailable">Unavailable</dd>'
+                 '<dd class="figure-note">Not recorded in this bundle</dd>')
+    else:
+        unit_html = f' <span class="figure-unit">{_html(unit)}</span>' if unit else ""
+        value = f'<dd class="figure-value"><span class="figure-metric">{_html(metric)}</span>{unit_html}</dd>'
+        if note:
+            value += f'<dd class="figure-note">{_html(note)}</dd>'
+    return f'<div class="figure"><dt class="figure-label">{_html(label)}</dt>{value}</div>'
+
+
+def _render_figures(selected_sections: Mapping[str, Any]) -> str:
+    """Four figures read from the same sources as the first-reader summary, so the two never disagree."""
+    summary = _mapping(selected_sections.get("summary"))
+    count = summary.get("finding_count")
+    if not _is_count(count):
+        count = len(_dict_rows(selected_sections.get("findings"))) if "findings" in selected_sections else None
+    surfaces = _first_reader_coverage_rows(selected_sections, "surface_coverage")
+    unavailable = _first_reader_unavailable(selected_sections)
+    complete = sum(1 for row in surfaces if _text(row.get("status")) == "complete")
+    sources = len(unavailable) if surfaces or unavailable else None
+    risk = _mapping(summary.get("risk"))
+    score = risk.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        score = None
+    grade = _text(risk.get("grade")).strip()
+    return (
+        '<dl class="figures" aria-label="Key figures">'
+        + _figure("Findings", count, "recorded")
+        + _figure("Surfaces complete", complete if surfaces else None, f"of {len(surfaces)}")
+        + _figure("Unavailable sources", sources, "collector" if sources == 1 else "collectors")
+        + _figure("Risk score", score, note=f"Grade: {grade}" if grade else "")
+        + "</dl>"
+    )
+
+
 def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = None) -> str:
     summary = _mapping(selected_sections.get("summary"))
+    status = summary.get("overall_status")
     sections = [
         "<!doctype html>",
-        "<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Auditex Report</title>",
+        "<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Auditex Report</title>",
         _HTML_STYLE,
-        "</head><body>",
+        "</head><body><header class=\"band\">",
         "<h1>Auditex Report</h1>",
         f"<p class=\"report-disclaimer\">{_html(REPORT_DISCLAIMER)}</p>",
         "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
         *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html")),
         "</ul></section>",
-        f"<p><strong>Tenant:</strong> {_html(summary.get('tenant_name') or 'unknown')}</p>",
-        f"<p><strong>Status:</strong> {_html(summary.get('overall_status') or 'unknown')}</p>",
+        _render_figures(selected_sections),
+        "<p class=\"facts\">",
+        f"<span><strong>Tenant:</strong> {_html(summary.get('tenant_name') or 'unknown')}</span> ",
+        f"<span><strong>Status:</strong> {_status_word(status) if status else _unavailable('unknown')}</span>",
+        ' <a href="#findings">Findings register</a>' if "findings" in selected_sections else "",
+        "</p></header><main>",
     ]
 
-    if "summary" in selected_sections:
-        sections.append(_render_key_values("Summary", summary))
     local_answer = _mapping(selected_sections.get("local_answer"))
     if isinstance(local_answer.get("text"), str) and local_answer["text"]:
         sections.append(f"<section><h2>Local answer</h2><pre>{_html_lines(local_answer['text'])}</pre></section>")
+    # The reader registers first, straight after the band; the reference sections (summary facts, appendices,
+    # explanations, raw inventories) follow them.
+    if "findings" in selected_sections:
+        sections.append(_render_findings_table("Findings", _dict_rows(selected_sections.get("findings")), "findings"))
+    if "proof_table" in selected_sections:
+        sections.append(_render_proof_table(_dict_rows(selected_sections.get("proof_table"))))
+    if "next_actions" in selected_sections:
+        sections.append(_render_findings_table("Next Actions", _dict_rows(selected_sections.get("next_actions"))))
+    if "action_plan" in selected_sections:
+        sections.append(_render_findings_table("Action Plan", _dict_rows(selected_sections.get("action_plan"))))
+    for key, title in (("limitations", "Limitations"), ("blockers", "Blockers"), ("attack_paths", "Attack Paths")):
+        if key in selected_sections:
+            sections.append(_render_register_section(title, selected_sections.get(key)))
+    if "summary" in selected_sections:
+        sections.append(_render_key_values("Summary", summary))
     for key, title in (
         ("executive_summary", "Executive Summary"),
         ("technical_appendix", "Technical Appendix"),
@@ -4327,42 +4517,27 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         if key in selected_sections:
             sections.append(_render_key_values(title, _mapping(selected_sections.get(key))))
     if "reviewer_index" in selected_sections:
-        sections.append(_render_json_section("Reviewer Index", selected_sections.get("reviewer_index")))
+        sections.append(_render_register_section("Reviewer Index", selected_sections.get("reviewer_index")))
     if "baseline_alignment" in selected_sections:
-        sections.append(_render_json_section("Baseline Alignment", selected_sections.get("baseline_alignment")))
+        sections.append(_render_register_section("Baseline Alignment", selected_sections.get("baseline_alignment")))
     if "policy_explanations" in selected_sections:
         sections.append(_render_policy_explanations_html(_dict_rows(selected_sections["policy_explanations"]),
                                                          policy_heading))
-    if "limitations" in selected_sections:
-        sections.append(_render_json_section("Limitations", selected_sections.get("limitations")))
-    if "next_actions" in selected_sections:
-        sections.append(_render_findings_table("Next Actions", _dict_rows(selected_sections.get("next_actions"))))
-    if "attack_paths" in selected_sections:
-        sections.append(_render_json_section("Attack Paths", selected_sections.get("attack_paths")))
-    if "findings" in selected_sections:
-        sections.append(_render_findings_table("Findings", _dict_rows(selected_sections.get("findings"))))
-    if "proof_table" in selected_sections:
-        sections.append(_render_proof_table(_dict_rows(selected_sections.get("proof_table"))))
-    if "action_plan" in selected_sections:
-        sections.append(_render_findings_table("Action Plan", _dict_rows(selected_sections.get("action_plan"))))
-    if "blockers" in selected_sections:
-        sections.append(_render_json_section("Blockers", selected_sections.get("blockers")))
-    if "detection_coverage" in selected_sections:
-        sections.append(_render_json_section("Detection Coverage", selected_sections.get("detection_coverage")))
-    if "breach_sweep" in selected_sections:
-        sections.append(_render_json_section("Breach Sweep", selected_sections.get("breach_sweep")))
-    if "public_footprint" in selected_sections:
-        sections.append(_render_json_section("Public Footprint", selected_sections.get("public_footprint")))
-    if "api_inventory" in selected_sections:
-        sections.append(_render_json_section("API Calls", selected_sections.get("api_inventory")))
-    if "normalized" in selected_sections:
-        sections.append(_render_json_section("Normalized Evidence", selected_sections.get("normalized")))
+    for key, title in (
+        ("detection_coverage", "Detection Coverage"),
+        ("breach_sweep", "Breach Sweep"),
+        ("public_footprint", "Public Footprint"),
+        ("api_inventory", "API Calls"),
+        ("normalized", "Normalized Evidence"),
+    ):
+        if key in selected_sections:
+            sections.append(_render_register_section(title, selected_sections.get(key)))
     if "replay_context" in selected_sections:
         sections.append(_render_key_values("Replay Context", _mapping(selected_sections.get("replay_context"))))
     if "manifest" in selected_sections:
-        sections.append(_render_json_section("Manifest", selected_sections.get("manifest")))
+        sections.append(_render_register_section("Manifest", selected_sections.get("manifest")))
 
-    sections.append("</body></html>\n")
+    sections.append("</main></body></html>\n")
     return "".join(sections)
 
 
