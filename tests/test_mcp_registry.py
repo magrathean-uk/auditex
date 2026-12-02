@@ -127,3 +127,11 @@ def test_offline_default_and_independent_response_opt_in(monkeypatch):
     names = {item["name"] for item in iter_tool_specs()}
     assert "auditex_probe_live" not in names
     assert "auditex_run_response_action" in names
+
+
+def test_served_tenant_label_is_shaped_as_data():
+    from auditex.mcp_registry import TOOL_REGISTRY, serve_handler
+
+    entry = next(item for item in TOOL_REGISTRY if item.name == "auditex_list_profiles")
+    result = serve_handler(entry, lambda: {"label": "Acme\u202e Ltd"})()
+    assert result["label"] == "Acme<U+202E> Ltd"

@@ -29,7 +29,7 @@ def tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
     monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
     server = FakeFastMCP()
-    register_fastmcp_tools(server, tool_handlers())
+    register_fastmcp_tools(server, tool_handlers(), include_active=True)
     return server.tools
 
 

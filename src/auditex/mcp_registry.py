@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+import inspect
 import os
 
 from collections.abc import Callable, Mapping
@@ -7,7 +9,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from .features import response_enabled
-from .mcp_paths import confine_handler
+from .mcp_paths import McpPathError, confine_handler
+from .mcp_text import SERVER_INSTRUCTIONS, TENANT_DATA_SENTENCE, fit_result, shape_result, shape_text
 
 Handler = Callable[..., dict[str, Any]]
 
@@ -38,10 +41,14 @@ class McpToolEntry:
     def annotations(self) -> dict[str, bool]:
         return {"readOnlyHint": self.read_only_hint}
 
+    @property
+    def client_description(self) -> str:
+        return self.description + (" " + TENANT_DATA_SENTENCE if self.path_args else "")
+
     def spec(self) -> dict[str, Any]:
         return {
             "name": self.name,
-            "description": self.description,
+            "description": self.client_description,
             "readOnlyHint": self.read_only_hint,
             "pathArguments": [*self.path_args, *self.resource_args],
             "nameArguments": list(self.name_args),
@@ -254,20 +261,132 @@ def iter_tool_specs(*, include_response: bool | None = None, include_active: boo
                      else active or (entry.read_only_hint and not entry.reaches_out)))
 
 
-def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler], *, include_active: bool | None = None) -> None:
-    enabled_names = {item["name"] for item in iter_tool_specs(include_active=include_active)}
+class McpToolError(RuntimeError):
+    """A tool error whose message carried text that shaping changed; the client receives the shaped message."""
+
+
+def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
+    """The handler as the MCP client calls it: arguments confined (``mcp_paths``), the result shaped (``mcp_text``).
+
+    A tenant or run name that shaping would change is refused, so a run directory the server names round-trips. An
+    error message that shaping would change is raised again as ``McpToolError`` with the shaped message. The result is
+    then held to the response budget (``mcp_text.fit_result``); a read-only tool takes ``result_page`` to read the
+    rest of a cut result (a tool that writes is not run again to page, so its cut result is not paged).
+    """
+    confined = confine_handler(entry, handler)
+    signature = inspect.signature(confined)
+    pageable = entry.read_only_hint
+
+    @functools.wraps(confined)
+    def served(*args: Any, **kwargs: Any) -> Any:
+        page = kwargs.pop("result_page", 1) if pageable else 1
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            raise ValueError("result_page must be a whole number from 1")
+        bound = signature.bind_partial(*args, **kwargs)
+        for name in entry.name_args:
+            value = bound.arguments.get(name)
+            if isinstance(value, str) and shape_text(value) != value:
+                raise McpPathError(f"{name} must not contain control, format or tag characters or chat special tokens")
+        try:
+            result = confined(*args, **kwargs)
+        except Exception as exc:
+            message = str(exc)
+            if shape_text(message) != message:
+                raise McpToolError(shape_text(message)) from None
+            raise
+        return fit_result(entry.name, shape_result(entry.name, result), page=page, pageable=pageable)
+
+    if pageable:
+        extra = inspect.Parameter("result_page", inspect.Parameter.KEYWORD_ONLY, default=1, annotation=int)
+        served.__signature__ = signature.replace(parameters=[*signature.parameters.values(), extra])  # type: ignore[attr-defined]
+    return served
+
+
+def served_handlers(handlers: Mapping[str, Handler], **listing: Any) -> dict[str, Handler]:
+    """The listed tools' handlers as served (``serve_handler``); ``listing`` goes to ``iter_tool_specs``."""
+    enabled_names = {item["name"] for item in iter_tool_specs(**listing)}
+    served: dict[str, Handler] = {}
     for entry in TOOL_REGISTRY:
         if entry.name not in enabled_names or entry.name not in handlers:
             continue
         handler = handlers[entry.name]
         handler.__name__ = entry.name
-        _tool_decorator(server, entry)(confine_handler(entry, handler))
+        served[entry.name] = serve_handler(entry, handler)
+    return served
+
+
+# A tool error the client receives is shaped (``shape_text``) and at most this many characters; an argument that fails
+# the SDK's validation is named with the reason only, never its value.
+ERROR_MAX_CHARS = 2_000
+_NAME_MAX_CHARS = 80
+_ERRORS_LISTED = 8
+
+
+def _bounded(text: str, limit: int) -> str:
+    text = shape_text(text)
+    return text if len(text) <= limit else f"{text[:limit]}…<{len(text) - limit} chars omitted>"
+
+
+def _argument_errors(error: BaseException) -> list[dict[str, Any]] | None:
+    """The SDK's argument validation errors (pydantic, model ``<tool>Arguments``) without their input, else None."""
+    errors = getattr(error, "errors", None)
+    title = getattr(error, "title", "")
+    if not callable(errors) or not isinstance(title, str) or not title.endswith("Arguments"):
+        return None
+    try:
+        return list(errors(include_url=False, include_input=False, include_context=False))
+    except TypeError:
+        return None
+
+
+def client_error_text(tool: str, error: BaseException, *, known: bool = True) -> str:
+    """What the client is told when a call fails: never a submitted argument value, always shaped and bounded."""
+    name = _bounded(tool, _NAME_MAX_CHARS)
+    if not known:
+        return f"Unknown tool: {name}"
+    cause = error.__cause__ if error.__cause__ is not None else error
+    found = _argument_errors(cause)
+    if found is not None:
+        parts = []
+        for item in found[:_ERRORS_LISTED]:
+            where = ".".join(str(part) for part in item.get("loc", ())) or "arguments"
+            reason = str(item.get("type") or "invalid").replace("_", " ")
+            parts.append(f"{_bounded(where, _NAME_MAX_CHARS)} ({_bounded(reason, _NAME_MAX_CHARS)})")
+        more = f"; {len(found) - _ERRORS_LISTED} more" if len(found) > _ERRORS_LISTED else ""
+        return f"Invalid arguments for {name}: {'; '.join(parts)}{more}"
+    return _bounded(f"Error executing tool {tool}: {cause}", ERROR_MAX_CHARS)
+
+
+def build_fastmcp_server(fastmcp_class: type, name: str = "auditex", **settings: Any) -> Any:
+    """A FastMCP server (``fastmcp_class``) whose failed calls reach the client as ``client_error_text``.
+
+    The SDK validates arguments before a handler runs and its message quotes each rejected value; the server catches
+    every failure of a call and sends the shaped, bounded text instead.
+    """
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    class AuditexFastMCP(fastmcp_class):  # type: ignore[misc, valid-type]
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+            try:
+                return await super().call_tool(name, arguments)
+            except Exception as error:
+                known = self._tool_manager.get_tool(name) is not None
+                raise ToolError(client_error_text(name, error, known=known)) from None
+
+    settings.setdefault("instructions", SERVER_INSTRUCTIONS)
+    return AuditexFastMCP(name, **settings)
+
+
+def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler], *, include_active: bool | None = None) -> None:
+    entries = {entry.name: entry for entry in TOOL_REGISTRY}
+    for name, handler in served_handlers(handlers, include_active=include_active).items():
+        _tool_decorator(server, entries[name])(handler)
 
 
 def _tool_decorator(server: Any, entry: McpToolEntry) -> Callable[[Handler], Handler]:
     metadata = {
         "name": entry.name,
-        "description": entry.description,
+        "description": entry.client_description,
         "annotations": entry.annotations,
     }
     try:
