@@ -115,9 +115,11 @@ The replay kit is three files in one folder: `vectors.jsonl`, `a2-vectors.jsonl`
 
 | File | sha256 |
 | --- | --- |
-| `vectors.jsonl` | `3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e` |
+| `vectors.jsonl` | `f1a6ae5a7138aa4316e6914199dbfc2078798c4e86f1fe167d1c9c85a2b14442` |
 | `a2-vectors.jsonl` | `0351259550c0a87d27d65cfac8f98b8547334cbd1d94321af244ad06b622ac0b` |
 | `a2-label-overrides.jsonl` | `74639d1775267bb7d8e3d7cdf777b5eac4449e636ec383c16e21f79b3d8e1fa1` |
+
+The vectors file includes the D113 relabelling for AAD 7.5; the original v3.9.1 source hash remains recorded in the sample manifest.
 
 ### Publication
 

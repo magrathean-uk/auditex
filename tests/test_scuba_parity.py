@@ -835,18 +835,23 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     all_entries = parity.load_divergences()
     assert all_entries == data["entries"]
     legacy = {"gws-design", "m365-spec", "output-contract"}
+    followup = {"m365-followup"}
     # Parity triage waves (plan D11, D12) each add a source of their own ("parity-<slice>" or
     # "parity-triage-<product>") with D ids from 2000 up and a kind; the legacy pins below judge the original sources only.
-    assert legacy <= set(data["sources"]) and all(s.startswith("parity-") for s in set(data["sources"]) - legacy)
-    for entry in (e for e in all_entries if e["cite"].split(" ")[0] not in legacy):
+    assert legacy <= set(data["sources"]) and all(s.startswith("parity-") for s in set(data["sources"]) - legacy - followup)
+    for entry in (e for e in all_entries if e["cite"].split(" ")[0] not in legacy | followup):
         assert "kind" in entry
     entries = [e for e in all_entries if e["cite"].split(" ")[0] in legacy]
     gws = [e for e in entries if e["policy_id"].startswith("GWS.")]
     m365 = [e for e in entries if e["policy_id"].startswith("MS.")]
-    for source in set(data["sources"]) - legacy:
+    for source in set(data["sources"]) - legacy - followup:
         mine = [e for e in all_entries if e["cite"].split(" ")[0] == source]
         assert mine and {e["id"] for e in mine} == set(data["rows"][source])
         assert all(e["cite"] == f"{source} {e['id']}" and int(e["id"][1:]) >= 2000 for e in mine)
+    assert [e for e in all_entries if e["cite"] == "m365-followup D113"] == [{
+        "auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-followup D113", "id": "D113",
+        "policy_id": "MS.AAD.7.5v1", "reason_codes": ["data_unusable_item_value"]}]
+    assert set(data["rows"]["m365-followup"]) == {"D113"}
     assert {e["cite"].split(" ")[0] for e in gws} == {"gws-design", "output-contract"}
     assert {e["cite"].split(" ")[0] for e in m365} == {"m365-spec"}
     # D10 (Error against section_not_collected) is neither_decided by construction and needs no entry.

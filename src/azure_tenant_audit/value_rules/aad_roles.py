@@ -96,7 +96,8 @@ def _priv_roles(policy_id, sp, sections):
                       "role_field_unusable", [name, "scuba_config"])
         return _rec(policy_id, "met", "no_violation_found", "Requirement met: no role has a permanent active assignment beyond the configured exclusions.", "all_clear", None)
     if leaf == "outside_pim":
-        bad = unl = unusable = 0
+        bad = unl = 0
+        unusable = len(lst) - len(roles)
         for r in roles:
             a = r.get("Assignments")
             if not isinstance(a, list) or any(not isinstance(x, dict) for x in a):

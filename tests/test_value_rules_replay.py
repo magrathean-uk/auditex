@@ -369,7 +369,7 @@ def test_override_preconditions_reject_wrong_ids_policy_and_ids():
 
 
 KIT_HASHES = {
-    "vectors.jsonl": "3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e",
+    "vectors.jsonl": "f1a6ae5a7138aa4316e6914199dbfc2078798c4e86f1fe167d1c9c85a2b14442",
     "a2-vectors.jsonl": "0351259550c0a87d27d65cfac8f98b8547334cbd1d94321af244ad06b622ac0b",
     "a2-label-overrides.jsonl": "74639d1775267bb7d8e3d7cdf777b5eac4449e636ec383c16e21f79b3d8e1fa1",
 }
@@ -481,9 +481,9 @@ def test_full_v391_replay_acceptance():
     assert tally["vectors"] == 26898 + 3 + review and tally["a2_constructed"] == 3
     # The kit's own agreement counts, before review lane rules-followup moved some labels (review_relabel).
     review_equal = sum(v["disagreement"] is None for v in review_vectors())
-    assert tally["rule_equals_gold"] - review_equal - tally["review_gold_delta"] == 19118
+    assert tally["rule_equals_gold"] - review_equal - tally["review_gold_delta"] == 19117
     assert sum(n for k, n in tally.items() if k.startswith("expected_divergence:")) - (review - review_equal) + tally[
-        "review_gold_delta"] == 7779
+        "review_gold_delta"] == 7780
     assert tally["d4_dkim_empty_equals_gold"] == 1
     assert tally["a2_override_applied"] == 190
     print("replay tally", json.dumps(dict(sorted(tally.items())), sort_keys=True))
