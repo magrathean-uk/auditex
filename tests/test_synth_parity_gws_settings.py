@@ -117,11 +117,25 @@ def test_spam_overrides_carry_the_description_the_upstream_parser_reads() -> Non
     assert "description" not in value["spamOverride"][0]  # the model row is untouched: rules never read it
 
 
+def _settings_sample(tenant, index):
+    sample = json.loads(SAMPLE.read_text())
+    # This settings-only fixture replaces the sample's OU tree, so its unrelated base users belong at the root.
+    for user in sample["google_directory"]["users"]["value"]:
+        user["orgUnitPath"] = "/"
+    return gs.apply_to_sample(sample, tenant.sections, seed_text=f"{SPEC.seed}:{index}")
+
+
+def test_settings_sample_places_base_users_in_the_generated_tree(gws_pools) -> None:
+    sample = _settings_sample(_tenant(gws_pools, 0), 0)
+    paths = [row["orgUnitPath"] for row in sample["google_directory"]["users"]["value"]]
+    assert paths == ["/", "/", "/", "/"]
+
+
 def _replay(tmp_path, gws_pools, index):
     from scuba_parity import assess
 
     tenant = _tenant(gws_pools, index)
-    sample = gs.apply_to_sample(json.loads(SAMPLE.read_text()), tenant.sections, seed_text=f"{SPEC.seed}:{index}")
+    sample = _settings_sample(tenant, index)
     path = tmp_path / f"s{index}.json"
     path.write_text(json.dumps(sample))
     out = tmp_path / f"r{index}"
@@ -165,8 +179,7 @@ def _upstream():
 
 def test_small_spec_tenants_run_through_the_driver_without_errors(gws_pools) -> None:
     driver, checkout, python, opa = _upstream()
-    samples = [gs.apply_to_sample(json.loads(SAMPLE.read_text()), _tenant(gws_pools, i).sections,
-                                  seed_text=f"{SPEC.seed}:{i}") for i in range(SPEC.count)]
+    samples = [_settings_sample(_tenant(gws_pools, i), i) for i in range(SPEC.count)]
     providers = driver.run_providers(samples, checkout=checkout, python=python)
     assert [p.get("driver_error") for p in providers] == [None] * SPEC.count
     assert all(p["unsuccessful_calls"] == [] and p["driver_warnings"] == [] for p in providers)
