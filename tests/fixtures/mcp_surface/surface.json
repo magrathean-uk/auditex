@@ -3,7 +3,7 @@
   "external_scubagear": {
    "fields": {
     "Results.AAD.*.Controls.*.Control ID": {
-     "auditex_normalize_external_assessment": "plain:raw bidi:escaped tag:escaped token:escaped @ /checks/*/control_ids/* (+1)"
+     "auditex_normalize_external_assessment": "plain:raw @ /checks/*/control_ids/* (+1)"
     },
     "Results.AAD.*.Controls.*.Requirement": {
      "auditex_normalize_external_assessment": "plain:raw bidi:escaped tag:escaped token:escaped @ /checks/*/title"
