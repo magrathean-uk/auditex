@@ -87,3 +87,77 @@ def test_resource_paths_hide_server_locations(_root: Path, tool: str, args: dict
     assert any(citation["artifact_path"] == expected for citation in payload["citations"])
     assert str(_root) not in client.wire(result)
     assert str(resolve_resource_path("schemas").parent) not in client.wire(result)
+
+
+def test_client_never_receives_host_paths_in_success_or_errors(_root: Path) -> None:
+    from auditex.mcp_registry import register_fastmcp_tools
+
+    (_root / "bad.json").write_text("[]", encoding="utf-8")
+    result = client.call(client.server(), "auditex_compare_external_assessments", {"assessment_paths": ["bad.json"]})
+    assert result.isError
+    assert client.text(result) == "Error executing tool auditex_compare_external_assessments: Assessment artifact must be a JSON object: bad.json"
+
+    def handler(out_dir: str, sample_path: str = "", tenant_name: str = "sample") -> dict:
+        return {"log": f"wrote {out_dir}/report.json using /opt/python/bin/python", "relative": "reports/file.json",
+                "windows": r"C:\Python\python.exe", "unc": r"\\server\share\file"}
+
+    server = client.bare_server()
+    register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
+    result = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
+    assert client.payload(result) == {"log": "wrote offline/report.json using [host path]", "relative": "reports/file.json",
+                                      "windows": "[host path]", "unc": "[host path]"}
+
+
+def test_active_tool_page_is_rejected_before_handler_runs(_root: Path) -> None:
+    from auditex.mcp_registry import register_fastmcp_tools
+
+    calls = []
+
+    def handler(out_dir: str, sample_path: str = "", tenant_name: str = "sample") -> dict:
+        calls.append(1)
+        return {"log": "x" * 100000}
+
+    server = client.bare_server()
+    register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
+    first = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
+    assert client.payload(first)["result_truncated"]
+    second = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline", "result_page": 2})
+    assert second.isError
+    assert client.text(second) == "Paging is unavailable for active tools"
+    assert calls == [1]
+    for key in ("page", "page_size", "cursor", "offset"):
+        result = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline", key: 2})
+        assert result.isError
+        assert client.text(result) == "Paging is unavailable for active tools"
+    unknown = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline", "starting_after": "x"})
+    assert unknown.isError
+    assert client.text(unknown) == "Invalid arguments for active tool"
+    assert calls == [1]
+
+
+def test_sdk_error_scrubs_host_paths(_root: Path) -> None:
+    result = client.call(client.server(), "/opt/python/bin/unknown", {})
+    assert result.isError
+    assert client.text(result) == "Unknown tool: [host path]"
+
+
+def test_summary_advertises_only_released_tenant_text_paths(_root: Path) -> None:
+    from auditex.mcp_registry import register_fastmcp_tools
+
+    def handler(run_dir: str) -> dict:
+        return {"status": "ok"}
+
+    server = client.bare_server()
+    register_fastmcp_tools(server, {"auditex_summarize_run": handler})
+    result = client.payload(client.call(server, "auditex_summarize_run", {"run_dir": "."}))
+    assert result["tenant_text_paths"] == ["/action_plan/*/id", "/action_plan/*/title", "/metadata/risk/top_open_findings/**"]
+
+
+def test_real_offline_validation_hides_host_paths(_root: Path) -> None:
+    import sys
+
+    result = client.call(client.server(include_active=True), "auditex_run_offline_validation",
+                         {"tenant_name": "sample", "out_dir": "offline"})
+    assert not result.isError
+    assert str(_root) not in client.wire(result)
+    assert sys.executable not in client.wire(result)
