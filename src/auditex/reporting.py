@@ -3798,6 +3798,14 @@ def _append_reviewer_index_markdown(lines: list[str], payload: Mapping[str, Any]
 _FIRST_READER_SOURCE_LIMIT = 5
 
 
+def _first_reader_coverage_rows(selected_sections: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
+    """Coverage rows (``surface_coverage`` or ``coverage_gaps``) from the summary section, else the manifest section."""
+    summary = _mapping(selected_sections.get("summary"))
+    if key in summary:
+        return _dict_rows(summary.get(key))
+    return _dict_rows(_mapping(selected_sections.get("manifest")).get(key))
+
+
 def _first_reader_unavailable(selected_sections: Mapping[str, Any]) -> list[tuple[str, str]]:
     """Each collector the run could not read in full, by its exact id, with the surface and error class known for it."""
     summary = _mapping(selected_sections.get("summary"))
@@ -3810,7 +3818,7 @@ def _first_reader_unavailable(selected_sections: Mapping[str, Any]) -> list[tupl
         if detail and detail not in notes:
             notes.append(detail)
 
-    for gap in _dict_rows(summary.get("coverage_gaps")):
+    for gap in _first_reader_coverage_rows(selected_sections, "coverage_gaps"):
         classes = ", ".join(_text(item) for item in gap.get("error_classes") or [] if isinstance(item, str))
         surface = _text(gap.get("surface"))
         detail = f"{surface}: {classes}" if surface and classes else surface or classes
@@ -3836,7 +3844,19 @@ def _first_reader_evidence(selected_sections: Mapping[str, Any]) -> str:
     return "summary.json (coverage per surface)"
 
 
-def _first_reader_lines(selected_sections: Mapping[str, Any]) -> list[tuple[str, str]]:
+def _first_reader_reason_section(selected_sections: Mapping[str, Any], format_name: str) -> str:
+    """The section of this report, in this format, that gives the reason for each unavailable source ("" if none)."""
+    summary = _mapping(selected_sections.get("summary"))
+    if _dict_rows(summary.get("coverage_gaps")):
+        return "Coverage Gaps" if format_name == "md" else "Summary (coverage_gaps)"
+    if "blockers" in selected_sections and _dict_rows(selected_sections.get("blockers")):
+        return "Blockers"
+    if format_name == "html" and _dict_rows(_mapping(selected_sections.get("manifest")).get("coverage_gaps")):
+        return "Manifest (coverage_gaps)"
+    return ""
+
+
+def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str = "md") -> list[tuple[str, str]]:
     """The first-reader summary as (label, text) pairs, the same wording in every presentation format (W13).
 
     Status, scope, date, coverage and one evidence pointer come before any action text; a partial run names each
@@ -3846,18 +3866,26 @@ def _first_reader_lines(selected_sections: Mapping[str, Any]) -> list[tuple[str,
     """
     summary = _mapping(selected_sections.get("summary"))
     manifest = _mapping(selected_sections.get("manifest"))
-    findings = _dict_rows(selected_sections.get("findings"))
-    surfaces = _dict_rows(summary.get("surface_coverage"))
+    surfaces = _first_reader_coverage_rows(selected_sections, "surface_coverage")
     unavailable = _first_reader_unavailable(selected_sections)
     status = _text(summary.get("overall_status") or manifest.get("overall_status")).strip()
     not_complete = [row for row in surfaces if _text(row.get("status")) != "complete"]
-    complete = status == "ok" and not unavailable and not not_complete
+    complete = status == "ok" and bool(surfaces) and not unavailable and not not_complete
     count = summary.get("finding_count")
-    no_findings = (count == 0) if _is_count(count) else not findings
+    if _is_count(count):
+        no_findings = count == 0
+    else:
+        # Only an included findings section can show an empty result; an excluded one proves nothing.
+        no_findings = "findings" in selected_sections and not _dict_rows(selected_sections.get("findings"))
 
     if not status:
         result = ("unknown. The run status is not recorded, so treat every result below as incomplete; no rule is "
                   "shown as a pass on that basis.")
+    elif status == "ok" and not surfaces and not unavailable:
+        result = ("unknown. Coverage per surface is not recorded in this bundle, so treat every result below as "
+                  "incomplete; no rule is shown as a pass on that basis.")
+        if no_findings:
+            result += " No findings from what was read is not a clear result."
     elif complete and no_findings:
         result = ("complete, no findings. Every surface was read in full and no rule raised a finding within this "
                   "scope and date; an empty result from complete reads, not a skipped check.")
@@ -3905,9 +3933,12 @@ def _first_reader_lines(selected_sections: Mapping[str, Any]) -> list[tuple[str,
         lines.append(("Unavailable source", f"{len(unavailable) - _FIRST_READER_SOURCE_LIMIT} more, listed below"))
     if unavailable:
         names = ", ".join(collector for collector, _ in unavailable[:_FIRST_READER_SOURCE_LIMIT])
-        where = "Coverage Gaps" if _dict_rows(summary.get("coverage_gaps")) else "Blockers"
-        lines.append(("Next action", f"restore the read for {names} and run the audit again; until then every rule "
-                                     f"that depends on it stays not_assessed. {where} below gives the reason for each."))
+        action = (f"restore the read for {names} and run the audit again; until then every rule that depends on it "
+                  "stays not_assessed.")
+        where = _first_reader_reason_section(selected_sections, format_name)
+        if where:
+            action += f" {where} below gives the reason for each."
+        lines.append(("Next action", action))
     lines.append(("Evidence", _first_reader_evidence(selected_sections)))
     return lines
 
@@ -4275,7 +4306,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         "<h1>Auditex Report</h1>",
         f"<p class=\"report-disclaimer\">{_html(REPORT_DISCLAIMER)}</p>",
         "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
-        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections)),
+        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html")),
         "</ul></section>",
         f"<p><strong>Tenant:</strong> {_html(summary.get('tenant_name') or 'unknown')}</p>",
         f"<p><strong>Status:</strong> {_html(summary.get('overall_status') or 'unknown')}</p>",
