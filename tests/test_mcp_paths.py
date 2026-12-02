@@ -485,3 +485,17 @@ def test_an_empty_resource_override_is_refused_when_the_root_is_not_the_working_
         tool, _ = registered.tools[name]
         with pytest.raises(McpPathError, match="must not be empty"):
             tool(**arguments)
+
+@pytest.mark.parametrize(("name", "arguments", "expected"), [
+    ("auditex_summarize_run", {"run_dir": "~x"}, "run_dir must not start with '~'; give a path relative to the MCP root"),
+    ("auditex_summarize_run", {"run_dir": "/"}, "run_dir is outside the MCP root"),
+    ("auditex_summarize_run", {"run_dir": "/root"}, "run_dir is outside the MCP root"),
+    ("auditex_summarize_run", {"run_dir": ""}, "run_dir must not be empty; give a path relative to the MCP root"),
+    ("auditex_list_collectors", {"config_path": ""}, "config_path must not be empty; omit it for the shipped default or give a path relative to the MCP root"),
+])
+def test_path_errors_do_not_disclose_root(root: Path, registered: _FakeFastMCP, name: str, arguments: dict[str, Any], expected: str) -> None:
+    tool, _ = registered.tools[name]
+    with pytest.raises(McpPathError) as error:
+        tool(**arguments)
+    assert str(error.value) == expected
+    assert str(root) not in str(error.value)
