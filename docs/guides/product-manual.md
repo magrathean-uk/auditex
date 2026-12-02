@@ -362,7 +362,7 @@ The header switches between embedded runs, toggles light and dark themes, and pr
 
 ## Customer Pack
 
-Create the pack in a fresh directory (a non-empty directory that holds no earlier pack is refused, exit status 2), verify its integrity, and review its content before sharing. Generated packs may contain tenant identifiers and other sensitive metadata; verification is not a disclosure approval.
+Create the pack in a fresh directory (a non-empty directory that holds no earlier pack, or an earlier pack with any file or folder its own manifest does not list, is refused before anything changes, exit status 2), verify its integrity, and review its content before sharing. Generated packs may contain tenant identifiers and other sensitive metadata; verification is not a disclosure approval.
 
 ```bash
 auditex report customer-pack <run-dir> --output-dir customer-pack

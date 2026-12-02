@@ -19,6 +19,8 @@ auditex report customer-pack <run-dir> --output-dir customer-pack
 auditex report verify-pack customer-pack
 ```
 
+`--output-dir` must be a new or empty folder, or a folder that holds only a pack written earlier. Rebuilding into an earlier pack replaces that pack's own files. If the folder holds anything the earlier pack's `pack-manifest.json` or `checksums.sha256` does not list (a note you added at the top level or under `source-artifacts/`, an extra folder, a link), `customer-pack` refuses before changing anything, names the first such item relative to the pack and exits with status 2. Your files stay exactly as they were. Choose a new, empty output folder, or move the item out first. A folder that holds other files and no pack is refused the same way.
+
 The verifier must return:
 
 ```json
