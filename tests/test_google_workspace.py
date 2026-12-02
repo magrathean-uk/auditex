@@ -2639,3 +2639,18 @@ def test_r3b_malformed_sibling_settings_are_reported_never_a_crash(
     assert len(mailbox) == 1 and mailbox[0]["status"] == "partial"
     assert "malformed" in str(mailbox[0]["error"]), mailbox[0]
 
+@pytest.mark.parametrize("address", ["", "admin@example.com"])
+def test_r3b_an_error_only_row_is_a_failed_read_not_settings_evaluated(tmp_path: Path, address: str) -> None:
+    """R3 repair: a row that returned no setting at all (only a read error) is a failed read with nothing counted,
+    never a partial read whose settings were evaluated."""
+    from auditex.google_workspace.client import gmail_settings_status
+
+    row = {"userEmail": address, "imap_error": {"error_class": "client_error", "error": "Unavailable."}}
+    status, _, error = gmail_settings_status(row)
+    assert status == "failed"
+    assert "evaluated" not in str(error)
+    rc, run_dir = _r3_replay(tmp_path, [row])
+    coverage = json.loads((run_dir / "coverage.json").read_text(encoding="utf-8"))
+    coverage = coverage if isinstance(coverage, list) else coverage.get("coverage", coverage.get("rows", []))
+    mailbox = [item for item in coverage if str(item.get("name", "")).startswith("mailboxSettings:")]
+    assert [(item["status"], item["item_count"]) for item in mailbox] == [("failed", 0)]

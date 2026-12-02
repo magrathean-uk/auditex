@@ -238,9 +238,10 @@ def _gmail_not_enabled_error(exc: Exception) -> bool:
 def gmail_settings_status(payload: dict[str, Any]) -> tuple[str, str | None, str | None]:
     """Status, dominant error class and error of one mailbox's settings read.
 
-    Every settings read failing is ``failed``; some failing is ``partial``; none failing is ``ok``. A mailbox whose
-    user has no Gmail service (:func:`gmail_mail_service_not_enabled`) is ``ok``: there is nothing to read. A
-    ``mailService`` key in any other shape is an unreadable row, never a mailbox without Gmail.
+    Every settings read failing, or no setting coming back at all, is ``failed``; some failing is ``partial``; none
+    failing is ``ok``. A setting in a shape the collector never writes is a failed (``malformed_response``) read. A
+    mailbox whose user has no Gmail service (:func:`gmail_mail_service_not_enabled`) is ``ok``: there is nothing to
+    read. A ``mailService`` key in any other shape is an unreadable row, never a mailbox without Gmail.
 
     A row naming no readable mailbox is never ``ok``: with no readable setting it is ``failed``; when some setting
     was read it is ``partial`` (R3), because those settings are still evaluated under the row's placeholder object
@@ -269,7 +270,10 @@ def gmail_settings_status(payload: dict[str, Any]) -> tuple[str, str | None, str
         for name in attempted
         if name in malformed or (isinstance(payload.get(f"{name}_error"), dict) and payload[f"{name}_error"])
     }
-    if not any(name in payload or f"{name}_error" in payload for name in attempted):
+    # The settings that actually came back. A row with none (only read errors) read nothing: it is a failed read
+    # with nothing counted, never a partial one whose settings were evaluated (R3).
+    read = [name for name in attempted if name in payload and name not in malformed]
+    if not read and not failures:
         # A row that supplies no setting and no failed read proves nothing: it is never a complete read.
         return "failed", "malformed_response", "The Gmail settings row carries no settings."
     if not skipped_readable and not failures:
@@ -286,7 +290,7 @@ def gmail_settings_status(payload: dict[str, Any]) -> tuple[str, str | None, str
         (str(error.get("error") or "") for error in failures.values() if str(error.get("error_class") or "client_error") == error_class),
         "",
     )
-    status = "failed" if len(failures) == len(attempted) else "partial"
+    status = "failed" if len(failures) == len(attempted) or not read else "partial"
     error = f"{len(failures)} of {len(attempted)} Gmail settings reads failed ({', '.join(sorted(failures))})"
     error = f"{error}: {example}" if example else error
     if not skipped_readable:
