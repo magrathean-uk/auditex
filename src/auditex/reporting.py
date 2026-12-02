@@ -4303,7 +4303,7 @@ def _register_table(rows: Iterable[Mapping[str, Any]], css_class: str = "registe
         columns.extend(key for key in row if key not in columns)
     head = "".join(f'<th scope="col">{_html(column)}</th>' for column in columns)
     body = "".join(
-        "<tr>" + "".join(f"<td>{_value_html(column, row.get(column))}</td>" for column in columns) + "</tr>"
+        "<tr>" + "".join(f'<td data-label="{_html(column)}">{_value_html(column, row.get(column))}</td>' for column in columns) + "</tr>"
         for row in rows
     )
     return f'<table class="{css_class}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'

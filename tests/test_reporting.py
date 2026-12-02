@@ -800,3 +800,14 @@ def test_html_preview_uses_actual_bundle_reference_paths(tmp_path: Path) -> None
     assert '<code class="id">reports/alternate.json</code> (<code class="id">attack_paths</code>)' in page
     assert '<code class="id">transport/observed.json</code>' in page
     assert '<section><h2>Normalized Evidence</h2><p class="bundle-ref">No file recorded in this bundle.</p></section>' in page
+
+
+def test_printed_nested_registers_stack_each_named_column() -> None:
+    page = _render_html({"control_simulator": {"actions": [{
+        "simulated_score_after": 12, "requires_write_access": False, "execution": "dry_run_only",
+    }]}, "reviewer_index": {"prove_this": [{"json_pointer": "/records/0"}]}})
+    assert '<td data-label="simulated_score_after">12</td>' in page
+    assert '<td data-label="requires_write_access">false</td>' in page
+    assert '<td data-label="execution">dry_run_only</td>' in page
+    assert '<td data-label="json_pointer"><code class="id">/records/0</code></td>' in page
+    assert '.register .register td::before { content: attr(data-label)' in page

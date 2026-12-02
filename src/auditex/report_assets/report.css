@@ -80,8 +80,13 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .register, .register.register-facts { display: table; overflow-x: visible; }
   .register th, .register td { overflow-wrap: anywhere; padding: var(--s1); min-width: 0; }
   .register thead th, .register time { white-space: normal; }
-  /* A register of up to eight columns keeps a 5rem floor a cell (eight of them fit the A4 measure), so its
-     identifiers stay legible; wider reference registers wrap to fit the sheet. */
-  .register:not(:has(> thead > tr > th:nth-child(9))) > * > tr > * { min-width: 5rem; }
+  /* Nested data registers cannot fit as wide tables inside a facts cell on paper. */
+  .register .register:not(.register-facts),
+  .register .register:not(.register-facts) > tbody,
+  .register .register:not(.register-facts) > tbody > tr,
+  .register .register:not(.register-facts) > tbody > tr > td { display: block; width: auto; }
+  .register .register:not(.register-facts) > thead { display: none; }
+  .register .register td::before { content: attr(data-label) ": "; font-weight: var(--fw-semibold); }
+  .register .register-facts td::before { content: none; }
   .facts a { min-height: 0; }
 }
