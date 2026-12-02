@@ -142,7 +142,7 @@ def test_generator_refuses_abbreviated_flags() -> None:
     result = subprocess.run([sys.executable, str(SCRIPT), "--che"], capture_output=True, text=True, check=False)
 
     assert result.returncode == 2
-    assert "unrecognized arguments: --che" in result.stderr
+    assert "error: invalid arguments" in result.stderr
 
 
 @pytest.mark.parametrize("name", ["explorer_assets/explorer.css", "report_assets/report.css"])
@@ -202,3 +202,10 @@ def test_token_assets_ship_as_package_data_in_both_registries() -> None:
     assert "report_assets/report.css" in declared["auditex"]
     for name in ("magra-v1.json", "magra-v1.css", "report.css"):
         assert resources.files("auditex").joinpath("report_assets", name).read_text(encoding="utf-8").strip(), name
+
+
+def test_generator_parser_does_not_echo_invalid_arguments() -> None:
+    result = subprocess.run([sys.executable, str(SCRIPT), "--private-token-value"], capture_output=True, text=True, check=False)
+    assert result.returncode == 2
+    assert "error: invalid arguments" in result.stderr
+    assert "private-token-value" not in result.stderr

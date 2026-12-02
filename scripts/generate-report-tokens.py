@@ -12,7 +12,6 @@ Both print the derived file's SHA-256, so a rerun shows the same digest when not
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import sys
@@ -22,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from auditex.report_tokens import CSS_FILE, TOKENS_FILE, derive_css  # noqa: E402
+from azure_tenant_audit.argument_parser import build_argument_parser  # noqa: E402
 
 ASSETS = ROOT / "src" / "auditex" / "report_assets"
 
@@ -34,7 +34,7 @@ def _label(path: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0], allow_abbrev=False)
+    parser = build_argument_parser(description=__doc__.splitlines()[0], allow_abbrev=False)
     parser.add_argument("--tokens", type=Path, default=ASSETS / TOKENS_FILE, help="token input JSON")
     parser.add_argument("--output", type=Path, default=ASSETS / CSS_FILE, help="derived CSS to write or check")
     parser.add_argument("--check", action="store_true", help="exit 1 when the output differs from a fresh derivation")
