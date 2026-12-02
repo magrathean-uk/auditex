@@ -102,6 +102,16 @@ def _relative_source(path: Path, run_path: Path) -> str:
         return str(path)
 
 
+def _mcp_path_label(path: str) -> str:
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        return path
+    try:
+        return str(candidate.relative_to(mcp_root()))
+    except ValueError:
+        return candidate.name
+
+
 def list_collectors(config_path: str = "configs/collector-definitions.json", provider: str = "m365") -> dict[str, Any]:
     if provider in {"google", "google_workspace"}:
         from .google_workspace.collectors import DEFAULT_ORDER, REGISTRY
@@ -133,22 +143,23 @@ def list_collectors(config_path: str = "configs/collector-definitions.json", pro
             ],
         )
 
+    label = _mcp_path_label(config_path)
     path = Path(config_path)
     if not path.exists():
         # R024: the default names a shipped resource; an installed server or another working directory finds it there.
         path = resolve_resource_path(config_path)
     if not path.exists():
         return _with_static_citations(
-            {"error": "collector definitions file not found", "path": str(path)},
-            [{"artifact_path": str(path), "reason": "Collector definition source requested by this MCP helper."}],
-            evidence_missing=[str(path)],
+            {"error": "collector definitions file not found", "path": label},
+            [{"artifact_path": label, "reason": "Collector definition source requested by this MCP helper."}],
+            evidence_missing=[label],
         )
     try:
         config = CollectorConfig.from_path(path)
     except Exception as exc:  # noqa: BLE001
         return _with_static_citations(
-            {"error": str(exc), "path": str(path)},
-            [{"artifact_path": str(path), "reason": "Collector definition source requested by this MCP helper."}],
+            {"error": str(exc).replace(str(path), label), "path": label},
+            [{"artifact_path": label, "reason": "Collector definition source requested by this MCP helper."}],
         )
     from azure_tenant_audit.diagnostics import load_permission_hints
 
@@ -174,12 +185,12 @@ def list_collectors(config_path: str = "configs/collector-definitions.json", pro
     return _with_static_citations(
         {
             "provider": "m365",
-            "path": str(path),
+            "path": label,
             "collectors": collectors,
             "default_order": config.default_order,
         },
         [
-            {"artifact_path": str(path), "reason": "Microsoft 365 collector definitions and query plans."},
+            {"artifact_path": label, "reason": "Microsoft 365 collector definitions and query plans."},
             {"artifact_path": "configs/collector-permissions.json", "reason": "Permission hints and role guidance for Microsoft 365 collectors."},
             {"artifact_path": "src/azure_tenant_audit/scope_catalog.py", "reason": "Shared scope catalog aggregation used to derive collector requirements."},
         ],
@@ -283,13 +294,15 @@ def setup_guide(
 
 def contract_schema_inventory(schema_dir: str = "schemas") -> dict[str, Any]:
     payload = contract_schema_manifest(schema_dir=schema_dir)
+    label = _mcp_path_label(schema_dir)
+    payload["schema_dir"] = label
     path = Path(schema_dir)
     resolved = path if path.exists() else resolve_resource_path(schema_dir)
     citations = [
         {"artifact_path": "src/azure_tenant_audit/contracts.py", "reason": "Contract schema manifest builder and bundle validation rules."},
-        {"artifact_path": str(path), "reason": "Shipped schema directory requested by this MCP helper."},
+        {"artifact_path": label, "reason": "Shipped schema directory requested by this MCP helper."},
     ]
-    evidence_missing = [] if resolved.exists() else [str(path)]
+    evidence_missing = [] if resolved.exists() else [label]
     return _with_static_citations(payload, citations, evidence_missing=evidence_missing)
 
 
@@ -848,11 +861,23 @@ def compare_external_assessment_files(
     before = snapshot_run(run_dir) if run_dir else None
     if run_dir:
         redact_payload({}, run_dirs=[run_dir], profile=PROFILE_SHAREABLE)
-    result = redact_payload(
-        compare_external_assessments(assessment_paths, expected_tenant_id=expected_tenant_id, run_dir=run_dir),
-        run_dirs=[run_dir] if run_dir else [],
-        profile=PROFILE_SHAREABLE,
-    )
+    compared = compare_external_assessments(assessment_paths, expected_tenant_id=expected_tenant_id, run_dir=run_dir)
+    def hide_artifact_paths(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "artifact_path" and isinstance(item, str) and Path(item).is_absolute():
+                    try:
+                        value[key] = str(Path(item).relative_to(mcp_root()))
+                    except ValueError:
+                        value[key] = Path(item).name
+                else:
+                    hide_artifact_paths(item)
+        elif isinstance(value, list):
+            for item in value:
+                hide_artifact_paths(item)
+
+    hide_artifact_paths(compared)
+    result = redact_payload(compared, run_dirs=[run_dir] if run_dir else [], profile=PROFILE_SHAREABLE)
     if run_dir and before is not None:
         assert_snapshot_stable(run_dir, before)
     return result
