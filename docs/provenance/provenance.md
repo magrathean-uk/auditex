@@ -152,9 +152,11 @@ marked `derived` and explain how the date was reached. No page text is copied.
 The run explorer (`src/auditex/explorer_assets/`) inlines SVG path data for
 23 icons from Lucide (`lucide-icons/lucide`, ISC licence, Copyright (c) Lucide
 Contributors), some simplified. The script carries an attribution comment, and
-the explorer page loads no icon font or remote asset. The explorer's frame
-and control rules come from the run-explorer design the owner produced in
-Claude Design for Auditex; no third-party stylesheet or code is copied.
+the explorer page loads no icon font or remote asset. The explorer's control
+rules come from the run-explorer design the owner produced in Claude Design for
+Auditex, and its frames, rows and status marks follow magra's ruled register
+(rules and hairlines, status words, kicker column labels); no third-party
+stylesheet or code is copied.
 
 ## Report design tokens
 
@@ -162,7 +164,9 @@ The HTML report and the run explorer take every raw design value (colour per
 theme, font stacks, spacing, type scale, motion) from one file,
 `src/auditex/report_assets/magra-v1.json`: a subset of the owner's magra-v1
 design system (`design/magra/tokens.json` in the owner's `magrathean`
-repository, pinned by commit and SHA-256 inside the file), plus three Auditex
+repository, pinned by commit and SHA-256 inside the file; the register values,
+such as hairlines, the metric size and the kicker tracking, come from the same
+pinned file), plus three Auditex
 values it names as extensions (the product accent, the success green and a
 monospace stack). `scripts/generate-report-tokens.py` derives
 `report_assets/magra-v1.css` from it; both pages inline that CSS before their

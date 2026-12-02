@@ -299,3 +299,26 @@ def test_review_r098_tampered_counts_still_render_the_integrity_banner(halcyon_r
                for banner in payload["banners"])
     control = next(card for card in payload["baselines"]["frameworks"] if card["key"] == "cisa_scuba")["controls"][0]
     assert control["linked"] == 1
+
+
+def _explorer_rules() -> dict[str, str]:
+    css = re.sub(r"/\*.*?\*/", "", resources.files("auditex").joinpath("explorer_assets/explorer.css").read_text(encoding="utf-8"),
+                 flags=re.S)
+    return {" ".join(selector.split()): body.strip() for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)}
+
+
+def test_explorer_speaks_the_report_register_language() -> None:
+    """W17: ruled sheets, not framed boxes; status as words; kicker column labels; figures with the unit apart."""
+    rules = _explorer_rules()
+
+    assert rules[".blueprint"] == "position: relative; border: 0; border-top: var(--rule-w) solid var(--rule);"
+    assert rules[".blueprint > .corner"] == "display: none;"
+    assert rules[".ax-rule"] == "border-bottom: var(--hairline-w) solid var(--hairline);"
+    assert "border: 0;" in rules[".ax-pill"] and "font-weight: var(--fw-semibold);" in rules[".ax-pill"]
+    assert "border: 0;" in rules[".ax-sev"] and "font-weight: var(--fw-semibold);" in rules[".ax-sev"]
+    for selector in (".ax-thead", ".ax-group-h", ".ax-kicker", ".ax-h4"):
+        assert "letter-spacing: var(--track-kicker);" in rules[selector], selector
+        assert "text-transform: uppercase;" in rules[selector], selector
+    assert "font-size: var(--fs-metric);" in rules[".ax-tile .val .v"]
+    assert "font-size: var(--fs-body);" in rules[".ax-tile .val .u"] and "color: var(--text-2);" in rules[".ax-tile .val .u"]
+    assert "user-select: all;" in rules[".ax-objs li"]
