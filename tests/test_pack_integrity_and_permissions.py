@@ -6,6 +6,7 @@ ledger and the read-only wording in every renderer, and file modes under a permi
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -567,6 +568,34 @@ def test_a_rebuild_refuses_a_file_created_between_admission_and_write(
     with pytest.raises(PackOutputError, match="appeared in the pack folder"):
         write_enterprise_handoff_pack(bundle, pack)
 
+    assert target.read_bytes() == b"operator's handoff draft\n"
+
+
+@pytest.mark.parametrize("link_errno", [errno.EPERM, errno.ENOTSUP, errno.EXDEV])
+def test_pack_is_written_without_hard_links_and_preserves_a_racing_file(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, link_errno: int
+) -> None:
+    import azure_tenant_audit.private_io as private_io
+
+    def unsupported_link(*args: Any, **kwargs: Any) -> None:
+        raise OSError(link_errno, "hard links unavailable")
+
+    monkeypatch.setattr(private_io.os, "link", unsupported_link)
+    pack = tmp_path / "pack"
+    write_enterprise_handoff_pack(bundle, pack)
+    assert verify_enterprise_handoff_pack(pack)["valid"] is True
+    target = pack / "handoff.md"
+    target.unlink()
+    original_open = private_io.os.open
+
+    def race_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == "handoff.md" and flags & os.O_EXCL:
+            target.write_bytes(b"operator's handoff draft\n")
+        return original_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(private_io.os, "open", race_open)
+    with pytest.raises(PackOutputError, match="appeared in the pack folder"):
+        write_enterprise_handoff_pack(bundle, pack)
     assert target.read_bytes() == b"operator's handoff draft\n"
 
 
