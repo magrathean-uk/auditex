@@ -63,7 +63,8 @@ def _priv_roles(policy_id, sp, sections):
     if leaf == "permanent":
         cfg = _roles_cfg(sections, "MS.AAD.7.4v1")
         excluded = cfg[0] | cfg[1] if cfg is not None else None
-        bad = unl = unusable = 0
+        bad = unl = 0
+        unusable = len(lst) - len(roles)
         for r in roles:
             a = r.get("Assignments")
             if not isinstance(a, list) or any(not isinstance(x, dict) for x in a):
@@ -122,7 +123,8 @@ def _priv_roles(policy_id, sp, sections):
     # rule scans
     ids = {"ga_approval": ("Approval_EndUser_Assignment",), "assignment_alert": ("Notification_Admin_Admin_Assignment", "Notification_Admin_Admin_Eligibility"),
            "ga_activation_alert": ("Notification_Admin_EndUser_Assignment",), "other_activation_alert": ("Notification_Admin_EndUser_Assignment",)}[leaf]
-    bad = unl = unusable = seen = short = 0
+    bad = unl = seen = short = 0
+    unusable = len(lst) - len(roles)
     for r in roles:
         dn = r.get("DisplayName")
         if leaf in ("ga_approval", "ga_activation_alert", "other_activation_alert"):

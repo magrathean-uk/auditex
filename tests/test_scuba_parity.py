@@ -850,7 +850,8 @@ def test_divergence_map_is_valid_and_cites_its_rows():
         assert all(e["cite"] == f"{source} {e['id']}" and int(e["id"][1:]) >= 2000 for e in mine)
     assert [e for e in all_entries if e["cite"] == "m365-followup D113"] == [{
         "auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-followup D113", "id": "D113",
-        "policy_id": "MS.AAD.7.5v1", "reason_codes": ["data_unusable_item_value"]}]
+        "policy_id": policy, "reason_codes": ["data_unusable_item_value"]} for policy in (
+            "MS.AAD.7.4v1", "MS.AAD.7.5v1", "MS.AAD.7.6v1", "MS.AAD.7.7v1", "MS.AAD.7.8v1", "MS.AAD.7.9v1")]
     assert set(data["rows"]["m365-followup"]) == {"D113"}
     assert {e["cite"].split(" ")[0] for e in gws} == {"gws-design", "output-contract"}
     assert {e["cite"].split(" ")[0] for e in m365} == {"m365-spec"}
