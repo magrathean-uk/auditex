@@ -889,8 +889,12 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     ("GWS.GMAIL.14.1v1", "pass", "not_assessed", "data_unusable_setting_value", ["D11", "D12", "D23"]),
     ("GWS.GMAIL.14.1v1", "fail", "not_assessed", "data_unusable_setting_value", ["D11"]),
     ("GWS.GMAIL.14.1v1", "no_events", "not_met", "unit_violates", []),
-    # LIVE-FIX-5 M2: the unplaceable role holder and an unplaceable flagged admin give the same shape answer, so it is
-    # never labelled D24: it reports as auditex_not_assessed.
+    # LIVE-FIX-5 M2: D24's not_assessed answers are never labelled D24, as each reason code also stands for an unrelated
+    # data gap: an unprovable role holder answers user_read_incomplete like any incomplete user or role read (review P1
+    # M1; against pass that pair is D3002, the zero super admin read), an unplaceable named admin answers
+    # org_unit_lineage (W08).
+    ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unavailable_user_read_incomplete", ["D3002"]),
+    ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unavailable_org_unit_lineage", []),
     ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unusable_section_shape", []),
     ("GWS.COMMONCONTROLS.6.1v1", "fail", "not_assessed", "data_unusable_section_shape", []),
     ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_met", "admin_uses_external_sso", ["D24"]),
