@@ -104,6 +104,31 @@ def test_structured_keys_that_resemble_escapes_are_both_retained() -> None:
         assert "shown-row" in output
 
 
+def test_literal_escape_marker_in_a_label_renders_differently_from_the_real_control() -> None:
+    """Review 2.1.3 finding 8: a label holding the text ``<U+202E>`` must not read the same as one holding U+202E."""
+    literal = {"findings": [{"id": "x", "title": "Label <U+202E>"}]}
+    actual = {"findings": [{"id": "x", "title": "Label \u202e"}]}
+    assert "Label &lt;U+003C&gt;U+202E&gt;" in _render_html(literal)
+    assert "Label &lt;U+202E&gt;" in _render_html(actual)
+    assert "Label &lt;U+003C&gt;" not in _render_html(actual)
+    assert "Label <U+003C>U+202E>" in _render_csv(literal)
+    assert "Label <U+202E>" in _render_csv(actual)
+    assert "Label <U+003C>" not in _render_csv(actual)
+    assert "Label &lt;U+003C>U+202E>" in _render_markdown(literal)
+    assert "Label &lt;U+202E>" in _render_markdown(actual)
+    assert "Label &lt;U+003C>" not in _render_markdown(actual)
+    # Structured values and keys are escaped once, not twice, and ordinary non-ASCII text stays readable.
+    nested = {"executive_summary": {"nested": {"K<U+202E>": "V<U+202E>", "K\u202e": "Zo\u00eb"}},
+              "findings": [{"id": "x", "affected_objects": {"K<U+202E>": "V<U+202E>", "K\u202e": "Zo\u00eb"}}]}
+    assert 'K<U+003C>U+202E>"": ""V<U+003C>U+202E>' in _render_csv(nested)
+    assert 'K<U+202E>"": ""Zo\\u00eb' in _render_csv(nested)
+    assert '"K&lt;U+003C>U+202E>": "V&lt;U+003C>U+202E>", "K&lt;U+202E>": "Zo\\u00eb"' in _render_markdown(nested)
+    assert "U+003C>U+003C" not in _render_markdown(nested)
+    assert ("&quot;K&lt;U+003C&gt;U+202E&gt;&quot;: &quot;V&lt;U+003C&gt;U+202E&gt;&quot;,\n"
+            "  &quot;K&lt;U+202E&gt;&quot;: &quot;Zo\u00eb&quot;") in _render_html(nested)
+    assert "Zo\u00eb Caf\u00e9" in _render_html({"findings": [{"id": "x", "title": "Zo\u00eb Caf\u00e9"}]})
+
+
 @pytest.fixture(scope="module")
 def google_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The shipped synthetic Google sample replayed offline and assessed against all 138 ScubaGoggles policies."""

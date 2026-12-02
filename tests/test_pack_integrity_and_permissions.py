@@ -487,6 +487,81 @@ def test_a_pack_into_a_new_folder_next_to_a_refused_one_succeeds(bundle: Path, t
     assert (pack / "operator-notes.txt").read_text(encoding="utf-8") == "keep me"
 
 
+def _after_the_pack_check(monkeypatch: pytest.MonkeyPatch, pack: Path, relative: str, text: str) -> Path:
+    """Save an operator file at ``relative`` once the rebuild has checked the folder and before it changes anything."""
+    import auditex.reporting as reporting
+
+    real = reporting._unlisted_pack_items
+    target = pack / relative
+
+    def check_then_save(*args: Any, **kwargs: Any) -> list[str]:
+        result = real(*args, **kwargs)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(reporting, "_unlisted_pack_items", check_then_save)
+    return target
+
+
+@pytest.mark.parametrize("relative", ["source-artifacts/operator-note.txt", "source-artifacts/reports/operator-note.txt"])
+def test_a_rebuild_keeps_an_operator_file_saved_after_the_folder_was_checked(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
+) -> None:
+    """Review 2.1.3 finding 3: only entries the previous pack lists are removed, never the folder they sit in."""
+    pack = _write_pack(bundle, tmp_path)
+    note = _after_the_pack_check(monkeypatch, pack, relative, "operator's own note")
+
+    write_enterprise_handoff_pack(bundle, pack)
+
+    assert note.read_text(encoding="utf-8") == "operator's own note"
+    assert (pack / "source-artifacts" / "summary.json").is_file()
+    assert (pack / "source-artifacts" / "reports" / "report-pack.json").is_file()
+
+
+@pytest.mark.parametrize("relative", ["source-artifacts/summary.json", "handoff.md", "pack-manifest.json"])
+def test_a_rebuild_refuses_to_replace_a_listed_file_changed_after_the_folder_was_checked(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
+) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    edited = _after_the_pack_check(monkeypatch, pack, relative, "operator's edit")
+
+    with pytest.raises(PackOutputError) as refused:
+        write_enterprise_handoff_pack(bundle, pack)
+
+    assert edited.read_text(encoding="utf-8") == "operator's edit"
+    assert f"'{relative}'" in str(refused.value)
+    assert "changed after the folder was checked" in str(refused.value)
+    assert str(tmp_path) not in str(refused.value)
+
+
+def test_a_rebuild_refuses_to_overwrite_a_new_file_at_a_pack_path_the_previous_pack_lacked(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    (pack / "handoff.md").unlink()  # listed by the previous pack, but not there when the rebuild checks the folder
+    created = _after_the_pack_check(monkeypatch, pack, "handoff.md", "operator's handoff draft")
+
+    with pytest.raises(PackOutputError, match="'handoff.md'"):
+        write_enterprise_handoff_pack(bundle, pack)
+
+    assert created.read_text(encoding="utf-8") == "operator's handoff draft"
+
+
+def test_a_rebuild_removes_a_listed_source_artifact_the_new_pack_no_longer_has(bundle: Path, tmp_path: Path) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    old = pack / "source-artifacts" / "retired.json"
+    old.write_text("{}\n", encoding="utf-8")
+    manifest = _json(pack / "pack-manifest.json")
+    manifest["source_artifacts"].append({"path": "source-artifacts/retired.json", "present": True})
+    (pack / "pack-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    write_enterprise_handoff_pack(bundle, pack)
+
+    assert not old.exists()
+    assert verify_enterprise_handoff_pack(pack)["valid"] is True
+
+
 def test_an_empty_directory_is_a_fine_place_for_a_pack(bundle: Path, tmp_path: Path) -> None:
     target = tmp_path / "empty"
     target.mkdir()
