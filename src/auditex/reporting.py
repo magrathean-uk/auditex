@@ -2183,6 +2183,7 @@ def _copy_source_artifact(
     purpose: str,
     listed: set[str] | None = None,
     context: RedactionContext | None = None,
+    admit: Callable[[Path], None] | None = None,
 ) -> dict[str, Any]:
     """Copy one run artifact into the pack as a private file.
 
@@ -2197,7 +2198,8 @@ def _copy_source_artifact(
     ``bundle-hashes.json`` lists), and ``sha256``, the digest of the copy. The hash manifest is copied verbatim only
     when redaction would not change it, else it is left out (``skipped_reason``). With a temporary key (a keyless
     run) every redacted JSON object copy gains the top-level ``pseudonym_notice``; the verbatim hash manifest holds no
-    pseudonym and stays byte for byte, as ``verify-pack`` requires.
+    pseudonym and stays byte for byte, as ``verify-pack`` requires. ``admit`` is called with the destination just
+    before it is written (a pack rebuild's check that it may replace what is there).
     """
     temporary = context is not None and context.temporary_key
     relative_path = Path(relative)
@@ -2223,6 +2225,7 @@ def _copy_source_artifact(
         row["skipped_reason"] = "not_in_bundle_hashes"
         return row
     destination = output_root / relative
+    admit_destination = admit if admit is not None else (lambda _path: None)
     guard_root = Path(os.path.abspath(run_path))
     try:
         source_bytes = read_run_file(guard_root, relative)
@@ -2237,6 +2240,7 @@ def _copy_source_artifact(
         )
         if temporary:
             manifest_copy = {**manifest_copy, "pseudonym_notice": TEMPORARY_KEY_NOTICE}
+        admit_destination(destination)
         write_private_text(destination, json.dumps(manifest_copy, indent=2, ensure_ascii=False) + "\n")
     elif isinstance(payload, (Mapping, list)):
         local_free = _relabel_path_fields(
@@ -2249,12 +2253,14 @@ def _copy_source_artifact(
                 row["skipped_reason"] = "redaction_would_change_hash_manifest"
                 return row
             # Copy the same bytes that passed the redaction check, not a reopened path.
+            admit_destination(destination)
             write_private_bytes(destination, source_bytes)
         else:
             row["source_sha256"] = hashlib.sha256(source_bytes).hexdigest()
             row["transformed"] = _REDACTED_DERIVATIVE
             if temporary and isinstance(derived, Mapping):
                 derived = {**derived, "pseudonym_notice": TEMPORARY_KEY_NOTICE}
+            admit_destination(destination)
             write_private_text(destination, json.dumps(derived, indent=2, ensure_ascii=False) + "\n")
     else:
         # Not JSON the product can parse and redact as structure: nothing is copied (a customer file is never raw).
@@ -2519,43 +2525,126 @@ def _unlisted_pack_items(target_dir: Path, known: set[str]) -> list[str]:
     return sorted(extra)
 
 
-def _prepare_pack_directory(target_dir: Path) -> None:
+def _pack_entry_sha256(path: Path) -> str | None:
+    """SHA-256 of a regular file reached without following a link, or ``None`` (a link, a folder, unreadable)."""
+    import stat
+
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        digest = hashlib.sha256()
+        while block := os.read(fd, 1024 * 1024):
+            digest.update(block)
+        return digest.hexdigest()
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+class _PackRebuild:
+    """The entries of a previous pack a rebuild may replace or remove, each with the SHA-256 it had when checked.
+
+    A rebuild touches nothing else. Before each write ``admit`` re-reads the destination: a file that was not there
+    when the folder was checked, or a listed one whose bytes changed since, is refused and left as it is. After the
+    writes ``remove_leftovers`` removes the listed entries the new pack did not rewrite (a source artifact the run
+    no longer has, an earlier run's CE+ practice files), each re-verified first, and then any folder of the previous
+    pack left empty. Anything that appeared later at a path the new pack does not write stays where it is.
+    """
+
+    def __init__(self, target_dir: Path, verified: Mapping[str, str] | None = None) -> None:
+        self.target_dir = target_dir
+        self.verified = dict(verified or {})
+        self.written: set[str] = set()
+
+    def _relative(self, path: Path) -> str:
+        return Path(os.path.abspath(path)).relative_to(Path(os.path.abspath(self.target_dir))).as_posix()
+
+    def _check(self, relative: str) -> None:
+        path = self.target_dir / relative
+        if not os.path.lexists(path):
+            return
+        if relative not in self.verified:
+            raise PackOutputError(
+                f"refusing to write a customer pack: '{relative}' appeared in the pack folder after the folder was "
+                "checked; it was left as it is. Move it out, or choose a new, empty output folder"
+            )
+        if _pack_entry_sha256(path) != self.verified[relative]:
+            raise PackOutputError(
+                f"refusing to write a customer pack: '{relative}' changed after the folder was checked; it was left "
+                "as it is. Move it out, or choose a new, empty output folder"
+            )
+
+    def admit(self, path: Path) -> None:
+        relative = self._relative(path)
+        if relative not in self.written:
+            self._check(relative)
+            self.written.add(relative)
+
+    def withdraw(self, path: Path) -> None:
+        """A destination admitted but not written after all: a listed copy there is a leftover again."""
+        self.written.discard(self._relative(path))
+
+    def remove_leftovers(self, still_to_write: Iterable[str] = ()) -> None:
+        """Remove the listed entries neither written nor named in ``still_to_write`` (pack-relative paths the
+        rebuild writes later, each admitted then)."""
+        from pathlib import PurePosixPath
+
+        from azure_tenant_audit.guarded_io import remove_guarded_output
+
+        leftovers = sorted(set(self.verified) - self.written - set(still_to_write))
+        for relative in leftovers:
+            self._check(relative)
+            remove_guarded_output(self.target_dir / relative, field="output-dir")
+        folders = {parent for relative in self.verified for parent in PurePosixPath(relative).parents if parent.parts}
+        for folder in sorted(folders, key=lambda item: len(item.parts), reverse=True):
+            path = self.target_dir / folder.as_posix()
+            if path.is_dir() and not path.is_symlink():
+                try:
+                    path.rmdir()  # only an empty folder goes
+                except OSError:
+                    pass
+
+
+def _prepare_pack_directory(target_dir: Path) -> _PackRebuild:
     """Create the pack directory, or reuse one that is empty or holds only a pack written earlier.
 
     Anything else is refused before anything is changed: files a previous owner left would sit next to the pack's
     own and look like part of it, and a file an operator added to a pack must never be lost to a rebuild. A
-    previous pack is reused only when every item in the directory is one its own manifest or checksums list; its
-    ``source-artifacts`` are then removed, so a file the new run no longer has does not stay behind.
+    previous pack is reused only when every item in the directory is one its own manifest or checksums list. Nothing
+    is removed here: the result names the listed entries with their digests, and the rebuild replaces or removes
+    exactly those, each re-verified at that moment (``_PackRebuild``).
     """
     if target_dir.is_symlink() or (target_dir.exists() and not target_dir.is_dir()):
         raise UnsafeRunFileError("output-dir")
     if not target_dir.exists():
         make_private_dirs(target_dir)
-        return
+        return _PackRebuild(target_dir)
     if not any(target_dir.iterdir()):
-        return
+        return _PackRebuild(target_dir)
     previous = _mapping(_read_json(target_dir / "pack-manifest.json", {}))
     if previous.get("kind") != _PACK_KIND:
         raise PackOutputError("refusing to write a customer pack: destination holds other files; use a new directory")
-    extra = _unlisted_pack_items(target_dir, _previous_pack_paths(target_dir, previous))
+    known = _previous_pack_paths(target_dir, previous)
+    # Digests first, then the check that nothing else is there: a listed file edited between the two no longer
+    # matches its digest, and one that appears after the digests were taken is not a verified entry.
+    verified: dict[str, str] = {}
+    for relative in sorted(known):
+        digest = _pack_entry_sha256(target_dir / relative)
+        if digest is not None:
+            verified[relative] = digest
+    extra = _unlisted_pack_items(target_dir, known)
     if extra:
         more = f" and {len(extra) - 1} more" if len(extra) > 1 else ""
         raise PackOutputError(
             f"refusing to write a customer pack: the existing pack folder holds '{extra[0]}'{more}, which its pack does "
             "not list; nothing was changed. Move that out, or choose a new, empty output folder"
         )
-    # Generated files only some runs have go too, so a run without them does not inherit an earlier run's copies.
-    # Worked out before anything is removed, so a malformed entry cannot stop the rebuild half way.
-    optional = sorted(_previous_generated_ce_plus_files(previous))
-    stale = target_dir / "source-artifacts"
-    if stale.is_symlink():
-        raise UnsafeRunFileError("output-dir")
-    if stale.is_dir():
-        from azure_tenant_audit.guarded_io import remove_guarded_tree
-        remove_guarded_tree(stale)
-    from azure_tenant_audit.guarded_io import remove_guarded_output
-    for name in optional:
-        remove_guarded_output(target_dir / name, field="output-dir")
+    return _PackRebuild(target_dir, verified)
 
 
 @guarded_operation
@@ -2588,7 +2677,7 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
         )
     # Everything the pack carries is pack-relative, free of the operator's local paths and passes the shared
     # output redaction (customer-pack profile) with the run's pseudonym key, so references stay consistent.
-    _prepare_pack_directory(target_dir)
+    rebuild = _prepare_pack_directory(target_dir)
 
     def pack_payload(
         payload: Mapping[str, Any], settle: Callable[[Any, Any], Any] | None = None
@@ -2613,6 +2702,7 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
     def generated_row(name: str, content: str, settle: Callable[[str], str] | None = None) -> dict[str, Any]:
         if name.endswith(".md") and name != "report.md":  # the report carries its own notice (preview_report)
             content = _with_temporary_key_notice(content, "md", redaction)
+        rebuild.admit(target_dir / name)
         row = _write_text_artifact(target_dir / name, content, redaction, settle)
         row["path"] = name
         return row
@@ -2648,10 +2738,14 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
     listed = listed_artifact_paths(run_path)
     source_artifacts = []
     for relative, purpose in _CUSTOMER_SAFE_SOURCE_ARTIFACTS:
-        row = _copy_source_artifact(run_path, source_dir, relative, purpose, listed, redaction)
+        row = _copy_source_artifact(run_path, source_dir, relative, purpose, listed, redaction, admit=rebuild.admit)
         if row.get("path"):
             row["path"] = f"source-artifacts/{relative}"
+        else:
+            rebuild.withdraw(source_dir / relative)
         source_artifacts.append(row)
+    # The README, checksums and manifest are written last; the earlier pack's copies stay until each is replaced.
+    rebuild.remove_leftovers(still_to_write=("README.md", "checksums.sha256", "pack-manifest.json"))
     manifest = {
         "schema_version": "2026-10-22",
         "kind": _PACK_KIND,
@@ -2678,11 +2772,13 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
         "generated_files": generated,
         "source_artifacts": source_artifacts,
     }
+    rebuild.admit(target_dir / "README.md")
     readme = _write_text_artifact(
         target_dir / "README.md", _with_temporary_key_notice(_render_pack_readme(manifest), "md", redaction), redaction
     )
     readme["path"] = "README.md"
     manifest["generated_files"].append(readme)
+    rebuild.admit(target_dir / "checksums.sha256")
     checksum = _write_checksums(
         target_dir,
         [*manifest["generated_files"], *[row for row in source_artifacts if row.get("present")]],
@@ -2694,6 +2790,7 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
     assert_snapshot_stable(run_path, redaction.snapshot)
     safe_manifest = _settle_citations(redact_output(manifest, profile=PROFILE_CUSTOMER_PACK, context=redaction))
     notice = {"pseudonym_notice": TEMPORARY_KEY_NOTICE} if redaction.temporary_key else {}
+    rebuild.admit(manifest_path)
     write_private_text(manifest_path, _json({**safe_manifest, **notice}) + "\n")
     harden_tree(target_dir)
     result = redact_output(
