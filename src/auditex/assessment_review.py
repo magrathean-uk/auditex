@@ -20,7 +20,7 @@ from azure_tenant_audit.run_files import read_run_file
 from .external_assessments import LEGACY_SCHEMA_VERSION, validate_assessment
 
 SCHEMA_VERSION = "2026-10-18"
-_LEGACY_ESCAPE = re.compile(r"<U\+D[89A-F][0-9A-F]{2}>")
+_LEGACY_ESCAPE = re.compile(r"<U\+[0-9A-Fa-f]{4,6}>")
 _DECISIVE_STATUSES = {"pass", "fail"}
 _CAVEATS = [
     "Agreement is a comparison of reported outcomes, not independent validation or a gold label.",
