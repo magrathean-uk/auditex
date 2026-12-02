@@ -603,7 +603,23 @@ def test_unreachable_list_loads_cells_with_reasons_and_flags_a_hit_listing() -> 
     result = coverage.cell_coverage(cells, catalogue, [cell])
     assert result["cells_unhit"] == [] and result["cells_unreachable_hit"] == []
     cells["GWS.CALENDAR.1.1v1"]["not_assessed/data_unusable_setting_value"] = {"pass": {"documented_divergence": 2}}
-    assert coverage.cell_coverage(cells, catalogue, [cell])["cells_unreachable_hit"] == [cell]
+    result = coverage.cell_coverage(cells, catalogue, [cell])
+    assert result["cells_unreachable_hit"] == [{"cell": cell, "hits": 2}] and result["cells_thin"] == []
+    assert coverage.cell_coverage(cells, catalogue)["cells_thin"] == [{"cell": cell, "hits": 2}]
+
+
+def test_coverage_command_adds_hits_across_runs(tmp_path) -> None:
+    from scuba_parity import coverage
+    catalogue = coverage.catalogue_cells("gws")
+    policy = sorted(catalogue)[0]
+    cell = sorted(catalogue[policy])[0]
+    for name, hits in (("a.json", 30), ("b.json", 25)):
+        (tmp_path / name).write_text(json.dumps({"gws": {f"{policy}|{cell}": hits}}))
+    out = tmp_path / "combined.json"
+    assert cli.main(["coverage", "--hits", str(tmp_path / "a.json"), str(tmp_path / "b.json"), "--write", str(out)]) == 0
+    combined = json.loads(out.read_text())["cells"]["gws"]
+    assert f"{policy}|{cell}" not in combined["cells_unhit"]
+    assert all(item["cell"] != f"{policy}|{cell}" for item in combined["cells_thin"])  # 30 + 25 reaches the target
 
 
 def test_shipped_unreachable_list_is_valid_and_names_catalogue_cells() -> None:
