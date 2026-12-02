@@ -232,3 +232,79 @@ def test_demo_rerun_into_a_used_folder_says_how_to_proceed(tmp_path: Path, capsy
     captured = capsys.readouterr()
     assert rc == 2
     assert "is not empty" in captured.err and "--out" in captured.err
+
+
+# W18 accessible report and print view. Measured in headless Chrome on synthetic demo runs (390 px, 1440 px,
+# 200% zoom, print); these pin the fixes that measurement needed.
+ASSETS = REPO_ROOT / "src" / "auditex"
+
+
+def _css_rules(css: str) -> list[tuple[str, str]]:
+    body = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    return [(sel.strip(), decl) for sel, decl in re.findall(r"([^{}]+)\{([^{}]*)\}", body)]
+
+
+def _contrast(fg: list[float], bg: list[float]) -> float:
+    def lum(c: list[float]) -> float:
+        lin = [v / 255 / 12.92 if v / 255 <= 0.03928 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in c]
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+    hi, lo = sorted((lum(fg), lum(bg)), reverse=True)
+    return round((hi + 0.05) / (lo + 0.05), 2)
+
+
+def test_explorer_text_never_drops_below_the_12px_caption(tmp_path: Path) -> None:
+    page = render_explorer_html(build_explorer_data(_known_bad_run(tmp_path)))
+
+    sizes = {float(size) for size in re.findall(r"font-size:\s*(\d+(?:\.\d+)?)px", page)}
+
+    assert sorted(size for size in sizes if size < 12) == []
+
+
+def test_explorer_controls_keep_a_44px_target(tmp_path: Path) -> None:
+    page = render_explorer_html(build_explorer_data(_known_bad_run(tmp_path)))
+    css = (ASSETS / "explorer_assets" / "explorer.css").read_text(encoding="utf-8")
+
+    assert "--hit: 44px;" in page
+    targeted = {sel.strip() for sel, decl in _css_rules(css) if "min-height: var(--hit)" in decl for sel in sel.split(",")}
+    assert {".btn", ".input", ".ax-chip", ".ax-icon-btn", ".ax-print-btn", ".ax-run-select", ".ax-skip",
+            ".ax-nav-list button", ".ax-tech"} <= targeted
+    controls = (".btn", ".input", ".ax-chip", ".ax-copy", ".ax-icon-btn", ".ax-print-btn", ".ax-run-select", ".ax-tech",
+                ".ax-nav-list button")
+    capped = [sel for sel, decl in _css_rules(css)
+              if any(part.strip().split(":")[0] in controls for part in sel.split(","))
+              and re.search(r"(?<![-\w])(?:max-)?height:\s*[0-9.]+px", decl)]
+    assert capped == []
+
+
+def test_explorer_text_tones_hold_4_5_to_1_on_every_ground_they_sit_on() -> None:
+    tokens = json.loads((ASSETS / "report_assets" / "magra-v1.json").read_text(encoding="utf-8"))["color"]
+    css = (ASSETS / "explorer_assets" / "explorer.css").read_text(encoding="utf-8")
+
+    def rgb(name: str, theme: str) -> list[float]:
+        value = tokens[name][theme].lstrip("#")
+        return [int(value[i:i + 2], 16) for i in (0, 2, 4)]
+
+    def over(top: list[float], under: list[float], share: float) -> list[float]:
+        return [top[i] * share + under[i] * (1 - share) for i in range(3)]
+
+    # The success tone on its worst ground: an open finding (frame) under the 4% hover wash.
+    assert _contrast(rgb("success", "light"), over(rgb("text", "light"), rgb("frame", "light"), 0.04)) == 4.8
+    for theme in ("light", "dark"):
+        for tone in ("text", "text-2", "accent", "success", "info", "warning", "danger"):
+            fg = rgb(tone, theme)
+            grounds = [rgb("bg", theme), rgb("frame", theme), over(rgb("accent", theme), rgb("bg", theme), 0.10),
+                       over(rgb("text", theme), rgb("frame", theme), 0.04), over(fg, rgb("bg", theme), 0.12)]
+            assert min(_contrast(fg, ground) for ground in grounds) >= 4.5, (theme, tone)
+    # text-3 is magra's tertiary mark colour, not for text: the explorer maps only marks to it.
+    assert re.findall(r"--[\w-]+: var\(--text-3\)", css) == ["--color-neutral-600: var(--text-3)"]
+
+
+def test_explorer_keeps_fill_only_marks_visible_in_forced_colours() -> None:
+    css = (ASSETS / "explorer_assets" / "explorer.css").read_text(encoding="utf-8")
+
+    block = css.split("@media (forced-colors: active) {", 1)[1].split("\n}", 1)[0]
+    filled = {sel.strip() for sel, decl in _css_rules(block) if "background: CanvasText" in decl for sel in sel.split(",")}
+    assert {".ax-area-row .bar", ".ax-sw:not(.gap)", ".ax-meter-bar span:not(.gap)", ".ax-scale-bands .mark",
+            ".ax-pair .a", ".ax-ss-bar span", ".ax-signals .on", ".bars i.on"} <= filled
+

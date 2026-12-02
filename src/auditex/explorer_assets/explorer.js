@@ -218,7 +218,7 @@
         h('span', { 'class': 'ax-col', style: 'gap:3px;min-width:0;flex:1 1 220px' },
           h('span', { 'class': 'ax-ev-k' }, icon('file-check', 13), h('span', { text: heading || ('Evidence record · ' + (collector || '')) })),
           h('span', { 'class': 'ax-mono ax-break', style: 'font-size:12px', text: artifact }),
-          h('span', { 'class': 'ax-mono ax-break ax-muted', style: 'font-size:11px', text: 'record key · ' + key })),
+          h('span', { 'class': 'ax-mono ax-break ax-muted', style: 'font-size:12px', text: 'record key · ' + key })),
         btn),
       table);
   }
@@ -394,7 +394,7 @@
           h('button', { type: 'button', 'class': 'ax-fix-row', onclick: function () { openFinding(f); } },
             h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px;width:20px', text: String(i + 1).padStart(2, '0') }),
             h('span', { style: 'width:92px;display:flex' }, sevBadge(f.severity)),
-            h('span', { 'class': 'ax-col', style: 'flex:1 1 220px;min-width:0' }, h('span', { style: 'font-weight:600;font-size:14.5px;line-height:1.3', text: f.title }), h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:11.5px', text: f.object })),
+            h('span', { 'class': 'ax-col', style: 'flex:1 1 220px;min-width:0' }, h('span', { style: 'font-weight:600;font-size:14.5px;line-height:1.3', text: f.title }), h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:12px', text: f.object })),
             icon('arrow-right', 16, { style: 'color:var(--color-accent-700)' }))));
       });
       fixSec.appendChild(ol);
@@ -449,7 +449,7 @@
       h('span', { style: 'flex:none;width:96px;display:flex' }, sevBadge(f.severity)),
       h('span', { 'class': 'ax-col', style: 'gap:3px;flex:1 1 260px;min-width:0' },
         h('span', { id: titleId, 'class': 'ax-card-title', text: f.title }),
-        h('span', { 'class': 'ax-card-meta' }, h('span', { 'class': 'ax-mono', style: 'font-size:11.5px', text: f.n }), h('span', { text: f.area_label }), f.object ? h('span', { 'class': 'ax-mono ax-break', style: 'font-size:11.5px;color:var(--color-text)', text: f.object }) : null)),
+        h('span', { 'class': 'ax-card-meta' }, h('span', { 'class': 'ax-mono', style: 'font-size:12px', text: f.n }), h('span', { text: f.area_label }), f.object ? h('span', { 'class': 'ax-mono ax-break', style: 'font-size:12px;color:var(--color-text)', text: f.object }) : null)),
       h('span', { 'class': 'ax-row', style: 'gap:8px;flex:none;margin-left:auto' },
         f.status === 'accepted' ? pill('accepted') : null, pill(f.proof === 'supported' ? 'supported' : 'partial'),
         icon('chevron-down', 18, { cls: 'ax-chev' + (open ? ' open' : '') })));
@@ -796,7 +796,7 @@
       var ul2 = h('ul');
       rows.forEach(function (row) {
         ul2.appendChild(h('li', { 'class': 'ax-ss-row ax-rule' + (row.highlight ? ' hl' : '') },
-          h('span', { 'class': 'ax-col', style: 'flex:1 1 280px;gap:1px' }, h('span', { style: 'font-size:13.5px;font-weight:500', text: row.title }), h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:11px', text: row.id })),
+          h('span', { 'class': 'ax-col', style: 'flex:1 1 280px;gap:1px' }, h('span', { style: 'font-size:13.5px;font-weight:500', text: row.title }), h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px', text: row.id })),
           h('span', { 'class': 'ax-col', style: 'flex:0 0 150px;gap:4px;font-size:12.5px' },
             h('span', null, h('strong', { 'class': 'ax-mono', text: fmtNum(row.score) }), ' / ' + fmtNum(row.max) + ' · ' + row.ms_status),
             h('span', { 'class': 'ax-ss-bar', 'aria-hidden': 'true' }, h('span', { style: 'width:' + Math.max(0, Math.min(100, row.pct)) + '%' }))),
@@ -821,7 +821,7 @@
     (r.assertions || []).forEach(function (a) {
       grid.appendChild(bp('li', 'ax-assert', null, h('span', { style: 'font-size:13.5px', text: a.q }),
         h('span', { 'class': 'ax-row', style: 'gap:10px' }, h('span', { 'class': 'a' + (a.status === 'fail' ? ' bad' : a.status === 'not_verified' ? ' unk' : ''), text: a.a }), pill(a.status, a.pill)),
-        h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:11px', text: a.src })));
+        h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:12px', text: a.src })));
     });
     sec.appendChild(grid);
     if ((r.data_handling || {}).write_actions === false) {
@@ -868,7 +868,7 @@
       return h('div', { 'class': 'ax-cmp-cell' },
         h('span', { 'class': 'ax-kicker muted', text: k + ' · ' + run.label }),
         h('span', { 'class': 'ax-row', style: 'gap:12px' }, sevBadge(run.grade, true), h('span', { 'class': 'ax-num', style: 'font-size:40px', text: fmtNum(run.score) })),
-        h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:11.5px', text: run.run_name + ' · ' + plural(total, 'finding') }));
+        h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px', text: run.run_name + ' · ' + plural(total, 'finding') }));
     };
     var plate = bp('div', 'ax-plate', { style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr))' },
       cell('Before', a, a.findings), cell('After', b, b.findings),
@@ -904,7 +904,7 @@
       rows.forEach(function (f) {
         ul.appendChild(h('li', { 'class': 'ax-list-row' },
           h('span', { style: 'width:92px;display:flex' }, sevBadge(f.severity)),
-          h('span', { 'class': 'ax-col', style: 'flex:1 1 200px;min-width:0' }, h('span', { 'class': strike ? 'ax-strike' : null, style: strike ? null : 'font-size:14px;font-weight:500', text: f.title }), h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:11.5px', text: f.object })),
+          h('span', { 'class': 'ax-col', style: 'flex:1 1 200px;min-width:0' }, h('span', { 'class': strike ? 'ax-strike' : null, style: strike ? null : 'font-size:14px;font-weight:500', text: f.title }), h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:12px', text: f.object })),
           pill(status, label)));
       });
       return bp('section', '', { 'aria-labelledby': id, style: 'display:flex;flex-direction:column' }, h('h2', { id: id, 'class': 'ax-h2', style: 'padding:14px 16px 8px', text: title + ' · ' + rows.length }), ul);
@@ -913,7 +913,7 @@
       var ul = h('ul');
       c.changed.forEach(function (f) {
         ul.appendChild(h('li', { 'class': 'ax-col', style: 'gap:6px;padding:10px 16px;border-top:1px solid var(--color-divider)' },
-          h('span', { style: 'font-size:14px;font-weight:500' }, f.title + ' ', h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:11.5px;font-weight:400', text: f.object })),
+          h('span', { style: 'font-size:14px;font-weight:500' }, f.title + ' ', h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px;font-weight:400', text: f.object })),
           h('span', { 'class': 'ax-row', style: 'gap:8px' }, sevBadge(f.severity), h('span', { 'class': 'ax-sr', text: 'changed to' }), icon('arrow-right', 16), sevBadge(f.to_severity))));
       });
       return bp('section', '', { 'aria-labelledby': 'h-chg', style: 'display:flex;flex-direction:column' }, h('h2', { id: 'h-chg', 'class': 'ax-h2', style: 'padding:14px 16px 8px', text: 'Changed · ' + c.changed.length }), ul);

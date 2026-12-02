@@ -11,7 +11,7 @@
     "name": "Auditex",
     "extensions": {
       "accent": "Auditex product accent (the magra.config.json accent slot): the explorer's existing blue, 6.47:1 on bg light, 8.85:1 on bg dark.",
-      "success": "magra's brand green kept for met/ok, because magra maps success to the accent and the Auditex accent is not green.",
+      "success": "magra's brand green kept for met/ok, because magra maps success to the accent and the Auditex accent is not green; light deepened from #038008 to #037a07 (W18) so it holds 4.5:1 on the frame under the 4% hover wash (4.8:1) and on the accent tint (4.81:1).",
       "font-mono": "Identifiers, commands and evidence paths; magra-v1 has no monospace family."
     },
     "note": "Values are copied from the pinned magra tokens.json except the names under extensions. magra's sans family is the system font stack, so no font file is shipped or fetched."
@@ -23,7 +23,7 @@
     "text-2": {"light": "#59677a", "dark": "#b5c0ce"},
     "text-3": {"light": "#667182", "dark": "#8996a7"},
     "accent": {"light": "#416180", "dark": "#94bce3"},
-    "success": {"light": "#038008", "dark": "#5bd88a"},
+    "success": {"light": "#037a07", "dark": "#5bd88a"},
     "info": {"light": "#1f6f86", "dark": "#7cc7dc"},
     "warning": {"light": "#8c5200", "dark": "#ffb847"},
     "danger": {"light": "#b81c17", "dark": "#ff736b"},
@@ -53,6 +53,7 @@
     "rule-w": "1px",
     "hairline-w": ".5px",
     "focus-w": "2px",
+    "hit": "44px",
     "fs-title": "1.75rem",
     "lh-title": "2.125rem",
     "fs-metric": "1.375rem",
