@@ -7,6 +7,41 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+## [2.1.3] - 2026-12-02
+
+Released 2 December 2026. Corrective release for 2.1.2. The run-bundle `CONTRACT_VERSION` stays `2026-11-11`, and
+earlier bundles still load.
+
+### Changed
+
+- **The MCP server is offline by default.** An installed `auditex-mcp` lists only the offline read tools. The tools
+  that write local files or reach a service are listed only when the server starts with `--enable-active-tools` or
+  with `AUDITEX_MCP_ENABLE_ACTIVE_TOOLS=1`. Upgrade note: set `AUDITEX_MCP_ENABLE_ACTIVE_TOOLS=1` to list the active
+  tools again. The response tools still need `AUDITEX_ENABLE_RESPONSE` alone.
+
+### Fixed
+
+- **MCP responses are shaped and paged, and their counts agree.** A result that is too large is cut with
+  `result_truncated` and the same tool returns the rest with `result_page`; counts agree across pages.
+- **External assessment normalisation reports Auditex's own counts.** The counts come from the checks Auditex
+  normalised, not from the numbers the imported file claims. An imported check id that is not shaped like an id is
+  hashed instead of being shown.
+- **Google Workspace: the process exit status agrees with the bundle.** A run whose bundle is invalid exits non-zero,
+  and records that share a directory id are kept apart and reported.
+- **Google Workspace: ASSUREDCONTROLS.1.1, COMMONCONTROLS.6.1 and COMMONCONTROLS.6.2 keep their identity** across
+  the SCuBA projection, so they are no longer hidden.
+- **Google Workspace: replayed mailbox forwarding and POP findings are kept** when identity coverage is partial.
+- **Control characters in labels are shown visibly** in HTML, CSV and Markdown reports.
+- **Customer pack: rebuilding into a folder that holds files the earlier pack does not list is refused** before
+  anything changes (exit status 2), instead of deleting them.
+- **`make contract-smoke` and the sample use this checkout's source** and print the roots they use.
+
+### Security
+
+- **MCP errors and results never show the MCP root or the install path.**
+- **Active MCP tools are opt-in**, so tenant text read through a tool cannot lead a model to a tool that writes files
+  or reaches a service unless the operator listed it.
+
 ## [2.1.2] - 2026-11-27
 
 Released 27 November 2026. Sign-in hardening. The run-bundle `CONTRACT_VERSION` stays `2026-11-11`, and earlier

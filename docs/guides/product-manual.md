@@ -482,6 +482,8 @@ auditex-mcp
 
 MCP tools never accept a bearer token, client secret or auth context: the Microsoft 365 tools take the reader app's client ID (else `AZURE_CLIENT_ID`), its certificate thumbprint and confined paths to the certificate key and its password file. Every path argument (run directories, output directories, credential files, assessment files) is confined to `AUDITEX_MCP_ROOT`, which defaults to the server's working directory; paths with `..` or outside it are refused.
 
+By default the server lists only the offline read tools below. The tools that write local files or reach a service (`auditex_run_offline_validation`, `auditex_run_certificate_audit`, `auditex_run_google_workspace_audit`, `auditex_probe_live`, `auditex_google_probe`, `auditex_google_doctor`) are listed only when you start it with `auditex-mcp --enable-active-tools` or set `AUDITEX_MCP_ENABLE_ACTIVE_TOOLS=1`. Tool results mark tenant text (`tenant_text_paths`) and are held to 48,000 bytes; a cut result says so in `result_truncated` and the same tool returns the rest with `result_page` (see [MCP contract surface](../reference/output-contract.md#mcp-contract-surface)).
+
 Use MCP tools for bundle-backed answers only. Every answer should cite bundle evidence or say evidence is missing. Key read-only review tools:
 
 - `auditex_summarize_run`
