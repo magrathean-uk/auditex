@@ -2625,3 +2625,70 @@ def test_an_older_bundle_with_equal_ranked_merge_policies_keeps_its_other_verdic
         "enableAutoForwarding": True}
     write(run, "normalized/google_policy_settings.json", {**saved, "records": tampered})
     assert verdict(project_gws_run(run), "GWS.GMAIL.11.1v1")[0] == "not_assessed"
+_W19_POLICIES = ("GWS.ASSUREDCONTROLS.1.1v1", "GWS.COMMONCONTROLS.6.1v1", "GWS.COMMONCONTROLS.6.2v1")
+_W19_EXTERNAL_SSO = ('"ssoMode": "SSO_OFF"', '"ssoMode": "SAML_SSO"')  # the root unit's admins sign in through a third party
+
+
+def _w19_replay(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, dict[str, tuple[str, str]], list]:
+    """Replay the shipped sample with the root unit on third-party SSO plus the given substitutions; the exit code,
+    overall status, the (verdict, reason code) of each of the three controls and the identity coverage gaps."""
+    from auditex.rule_assessment import assess_run
+    from azure_tenant_audit.scuba_assessment import value_rule_verdict
+
+    text = SHIPPED.read_text()
+    for old, new in (_W19_EXTERNAL_SSO, *changes):
+        assert old in text, old
+        text = text.replace(old, new)
+    tmp_path.mkdir()
+    sample = tmp_path / "sample.json"
+    sample.write_text(text)
+    rc = run_google_offline(sample_path=sample, out=tmp_path / "out", tenant_name="ci", run_name="google",
+                            domain="example.com", customer_id=None, as_of=datetime(2026, 11, 11, tzinfo=UTC))
+    run = tmp_path / "out" / "ci-google"
+    rows = {row["policy_id"]: row for row in assess_run(run)["policies"]}
+    controls = {policy: (value_rule_verdict(rows[policy]), rows[policy]["rule_precheck"]["reason_code"])
+                for policy in _W19_POLICIES}
+    manifest = load(run, "run-manifest.json")
+    gaps = [(gap["surface"], gap["status"], gap["collectors"]) for gap in manifest["coverage_gaps"]]
+    return rc, manifest["overall_status"], controls, gaps
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    ((('"u-admin"', '""'),), {                                      # the super admin's id is empty: no usable join
+        "GWS.ASSUREDCONTROLS.1.1v1": ("not_met", "unit_violates"),
+        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unusable_section_shape"),
+        "GWS.COMMONCONTROLS.6.2v1": ("not_assessed", "data_unavailable_user_read_incomplete"),
+    }),
+    (_ou_name("Sales/.."), {                                         # a dot-dot OU path: no usable unit tree
+        "GWS.ASSUREDCONTROLS.1.1v1": ("not_assessed", "data_unavailable_policy_read_incomplete"),
+        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unusable_section_shape"),
+        "GWS.COMMONCONTROLS.6.2v1": ("not_assessed", "data_unavailable_user_read_incomplete"),
+    }),
+], ids=["empty-admin-id", "dot-dot-ou"])
+def test_w19_an_unusable_join_records_its_gap_for_the_three_controls(tmp_path: Path, changes, expected) -> None:
+    rc, status, controls, gaps = _w19_replay(tmp_path / "run", *changes)
+    assert (rc, status) == (1, "partial")
+    assert gaps == [("identity", "partial", ["google_directory"])]
+    assert controls == expected
+
+
+_REL213_ADMIN_ROOT = '"suspended": false,\n          "isDelegatedAdmin": false,\n          "orgUnitPath": "/"'
+
+
+def test_rel213_a_user_outside_the_complete_ou_index_is_a_recorded_gap(tmp_path: Path) -> None:
+    """2.1.3 review finding 5: the super admin placed in /Departed, a unit the complete Directory OU read does not
+    hold, cannot be placed for COMMONCONTROLS.6.1. That is a recorded identity gap (partial, exit 1), never a silent
+    not_assessed under an ok run; the verdicts that need no user placement stay not_met."""
+    rc, status, controls, gaps = _w19_replay(
+        tmp_path / "run", (_REL213_ADMIN_ROOT, _REL213_ADMIN_ROOT.replace('"/"', '"/Departed"')))
+    assert (rc, status) == (1, "partial")
+    assert gaps == [("identity", "partial", ["google_directory"])]
+    assert controls == {
+        "GWS.ASSUREDCONTROLS.1.1v1": ("not_met", "unit_violates"),
+        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unusable_section_shape"),
+        "GWS.COMMONCONTROLS.6.2v1": ("not_met", "count_out_of_range"),
+    }
+    coverage = load(tmp_path / "run" / "out" / "ci-google", "coverage.json")
+    placement = [(row["collector"], row["status"], row["error"]) for row in coverage if row["name"] == "userPlacement"]
+    assert placement == [("google_directory", "partial",
+                          "1 Directory users are in organisational units absent from the complete Directory read.")]

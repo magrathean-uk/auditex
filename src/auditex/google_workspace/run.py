@@ -93,6 +93,7 @@ from .normalize import (
     org_unit_read_malformed,
     shared_parent_rows,
     unplaced_policy_count,
+    unplaced_user_count,
     user_read_malformed,
 )
 
@@ -832,6 +833,21 @@ def _record_policy_placement(
         )
     # Two calendars or groups sharing the id their ACLs, members or settings join by (GWS-R4).
     new_rows.extend((row["collector"], row) for row in shared_parent_rows(collector_payloads, coverage_rows))
+    if count := unplaced_user_count(collector_payloads, coverage_rows):
+        new_rows.append(
+            (
+                "google_directory",
+                {
+                    "collector": "google_directory",
+                    "type": "derived",
+                    "name": "userPlacement",
+                    "status": "partial",
+                    "item_count": 0,
+                    "error_class": "malformed_response",
+                    "error": f"{count} Directory users are in organisational units absent from the complete Directory read.",
+                },
+            )
+        )
     if count := unplaced_policy_count(collector_payloads, coverage_rows):
         new_rows.append(
             (
