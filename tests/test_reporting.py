@@ -836,3 +836,16 @@ def test_html_preview_malformed_findings_are_unavailable(tmp_path: Path) -> None
     (run_dir / "findings" / "findings.json").write_text("not json")
     page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
     assert '<dt class="figure-label">Findings</dt><dd class="figure-value figure-unavailable">Unavailable</dd>' in page
+
+
+def test_html_preview_accepts_legacy_empty_findings_object(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    report = run_dir / "reports" / "report-pack.json"
+    payload = json.loads(report.read_text())
+    payload["summary"].pop("finding_count")
+    payload.pop("findings")
+    report.write_text(json.dumps(payload))
+    (run_dir / "findings" / "findings.json").write_text('{"findings": []}')
+    page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
+    assert '<dt class="figure-label">Findings</dt><dd class="figure-value"><span class="figure-metric">0</span>' in page

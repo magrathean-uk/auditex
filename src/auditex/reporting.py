@@ -5281,6 +5281,8 @@ def preview_report(
     _, pack_data = RunBundle(run_path).report_pack()
     _, finding_data = RunBundle(run_path).findings()
     pack_findings = _mapping(pack_data).get("findings")
+    if isinstance(finding_data, Mapping):
+        finding_data = finding_data.get("findings")
     findings_available = (isinstance(pack_findings, list) and all(isinstance(row, Mapping) for row in pack_findings)) or (
         isinstance(finding_data, list) and all(isinstance(row, Mapping) for row in finding_data)
     )
