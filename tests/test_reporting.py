@@ -340,3 +340,136 @@ def test_run_exporter_uses_builtin_renderer(tmp_path: Path) -> None:
 
     assert result["name"] == "html"
     assert result["artifacts"][0]["path"].endswith(".html")
+
+
+def _set_manifest(run_dir: Path, **fields: object) -> None:
+    path = run_dir / "run-manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest.update(fields)
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def _write_clear_run(run_dir: Path) -> None:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "run-manifest.json").write_text(
+        json.dumps(
+            {
+                "tenant_name": "fabrikam",
+                "run_id": "run-9",
+                "platform": "m365",
+                "mode": "live",
+                "created_utc": "2026-11-28T08:00:00Z",
+                "overall_status": "ok",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "summary.json").write_text(
+        json.dumps(
+            {
+                "tenant_name": "fabrikam",
+                "overall_status": "ok",
+                "finding_count": 0,
+                "surface_coverage": [
+                    {"surface": "identity", "status": "complete"},
+                    {"surface": "mail", "status": "complete"},
+                ],
+                "coverage_gaps": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "findings").mkdir(exist_ok=True)
+    (run_dir / "findings" / "findings.json").write_text("[]", encoding="utf-8")
+
+
+_PARTIAL_FIRST_READER_MD = """## Read this first
+
+- Result: incomplete. Some reads were blocked or skipped; every rule that could not be judged from complete data is reported as not_assessed, never as a pass.
+- Scope: Google Workspace tenant acme, run run-1
+- Date: 2026-11-30T09:15:00Z (run created)
+- Coverage: 1 of 2 surfaces complete; not complete: mail (partial)
+- Unavailable source: google_gmail_settings (mail: invalid_scope)
+- Next action: restore the read for google_gmail_settings and run the audit again; until then every rule that depends on it stays not_assessed. Coverage Gaps below gives the reason for each.
+- Evidence: normalized/users.json, record user:alice
+"""
+
+_CLEAR_FIRST_READER_MD = """## Read this first
+
+- Result: complete, no findings. Every surface was read in full and no rule raised a finding within this scope and date; an empty result from complete reads, not a skipped check.
+- Scope: Microsoft 365 tenant fabrikam, run run-9 (live)
+- Date: 2026-11-28T08:00:00Z (run created)
+- Coverage: 2 of 2 surfaces complete
+- Evidence: summary.json (coverage per surface)
+"""
+
+
+def test_partial_report_opens_with_status_scope_date_source_and_next_action(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    _set_manifest(run_dir, created_utc="2026-11-30T09:15:00Z")
+
+    md = Path(render_report(run_dir=str(run_dir), format_name="md", profile="local")["output_path"]).read_text(
+        encoding="utf-8"
+    )
+
+    assert _PARTIAL_FIRST_READER_MD in md
+    first_screen = "\n".join(md.splitlines()[:24])
+    assert "## Read this first" in first_screen
+    assert "Unavailable source: google_gmail_settings" in first_screen
+    assert md.index("## Read this first") < md.index("- Tenant: acme")
+    assert md.index("## Read this first") < md.index("Disable unapproved forwarding.")
+
+
+def test_clear_report_opens_with_status_scope_and_date(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+
+    md = Path(render_report(run_dir=str(run_dir), format_name="md", profile="local")["output_path"]).read_text(
+        encoding="utf-8"
+    )
+
+    assert _CLEAR_FIRST_READER_MD in md
+    assert "Unavailable source" not in md
+    assert "Next action:" not in md
+
+
+def test_report_without_status_or_date_says_unknown(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+    _set_manifest(run_dir, overall_status=None, created_utc=None)
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    summary["overall_status"] = None
+    (run_dir / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+
+    md = Path(render_report(run_dir=str(run_dir), format_name="md", profile="local")["output_path"]).read_text(
+        encoding="utf-8"
+    )
+
+    assert (
+        "- Result: unknown. The run status is not recorded, so treat every result below as incomplete; "
+        "no rule is shown as a pass on that basis.\n" in md
+    )
+    assert "- Date: not recorded in this bundle\n" in md
+
+
+def test_html_report_carries_the_same_first_reader_wording(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    _set_manifest(run_dir, created_utc="2026-11-30T09:15:00Z")
+
+    html_text = Path(render_report(run_dir=str(run_dir), format_name="html", profile="local")["output_path"]).read_text(
+        encoding="utf-8"
+    )
+
+    assert (
+        '<section class="first-reader"><h2>Read this first</h2><ul>'
+        "<li><strong>Result:</strong> incomplete. Some reads were blocked or skipped; every rule that could not be "
+        "judged from complete data is reported as not_assessed, never as a pass.</li>"
+        "<li><strong>Scope:</strong> Google Workspace tenant acme, run run-1</li>"
+        "<li><strong>Date:</strong> 2026-11-30T09:15:00Z (run created)</li>"
+        "<li><strong>Coverage:</strong> 1 of 2 surfaces complete; not complete: mail (partial)</li>"
+        "<li><strong>Unavailable source:</strong> google_gmail_settings (mail: invalid_scope)</li>"
+    ) in html_text
+    assert html_text.index("Read this first") < html_text.index("<strong>Tenant:</strong>")
+    assert html_text.index("Read this first") < html_text.index("Disable unapproved forwarding.")
