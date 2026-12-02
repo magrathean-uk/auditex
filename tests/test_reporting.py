@@ -680,8 +680,8 @@ def test_html_reader_sections_are_registers_not_raw_json() -> None:
     assert (
         '<section><h2>Limitations</h2><table class="register"><thead><tr>'
         '<th scope="col">surface</th><th scope="col">status</th><th scope="col">message</th></tr></thead><tbody>'
-        '<tr><td>mail</td><td><span class="status status-warning">partial</span></td>'
-        "<td>Gmail settings unreadable.</td></tr></tbody></table></section>"
+        '<tr><td data-label="surface">mail</td><td data-label="status"><span class="status status-warning">partial</span></td>'
+        '<td data-label="message">Gmail settings unreadable.</td></tr></tbody></table></section>'
     ) in page
     assert "<pre>[" not in page
 
@@ -692,9 +692,9 @@ def test_html_register_links_only_plain_web_addresses_and_shows_the_destination(
         {"message": "bad", "url": "javascript:alert(1)"},
     ]})
 
-    assert ('<td><a href="https://learn.microsoft.com/exchange/remote-domains">'
+    assert ('<td data-label="url"><a href="https://learn.microsoft.com/exchange/remote-domains">'
             "https://learn.microsoft.com/exchange/remote-domains</a></td>") in page
-    assert "<td>javascript:alert(1)</td>" in page
+    assert '<td data-label="url">javascript:alert(1)</td>' in page
     assert 'href="javascript' not in page
 
 

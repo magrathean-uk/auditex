@@ -324,5 +324,9 @@ def test_html_report_registers_never_widen_the_page_or_the_printed_sheet() -> No
     printed_rules = dict(_css_rules(printed))
     assert "overflow-wrap: anywhere" in printed_rules[".register th, .register td"]
     assert "min-width: 0" in printed_rules[".register th, .register td"]
-    assert "min-width: 5rem" in printed_rules[".register:not(:has(> thead > tr > th:nth-child(9))) > * > tr > *"]
+    assert "display: block" in printed_rules[
+        ".register .register:not(.register-facts),\n  .register .register:not(.register-facts) > tbody,\n  "
+        ".register .register:not(.register-facts) > tbody > tr,\n  "
+        ".register .register:not(.register-facts) > tbody > tr > td"
+    ]
     assert "display: table" in printed_rules[".register, .register.register-facts"]
