@@ -27,7 +27,7 @@
    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
    DEALINGS IN THE SOFTWARE.
 
-   Full texts ship with Auditex: explorer_assets/LICENSE-lucide.txt, explorer_assets/fonts/OFL.txt. */
+   Full text ships with Auditex: explorer_assets/LICENSE-lucide.txt. */
 (function () {
   'use strict';
 

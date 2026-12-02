@@ -382,15 +382,15 @@ The optional `operator_inputs.sensitive_users`, `operator_inputs.partner_domains
 and `redacted_artifacts` manifest keys and the private-input integrity exclusions
 above are additive under this version.
 
-Added within `2026-11-11` for 2.1.0 (unreleased; `CONTRACT_VERSION` is unchanged and older bundles still load and
+Added within `2026-11-11` in 2.2.0 (`CONTRACT_VERSION` is unchanged and older bundles still load and
 validate). The report pack gains an optional `breach_sweep` block, described under "Breach sweep block". The manifest's
 `rule_parameters` gains `breach_window_days` (see "Breach sweep" in the guide).
 
-Added within `2026-11-11` for 2.1.0 (unreleased; `CONTRACT_VERSION` is unchanged and bundles from earlier versions
+Added within `2026-11-11` in 2.2.0 (`CONTRACT_VERSION` is unchanged and bundles from earlier versions
 still load and validate), breach sweep: the `security` collector gains the `breachAudits` list and the normalised
 section `breach_audit_events` (see "Breach-sweep audit read"). Bundles without them stay valid.
 
-Added within `2026-11-11` for 2.1.0 (unreleased; `CONTRACT_VERSION` is unchanged and bundles from earlier versions
+Added within `2026-11-11` in 2.2.0 (`CONTRACT_VERSION` is unchanged and bundles from earlier versions
 still load and validate). Google Workspace runs add the normalised sections `google_policy_settings`,
 `google_setting_events`, `google_sso_assignments` and `google_org_units`, each with a read-state record, and the DNS
 posture fields `alias`, `resolver_error`, `query_name`, `inherited`, `records` and the DKIM `selectors` map (see
