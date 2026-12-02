@@ -1,7 +1,8 @@
 """Evidence markers shared by the projection, the value rules and the rule-only assessment.
 
-EvidenceRead is an internal adapter contract, not a persisted JSON envelope. Adapters
-must derive its state for the particular required read and scope, never infer a
+EvidenceRead is an internal adapter contract, not a persisted JSON envelope. It is defined
+ahead of use: no adapter carries it yet, and the projections keep their existing markers until
+they adopt it. Adapters must derive its state for the particular required read and scope, never infer a
 complete read from a present value alone. Consumers apply their own quantifier,
 precedence and freshness requirements; this type does not decide a verdict.
 """

@@ -486,10 +486,13 @@ New bundles also include `data-handling.json`, `audit-plan.json`, and `api-inven
 ## Evidence eligibility at projection boundaries
 
 The following is the internal contract for adapters and their consumers. It does
-not change public JSON, migrate old bundles, or itself change a verdict. An
-adapter carries `EvidenceRead` alongside each affected value: the read state,
-the actual read and population scope, and its source observation timestamp (or
-unknown). A consumer checks that the scope, time, type, precedence and every
+not change public JSON, migrate old bundles, or itself change a verdict.
+`EvidenceRead` (`azure_tenant_audit.collection_markers`) defines the record an
+adapter is to carry alongside each affected value: the read state, the actual
+read and population scope, and its source observation timestamp (or unknown).
+No adapter carries it yet; the projections keep their existing markers
+(`collection_status`, `complete` flags, unusable entries) and adopt the type
+later. The table states the rules those markers already follow. A consumer checks that the scope, time, type, precedence and every
 required read satisfy its own policy before reducing evidence. A timestamp from
 a different read is not a substitute. Unknown time cannot prove a time window.
 
