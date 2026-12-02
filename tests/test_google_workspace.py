@@ -2691,3 +2691,34 @@ def test_r3b_an_error_only_row_is_a_failed_read_not_settings_evaluated(tmp_path:
     coverage = coverage if isinstance(coverage, list) else coverage.get("coverage", coverage.get("rows", []))
     mailbox = [item for item in coverage if str(item.get("name", "")).startswith("mailboxSettings:")]
     assert [(item["status"], item["item_count"]) for item in mailbox] == [("failed", 0)]
+
+
+@pytest.mark.parametrize("address", ["", "admin@example.com"])
+@pytest.mark.parametrize("pop_error", ["broken", {"error_class": "client_error", "error": "Unavailable."}])
+def test_rel213_unobserved_gmail_settings_never_become_findings(
+    tmp_path: Path, address: str, pop_error: object
+) -> None:
+    """2.1.3 review finding 4: a POP block beside a failed or malformed POP read, and a forwarding filter whose read
+    ``skippedSettings`` names, were not observed. They raise no finding; the readable IMAP block still does and the
+    mailbox stays a visible partial read."""
+    row = {
+        "userEmail": address,
+        "imap": {"enabled": True},
+        "pop": {"accessWindow": "allMail"},
+        "pop_error": pop_error,
+        "filters": [{"id": "f1", "action": {"forward": "drop@outside.example"}}],
+        "skippedSettings": ["filters"],
+    }
+    rc, run_dir = _r3_replay(tmp_path, [row])
+    _r3_assert_partial_valid(rc, run_dir)
+    gmail_rules = sorted(str(item["rule_id"]) for item in _r3_findings(run_dir)
+                         if str(item["rule_id"]).startswith("google.gmail_"))
+    assert gmail_rules == ["google.gmail_imap_enabled"]
+    records = json.loads((run_dir / "normalized" / "google_mailbox_settings.json").read_text(encoding="utf-8"))
+    records = records if isinstance(records, list) else records["records"]
+    assert [(record.get("pop"), record.get("filters"), record["imap"]) for record in records] == [
+        (None, None, {"enabled": True})]
+    coverage = json.loads((run_dir / "coverage.json").read_text(encoding="utf-8"))
+    coverage = coverage if isinstance(coverage, list) else coverage.get("coverage", coverage.get("rows", []))
+    mailbox = [item for item in coverage if str(item.get("name", "")).startswith("mailboxSettings:")]
+    assert [item["status"] for item in mailbox] == ["partial"]
