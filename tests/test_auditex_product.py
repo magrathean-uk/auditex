@@ -115,6 +115,7 @@ def test_offline_manifest_records_profile(tmp_path: Path) -> None:
 
 def test_mcp_tool_specs_present(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
+    monkeypatch.setenv("AUDITEX_MCP_ENABLE_ACTIVE_TOOLS", "1")
     names = {item["name"] for item in tool_specs()}
     assert "auditex_run_certificate_audit" in names
     assert "auditex_run_delegated_audit" not in names
@@ -189,7 +190,7 @@ def test_mcp_main_uses_current_fastmcp_tool_decorator(monkeypatch: pytest.Monkey
     registered: list[tuple[str, bool]] = []
 
     class _FakeFastMCP:
-        def __init__(self, _name: str) -> None:
+        def __init__(self, _name: str, **_settings: object) -> None:
             self._tools: list[str] = []
 
         def tool(self, **metadata):
@@ -206,6 +207,7 @@ def test_mcp_main_uses_current_fastmcp_tool_decorator(monkeypatch: pytest.Monkey
     fake_module = types.ModuleType("mcp.server.fastmcp")
     fake_module.FastMCP = _FakeFastMCP
     monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", fake_module)
+    monkeypatch.setitem(sys.modules, "mcp.server.fastmcp.exceptions", types.SimpleNamespace(ToolError=Exception))
 
     monkeypatch.setattr(sys, "argv", ["auditex-mcp"])
     assert mcp_main() == 0

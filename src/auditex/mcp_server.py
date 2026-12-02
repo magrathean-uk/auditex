@@ -846,6 +846,8 @@ def normalize_external_assessment(source: str, input_path: str, tenant_id: str |
     from .external_assessments import import_assessment
 
     assessment = import_assessment(source, input_path, tenant_id=tenant_id)
+    if "checks" not in assessment:
+        return redact_payload(assessment, profile=PROFILE_SHAREABLE)
     checks = assessment["checks"]
     passed = sum(check["status"] == "pass" for check in checks)
     failed = sum(check["status"] == "fail" for check in checks)

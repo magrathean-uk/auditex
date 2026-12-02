@@ -122,7 +122,7 @@ def test_read_only_annotations_survive_registration(registered: _FakeFastMCP) ->
 
 
 def test_specs_list_the_confined_arguments() -> None:
-    by_name = {item["name"]: item for item in iter_tool_specs(include_response=True)}
+    by_name = {item["name"]: item for item in iter_tool_specs(include_response=True, include_active=True)}
 
     assert by_name["auditex_summarize_run"]["pathArguments"] == ["run_dir"]
     assert by_name["auditex_list_profiles"]["pathArguments"] == []
