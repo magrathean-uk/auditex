@@ -891,9 +891,13 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     ("GWS.GMAIL.14.1v1", "no_events", "not_met", "unit_violates", []),
     # LIVE-FIX-5 M2: D24's not_assessed answers are never labelled D24, as each reason code also stands for an unrelated
     # data gap: an unprovable role holder answers user_read_incomplete like any incomplete user or role read (review P1
-    # M1; against pass that pair is D3002, the zero super admin read), an unplaceable named admin answers
-    # org_unit_lineage (W08).
-    ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unavailable_user_read_incomplete", ["D3002"]),
+    # M1), an unplaceable named admin answers org_unit_lineage (W08).
+    # P1 fix check: two super admins, a complete OU tree and a refused role read answer user_read_incomplete, which
+    # is not D3002 (a read with zero super admins); the reason code cannot tell the two apart, so D3002 covers CC.6.2
+    # only and CC.6.1 stays auditex_not_assessed against either ScubaGoggles verdict.
+    ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unavailable_user_read_incomplete", []),
+    ("GWS.COMMONCONTROLS.6.1v1", "fail", "not_assessed", "data_unavailable_user_read_incomplete", []),
+    ("GWS.COMMONCONTROLS.6.2v1", "fail", "not_assessed", "data_unusable_super_admin_count", ["D3002"]),
     ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unavailable_org_unit_lineage", []),
     ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unusable_section_shape", []),
     ("GWS.COMMONCONTROLS.6.1v1", "fail", "not_assessed", "data_unusable_section_shape", []),
@@ -908,6 +912,18 @@ def test_output_contract_divergences_match_only_their_cases(policy_id, cisa, aud
         assert parity.categorise(cisa, auditex, found) == "documented_divergence"
     elif auditex == "not_assessed" and cisa in {"pass", "fail"}:
         assert parity.categorise(cisa, auditex, found) == "auditex_not_assessed"
+
+
+def test_a_refused_role_read_against_a_scubagoggles_pass_is_not_the_zero_super_admin_divergence():
+    """P1 fix check: two super admins, a complete OU tree and a refused role read make CC 6.1 answer
+    user_read_incomplete (test_gws_scuba_projection, review P1 M1); against a ScubaGoggles Pass that is an Auditex
+    not_assessed, not D3002, whose text describes a read with zero super admins."""
+    entries = parity.load_divergences()
+    assert parity.classify("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed",
+                           "data_unavailable_user_read_incomplete", entries) == ("auditex_not_assessed", [])
+    assert parity.classify("GWS.COMMONCONTROLS.6.2v1", "fail", "not_assessed",
+                           "data_unusable_super_admin_count", entries) == ("documented_divergence", ["D3002"])
+    assert [e["policy_id"] for e in entries if e["id"] == "D3002"] == ["GWS.COMMONCONTROLS.6.2v1"]
 
 
 @pytest.mark.parametrize("bad", [

@@ -112,7 +112,9 @@ row: a failed prerequisite is not a documented rule difference.
   `pass`; D24 `not_met` (`admin_uses_external_sso`) against `pass`. D24's `not_assessed` answers have no entry: an
   unprovable role holder gives `data_unavailable_user_read_incomplete`, which any incomplete user or role read also
   gives, and an unplaceable named admin gives `data_unavailable_org_unit_lineage`, so a D24 label on either pair would
-  call an unrelated data gap documented; neither carries one.
+  call an unrelated data gap documented; neither carries one. For the same reason `parity-triage-commoncontrols
+  D3002` (a read with zero super admins) has an entry for CC.6.2 only: on CC.6.1 that read answers
+  `data_unavailable_user_read_incomplete` too, so it reports as `auditex_not_assessed`.
 - `m365-spec Dn`: the value-rules spec v3.9.1 divergences from the pinned ScubaGear Rego. These are derived from
   the spec's replay vectors whose disagreement reads `expected: Dn` (vectors sha256 recorded in the file),
   grouped by policy and D id, with the Rego gold mapped to a CISA class and the rule's verdict and reason codes
