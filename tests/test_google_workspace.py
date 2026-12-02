@@ -2545,7 +2545,7 @@ def test_r3_an_unreadable_mailbox_address_keeps_its_proven_settings_findings(tmp
     assert by_rule["google.gmail_filter_external_forwarding"]["severity"] == "high"
     assert by_rule["google.gmail_pop_enabled"]["severity"] == "medium"
     assert "google.gmail_imap_enabled" not in by_rule
-    assert "redacted:mailbox:unreadable-1" in json.dumps(by_rule["google.gmail_pop_enabled"])
+    assert re.search(r"redacted:mailbox:unreadable-[0-9a-f]{12}", json.dumps(by_rule["google.gmail_pop_enabled"]))
     issue = by_rule["google.collector_issue"]
     assert issue["severity"] == "medium"
     assert "no readable mailbox" in json.dumps(issue["returned_value"])
@@ -2584,4 +2584,28 @@ def test_r3b_a_row_with_no_user_email_keeps_its_proven_findings(tmp_path: Path) 
     by_rule = {item["rule_id"]: item for item in _r3_findings(run_dir)}
     assert by_rule["google.gmail_filter_external_forwarding"]["severity"] == "high"
     assert "no readable mailbox" in json.dumps(by_rule["google.collector_issue"]["returned_value"])
+
+
+def test_r3b_unreadable_placeholders_follow_row_content_not_row_order(tmp_path: Path) -> None:
+    """R3 repair: placeholder records are named by their content, so reversing two unreadable rows changes no record
+    key and no finding id (compare and drift see no change). Two identical unreadable rows still stay two records."""
+    forward = {"userEmail": "a​@example.com", "filters": [{"id": "f1", "action": {"forward": "drop@outside.example"}}]}
+    pop = {"userEmail": "b\u0000@example.com", "pop": {"accessWindow": "allMail"}}
+
+    def ids(rows: list[dict[str, object]], name: str) -> tuple[dict[str, str], list[str]]:
+        rc, run_dir = _r3_replay(tmp_path, rows, name)
+        _r3_assert_partial_valid(rc, run_dir)
+        found = {str(item["rule_id"]): str(item["id"]) for item in _r3_findings(run_dir)
+                 if item["rule_id"] in {"google.gmail_filter_external_forwarding", "google.gmail_pop_enabled"}}
+        records = json.loads((run_dir / "normalized" / "google_mailbox_settings.json").read_text(encoding="utf-8"))
+        records = records if isinstance(records, list) else records["records"]
+        return found, sorted(str(row["key"]) for row in records)
+
+    first, keys_first = ids([forward, pop], "order-a")
+    second, keys_second = ids([pop, forward], "order-b")
+    assert len(first) == 2
+    assert first == second
+    assert keys_first == keys_second
+    _, twins = ids([pop, dict(pop)], "twins")
+    assert len(twins) == len(set(twins)) == 2
 

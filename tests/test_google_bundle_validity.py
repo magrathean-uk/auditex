@@ -361,7 +361,10 @@ def test_two_unreadable_mailbox_addresses_give_each_its_own_placeholder_and_a_va
     keys = [row["key"] for row in records]
     assert len(keys) == len(set(keys)) == 3
     unreadable = [row for row in records if row.get("mailbox_address") == "unreadable"]
-    assert [row["id"] for row in unreadable] == ["redacted:mailbox:unreadable-1", "redacted:mailbox:unreadable-2"]
+    # Both rows carry the same settings, so both are named by that content; the repeat keeps its own record (R3).
+    first = unreadable[0]["id"]
+    assert re.fullmatch(r"redacted:mailbox:unreadable-[0-9a-f]{12}", first)
+    assert sorted(row["id"] for row in unreadable) == [first, f"{first}-2"]
     # The placeholder never carries the unreadable text itself.
     assert {row["user_email"] for row in unreadable} == {"redacted:mailbox"}
 

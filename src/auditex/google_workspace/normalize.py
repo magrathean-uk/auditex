@@ -816,16 +816,26 @@ def _two_step_records(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     return records
 
 
-def _mailbox_record(item: dict[str, Any], unreadable_index: int = 1) -> dict[str, Any]:
+def _unreadable_mailbox_placeholder(item: dict[str, Any]) -> str:
+    """The placeholder id of a row naming no readable mailbox: ``UNREADABLE_MAILBOX:unreadable-`` and the first 12 hex
+    characters of the SHA-256 of the row's minimised content (the R2 content-naming pattern). The unreadable address
+    itself never enters the digest: the row is minimised and its ``userEmail`` set to ``UNREADABLE_MAILBOX`` first,
+    so a blank, an omitted and an unreadable address name alike."""
+    content = {**minimise_gmail_settings(item), "userEmail": UNREADABLE_MAILBOX}
+    text = json.dumps(content, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
+    return f"{UNREADABLE_MAILBOX}:unreadable-{sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()[:12]}"
+
+
+def _mailbox_record(item: dict[str, Any], placeholder: str | None = None) -> dict[str, Any]:
     """One ``google_mailbox_setting``; a user with no Gmail service keeps ``mail_service`` and no setting fields. A
     row naming no readable mailbox keeps ``UNREADABLE_MAILBOX`` in place of its identifier; its record id is the
-    placeholder numbered by its place among the unreadable rows (``unreadable-1``, ``unreadable-2``), so two unreadable
-    mailboxes in one read stay two records and never share a record key. Such a row with a mail service marker or no
-    readable setting keeps no setting field; one whose settings were read keeps them under the placeholder (R3), so
-    their findings keep their own rule and severity against an opaque object, and ``mailbox_address`` says the
-    address was unreadable."""
+    content-named placeholder (:func:`_unreadable_mailbox_placeholder`, or the ``placeholder`` given for a repeat),
+    so reordering rows changes no record key and two unreadable mailboxes never share one. Such a row with a mail
+    service marker or no readable setting keeps no setting field; one whose settings were read keeps them under the
+    placeholder (R3), so their findings keep their own rule and severity against an opaque object, and
+    ``mailbox_address`` says the address was unreadable."""
     if not gmail_mailbox_identifier(item.get("userEmail")):
-        placeholder = f"{UNREADABLE_MAILBOX}:unreadable-{unreadable_index}"
+        placeholder = placeholder or _unreadable_mailbox_placeholder(item)
         if "mailService" in item or gmail_settings_status(item)[0] == "failed":
             return _record(
                 "google_mailbox_setting",
@@ -1101,13 +1111,21 @@ def build_google_normalized_snapshot(
         if item.get("userKey")
     ]
     mailbox_settings: list[dict[str, Any]] = []
-    unreadable_mailboxes = 0
+    placeholders: Counter[str] = Counter()
     for item in _values(collector_payloads.get("google_gmail_settings", {}), "mailboxSettings"):
         # A row with ``userEmail`` omitted names no readable mailbox exactly like a blank or unreadable one (R3): it
         # is never skipped, so its proven findings stay under the placeholder and its coverage gap stays visible.
-        if not gmail_mailbox_identifier(item.get("userEmail")):
-            unreadable_mailboxes += 1
-        mailbox_settings.append(_mailbox_record(item, unreadable_mailboxes))
+        if gmail_mailbox_identifier(item.get("userEmail")):
+            mailbox_settings.append(_mailbox_record(item))
+            continue
+        # The placeholder is named by the row's content, never its place in the list, so reordering the rows changes
+        # no record key or finding id. Identical unreadable rows may be different mailboxes: each repeat keeps its
+        # own record (``-2``, ``-3``); being identical, which one is which never shows.
+        placeholder = _unreadable_mailbox_placeholder(item)
+        placeholders[placeholder] += 1
+        if placeholders[placeholder] > 1:
+            placeholder = f"{placeholder}-{placeholders[placeholder]}"
+        mailbox_settings.append(_mailbox_record(item, placeholder))
     alerts = [
         _record(
             "google_alert",
