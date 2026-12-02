@@ -209,3 +209,12 @@ def test_generator_parser_does_not_echo_invalid_arguments() -> None:
     assert result.returncode == 2
     assert "error: invalid arguments" in result.stderr
     assert "private-token-value" not in result.stderr
+
+
+def test_generator_does_not_disclose_input_paths_on_error(tmp_path: Path) -> None:
+    private_path = tmp_path / "sensitive-name.json"
+    result = subprocess.run([sys.executable, str(SCRIPT), "--tokens", str(private_path)],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 2
+    assert "generate-report-tokens: unable to read or parse token input" in result.stderr
+    assert str(private_path) not in result.stderr

@@ -42,18 +42,26 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         css = derive_css(json.loads(args.tokens.read_text(encoding="utf-8")))
-    except (OSError, ValueError) as exc:
-        print(f"generate-report-tokens: {exc}", file=sys.stderr)
+    except (OSError, ValueError):
+        print("generate-report-tokens: unable to read or parse token input", file=sys.stderr)
         return 2
     digest = hashlib.sha256(css.encode("utf-8")).hexdigest()
-    current = args.output.read_text(encoding="utf-8") if args.output.is_file() else None
+    try:
+        current = args.output.read_text(encoding="utf-8") if args.output.is_file() else None
+    except OSError:
+        print("generate-report-tokens: unable to read output", file=sys.stderr)
+        return 2
     if current == css:
         state = "unchanged"
     elif args.check:
         print(f"{_label(args.output)} sha256 {digest} stale; run scripts/generate-report-tokens.py")
         return 1
     else:
-        args.output.write_text(css, encoding="utf-8")
+        try:
+            args.output.write_text(css, encoding="utf-8")
+        except OSError:
+            print("generate-report-tokens: unable to write output", file=sys.stderr)
+            return 2
         state = "written"
     print(f"{_label(args.output)} sha256 {digest} {state}")
     return 0
