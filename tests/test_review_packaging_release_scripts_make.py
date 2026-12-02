@@ -291,3 +291,16 @@ def test_release_smoke_accepts_only_the_tested_environment_data_tree(monkeypatch
         resources.ResourceAdapter("installed", own), resources.ResourceAdapter("installed", foreign)])
     with pytest.raises(AssertionError):
         exec(compile(check, "release-smoke", "exec"), {})
+
+
+@needs_git_checkout
+def test_make_source_roots_resolve_to_this_checkout_not_the_editable_install():
+    env = _env()
+    env.pop("PYTHONPATH", None)
+    done = _make("source-roots", f"PYTHON={sys.executable}", env=env, timeout=120)
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert lines[-2:] == [
+        f"azure_tenant_audit source root: {ROOT / 'src' / 'azure_tenant_audit'}",
+        f"auditex source root: {ROOT / 'src' / 'auditex'}",
+    ]
