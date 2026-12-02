@@ -376,6 +376,7 @@ def client_error_text(tool: str, error: BaseException, *, known: bool = True) ->
     return _bounded(f"Error executing tool {tool}: {cause}", ERROR_MAX_CHARS)
 
 
+_PATH_SPLIT_CHARS = " \t\"'<>:,;()[]{}"
 _HOST_PATH = re.compile(r"https?://[^\s\"'<>]+|(?<![\w/])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s\"'<>:,;()\[\]{}]+")
 
 def _host_prefixes() -> tuple[str, ...]:
@@ -406,7 +407,14 @@ def _scrub_host_paths(value: Any, root: str, prefixes: tuple[str, ...] | None = 
                 return "[host path]"
             return path
 
-        return _HOST_PATH.sub(replace, value)
+        # The regex splits on spaces and brackets, so a root or prefix holding one is replaced literally first.
+        text = value
+        if root != "/" and any(char in root for char in _PATH_SPLIT_CHARS):
+            text = text.replace(root + "/", "").replace(root, "[host path]")
+        for prefix in sorted(prefixes, key=len, reverse=True):
+            if any(char in prefix for char in _PATH_SPLIT_CHARS):
+                text = text.replace(prefix, "[host path]")
+        return _HOST_PATH.sub(replace, text)
     if isinstance(value, dict):
         return {
             _scrub_host_paths(k, root, prefixes): (

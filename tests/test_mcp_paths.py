@@ -500,3 +500,14 @@ def test_path_errors_do_not_disclose_root(root: Path, registered: _FakeFastMCP, 
         tool(**arguments)
     assert str(error.value) == expected
     assert str(root) not in str(error.value)
+
+
+def test_host_path_scrub_masks_a_root_or_prefix_holding_a_space_or_bracket() -> None:
+    from auditex.mcp_registry import _scrub_host_paths
+
+    root = "/srv/mcp root [1]"
+    text = "Input is absent: /srv/mcp root [1]/a.json; root /srv/mcp root [1]; python /opt/py env/lib/x.py"
+    assert _scrub_host_paths(text, root, ("/opt/py env",)) == (
+        "Input is absent: a.json; root [host path]; python [host path]/lib/x.py"
+    )
+    assert _scrub_host_paths({"json_pointer": "/checks/0/id"}, root, ("/opt/py env",)) == {"json_pointer": "/checks/0/id"}
