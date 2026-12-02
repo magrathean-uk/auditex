@@ -3342,7 +3342,12 @@ def _offline_live_readiness(*sources: Mapping[str, Any]) -> str | None:
 
 
 def display_text(value: Any) -> str:
-    """Make invisible and directional controls visible in human-readable output."""
+    """Make invisible and directional controls visible in human-readable output.
+
+    A control becomes ``<U+XXXX>``; text that already reads ``<U+`` has its ``<`` written as ``<U+003C>`` first, so a
+    label holding the literal marker never renders the same as one holding the control. Other text, including
+    ordinary non-ASCII letters, is unchanged.
+    """
     def visible(char: str) -> str:
         codepoint = ord(char)
         if (unicodedata.category(char) in {"Cc", "Cf", "Zl", "Zp"}
@@ -3350,16 +3355,15 @@ def display_text(value: Any) -> str:
                 or 0xFE00 <= codepoint <= 0xFE0F or 0xE0100 <= codepoint <= 0xE01EF):
             return f"<U+{codepoint:04X}>"
         return char
-    return "".join(visible(char) for char in _text(value, ""))
+    return "".join(visible(char) for char in _text(value, "").replace("<U+", "<U+003C>U+"))
 
 
 def _display_data(value: Any) -> Any:
-    """Escape strings before serialising structured values for a report."""
+    """Escape strings, keys included, before serialising structured values for a report."""
     if isinstance(value, str):
         return display_text(value)
     if isinstance(value, dict):
-        return {display_text(key.replace("<U+", "<U+003C>U+")) if isinstance(key, str) else key:
-                _display_data(item) for key, item in value.items()}
+        return {display_text(key) if isinstance(key, str) else key: _display_data(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_display_data(item) for item in value]
     return value
@@ -3378,8 +3382,13 @@ def markdown_inline(value: Any) -> str:
     Identifiers (``MS.AAD.1.1v1``, ``identity:global_admin``) stay readable.
     Shared by the report, customer-pack and compare Markdown renderers.
     """
-    text = display_text(value).strip()
-    return _MARKDOWN_INLINE_SPECIAL.sub(lambda match: "\\" + match[0], text).replace("<", "&lt;")
+    return _markdown_literal(display_text(value))
+
+
+def _markdown_literal(text: str) -> str:
+    """Markdown escaping only, for text ``display_text`` has already made visible (escaping it twice would double
+    the ``<U+003C>`` of a literal marker)."""
+    return _MARKDOWN_INLINE_SPECIAL.sub(lambda match: "\\" + match[0], text.strip()).replace("<", "&lt;")
 
 
 def _markdown_cell(value: Any) -> str:
@@ -3388,7 +3397,7 @@ def _markdown_cell(value: Any) -> str:
 
 def _markdown_value(value: Any) -> str:
     if isinstance(value, (dict, list)):
-        return _markdown_cell(json.dumps(_display_data(value), sort_keys=True, default=str))
+        return _markdown_literal(json.dumps(_display_data(value), sort_keys=True, default=str))
     return _markdown_cell(value)
 
 
