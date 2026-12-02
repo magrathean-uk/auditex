@@ -347,13 +347,15 @@ def test_client_never_receives_host_paths_in_success_or_errors(_root: Path) -> N
 
     def handler(out_dir: str, sample_path: str = "", tenant_name: str = "sample") -> dict:
         return {"log": f"wrote {out_dir}/report.json using {sys.prefix}/bin/python", "relative": "reports/file.json",
-                "existing": str(existing), "identifier": "/Sales", "url": "https://example.com/path"}
+                "existing": str(existing), "identifier": "/Sales", "url": "https://example.com/path",
+                "windows": r"C:\Python\python.exe", "unc": r"\\server\share\file"}
 
     server = client.bare_server()
     register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
     result = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
     assert client.payload(result) == {"log": "wrote offline/report.json using [host path]", "relative": "reports/file.json",
-                                      "existing": "[host path]", "identifier": "/Sales", "url": "https://example.com/path"}
+                                      "existing": "[host path]", "identifier": "/Sales", "url": "https://example.com/path",
+                                      "windows": "[host path]", "unc": "[host path]"}
 
 
 def test_active_tool_page_is_rejected_before_handler_runs(_root: Path) -> None:

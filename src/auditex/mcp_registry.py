@@ -424,6 +424,8 @@ def _scrub_host_paths(value: Any, root: str, prefixes: tuple[str, ...] | None = 
                 return path
             if root != "/" and (path == root or path.startswith(root + "/")):
                 return path[len(root) + 1:] if path != root else "[host path]"
+            if re.match(r"^(?:[A-Za-z]:[\\/]|\\\\)", path):
+                return "[host path]"
             if any(path == prefix or path.startswith(prefix + os.sep) for prefix in prefixes) or os.path.exists(path):
                 return "[host path]"
             return path
