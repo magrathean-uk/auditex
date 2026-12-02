@@ -453,6 +453,113 @@ def test_report_without_status_or_date_says_unknown(tmp_path: Path) -> None:
     assert "- Date: not recorded in this bundle\n" in md
 
 
+def _write_section_gap_run(run_dir: Path, *, coverage_in_summary: bool = True, finding_count: int = 3) -> None:
+    """A section-scoped gap: every collector ran (overall ok) but the mail surface is partial."""
+    surface_coverage = [{"surface": "identity", "status": "complete"}, {"surface": "mail", "status": "partial"}]
+    coverage_gaps = [{"surface": "mail", "status": "partial", "collectors": ["exchange"], "error_classes": ["section_cut"]}]
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "run-manifest.json").write_text(
+        json.dumps(
+            {
+                "tenant_name": "fabrikam",
+                "run_id": "run-9",
+                "platform": "m365",
+                "mode": "live",
+                "created_utc": "2026-11-28T08:00:00Z",
+                "overall_status": "ok",
+                "surface_coverage": surface_coverage,
+                "coverage_gaps": coverage_gaps,
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary: dict[str, object] = {"tenant_name": "fabrikam", "overall_status": "ok", "finding_count": finding_count}
+    if coverage_in_summary:
+        summary.update(surface_coverage=surface_coverage, coverage_gaps=coverage_gaps)
+    (run_dir / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    (run_dir / "findings").mkdir(exist_ok=True)
+    (run_dir / "findings" / "findings.json").write_text(
+        json.dumps([{"id": f"f{i}", "title": "Open risk", "severity": "high", "status": "open"} for i in range(finding_count)]),
+        encoding="utf-8",
+    )
+
+
+_SECTION_GAP_FIRST_READER_MD = """## Read this first
+
+- Result: incomplete. Some reads were blocked or skipped; every rule that could not be judged from complete data is reported as not_assessed, never as a pass.
+- Scope: Microsoft 365 tenant fabrikam, run run-9 (live)
+- Date: 2026-11-28T08:00:00Z (run created)
+- Coverage: 1 of 2 surfaces complete; not complete: mail (partial)
+- Unavailable source: exchange (mail: section_cut)
+- Next action: restore the read for exchange and run the audit again; until then every rule that depends on it stays not_assessed.
+- Evidence: summary.json (coverage per surface)
+"""
+
+
+def test_report_without_summary_section_reads_coverage_from_the_manifest(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_section_gap_run(run_dir)
+
+    md = Path(
+        render_report(run_dir=str(run_dir), format_name="md", profile="local", exclude_sections=["summary"])["output_path"]
+    ).read_text(encoding="utf-8")
+
+    assert _SECTION_GAP_FIRST_READER_MD in md
+    assert "Result: complete" not in md
+
+
+def test_report_without_summary_or_findings_does_not_claim_no_findings(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_section_gap_run(run_dir)
+
+    md = Path(
+        render_report(
+            run_dir=str(run_dir), format_name="md", profile="local", exclude_sections=["summary", "findings"]
+        )["output_path"]
+    ).read_text(encoding="utf-8")
+
+    assert _SECTION_GAP_FIRST_READER_MD in md
+    assert "complete, no findings" not in md
+    assert "No findings from what was read" not in md
+
+
+def test_ok_run_without_recorded_coverage_is_unknown_not_complete(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    del summary["surface_coverage"], summary["coverage_gaps"]
+    (run_dir / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+
+    md = Path(render_report(run_dir=str(run_dir), format_name="md", profile="local")["output_path"]).read_text(
+        encoding="utf-8"
+    )
+
+    assert (
+        "- Result: unknown. Coverage per surface is not recorded in this bundle, so treat every result below as "
+        "incomplete; no rule is shown as a pass on that basis. No findings from what was read is not a clear result.\n"
+        "- Scope: Microsoft 365 tenant fabrikam, run run-9 (live)\n"
+    ) in md
+    assert "- Coverage: not recorded in this bundle\n" in md
+    assert "Result: complete" not in md
+
+
+def test_html_next_action_names_a_section_the_html_report_has(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+
+    html_text = Path(render_report(run_dir=str(run_dir), format_name="html", profile="local")["output_path"]).read_text(
+        encoding="utf-8"
+    )
+
+    assert (
+        "<li><strong>Next action:</strong> restore the read for google_gmail_settings and run the audit again; until "
+        "then every rule that depends on it stays not_assessed. Summary (coverage_gaps) below gives the reason for "
+        "each.</li>"
+    ) in html_text
+    assert "Coverage Gaps below" not in html_text
+    assert "<h2>Summary</h2>" in html_text
+
+
 def test_html_report_carries_the_same_first_reader_wording(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     _write_run(run_dir)

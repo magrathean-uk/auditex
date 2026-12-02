@@ -89,19 +89,24 @@ The pack includes:
 `report.md`, and the HTML report rendered from the same run, open with a "Read this first" block, above the summary
 figures and any finding or remediation text. The Markdown and HTML say the same thing in the same words:
 
-- **Result**: `complete` (every surface read in full), `complete, no findings` (an empty result from complete reads,
-  not a skipped check), `incomplete` (some reads were blocked or skipped; every rule that could not be judged from
-  complete data is reported as `not_assessed`, never as a pass) or `unknown` (the bundle records no run status, so
-  treat every result as incomplete). An incomplete run with no findings says that this is not a clear result.
+- **Result**: `complete` (the run status is `ok`, coverage per surface is recorded and every surface was read in
+  full), `complete, no findings` (an empty result from complete reads, not a skipped check), `incomplete` (some reads
+  were blocked or skipped; every rule that could not be judged from complete data is reported as `not_assessed`, never
+  as a pass) or `unknown` (the bundle records no run status, or records `ok` without coverage per surface, as older
+  bundles do; treat every result as incomplete). Coverage is read from the summary, else from the run manifest, so
+  excluding the summary section does not turn a partial run into a complete one. "No findings" is said only from a
+  recorded finding count or an included, empty findings section. An incomplete or unknown run with no findings says
+  that this is not a clear result.
 - **Scope**: the platform, tenant, run id and, when recorded, whether it was a live or offline run.
 - **Date**: the evidence date for Google Workspace (`as_of`), otherwise when the run was created; "not recorded in
   this bundle" when neither is there.
 - **Coverage**: how many surfaces were read in full, and each one that was not, with its status.
 - **Unavailable source**: on an incomplete run, each collector that could not be read in full, by its exact id (for
   example `google_gmail_settings`), with its surface and error class. The first five are named; the rest are counted
-  and listed under Coverage Gaps or Blockers.
+  and listed further down the report.
 - **Next action**: on an incomplete run, restore those reads and run the audit again; until then the rules that
-  depend on them stay `not_assessed`.
+  depend on them stay `not_assessed`. It names the section of that report that gives the reason for each: Coverage
+  Gaps in Markdown, Summary (`coverage_gaps`) in HTML, or Blockers; no section is named when the report has none.
 - **Evidence**: one place to start checking, the first proof-table artifact and record, else the reviewer index's
   first artifact, else `summary.json`.
 
