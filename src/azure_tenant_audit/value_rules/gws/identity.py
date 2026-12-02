@@ -18,7 +18,9 @@ present record without its field, a group assignment met with incomplete members
 read, a privileged list too short for the super admin count, a zero super admin count, an account read twice, or a
 conditional domain-wide SAML assignment without the provider state never answers met, and never not_met either: every
 completeness check runs before the scan (design 8.2, step 2). Within a complete read a positively read violation
-still wins over unknowns elsewhere (design 8.2, step 4). Texts are constant; no input value enters an answer.
+still wins over unknowns elsewhere (design 8.2, step 4): a privileged account the projection cannot place (null
+``org_unit``, such as ``user:unresolved``) withholds met but never hides another account's proven external SSO
+(W08). Texts are constant; no input value enters an answer.
 """
 from __future__ import annotations
 
@@ -292,18 +294,22 @@ def _mode(modes: set[str]) -> int:
             else _UNKNOWN)
 
 
-def _privileged(admins: Any) -> list[tuple[str, str, frozenset[str]]] | None:
+def _privileged(admins: Any) -> list[tuple[str, str | None, frozenset[str]]] | None:
     """``[(user, org unit, groups)]`` per privileged user; None when any entry has the wrong shape. A user id that is
     empty or only whitespace is no evidence of an account, so it is a wrong shape and never counts toward the
-    super-admin count; surrounding whitespace on a real id is dropped so one account has one identity."""
+    super-admin count; surrounding whitespace on a real id is dropped so one account has one identity. A null
+    ``org_unit`` is the projection's unplaceable account (``user:unresolved``, or an OU it cannot place): kept as an
+    account whose OU is unknown, not a wrong shape (W08). Any field beyond ``user``, ``org_unit`` and ``groups`` (a
+    read error or failure status) is a wrong shape: such a row proves nothing."""
     users = admins.get("privileged") if isinstance(admins, dict) else None
     if not isinstance(users, list):
         return None
     out = []
     for user in users:
-        if (not isinstance(user, dict) or not isinstance(user.get("user"), str)
-                or not user["user"].strip()
-                or not isinstance(user.get("org_unit"), str) or not _OU.fullmatch(user["org_unit"])
+        if (not isinstance(user, dict) or not user.keys() <= {"user", "org_unit", "groups"}
+                or not isinstance(user.get("user"), str) or not user["user"].strip()
+                or user.get("org_unit", "") is not None and (
+                    not isinstance(user.get("org_unit"), str) or not _OU.fullmatch(user["org_unit"]))
                 or not isinstance(user.get("groups"), list)
                 or any(not isinstance(group, str) or not _GROUP.fullmatch(group) for group in user["groups"])):
             return None
@@ -337,14 +343,18 @@ def _lineage(org_units: dict[str, str | None], unit: str) -> list[str]:
     return chain
 
 
-def _admin_user(org_unit: str, groups: frozenset[str], assigned: dict[str, set[str]],
+def _admin_user(org_unit: str | None, groups: frozenset[str], assigned: dict[str, set[str]],
                 org_units: dict[str, str | None]) -> int:
     """One privileged user (SG:scubagoggles/rego/Commoncontrols.rego:1015-1029): group assignments first, else the
     nearest assignment on the user's OU chain, else SSO_OFF (:1006). The OU map, the memberships (when a group is
-    targeted) and the admin read are complete here; a user outside the complete OU map is inconsistent evidence."""
-    if org_unit not in org_units:
+    targeted) and the admin read are complete here; a user outside the complete OU map is inconsistent evidence. A
+    user whose OU is unknown (null) is never read as signing in with Google, but an external assignment on one of its
+    groups still proves the violation, as group assignments take precedence over any OU (W08)."""
+    if org_unit is not None and org_unit not in org_units:
         return _LINEAGE
     group_outcomes = [_mode(assigned[group]) for group in groups if group in assigned]
+    if org_unit is None:
+        return max([_LINEAGE, *group_outcomes])
     if group_outcomes:
         # Any group whose read assignment is external decides; else the least known group does.
         return max(group_outcomes)

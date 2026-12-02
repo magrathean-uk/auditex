@@ -156,3 +156,132 @@ def test_fragment_mutant_breaks_a_replay_expectation(fragment, vector_id, change
     mutated = config._load(read)
     monkeypatch.setattr(config, "catalogue", lambda: mutated)
     assert gws.assess(policy, deepcopy(sections))["verdict"] != vector["verdict"]
+
+
+# W08: sub-read state carried through rule evaluation, on the recorded DEC-212 cases. A missing or failed required
+# member never justifies met; a proven violation survives unrelated unavailable input. Each answer is asserted as
+# (verdict, reason code, cell, cited sections).
+_TENANT = {"as_of": "2026-11-25T12:00:00Z", "top_unit": "ou:root", "org_units": {"ou:root": None, "ou:a": "ou:root"},
+           "complete": True}
+_GMAIL_ON = {"unit": "ou:root", "unit_kind": "org_unit", "section": "gmail_service_status", "sort_order": 1,
+             "value": {"serviceState": "ENABLED"}}
+_FORWARDING_OFF = {"unit": "ou:root", "unit_kind": "org_unit", "section": "gmail_auto_forwarding", "sort_order": 1,
+                   "value": {"enableAutoForwarding": False}}
+_GROUPS_ON = {"unit": "ou:root", "unit_kind": "org_unit", "section": "groups_for_business_service_status",
+              "sort_order": 1, "value": {"serviceState": "ENABLED"}}
+# The record a bundle written before equal-ranked merge policies merged per field holds for the tied Groups scope
+# (rank 2 review finding 6, 30 November): the scope without a rank or a value.
+_GROUPS_TIED = {"unit": "ou:root", "unit_kind": "org_unit", "section": "groups_for_business_groups_sharing",
+                "sort_order": None}
+_POLICY_CITES = ["gws_tenant", "gws_policies"]
+_GMAIL_MET = ("met", "no_unit_violates", "no_unit_violates", _POLICY_CITES)
+_GMAIL_UNUSABLE = ("not_assessed", "data_unusable_setting_value", "setting_value_unusable", _POLICY_CITES)
+
+
+def _gmail(*policies, complete=True):
+    return {"gws_tenant": deepcopy(_TENANT), "gws_policies": {"complete": complete, "policies": deepcopy(list(policies))}}
+
+
+def _said(policy, sections):
+    answer = gws.assess(policy, sections)
+    return answer["verdict"], answer["reason_code"], answer["cell"], answer["cited_sections"]
+
+
+def test_w08_an_older_bundle_keeps_its_gmail_met_beside_a_tied_groups_scope():
+    sections = _gmail(_GMAIL_ON, _FORWARDING_OFF, _GROUPS_ON, _GROUPS_TIED)
+    assert _said("GWS.GMAIL.11.1v1", sections) == _GMAIL_MET
+    assert _said("GWS.GROUPS.1.2v1", sections) == _GMAIL_UNUSABLE
+
+
+@pytest.mark.parametrize(("policies", "complete", "expected"), [
+    ((_GMAIL_ON, _FORWARDING_OFF), True, _GMAIL_MET),
+    # Equal-ranked records that agree decide; records that disagree at the deciding rank tie (D11).
+    ((_GMAIL_ON, _FORWARDING_OFF, _FORWARDING_OFF), True, _GMAIL_MET),
+    ((_GMAIL_ON, _FORWARDING_OFF, {**_FORWARDING_OFF, "value": {"enableAutoForwarding": True}}), True,
+     _GMAIL_UNUSABLE),
+    # A complete read without the setting: ScubaGoggles' pinned default (forwarding on) applies to the top unit.
+    ((_GMAIL_ON,), True, ("not_met", "unit_violates", "unit_violates", _POLICY_CITES)),
+    ((_GMAIL_ON, _FORWARDING_OFF), False,
+     ("not_assessed", "data_unavailable_policy_read_incomplete", "policy_read_incomplete", _POLICY_CITES)),
+    # The setting's own read failed: no rank, no value.
+    ((_GMAIL_ON, {key: value for key, value in _FORWARDING_OFF.items() if key != "value"} | {"sort_order": None}),
+     True, _GMAIL_UNUSABLE),
+    ((_GMAIL_ON, {**_FORWARDING_OFF, "value": {"enableAutoForwarding": "false"}}), True, _GMAIL_UNUSABLE),
+], ids=["complete", "equal-ranked-agree", "equal-ranked-tie", "absent-default", "read-incomplete", "member-failed",
+        "member-malformed"])
+def test_w08_gmail_answers_on_complete_missing_and_malformed_input(policies, complete, expected):
+    assert _said("GWS.GMAIL.11.1v1", _gmail(*policies, complete=complete)) == expected
+
+
+@pytest.mark.parametrize("marker", [
+    {"collection_status": "not_collected"}, {"status": "failed"}, {"error": "Forbidden"},
+    {"error_class": "insufficient_permissions"}, {"read_state": "failed"}, {"complete": False},
+], ids=["not_collected", "status", "error", "error_class", "read_state", "complete"])
+def test_w08_a_policy_member_carrying_a_read_failure_is_not_a_value(marker):
+    """A failed read is unknown even when a value is present (output contract, evidence eligibility): an entry with any
+    field outside the projection's own five is no evidence for its unit and setting, never a met."""
+    assert _said("GWS.GMAIL.11.1v1", _gmail(_GMAIL_ON, {**_FORWARDING_OFF, **marker})) == _GMAIL_UNUSABLE
+    # A violation read in another unit still decides beside it.
+    violation = {**_FORWARDING_OFF, "unit": "ou:a", "value": {"enableAutoForwarding": True}}
+    assert _said("GWS.GMAIL.11.1v1", _gmail(_GMAIL_ON, {**_FORWARDING_OFF, **marker}, violation)) == (
+        "not_met", "unit_violates", "unit_violates", _POLICY_CITES)
+
+
+_SSO_CITES = ["gws_tenant", "gws_admins", "gws_sso"]
+_SAML_A = {"target": "ou:a", "sso_mode": "SAML_SSO"}
+_P1_A = {"user": "p1", "org_unit": "ou:a", "groups": []}
+_P2_ROOT = {"user": "p2", "org_unit": "ou:root", "groups": []}
+# The projection's unplaceable privileged entry: the role inventory could not be read (or the account's OU cannot be
+# placed), so an account is privileged that no placed row shows.
+_UNRESOLVED = {"user": "user:unresolved", "org_unit": None, "groups": []}
+
+
+def _sso(privileged, assignments, *, memberships_complete=True, count=1):
+    return {"gws_tenant": deepcopy(_TENANT),
+            "gws_admins": {"complete": True, "super_admin_count": count, "privileged": deepcopy(privileged),
+                           "memberships_complete": memberships_complete},
+            "gws_sso": {"complete": True, "assignments": deepcopy(assignments)}}
+
+
+@pytest.mark.parametrize(("privileged", "assignments", "memberships_complete", "expected"), [
+    ([_P1_A], [_SAML_A], True,
+     ("not_met", "admin_uses_external_sso", "admin_uses_external_sso", _SSO_CITES)),
+    ([_P2_ROOT], [_SAML_A], True,
+     ("met", "admins_use_google_sign_in", "admins_use_google_sign_in", _SSO_CITES)),
+    # An unresolved privileged account: a proven external-SSO admin still decides; otherwise nothing is met.
+    ([_P1_A, _UNRESOLVED], [_SAML_A], True,
+     ("not_met", "admin_uses_external_sso", "admin_uses_external_sso", _SSO_CITES)),
+    ([_P2_ROOT, _UNRESOLVED], [_SAML_A], True,
+     ("not_assessed", "data_unavailable_org_unit_lineage", "lineage_unresolved", ["gws_tenant", "gws_admins"])),
+    # A named account whose OU cannot be placed: an external assignment on its group proves the violation, as group
+    # assignments take precedence over any OU (SG:scubagoggles/rego/Commoncontrols.rego:1031-1042); it is never read as
+    # signing in with Google.
+    ([_P2_ROOT, {"user": "p3", "org_unit": None, "groups": ["group:g1"]}],
+     [_SAML_A, {"target": "group:g1", "sso_mode": "OIDC_SSO"}], True,
+     ("not_met", "admin_uses_external_sso", "admin_uses_external_sso", _SSO_CITES)),
+    ([_P2_ROOT, {"user": "p3", "org_unit": None, "groups": ["group:g1"]}],
+     [_SAML_A, {"target": "group:g1", "sso_mode": "SSO_OFF"}], True,
+     ("not_assessed", "data_unavailable_org_unit_lineage", "lineage_unresolved", ["gws_tenant", "gws_admins"])),
+    ([_P2_ROOT, {"user": "p3", "org_unit": None, "groups": []}], [_SAML_A], True,
+     ("not_assessed", "data_unavailable_org_unit_lineage", "lineage_unresolved", ["gws_tenant", "gws_admins"])),
+    # Rank 2 review finding 5: failed member rows leave memberships incomplete and the projection passes no groups.
+    # An empty group list read that way is no evidence: with a group-targeted assignment nothing decides.
+    ([_P2_ROOT], [{"target": "group:g1", "sso_mode": "SAML_SSO"}], False,
+     ("not_assessed", "data_unavailable_membership_incomplete", "membership_incomplete", ["gws_admins", "gws_sso"])),
+    ([_P1_A], [_SAML_A, {"target": "group:g1", "sso_mode": "SSO_OFF"}], False,
+     ("not_assessed", "data_unavailable_membership_incomplete", "membership_incomplete", ["gws_admins", "gws_sso"])),
+    # No group is targeted, so memberships cannot change any account's assignment.
+    ([_P1_A], [_SAML_A], False,
+     ("not_met", "admin_uses_external_sso", "admin_uses_external_sso", _SSO_CITES)),
+    # Malformed privileged entries prove nothing, whatever else is read.
+    ([_P1_A, {"user": "p3", "org_unit": 7, "groups": []}], [_SAML_A], True,
+     ("not_assessed", "data_unusable_section_shape", "section_shape_unusable", _SSO_CITES)),
+    ([_P2_ROOT, {**_P1_A, "status": "failed"}], [_SAML_A], True,
+     ("not_assessed", "data_unusable_section_shape", "section_shape_unusable", _SSO_CITES)),
+], ids=["complete-violates", "complete-met", "unresolved-beside-violation", "unresolved-alone", "unplaced-group-saml",
+        "unplaced-group-google", "unplaced-no-group", "members-failed-group-target", "members-failed-google-group",
+        "members-failed-no-group-target", "malformed-ou", "failure-marker"])
+def test_w08_cc_6_1_answers_on_complete_missing_and_malformed_members(privileged, assignments, memberships_complete,
+                                                                     expected):
+    sections = _sso(privileged, assignments, memberships_complete=memberships_complete)
+    assert _said("GWS.COMMONCONTROLS.6.1v1", sections) == expected

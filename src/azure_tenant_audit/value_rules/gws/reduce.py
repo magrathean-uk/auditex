@@ -16,7 +16,9 @@
   is ``UNUSABLE`` and the section is listed in ``Units.unplaced``, so it never inherits a compliant value. A value
   that is not plain JSON data (NaN, an infinity, an integer over 1024 bits, a non-text key, a foreign type) or is
   nested deeper than 64 levels is ``UNUSABLE`` too, before any comparison: it can neither hide a tie nor raise
-  ``RecursionError``. So does a tie (D11): two policies at the rank that decides a value
+  ``RecursionError``. So does an entry carrying any field beyond ``unit``, ``unit_kind``, ``section``, ``sort_order``
+  and ``value``: a read error or failure marker beside a value leaves that value unknown, never a pass (W08; output
+  contract, evidence eligibility). So does a tie (D11): two policies at the rank that decides a value
   disagreeing on it. The deciding rank is the winner's for ``max``, and each field's (``merge``) or each map item
   field's (``max_map``) own highest rank, so the read order of equal-ranked policies never changes the answer.
 """
@@ -37,6 +39,7 @@ _OU = re.compile(rf"ou:{_ID}")
 _GROUP = re.compile(rf"(ou:{_ID})/group:{_ID}")
 _DEPTH = 64
 _INT_BITS = 1024
+_ENTRY_FIELDS = frozenset(("unit", "unit_kind", "section", "sort_order", "value"))
 
 
 class Unusable(ValueError):
@@ -187,7 +190,10 @@ def _entries(sections: Any, keys: set[str]) -> tuple[str, bool, bool, list[_Plac
         if not placed:
             unplaced.add(entry["section"])
         rank = entry.get("sort_order")
-        usable = placed and _sort_order(rank) and "value" in entry and _plain(entry["value"])
+        # Any field beyond the projection's own (a read error, a failure status, a completeness flag) is a sub-read
+        # state this reducer does not interpret: the value beside it is unknown, never evidence (W08).
+        usable = (placed and _sort_order(rank) and "value" in entry and _plain(entry["value"])
+                  and entry.keys() <= _ENTRY_FIELDS)
         kept.append(_Placed(unit, entry["section"], rank if usable else math.inf,
                             entry["value"] if usable else UNUSABLE))
     return top, tenant_complete and read.get("complete") is True, inherits, kept, frozenset(unplaced)

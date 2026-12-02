@@ -598,7 +598,8 @@ def test_a_refused_role_list_leaves_the_super_admin_count_answerable(bundle: Pat
     assert admins["privileged"] == [{"user": U100, "org_unit": ROOT, "groups": sorted([G1, G2])},
                                     {"user": U200, "org_unit": SALES, "groups": []}, UNRESOLVED]
     assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("met", "count_in_range")
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1")[0] == "not_assessed"
+    # The unresolved account withholds met, but a placed admin read on external SSO still decides (W08).
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
 
 
 # --- M2: legacy unit lists ----------------------------------------------------------------------------------------
@@ -998,7 +999,7 @@ def test_live_fix_5_b1_a_users_read_that_dropped_a_row_proves_no_absence(bundle:
     projection = project_gws_run(bundle)
     assert projection["gws_admins"]["complete"] is False
     assert projection["gws_admins"]["privileged"][-1] == UNRESOLVED
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_assessed", "data_unusable_section_shape")
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_assessed", "data_unavailable_user_read_incomplete")
     assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("not_assessed", "data_unavailable_user_read_incomplete")
 
 
@@ -1657,7 +1658,6 @@ REQUIRED_FIELDS = [
     ("count", "gws_admins", "normalized/google_users.json", ("records", 1, "is_admin")),
     ("count", "gws_admins", "normalized/google_users.json", ("records", 1, "kind")),
     ("roles", "privileged", "raw/google_directory.json", ("users", "value", 4, "orgUnitPath")),
-    ("roles", "privileged", "raw/google_directory.json", ("users", "value", 4, "isDelegatedAdmin")),
     ("roles", "privileged", "raw/google_directory.json", ("roles", "value", 3, "rolePrivileges")),
     ("roles", "privileged", "raw/google_directory.json", ("roles", "value", 3, "rolePrivileges", 0, "privilegeName")),
     ("roles", "privileged", "normalized/google_users.json", ("records", 4, "org_unit_path")),
@@ -1682,6 +1682,20 @@ def replace_field(payload, path: tuple, replacement) -> None:
 
 
 MISSING = object()
+
+
+@pytest.mark.parametrize("replacement", [MISSING, None, 42, " ", {"partial": True}],
+                         ids=["absent", "null", "wrong-type", "blank", "malformed"])
+def test_an_unprovable_delegated_flag_keeps_a_proven_external_sso_admin(bundle: Path, replacement) -> None:
+    """W08: an unprovable delegated-admin flag may hide a privileged account, so the list gains the unresolved entry
+    and nothing is met; u500, privileged by its role and placed under the only SAML assignment, still violates."""
+    third_ou(bundle)
+    edit_raw(bundle, "raw/google_directory.json",
+             lambda payload: replace_field(payload, ("users", "value", 4, "isDelegatedAdmin"), replacement))
+    projection = project_gws_run(bundle)
+    assert projection["gws_admins"]["complete"] is True
+    assert projection["gws_admins"]["privileged"][-1] == UNRESOLVED
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
 
 
 @pytest.mark.parametrize(
@@ -2656,12 +2670,12 @@ def _w19_replay(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, di
 @pytest.mark.parametrize(("changes", "expected"), [
     ((('"u-admin"', '""'),), {                                      # the super admin's id is empty: no usable join
         "GWS.ASSUREDCONTROLS.1.1v1": ("not_met", "unit_violates"),
-        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unusable_section_shape"),
+        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unavailable_user_read_incomplete"),
         "GWS.COMMONCONTROLS.6.2v1": ("not_assessed", "data_unavailable_user_read_incomplete"),
     }),
     (_ou_name("Sales/.."), {                                         # a dot-dot OU path: no usable unit tree
         "GWS.ASSUREDCONTROLS.1.1v1": ("not_assessed", "data_unavailable_policy_read_incomplete"),
-        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unusable_section_shape"),
+        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unavailable_user_read_incomplete"),
         "GWS.COMMONCONTROLS.6.2v1": ("not_assessed", "data_unavailable_user_read_incomplete"),
     }),
 ], ids=["empty-admin-id", "dot-dot-ou"])
@@ -2678,14 +2692,15 @@ _REL213_ADMIN_ROOT = '"suspended": false,\n          "isDelegatedAdmin": false,\
 def test_rel213_a_user_outside_the_complete_ou_index_is_a_recorded_gap(tmp_path: Path) -> None:
     """2.1.3 review finding 5: the super admin placed in /Departed, a unit the complete Directory OU read does not
     hold, cannot be placed for COMMONCONTROLS.6.1. That is a recorded identity gap (partial, exit 1), never a silent
-    not_assessed under an ok run; the verdicts that need no user placement stay not_met."""
+    not_assessed under an ok run; the verdicts that need no user placement stay not_met, and so does 6.1, as a placed
+    privileged account under the root unit's third-party SSO is read violating it (W08)."""
     rc, status, controls, gaps = _w19_replay(
         tmp_path / "run", (_REL213_ADMIN_ROOT, _REL213_ADMIN_ROOT.replace('"/"', '"/Departed"')))
     assert (rc, status) == (1, "partial")
     assert gaps == [("identity", "partial", ["google_directory"])]
     assert controls == {
         "GWS.ASSUREDCONTROLS.1.1v1": ("not_met", "unit_violates"),
-        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unusable_section_shape"),
+        "GWS.COMMONCONTROLS.6.1v1": ("not_met", "admin_uses_external_sso"),
         "GWS.COMMONCONTROLS.6.2v1": ("not_met", "count_out_of_range"),
     }
     coverage = load(tmp_path / "run" / "out" / "ci-google", "coverage.json")
