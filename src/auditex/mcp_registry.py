@@ -5,8 +5,12 @@ import inspect
 import json
 import os
 import re
+import site
+import sys
+import sysconfig
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .features import response_enabled
@@ -14,7 +18,6 @@ from .mcp_paths import McpPathError, confine_handler, mcp_root
 from .mcp_text import (
     SERVER_INSTRUCTIONS,
     TENANT_DATA_SENTENCE,
-    TENANT_TEXT_PATHS,
     fit_result,
     shape_result,
     shape_text,
@@ -395,34 +398,55 @@ def client_error_text(tool: str, error: BaseException, *, known: bool = True) ->
 
 
 _HOST_PATH = re.compile(r"https?://[^\s\"'<>]+|(?<![\w/])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s\"'<>:,;()\[\]{}]+")
-_TENANT_POINTERS = frozenset(path for paths in TENANT_TEXT_PATHS.values() for path in paths)
+
+def _host_prefixes() -> tuple[str, ...]:
+    import auditex
+    import azure_tenant_audit
+
+    paths = [sys.prefix, sys.base_prefix, sys.executable, str(Path.home()),
+             *site.getsitepackages(), site.getusersitepackages(), *sysconfig.get_paths().values(),
+             str(Path(auditex.__file__).resolve().parent), str(Path(azure_tenant_audit.__file__).resolve().parent)]
+    prefixes = {candidate for path in paths if path
+                for candidate in (os.path.abspath(path), str(Path(path).resolve())) if candidate != os.path.abspath(os.sep)}
+    return tuple(prefixes)
 
 
-def _scrub_host_paths(value: Any, root: str) -> Any:
+def _scrub_host_paths(value: Any, root: str, prefixes: tuple[str, ...] | None = None) -> Any:
     """Sanitise the SDK result and errors at the common client boundary."""
+    if prefixes is None:
+        prefixes = _host_prefixes()
     if isinstance(value, str):
-        if root != "/":
-            value = value.replace(root + "/", "").replace(root, "[host path]")
-        return _HOST_PATH.sub(lambda match: match.group() if match.group().startswith(("http://", "https://"))
-                              else "[host path]", value)
+
+        def replace(match: re.Match[str]) -> str:
+            path = match.group()
+            if path.startswith(("http://", "https://")):
+                return path
+            if root != "/" and (path == root or path.startswith(root + "/")):
+                return path[len(root) + 1:] if path != root else "[host path]"
+            if any(path == prefix or path.startswith(prefix + os.sep) for prefix in prefixes) or os.path.exists(path):
+                return "[host path]"
+            return path
+
+        return _HOST_PATH.sub(replace, value)
     if isinstance(value, dict):
         return {
-            _scrub_host_paths(k, root): (
-                [item if isinstance(item, str) and item in _TENANT_POINTERS else _scrub_host_paths(item, root) for item in v]
-                if k == "tenant_text_paths" and isinstance(v, list)
-                else _scrub_host_paths(v, root)
+            _scrub_host_paths(k, root, prefixes): (
+                v if k in {"json_pointer", "pointer", "tenant_text_paths"}
+                else {key: _scrub_host_paths(item, root, prefixes) for key, item in v.items()}
+                if k == "result_verdicts" and isinstance(v, dict)
+                else _scrub_host_paths(v, root, prefixes)
             ) for k, v in value.items()
         }
     if isinstance(value, list):
-        return [_scrub_host_paths(item, root) for item in value]
+        return [_scrub_host_paths(item, root, prefixes) for item in value]
     if isinstance(value, tuple):
-        return tuple(_scrub_host_paths(item, root) for item in value)
+        return tuple(_scrub_host_paths(item, root, prefixes) for item in value)
     if hasattr(value, "model_copy") and hasattr(value, "text"):
         try:
             parsed = json.loads(value.text)
         except (ValueError, TypeError):
-            return value.model_copy(update={"text": _scrub_host_paths(value.text, root)})
-        return value.model_copy(update={"text": json.dumps(_scrub_host_paths(parsed, root), ensure_ascii=False, indent=2)})
+            return value.model_copy(update={"text": _scrub_host_paths(value.text, root, prefixes)})
+        return value.model_copy(update={"text": json.dumps(_scrub_host_paths(parsed, root, prefixes), ensure_ascii=False, indent=2)})
     return value
 
 
