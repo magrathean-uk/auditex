@@ -92,6 +92,7 @@ from .normalize import (
     build_google_normalized_snapshot,
     org_unit_read_malformed,
     unplaced_policy_count,
+    unplaced_user_count,
     user_read_malformed,
 )
 
@@ -812,6 +813,21 @@ def _record_policy_placement(
                     "item_count": 0,
                     "error_class": "malformed_response",
                     "error": "A Directory user has no usable id, primary address or organisational unit path.",
+                },
+            )
+        )
+    if count := unplaced_user_count(collector_payloads, coverage_rows):
+        new_rows.append(
+            (
+                "google_directory",
+                {
+                    "collector": "google_directory",
+                    "type": "derived",
+                    "name": "userPlacement",
+                    "status": "partial",
+                    "item_count": 0,
+                    "error_class": "malformed_response",
+                    "error": f"{count} Directory users are in organisational units absent from the complete Directory read.",
                 },
             )
         )

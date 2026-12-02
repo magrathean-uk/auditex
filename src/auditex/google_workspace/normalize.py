@@ -546,6 +546,30 @@ def unplaced_policy_count(payloads: dict[str, dict[str, Any]], coverage_rows: li
     )
 
 
+def unplaced_user_count(payloads: dict[str, dict[str, Any]], coverage_rows: list[dict[str, Any]]) -> int:
+    """Count Directory users whose OU path the complete Directory org unit read does not hold.
+
+    Such a user cannot be placed in the unit tree, so a placement-dependent verdict (the privileged-account SSO
+    check) cannot be reached for it; the run records that as a gap instead of a silent ``not_assessed`` (2.1.3 review
+    finding 5). Without a complete, joinable unit read nothing can be called absent: that read is its own gap. A
+    user with no OU path or one outside the path grammar is counted by :func:`user_read_malformed` or left as read.
+    """
+    directory = payloads.get("google_directory")
+    topology = _org_unit_topology(directory, coverage_rows)
+    if topology is None or not topology[0]:
+        return 0
+    index = org_unit_paths(directory["orgUnits"]["value"])
+    if index is None:
+        return 0
+    # The root always exists, even when a root-only tenant lists no unit (an empty tree names no root id).
+    paths = set(index[1]) | {"/"}
+    unplaced = {
+        row_content_key(row) for row in _values(directory, "users")
+        if org_unit_path(row.get("orgUnitPath")) and row["orgUnitPath"] not in paths
+    }
+    return len(unplaced)
+
+
 def _policy_read_state(complete: bool, records: int, malformed: int, unusable: set[str], scopes: set[tuple[str, str, str]]) -> dict[str, Any]:
     return {
         "kind": "google_policy_settings_read_state",
