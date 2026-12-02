@@ -374,7 +374,8 @@ class _Context:
         if self._coverage_index is None:
             index: dict[tuple[str, str], list[dict[str, Any]]] = {}
             for row in rows:
-                if not isinstance(row, dict) or not all(_label(row.get(key)) for key in ("collector", "name")):
+                # A read's name can carry a user's primary address (aliases:<address>), an opaque identity key.
+                if not isinstance(row, dict) or not _label(row.get("collector")) or not identity_key(row.get("name")):
                     return None
                 index.setdefault((row["collector"], row["name"]), []).append(row)
             self._coverage_index = index
@@ -395,7 +396,7 @@ class _Context:
                     return None
                 # Section-scoped and list gaps use different keys.
                 labels = [row[key] for key in ("list", "section") if key in row]
-                if not labels or any(not _label(label) for label in labels):
+                if not labels or any(not identity_key(label) for label in labels):
                     return None
                 index.setdefault(row["collector"], set()).update(labels)
             self._gap_index = index
