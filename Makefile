@@ -35,7 +35,7 @@ lint:
 	"$(RUFF)" check .
 
 .PHONY: sample
-sample:
+sample: source-roots
 	$(PYTHON) -m azure_tenant_audit --offline --tenant-name sample --sample examples/sample_audit_bundle/sample_result.json
 
 # The reader app with its certificate (docs/guides/reader-app-permissions.md); no sign-in window opens.
