@@ -61,7 +61,7 @@ The pack includes:
 - `README.md` - reviewer start point.
 - `handoff.md` and `handoff.json` - audit status, contract status (including the validation recomputed when the handoff was built), bundle integrity, safety, quality gate, blockers, and review commands.
 - Accepted-risk review is part of handoff. Expired accepted risks are treated as stale and should block sharing until re-approved or removed.
-- `report.md` - report for customer review.
+- `report.md` - report for customer review. It opens with "Read this first" (see "What The First Reader Sees").
 - `reports/report-pack.json` inside `source-artifacts/` now carries both raw `citations` and typed `citation_summary`. Pack verify checks that those stay aligned with proof rows.
 - `reports/report-pack.json` also carries `reviewer_index` with `start_here`, `prove_this`, and `known_limits` so customer reviewers can jump from posture to proof fast.
 - Generated helper JSON files like `handoff.json`, `api-calls.json`, `permissions.json`, and `proof-table.json` also keep `citations` and `citation_summary`. Pack verify checks those too.
@@ -78,11 +78,36 @@ The pack includes:
 1. Read `handoff.md`.
 2. Check `source-artifacts/validation.json` and contract status, and that the README and `handoff.json` show bundle integrity `verified`.
 3. Read `source-artifacts/data-handling.json` to confirm read-only and no-content-read assertions.
-4. Read `report.md`, especially the reviewer index and executive summary.
+4. Read `report.md`: "Read this first" at the top, then the reviewer index and executive summary.
 5. Read `proof-table.md` for evidence behind each finding.
 6. Read `api-calls.md`: the declared calls, then the calls the audit log recorded (and any outside the declared set). Google Workspace runs are declared, not observed.
 7. Read `permissions.md` to see missing scopes, roles, or licenses.
 8. Use `checksums.sha256` or `auditex report verify-pack` to verify integrity, and check that `verify-pack` reports no `unexpected_file`.
+
+## What The First Reader Sees
+
+`report.md`, and the HTML report rendered from the same run, open with a "Read this first" block, above the summary
+figures and any finding or remediation text. The Markdown and HTML say the same thing in the same words:
+
+- **Result**: `complete` (every surface read in full), `complete, no findings` (an empty result from complete reads,
+  not a skipped check), `incomplete` (some reads were blocked or skipped; every rule that could not be judged from
+  complete data is reported as `not_assessed`, never as a pass) or `unknown` (the bundle records no run status, so
+  treat every result as incomplete). An incomplete run with no findings says that this is not a clear result.
+- **Scope**: the platform, tenant, run id and, when recorded, whether it was a live or offline run.
+- **Date**: the evidence date for Google Workspace (`as_of`), otherwise when the run was created; "not recorded in
+  this bundle" when neither is there.
+- **Coverage**: how many surfaces were read in full, and each one that was not, with its status.
+- **Unavailable source**: on an incomplete run, each collector that could not be read in full, by its exact id (for
+  example `google_gmail_settings`), with its surface and error class. The first five are named; the rest are counted
+  and listed under Coverage Gaps or Blockers.
+- **Next action**: on an incomplete run, restore those reads and run the audit again; until then the rules that
+  depend on them stay `not_assessed`.
+- **Evidence**: one place to start checking, the first proof-table artifact and record, else the reviewer index's
+  first artifact, else `summary.json`.
+
+These states follow the evidence-eligibility table in `docs/reference/output-contract.md`. The block is rendered
+text only: it adds no key to any JSON artefact and changes no evidence hash, so `checksums.sha256` and
+`verify-pack` work as before.
 
 ## Explaining Partial Runs
 

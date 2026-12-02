@@ -3795,6 +3795,123 @@ def _append_reviewer_index_markdown(lines: list[str], payload: Mapping[str, Any]
         lines.append("")
 
 
+_FIRST_READER_SOURCE_LIMIT = 5
+
+
+def _first_reader_unavailable(selected_sections: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Each collector the run could not read in full, by its exact id, with the surface and error class known for it."""
+    summary = _mapping(selected_sections.get("summary"))
+    details: dict[str, list[str]] = {}
+
+    def add(collector: Any, detail: str) -> None:
+        if not isinstance(collector, str) or not collector.strip():
+            return
+        notes = details.setdefault(collector.strip(), [])
+        if detail and detail not in notes:
+            notes.append(detail)
+
+    for gap in _dict_rows(summary.get("coverage_gaps")):
+        classes = ", ".join(_text(item) for item in gap.get("error_classes") or [] if isinstance(item, str))
+        surface = _text(gap.get("surface"))
+        detail = f"{surface}: {classes}" if surface and classes else surface or classes
+        for collector in gap.get("collectors") or []:
+            add(collector, detail)
+    for blocker in _dict_rows(selected_sections.get("blockers")):
+        add(blocker.get("collector"), _text(blocker.get("error_class")) if blocker.get("error_class") != "unknown" else "")
+    for collector in _mapping(summary.get("live_readiness")).get("cannot_trust") or []:
+        add(collector, "")
+    return [(collector, "; ".join(notes)) for collector, notes in details.items()]
+
+
+def _first_reader_evidence(selected_sections: Mapping[str, Any]) -> str:
+    for row in _dict_rows(selected_sections.get("proof_table")):
+        artifact = _text(row.get("artifact_path")).strip()
+        if artifact:
+            record = _text(row.get("record_key")).strip()
+            return f"{artifact}, record {record}" if record else artifact
+    for row in _dict_rows(_mapping(selected_sections.get("reviewer_index")).get("start_here")):
+        artifact = _text(row.get("artifact_path")).strip()
+        if artifact:
+            return artifact
+    return "summary.json (coverage per surface)"
+
+
+def _first_reader_lines(selected_sections: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """The first-reader summary as (label, text) pairs, the same wording in every presentation format (W13).
+
+    Status, scope, date, coverage and one evidence pointer come before any action text; a partial run names each
+    unavailable source by its exact collector id and the next action. The states follow the evidence-eligibility
+    contract: anything but a recorded, complete run is incomplete, and an empty result is clear only from complete
+    reads.
+    """
+    summary = _mapping(selected_sections.get("summary"))
+    manifest = _mapping(selected_sections.get("manifest"))
+    findings = _dict_rows(selected_sections.get("findings"))
+    surfaces = _dict_rows(summary.get("surface_coverage"))
+    unavailable = _first_reader_unavailable(selected_sections)
+    status = _text(summary.get("overall_status") or manifest.get("overall_status")).strip()
+    not_complete = [row for row in surfaces if _text(row.get("status")) != "complete"]
+    complete = status == "ok" and not unavailable and not not_complete
+    count = summary.get("finding_count")
+    no_findings = (count == 0) if _is_count(count) else not findings
+
+    if not status:
+        result = ("unknown. The run status is not recorded, so treat every result below as incomplete; no rule is "
+                  "shown as a pass on that basis.")
+    elif complete and no_findings:
+        result = ("complete, no findings. Every surface was read in full and no rule raised a finding within this "
+                  "scope and date; an empty result from complete reads, not a skipped check.")
+    elif complete:
+        result = "complete. Every surface was read in full; the findings below come from complete data."
+    else:
+        result = ("incomplete. Some reads were blocked or skipped; every rule that could not be judged from complete "
+                  "data is reported as not_assessed, never as a pass.")
+        if no_findings:
+            result += " No findings from what was read is not a clear result."
+    lines = [("Result", result)]
+
+    platform = _text(manifest.get("platform") or summary.get("platform")
+                     or _mapping(summary.get("provider_scorecard")).get("platform")).strip() or "m365"
+    scope = f"{_provider_label(platform)} tenant {_text(summary.get('tenant_name') or manifest.get('tenant_name'), 'unknown')}"
+    run_id = _text(summary.get("run_id") or manifest.get("run_id")).strip()
+    if run_id:
+        scope += f", run {run_id}"
+    mode = _text(manifest.get("mode")).strip()
+    if mode:
+        scope += f" ({mode})"
+    lines.append(("Scope", scope))
+
+    if _text(manifest.get("as_of")).strip():
+        date = f"{_text(manifest.get('as_of')).strip()} (evidence as of)"
+    elif _text(manifest.get("created_utc")).strip():
+        date = f"{_text(manifest.get('created_utc')).strip()} (run created)"
+    else:
+        date = "not recorded in this bundle"
+    lines.append(("Date", date))
+
+    if surfaces:
+        coverage = f"{len(surfaces) - len(not_complete)} of {len(surfaces)} surfaces complete"
+        if not_complete:
+            coverage += "; not complete: " + ", ".join(
+                f"{_text(row.get('surface'), 'unknown')} ({_text(row.get('status'), 'unknown')})" for row in not_complete
+            )
+    else:
+        coverage = "not recorded in this bundle"
+    lines.append(("Coverage", coverage))
+
+    for collector, detail in unavailable[:_FIRST_READER_SOURCE_LIMIT]:
+        lines.append(("Unavailable source", f"{collector} ({detail})" if detail else collector))
+    if len(unavailable) > _FIRST_READER_SOURCE_LIMIT:
+        lines.append(("Unavailable source", f"{len(unavailable) - _FIRST_READER_SOURCE_LIMIT} more, listed below"))
+    if unavailable:
+        names = ", ".join(collector for collector, _ in unavailable[:_FIRST_READER_SOURCE_LIMIT])
+        where = "Coverage Gaps" if _dict_rows(summary.get("coverage_gaps")) else "Blockers"
+        lines.append(("Next action", f"restore the read for {names} and run the audit again; until then every rule "
+                                     f"that depends on it stays not_assessed. {where} below gives the reason for each."))
+    lines.append(("Evidence", _first_reader_evidence(selected_sections)))
+    return lines
+
+
 def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any = None) -> str:
     summary = _mapping(selected_sections.get("summary"))
     findings = _dict_rows(selected_sections.get("findings"))
@@ -3812,6 +3929,10 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         "# Auditex Report",
         "",
         REPORT_DISCLAIMER,
+        "",
+        "## Read this first",
+        "",
+        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections)),
         "",
         f"- Tenant: {_markdown_cell(_text(summary.get('tenant_name'), 'unknown'))}",
         f"- Status: {_markdown_cell(_text(summary.get('overall_status'), 'unknown'))}",
@@ -4153,6 +4274,9 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         "</head><body>",
         "<h1>Auditex Report</h1>",
         f"<p class=\"report-disclaimer\">{_html(REPORT_DISCLAIMER)}</p>",
+        "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
+        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections)),
+        "</ul></section>",
         f"<p><strong>Tenant:</strong> {_html(summary.get('tenant_name') or 'unknown')}</p>",
         f"<p><strong>Status:</strong> {_html(summary.get('overall_status') or 'unknown')}</p>",
     ]
