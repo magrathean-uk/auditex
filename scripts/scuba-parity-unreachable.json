@@ -1,4 +1,1305 @@
 {
   "description": "SCuBA parity sweep: catalogue cells no input a real collector or ScubaGear export writes can reach, each with the rule line that cannot produce it. Read by scuba-parity-sweep.py report --unreachable; a listed cell a judgement hits is reported as cells_unreachable_hit.",
-  "cells": []
+  "cells": [
+    {
+      "cell": "GWS.ASSUREDCONTROLS.1.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.ASSUREDCONTROLS.1.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.ASSUREDCONTROLS.1.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.ASSUREDCONTROLS.1.2v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.ASSUREDCONTROLS.1.2v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.ASSUREDCONTROLS.1.2v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.ASSUREDCONTROLS.2.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.ASSUREDCONTROLS.2.1v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.ASSUREDCONTROLS.2.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.ASSUREDCONTROLS.2.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.CALENDAR.1.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.CALENDAR.1.2v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.CALENDAR.2.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.CALENDAR.3.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.CHAT.1.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.CHAT.1.2v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.CHAT.4.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills every checked field's pinned default on the top unit and multi.py:166-174 inherits it, so no checked field reads as absent (_ABSENT, multi.py:178-179)"
+    },
+    {
+      "cell": "GWS.CHAT.4.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.CHAT.5.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.CHAT.5.1v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.CHAT.5.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.CHAT.5.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.CHAT.5.2v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.CHAT.5.2v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.CHAT.5.2v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.CHAT.5.2v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:307-365 - the api_services_restricted evaluator reads no service status and never returns a service gate"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:307-365 - the api_services_restricted evaluator reads no service status and never returns a service gate"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:394-397 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.2v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:307-365 - the api_no_high_risk evaluator reads no service status and never returns a service gate"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.2v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:307-365 - the api_no_high_risk evaluator reads no service status and never returns a service gate"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.2v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:394-397 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.3v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.3v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.4v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.4v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.5v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.5v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.10.5v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.11.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:291-294 - the row names no service, so no unit can be read as off"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.11.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:291-294,304-308 - the row names no service, so every state is ON and only an own_any_bad row with an absent state field can answer service_status_absent (multi.py:241); this row is mode_branch"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.11.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills every checked field's pinned default on the top unit and multi.py:166-174 inherits it, so no checked field reads as absent (_ABSENT, multi.py:178-179)"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.11.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.12.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:291-294 - the row names no service, so no unit can be read as off"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.12.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.13.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:307-365 - the system_alerts_active evaluator reads no service status and never returns a service gate"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.13.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:307-365 - the system_alerts_active evaluator reads no service status and never returns a service gate"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.13.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:331-365 - _system_alerts answers unit_violates, setting_value_unusable or no_unit_violates only"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.13.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:394-397 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.15.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.15.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.15.2v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.15.2v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.16.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.16.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.16.2v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.16.2v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.17.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.17.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.2.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.2.1v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.2.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.2.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.3.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.3.1v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.3.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.3.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.3.2v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.3.2v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.3.2v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.3.2v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.4.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.4.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.2v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.2v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.3v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.3v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.4v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.4v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.5v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.5v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.6v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.5.6v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.6.1v1|not_assessed/data_unavailable_org_unit_lineage",
+      "reason": "src/azure_tenant_audit/value_rules/gws/identity.py:345-346,383-387 - lineage needs a privileged account on a unit outside a sound tree or an unsound tree; src/auditex/google_workspace/scuba_projection.py _admins writes a privileged account's unit only from the proven tree and null otherwise, and a null unit is answered as section shape first (identity.py:365-367)"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.6.2v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/identity.py:254-255 - needs a non-integer count; src/auditex/google_workspace/scuba_projection.py _admins (:1312) always writes the integer it counted"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.7.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.7.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.8.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.8.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.8.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.8.2v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.8.2v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.COMMONCONTROLS.8.2v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.2v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills every checked field's pinned default on the top unit and multi.py:166-174 inherits it, so no checked field reads as absent (_ABSENT, multi.py:178-179)"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.2v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.3v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills every checked field's pinned default on the top unit and multi.py:166-174 inherits it, so no checked field reads as absent (_ABSENT, multi.py:178-179)"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.3v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.4v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills every checked field's pinned default on the top unit and multi.py:166-174 inherits it, so no checked field reads as absent (_ABSENT, multi.py:178-179)"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.4v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.5v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills every checked field's pinned default on the top unit and multi.py:166-174 inherits it, so no checked field reads as absent (_ABSENT, multi.py:178-179)"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.5v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.6v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.7v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills every checked field's pinned default on the top unit and multi.py:166-174 inherits it, so no checked field reads as absent (_ABSENT, multi.py:178-179)"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.7v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.1.8v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.3.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.4.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.DRIVEDOCS.5.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.GEMINI.1.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.GEMINI.2.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.GEMINI.2.1v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.GEMINI.2.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.GEMINI.2.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.GMAIL.1.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GMAIL.10.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GMAIL.11.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GMAIL.13.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.GMAIL.13.1v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.GMAIL.13.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.GMAIL.13.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.GMAIL.14.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills gmail_email_spam_filter_ip_allowlist's pinned default (allowedIpAddresses: []) on the top unit, so lists.py:262-264 never finds it absent"
+    },
+    {
+      "cell": "GWS.GMAIL.14.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:394-397 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.GMAIL.16.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.GMAIL.16.1v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.GMAIL.16.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.GMAIL.16.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.GMAIL.17.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:394-397 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.GMAIL.18.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:394-397 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.GMAIL.18.2v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:394-397 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.GMAIL.18.3v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/lists.py:394-397 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.GMAIL.2.1v1|not_assessed/data_unavailable_no_domains",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:570-571 needs no in-scope domain on a complete read; src/auditex/google_workspace/scuba_projection.py _dns requires a non-empty scope equal to the domains read, and the scope always holds the primary domain, which every row scope covers"
+    },
+    {
+      "cell": "GWS.GMAIL.2.1v1|not_assessed/data_unavailable_resolver_error",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:548-554 skips aliases for this scope, and a resolver error on a primary or secondary domain makes src/auditex/google_workspace/scuba_projection.py _dns incomplete, so dns_read_incomplete (:566-567) answers first"
+    },
+    {
+      "cell": "GWS.GMAIL.2.1v1|not_assessed/data_unusable_domain_record",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:568-569 answers it only on a complete read; src/auditex/google_workspace/scuba_projection.py _dns sets complete false for every domain whose read it cannot corroborate (an alias it cannot type, a record it cannot carry), so dns_read_incomplete (:566-567) answers first (seen in the replay of blank, missing and mis-named records)"
+    },
+    {
+      "cell": "GWS.GMAIL.2.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:536-538,564-565 - shape needs a non-list domains, a non-boolean complete or a non-object entry; src/auditex/google_workspace/scuba_projection.py _dns (:1172) always writes a boolean complete and a list of domain objects"
+    },
+    {
+      "cell": "GWS.GMAIL.3.1v1|not_assessed/data_unavailable_no_domains",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:570-571 needs no in-scope domain on a complete read; src/auditex/google_workspace/scuba_projection.py _dns requires a non-empty scope equal to the domains read, and the scope always holds the primary domain, which every row scope covers"
+    },
+    {
+      "cell": "GWS.GMAIL.3.1v1|not_assessed/data_unavailable_resolver_error",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:548-554 skips aliases for this scope, and a resolver error on a primary or secondary domain makes src/auditex/google_workspace/scuba_projection.py _dns incomplete, so dns_read_incomplete (:566-567) answers first"
+    },
+    {
+      "cell": "GWS.GMAIL.3.1v1|not_assessed/data_unusable_domain_record",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:568-569 answers it only on a complete read; src/auditex/google_workspace/scuba_projection.py _dns sets complete false for every domain whose read it cannot corroborate (an alias it cannot type, a record it cannot carry), so dns_read_incomplete (:566-567) answers first (seen in the replay of blank, missing and mis-named records)"
+    },
+    {
+      "cell": "GWS.GMAIL.3.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:536-538,564-565 - shape needs a non-list domains, a non-boolean complete or a non-object entry; src/auditex/google_workspace/scuba_projection.py _dns (:1172) always writes a boolean complete and a list of domain objects"
+    },
+    {
+      "cell": "GWS.GMAIL.4.1v1|not_assessed/data_unavailable_no_domains",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:570-571 needs no in-scope domain on a complete read; src/auditex/google_workspace/scuba_projection.py _dns requires a non-empty scope equal to the domains read, and the scope always holds the primary domain, which every row scope covers"
+    },
+    {
+      "cell": "GWS.GMAIL.4.1v1|not_assessed/data_unusable_domain_record",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:568-569 answers it only on a complete read; src/auditex/google_workspace/scuba_projection.py _dns sets complete false for every domain whose read it cannot corroborate (an alias it cannot type, a record it cannot carry), so dns_read_incomplete (:566-567) answers first (seen in the replay of blank, missing and mis-named records)"
+    },
+    {
+      "cell": "GWS.GMAIL.4.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:536-538,564-565 - shape needs a non-list domains, a non-boolean complete or a non-object entry; src/auditex/google_workspace/scuba_projection.py _dns (:1172) always writes a boolean complete and a list of domain objects"
+    },
+    {
+      "cell": "GWS.GMAIL.4.2v1|not_assessed/data_unavailable_no_domains",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:570-571 needs no in-scope domain on a complete read; src/auditex/google_workspace/scuba_projection.py _dns requires a non-empty scope equal to the domains read, and the scope always holds the primary domain, which every row scope covers"
+    },
+    {
+      "cell": "GWS.GMAIL.4.2v1|not_assessed/data_unusable_domain_record",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:568-569 answers it only on a complete read; src/auditex/google_workspace/scuba_projection.py _dns sets complete false for every domain whose read it cannot corroborate (an alias it cannot type, a record it cannot carry), so dns_read_incomplete (:566-567) answers first (seen in the replay of blank, missing and mis-named records)"
+    },
+    {
+      "cell": "GWS.GMAIL.4.2v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:536-538,564-565 - shape needs a non-list domains, a non-boolean complete or a non-object entry; src/auditex/google_workspace/scuba_projection.py _dns (:1172) always writes a boolean complete and a list of domain objects"
+    },
+    {
+      "cell": "GWS.GMAIL.4.3v1|not_assessed/data_unavailable_no_domains",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:570-571 needs no in-scope domain on a complete read; src/auditex/google_workspace/scuba_projection.py _dns requires a non-empty scope equal to the domains read, and the scope always holds the primary domain, which every row scope covers"
+    },
+    {
+      "cell": "GWS.GMAIL.4.3v1|not_assessed/data_unusable_domain_record",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:568-569 answers it only on a complete read; src/auditex/google_workspace/scuba_projection.py _dns sets complete false for every domain whose read it cannot corroborate (an alias it cannot type, a record it cannot carry), so dns_read_incomplete (:566-567) answers first (seen in the replay of blank, missing and mis-named records)"
+    },
+    {
+      "cell": "GWS.GMAIL.4.3v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:536-538,564-565 - shape needs a non-list domains, a non-boolean complete or a non-object entry; src/auditex/google_workspace/scuba_projection.py _dns (:1172) always writes a boolean complete and a list of domain objects"
+    },
+    {
+      "cell": "GWS.GMAIL.4.4v1|not_assessed/data_unavailable_no_domains",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:570-571 needs no in-scope domain on a complete read; src/auditex/google_workspace/scuba_projection.py _dns requires a non-empty scope equal to the domains read, and the scope always holds the primary domain, which every row scope covers"
+    },
+    {
+      "cell": "GWS.GMAIL.4.4v1|not_assessed/data_unusable_domain_record",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:568-569 answers it only on a complete read; src/auditex/google_workspace/scuba_projection.py _dns sets complete false for every domain whose read it cannot corroborate (an alias it cannot type, a record it cannot carry), so dns_read_incomplete (:566-567) answers first (seen in the replay of blank, missing and mis-named records)"
+    },
+    {
+      "cell": "GWS.GMAIL.4.4v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/dns.py:536-538,564-565 - shape needs a non-list domains, a non-boolean complete or a non-object entry; src/auditex/google_workspace/scuba_projection.py _dns (:1172) always writes a boolean complete and a list of domain objects"
+    },
+    {
+      "cell": "GWS.GMAIL.5.5v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.GMAIL.6.3v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GMAIL.6.4v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GMAIL.7.6v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.GMAIL.7.7v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GMAIL.9.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.GROUPS.1.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GROUPS.1.2v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GROUPS.1.3v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GROUPS.2.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GROUPS.3.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills the section's pinned default on the top unit of every complete read, so the top unit always holds the field and settings.py:260-262 never answers setting_absent"
+    },
+    {
+      "cell": "GWS.GROUPS.4.1v1|not_assessed/data_unavailable_setting_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/reduce.py:326-335 fills every checked field's pinned default on the top unit and multi.py:166-174 inherits it, so no checked field reads as absent (_ABSENT, multi.py:178-179)"
+    },
+    {
+      "cell": "GWS.GROUPS.4.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/multi.py:284-287 answers shape only when reduce.effective_units raises (reduce.py:168-183: a non-list policy read, an entry without a section or a unit it cannot place, a broken org-unit map); src/auditex/google_workspace/scuba_projection.py _policies (:734) drops such an entry and marks the read incomplete instead (policy_read_incomplete), and its _tenant writes a well-formed map"
+    },
+    {
+      "cell": "GWS.MEET.6.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.MEET.6.1v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.MEET.6.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.MEET.6.1v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.MEET.6.2v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.MEET.6.2v1|not_assessed/data_unavailable_policy_read_incomplete",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.MEET.6.2v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
+    },
+    {
+      "cell": "GWS.MEET.6.2v1|not_assessed/data_unusable_section_shape",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
+    },
+    {
+      "cell": "GWS.SITES.1.1v1|not_applicable/service_off_everywhere",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "GWS.SITES.1.1v1|not_assessed/data_unavailable_service_status_absent",
+      "reason": "src/azure_tenant_audit/value_rules/gws/settings.py:227-231,256 - the row names no service, so every unit's state is ON and neither service gate can answer"
+    },
+    {
+      "cell": "MS.AAD.1.1v1|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.1.1v1|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.2.1v1|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.2.1v1|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.2.3v1|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.2.3v1|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.3.1v1|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.3.1v1|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.3.2v2|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.3.2v2|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.3.4v1|not_assessed/data_unusable_policy_object_absent",
+      "reason": "powerbi.py:116-120 (aad_3_4) needs an authentication_method item without authentication_method_policy; ScubaGear always writes that object (ExportAADProvider.psm1:87-100), and when the read fails the command is in the AAD ledger, which withholds the section first (src/auditex/scubagear_export.py:680-692)."
+    },
+    {
+      "cell": "MS.AAD.3.6v1|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.3.6v1|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.3.7v1|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.3.7v1|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.3.8v1|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.3.8v1|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.3.9v1|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.3.9v1|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.6.1v1|not_assessed/data_unusable_sub_domain_root_case",
+      "reason": "src/azure_tenant_audit/value_rules/aad_pilot.py:430 answers it for a managed sub-domain that matches a verified root only when case is ignored; Entra returns domain names in lower case (an inference, not checked on a live tenant), so a case-only pair is no real read. Pass-1 hits come from pooled vector domain names."
+    },
+    {
+      "cell": "MS.AAD.7.1v1|not_assessed/data_unavailable_section_empty",
+      "reason": "aad_authz.py:96-99 needs an empty privileged_users map; every tenant keeps at least one Global Administrator, and a failed read is in the AAD ledger, which withholds the section first (src/auditex/scubagear_export.py:680-692)."
+    },
+    {
+      "cell": "MS.AAD.7.1v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "aad_authz.py:91-95 needs privileged_users that is not a map; the export path projects privileged_users only when it is a map of entries with text DisplayName and an OnPremisesImmutableId key (src/auditex/scubagear_export.py:776-790, scuba_projection.py:1584-1590), otherwise the section stays not collected."
+    },
+    {
+      "cell": "MS.AAD.7.2v1|not_assessed/data_unavailable_section_empty",
+      "reason": "aad_authz.py:96-99 needs an empty privileged_users map; every tenant keeps at least one Global Administrator, and a failed read is in the AAD ledger, which withholds the section first (src/auditex/scubagear_export.py:680-692)."
+    },
+    {
+      "cell": "MS.AAD.7.2v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "aad_authz.py:91-95 needs privileged_users that is not a map; the export path projects privileged_users only when it is a map of entries with text DisplayName and an OnPremisesImmutableId key (src/auditex/scubagear_export.py:776-790, scuba_projection.py:1584-1590), otherwise the section stays not collected."
+    },
+    {
+      "cell": "MS.AAD.7.3v1|not_assessed/data_unavailable_section_empty",
+      "reason": "aad_authz.py:96-99 needs an empty privileged_users map; every tenant keeps at least one Global Administrator, and a failed read is in the AAD ledger, which withholds the section first (src/auditex/scubagear_export.py:680-692)."
+    },
+    {
+      "cell": "MS.AAD.7.3v1|not_assessed/data_unusable_item_value",
+      "reason": "aad_authz.py:73-77 needs a privileged user without OnPremisesImmutableId or a text DisplayName; the export path withholds such a map (src/auditex/scubagear_export.py:776-790, scuba_projection.py:1586-1590)."
+    },
+    {
+      "cell": "MS.AAD.7.3v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "aad_authz.py:91-95 needs privileged_users that is not a map; the export path projects privileged_users only when it is a map of entries with text DisplayName and an OnPremisesImmutableId key (src/auditex/scubagear_export.py:776-790, scuba_projection.py:1584-1590), otherwise the section stays not collected."
+    },
+    {
+      "cell": "MS.AAD.7.4v1|not_assessed/data_unavailable_section_empty",
+      "reason": "src/azure_tenant_audit/value_rules/aad_roles.py:58-60 answers it for a privileged_roles list that holds no object; ScubaGear writes the role objects it read. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.AAD.7.4v1|not_assessed/data_unusable_item_label_absent",
+      "reason": "aad_roles.py:91-92, 115-116 and 165-166 need a role without DisplayName, an assignment without PrincipalId or a rule without RuleSource/RuleSourceType; the export validates privileged_roles first (src/auditex/scubagear_export.py:775 validate_roles, scuba_projection.py:1162, 1172 and 1187) and withholds the section."
+    },
+    {
+      "cell": "MS.AAD.7.4v1|not_assessed/data_unusable_item_value",
+      "reason": "src/azure_tenant_audit/value_rules/aad_roles.py:95,118,168 answer it for a role or rule without a usable assignment list or value; ScubaGear writes Graph role objects with their assignment arrays. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.AAD.7.4v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "Two paths give this cell: aad_roles.py:53-54 (privileged_roles not a list), which the export path never reaches because it validates privileged_roles as a list of roles first (src/auditex/scubagear_export.py:451-453, called at src/auditex/scubagear_export.py:775), and the P2 gate helpers.py:203-205 (service_plans not a list), which only a non-array service_plans reaches; ScubaGear writes ConvertTo-Json -Depth 3 @() (ExportAADProvider.psm1:313), always an array. F1 hit it only through pooled junk values (null, text) for service_plans that no export writes."
+    },
+    {
+      "cell": "MS.AAD.7.5v1|not_assessed/data_unavailable_section_empty",
+      "reason": "src/azure_tenant_audit/value_rules/aad_roles.py:58-60 answers it for a privileged_roles list that holds no object; ScubaGear writes the role objects it read. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.AAD.7.5v1|not_assessed/data_unusable_item_label_absent",
+      "reason": "aad_roles.py:91-92, 115-116 and 165-166 need a role without DisplayName, an assignment without PrincipalId or a rule without RuleSource/RuleSourceType; the export validates privileged_roles first (src/auditex/scubagear_export.py:775 validate_roles, scuba_projection.py:1162, 1172 and 1187) and withholds the section."
+    },
+    {
+      "cell": "MS.AAD.7.5v1|not_assessed/data_unusable_item_value",
+      "reason": "aad_roles.py:105-118 needs an assignment without a StartDateTime key (or a non-list Assignments); Graph's role assignment schedule instances always carry startDateTime, and a non-list fails the export's role validation (src/auditex/scubagear_export.py:775, scuba_projection.py:1163-1165). Hit only through pooled vector values under boosted draws."
+    },
+    {
+      "cell": "MS.AAD.7.5v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "Two paths give this cell: aad_roles.py:53-54 (privileged_roles not a list), which the export path never reaches because it validates privileged_roles as a list of roles first (src/auditex/scubagear_export.py:451-453, called at src/auditex/scubagear_export.py:775), and the P2 gate helpers.py:203-205 (service_plans not a list), which only a non-array service_plans reaches; ScubaGear writes ConvertTo-Json -Depth 3 @() (ExportAADProvider.psm1:313), always an array. F1 hit it only through pooled junk values (null, text) for service_plans that no export writes."
+    },
+    {
+      "cell": "MS.AAD.7.6v1|not_assessed/data_unavailable_section_empty",
+      "reason": "src/azure_tenant_audit/value_rules/aad_roles.py:58-60 answers it for a privileged_roles list that holds no object; ScubaGear writes the role objects it read. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.AAD.7.6v1|not_assessed/data_unusable_item_label_absent",
+      "reason": "aad_roles.py:91-92, 115-116 and 165-166 need a role without DisplayName, an assignment without PrincipalId or a rule without RuleSource/RuleSourceType; the export validates privileged_roles first (src/auditex/scubagear_export.py:775 validate_roles, scuba_projection.py:1162, 1172 and 1187) and withholds the section."
+    },
+    {
+      "cell": "MS.AAD.7.6v1|not_assessed/data_unusable_item_value",
+      "reason": "aad_roles.py:167-168 needs a notification rule whose NotificationType is not Email or whose recipients are not a list; Graph's unifiedRoleManagementPolicyNotificationRule always carries notificationType Email and a recipient list, and other shapes fail the export's role validation (src/auditex/scubagear_export.py:775, scuba_projection.py:1176-1187)."
+    },
+    {
+      "cell": "MS.AAD.7.6v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "Two paths give this cell: aad_roles.py:53-54 (privileged_roles not a list), which the export path never reaches because it validates privileged_roles as a list of roles first (src/auditex/scubagear_export.py:451-453, called at src/auditex/scubagear_export.py:775), and the P2 gate helpers.py:203-205 (service_plans not a list), which only a non-array service_plans reaches; ScubaGear writes ConvertTo-Json -Depth 3 @() (ExportAADProvider.psm1:313), always an array. F1 hit it only through pooled junk values (null, text) for service_plans that no export writes."
+    },
+    {
+      "cell": "MS.AAD.7.7v1|not_assessed/data_unavailable_section_empty",
+      "reason": "src/azure_tenant_audit/value_rules/aad_roles.py:58-60 answers it for a privileged_roles list that holds no object; ScubaGear writes the role objects it read. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.AAD.7.7v1|not_assessed/data_unusable_item_label_absent",
+      "reason": "aad_roles.py:91-92, 115-116 and 165-166 need a role without DisplayName, an assignment without PrincipalId or a rule without RuleSource/RuleSourceType; the export validates privileged_roles first (src/auditex/scubagear_export.py:775 validate_roles, scuba_projection.py:1162, 1172 and 1187) and withholds the section."
+    },
+    {
+      "cell": "MS.AAD.7.7v1|not_assessed/data_unusable_item_value",
+      "reason": "aad_roles.py:167-168 needs a notification rule whose NotificationType is not Email or whose recipients are not a list; Graph's unifiedRoleManagementPolicyNotificationRule always carries notificationType Email and a recipient list, and other shapes fail the export's role validation (src/auditex/scubagear_export.py:775, scuba_projection.py:1176-1187)."
+    },
+    {
+      "cell": "MS.AAD.7.7v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "Two paths give this cell: aad_roles.py:53-54 (privileged_roles not a list), which the export path never reaches because it validates privileged_roles as a list of roles first (src/auditex/scubagear_export.py:451-453, called at src/auditex/scubagear_export.py:775), and the P2 gate helpers.py:203-205 (service_plans not a list), which only a non-array service_plans reaches; ScubaGear writes ConvertTo-Json -Depth 3 @() (ExportAADProvider.psm1:313), always an array. F1 hit it only through pooled junk values (null, text) for service_plans that no export writes."
+    },
+    {
+      "cell": "MS.AAD.7.8v1|not_assessed/data_unavailable_section_empty",
+      "reason": "src/azure_tenant_audit/value_rules/aad_roles.py:58-60 answers it for a privileged_roles list that holds no object; ScubaGear writes the role objects it read. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.AAD.7.8v1|not_assessed/data_unusable_item_label_absent",
+      "reason": "aad_roles.py:91-92, 115-116 and 165-166 need a role without DisplayName, an assignment without PrincipalId or a rule without RuleSource/RuleSourceType; the export validates privileged_roles first (src/auditex/scubagear_export.py:775 validate_roles, scuba_projection.py:1162, 1172 and 1187) and withholds the section."
+    },
+    {
+      "cell": "MS.AAD.7.8v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "Two paths give this cell: aad_roles.py:53-54 (privileged_roles not a list), which the export path never reaches because it validates privileged_roles as a list of roles first (src/auditex/scubagear_export.py:451-453, called at src/auditex/scubagear_export.py:775), and the P2 gate helpers.py:203-205 (service_plans not a list), which only a non-array service_plans reaches; ScubaGear writes ConvertTo-Json -Depth 3 @() (ExportAADProvider.psm1:313), always an array. F1 hit it only through pooled junk values (null, text) for service_plans that no export writes."
+    },
+    {
+      "cell": "MS.AAD.7.9v1|not_assessed/data_unavailable_section_empty",
+      "reason": "src/azure_tenant_audit/value_rules/aad_roles.py:58-60 answers it for a privileged_roles list that holds no object; ScubaGear writes the role objects it read. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.AAD.7.9v1|not_assessed/data_unusable_item_label_absent",
+      "reason": "aad_roles.py:91-92, 115-116 and 165-166 need a role without DisplayName, an assignment without PrincipalId or a rule without RuleSource/RuleSourceType; the export validates privileged_roles first (src/auditex/scubagear_export.py:775 validate_roles, scuba_projection.py:1162, 1172 and 1187) and withholds the section."
+    },
+    {
+      "cell": "MS.AAD.7.9v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "Two paths give this cell: aad_roles.py:53-54 (privileged_roles not a list), which the export path never reaches because it validates privileged_roles as a list of roles first (src/auditex/scubagear_export.py:451-453, called at src/auditex/scubagear_export.py:775), and the P2 gate helpers.py:203-205 (service_plans not a list), which only a non-array service_plans reaches; ScubaGear writes ConvertTo-Json -Depth 3 @() (ExportAADProvider.psm1:313), always an array. F1 hit it only through pooled junk values (null, text) for service_plans that no export writes."
+    },
+    {
+      "cell": "MS.AAD.9.1v1|met/policy_meets_with_declared_exclusions",
+      "reason": "conditional_access.py:551 answers this only when a CA exclusion is on the configured exemption list; the export path (lane A) never projects declared exclusions: src/auditex/scubagear_export.py:613-614 withholds these policies' scuba_config view (break_glass_unresolved), and the export carries no emergency-access resolution. Reachable only on the collector path with --break-glass-accounts, which lane A does not run."
+    },
+    {
+      "cell": "MS.AAD.9.1v1|not_assessed/data_unavailable_section_empty",
+      "reason": "conditional_access.py:535-537 needs a non-empty conditional_access_policies list holding no object; ScubaGear writes the Graph policy objects (ExportAADProvider.psm1:320, ConvertTo-Json @($AllPolicies)) and Graph returns only objects, so no real read holds a non-object element."
+    },
+    {
+      "cell": "MS.AAD.9.1v1|not_assessed/data_unusable_environment_field",
+      "reason": "conditional_access.py:18-26 needs an M365Environment outside commercial and gcc that is not gcchigh or dod; ScubaGear writes only those four, and the export path withholds the policy's view for any other value (src/auditex/scubagear_export.py:599-601, 609-611), so the precheck answers section_not_collected first."
+    },
+    {
+      "cell": "MS.EXO.1.1v2|met/forwarders_all_allow_listed",
+      "reason": "exo_open.py:23-49 reads a configured forwarding allow-list; the export path projects MS.EXO.1.1v2's scuba_config view as null, ScubaGear's default with no allowed domains (src/auditex/scubagear_export.py:616-617), so no export carries an allow-list."
+    },
+    {
+      "cell": "MS.EXO.1.1v2|not_assessed/data_unusable_allow_list",
+      "reason": "exo_open.py:23-49 reads a configured forwarding allow-list; the export path projects MS.EXO.1.1v2's scuba_config view as null, ScubaGear's default with no allowed domains (src/auditex/scubagear_export.py:616-617), so no export carries an allow-list."
+    },
+    {
+      "cell": "MS.EXO.5.1v1|not_assessed/data_unusable_item_label_absent",
+      "reason": "src/azure_tenant_audit/value_rules/helpers.py:113-117 (the list scan's flag_bad_unlabelled cell) needs a transport_config row that shows SMTP client authentication on but carries no Name/Identity label; Get-TransportConfig always returns the organisation row with Name and Identity. Hit only through pooled vector values under boosted draws."
+    },
+    {
+      "cell": "MS.EXO.6.1v1|not_assessed/data_unusable_item_label_absent",
+      "reason": "The export path reads sharing_policy only as a list of rows with a text Name and well-formed Domains entries (src/auditex/scubagear_export.py:663-677, the pinned exporter writes @(Get-SharingPolicy)); any other shape withholds the section before the rule's own checks (lookups.py list cells)."
+    },
+    {
+      "cell": "MS.EXO.6.1v1|not_assessed/data_unusable_item_value",
+      "reason": "The export path reads sharing_policy only as a list of rows with a text Name and well-formed Domains entries (src/auditex/scubagear_export.py:663-677, the pinned exporter writes @(Get-SharingPolicy)); any other shape withholds the section before the rule's own checks (lookups.py list cells)."
+    },
+    {
+      "cell": "MS.EXO.6.1v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "The export path reads sharing_policy only as a list of rows with a text Name and well-formed Domains entries (src/auditex/scubagear_export.py:663-677, the pinned exporter writes @(Get-SharingPolicy)); any other shape withholds the section before the rule's own checks (lookups.py list cells)."
+    },
+    {
+      "cell": "MS.EXO.6.2v1|not_assessed/data_unusable_item_label_absent",
+      "reason": "The export path reads sharing_policy only as a list of rows with a text Name and well-formed Domains entries (src/auditex/scubagear_export.py:663-677, the pinned exporter writes @(Get-SharingPolicy)); any other shape withholds the section before the rule's own checks (lookups.py list cells)."
+    },
+    {
+      "cell": "MS.EXO.6.2v1|not_assessed/data_unusable_item_value",
+      "reason": "The export path reads sharing_policy only as a list of rows with a text Name and well-formed Domains entries (src/auditex/scubagear_export.py:663-677, the pinned exporter writes @(Get-SharingPolicy)); any other shape withholds the section before the rule's own checks (lookups.py list cells)."
+    },
+    {
+      "cell": "MS.EXO.6.2v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "The export path reads sharing_policy only as a list of rows with a text Name and well-formed Domains entries (src/auditex/scubagear_export.py:663-677, the pinned exporter writes @(Get-SharingPolicy)); any other shape withholds the section before the rule's own checks (lookups.py list cells)."
+    },
+    {
+      "cell": "MS.POWERBI.1.1v1|not_assessed/data_unusable_setting_duplicated",
+      "reason": "powerbi.py:59-63 needs one settingName twice in powerbi_tenant_settings; the Power BI admin API returns one row per tenant setting (the F1 triage found pooled duplicates only, closed in the generator)."
+    },
+    {
+      "cell": "MS.POWERBI.2.1v1|not_assessed/data_unusable_setting_duplicated",
+      "reason": "powerbi.py:59-63 needs one settingName twice in powerbi_tenant_settings; the Power BI admin API returns one row per tenant setting (the F1 triage found pooled duplicates only, closed in the generator)."
+    },
+    {
+      "cell": "MS.POWERBI.3.1v1|not_assessed/data_unusable_setting_duplicated",
+      "reason": "powerbi.py:59-63 needs one settingName twice in powerbi_tenant_settings; the Power BI admin API returns one row per tenant setting (the F1 triage found pooled duplicates only, closed in the generator)."
+    },
+    {
+      "cell": "MS.POWERBI.4.1v1|not_assessed/data_unusable_setting_duplicated",
+      "reason": "powerbi.py:59-63 needs one settingName twice in powerbi_tenant_settings; the Power BI admin API returns one row per tenant setting (the F1 triage found pooled duplicates only, closed in the generator)."
+    },
+    {
+      "cell": "MS.POWERBI.4.2v1|not_assessed/data_unusable_setting_duplicated",
+      "reason": "powerbi.py:59-63 needs one settingName twice in powerbi_tenant_settings; the Power BI admin API returns one row per tenant setting (the F1 triage found pooled duplicates only, closed in the generator)."
+    },
+    {
+      "cell": "MS.POWERBI.5.1v1|not_assessed/data_unusable_setting_duplicated",
+      "reason": "powerbi.py:59-63 needs one settingName twice in powerbi_tenant_settings; the Power BI admin API returns one row per tenant setting (the F1 triage found pooled duplicates only, closed in the generator)."
+    },
+    {
+      "cell": "MS.POWERBI.6.1v1|not_assessed/data_unusable_setting_duplicated",
+      "reason": "powerbi.py:59-63 needs one settingName twice in powerbi_tenant_settings; the Power BI admin API returns one row per tenant setting (the F1 triage found pooled duplicates only, closed in the generator)."
+    },
+    {
+      "cell": "MS.POWERBI.7.1v1|not_assessed/data_unusable_setting_duplicated",
+      "reason": "powerbi.py:59-63 needs one settingName twice in powerbi_tenant_settings; the Power BI admin API returns one row per tenant setting (the F1 triage found pooled duplicates only, closed in the generator)."
+    },
+    {
+      "cell": "MS.POWERPLATFORM.2.1v1|not_assessed/data_unusable_item_value",
+      "reason": "power_platform.py:106-108 (tenant_id_unusable) needs a tenant_id that is not text; the export path canonicalises tenant_id to a GUID and withholds anything else (src/auditex/scubagear_export.py:754-760), so the precheck answers section_not_collected first."
+    },
+    {
+      "cell": "MS.POWERPLATFORM.3.1v1|not_met/tenant_isolation_never_configured",
+      "reason": "power_platform.py:39-40 reads a literal string \"null\" in tenant_isolation; ScubaGear writes ConvertTo-Json -Depth 4 @($TenantIso) (ExportPowerPlatformProvider.psm1:53-54), which gives [] or [null] for an unconfigured policy, never the string."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.1v1|not_assessed/data_unusable_partial_tier",
+      "reason": "src/azure_tenant_audit/value_rules/defender_cascade.py:264 answers it for a partly scoped policy whose record cannot be read (a missing or non-boolean flag, a duplicate). Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.1v1|not_assessed/data_unusable_rule_priority",
+      "reason": "defender_cascade.py:166-174 and defender_resolution.py:122-130 need an enabled rule without a numeric Priority or two enabled rules with one Priority; Exchange keeps rule priorities unique integers (Set-*Rule -Priority renumbers the others), so no read returns either."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.1v1|not_assessed/data_unusable_rule_priority_tie",
+      "reason": "defender_cascade.py:166-174 and defender_resolution.py:122-130 need an enabled rule without a numeric Priority or two enabled rules with one Priority; Exchange keeps rule priorities unique integers (Set-*Rule -Priority renumbers the others), so no read returns either."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.2v1|not_assessed/data_unusable_partial_tier",
+      "reason": "src/azure_tenant_audit/value_rules/defender_cascade.py:264 answers it for a partly scoped policy whose record cannot be read (a missing or non-boolean flag, a duplicate). Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.2v1|not_assessed/data_unusable_rule_priority",
+      "reason": "defender_cascade.py:166-174 and defender_resolution.py:122-130 need an enabled rule without a numeric Priority or two enabled rules with one Priority; Exchange keeps rule priorities unique integers (Set-*Rule -Priority renumbers the others), so no read returns either."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.2v1|not_assessed/data_unusable_rule_priority_tie",
+      "reason": "defender_cascade.py:166-174 and defender_resolution.py:122-130 need an enabled rule without a numeric Priority or two enabled rules with one Priority; Exchange keeps rule priorities unique integers (Set-*Rule -Priority renumbers the others), so no read returns either."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.3v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.3v1|not_assessed/data_unavailable_no_licence",
+      "reason": "helpers.py:189-193 needs defender_license false with atp_policy_rules readable; ScubaGear records the refused Defender reads as unsuccessful commands when it writes the licence false (ExportSecuritySuiteProvider.psm1:183-190), so the export path withholds atp_policy_rules first (src/auditex/scubagear_export.py:680-692), and the collector path refuses the reads (license_required), leaving the section not collected."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.3v1|not_assessed/data_unusable_rule_priority",
+      "reason": "defender_cascade.py:166-174 and defender_resolution.py:122-130 need an enabled rule without a numeric Priority or two enabled rules with one Priority; Exchange keeps rule priorities unique integers (Set-*Rule -Priority renumbers the others), so no read returns either."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.1.3v1|not_assessed/data_unusable_rule_priority_tie",
+      "reason": "defender_cascade.py:166-174 and defender_resolution.py:122-130 need an enabled rule without a numeric Priority or two enabled rules with one Priority; Exchange keeps rule priorities unique integers (Set-*Rule -Priority renumbers the others), so no read returns either."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|met/custom_policy_qualifies",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|met/default_policy_qualifies",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|met/preset_policy_qualifies",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unavailable_config_list_empty",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unavailable_custom_policy_without_rule",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unavailable_no_licence",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unavailable_section_empty",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_config_entry",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_config_list",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_config_shape",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_default_policy",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_list_element",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_policy_field",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_policy_record",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_policy_scope",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_preset_topology",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_qualifier_shadowed",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_rule_state",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.1v1|not_met/no_qualifying_policy",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.2v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.2v1|not_assessed/data_unavailable_no_licence",
+      "reason": "helpers.py:189-193 needs defender_license false with atp_policy_rules readable; ScubaGear records the refused Defender reads as unsuccessful commands when it writes the licence false (ExportSecuritySuiteProvider.psm1:183-190), so the export path withholds atp_policy_rules first (src/auditex/scubagear_export.py:680-692), and the collector path refuses the reads (license_required), leaving the section not collected."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|met/custom_policy_qualifies",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|met/default_policy_qualifies",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|met/preset_policy_qualifies",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unavailable_config_list_empty",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unavailable_custom_policy_without_rule",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unavailable_no_licence",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unavailable_section_empty",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_config_entry",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_config_list",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_config_shape",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_default_policy",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_list_element",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_policy_field",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_policy_record",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_policy_scope",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_preset_topology",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_qualifier_shadowed",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_rule_state",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_assessed/data_unusable_section_not_a_list",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.3v1|not_met/no_qualifying_policy",
+      "reason": "The export path never projects scuba_config for Security Suite policies (src/auditex/scubagear_export.py:622-623, operator_input_required), so SS 2.1 and 2.3, which cite it, always answer section_not_collected on lane A; their other cells need the operator's SensitiveUsers or PartnerDomains, supplied only on the collector path."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.2.4v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.3.1v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.3.2v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.3.2v1|not_assessed/data_unusable_dlp_policy",
+      "reason": "src/azure_tenant_audit/value_rules/defender_dlp.py:168 answers it for a DLP policy whose location list or Workload is unreadable; Get-DlpCompliancePolicy writes both as text. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.3.3v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.3.4v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.3.4v1|not_assessed/data_unusable_notify_user",
+      "reason": "defender_dlp.py:186-197 needs a full-protection rule whose NotifyUser is not a list; Get-DlpComplianceRule returns NotifyUser as a multi-valued property, which ScubaGear writes as an array (ExportSecuritySuiteProvider.psm1:226). Hit only through pooled vector values under boosted draws."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.6.2v1|not_assessed/data_unusable_allowed_sender_domains",
+      "reason": "src/azure_tenant_audit/value_rules/defender_spam.py:51-53 (SS 6.2 spam policy) answers it for an AllowedSenderDomains value that is not a list of domain strings; Get-HostedContentFilterPolicy writes a string array. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.7.1v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.7.1v1|not_assessed/data_unavailable_no_licence",
+      "reason": "helpers.py:189-193 needs defender_license false with atp_policy_rules readable; ScubaGear records the refused Defender reads as unsuccessful commands when it writes the licence false (ExportSecuritySuiteProvider.psm1:183-190), so the export path withholds atp_policy_rules first (src/auditex/scubagear_export.py:680-692), and the collector path refuses the reads (license_required), leaving the section not collected."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.7.1v1|not_assessed/data_unusable_rule_priority_tie",
+      "reason": "defender_cascade.py:166-174 and defender_resolution.py:122-130 need an enabled rule without a numeric Priority or two enabled rules with one Priority; Exchange keeps rule priorities unique integers (Set-*Rule -Priority renumbers the others), so no read returns either."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.7.2v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.7.2v1|not_assessed/data_unavailable_no_licence",
+      "reason": "helpers.py:189-193 needs defender_license false with atp_policy_rules readable; ScubaGear records the refused Defender reads as unsuccessful commands when it writes the licence false (ExportSecuritySuiteProvider.psm1:183-190), so the export path withholds atp_policy_rules first (src/auditex/scubagear_export.py:680-692), and the collector path refuses the reads (license_required), leaving the section not collected."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.7.2v1|not_assessed/data_unusable_rule_priority_tie",
+      "reason": "defender_cascade.py:166-174 and defender_resolution.py:122-130 need an enabled rule without a numeric Priority or two enabled rules with one Priority; Exchange keeps rule priorities unique integers (Set-*Rule -Priority renumbers the others), so no read returns either."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.7.3v1|not_assessed/data_unavailable_licence_flag_unusable",
+      "reason": "helpers.py:185-188 needs defender_license or defender_dlp_license that is not a boolean; ScubaGear writes ConvertTo-Json $true or $false (ExportSecuritySuiteProvider.psm1:187-194, 210-219)."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.7.3v1|not_assessed/data_unavailable_no_licence",
+      "reason": "helpers.py:189-193 needs defender_license false with atp_policy_rules readable; ScubaGear records the refused Defender reads as unsuccessful commands when it writes the licence false (ExportSecuritySuiteProvider.psm1:183-190), so the export path withholds atp_policy_rules first (src/auditex/scubagear_export.py:680-692), and the collector path refuses the reads (license_required), leaving the section not collected."
+    },
+    {
+      "cell": "MS.SECURITYSUITE.7.3v1|not_assessed/data_unusable_rule_priority_tie",
+      "reason": "defender_cascade.py:166-174 and defender_resolution.py:122-130 need an enabled rule without a numeric Priority or two enabled rules with one Priority; Exchange keeps rule priorities unique integers (Set-*Rule -Priority renumbers the others), so no read returns either."
+    },
+    {
+      "cell": "MS.TEAMS.2.2v2|not_assessed/data_unusable_environment_field",
+      "reason": "helpers.py:228-235 is reached only after the closed environment gate, which already answers not_applicable for gcc, gcchigh and dod (gates.py:37-40); any other value is withheld by the export path (src/auditex/scubagear_export.py:599-601, 618-621), so no real export leaves an environment the gate does not decide."
+    },
+    {
+      "cell": "MS.TEAMS.2.2v2|not_assessed/data_unusable_item_label_absent",
+      "reason": "src/azure_tenant_audit/value_rules/record.py:14 ITEM_LABEL, answered by the Teams federation rule for a configuration row without its Identity label; Get-CsTenantFederationConfiguration writes Identity on every row. Reached in the sweep only through pooled replay-vector values (a missing field or label, null, a wrong type, a non-list, a duplicate) that no ScubaGear export writes, so its pass-1 hits are not a real collector shape (M365 slice reading, 1 Dec 2026)."
+    },
+    {
+      "cell": "MS.TEAMS.2.3v2|not_assessed/data_unusable_environment_field",
+      "reason": "helpers.py:228-235 is reached only after the closed environment gate, which already answers not_applicable for gcc, gcchigh and dod (gates.py:37-40); any other value is withheld by the export path (src/auditex/scubagear_export.py:599-601, 618-621), so no real export leaves an environment the gate does not decide."
+    },
+    {
+      "cell": "MS.TEAMS.4.1v1|not_assessed/data_unusable_environment_field",
+      "reason": "helpers.py:228-235 is reached only after the closed environment gate, which already answers not_applicable for gcc, gcchigh and dod (gates.py:37-40); any other value is withheld by the export path (src/auditex/scubagear_export.py:599-601, 618-621), so no real export leaves an environment the gate does not decide."
+    },
+    {
+      "cell": "MS.TEAMS.5.1v2|not_assessed/data_unusable_setting_duplicated",
+      "reason": "lookups.py:164-168 needs one SettingName twice in tenant_app_settings; Get-M365UnifiedTenantSettings returns one row per setting (the F1 triage closed pooled duplicates in the generator)."
+    },
+    {
+      "cell": "MS.TEAMS.5.2v2|not_assessed/data_unusable_setting_duplicated",
+      "reason": "lookups.py:164-168 needs one SettingName twice in tenant_app_settings; Get-M365UnifiedTenantSettings returns one row per setting (the F1 triage closed pooled duplicates in the generator)."
+    },
+    {
+      "cell": "MS.TEAMS.5.3v2|not_assessed/data_unusable_setting_duplicated",
+      "reason": "lookups.py:164-168 needs one SettingName twice in tenant_app_settings; Get-M365UnifiedTenantSettings returns one row per setting (the F1 triage closed pooled duplicates in the generator)."
+    }
+  ]
 }
