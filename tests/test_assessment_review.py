@@ -336,6 +336,30 @@ def test_legacy_repaired_control_is_inconclusive_against_literal_current_id(tmp_
     assert legacy.read_bytes() == before
 
 
+def test_legacy_escaped_literal_is_inconclusive_against_imported_current_id(tmp_path: Path) -> None:
+    from auditex.external_assessments import import_assessment
+
+    legacy = _assessment(tmp_path, "maester", [_check("old", control="CISA.<U+003C>U+D800>")])
+    source = {"MetaData": {"Tool": "ScubaGear", "TenantId": TENANT, "ToolVersion": "1.8.0",
+                           "TimestampZulu": "2026-10-18T10:00:00Z"},
+              "Results": {"AAD": [{"Controls": [
+                  {"Control ID": "CISA.<U+003C>U+D800>", "Requirement": "First", "Result": "Pass"},
+              ]}]}}
+    export = tmp_path / "export.json"
+    export.write_text(json.dumps(source), encoding="utf-8")
+    imported = import_assessment("scubagear", export)
+    assert imported["schema_version"] == "2026-12-02"
+    assert imported["checks"][0]["control_ids"] == ["CISA.<U+003C>U+D800>"]
+    current = tmp_path / "current.json"
+    current.write_text(json.dumps(imported), encoding="utf-8")
+
+    result = compare_external_assessments([legacy, current])
+    assert result["summary"]["agreement_pair_count"] == 0
+    assert result["summary"]["disagreement_pair_count"] == 0
+    assert result["summary"]["coverage_gap_count"] == 1
+    assert result["coverage_gaps"][0]["reason"] == "ambiguous_legacy_identifier"
+
+
 def test_legacy_repaired_resource_scope_is_inconclusive(tmp_path: Path) -> None:
     legacy = _assessment(tmp_path, "maester", [_check("old", resource_ids=["principal-<U+DFFF>"])])
     current = _assessment(tmp_path, "scubagear", [_check("new", resource_ids=["principal-<U+DFFF>"])],
