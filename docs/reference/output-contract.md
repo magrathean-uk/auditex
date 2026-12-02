@@ -483,6 +483,39 @@ older live bundles derive it from the recorded start and duration when both are 
 
 New bundles also include `data-handling.json`, `audit-plan.json`, and `api-inventory.json`; validation keeps the required artifact list stable so older bundles remain readable.
 
+## Evidence eligibility at projection boundaries
+
+The following is the internal contract for adapters and their consumers. It does
+not change public JSON, migrate old bundles, or itself change a verdict. An
+adapter carries `EvidenceRead` alongside each affected value: the read state,
+the actual read and population scope, and its source observation timestamp (or
+unknown). A consumer checks that the scope, time, type, precedence and every
+required read satisfy its own policy before reducing evidence. A timestamp from
+a different read is not a substitute. Unknown time cannot prove a time window.
+
+| Input state | Eligible conclusions |
+| --- | --- |
+| Absent | No value is proved; withhold the affected decision as `not_assessed`. |
+| Denied | A failed required read is unknown, even if a value is present. A separately successful observation can still prove a violation or hit when the rule makes it independently decisive. |
+| Truncated | A valid observed violation or hit can be decisive where the rule's quantifier permits it; an unseen member may exist, so universal passes and no-hit conclusions require complete coverage. |
+| Malformed | The malformed part proves no value. A separately valid observation can be decisive only where the rule permits it; otherwise withhold the decision. |
+| Complete-empty | An explicitly successful, complete empty read proves absence within its scope and time. The rule may require a member and fail, or may allow an empty set; emptiness alone is not a pass or `not_applicable`. |
+| Complete-valid | Apply the rule to the valid values only after all required reads, scope, precedence and time preconditions are satisfied. |
+| Before-change | Read and validate the historical representation under its published contract. Missing read state, scope, time or ambiguous precedence is unknown, not proof of completeness; retain an established decision only when the old evidence actually supports it. |
+
+An observed violation is independently decisive only when the particular rule
+requires no other unknown antecedent or overriding precedence to establish it.
+Likewise a breach hit can establish a finding within its observed scope without
+proving tenant-wide coverage. A universal `met` or breach `clear` requires all
+relevant reads and members to be complete, valid and in scope for the required
+time window. Existential passes also require an eligible witness. A closed
+applicability gate yields `not_applicable` only when its antecedent is positively
+proved and the rule specifies that outcome; absent, denied, truncated,
+malformed or old evidence alone never proves the gate. SCuBA verdicts remain
+solely the value rules' decisions; breach statuses retain their own vocabulary.
+`NOT_COLLECTED` remains `{"collection_status": "not_collected"}`. These internal
+states are not new public verdicts or required bundle fields.
+
 ## Evidence discipline
 
 `model_assessment.json` is an optional root artefact written by `auditex assess`.
