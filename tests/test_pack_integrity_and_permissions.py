@@ -421,16 +421,70 @@ def test_a_pack_refuses_a_directory_that_holds_something_else(bundle: Path, tmp_
     assert "refusing to write a customer pack" in capsys.readouterr().err
 
 
-def test_a_pack_directory_is_reused_for_the_next_pack_without_stale_files(bundle: Path, tmp_path: Path) -> None:
+def _tree_bytes(root: Path) -> dict[str, bytes]:
+    return {path.relative_to(root).as_posix(): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def test_a_pack_directory_holding_only_its_own_pack_is_reused_for_the_next_pack(bundle: Path, tmp_path: Path) -> None:
     pack = _write_pack(bundle, tmp_path)
-    stale = pack / "source-artifacts" / "live-readiness.json"
-    stale.write_text("{}", encoding="utf-8")
-    assert any(item["code"] == "unexpected_file" for item in verify_enterprise_handoff_pack(pack)["issues"])
 
     write_enterprise_handoff_pack(bundle, pack)
 
-    assert not stale.exists()
     assert verify_enterprise_handoff_pack(pack)["valid"] is True
+
+
+@pytest.mark.parametrize(
+    ("relative", "named"),
+    [
+        ("source-artifacts/live-readiness.json", "source-artifacts/live-readiness.json"),
+        ("operator-notes.txt", "operator-notes.txt"),
+        ("source-artifacts/reports/extra/notes.md", "source-artifacts/reports/extra"),
+    ],
+)
+def test_a_pack_directory_with_a_file_its_pack_does_not_list_is_refused_and_left_as_it_was(
+    bundle: Path, tmp_path: Path, capsys, relative: str, named: str
+) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    added = pack / relative
+    added.parent.mkdir(parents=True, exist_ok=True)
+    added.write_text("operator's own file", encoding="utf-8")
+    before = _tree_bytes(pack)
+
+    with pytest.raises(PackOutputError) as refused:
+        write_enterprise_handoff_pack(bundle, pack)
+    message = str(refused.value)
+    assert f"'{named}'" in message
+    assert "choose a new, empty output folder" in message
+    assert str(tmp_path) not in message
+    assert _tree_bytes(pack) == before
+    assert added.read_text(encoding="utf-8") == "operator's own file"
+
+    assert auditex_cli.main(["report", "customer-pack", str(bundle), "--output-dir", str(pack)]) == 2
+    err = capsys.readouterr().err
+    assert f"'{named}'" in err and str(tmp_path) not in err
+    assert _tree_bytes(pack) == before
+
+
+def test_a_pack_directory_with_an_empty_folder_its_pack_does_not_list_is_refused(bundle: Path, tmp_path: Path) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    (pack / "source-artifacts" / "mine").mkdir()
+    before = _tree_bytes(pack)
+
+    with pytest.raises(PackOutputError, match="'source-artifacts/mine'"):
+        write_enterprise_handoff_pack(bundle, pack)
+    assert (pack / "source-artifacts" / "mine").is_dir()
+    assert _tree_bytes(pack) == before
+
+
+def test_a_pack_into_a_new_folder_next_to_a_refused_one_succeeds(bundle: Path, tmp_path: Path) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    (pack / "operator-notes.txt").write_text("keep me", encoding="utf-8")
+
+    fresh = tmp_path / "pack-2"
+    write_enterprise_handoff_pack(bundle, fresh)
+
+    assert verify_enterprise_handoff_pack(fresh)["valid"] is True
+    assert (pack / "operator-notes.txt").read_text(encoding="utf-8") == "keep me"
 
 
 def test_an_empty_directory_is_a_fine_place_for_a_pack(bundle: Path, tmp_path: Path) -> None:
