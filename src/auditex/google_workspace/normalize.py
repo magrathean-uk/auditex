@@ -45,6 +45,7 @@ from .collectors import (
 )
 from .customer_id import valid_activity_id
 from .drive_scope import tenant_domain_names
+from .identity import identity_key, org_unit_path
 
 
 def _values(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
@@ -182,24 +183,6 @@ def _org_unit_key(value: Any) -> str:
         if text.startswith(prefix):
             text = text[len(prefix) :]
     return text
-
-
-def identity_key(value: Any) -> bool:
-    """An opaque Google join key (a user id, a primary address, an OU path): any string that is not empty or all
-    blank and holds no lone surrogate.
-
-    The one identity grammar the normaliser and the SCuBA projection share. These values are keyed pseudonyms before
-    any rule reads them, so their text is never judged: a format or control character (zero-width, bidi, line
-    separator, NUL) is just part of the key. Lone surrogates are escaped at ingest, so a read never fails this on them.
-    """
-    return (isinstance(value, str) and bool(value.strip())
-            and not any("\ud800" <= char <= "\udfff" for char in value))
-
-
-def org_unit_path(value: Any) -> bool:
-    """A Directory ``orgUnitPath``: an identity key starting with ``/`` with no empty, ``.`` or ``..`` segment."""
-    return (identity_key(value) and value.startswith("/")
-            and (value == "/" or all(part not in ("", ".", "..") for part in value[1:].split("/"))))
 
 
 def _directory_unit_id(value: Any) -> str | None:
