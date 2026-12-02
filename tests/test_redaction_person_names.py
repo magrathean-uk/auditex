@@ -769,7 +769,15 @@ def _product_field_names() -> set[str]:
 
     for path in scanned(sorted((root / "src").rglob("*.py"))):
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        tree.body = [statement for statement in tree.body if not ce_plus_renderer(statement)]
+        # These constants describe internal state values and projection keys carried as values, not output fields.
+        internal_constants = {
+            "src/azure_tenant_audit/collection_markers.py": {"ReadState"},
+            "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},
+        }.get(path.relative_to(root).as_posix(), set())
+        tree.body = [statement for statement in tree.body if not ce_plus_renderer(statement)
+                     and not (isinstance(statement, ast.Assign) and any(
+                         isinstance(target, ast.Name) and target.id in internal_constants
+                         for target in statement.targets))]
         for statement in tree.body:
             if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
                 names.update(node.value for node in ast.walk(statement.value) if isinstance(node, ast.Constant))
@@ -1045,11 +1053,12 @@ def test_gws_projection_words_as_mapping_keys_are_masked_in_the_shareable_json_p
 
     users = [_user("Top Unit", "directory-fixture-1@example.invalid"),
              _user("Inherited", "directory-fixture-2@example.invalid"),
-             _user("Selectors", "directory-fixture-3@example.invalid")]
+             _user("Selectors", "directory-fixture-3@example.invalid"),
+             _user("Malformed", "directory-fixture-4@example.invalid")]
     root = _run(tmp_path / "run", users, narrative="Top Unit reviewed it")
     report = root / "reports" / "report-pack.json"
     payload = json.loads(report.read_text())
-    payload["executive_summary"]["per_reviewer"] = {"top_unit": 1, "Inherited": 2, "Selectors": 3}
+    payload["executive_summary"]["per_reviewer"] = {"top_unit": 1, "Inherited": 2, "Selectors": 3, "Malformed": 4}
     report.write_text(json.dumps(payload))
 
     content = preview_report(run_dir=str(root), format_name="json", include_sections=["executive_summary"],
@@ -1059,7 +1068,9 @@ def test_gws_projection_words_as_mapping_keys_are_masked_in_the_shareable_json_p
     assert f'"{_id(_key(root), "Top Unit")}": 1' in content
     assert f'"{_prose(_key(root), "Inherited")}": 2' in content
     assert f'"{_prose(_key(root), "Selectors")}": 3' in content
-    words = {"asof", "topunit", "unit", "unitkind", "time", "spf", "selectors", "inherited", "membershipscomplete",
+    assert '"Malformed"' not in content
+    assert f'"{_prose(_key(root), "Malformed")}": 4' in content
+    words = {"asof", "topunit", "unit", "unitkind", "malformed", "time", "spf", "selectors", "inherited", "membershipscomplete",
              "userids", "groupids"}
     assert words.isdisjoint(redaction._D5_FIELD_NAMES)
 
