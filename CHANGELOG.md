@@ -7,6 +7,8 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-02
+
 ### Added
 
 - `auditex explain --model eurollm` (EuroLLM-9B-Instruct-2512, 5.58 GB, a 16 GB laptop) and `--model ministral3b`
@@ -22,6 +24,8 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
   pack gains an optional `breach_sweep` block that gives every signal found, partial, not assessed or clear, and a
   signal reads clear only when every read it needs was complete for the whole window and within the tenant's audit
   retention. Guide: `docs/guides/breach-sweep.md`.
+- A five-command first-report route using the offline demo and customer-pack verification.
+- A report front page and redesigned HTML report and run explorer using the shared magra system font tokens.
 - `scripts/synth-tenants.py` and `scripts/breach-proof.py` (internal, not shipped): a seeded synthetic tenant
   generator with planted compromises, benign look-alikes and evidence gaps, and the harness that scores the breach
   sweep against it.
@@ -47,6 +51,9 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ### Changed
 
+- Evidence eligibility is stricter: incomplete or malformed required evidence cannot support a definitive assessment.
+- AAD 7.4–7.9 return `not_assessed` for malformed role data (D113).
+- Printed HTML reports omit raw appendices and point readers to their run-bundle files.
 - The default local model is now `eurollm`. A run without `--model` downloads the 5.58 GB EuroLLM file once;
   `--model qwen` keeps the old default.
 
@@ -2190,7 +2197,9 @@ Earlier work in the same cycle, listed by headline only; the git history has the
 
 Tagged as `v1.0.0`. The tag predates the work listed under 1.1.0, which is not itemised here.
 
-[Unreleased]: https://github.com/magrathean-uk/auditex/compare/v2.1.2...HEAD
+[Unreleased]: https://github.com/magrathean-uk/auditex/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/magrathean-uk/auditex/compare/v2.1.3...v2.2.0
+[2.1.3]: https://github.com/magrathean-uk/auditex/compare/v2.1.2...v2.1.3
 [2.1.2]: https://github.com/magrathean-uk/auditex/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/magrathean-uk/auditex/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/magrathean-uk/auditex/compare/v2.0.0...v2.1.0

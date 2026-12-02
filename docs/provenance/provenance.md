@@ -172,9 +172,7 @@ monospace stack). `scripts/generate-report-tokens.py` derives
 `report_assets/magra-v1.css` from it; both pages inline that CSS before their
 own rules (`report_assets/report.css`, `explorer_assets/explorer.css`), which
 name tokens only. magra's typeface is the system font stack, so no font file is
-embedded or fetched. The Barlow WOFF2 subsets in
-`src/auditex/explorer_assets/fonts/` (SIL Open Font License 1.1, with their
-`OFL.txt`) are still shipped but no longer embedded in any page.
+embedded or fetched. The unused Barlow font files and their licence were removed in 2.2.0.
 
 ## Limits
 

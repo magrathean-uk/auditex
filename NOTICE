@@ -14,8 +14,6 @@ src/auditex/explorer_assets/ (run explorer) bundles:
 - Lucide icon path data — ISC — Copyright (c) 2026 Lucide Icons and Contributors;
   icons derived from Feather — MIT — Copyright (c) 2013-present Cole Bemis.
   Licence text: src/auditex/explorer_assets/LICENSE-lucide.txt.
-- Barlow and Barlow Condensed fonts — SIL Open Font License 1.1 — Copyright 2017
-  The Barlow Project Authors. Licence text: src/auditex/explorer_assets/fonts/OFL.txt.
 
 configs/scuba-policy-sections.json, configs/explainer-baselines.json,
 configs/explainer-template.json and configs/risky-delegated-permissions.json contain

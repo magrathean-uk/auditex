@@ -30,15 +30,6 @@ in every page that `auditex report explorer` writes.
   and the ISC and MIT notices are reproduced in the script header, so every generated page
   carries them.
 
-### Barlow and Barlow Condensed fonts
-
-- Location: `src/auditex/explorer_assets/fonts/` (WOFF2 latin and latin-ext subsets:
-  Barlow 400 and 600, Barlow Condensed 600), embedded in generated pages as data URIs
-- Upstream: Google Fonts (`google/fonts`, `ofl/barlow`), by The Barlow Project Authors
-- License: SIL Open Font License 1.1
-- Notice: the licence is copied at `src/auditex/explorer_assets/fonts/OFL.txt`. The font
-  files are unmodified and keep their reserved name.
-
 ## Third-party text and data in `configs/`
 
 These ship in the wheel and the source package.

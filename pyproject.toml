@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auditex"
-version = "2.1.3"
+version = "2.2.0"
 description = "Read-only Microsoft 365 and Google Workspace tenant-audit toolkit for evidence collection"
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.11"
@@ -110,7 +110,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-auditex = ["answer_frames.json", "explorer_assets/*.css", "explorer_assets/*.html", "explorer_assets/*.js", "explorer_assets/fonts/*.woff2", "explorer_assets/fonts/*.range", "explorer_assets/fonts/OFL.txt", "explorer_assets/LICENSE-lucide.txt", "report_assets/magra-v1.json", "report_assets/magra-v1.css", "report_assets/report.css"]
+auditex = ["answer_frames.json", "explorer_assets/*.css", "explorer_assets/*.html", "explorer_assets/*.js", "explorer_assets/LICENSE-lucide.txt", "report_assets/magra-v1.json", "report_assets/magra-v1.css", "report_assets/report.css"]
 
 [tool.setuptools.data-files]
 # Includes SCuBA catalogues and current/legacy model_assessment schemas (including 2026-10-28).

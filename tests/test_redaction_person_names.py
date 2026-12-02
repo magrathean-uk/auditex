@@ -1106,3 +1106,9 @@ def test_theme_words_as_person_keys_are_masked_in_json_preview(tmp_path: Path, p
     reviewers = json.loads(content)["sections"]["executive_summary"]["per_reviewer"]
     assert "Dark" not in reviewers
     assert list(reviewers.values()) == [1]
+
+
+def test_retired_font_name_is_masked_as_a_person_in_shareable_output() -> None:
+    context = _context(_user("Barlow", "barlow@example.invalid"))
+
+    assert redact_output({"Barlow": 1}, profile="shareable", context=context) == {"User bc49a881ec1aa4d5": 1}
