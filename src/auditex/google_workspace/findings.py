@@ -1548,10 +1548,15 @@ def build_google_findings(
                     section="google_mailbox_settings",
                     record=mailbox,
                 )
-        auto_forwarding = mailbox.get("auto_forwarding") if isinstance(mailbox.get("auto_forwarding"), dict) else {}
-        imap = mailbox.get("imap") if isinstance(mailbox.get("imap"), dict) else {}
-        pop = mailbox.get("pop") if isinstance(mailbox.get("pop"), dict) else {}
-        vacation = mailbox.get("vacation") if isinstance(mailbox.get("vacation"), dict) else {}
+        def observed(name: str, empty: type, mailbox: dict[str, Any] = mailbox) -> Any:
+            # A setting beside its own read error was not observed: it never raises a finding (2.1.3 review 4).
+            value, error = mailbox.get(name), mailbox.get(f"{name}_error")
+            return value if isinstance(value, empty) and not (isinstance(error, dict) and error) else empty()
+
+        auto_forwarding = observed("auto_forwarding", dict)
+        imap = observed("imap", dict)
+        pop = observed("pop", dict)
+        vacation = observed("vacation", dict)
         if imap.get("enabled") is True:
             findings.append(
                 _finding(
@@ -1614,7 +1619,7 @@ def build_google_findings(
                 )
             )
         active_forward_to = str(auto_forwarding.get("emailAddress") or "").strip().lower() if auto_forwarding.get("enabled") else ""
-        for forwarding_address in _list_of(mailbox.get("forwarding_addresses")):
+        for forwarding_address in observed("forwarding_addresses", list):
             if not isinstance(forwarding_address, dict):
                 continue
             forwarding_email = forwarding_address.get("forwardingEmail") or forwarding_address.get("email")
@@ -1639,7 +1644,7 @@ def build_google_findings(
                     returned_value=forwarding_email,
                 )
             )
-        for gmail_filter in _list_of(mailbox.get("filters")):
+        for gmail_filter in observed("filters", list):
             action = gmail_filter.get("action") if isinstance(gmail_filter, dict) else {}
             forward_to = action.get("forward") if isinstance(action, dict) else None
             remove_labels = action.get("removeLabelIds") if isinstance(action, dict) else []
@@ -1662,7 +1667,7 @@ def build_google_findings(
                         returned_value=forward_to,
                     )
                 )
-        for send_as in _list_of(mailbox.get("send_as")):
+        for send_as in observed("send_as", list):
             if not isinstance(send_as, dict):
                 continue
             send_as_email = send_as.get("sendAsEmail")
@@ -1681,7 +1686,7 @@ def build_google_findings(
                         returned_value=send_as_email,
                     )
                 )
-        for delegate in _list_of(mailbox.get("delegates")):
+        for delegate in observed("delegates", list):
             if not isinstance(delegate, dict):
                 continue
             delegate_email = delegate.get("delegateEmail") or delegate.get("email")

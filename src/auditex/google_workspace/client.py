@@ -177,6 +177,25 @@ def gmail_setting_malformed(payload: dict[str, Any], name: str) -> bool:
     return f"{name}_error" in payload and not isinstance(payload[f"{name}_error"], dict)
 
 
+def gmail_skipped_settings(payload: dict[str, Any]) -> tuple[set[str], bool]:
+    """The settings a mailbox row says were not read (``skippedSettings``) and whether that list is readable. A list
+    in a shape the collector never writes is ignored (R3): every setting then counts as attempted."""
+    raw = payload.get("skippedSettings", [])
+    readable = isinstance(raw, list) and all(isinstance(name, str) for name in raw)
+    return (set(raw) if readable else set()), readable
+
+
+def gmail_setting_observed(payload: dict[str, Any], name: str) -> bool:
+    """Whether setting ``name`` of a mailbox row was actually read: not named in a readable ``skippedSettings``,
+    present in the collector's shape and carrying no read error, failed or malformed. Coverage counts and findings
+    evaluate only observed settings, so a value beside a failed read or a skipped one is never promoted to a finding
+    (2.1.3 review finding 4)."""
+    if name in gmail_skipped_settings(payload)[0] or name not in payload or gmail_setting_malformed(payload, name):
+        return False
+    error = payload.get(f"{name}_error")
+    return not (isinstance(error, dict) and error)
+
+
 def gmail_setting_malformed_error(name: str) -> dict[str, str]:
     """The read error a malformed setting is recorded with."""
     return {"error_class": "malformed_response", "error": f"The Gmail {name} setting has a malformed shape; it was not evaluated."}
@@ -260,9 +279,7 @@ def gmail_settings_status(payload: dict[str, Any]) -> tuple[str, str | None, str
         return "partial", "malformed_response", unreadable + detail + (f" {settings_error}" if settings_error else "")
     # A setting, read error or ``skippedSettings`` list in a shape the collector never writes is reported as a
     # malformed read and ignored, never a crash (R3): the rest of the row is still evaluated.
-    raw_skipped = payload.get("skippedSettings", [])
-    skipped_readable = isinstance(raw_skipped, list) and all(isinstance(name, str) for name in raw_skipped)
-    skipped = set(raw_skipped) if skipped_readable else set()
+    skipped, skipped_readable = gmail_skipped_settings(payload)
     attempted = [name for name in GMAIL_SETTING_NAMES if name not in skipped]
     malformed = [name for name in attempted if gmail_setting_malformed(payload, name)]
     failures = {
@@ -271,8 +288,9 @@ def gmail_settings_status(payload: dict[str, Any]) -> tuple[str, str | None, str
         if name in malformed or (isinstance(payload.get(f"{name}_error"), dict) and payload[f"{name}_error"])
     }
     # The settings that actually came back. A row with none (only read errors) read nothing: it is a failed read
-    # with nothing counted, never a partial one whose settings were evaluated (R3).
-    read = [name for name in attempted if name in payload and name not in malformed]
+    # with nothing counted, never a partial one whose settings were evaluated (R3). A value beside its own read error
+    # was not observed either.
+    read = [name for name in attempted if gmail_setting_observed(payload, name)]
     if not read and not failures:
         # A row that supplies no setting and no failed read proves nothing: it is never a complete read.
         return "failed", "malformed_response", "The Gmail settings row carries no settings."

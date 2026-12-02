@@ -34,6 +34,7 @@ from .client import (
     gmail_mail_service_not_enabled,
     gmail_setting_malformed,
     gmail_setting_malformed_error,
+    gmail_setting_observed,
     gmail_settings_status,
 )
 from .collectors import (
@@ -887,12 +888,15 @@ def _mailbox_record(item: dict[str, Any], placeholder: str | None = None) -> dic
 def _settings_record(item: dict[str, Any], object_id: str, **identity: Any) -> dict[str, Any]:
     """One ``google_mailbox_setting`` carrying the row's minimised settings and their read errors. A setting in a
     shape the collector never writes is kept empty and its read error says it was malformed (R3), so it is reported
-    as a collector issue and never evaluated or crashed on."""
+    as a collector issue and never evaluated or crashed on. Only an observed setting (:func:`gmail_setting_observed`)
+    keeps its value: one named in ``skippedSettings`` or beside its own read error is kept empty, so the coverage row
+    and the findings judge the same settings (2.1.3 review finding 4)."""
     minimised = minimise_gmail_settings(item)
 
     def setting(name: str) -> Any:
         value = minimised.get(name)
-        return value if isinstance(value, GMAIL_SETTING_SHAPES[name]) else GMAIL_SETTING_SHAPES[name]()
+        observed = gmail_setting_observed(item, name) and isinstance(value, GMAIL_SETTING_SHAPES[name])
+        return value if observed else GMAIL_SETTING_SHAPES[name]()
 
     def error(name: str) -> dict[str, Any]:
         if gmail_setting_malformed(item, name):
@@ -905,7 +909,7 @@ def _settings_record(item: dict[str, Any], object_id: str, **identity: Any) -> d
         "google_gmail_settings.mailboxSettings",
         object_id,
         **identity,
-        auto_forwarding=item.get("autoForwarding") if isinstance(item.get("autoForwarding"), dict) else None,
+        auto_forwarding=item["autoForwarding"] if gmail_setting_observed(item, "autoForwarding") else None,
         auto_forwarding_error=error("autoForwarding"),
         filters=setting("filters"),
         filters_error=error("filters"),
