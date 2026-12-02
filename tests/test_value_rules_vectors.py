@@ -432,6 +432,7 @@ def test_optional_full_source_vectors():
     from itertools import chain
 
     from test_value_rules_replay import (
+        KIT_HASHES,
         MANIFEST,
         _overrides,
         override_gold,
@@ -445,7 +446,7 @@ def test_optional_full_source_vectors():
     if overrides is not None:
         pins = json.loads(MANIFEST.read_text())
         with Path(path).open("rb") as source:
-            assert sha256(source.read()).hexdigest() == pins["source_vectors_sha256"]
+            assert sha256(source.read()).hexdigest() == KIT_HASHES["vectors.jsonl"]
         assert sha256(override_path.read_bytes()).hexdigest() == pins["a2_label_overrides_sha256"]
         assert len(overrides) == 190
     policy_items = json.loads(open_text_resource("configs/scuba-policy-sections.json"))["policies"]

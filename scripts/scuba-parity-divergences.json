@@ -16,7 +16,8 @@
     "parity-triage-securitysuite": "SCuBA parity sweep triage, Security Suite block D2400-D2599 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
     "parity-triage-gmail": "SCuBA parity triage wave T5 (Google Workspace Gmail, DNS rows 2.1, 3.1, 4.1 to 4.4, and the Gmail settings and event rows that stayed open; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants; the rows text gives the reason and the evidence (ScubaGoggles rego/Gmail.rego and provider.py at the pinned commit 08a08ce1, with the minimised tenant as seed 7102 and its index)",
     "parity-triage-commoncontrols": "SCuBA parity triage wave T6 (GWS Common Controls, D3000-D3199; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe) or an upstream limit; the rows text gives the reason and the evidence",
-    "parity-f1t": "SCuBA parity F1 triage (100k M365 plus 100k GWS generated tenants on Isambard, run f1-20261130; 30 Nov 2026): one entry per policy for each lane A cluster left open by the full run whose reading is a design choice, an upstream limit or upstream bug; the rows text gives the reason, the upstream file and line and a reproducer (seed and index)"
+    "parity-f1t": "SCuBA parity F1 triage (100k M365 plus 100k GWS generated tenants on Isambard, run f1-20261130; 30 Nov 2026): one entry per policy for each lane A cluster left open by the full run whose reading is a design choice, an upstream limit or upstream bug; the rows text gives the reason, the upstream file and line and a reproducer (seed and index)",
+    "m365-followup": "Auditex W09 follow-up: intended divergence for malformed role entries, recorded in the v3.9.1 replay kit"
   },
   "rows": {
     "gws-design": {
@@ -128,6 +129,9 @@
       "D2407": "The anti-malware policy ScubaGear judges has no EnableFileFilter: the test's ActualValue reads Policy.EnableFileFilter (SecuritySuiteConfig.rego:80-101), so the test row is undefined and the reporter prints Error - Test results missing (CreateReport.psm1:384-386); Auditex decides from the preset policy that disables the file filter. Get-MalwareFilterPolicy always writes EnableFileFilter. Upstream bug (not filed). Reproducer seed 7101 index 44282",
       "D2408": "D16 against a pass: a safe attachment policy whose Action Auditex cannot read beside a preset policy ScubaGear picks as the highest-priority one covering all users and passes (SecuritySuiteConfig.rego 1.3 block); Auditex does not conclude while a policy in scope has an unreadable action. Reproducer seed 7101 index 45966, pass-2 spec",
       "D2620": "A null powerbi_access_denied_reason beside a tenant setting row with no enabled flag: ScubaGear reads any reason but the empty string as access denied and warns that the setting cannot be evaluated (PowerBIConfig.rego:27-46), Auditex reads the setting row as unusable. The exporter writes an empty string or the denial text, and the admin API always returns enabled. Reproducers seed 7101 index 1156, 1396, 3546, 1335, 692, 1069, 2070, 1401, pass-2 spec"
+    },
+    "m365-followup": {
+      "D113": "MS.AAD.7.5v1 with a malformed role entry beside clean roles: ScubaGear Rego drops the malformed entry and passes; Auditex does not assess because malformed input cannot confirm met"
     }
   },
   "entries": [
@@ -10063,6 +10067,20 @@
       "policy_id": "MS.AAD.7.5v1",
       "reason_codes": [
         "violation_found"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "m365-followup D113",
+      "id": "D113",
+      "policy_id": "MS.AAD.7.5v1",
+      "reason_codes": [
+        "data_unusable_item_value"
       ]
     },
     {
