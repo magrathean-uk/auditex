@@ -422,21 +422,38 @@ def _scrub_host_paths(value: Any, root: str, prefixes: tuple[str, ...] | None = 
             path = match.group()
             if path.startswith(("http://", "https://")):
                 return path
-            if root != "/" and (path == root or path.startswith(root + "/")):
-                return path[len(root) + 1:] if path != root else "[host path]"
-            if re.match(r"^(?:[A-Za-z]:[\\/]|\\\\)", path):
-                return "[host path]"
-            if any(path == prefix or path.startswith(prefix + os.sep) for prefix in prefixes) or os.path.exists(path):
+            def within(candidate: str, prefix: str) -> bool:
+                if re.match(r"^(?:[A-Za-z]:[\\/]|\\\\)", prefix):
+                    candidate = candidate.replace("/", "\\").casefold()
+                    prefix = prefix.replace("/", "\\").casefold()
+                    return candidate == prefix or candidate.startswith(prefix + "\\")
+                return candidate == prefix or candidate.startswith(prefix + "/")
+
+            if root != "/" and within(path, root):
+                return path[len(root) + 1:] if len(path) > len(root) else "[host path]"
+            if any(within(path, prefix) for prefix in prefixes) or os.path.exists(path):
                 return "[host path]"
             return path
 
         # The regex splits on spaces and brackets, so a root or prefix holding one is replaced literally first.
         text = value
+        def literal_pattern(path: str) -> tuple[str, int]:
+            if re.match(r"^(?:[A-Za-z]:[\\/]|\\\\)", path):
+                return "".join(r"[\\/]" if char in "\\/" else re.escape(char) for char in path), re.IGNORECASE
+            return re.escape(path), 0
+
         if root != "/" and any(char in root for char in _PATH_SPLIT_CHARS):
-            text = text.replace(root + "/", "").replace(root, "[host path]")
+            pattern, flags = literal_pattern(root)
+            separator = r"[\\/]" if flags else "/"
+            if flags:
+                text = re.sub(pattern + separator, "", text, flags=flags)
+                text = re.sub(pattern, "[host path]", text, flags=flags)
+            else:
+                text = text.replace(root + "/", "").replace(root, "[host path]")
         for prefix in sorted(prefixes, key=len, reverse=True):
             if any(char in prefix for char in _PATH_SPLIT_CHARS):
-                text = text.replace(prefix, "[host path]")
+                pattern, flags = literal_pattern(prefix)
+                text = re.sub(pattern, "[host path]", text, flags=flags)
         return _HOST_PATH.sub(replace, text)
     if isinstance(value, dict):
         return {
