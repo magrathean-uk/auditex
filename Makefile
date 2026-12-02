@@ -171,8 +171,17 @@ dist-check: dist
 # the digested artefacts stay byte-stable. The seed is public and protects nothing: it is for these sample runs only.
 SMOKE_SEED_PSEUDONYM_KEY = $(PYTHON) -c 'import hashlib, os, sys; run = os.path.normpath(sys.argv[1]); path = os.path.join(run, "operator-inputs", "pseudonym.key"); assert not os.path.islink(path) and os.path.getsize(path) == 32, path; os.unlink(path); seed = hashlib.sha256(b"auditex-contract-smoke\0" + os.path.basename(run).encode()).digest(); fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600); assert os.write(fd, seed) == 32; os.close(fd)'
 
+# Bind the engine targets to this checkout: a shared editable install may point at another checkout (a worktree would
+# otherwise test main's code). source-roots prints the resolved roots so the smoke log shows what it ran.
+SOURCE_ROOTS_PYTHONPATH = $(CURDIR)/src$(if $(PYTHONPATH),:$(PYTHONPATH))
+sample contract-smoke source-roots: export PYTHONPATH := $(SOURCE_ROOTS_PYTHONPATH)
+
+.PHONY: source-roots
+source-roots:
+	@$(PYTHON) -c 'import auditex, azure_tenant_audit, os; print("azure_tenant_audit source root:", os.path.dirname(azure_tenant_audit.__file__)); print("auditex source root:", os.path.dirname(auditex.__file__))'
+
 .PHONY: contract-smoke
-contract-smoke:
+contract-smoke: source-roots
 	rm -rf outputs/ci-contract outputs/ci-contract-input
 	$(PYTHON) -m azure_tenant_audit --offline --as-of 2026-11-11 --sample examples/sample_audit_bundle/sample_result.json --tenant-name ci --run-name contract --out outputs/ci-contract
 	$(SMOKE_SEED_PSEUDONYM_KEY) outputs/ci-contract/ci-contract
