@@ -280,3 +280,17 @@ def test_paged_tenant_text_is_flagged_and_verdicts_repeat_on_every_page() -> Non
         where = entry.get("key", entry.get("index"))
         target = entry["pointer"] if where is None or "text" in entry else f"{entry['pointer']}/{where}"
         assert bool(entry.get("tenant_text")) == mcp_text.holds_tenant_text(target, patterns), entry
+
+
+def test_normalized_assessment_reports_auditex_counts_first(_root: Path) -> None:
+    export = {"TenantId": TENANT, "CurrentVersion": "2.3.0", "ExecutedAt": TIME,
+              "counts": {"checks": 999, "pass": 999},
+              "Tests": [{"Id": "C1", "Title": "one", "Result": "Passed"},
+                        {"Id": "C2", "Title": "two", "Result": "Failed"},
+                        {"Id": "C3", "Title": "three", "Result": "Error"}]}
+    path = _root / "counts.json"
+    path.write_text(json.dumps(export), encoding="utf-8")
+    result = client.payload(client.call(client.server(), "auditex_normalize_external_assessment",
+                                        {"source": "maester", "input_path": str(path)}))
+    assert next(iter(result)) == "counts"
+    assert result["counts"] == {"checks": 3, "pass": 1, "fail": 1, "other": 1}

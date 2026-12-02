@@ -890,7 +890,12 @@ def compare_many_runs(run_dirs: list[str], allow_cross_tenant: bool = False, cla
 def normalize_external_assessment(source: str, input_path: str, tenant_id: str | None = None) -> dict[str, Any]:
     from .external_assessments import import_assessment
 
-    return redact_payload(import_assessment(source, input_path, tenant_id=tenant_id), profile=PROFILE_SHAREABLE)
+    assessment = import_assessment(source, input_path, tenant_id=tenant_id)
+    checks = assessment["checks"]
+    passed = sum(check["status"] == "pass" for check in checks)
+    failed = sum(check["status"] == "fail" for check in checks)
+    counts = {"checks": len(checks), "pass": passed, "fail": failed, "other": len(checks) - passed - failed}
+    return redact_payload({"counts": counts, **assessment}, profile=PROFILE_SHAREABLE)
 
 
 def compare_external_assessment_files(

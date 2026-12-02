@@ -158,7 +158,7 @@ TOOL_REGISTRY: tuple[McpToolEntry, ...] = (
     ),
     McpToolEntry(
         name="auditex_normalize_external_assessment",
-        description="Normalize a local Maester, ScubaGear, or Monkey365 JSON export in memory, retaining source hashes and evidence pointers.",
+        description="Normalize a local Maester, ScubaGear, or Monkey365 JSON export in memory, retaining source hashes and evidence pointers and reporting Auditex's own check counts.",
         read_only_hint=True,
         path_args=("input_path",),
     ),
