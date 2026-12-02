@@ -30,7 +30,10 @@ from azure_tenant_audit.google_policy_schema import policy_enforced_at
 
 from .client import (
     GMAIL_SERVICE_NOT_ENABLED,
+    GMAIL_SETTING_SHAPES,
     gmail_mail_service_not_enabled,
+    gmail_setting_malformed,
+    gmail_setting_malformed_error,
     gmail_settings_status,
 )
 from .collectors import (
@@ -867,28 +870,42 @@ def _mailbox_record(item: dict[str, Any], placeholder: str | None = None) -> dic
 
 
 def _settings_record(item: dict[str, Any], object_id: str, **identity: Any) -> dict[str, Any]:
-    """One ``google_mailbox_setting`` carrying the row's minimised settings and their read errors."""
+    """One ``google_mailbox_setting`` carrying the row's minimised settings and their read errors. A setting in a
+    shape the collector never writes is kept empty and its read error says it was malformed (R3), so it is reported
+    as a collector issue and never evaluated or crashed on."""
+    minimised = minimise_gmail_settings(item)
+
+    def setting(name: str) -> Any:
+        value = minimised.get(name)
+        return value if isinstance(value, GMAIL_SETTING_SHAPES[name]) else GMAIL_SETTING_SHAPES[name]()
+
+    def error(name: str) -> dict[str, Any]:
+        if gmail_setting_malformed(item, name):
+            return gmail_setting_malformed_error(name)
+        value = item.get(f"{name}_error")
+        return value if isinstance(value, dict) else {}
+
     return _record(
         "google_mailbox_setting",
         "google_gmail_settings.mailboxSettings",
         object_id,
         **identity,
-        auto_forwarding=item.get("autoForwarding"),
-        auto_forwarding_error=item.get("autoForwarding_error") or {},
-        filters=item.get("filters") or [],
-        filters_error=item.get("filters_error") or {},
-        forwarding_addresses=item.get("forwardingAddresses") or [],
-        forwarding_addresses_error=item.get("forwardingAddresses_error") or {},
-        send_as=minimise_gmail_settings(item).get("sendAs") or [],
-        send_as_error=item.get("sendAs_error") or {},
-        delegates=item.get("delegates") or [],
-        delegates_error=item.get("delegates_error") or {},
-        imap=item.get("imap") or {},
-        imap_error=item.get("imap_error") or {},
-        pop=item.get("pop") or {},
-        pop_error=item.get("pop_error") or {},
-        vacation=minimise_gmail_settings(item).get("vacation") or {},
-        vacation_error=item.get("vacation_error") or {},
+        auto_forwarding=item.get("autoForwarding") if isinstance(item.get("autoForwarding"), dict) else None,
+        auto_forwarding_error=error("autoForwarding"),
+        filters=setting("filters"),
+        filters_error=error("filters"),
+        forwarding_addresses=setting("forwardingAddresses"),
+        forwarding_addresses_error=error("forwardingAddresses"),
+        send_as=setting("sendAs"),
+        send_as_error=error("sendAs"),
+        delegates=setting("delegates"),
+        delegates_error=error("delegates"),
+        imap=setting("imap"),
+        imap_error=error("imap"),
+        pop=setting("pop"),
+        pop_error=error("pop"),
+        vacation=setting("vacation"),
+        vacation_error=error("vacation"),
     )
 
 

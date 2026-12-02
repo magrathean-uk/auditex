@@ -2609,3 +2609,33 @@ def test_r3b_unreadable_placeholders_follow_row_content_not_row_order(tmp_path: 
     _, twins = ids([pop, dict(pop)], "twins")
     assert len(twins) == len(set(twins)) == 2
 
+@pytest.mark.parametrize("address", ["", "admin@example.com"])
+@pytest.mark.parametrize("malformed", [
+    {"skippedSettings": 1},
+    {"skippedSettings": "delegates"},
+    {"filters": True},
+    {"forwardingAddresses": True},
+    {"sendAs": 5},
+    {"delegates": "x"},
+    {"pop": ["allMail"]},
+    {"autoForwarding": True},
+    {"vacation": 1},
+    {"pop_error": "broken"},
+])
+def test_r3b_malformed_sibling_settings_are_reported_never_a_crash(
+    tmp_path: Path, address: str, malformed: dict[str, object]
+) -> None:
+    """R3 repair: a setting in the wrong shape beside a readable IMAP block is reported as a malformed read (a
+    visible gap, partial, exit 1) and ignored; the run never crashes and the proven IMAP finding stays."""
+    rc, run_dir = _r3_replay(tmp_path, [{"userEmail": address, "imap": {"enabled": True}, **malformed}])
+    _r3_assert_partial_valid(rc, run_dir)
+    findings = _r3_findings(run_dir)
+    by_rule = {item["rule_id"]: item for item in findings}
+    assert by_rule["google.gmail_imap_enabled"]["severity"] == "medium"
+    assert any(item["rule_id"] == "google.collector_issue" for item in findings)
+    coverage = json.loads((run_dir / "coverage.json").read_text(encoding="utf-8"))
+    coverage = coverage if isinstance(coverage, list) else coverage.get("coverage", coverage.get("rows", []))
+    mailbox = [item for item in coverage if str(item.get("name", "")).startswith("mailboxSettings:")]
+    assert len(mailbox) == 1 and mailbox[0]["status"] == "partial"
+    assert "malformed" in str(mailbox[0]["error"]), mailbox[0]
+
