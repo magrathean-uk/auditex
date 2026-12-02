@@ -1103,8 +1103,8 @@ def build_google_normalized_snapshot(
     mailbox_settings: list[dict[str, Any]] = []
     unreadable_mailboxes = 0
     for item in _values(collector_payloads.get("google_gmail_settings", {}), "mailboxSettings"):
-        if not item.get("userEmail"):
-            continue
+        # A row with ``userEmail`` omitted names no readable mailbox exactly like a blank or unreadable one (R3): it
+        # is never skipped, so its proven findings stay under the placeholder and its coverage gap stays visible.
         if not gmail_mailbox_identifier(item.get("userEmail")):
             unreadable_mailboxes += 1
         mailbox_settings.append(_mailbox_record(item, unreadable_mailboxes))

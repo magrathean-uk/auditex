@@ -5,6 +5,8 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from auditex import cli as auditex_cli
 
 
@@ -2549,3 +2551,37 @@ def test_r3_an_unreadable_mailbox_address_keeps_its_proven_settings_findings(tmp
     assert "no readable mailbox" in json.dumps(issue["returned_value"])
     text = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in run_dir.rglob("*") if path.is_file())
     assert "fwd​@example.com" not in text
+
+
+def _r3_replay(tmp_path: Path, rows: list[dict[str, object]], name: str = "r3") -> tuple[int, Path]:
+    from auditex.google_workspace.run import run_google_offline
+
+    sample = _sample_payload()
+    sample["google_gmail_settings"] = {"mailboxSettings": {"value": rows}}
+    sample_path = tmp_path / f"{name}-sample.json"
+    sample_path.write_text(json.dumps(sample), encoding="utf-8")
+    rc = run_google_offline(sample_path=sample_path, out=tmp_path, tenant_name="Example", run_name=name,
+                            domain="example.com", customer_id=None)
+    return rc, tmp_path / f"Example-{name}"
+
+
+def _r3_findings(run_dir: Path) -> list[dict[str, object]]:
+    return json.loads((run_dir / "findings" / "findings.json").read_text(encoding="utf-8"))
+
+
+def _r3_assert_partial_valid(rc: int, run_dir: Path) -> None:
+    manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
+    validation = json.loads((run_dir / "validation.json").read_text(encoding="utf-8"))
+    assert (rc, manifest["overall_status"]) == (1, "partial")
+    assert validation["valid"] is True, validation["issues"]
+
+
+def test_r3b_a_row_with_no_user_email_keeps_its_proven_findings(tmp_path: Path) -> None:
+    """R3 repair: a row with ``userEmail`` omitted names no readable mailbox exactly like a blank one; its forwarding
+    filter stays high under the placeholder and the missing address stays a visible gap."""
+    rc, run_dir = _r3_replay(tmp_path, [{"filters": [{"id": "f1", "action": {"forward": "drop@outside.example"}}]}])
+    _r3_assert_partial_valid(rc, run_dir)
+    by_rule = {item["rule_id"]: item for item in _r3_findings(run_dir)}
+    assert by_rule["google.gmail_filter_external_forwarding"]["severity"] == "high"
+    assert "no readable mailbox" in json.dumps(by_rule["google.collector_issue"]["returned_value"])
+
