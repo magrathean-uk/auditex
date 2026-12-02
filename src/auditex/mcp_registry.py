@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -28,6 +30,7 @@ class McpToolEntry:
     description: str
     read_only_hint: bool
     path_args: tuple[str, ...] = ()
+    reaches_out: bool = False
     resource_args: tuple[str, ...] = ()
     name_args: tuple[str, ...] = ()
 
@@ -96,6 +99,7 @@ TOOL_REGISTRY: tuple[McpToolEntry, ...] = (
     ),
     McpToolEntry(
         name="auditex_google_doctor",
+        reaches_out=True,
         description="Check Google Workspace audit dependencies and target auth configuration.",
         read_only_hint=True,
         path_args=("service_account_key", "oauth_client", "token_cache"),
@@ -237,21 +241,23 @@ TOOL_REGISTRY: tuple[McpToolEntry, ...] = (
 )
 
 
-def iter_tool_specs(*, include_response: bool | None = None) -> tuple[dict[str, Any], ...]:
-    enabled = response_enabled() if include_response is None else include_response
-    return tuple(
-        entry.spec()
-        for entry in TOOL_REGISTRY
-        if enabled or entry.name not in {"auditex_list_response_actions", "auditex_run_response_action"}
-    )
+ACTIVE_TOOLS_ENV = "AUDITEX_MCP_ENABLE_ACTIVE_TOOLS"
+RESPONSE_TOOLS = frozenset({"auditex_list_response_actions", "auditex_run_response_action"})
 
 
-def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler]) -> None:
-    enabled_names = {item["name"] for item in iter_tool_specs()}
+def iter_tool_specs(*, include_response: bool | None = None, include_active: bool | None = None) -> tuple[dict[str, Any], ...]:
+    response = response_enabled() if include_response is None else include_response
+    active = (str(os.environ.get(ACTIVE_TOOLS_ENV, "")).strip().lower() in {"1", "true", "yes", "on"}
+              if include_active is None else include_active)
+    return tuple(entry.spec() for entry in TOOL_REGISTRY
+                 if (response if entry.name in RESPONSE_TOOLS
+                     else active or (entry.read_only_hint and not entry.reaches_out)))
+
+
+def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler], *, include_active: bool | None = None) -> None:
+    enabled_names = {item["name"] for item in iter_tool_specs(include_active=include_active)}
     for entry in TOOL_REGISTRY:
-        if entry.name not in enabled_names:
-            continue
-        if entry.name not in handlers:
+        if entry.name not in enabled_names or entry.name not in handlers:
             continue
         handler = handlers[entry.name]
         handler.__name__ = entry.name
