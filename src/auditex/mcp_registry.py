@@ -3,14 +3,19 @@ from __future__ import annotations
 import functools
 import inspect
 import os
-
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from .features import response_enabled
 from .mcp_paths import McpPathError, confine_handler
-from .mcp_text import SERVER_INSTRUCTIONS, TENANT_DATA_SENTENCE, fit_result, shape_result, shape_text
+from .mcp_text import (
+    SERVER_INSTRUCTIONS,
+    TENANT_DATA_SENTENCE,
+    fit_result,
+    shape_result,
+    shape_text,
+)
 
 Handler = Callable[..., dict[str, Any]]
 
@@ -206,7 +211,7 @@ TOOL_REGISTRY: tuple[McpToolEntry, ...] = (
     ),
     McpToolEntry(
         name="auditex_proof_table",
-        description="Read finding-to-evidence proof rows from a completed run bundle.",
+        description="Read finding-to-evidence proof rows; counts.proof_rows is the run-wide total and proof_rows_by_rule breaks it down by rule.",
         read_only_hint=True,
         path_args=("run_dir",),
     ),

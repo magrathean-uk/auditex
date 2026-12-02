@@ -531,3 +531,11 @@ def test_coverage_counts_only_the_rows_the_report_shows(google_run: Path, tmp_pa
     assert partial in content
     assert content.count("GWS.GMAIL.4.1v1" if fmt == "html" else "GWS\\.GMAIL\\.4\\.1v1") == 0
     assert content.count("GWS.GMAIL.4.2v1" if fmt == "html" else "GWS\\.GMAIL\\.4\\.2v1") == 1
+
+
+def test_non_ascii_label_remains_readable_on_all_report_surfaces() -> None:
+    sections = {"findings": [{"id": "group", "title": "Équipe 東京", "status": "open"}]}
+    for render in (_render_html, _render_csv, _render_markdown):
+        output = render(sections)
+        assert "Équipe 東京" in output
+        assert "open" in output

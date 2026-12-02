@@ -135,3 +135,35 @@ def test_served_tenant_label_is_shaped_as_data():
     entry = next(item for item in TOOL_REGISTRY if item.name == "auditex_list_profiles")
     result = serve_handler(entry, lambda: {"label": "Acme\u202e Ltd"})()
     assert result["label"] == "Acme<U+202E> Ltd"
+
+
+def test_server_flag_enables_active_tools(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from auditex import mcp_server
+
+    class Server:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self, **metadata):
+            def register(handler):
+                self.tools[metadata["name"]] = handler
+                return handler
+            return register
+
+        def run(self):
+            pass
+
+    server = Server()
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    monkeypatch.delenv("AUDITEX_MCP_ENABLE_ACTIVE_TOOLS", raising=False)
+    monkeypatch.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
+    monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", types.SimpleNamespace(FastMCP=object))
+    monkeypatch.setattr(mcp_server, "build_fastmcp_server", lambda *args: server)
+    monkeypatch.setattr(mcp_server, "_install_shutdown_handlers", lambda: None)
+    assert mcp_server.main(["--enable-active-tools"]) == 0
+    assert "auditex_probe_live" in server.tools
+    assert "auditex_google_doctor" in server.tools
+    assert "auditex_run_response_action" not in server.tools
