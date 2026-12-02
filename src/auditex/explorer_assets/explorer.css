@@ -214,7 +214,7 @@ select.input option { color: var(--text); background: var(--surface); }
 .sev-high { --sc: var(--sev-high); }
 .sev-medium { --sc: var(--sev-medium); }
 .sev-low { --sc: var(--sev-low); }
-.sev-info { --sc: var(--sev-info); }
+.sev-info, .sev-unknown { --sc: var(--sev-info); }
 .sev-clean { --sc: var(--ok); }
 
 /* Status word */

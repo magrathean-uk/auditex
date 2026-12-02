@@ -18,6 +18,7 @@ import base64
 import hashlib
 import html
 import json
+import math
 import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime
@@ -971,9 +972,15 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
 
     counts = {severity: sum(1 for row in findings if row["severity"] == severity) for severity in _SEVERITIES}
     open_counts = {severity: sum(1 for row in findings if row["severity"] == severity and row["status"] == "open") for severity in _SEVERITIES}
-    score = risk.get("score") if isinstance(risk.get("score"), (int, float)) else 0
-    grade = _text(risk.get("grade")) or "clean"
-    verdict, action = _verdict(grade, open_counts, findings, paths, coverage, detection, nv_areas)
+    raw_score = risk.get("score")
+    score = raw_score if type(raw_score) in (int, float) and 0 <= raw_score <= 100 and math.isfinite(raw_score) else None
+    grade = _text(risk.get("grade")) if score is not None else "unknown"
+    grade = grade if grade in (*_SEVERITIES, "clean") else "unknown"
+    if grade == "unknown":
+        verdict = "Risk is unknown because this run has no recorded risk score." if score is None else "Risk grade is unknown for this run."
+        action = "Re-run the audit to assess risk before relying on this result."
+    else:
+        verdict, action = _verdict(grade, open_counts, findings, paths, coverage, detection, nv_areas)
     mode = _text(manifest.get("mode"))
     platform = _text(manifest.get("platform") or data_handling.get("platform") or "m365")
     synthetic = bool(provenance.get("synthetic")) or _text(provenance.get("seed_kind")) == "demo"
@@ -1002,7 +1009,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
             # give the same page every time.
             for key in ("status", "checked_count", "modified_count", "missing_count", "symlink_count", "unexpected_count")
         },
-        "risk": {"score": score, "grade": grade if grade in (*_SEVERITIES, "clean") else "info"},
+        "risk": {"score": score, "grade": grade},
         "verdict": verdict,
         "action": action,
         "summary": summary,

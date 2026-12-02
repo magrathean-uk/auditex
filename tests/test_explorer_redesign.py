@@ -322,3 +322,22 @@ def test_explorer_speaks_the_report_register_language() -> None:
     assert "font-size: var(--fs-metric);" in rules[".ax-tile .val .v"]
     assert "font-size: var(--fs-body);" in rules[".ax-tile .val .u"] and "color: var(--text-2);" in rules[".ax-tile .val .u"]
     assert "user-select: all;" in rules[".ax-objs li"]
+
+
+def test_legacy_run_without_risk_is_unknown_and_recorded_clean_stays_clean(tmp_path: Path) -> None:
+    run_dir = tmp_path / "legacy"
+    run_dir.mkdir()
+    (run_dir / "run-manifest.json").write_text('{}', encoding="utf-8")
+
+    run = build_explorer_data(run_dir)
+    embedded = _embedded(render_explorer_html(run))["runs"][0]
+
+    assert embedded["risk"] == {"score": None, "grade": "unknown"}
+    assert embedded["verdict"] == "Risk is unknown because this run has no recorded risk score."
+
+    reports = run_dir / "reports"
+    reports.mkdir()
+    (reports / "report-pack.json").write_text(
+        '{"summary": {"risk": {"score": 0, "grade": "clean"}}}', encoding="utf-8"
+    )
+    assert build_explorer_data(run_dir)["risk"] == {"score": 0, "grade": "clean"}
