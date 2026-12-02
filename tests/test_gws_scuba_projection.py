@@ -2382,3 +2382,34 @@ def test_r1b_an_ou_label_with_edge_whitespace_keeps_its_failing_event(tmp_path: 
     assert control[2]["GWS.GMAIL.16.1v1"] == "not_met"
     sample = _r1b_sample(("Sales", "Sales\u2028"), event_unit=unit, named_root=label == "name")
     _r1b_same(control, _r1b_run(tmp_path / "planted", sample, live=live))
+
+
+def _r1b_users(sample: dict, change) -> dict:
+    change(sample["google_directory"]["users"]["value"])
+    return sample
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["offline", "live"])
+@pytest.mark.parametrize("plant", [
+    lambda users: users[3].update(id="u-user"),                       # two different accounts share one id
+    lambda users: users[3].update(primaryEmail="USER@example.com"),   # two accounts share an address (case aside)
+    lambda users: users[2].update(id="u-admin"),                      # a privileged account repeats the admin's id
+], ids=["repeated-id", "repeated-address", "repeated-admin-id"])
+def test_r1b_colliding_user_keys_are_a_visible_gap(tmp_path: Path, live, plant) -> None:
+    # The projection cannot tell such accounts apart (whose roles, whose OU, whose memberships), so it withholds the
+    # admin checks. That refusal must reach the run: a google_directory users collector issue and exit 1, never
+    # exit 0 with COMMONCONTROLS.6.1 or 6.2 quietly not_assessed.
+    control = _r1b_run(tmp_path / "control", _r1b_sample(), live=live)
+    planted = _r1b_run(tmp_path / "planted", _r1b_users(_r1b_sample(), plant), live=live)
+    _r1b_gap(control, planted, "google.collector_issue:google_directory:users")
+
+
+@pytest.mark.parametrize("live", [False, True], ids=["offline", "live"])
+@pytest.mark.parametrize("position", [0, 2], ids=["super-admin", "delegated-admin"])
+def test_r1b_an_identical_repeated_user_row_changes_no_verdict(tmp_path: Path, live, position) -> None:
+    # The normaliser keeps an identical repeat once (R2); the projection agrees, so the replayed row proves the same
+    # count and inventory as the read without it.
+    control = _r1b_run(tmp_path / "control", _r1b_sample(), live=live)
+    planted = _r1b_run(tmp_path / "planted", _r1b_users(
+        _r1b_sample(), lambda users: users.append(copy.deepcopy(users[position]))), live=live)
+    _r1b_same(control, planted)
