@@ -668,3 +668,31 @@ def test_every_unreachable_cell_cites_a_rule_line_that_exists() -> None:
         if not ok:
             unexplained.append(entry["cell"])
     assert unexplained == []
+
+
+def test_parallel_shards_never_read_a_half_written_run_header(tmp_path) -> None:
+    # Shards of one provider start together and share run-<provider>.json; one must never read it while another is
+    # still writing it (seen as "Expecting value: line 1 column 1" on a 10-shard replay).
+    import threading
+
+    header = {"spec": {"seed": 6101}, "builders": {f"section-{i}": "x" * 64 for i in range(20000)}}
+    errors: list[str] = []
+    for attempt in range(8):
+        held = tmp_path / f"run-{attempt}.json"
+        start = threading.Barrier(16)
+
+        def shard(held: Path = held, start: threading.Barrier = start) -> None:
+            start.wait()
+            try:
+                cli._hold_header(held, header)
+            except Exception as exc:  # noqa: BLE001 - every failure is the finding
+                errors.append(f"{type(exc).__name__}: {exc}")
+
+        threads = [threading.Thread(target=shard) for _ in range(16)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert json.loads(held.read_text(encoding="utf-8")) == header
+    assert errors == []
+    assert sorted(path.name for path in tmp_path.iterdir()) == [f"run-{i}.json" for i in range(8)]

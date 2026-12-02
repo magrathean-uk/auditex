@@ -18,10 +18,12 @@ Exit codes: 0 done; 1 ``report --strict`` found an open item; 2 unusable input.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -149,6 +151,29 @@ def _json_write(path: Path, document: Any) -> None:
     path.write_text(json.dumps(document, sort_keys=True, indent=1) + "\n", encoding="utf-8")
 
 
+def _hold_header(held: Path, header: dict[str, Any]) -> None:
+    """Write the sweep's run header, or check the one already there names the same spec, pins, pools and builders.
+
+    Shards of one provider start together and share this file, so it appears whole or not at all: written to a
+    private temporary first, then claimed with a hard link, which fails if another shard got there first."""
+    if not held.exists():
+        fd, temporary = tempfile.mkstemp(prefix=f".{held.name}.", suffix=".tmp", dir=held.parent)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write((json.dumps(header, sort_keys=True, indent=1) + "\n").encode("utf-8"))
+            try:
+                os.link(temporary, held)
+            except FileExistsError:
+                pass
+            except OSError:  # storage without hard links: an atomic replace, same bytes from every shard
+                os.replace(temporary, held)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temporary)
+    if json.loads(held.read_text(encoding="utf-8")) != header:
+        raise SweepError("this sweep directory holds a run with another spec, pins, pools or builders")
+
+
 def run_command(args: argparse.Namespace) -> int:
     raw, spec = load_spec(args.spec, args.provider)
     shard, shards = parse_shard(args.shard)
@@ -160,12 +185,7 @@ def run_command(args: argparse.Namespace) -> int:
     backends = make_backends(args.provider, spec, args)
     header = {"spec": raw, "pins": pins(), "pool_id": pools.digest(), "builders": builders}
     args.out.mkdir(parents=True, exist_ok=True)
-    held = args.out / f"run-{args.provider}.json"
-    if held.exists():
-        if json.loads(held.read_text(encoding="utf-8")) != header:
-            raise SweepError("this sweep directory holds a run with another spec, pins, pools or builders")
-    else:
-        _json_write(held, header)
+    _hold_header(args.out / f"run-{args.provider}.json", header)
     shard_dir = args.out / args.provider / f"shard-{shard}-of-{shards}"
     if shard_dir.exists() and any(shard_dir.iterdir()):
         raise SweepError("the shard directory is not empty")
