@@ -2439,3 +2439,68 @@ def test_the_duplicate_user_check_is_linear_in_the_user_count() -> None:
     started = time.perf_counter()
     assert user_read_malformed({"users": {"value": rows}}) is False
     assert time.perf_counter() - started < 5
+
+
+# --- 2.1.3 acceptance (W19): the three controls the tagged release hid behind not_assessed ------------------------
+
+_W19_POLICIES = ("GWS.ASSUREDCONTROLS.1.1v1", "GWS.COMMONCONTROLS.6.1v1", "GWS.COMMONCONTROLS.6.2v1")
+_W19_EXTERNAL_SSO = ('"ssoMode": "SSO_OFF"', '"ssoMode": "SAML_SSO"')  # the root unit's admins sign in through a third party
+
+
+def _w19_replay(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, dict[str, tuple[str, str]], list]:
+    """Replay the shipped sample with the root unit on third-party SSO plus the given substitutions; the exit code,
+    overall status, the (verdict, reason code) of each of the three controls and the identity coverage gaps."""
+    from auditex.rule_assessment import assess_run
+    from azure_tenant_audit.scuba_assessment import value_rule_verdict
+
+    text = SHIPPED.read_text()
+    for old, new in (_W19_EXTERNAL_SSO, *changes):
+        assert old in text, old
+        text = text.replace(old, new)
+    tmp_path.mkdir()
+    sample = tmp_path / "sample.json"
+    sample.write_text(text)
+    rc = run_google_offline(sample_path=sample, out=tmp_path / "out", tenant_name="ci", run_name="google",
+                            domain="example.com", customer_id=None, as_of=datetime(2026, 11, 11, tzinfo=UTC))
+    run = tmp_path / "out" / "ci-google"
+    rows = {row["policy_id"]: row for row in assess_run(run)["policies"]}
+    controls = {policy: (value_rule_verdict(rows[policy]), rows[policy]["rule_precheck"]["reason_code"])
+                for policy in _W19_POLICIES}
+    manifest = load(run, "run-manifest.json")
+    gaps = [(gap["surface"], gap["status"], gap["collectors"]) for gap in manifest["coverage_gaps"]]
+    return rc, manifest["overall_status"], controls, gaps
+
+
+@pytest.mark.parametrize("changes", [
+    (),
+    _ou_name("Sa\\u2069les"),                                       # bidi isolate in an OU name
+    (('"u-admin"', '"u-ad\\u061cmin"'),),                           # Arabic letter mark in the super admin's id
+    (("delegated@example.com", "dele\\u200bgated@example.com"),),  # zero-width space in a delegated admin's address
+], ids=["plain", "ou-bidi", "id-alm", "email-zwsp"])
+def test_w19_an_eligible_negative_stays_negative_for_the_three_controls(tmp_path: Path, changes) -> None:
+    rc, status, controls, gaps = _w19_replay(tmp_path / "run", *changes)
+    assert (rc, status, gaps) == (0, "ok", [])
+    assert {policy: verdict for policy, (verdict, _) in controls.items()} == {
+        "GWS.ASSUREDCONTROLS.1.1v1": "not_met",
+        "GWS.COMMONCONTROLS.6.1v1": "not_met",
+        "GWS.COMMONCONTROLS.6.2v1": "not_met",
+    }
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    ((('"u-admin"', '""'),), {                                      # the super admin's id is empty: no usable join
+        "GWS.ASSUREDCONTROLS.1.1v1": ("not_met", "unit_violates"),
+        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unusable_section_shape"),
+        "GWS.COMMONCONTROLS.6.2v1": ("not_assessed", "data_unavailable_user_read_incomplete"),
+    }),
+    (_ou_name("Sales/.."), {                                         # a dot-dot OU path: no usable unit tree
+        "GWS.ASSUREDCONTROLS.1.1v1": ("not_assessed", "data_unavailable_policy_read_incomplete"),
+        "GWS.COMMONCONTROLS.6.1v1": ("not_assessed", "data_unusable_section_shape"),
+        "GWS.COMMONCONTROLS.6.2v1": ("not_assessed", "data_unavailable_user_read_incomplete"),
+    }),
+], ids=["empty-admin-id", "dot-dot-ou"])
+def test_w19_an_unusable_join_records_its_gap_for_the_three_controls(tmp_path: Path, changes, expected) -> None:
+    rc, status, controls, gaps = _w19_replay(tmp_path / "run", *changes)
+    assert (rc, status) == (1, "partial")
+    assert gaps == [("identity", "partial", ["google_directory"])]
+    assert controls == expected
