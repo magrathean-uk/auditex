@@ -1074,7 +1074,7 @@ def test_contextual_google_policy_fields_survive_in_their_own_setting() -> None:
     assert [item["value"] for item in redacted] == [{"region": "EUROPE"}, {"securityUpdate": "APPLY_TO_IMPACTED_FILES"}]
 
 
-def test_unreleased_breach_sweep_is_not_a_structural_field() -> None:
-    assert "breachsweep" not in redaction._D5_FIELD_NAMES
+def test_released_breach_sweep_is_a_structural_field() -> None:
+    assert "breachsweep" in redaction._D5_FIELD_NAMES
     assert "breached" in redaction._D5_FIELD_NAMES
     assert "breaches" in redaction._D5_FIELD_NAMES
