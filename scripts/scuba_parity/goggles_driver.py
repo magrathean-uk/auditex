@@ -124,15 +124,19 @@ def run_provider(sample: dict, *, checkout: Path, python: Path, timeout: int = 6
     return run_providers([sample], checkout=checkout, python=python, timeout=timeout)[0]
 
 
-def evaluate_rego(opa: Path, checkout: Path, providers: list[dict]) -> list[dict[str, list[dict]]]:
-    """Upstream Rego rows per product for each provider dict, through S0's batched OPA runner."""
+def evaluate_rego(opa: Path, checkout: Path, providers: list[dict], *,
+                  now_ns: int | None = None) -> list[dict[str, list[dict]]]:
+    """Upstream Rego rows per product for each provider dict, through S0's batched OPA runner; ``now_ns`` is the
+    instant Commoncontrols.rego's ``Today`` reads (the spec's as-of, so the 2SV enforcement date does not move with the
+    wall clock)."""
     from scuba_parity.opa_batch import evaluate
 
     rego = Path(checkout) / "scubagoggles" / "rego"
     rows: list[dict[str, list[dict]]] = [{} for _ in providers]
     for product in PRODUCTS:
         name = product.capitalize() + ".rego"
-        for index, product_rows in enumerate(evaluate(opa, product, [rego / name, rego / "Utils.rego"], providers)):
+        for index, product_rows in enumerate(evaluate(opa, product, [rego / name, rego / "Utils.rego"], providers,
+                                                               now_ns=now_ns)):
             rows[index][product] = product_rows
     return rows
 

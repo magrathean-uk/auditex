@@ -381,7 +381,8 @@ def test_goggles_rego_fault_falls_back_per_tenant_without_rerunning_the_driver(m
         runs.append(len(samples))
         return [{"tenant": s["n"]} for s in samples]
 
-    def evaluate_rego(opa, checkout, providers):
+    def evaluate_rego(opa, checkout, providers, now_ns=None):
+        assert now_ns is None  # gws_upstream passes the clock it was built with
         if any(p["tenant"] == 3 for p in providers):
             raise RuntimeError(CONFLICT)
         return [{"chat": [{"PolicyId": P1, "RequirementMet": True, "Criticality": "Shall", "ReportDetails": "ok"}]}
@@ -587,3 +588,28 @@ def test_gws_marks_an_unread_event_section_model_only() -> None:
     sections = {"gws_setting_events": {"collection_status": "not_collected"}}
     assert sweep.gws_model_only(sections, {}) == {"gws_setting_events"}
     assert sweep.gws_model_only({"gws_setting_events": {"complete": True, "events": []}}, {}) == frozenset()
+
+
+def test_unreachable_list_loads_cells_with_reasons_and_flags_a_hit_listing() -> None:
+    from scuba_parity import coverage
+    cell = "GWS.CALENDAR.1.1v1|not_assessed/data_unusable_setting_value"
+    assert coverage.load_unreachable({"cells": [{"cell": cell, "reason": "settings.py:1 - why"}]}) == [cell]
+    assert coverage.load_unreachable([cell]) == [cell]
+    for bad in ({"cells": [{"cell": cell}]}, {"cells": [cell, cell]}, ["GWS.CALENDAR.1.1v1|bogus"], {"cells": 3}):
+        with pytest.raises(ValueError):
+            coverage.load_unreachable(bad)
+    catalogue = {"GWS.CALENDAR.1.1v1": {"met/no_unit_violates", "not_assessed/data_unusable_setting_value"}}
+    cells = {"GWS.CALENDAR.1.1v1": {"met/no_unit_violates": {"pass": {"agree": 60}}}}
+    result = coverage.cell_coverage(cells, catalogue, [cell])
+    assert result["cells_unhit"] == [] and result["cells_unreachable_hit"] == []
+    cells["GWS.CALENDAR.1.1v1"]["not_assessed/data_unusable_setting_value"] = {"pass": {"documented_divergence": 2}}
+    assert coverage.cell_coverage(cells, catalogue, [cell])["cells_unreachable_hit"] == [cell]
+
+
+def test_shipped_unreachable_list_is_valid_and_names_catalogue_cells() -> None:
+    from scuba_parity import coverage
+    path = ROOT / "scripts" / "scuba-parity-unreachable.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    cells = coverage.load_unreachable(document)
+    known = {f"{p}|{c}" for provider in ("m365", "gws") for p, cs in coverage.catalogue_cells(provider).items() for c in cs}
+    assert set(cells) <= known

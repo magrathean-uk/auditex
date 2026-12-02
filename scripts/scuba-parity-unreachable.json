@@ -1,0 +1,4 @@
+{
+  "description": "SCuBA parity sweep: catalogue cells no input a real collector or ScubaGear export writes can reach, each with the rule line that cannot produce it. Read by scuba-parity-sweep.py report --unreachable; a listed cell a judgement hits is reported as cells_unreachable_hit.",
+  "cells": []
+}
