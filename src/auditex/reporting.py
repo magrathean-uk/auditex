@@ -5284,6 +5284,7 @@ def preview_report(
     findings_available = (isinstance(pack_findings, list) and all(isinstance(row, Mapping) for row in pack_findings)) or (
         isinstance(finding_data, list) and all(isinstance(row, Mapping) for row in finding_data)
     )
+    findings_available = findings_available and RunBundle(run_path).unreadable_finding_source() is None
     renderers = {
         "json": _render_json,
         "md": functools.partial(_render_markdown, policy_heading=heading),

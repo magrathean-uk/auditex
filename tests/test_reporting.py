@@ -823,3 +823,16 @@ def test_html_finding_evidence_keys_and_times_remain_attributed() -> None:
             '<time datetime="2026-12-01T10:00:00Z">2026-12-01T10:00:00Z</time></li>') in page
     assert ('<code class="id">object</code> '
             '<time datetime="2026-12-02T10:00:00Z">2026-12-02T10:00:00Z</time></li>') in page
+
+
+def test_html_preview_malformed_findings_are_unavailable(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    report = run_dir / "reports" / "report-pack.json"
+    payload = json.loads(report.read_text())
+    payload["summary"].pop("finding_count")
+    payload.pop("findings")
+    report.write_text(json.dumps(payload))
+    (run_dir / "findings" / "findings.json").write_text("not json")
+    page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
+    assert '<dt class="figure-label">Findings</dt><dd class="figure-value figure-unavailable">Unavailable</dd>' in page
