@@ -764,6 +764,10 @@ def _drive_file_owned_outside(drive_file: dict[str, Any], tenant_domains: frozen
     return drive_file.get("in_shared_drive") is False and owned_outside(drive_file, tenant_domains)
 
 
+def _drive_write_like(permission: dict[str, Any]) -> bool:
+    return str(permission.get("role") or "").lower() in {"writer", "fileorganizer", "organizer", "owner"}
+
+
 def _drive_permission_record(drive_file: dict[str, Any], permission: dict[str, Any]) -> dict[str, Any]:
     permission_id = str(
         permission.get("id")
@@ -1689,6 +1693,10 @@ def build_google_findings(
         if _drive_file_owned_outside(drive_file, drive_tenant_domains):
             # Someone else's file the subject can see: its sharing is that owner's, not the tenant's exposure.
             continue
+        # The ``anyone`` findings are about the file, so each rule gives one finding per file (its id is per file):
+        # two ``anyone`` permissions under one rule are one finding at the worse severity, naming every permission
+        # (GWS-R2). The other Drive rules name the principal, so they stay one finding per permission.
+        anyone: dict[bool, list[dict[str, Any]]] = {}
         for permission in drive_file.get("permissions") or []:
             if not isinstance(permission, dict):
                 continue
@@ -1696,29 +1704,7 @@ def build_google_findings(
             role = str(permission.get("role") or "").lower()
             write_like = role in {"writer", "fileorganizer", "organizer", "owner"}
             if permission_type == "anyone" and role in {"reader", "commenter", "writer", "fileorganizer", "organizer"}:
-                allow_file_discovery = permission.get("allowFileDiscovery") is True
-                findings.append(
-                    _finding(
-                        rule_id="google.drive_public_discoverable" if allow_file_discovery else "google.drive_anyone_with_link",
-                        title="Drive file is publicly discoverable" if allow_file_discovery else "Drive file is available to anyone with the link",
-                        severity="high" if write_like else "medium",
-                        category="collaboration",
-                        collector="google_drive_posture",
-                        section="google_drive_files",
-                        record=drive_file,
-                        description=(
-                            "A Google Drive item is exposed to anyone and can be discovered without a pre-shared link."
-                            if allow_file_discovery
-                            else "A Google Drive item grants access to anyone with the link."
-                        ),
-                        remediation=(
-                            "Disable public discoverability and restrict access to approved users or groups."
-                            if allow_file_discovery
-                            else "Remove public link permissions or document a time-bound exception."
-                        ),
-                        returned_value={"name": drive_file.get("name"), "permission": permission},
-                    )
-                )
+                anyone.setdefault(permission.get("allowFileDiscovery") is True, []).append(permission)
             if permission_type in {"user", "group"} and _external_email(permission.get("emailAddress"), internal_domains):
                 findings.append(
                     _finding(
@@ -1764,6 +1750,34 @@ def build_google_findings(
                         returned_value={"name": drive_file.get("name"), "permission": permission},
                     )
                 )
+        for allow_file_discovery, permissions in anyone.items():
+            # The first permission at the worst severity is the one named; every one is listed when there are several.
+            worst = next((item for item in permissions if _drive_write_like(item)), permissions[0])
+            returned_value: dict[str, Any] = {"name": drive_file.get("name"), "permission": worst}
+            if len(permissions) > 1:
+                returned_value["permissions"] = permissions
+            findings.append(
+                _finding(
+                    rule_id="google.drive_public_discoverable" if allow_file_discovery else "google.drive_anyone_with_link",
+                    title="Drive file is publicly discoverable" if allow_file_discovery else "Drive file is available to anyone with the link",
+                    severity="high" if _drive_write_like(worst) else "medium",
+                    category="collaboration",
+                    collector="google_drive_posture",
+                    section="google_drive_files",
+                    record=drive_file,
+                    description=(
+                        "A Google Drive item is exposed to anyone and can be discovered without a pre-shared link."
+                        if allow_file_discovery
+                        else "A Google Drive item grants access to anyone with the link."
+                    ),
+                    remediation=(
+                        "Disable public discoverability and restrict access to approved users or groups."
+                        if allow_file_discovery
+                        else "Remove public link permissions or document a time-bound exception."
+                    ),
+                    returned_value=returned_value,
+                )
+            )
 
     for shared_drive in _records(normalized_snapshot, "google_shared_drives"):
         restrictions = shared_drive.get("restrictions") if isinstance(shared_drive.get("restrictions"), dict) else {}

@@ -683,7 +683,7 @@ def _write_google_bundle(
     evidence_paths.extend(f"normalized/{name}.json" for name in ["capability_matrix", "coverage_ledger", *normalized_snapshot.keys()])
     overall_status = "partial" if diagnostics or any(str(row.get("status")) not in {"ok", "skipped"} for row in result_rows) else "ok"
     privacy = build_privacy_block(safe_for_external_llm=False)
-    write_provider_bundle(
+    finalized = write_provider_bundle(
         writer=writer,
         plan=ProviderFinalizePlan(
             tenant_name=config.tenant_name,
@@ -727,6 +727,13 @@ def _write_google_bundle(
             doh_endpoint=doh_endpoint,
         ),
     )
+    validation = finalized.get("validation") if isinstance(finalized, dict) else None
+    if not isinstance(validation, dict) or validation.get("valid") is not True:
+        # A bundle that fails its own contract is not a usable audit (a customer pack refuses it), so the run is
+        # never reported as a success, whatever the collectors said. Only the fixed issue codes are logged.
+        codes = sorted({str(item.get("code")) for item in (validation or {}).get("issues") or [] if isinstance(item, dict)})
+        LOG.error("The run bundle failed its contract validation (%s); see validation.json.", ", ".join(codes) or "unknown")
+        return 1
     return 1 if overall_status == "partial" else 0
 
 
@@ -895,6 +902,9 @@ def run_google_offline(
         stale_device_days=stale_device_days,
     ), ids)
     writer = AuditWriter(out, tenant_name=config.tenant_name, run_name=config.run_name)
+    # Tenant text is made valid once, here, as the live run does for each collector payload: a lone UTF-16 surrogate
+    # becomes U+FFFD before any id, record key, finding id or evidence ref is derived from it, so they all agree.
+    sample = writer.valid_text(sample)
     writer.log_event(
         "run.started",
         "Google Workspace offline run started",
