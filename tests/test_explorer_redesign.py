@@ -249,22 +249,6 @@ def test_explorer_assets_ship_as_package_data() -> None:
         assert any(Path(name).match(Path(pattern).name) and pattern.startswith("explorer_assets/") for pattern in patterns), name
 
 
-def test_barlow_fonts_are_embedded_and_allowed_only_as_data(tmp_path) -> None:  # noqa: ANN001
-    from pathlib import Path as _Path
-
-    from auditex.explorer import write_explorer
-    from azure_tenant_audit.cli import run_offline
-
-    sample = _Path(__file__).resolve().parents[1] / "examples" / "sample_audit_bundle" / "known_bad_result.json"
-    assert run_offline(sample, tmp_path, "demo", "fonts") == 0
-    page = write_explorer(tmp_path / "demo-fonts", tmp_path / "page.html").read_text(encoding="utf-8")
-
-    assert page.count("@font-face") == 6
-    assert "font-family:'Barlow Condensed'" in page and "font/woff2;base64," in page
-    assert "font-src data:" in page
-    assert "fonts.googleapis" not in page and "fonts.gstatic" not in page
-
-
 def test_the_demo_judges_its_devices_as_of_the_snapshot_date_not_today(tmp_path: Path) -> None:
     from datetime import datetime
 

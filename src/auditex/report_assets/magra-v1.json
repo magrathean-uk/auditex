@@ -1,0 +1,66 @@
+{
+  "name": "magra-v1",
+  "version": 1,
+  "source": {
+    "repository": "magrathean",
+    "path": "design/magra/tokens.json",
+    "commit": "8f06d4a9414dfae10c16da647b05aa0f1fa51b88",
+    "sha256": "8b7d069f3c15ca1bd06561ead1c824f2b22e7a8605e02a79961c2653dcf3e157"
+  },
+  "product": {
+    "name": "Auditex",
+    "extensions": {
+      "accent": "Auditex product accent (the magra.config.json accent slot): the explorer's existing blue, 6.47:1 on bg light, 8.85:1 on bg dark.",
+      "success": "magra's brand green kept for met/ok, because magra maps success to the accent and the Auditex accent is not green.",
+      "font-mono": "Identifiers, commands and evidence paths; magra-v1 has no monospace family."
+    },
+    "note": "Values are copied from the pinned magra tokens.json except the names under extensions. magra's sans family is the system font stack, so no font file is shipped or fetched."
+  },
+  "color": {
+    "bg": {"light": "#ffffff", "dark": "#151922"},
+    "surface": {"light": "#ffffff", "dark": "#1c222d"},
+    "text": {"light": "#202b3d", "dark": "#f1f4f8"},
+    "text-2": {"light": "#59677a", "dark": "#b5c0ce"},
+    "text-3": {"light": "#667182", "dark": "#8996a7"},
+    "accent": {"light": "#416180", "dark": "#94bce3"},
+    "success": {"light": "#038008", "dark": "#5bd88a"},
+    "info": {"light": "#1f6f86", "dark": "#7cc7dc"},
+    "warning": {"light": "#8c5200", "dark": "#ffb847"},
+    "danger": {"light": "#b81c17", "dark": "#ff736b"},
+    "border-strong": {"light": "rgba(0, 0, 0, .14)", "dark": "rgba(255, 255, 255, .16)"},
+    "rule": "{border-strong}",
+    "frame": {"light": "#f2f8fa", "dark": "#0e151a"},
+    "tint-accent": "color-mix(in srgb, {accent} 10%, transparent)",
+    "focus-ring": "{text-2}",
+    "sign-in-ground": "#070b16",
+    "sign-in-ink": "#f3f5fa",
+    "sign-in-ink-2": "#a9b4cb"
+  },
+  "tokens": {
+    "font-sans": "system-ui, -apple-system, \"Segoe UI\", sans-serif",
+    "font-mono": "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Consolas, \"Liberation Mono\", monospace",
+    "s1": "4px",
+    "s2": "8px",
+    "s3": "12px",
+    "s4": "16px",
+    "s6": "24px",
+    "s8": "32px",
+    "rule-w": "1px",
+    "focus-w": "2px",
+    "fs-title": "1.75rem",
+    "lh-title": "2.125rem",
+    "fs-body": ".875rem",
+    "lh-body": "1.25rem",
+    "fs-caption": ".75rem",
+    "lh-caption": "1rem",
+    "fw-regular": "400",
+    "fw-semibold": "600",
+    "track-title": "-.02em",
+    "track-section": "-.01em",
+    "dur-ack": "200ms",
+    "dur-swap": "300ms",
+    "dur-reduce": "120ms",
+    "ease-out": "cubic-bezier(0, 0, .58, 1)",
+    "ease-snappy": "cubic-bezier(.22, 1, .36, 1)"
+  }
+}

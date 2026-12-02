@@ -78,6 +78,7 @@ from azure_tenant_audit.waivers import (
     is_accepted_status,
 )
 
+from . import report_tokens
 from .google_workspace.customer_id import legacy_google_customer_ids
 from .run_bundle import RunBundle, summarize_recomputed_validation
 
@@ -4201,11 +4202,8 @@ def _csv_value(value: Any) -> str:
     return display_text(value)
 
 
-_HTML_STYLE = (
-    "<style>body{font-family:system-ui,sans-serif;margin:2rem;line-height:1.4}table{border-collapse:collapse;width:100%;"
-    "margin:1rem 0}th,td{border:1px solid #ccc;padding:.45rem;text-align:left;vertical-align:top}pre{white-space:pre-wrap;"
-    "background:#f6f6f6;padding:1rem;overflow:auto}</style>"
-)
+# The shared magra-v1 tokens and the report rules that name them, inlined: the page fetches nothing.
+_HTML_STYLE = f"<style>\n{report_tokens.report_stylesheet()}</style>"
 
 
 def _html(value: Any) -> str:

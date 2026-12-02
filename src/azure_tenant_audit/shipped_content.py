@@ -95,6 +95,30 @@ SHIPPED_CONTENT_AREAS: tuple[ShippedContentArea, ...] = (
 )
 
 
+# Files shipped inside the auditex package itself ([tool.setuptools.package-data]): the explorer
+# page assets and the report design tokens (report_assets/magra-v1.json, its derived CSS and the
+# report rules that name the tokens).
+PACKAGE_DATA: dict[str, tuple[str, ...]] = {
+    "auditex": (
+        "answer_frames.json",
+        "explorer_assets/*.css",
+        "explorer_assets/*.html",
+        "explorer_assets/*.js",
+        "explorer_assets/fonts/*.woff2",
+        "explorer_assets/fonts/*.range",
+        "explorer_assets/fonts/OFL.txt",
+        "explorer_assets/LICENSE-lucide.txt",
+        "report_assets/magra-v1.json",
+        "report_assets/magra-v1.css",
+        "report_assets/report.css",
+    ),
+}
+
+
+def package_data_manifest() -> dict[str, list[str]]:
+    return {package: list(patterns) for package, patterns in PACKAGE_DATA.items()}
+
+
 def shipped_directories() -> tuple[str, ...]:
     return tuple(area.directory for area in SHIPPED_CONTENT_AREAS)
 

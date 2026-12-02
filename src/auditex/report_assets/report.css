@@ -1,0 +1,14 @@
+/* Auditex HTML report. Names the magra-v1 tokens (magra-v1.css, embedded before this sheet);
+   no raw colour, font file or URL. The ruled-register layout is a later piece. */
+html, body { background: var(--bg); color: var(--text); }
+body { margin: 0; padding: var(--s8); font-family: var(--font-sans); font-size: var(--fs-body); line-height: var(--lh-body); font-weight: var(--fw-regular); }
+h1 { margin: 0 0 var(--s4); font-size: var(--fs-title); line-height: var(--lh-title); font-weight: var(--fw-semibold); letter-spacing: var(--track-title); }
+h2, h3 { margin: var(--s6) 0 var(--s2); font-weight: var(--fw-semibold); letter-spacing: var(--track-section); }
+a { color: var(--accent); }
+:focus-visible { outline: var(--focus-w) solid var(--focus-ring); outline-offset: var(--focus-w); }
+table { border-collapse: collapse; width: 100%; margin: var(--s4) 0; }
+th, td { border: var(--rule-w) solid var(--rule); padding: var(--s2); text-align: left; vertical-align: top; }
+th { background: var(--frame); font-weight: var(--fw-semibold); }
+pre { white-space: pre-wrap; background: var(--frame); padding: var(--s4); overflow: auto; font-family: var(--font-mono); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+code { font-family: var(--font-mono); }
+.report-disclaimer { color: var(--text-2); }

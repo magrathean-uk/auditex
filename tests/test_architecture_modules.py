@@ -27,6 +27,7 @@ _PRODUCT_DATA_LINES = {
         'installed_candidates.append(Path(data_path) / "auditex")',
         'installed_candidates.extend([Path(sys.prefix) / "auditex", Path(sys.base_prefix) / "auditex"])',
     },
+    "shipped_content.py": {'"auditex": ('},
     "versioning.py": {
         'return version("auditex")',
         'def package_user_agent(product_name: str = "auditex") -> str:',

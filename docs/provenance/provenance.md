@@ -152,13 +152,25 @@ marked `derived` and explain how the date was reached. No page text is copied.
 The run explorer (`src/auditex/explorer_assets/`) inlines SVG path data for
 23 icons from Lucide (`lucide-icons/lucide`, ISC licence, Copyright (c) Lucide
 Contributors), some simplified. The script carries an attribution comment, and
-the explorer page loads no icon font or remote asset. The explorer's
-stylesheet recreates the Industry design-system tokens (colour, type-scale,
-spacing and frame values) from the run-explorer design the owner produced in
-Claude Design for Auditex; no third-party stylesheet or code is copied. Barlow 400/600 and Barlow Condensed 600 (Copyright 2017 The Barlow
-Project Authors, SIL Open Font License 1.1) are shipped as unmodified WOFF2
-subsets from Google Fonts in `src/auditex/explorer_assets/fonts/` with their
-`OFL.txt`, and embedded as data URIs so the page makes no network requests.
+the explorer page loads no icon font or remote asset. The explorer's frame
+and control rules come from the run-explorer design the owner produced in
+Claude Design for Auditex; no third-party stylesheet or code is copied.
+
+## Report design tokens
+
+The HTML report and the run explorer take every raw design value (colour per
+theme, font stacks, spacing, type scale, motion) from one file,
+`src/auditex/report_assets/magra-v1.json`: a subset of the owner's magra-v1
+design system (`design/magra/tokens.json` in the owner's `magrathean`
+repository, pinned by commit and SHA-256 inside the file), plus three Auditex
+values it names as extensions (the product accent, the success green and a
+monospace stack). `scripts/generate-report-tokens.py` derives
+`report_assets/magra-v1.css` from it; both pages inline that CSS before their
+own rules (`report_assets/report.css`, `explorer_assets/explorer.css`), which
+name tokens only. magra's typeface is the system font stack, so no font file is
+embedded or fetched. The Barlow WOFF2 subsets in
+`src/auditex/explorer_assets/fonts/` (SIL Open Font License 1.1, with their
+`OFL.txt`) are still shipped but no longer embedded in any page.
 
 ## Limits
 

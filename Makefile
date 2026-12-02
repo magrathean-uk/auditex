@@ -105,6 +105,7 @@ release-check:
 	$(MAKE) contract-smoke
 	$(MAKE) release-archive
 	$(PYTHON) scripts/generate-rule-packs.py --check
+	$(PYTHON) scripts/generate-report-tokens.py --check
 	./scripts/oss-taint-scan.sh
 	gitleaks dir . --no-banner --redact
 
