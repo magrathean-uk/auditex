@@ -39,9 +39,15 @@ thead th { border-top: 0; border-bottom: var(--rule-w) solid var(--rule); font-s
 /* Sheet: each section opens with a rule; records sit in registers separated by hairlines. */
 main > section { border-top: var(--rule-w) solid var(--rule); margin-top: var(--s6); }
 main > section > h2 { margin: 0; padding: var(--s3) 0; }
-.register { margin: 0; }
+/* A register keeps its columns: when they need more room than the sheet, the register scrolls inside its own box
+   (a data table, the WCAG 1.4.10 exception) and the page never scrolls sideways. A labelled-facts register stays
+   full width with fixed columns, so a register nested in its cell scrolls inside that cell. Every cell keeps a
+   7rem floor, so an identifier is never squeezed to one character a line. */
+.register { margin: 0; display: block; max-width: 100%; overflow-x: auto; }
+.register.register-facts { display: table; table-layout: fixed; overflow-x: visible; }
+.register th, .register td { min-width: 7rem; }
 .register td { overflow-wrap: break-word; }
-.register thead th { white-space: nowrap; }
+.register-facts > tbody > tr > td { overflow-wrap: anywhere; }
 .register td > p:last-child { margin-bottom: 0; }
 .register-facts th[scope="row"] { width: calc(100% / 3); font-weight: var(--fw-regular); color: var(--text-2); }
 .register .register { margin: 0; }
@@ -58,10 +64,24 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .status-info { color: var(--info); }
 .status-neutral { color: var(--text-2); }
 .unavailable, .empty { color: var(--text-2); }
+.facts a { display: inline-flex; align-items: center; min-height: var(--hit); }
+
+/* Forced colours drop the lattice background that draws the rules between figures; outline each figure instead. */
+@media (forced-colors: active) {
+  .figure { outline: var(--rule-w) solid CanvasText; }
+}
 
 @media print {
   body { max-width: none; padding: 0; }
   main > section > h2 { break-after: avoid; }
   .register tr, .figure, .first-reader li { break-inside: avoid; }
   thead { display: table-header-group; }
+  /* Paper cannot scroll: every register is a table again and wraps anywhere to fit the sheet. */
+  .register, .register.register-facts { display: table; overflow-x: visible; }
+  .register th, .register td { overflow-wrap: anywhere; padding: var(--s1); min-width: 0; }
+  .register thead th, .register time { white-space: normal; }
+  /* A register of up to eight columns keeps a 5rem floor a cell (eight of them fit the A4 measure), so its
+     identifiers stay legible; wider reference registers wrap to fit the sheet. */
+  .register:not(:has(> thead > tr > th:nth-child(9))) > * > tr > * { min-width: 5rem; }
+  .facts a { min-height: 0; }
 }

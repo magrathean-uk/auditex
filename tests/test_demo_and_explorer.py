@@ -308,3 +308,21 @@ def test_explorer_keeps_fill_only_marks_visible_in_forced_colours() -> None:
     assert {".ax-area-row .bar", ".ax-sw:not(.gap)", ".ax-meter-bar span:not(.gap)", ".ax-scale-bands .mark",
             ".ax-pair .a", ".ax-ss-bar span", ".ax-signals .on", ".bars i.on"} <= filled
 
+
+def test_html_report_registers_never_widen_the_page_or_the_printed_sheet() -> None:
+    css = (ASSETS / "report_assets" / "report.css").read_text(encoding="utf-8")
+    screen, _, printed = css.partition("@media print {")
+    rules = dict(_css_rules(screen))
+
+    # A wide register scrolls inside its own box, nested ones too; labelled facts keep fixed full-width columns so a
+    # nested register scrolls inside its cell; print turns every register back into a table that wraps anywhere.
+    assert "overflow-x: auto" in rules[".register"] and "display: block" in rules[".register"]
+    assert "table-layout: fixed" in rules[".register.register-facts"]
+    # Cells keep a floor so an identifier is never squeezed to one character a line; the box scrolls instead.
+    assert "min-width: 7rem" in rules[".register th, .register td"]
+    assert "overflow-wrap: anywhere" in rules[".register-facts > tbody > tr > td"]
+    printed_rules = dict(_css_rules(printed))
+    assert "overflow-wrap: anywhere" in printed_rules[".register th, .register td"]
+    assert "min-width: 0" in printed_rules[".register th, .register td"]
+    assert "min-width: 5rem" in printed_rules[".register:not(:has(> thead > tr > th:nth-child(9))) > * > tr > *"]
+    assert "display: table" in printed_rules[".register, .register.register-facts"]
