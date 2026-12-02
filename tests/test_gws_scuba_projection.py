@@ -2413,3 +2413,29 @@ def test_r1b_an_identical_repeated_user_row_changes_no_verdict(tmp_path: Path, l
     planted = _r1b_run(tmp_path / "planted", _r1b_users(
         _r1b_sample(), lambda users: users.append(copy.deepcopy(users[position]))), live=live)
     _r1b_same(control, planted)
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_users_differing_only_in_a_boolean_versus_a_number_are_two_rows_in_either_order(flip: bool) -> None:
+    """R1 delta review: ``isAdmin: true`` and ``isAdmin: 1`` compared equal (Python ``True == 1``), so the pair counted
+    as one replayed row and the admin verdict depended on row order. Rows compare by type-sensitive content."""
+    from auditex.google_workspace.normalize import user_read_malformed
+
+    base = {"id": "u-1", "primaryEmail": "admin@example.com", "orgUnitPath": "/"}
+    rows = [dict(base, isAdmin=True), dict(base, isAdmin=1)]
+    if flip:
+        rows.reverse()
+    assert user_read_malformed({"users": {"value": rows}}) is True
+    assert user_read_malformed({"users": {"value": [dict(base, isAdmin=True), dict(base, isAdmin=True)]}}) is False
+
+
+def test_the_duplicate_user_check_is_linear_in_the_user_count() -> None:
+    """R1 delta review: the check scanned every earlier row for each user (13.4 s for 40,000 users)."""
+    import time
+
+    from auditex.google_workspace.normalize import user_read_malformed
+
+    rows = [{"id": f"u-{n}", "primaryEmail": f"user{n}@example.com", "orgUnitPath": "/"} for n in range(60000)]
+    started = time.perf_counter()
+    assert user_read_malformed({"users": {"value": rows}}) is False
+    assert time.perf_counter() - started < 5
