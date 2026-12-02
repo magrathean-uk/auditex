@@ -938,7 +938,9 @@ def test_a_manual_practice_run_file_beside_a_pack_that_never_listed_it_is_kept(
     notes = pack / "ce-plus-practice.md"
     notes.write_text("Assessor notes\n", encoding="utf-8")
 
-    assert _report(["report", "customer-pack", str(older), "--output-dir", str(pack)], capsys)[0] == 0
+    rc, _, err = _report(["report", "customer-pack", str(older), "--output-dir", str(pack)], capsys)
+    assert rc == 2
+    assert "'ce-plus-practice.md'" in err
     rc, verified, _ = _report(["report", "verify-pack", str(pack)], capsys)
 
     assert notes.read_text(encoding="utf-8") == "Assessor notes\n"

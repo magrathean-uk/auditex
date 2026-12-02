@@ -2462,12 +2462,70 @@ def _previous_generated_ce_plus_files(previous: Mapping[str, Any]) -> set[str]:
     return names
 
 
-def _prepare_pack_directory(target_dir: Path) -> None:
-    """Create the pack directory, or reuse one that is empty or holds a pack written earlier.
+def _previous_pack_paths(target_dir: Path, previous: Mapping[str, Any]) -> set[str]:
+    """Pack-relative POSIX paths the previous pack lists as its own: its manifest's generated files and copied source
+    artifacts, the lines of its ``checksums.sha256`` and the manifest itself. An absolute path an earlier version wrote
+    counts when it lies in this directory; anything else that is not a plain relative path is ignored."""
+    from pathlib import PurePosixPath
 
-    Anything else is refused: files a previous owner left would sit next to the pack's own and look like
-    part of it. A previous pack's ``source-artifacts`` are removed, so a file the new run no longer has
-    does not stay behind.
+    candidates: list[Any] = ["pack-manifest.json"]
+    for key in ("generated_files", "source_artifacts"):
+        candidates.extend(row.get("path") for row in _dict_rows(previous.get(key)))
+    checksums = target_dir / "checksums.sha256"
+    if checksums.is_file() and not checksums.is_symlink():
+        for line in checksums.read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.split(None, 1)
+            if len(parts) == 2:
+                candidates.append(parts[1].strip())
+    roots = [Path(os.path.abspath(target_dir)), target_dir.resolve()]
+    known: set[str] = set()
+    for path in candidates:
+        if not isinstance(path, str) or not path or "\x00" in path:
+            continue
+        pure = PurePosixPath(path)
+        if pure.is_absolute():
+            for root in roots:
+                try:
+                    pure = PurePosixPath(Path(path).relative_to(root).as_posix())
+                    break
+                except ValueError:
+                    continue
+            else:
+                continue
+        if ".." in pure.parts or not pure.parts:
+            continue
+        known.add(pure.as_posix())
+    return known
+
+
+def _unlisted_pack_items(target_dir: Path, known: set[str]) -> list[str]:
+    """Items in ``target_dir`` the previous pack does not list, pack-relative and sorted. A link always counts, a
+    folder counts unless it holds a listed file; nothing is followed or changed."""
+    from pathlib import PurePosixPath
+
+    folders = {parent.as_posix() for path in known for parent in PurePosixPath(path).parents if parent.parts}
+    extra: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(target_dir, followlinks=False):
+        here = Path(dirpath)
+        for name in dirnames:
+            relative = (here / name).relative_to(target_dir).as_posix()
+            if (here / name).is_symlink() or relative not in folders:
+                extra.append(relative)
+        dirnames[:] = [name for name in dirnames if (here / name).relative_to(target_dir).as_posix() not in extra]
+        for name in filenames:
+            relative = (here / name).relative_to(target_dir).as_posix()
+            if (here / name).is_symlink() or relative not in known:
+                extra.append(relative)
+    return sorted(extra)
+
+
+def _prepare_pack_directory(target_dir: Path) -> None:
+    """Create the pack directory, or reuse one that is empty or holds only a pack written earlier.
+
+    Anything else is refused before anything is changed: files a previous owner left would sit next to the pack's
+    own and look like part of it, and a file an operator added to a pack must never be lost to a rebuild. A
+    previous pack is reused only when every item in the directory is one its own manifest or checksums list; its
+    ``source-artifacts`` are then removed, so a file the new run no longer has does not stay behind.
     """
     if target_dir.is_symlink() or (target_dir.exists() and not target_dir.is_dir()):
         raise UnsafeRunFileError("output-dir")
@@ -2479,10 +2537,15 @@ def _prepare_pack_directory(target_dir: Path) -> None:
     previous = _mapping(_read_json(target_dir / "pack-manifest.json", {}))
     if previous.get("kind") != _PACK_KIND:
         raise PackOutputError("refusing to write a customer pack: destination holds other files; use a new directory")
-    # Generated files only some runs have go too, so a run without them does not inherit an earlier run's copies;
-    # only a file the previous manifest lists as generated, so notes someone added beside the pack stay (and
-    # verify-pack reports them as unexpected). Worked out before anything is removed, so a malformed entry cannot
-    # stop the rebuild half way.
+    extra = _unlisted_pack_items(target_dir, _previous_pack_paths(target_dir, previous))
+    if extra:
+        more = f" and {len(extra) - 1} more" if len(extra) > 1 else ""
+        raise PackOutputError(
+            f"refusing to write a customer pack: the existing pack folder holds '{extra[0]}'{more}, which its pack does "
+            "not list; nothing was changed. Move that out, or choose a new, empty output folder"
+        )
+    # Generated files only some runs have go too, so a run without them does not inherit an earlier run's copies.
+    # Worked out before anything is removed, so a malformed entry cannot stop the rebuild half way.
     optional = sorted(_previous_generated_ce_plus_files(previous))
     stale = target_dir / "source-artifacts"
     if stale.is_symlink():
