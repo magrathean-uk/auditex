@@ -738,7 +738,7 @@ def _product_field_names() -> set[str]:
     root = Path(__file__).resolve().parents[1]
 
     def scanned(paths: list[Path]) -> list[Path]:
-        return [path for path in paths if path.relative_to(root).as_posix() not in CE_PLUS_SOURCES]
+        return [path for path in paths if path.relative_to(root).as_posix() not in CE_PLUS_SOURCES | {"src/auditex/report_tokens.py"}]
     names: set[str] = set()
 
     def walk(node: object, schema: bool) -> None:
@@ -772,6 +772,7 @@ def _product_field_names() -> set[str]:
         # These constants describe internal state values and projection keys carried as values, not output fields.
         internal_constants = {
             "src/azure_tenant_audit/collection_markers.py": {"ReadState"},
+            "src/auditex/reporting.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
             "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},
         }.get(path.relative_to(root).as_posix(), set())
         tree.body = [statement for statement in tree.body if not ce_plus_renderer(statement)
@@ -1089,3 +1090,19 @@ def test_released_breach_sweep_is_a_structural_field() -> None:
     assert "breachsweep" in redaction._D5_FIELD_NAMES
     assert "breached" in redaction._D5_FIELD_NAMES
     assert "breaches" in redaction._D5_FIELD_NAMES
+
+
+@pytest.mark.parametrize("profile", ["shareable", "customer_pack"])
+def test_theme_words_as_person_keys_are_masked_in_json_preview(tmp_path: Path, profile: str) -> None:
+    from auditex.reporting import preview_report
+
+    root = _run(tmp_path / "run", [_user("Dark", "directory-fixture@example.invalid")], narrative="Reviewed")
+    report = root / "reports" / "report-pack.json"
+    payload = json.loads(report.read_text())
+    payload["executive_summary"]["per_reviewer"] = {"Dark": 1}
+    report.write_text(json.dumps(payload))
+    content = preview_report(run_dir=str(root), format_name="json", include_sections=["executive_summary"],
+                             profile=profile)["content"]
+    reviewers = json.loads(content)["sections"]["executive_summary"]["per_reviewer"]
+    assert "Dark" not in reviewers
+    assert list(reviewers.values()) == [1]
