@@ -151,6 +151,37 @@ sits on one side only and no row is a `disagreement` or `auditex_row_invalid` (t
 v1.8.0 report shows `MS.DEFENDER.*` as `cisa_only` and `MS.SECURITYSUITE.*` as `auditex_only`, and the Markdown
 says it is not a parity result.
 
+## Synthetic sweep and its portable evidence
+
+`scripts/scuba-parity-sweep.py` runs the same comparison at scale on generated tenants: a spec
+(`scripts/synth_tenants/specs/`) names the provider, seed, count, as-of date and mix, and every tenant regenerates
+from the spec and its index, so no tenant is ever stored. Each tenant is judged by Auditex's value rules and by the
+pinned CISA Rego (ScubaGear through batched OPA, ScubaGoggles through its driver in a network-blocked subprocess);
+lane B runs Auditex's other read path on every Nth tenant and must give the same answer.
+
+- Agreement is `agree / scored`, where `scored` is every judgement minus `manual`, `neither_decided` and the
+  documented `not_expressible` ones. Tenants whose upstream run errored, and manual policies, are not scored and are
+  reported beside the figure. A run is publishable only with 0 open items, 0 lane B differences and 0 harness
+  failures.
+- The upstream clock is pinned: every OPA call evaluates at the spec's as-of date at 12:00 UTC, the instant Auditex
+  evaluates at, and the run header records it (`upstream_clock`). Without the pin ScubaGoggles' Common Controls 2SV
+  rules read the wall clock and the same tenants give different answers on different days.
+- Cell coverage counts each (policy, verdict and reason) cell of the rule catalogue: measured (50 or more hits),
+  thin (1 to 49), unreachable by specification (listed in `scripts/scuba-parity-unreachable.json` with the rule file
+  and lines that cannot produce it from a real read; a test checks every citation exists), generator limitation
+  (reached only by a generator not on main) and insufficient coverage (none of these). An unhit cell is never
+  reported as covered.
+- A run is reproducible when two runs of the same commit, spec and pins give byte-identical shard aggregates, row
+  files, run headers and report files (timings excluded); the digest is SHA-256 over the sorted list of relative file
+  names and their SHA-256.
+
+A portable export of a sweep holds only aggregate files (summaries, combined coverage, the per-cell class table with
+its reasons), the per-file hashes of a small replay, tool pins with published checksums, the as-of date, seeds,
+selectors, exclusions, recorded compute hours with missing receipts listed separately, and a standard-library verify
+script. That script checks every hash, scans for local paths and identifiers, recomputes every ratio and class total
+from the aggregate files and, given network access, replays the small sample from the public commit and compares its
+digest. Per-tenant rows, reproducers, logs and platform paths stay out of an export.
+
 ## Plan for the real runs (not run yet)
 
 Neither tool has been run. Both runs read live tenant data: the CISA output files and the Auditex runs are live
