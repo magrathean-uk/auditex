@@ -748,7 +748,11 @@ def test_html_report_names_the_bundle_file_for_each_raw_reference_section_instea
         "api_inventory": {"calls": [{"endpoint": "/v1.0/users", "method": "GET"}]},
         "normalized": {"users": [{"id": "user-1", "display_name": "Alice"}]},
     }
-    page = _render_html(sections)
+    page = _render_html(sections, citations=[
+        {"artifact_path": "reports/report-pack.json", "reason": "Report pack sections used in this preview."},
+        {"artifact_path": "api-inventory.json", "reason": "API inventory used in this preview."},
+        {"artifact_path": "normalized/users.json", "reason": "Normalized evidence section used in this preview."},
+    ])
 
     assert ('<section><h2>Attack Paths</h2><p class="bundle-ref">In the run bundle: '
             '<code class="id">reports/report-pack.json</code> (<code class="id">attack_paths</code>)</p></section>') in page
@@ -758,7 +762,7 @@ def test_html_report_names_the_bundle_file_for_each_raw_reference_section_instea
     assert ('<section><h2>API Calls</h2><p class="bundle-ref">In the run bundle: '
             '<code class="id">api-inventory.json</code></p></section>') in page
     assert ('<section><h2>Normalized Evidence</h2><p class="bundle-ref">In the run bundle: '
-            '<code class="id">normalized/</code> (one file a collector)</p></section>') in page
+            '<code class="id">normalized/users.json</code></p></section>') in page
     for raw in ("path-1", "role:global_admin", "CIS-1.1", "/v1.0/users", "display_name"):
         assert raw not in page
     assert "<h2>Limitations</h2>" in page
@@ -782,3 +786,17 @@ def test_html_preview_distinguishes_missing_and_empty_findings_and_unknown_sourc
     (run_dir / "findings" / "findings.json").write_text("[]")
     page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
     assert '<dt class="figure-label">Findings</dt><dd class="figure-value"><span class="figure-metric">0</span>' in page
+
+
+def test_html_preview_uses_actual_bundle_reference_paths(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    (run_dir / "transport").mkdir()
+    (run_dir / "reports" / "report-pack.json").rename(run_dir / "reports" / "alternate.json")
+    (run_dir / "api-inventory.json").rename(run_dir / "transport" / "observed.json")
+    _set_manifest(run_dir, report_pack_path="reports/alternate.json", api_inventory_path="transport/observed.json")
+    (run_dir / "normalized" / "users.json").unlink()
+    page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
+    assert '<code class="id">reports/alternate.json</code> (<code class="id">attack_paths</code>)' in page
+    assert '<code class="id">transport/observed.json</code>' in page
+    assert '<section><h2>Normalized Evidence</h2><p class="bundle-ref">No file recorded in this bundle.</p></section>' in page

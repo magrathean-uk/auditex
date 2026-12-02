@@ -4467,28 +4467,28 @@ def _render_figures(selected_sections: Mapping[str, Any], *, findings_available:
 
 # Raw reference sections the HTML (and so the printed) report names rather than prints: the run bundle and the
 # explorer carry them in full. Paths are relative to the bundle, never absolute.
-_HTML_BUNDLE_REFERENCES: dict[str, tuple[str, str, str]] = {
-    "attack_paths": ("Attack Paths", "reports/report-pack.json", "attack_paths"),
-    "baseline_alignment": ("Baseline Alignment", "reports/report-pack.json", "baseline_alignment"),
-    "api_inventory": ("API Calls", "api-inventory.json", ""),
-    "normalized": ("Normalized Evidence", "normalized/", ""),
+_HTML_BUNDLE_REFERENCES = {
+    "attack_paths": ("Attack Paths", "Report pack sections used in this preview.", "attack_paths"),
+    "baseline_alignment": ("Baseline Alignment", "Report pack sections used in this preview.", "baseline_alignment"),
+    "api_inventory": ("API Calls", "API inventory used in this preview.", ""),
+    "normalized": ("Normalized Evidence", "Normalized evidence section used in this preview.", ""),
 }
 
 
-def _render_bundle_reference(key: str) -> str:
-    title, path, field = _HTML_BUNDLE_REFERENCES[key]
-    if field:
-        detail = f' (<code class="id">{_html(field)}</code>)'
-    elif path.endswith("/"):
-        detail = " (one file a collector)"
+def _render_bundle_reference(key: str, citations: Iterable[Mapping[str, Any]]) -> str:
+    title, reason, field = _HTML_BUNDLE_REFERENCES[key]
+    paths = [row.get("artifact_path") for row in citations if row.get("reason") == reason and row.get("artifact_path")]
+    if not paths:
+        detail = "No file recorded in this bundle."
     else:
-        detail = ""
-    return (f'<section><h2>{_html(title)}</h2><p class="bundle-ref">In the run bundle: '
-            f'<code class="id">{_html(path)}</code>{detail}</p></section>')
+        detail = "In the run bundle: " + ", ".join(_id_html(path) for path in paths)
+        if field:
+            detail += f' (<code class="id">{_html(field)}</code>)'
+    return f'<section><h2>{_html(title)}</h2><p class="bundle-ref">{detail}</p></section>'
 
 
 def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = None,
-                 findings_available: bool = True) -> str:
+                 findings_available: bool = True, citations: Iterable[Mapping[str, Any]] = ()) -> str:
     summary = _mapping(selected_sections.get("summary"))
     status = summary.get("overall_status")
     sections = [
@@ -4527,7 +4527,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         if key in selected_sections:
             sections.append(_render_register_section(title, selected_sections.get(key)))
     if "attack_paths" in selected_sections:
-        sections.append(_render_bundle_reference("attack_paths"))
+        sections.append(_render_bundle_reference("attack_paths", citations))
     if "summary" in selected_sections:
         sections.append(_render_key_values("Summary", summary))
     for key, title in (
@@ -4544,7 +4544,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
     if "reviewer_index" in selected_sections:
         sections.append(_render_register_section("Reviewer Index", selected_sections.get("reviewer_index")))
     if "baseline_alignment" in selected_sections:
-        sections.append(_render_bundle_reference("baseline_alignment"))
+        sections.append(_render_bundle_reference("baseline_alignment", citations))
     if "policy_explanations" in selected_sections:
         sections.append(_render_policy_explanations_html(_dict_rows(selected_sections["policy_explanations"]),
                                                          policy_heading))
@@ -4557,7 +4557,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
             sections.append(_render_register_section(title, selected_sections.get(key)))
     for key in ("api_inventory", "normalized"):
         if key in selected_sections:
-            sections.append(_render_bundle_reference(key))
+            sections.append(_render_bundle_reference(key, citations))
     if "replay_context" in selected_sections:
         sections.append(_render_key_values("Replay Context", _mapping(selected_sections.get("replay_context"))))
     if "manifest" in selected_sections:
@@ -5296,7 +5296,8 @@ def preview_report(
     if profile == PROFILE_LOCAL:
         return ids.scrub_legacy_output({
             "format": format_name,
-            "content": renderers[format_name](ids.scrub_legacy_output(selected)),
+            "content": (functools.partial(renderers[format_name], citations=citations) if format_name == "html"
+                        else renderers[format_name])(ids.scrub_legacy_output(selected)),
             "sections": list(selected.keys()),
             "citations": citations,
             "citation_summary": build_citation_summary(citations),
@@ -5339,6 +5340,8 @@ def preview_report(
     safe_citations = _settle_citations(
         {"citations": redact_output(citations, profile=profile, context=redaction), "citation_summary": None}
     )
+    if format_name == "html":
+        render = functools.partial(render, citations=safe_citations["citations"])
     content = _final_pass(
         _with_temporary_key_notice(
             _with_unmatched_names_note(render(safe_sections), format_name, redaction), format_name, redaction
