@@ -661,7 +661,8 @@ def test_html_findings_register_keeps_whole_ids_status_words_evidence_and_source
         '<td><span class="status status-warning">high</span></td>'
         '<td><span class="status status-danger">open</span></td>'
         '<td><ul class="refs"><li><code class="id">normalized/exchange_policy_objects.json</code> record '
-        '<code class="id">exchange_policy_object:Default</code></li></ul></td>'
+        '<code class="id">exchange_policy_object:Default</code> '
+        '<time datetime="2026-12-02T17:47:19.770921Z">2026-12-02T17:47:19.770921Z</time></li></ul></td>'
         '<td><time datetime="2026-12-02T17:47:19.770921Z">2026-12-02T17:47:19.770921Z</time></td></tr>'
         '<tr><td><code class="id">f-2</code></td><td><code class="id">r.two</code></td>'
         '<td><p class="row-title">No evidence row</p></td>'
@@ -811,3 +812,14 @@ def test_printed_nested_registers_stack_each_named_column() -> None:
     assert '<td data-label="execution">dry_run_only</td>' in page
     assert '<td data-label="json_pointer"><code class="id">/records/0</code></td>' in page
     assert '.register .register td::before { content: attr(data-label)' in page
+
+
+def test_html_finding_evidence_keys_and_times_remain_attributed() -> None:
+    page = _render_html({"findings": [{"id": "f", "evidence_refs": [
+        {"artifact_path": "normalized/users.json", "record_key": "object\t", "collected_at": "2026-12-01T10:00:00Z"},
+        {"artifact_path": "normalized/users.json", "record_key": "object", "collected_at": "2026-12-02T10:00:00Z"},
+    ]}]})
+    assert ('<code class="id">object&lt;U+0009&gt;</code> '
+            '<time datetime="2026-12-01T10:00:00Z">2026-12-01T10:00:00Z</time></li>') in page
+    assert ('<code class="id">object</code> '
+            '<time datetime="2026-12-02T10:00:00Z">2026-12-02T10:00:00Z</time></li>') in page

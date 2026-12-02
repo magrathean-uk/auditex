@@ -4337,11 +4337,12 @@ def _evidence_refs_html(item: Mapping[str, Any]) -> tuple[str, str]:
     refs, times = [], []
     for ref in _dict_rows(item.get("evidence_refs")):
         artifact = _text(ref.get("artifact_path")).strip()
-        record = _text(ref.get("record_key")).strip()
+        record = _text(ref.get("record_key"))
+        collected = _text(ref.get("collected_at")).strip()
         if artifact or record:
             text = _id_html(artifact) if artifact else _unavailable("Artifact not recorded")
-            refs.append(f"<li>{text}{f' record {_id_html(record)}' if record else ''}</li>")
-        collected = _text(ref.get("collected_at")).strip()
+            stamp = f" {_time_html(collected)}" if collected else ""
+            refs.append(f"<li>{text}{f' record {_id_html(record)}' if record else ''}{stamp}</li>")
         if collected and collected not in times:
             times.append(collected)
     for key in ("collected_at", "observed_at"):
