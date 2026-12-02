@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import functools
 import inspect
+import json
 import os
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from .features import response_enabled
-from .mcp_paths import McpPathError, confine_handler
+from .mcp_paths import McpPathError, confine_handler, mcp_root
 from .mcp_text import (
     SERVER_INSTRUCTIONS,
     TENANT_DATA_SENTENCE,
+    TENANT_TEXT_PATHS,
     fit_result,
     shape_result,
     shape_text,
@@ -270,6 +273,11 @@ class McpToolError(RuntimeError):
     """A tool error whose message carried text that shaping changed; the client receives the shaped message."""
 
 
+def _is_paging_argument(name: str) -> bool:
+    normalised = name.lower().replace("_", "")
+    return "page" in normalised or "cursor" in normalised or normalised in {"offset", "limit", "continuationtoken"}
+
+
 def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
     """The handler as the MCP client calls it: arguments confined (``mcp_paths``), the result shaped (``mcp_text``).
 
@@ -280,7 +288,7 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
     """
     confined = confine_handler(entry, handler)
     signature = inspect.signature(confined)
-    pageable = entry.read_only_hint
+    pageable = entry.read_only_hint and not entry.reaches_out
 
     @functools.wraps(confined)
     def served(*args: Any, **kwargs: Any) -> Any:
@@ -301,6 +309,9 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
             raise
         return fit_result(entry.name, shape_result(entry.name, result), page=page, pageable=pageable)
 
+    if not pageable:
+        parameters = [p for p in signature.parameters.values() if not _is_paging_argument(p.name)]
+        served.__signature__ = signature.replace(parameters=parameters)  # type: ignore[attr-defined]
     if pageable:
         extra = inspect.Parameter("result_page", inspect.Parameter.KEYWORD_ONLY, default=1, annotation=int)
         served.__signature__ = signature.replace(parameters=[*signature.parameters.values(), extra])  # type: ignore[attr-defined]
@@ -362,6 +373,45 @@ def client_error_text(tool: str, error: BaseException, *, known: bool = True) ->
     return _bounded(f"Error executing tool {tool}: {cause}", ERROR_MAX_CHARS)
 
 
+_HOST_PATH = re.compile(r"https?://[^\s\"'<>]+|(?<![\w/])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s\"'<>:,;()\[\]{}]+")
+_TENANT_POINTERS = frozenset(path for paths in TENANT_TEXT_PATHS.values() for path in paths)
+
+
+def _scrub_host_paths(value: Any, root: str) -> Any:
+    """Sanitise the SDK result and errors at the common client boundary."""
+    if isinstance(value, str):
+        if root != "/":
+            value = value.replace(root + "/", "").replace(root, "[host path]")
+        return _HOST_PATH.sub(lambda match: match.group() if match.group().startswith(("http://", "https://"))
+                              else "[host path]", value)
+    if isinstance(value, dict):
+        return {
+            _scrub_host_paths(k, root): (
+                [item if isinstance(item, str) and item in _TENANT_POINTERS else _scrub_host_paths(item, root) for item in v]
+                if k == "tenant_text_paths" and isinstance(v, list)
+                else _scrub_host_paths(v, root)
+            ) for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrub_host_paths(item, root) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub_host_paths(item, root) for item in value)
+    if hasattr(value, "model_copy") and hasattr(value, "text"):
+        try:
+            parsed = json.loads(value.text)
+        except (ValueError, TypeError):
+            return value.model_copy(update={"text": _scrub_host_paths(value.text, root)})
+        return value.model_copy(update={"text": json.dumps(_scrub_host_paths(parsed, root), ensure_ascii=False, indent=2)})
+    return value
+
+
+def _response_root() -> str:
+    try:
+        return str(mcp_root()).rstrip("/") or "/"
+    except Exception:
+        return "/"
+
+
 def build_fastmcp_server(fastmcp_class: type, name: str = "auditex", **settings: Any) -> Any:
     """A FastMCP server (``fastmcp_class``) whose failed calls reach the client as ``client_error_text``.
 
@@ -372,11 +422,18 @@ def build_fastmcp_server(fastmcp_class: type, name: str = "auditex", **settings:
 
     class AuditexFastMCP(fastmcp_class):  # type: ignore[misc, valid-type]
         async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+            entry = next((item for item in TOOL_REGISTRY if item.name == name), None)
+            if entry and (not entry.read_only_hint or entry.reaches_out):
+                if any(_is_paging_argument(key) for key in arguments):
+                    raise ToolError("Paging is unavailable for active tools")
+                tool = self._tool_manager.get_tool(name)
+                if tool is not None and set(arguments) - set(tool.parameters.get("properties", {})):
+                    raise ToolError("Invalid arguments for active tool")
             try:
-                return await super().call_tool(name, arguments)
+                return _scrub_host_paths(await super().call_tool(name, arguments), _response_root())
             except Exception as error:
                 known = self._tool_manager.get_tool(name) is not None
-                raise ToolError(client_error_text(name, error, known=known)) from None
+                raise ToolError(_scrub_host_paths(client_error_text(name, error, known=known), _response_root())) from None
 
     settings.setdefault("instructions", SERVER_INSTRUCTIONS)
     return AuditexFastMCP(name, **settings)
