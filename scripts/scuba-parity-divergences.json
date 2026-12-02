@@ -131,7 +131,7 @@
       "D2620": "A null powerbi_access_denied_reason beside a tenant setting row with no enabled flag: ScubaGear reads any reason but the empty string as access denied and warns that the setting cannot be evaluated (PowerBIConfig.rego:27-46), Auditex reads the setting row as unusable. The exporter writes an empty string or the denial text, and the admin API always returns enabled. Reproducers seed 7101 index 1156, 1396, 3546, 1335, 692, 1069, 2070, 1401, pass-2 spec"
     },
     "m365-followup": {
-      "D113": "MS.AAD.7.5v1 with a malformed role entry beside clean roles: ScubaGear Rego drops the malformed entry and passes; Auditex does not assess because malformed input cannot confirm met"
+      "D113": "MS.AAD.7.4v1 to 7.9v1 with a malformed role entry beside clean roles: ScubaGear Rego drops the malformed entry and passes; Auditex does not assess because malformed input cannot confirm met"
     }
   },
   "entries": [
@@ -10078,7 +10078,77 @@
       ],
       "cite": "m365-followup D113",
       "id": "D113",
+      "policy_id": "MS.AAD.7.4v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "m365-followup D113",
+      "id": "D113",
       "policy_id": "MS.AAD.7.5v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "m365-followup D113",
+      "id": "D113",
+      "policy_id": "MS.AAD.7.6v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "m365-followup D113",
+      "id": "D113",
+      "policy_id": "MS.AAD.7.7v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "m365-followup D113",
+      "id": "D113",
+      "policy_id": "MS.AAD.7.8v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "m365-followup D113",
+      "id": "D113",
+      "policy_id": "MS.AAD.7.9v1",
       "reason_codes": [
         "data_unusable_item_value"
       ]

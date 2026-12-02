@@ -130,3 +130,49 @@ def test_aad_7_5_dated_assignment_and_before_change_missing_start():
     result = assess("MS.AAD.7.5v1", sections)
     assert (result["verdict"], result["reason_code"], result["cell"], result["cited_sections"]) == (
         "not_assessed", "data_unusable_item_value", "role_field_unusable", ["privileged_roles"])
+
+
+@pytest.mark.parametrize("policy,violation", [
+    ("MS.AAD.7.4v1", "permanent"),
+    ("MS.AAD.7.6v1", "approval"),
+    ("MS.AAD.7.7v1", "assignment"),
+    ("MS.AAD.7.8v1", "activation"),
+    ("MS.AAD.7.9v1", "other_activation"),
+])
+@pytest.mark.parametrize("junk", [None, "x"])
+def test_malformed_role_cannot_confirm_clean_roles_but_violation_wins(policy, violation, junk):
+    from azure_tenant_audit.value_rules import assess
+
+    sections = deepcopy(_ROWS["T1-R2"]["input"])
+    sections["scuba_config"] = {}
+    ga = sections["privileged_roles"][0]
+    ga["Assignments"] = [{"PrincipalId": _PRINCIPAL, "EndDateTime": "dated"}]
+    labels = {"RuleSource": "role", "RuleSourceType": "Directory Role"}
+    ga["Rules"] = [
+        {"Id": "Approval_EndUser_Assignment", "Setting": {"IsApprovalRequired": True}, **labels},
+        {"Id": "Notification_Admin_Admin_Assignment", "NotificationRecipients": ["admin"], **labels},
+        {"Id": "Notification_Admin_Admin_Eligibility", "NotificationRecipients": ["admin"], **labels},
+        {"Id": "Notification_Admin_EndUser_Assignment", "NotificationType": "Email",
+         "NotificationRecipients": ["admin"], **labels},
+    ]
+    other = deepcopy(ga)
+    other["DisplayName"] = "Other role"
+    sections["privileged_roles"] = [ga, other, junk]
+    result = assess(policy, sections)
+    cited = ["privileged_roles", "scuba_config"] if policy == "MS.AAD.7.4v1" else ["privileged_roles"]
+    assert (result["verdict"], result["reason_code"], result["cell"], result["cited_sections"]) == (
+        "not_assessed", "data_unusable_item_value", "role_field_unusable", cited)
+
+    if violation == "permanent":
+        ga["Assignments"][0]["EndDateTime"] = None
+    elif violation == "approval":
+        ga["Rules"][0]["Setting"]["IsApprovalRequired"] = False
+    elif violation == "assignment":
+        ga["Rules"][1]["NotificationRecipients"] = []
+    elif violation == "activation":
+        ga["Rules"][3]["NotificationRecipients"] = []
+    else:
+        other["Rules"][3]["NotificationRecipients"] = []
+    result = assess(policy, sections)
+    assert (result["verdict"], result["reason_code"], result["cell"], result["cited_sections"]) == (
+        "not_met", "violation_found", "role_flagged", None)
