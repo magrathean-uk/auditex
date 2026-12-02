@@ -98,10 +98,11 @@ def test_malformed_baseline_exits_2_without_json(shareable_result: dict, tmp_pat
     assert "malformed baseline" in done.stderr
 
 
-def test_require_masked_fails_on_local_report() -> None:
+def test_require_masked_accepts_local_report_without_raw_reference_names() -> None:
     done = _run("--records", "400", "--profile", "local", "--require-masked")
-    assert done.returncode == 3
-    assert json.loads(done.stdout)["unmasked_name_hits"] > 0
+    assert done.returncode == 0
+    assert json.loads(done.stdout)["person_names"] == 200
+    assert json.loads(done.stdout)["unmasked_name_hits"] == 0
 
 
 def test_committed_baseline_carries_names() -> None:
