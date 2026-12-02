@@ -51,7 +51,7 @@ from .command_builders import (
 from .command_runner import run_cli_command
 from .features import response_disabled_message, response_enabled
 from .mcp_paths import McpPathError, mcp_root
-from .mcp_registry import iter_tool_specs, register_fastmcp_tools
+from .mcp_registry import build_fastmcp_server, iter_tool_specs, register_fastmcp_tools
 from .rules import list_rule_inventory
 from .run_bundle import RunBundle
 from .setup_guide import build_setup_guide
@@ -995,11 +995,13 @@ def rules_inventory(
 def _build_mcp_parser() -> argparse.ArgumentParser:
     parser = build_argument_parser(allow_abbrev=False, prog="auditex-mcp", description="Auditex MCP server.")
     parser.add_argument("--version", action="version", version=package_version_line("auditex-mcp"))
+    parser.add_argument("--enable-active-tools", action="store_true", help="Enable tools that write local files or reach services.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    include_active = None
     if argv:
         if argv[0] in {"-h", "--help", "help"}:
             _build_mcp_parser().print_help()
@@ -1008,7 +1010,8 @@ def main(argv: list[str] | None = None) -> int:
             print(package_version_line("auditex-mcp"))
             return 0
         from azure_tenant_audit.cli_guard import parse_guarded
-        parse_guarded(_build_mcp_parser(), argv)
+        if parse_guarded(_build_mcp_parser(), argv).enable_active_tools:
+            include_active = True
 
     try:
         mcp_root()
@@ -1024,8 +1027,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Install Auditex with the MCP extra: {extra_install_command('mcp')}", file=sys.stderr)
         return 2
 
-    server = FastMCP("auditex")
-    register_fastmcp_tools(server, tool_handlers())
+    server = build_fastmcp_server(FastMCP, "auditex")
+    register_fastmcp_tools(server, tool_handlers(), include_active=include_active)
     _install_shutdown_handlers()
     server.run()
     return 0

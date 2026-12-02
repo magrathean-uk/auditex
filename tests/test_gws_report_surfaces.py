@@ -20,6 +20,10 @@ from auditex.mcp_registry import TOOL_REGISTRY
 from auditex.reporting import (
     _append_policy_explanations_markdown,
     _load_policy_explanations,
+    _render_csv,
+    _render_html,
+    _render_json,
+    _render_markdown,
     _render_policy_explanations_html,
     preview_report,
     write_enterprise_handoff_pack,
@@ -40,6 +44,64 @@ DMARC_STEP = ("Correct the failing domain's SPF TXT, DKIM selector or DMARC TXT 
               "generate DKIM keys in the Admin console, then publish them in DNS.")
 NO_RULE = "Not assessed: Auditex has no rule for this policy yet."
 M365_MET = "Requirement met: a Conditional Access policy meets every condition."
+
+
+@pytest.mark.parametrize("codepoint", [*range(0x20), *range(0x7f, 0xa0), 0x61c, 0x200b, 0x200c, 0x200d,
+                                      0x200e, 0x200f, *range(0x202a, 0x202f), 0x2060,
+                                      *range(0x2066, 0x206a), 0xfeff])
+def test_group_name_controls_are_visible_on_report_surfaces(codepoint: int) -> None:
+    name = f"Group{chr(codepoint)}Name"
+    sections = {"findings": [{"id": "group", "title": name}]}
+    expected = f"U+{codepoint:04X}"
+    for render in (_render_html, _render_csv, _render_markdown):
+        output = render(sections)
+        assert expected in output
+        assert name not in output
+    assert json.loads(_render_json(sections))["sections"]["findings"][0]["title"] == name
+
+
+def test_display_escapes_are_literal_and_apply_in_structured_fields() -> None:
+    sections = {"findings": [{"id": "group", "title": "A\u202eB\u200bC",
+                              "affected_objects": ["A\x00B\u202eC"]}],
+                "limitations": [{"message": "A\x00B\u202eC"}]}
+    assert "A&lt;U+202E&gt;B&lt;U+200B&gt;C" in _render_html(sections)
+    assert "A&lt;U+202E>B&lt;U+200B>C" in _render_markdown(sections)
+    assert "A<U+202E>B<U+200B>C" in _render_csv(sections)
+    assert "A&lt;U+0000&gt;B&lt;U+202E&gt;C" in _render_html(sections)
+    assert "A<U+0000>B<U+202E>C" in _render_csv(sections)
+
+
+@pytest.mark.parametrize("codepoint", [0xE0041, 0x2063, 0x2028, 0x115F, 0x3164, 0xFE0F])
+def test_additional_invisible_characters_are_visible(codepoint: int) -> None:
+    sections = {"findings": [{"id": "group", "title": f"A{chr(codepoint)}B"}]}
+    for render in (_render_html, _render_csv, _render_markdown):
+        output = render(sections)
+        assert f"U+{codepoint:04X}" in output
+        assert chr(codepoint) not in output
+
+
+def test_html_preserves_formatter_and_multiline_text_newlines() -> None:
+    sections = {"summary": {"nested": {"value": "A\u202eB"}},
+                "limitations": [{"message": "A\u202eB"}],
+                "local_answer": {"text": "first\nsecond\u202e"}}
+    output = _render_html(sections)
+    assert '<h2>Limitations</h2><pre>[\n' in output
+    assert '<td>{\n' in output
+    assert '<h2>Local answer</h2><pre>first\nsecond&lt;U+202E&gt;</pre>' in output
+    assert "U+000A" not in output
+    row = {"policy_id": "MS.AAD.1.1v1", "verdict": "not_met",
+           "explainer": {"explanation": "Fix it.", "remediation_steps": ["first\nsecond\u202e"]}}
+    assert '<li>first\nsecond&lt;U+202E&gt;</li>' in _render_policy_explanations_html([row])
+
+
+def test_structured_keys_that_resemble_escapes_are_both_retained() -> None:
+    sections = {"executive_summary": {"nested": {"A\u202e": "hidden-row", "A<U+202E>": "shown-row"}},
+                "findings": [{"id": "x", "affected_objects": {"A\u202e": "hidden-row",
+                                                               "A<U+202E>": "shown-row"}}]}
+    for render in (_render_html, _render_csv, _render_markdown):
+        output = render(sections)
+        assert "hidden-row" in output
+        assert "shown-row" in output
 
 
 @pytest.fixture(scope="module")
@@ -469,3 +531,11 @@ def test_coverage_counts_only_the_rows_the_report_shows(google_run: Path, tmp_pa
     assert partial in content
     assert content.count("GWS.GMAIL.4.1v1" if fmt == "html" else "GWS\\.GMAIL\\.4\\.1v1") == 0
     assert content.count("GWS.GMAIL.4.2v1" if fmt == "html" else "GWS\\.GMAIL\\.4\\.2v1") == 1
+
+
+def test_non_ascii_label_remains_readable_on_all_report_surfaces() -> None:
+    sections = {"findings": [{"id": "group", "title": "Équipe 東京", "status": "open"}]}
+    for render in (_render_html, _render_csv, _render_markdown):
+        output = render(sections)
+        assert "Équipe 東京" in output
+        assert "open" in output
