@@ -10,5 +10,37 @@
   ],
   "depDirs": [
     ".venv"
-  ]
+  ],
+  "lanes": {
+    "lint": {
+      "host": "linux",
+      "cmd": "make lint",
+      "reason": "compileall plus pinned Ruff; pure Python"
+    },
+    "test": {
+      "host": "linux",
+      "cmd": "{ test -d .git || git init -q; git add -A && git -c user.name=lane -c user.email=lane@localhost commit -q --no-verify --allow-empty -m lane; } && python3 -m venv .venv && .venv/bin/pip install -q -e \".[test,google,mcp]\" pytest-xdist && .venv/bin/python -m pytest -p no:cacheprovider -q -n \"$HOSTMAN_JOBS\" --dist worksteal",
+      "reason": "full suite green on hm-build-2 on 2 Dec 2026 (several batches); needs the test, google and mcp extras; the 60k-row timing test is load-sensitive; the synced tree has no .git, and the docs-path and make dist tests need a repository"
+    },
+    "contract-smoke": {
+      "host": "linux",
+      "cmd": "make contract-smoke",
+      "reason": "rebuilds outputs/ci-contract bundle; pure Python"
+    },
+    "rule-pack-drift": {
+      "host": "linux",
+      "cmd": "python3 scripts/generate-rule-packs.py --check",
+      "reason": "deterministic generator; fails on drift"
+    },
+    "release-check": {
+      "host": "mac",
+      "cmd": "make release-check",
+      "reason": "release gate with gitleaks and release secrets stays on the Mac (AGENTS.md, hostman README); its make test step may reuse a green Linux full suite on the identical tree"
+    },
+    "acceptance": {
+      "host": "mac",
+      "cmd": "make acceptance",
+      "reason": "needs the AUDITEX_TEST_VALUE_RULE_VECTORS_V391 replay kit held in records on the Mac"
+    }
+  }
 }
