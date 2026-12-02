@@ -83,6 +83,7 @@ APPLICATIONS = {
 EVENT_KEYS = ("time", "event", "setting", "new_value", "unit", "application")
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 TIE_SHARE = 0.5  # of the boundary share: a tenant gets one tied pair
+READ_FAILED = 0.05  # of the boundary share: the events read failed
 UNRECOGNISED = "unrecognised"  # what the collector writes for a value outside the setting's vocabulary
 
 
@@ -133,6 +134,9 @@ def build_events(ctx: BuildContext) -> dict[str, Any]:
     _tie(ctx, events)
     if not_collected(ctx):
         return dict(NOT_COLLECTED)
+    if rng.random() < ctx.drawer.mix.boundary * READ_FAILED:
+        ctx.drawer.draws.append(Draw(ctx.section, "complete", "boundary", "read_failed"))
+        return {"complete": False, "window_start": start, "window_end": end, "events": []}
     return {"complete": True, "window_start": start, "window_end": end, "events": events}
 
 
@@ -223,7 +227,7 @@ def _drawn(
 
 def render_events(sections: dict[str, Any]) -> dict[str, Any]:
     section = sections["gws_setting_events"]
-    if unread(section):
+    if unread(section) or (section.get("complete") is False and section.get("events") == []):
         return {"google_setting_events": {"settingEvents": {"error": "Forbidden", "error_class": "insufficient_permissions"}}}
     domain = sections["gws_directory"]["domain"]
     units = set(sections["gws_tenant"]["org_units"])

@@ -28,6 +28,7 @@ from typing import Any
 
 from ..core import new_guid
 from .draw import Drawer
+from .m365_exo import droppable, scuba_config
 from .model import REGISTRY, BuildContext
 from .mutators import MISSING
 from .pools import REPO, Pools
@@ -443,7 +444,7 @@ def register() -> None:
         if section == "tenant_id":
             REGISTRY.register("m365", section, _tenant_id, order=1)
         else:
-            REGISTRY.register("m365", section, _make_builder(section), order=20)
+            REGISTRY.register("m365", section, droppable(section, _make_builder(section)), order=20)
 
 
 # --- views ----------------------------------------------------------------------------------------------------------
@@ -580,7 +581,7 @@ def export_view(sections: dict[str, Any]) -> dict[str, Any]:
         out[f"{prefix}_successful_commands"] = ["Get-Mock"]
         out[f"{prefix}_unsuccessful_commands"] = []
     if "teams" in present:
-        out["scuba_config"] = {"M365Environment": "commercial"}
+        out["scuba_config"] = scuba_config(sections)
     return out
 
 

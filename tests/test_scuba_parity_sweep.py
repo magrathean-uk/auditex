@@ -696,3 +696,13 @@ def test_parallel_shards_never_read_a_half_written_run_header(tmp_path) -> None:
         assert json.loads(held.read_text(encoding="utf-8")) == header
     assert errors == []
     assert sorted(path.name for path in tmp_path.iterdir()) == [f"run-{i}.json" for i in range(8)]
+
+
+def test_failed_setting_event_read_renders_a_collector_error() -> None:
+    from synth_tenants.parity.gws_events import render_events
+
+    sections = {"gws_setting_events": {"complete": False, "window_start": "2026-01-01T00:00:00Z",
+                                       "window_end": "2026-11-25T00:00:00Z", "events": []}}
+    assert render_events(sections) == {
+        "google_setting_events": {"settingEvents": {"error": "Forbidden", "error_class": "insufficient_permissions"}}
+    }

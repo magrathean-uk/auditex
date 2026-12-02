@@ -78,7 +78,11 @@ def _pick(ctx: BuildContext, path: str, default: Any, ok: Callable[[Any], bool],
 
 
 NOT_COLLECTED = {"collection_status": "not_collected"}
-GATE_SHARE = 0.15  # of the boundary share: a section whose read failed outright (a boundary draw, never a clean tenant's)
+GATE_SHARE = 0.15
+UNPLACED_ADMIN = 0.1
+USER_READ_CUT = 0.1  # of the boundary share: the user read repeats one account with different content
+UNRESOLVED = {"user": "user:unresolved", "org_unit": None, "groups": []}  # of the boundary share: one privileged account on an OU path the OU read does not list
+UNLISTED_PATH = "/moved-away"  # the raw orgUnitPath of such an account; the core model never names an OU so  # of the boundary share: a section whose read failed outright (a boundary draw, never a clean tenant's)
 
 
 def not_collected(ctx: BuildContext) -> bool:
@@ -159,9 +163,21 @@ def build_admins(ctx: BuildContext) -> dict[str, Any]:
     super_count = min(super_count, len(privileged))
     if not_collected(ctx):
         return dict(NOT_COLLECTED)
+    if rng.random() < ctx.drawer.mix.boundary * UNPLACED_ADMIN:
+        # An admin whose OU path the OU read does not list (moved or created between the two reads): the projection
+        # writes the account with no unit, which COMMONCONTROLS.6.1 cannot place.
+        rng.choice(privileged)["org_unit"] = None
+        ctx.drawer.draws.append(Draw(ctx.section, "privileged[].org_unit", "boundary", "unplaced_unit"))
+    memberships = _pick(ctx, "memberships_complete", True, _is_bool)
+    if rng.random() < ctx.drawer.mix.boundary * USER_READ_CUT:
+        # The user read returned one account twice with different content (it changed between pages): the projection
+        # proves no count, leaves no account placed and adds the unresolved entry (scuba_projection._admins).
+        ctx.drawer.draws.append(Draw(ctx.section, "complete", "boundary", "user_read_cut"))
+        return {"complete": False, "super_admin_count": 0, "privileged": [dict(UNRESOLVED)],
+                "memberships_complete": memberships}
     return {
         "complete": True, "super_admin_count": super_count, "privileged": privileged,
-        "memberships_complete": _pick(ctx, "memberships_complete", True, _is_bool),
+        "memberships_complete": memberships,
     }
 
 
@@ -326,18 +342,24 @@ def _user_rows(sections: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dic
     assignments: list[dict[str, Any]] = []
     members: list[dict[str, Any]] = []
     supers = admins.get("super_admin_count", 0)
-    for position, row in enumerate(admins.get("privileged", [])):
+    privileged = admins.get("privileged", [])
+    if admins.get("complete") is False:
+        # The cut read: one super admin, listed twice with different content.
+        supers, privileged = 1, [{"user": "p1", "org_unit": ROOT_UNIT, "groups": []}]
+    for position, row in enumerate(privileged):
         user_id = row["user"]
         is_super = position < supers
         users.append({
             "id": user_id, "primaryEmail": f"{user_id}@{domain}", "name": {"fullName": f"Admin {user_id}"},
             "isAdmin": is_super, "isDelegatedAdmin": not is_super, "isEnrolledIn2Sv": True, "isEnforcedIn2Sv": True,
-            "suspended": False, "orgUnitPath": paths.get(row["org_unit"], "/"),
+            "suspended": False, "orgUnitPath": UNLISTED_PATH if row["org_unit"] is None else paths.get(row["org_unit"], "/"),
         })
         assignments.append({"roleId": SUPER_ROLE["roleId"] if is_super else DELEGATED_ROLE["roleId"],
                             "assignedTo": user_id, "assignmentId": f"a-{user_id}"})
         members.extend({"groupEmail": f"{group_id(g)}@{domain}", "id": user_id,
                         "email": f"{user_id}@{domain}", "role": "MEMBER", "type": "USER"} for g in row["groups"])
+    if admins.get("complete") is False:
+        users.append({**users[0], "name": {"fullName": "Admin p1 (renamed during the read)"}})
     for number in range(facts["ordinary_users"]):
         users.append({
             "id": f"u{number + 1}", "primaryEmail": f"u{number + 1}@{domain}", "name": {"fullName": f"User {number + 1}"},
