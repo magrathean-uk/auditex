@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import mcp_client_view as client
@@ -97,15 +98,18 @@ def test_client_never_receives_host_paths_in_success_or_errors(_root: Path) -> N
     assert result.isError
     assert client.text(result) == "Error executing tool auditex_compare_external_assessments: Assessment artifact must be a JSON object: bad.json"
 
+    existing = _root.parent / "existing-host-file"
+    existing.touch()
+
     def handler(out_dir: str, sample_path: str = "", tenant_name: str = "sample") -> dict:
-        return {"log": f"wrote {out_dir}/report.json using /opt/python/bin/python", "relative": "reports/file.json",
-                "windows": r"C:\Python\python.exe", "unc": r"\\server\share\file"}
+        return {"log": f"wrote {out_dir}/report.json using {sys.prefix}/bin/python", "relative": "reports/file.json",
+                "existing": str(existing), "identifier": "/Sales", "url": "https://example.com/path"}
 
     server = client.bare_server()
     register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
     result = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
     assert client.payload(result) == {"log": "wrote offline/report.json using [host path]", "relative": "reports/file.json",
-                                      "windows": "[host path]", "unc": "[host path]"}
+                                      "existing": "[host path]", "identifier": "/Sales", "url": "https://example.com/path"}
 
 
 def test_active_tool_page_is_rejected_before_handler_runs(_root: Path) -> None:
@@ -136,7 +140,7 @@ def test_active_tool_page_is_rejected_before_handler_runs(_root: Path) -> None:
 
 
 def test_sdk_error_scrubs_host_paths(_root: Path) -> None:
-    result = client.call(client.server(), "/opt/python/bin/unknown", {})
+    result = client.call(client.server(), sys.executable + "/unknown", {})
     assert result.isError
     assert client.text(result) == "Unknown tool: [host path]"
 
@@ -161,3 +165,20 @@ def test_real_offline_validation_hides_host_paths(_root: Path) -> None:
     assert not result.isError
     assert str(_root) not in client.wire(result)
     assert sys.executable not in client.wire(result)
+
+
+def test_truncated_summary_preserves_pointers_and_verdicts(_root: Path) -> None:
+    from auditex.mcp_registry import register_fastmcp_tools
+
+    def handler(run_dir: str) -> dict:
+        return {"counts": {"checks": 2, "passed": 1},
+                "summary": {"sources": [{"json_pointer": "/identity/organization/value/0/id"}]},
+                "details": ["x" * 1000 for _ in range(200)]}
+
+    server = client.bare_server()
+    register_fastmcp_tools(server, {"auditex_summarize_run": handler})
+    result = client.payload(client.call(server, "auditex_summarize_run", {"run_dir": "."}))
+    assert result["result_verdicts"]["/counts/checks"] == 2
+    assert result["result_verdicts"]["/counts/passed"] == 1
+    assert result["summary"]["sources"][0]["json_pointer"] == "/identity/organization/value/0/id"
+    assert result["result_truncated"]["cuts"][0]["pointer"] == "/details"
