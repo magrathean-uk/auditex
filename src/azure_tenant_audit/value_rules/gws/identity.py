@@ -20,7 +20,8 @@ conditional domain-wide SAML assignment without the provider state never answers
 completeness check runs before the scan (design 8.2, step 2). Within a complete read a positively read violation
 still wins over unknowns elsewhere (design 8.2, step 4): a privileged account the projection cannot place (null
 ``org_unit``, such as ``user:unresolved``) withholds met but never hides another account's proven external SSO
-(W08). Texts are constant; no input value enters an answer.
+(W08). The ``user:unresolved`` entry stands for an unreadable role inventory, so when nothing else is undecided it
+answers that the user or admin role read is incomplete, not that an organisational unit cannot be placed. Texts are constant; no input value enters an answer.
 """
 from __future__ import annotations
 
@@ -343,6 +344,10 @@ def _lineage(org_units: dict[str, str | None], unit: str) -> list[str]:
     return chain
 
 
+# The projection's unplaceable entry for an unreadable role inventory (google_workspace/scuba_projection._admins).
+_UNREAD_ROLES = ("user:unresolved", None, frozenset())
+
+
 def _admin_user(org_unit: str | None, groups: frozenset[str], assigned: dict[str, set[str]],
                 org_units: dict[str, str | None]) -> int:
     """One privileged user (SG:scubagoggles/rego/Commoncontrols.rego:1015-1029): group assignments first, else the
@@ -402,7 +407,12 @@ def admin_sso(policy_id: str, row: dict, sections: dict) -> dict:
                   "Data unavailable: an inbound SSO assignment targets a group and the group membership read is "
                   "incomplete; the policy was not assessed.", "membership_incomplete", ["gws_admins", "gws_sso"])
     org_units = sections["gws_tenant"]["org_units"]
-    outcome = max(_admin_user(org_unit, groups, assigned, org_units) for _, org_unit, groups in users)
+    outcome = max((_admin_user(org_unit, groups, assigned, org_units) for user, org_unit, groups in users
+                   if (user, org_unit, groups) != _UNREAD_ROLES), default=_FINE)
+    if outcome == _FINE and _UNREAD_ROLES in users:
+        # The projection's ``user:unresolved`` entry stands for a role inventory it could not read, not an OU it
+        # could not place: with no other account undecided, the read that failed is the role list (review P1 M1).
+        return _user_read_incomplete(policy_id)
     if outcome == _VIOLATES:
         return _rec(policy_id, "not_met", "admin_uses_external_sso",
                     "Requirement not met: at least one privileged account is assigned to sign in through an external "

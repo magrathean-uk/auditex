@@ -602,6 +602,18 @@ def test_a_refused_role_list_leaves_the_super_admin_count_answerable(bundle: Pat
     assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
 
 
+def test_a_refused_role_list_alone_blames_the_role_read_not_the_org_units(bundle: Path) -> None:
+    """Review P1 M1: the OU tree is complete; the read that failed is the role list, so CC 6.1 names that read."""
+    raw_directory(bundle, lambda raw: raw["roles"].update(value=[], error_class="insufficient_permissions"))
+    sso(bundle, {"target_org_unit": "orgUnits/ou0a1", "sso_mode": "SSO_OFF"})
+    projection = project_gws_run(bundle)
+    assert projection["gws_tenant"]["complete"] is True
+    answer = gws.assess("GWS.COMMONCONTROLS.6.1v1", dict(projection))
+    assert (answer["verdict"], answer["reason_code"]) == ("not_assessed", "data_unavailable_user_read_incomplete")
+    assert answer["reason_text"] == ("Data unavailable: the Google Workspace user or admin role read is incomplete; "
+                                     "the policy was not assessed.")
+
+
 # --- M2: legacy unit lists ----------------------------------------------------------------------------------------
 
 

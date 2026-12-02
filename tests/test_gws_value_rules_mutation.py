@@ -251,7 +251,11 @@ def _sso(privileged, assignments, *, memberships_complete=True, count=1):
     # An unresolved privileged account: a proven external-SSO admin still decides; otherwise nothing is met.
     ([_P1_A, _UNRESOLVED], [_SAML_A], True,
      ("not_met", "admin_uses_external_sso", "admin_uses_external_sso", _SSO_CITES)),
+    # The unresolved entry alone stands for an unreadable role inventory, not an OU fault (review P1 M1).
     ([_P2_ROOT, _UNRESOLVED], [_SAML_A], True,
+     ("not_assessed", "data_unavailable_user_read_incomplete", "user_read_incomplete", ["gws_admins"])),
+    # A named account whose OU cannot be placed keeps the lineage reason beside the unresolved entry.
+    ([_P2_ROOT, {"user": "p3", "org_unit": None, "groups": []}, _UNRESOLVED], [_SAML_A], True,
      ("not_assessed", "data_unavailable_org_unit_lineage", "lineage_unresolved", ["gws_tenant", "gws_admins"])),
     # A named account whose OU cannot be placed: an external assignment on its group proves the violation, as group
     # assignments take precedence over any OU (SG:scubagoggles/rego/Commoncontrols.rego:1031-1042); it is never read as
@@ -278,7 +282,8 @@ def _sso(privileged, assignments, *, memberships_complete=True, count=1):
      ("not_assessed", "data_unusable_section_shape", "section_shape_unusable", _SSO_CITES)),
     ([_P2_ROOT, {**_P1_A, "status": "failed"}], [_SAML_A], True,
      ("not_assessed", "data_unusable_section_shape", "section_shape_unusable", _SSO_CITES)),
-], ids=["complete-violates", "complete-met", "unresolved-beside-violation", "unresolved-alone", "unplaced-group-saml",
+], ids=["complete-violates", "complete-met", "unresolved-beside-violation", "unresolved-alone", "unresolved-beside-unplaced",
+        "unplaced-group-saml",
         "unplaced-group-google", "unplaced-no-group", "members-failed-group-target", "members-failed-google-group",
         "members-failed-no-group-target", "malformed-ou", "failure-marker"])
 def test_w08_cc_6_1_answers_on_complete_missing_and_malformed_members(privileged, assignments, memberships_complete,
