@@ -70,7 +70,7 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[count:]
 
 
-def _write_private(path: str | Path, emit: Callable[[int], None]) -> Path:
+def _write_private(path: str | Path, emit: Callable[[int], None], *, no_clobber: bool = False) -> Path:
     target = Path(path)
     make_private_dirs(target.parent)
     temporary = _temporary_sibling(target)
@@ -94,21 +94,30 @@ def _write_private(path: str | Path, emit: Callable[[int], None]) -> Path:
                 os.fchmod(fd, PRIVATE_FILE_MODE)
                 emit(fd)
                 context._check_file(os.fstat(fd), "output", None)
-                existing = None
-                try:
-                    existing = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=parent)
-                except FileNotFoundError:
-                    pass
-                if existing is not None:
+                if no_clobber:
+                    os.link(temp_name, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+                    os.unlink(temp_name, dir_fd=parent)
+                    created = False
+                else:
+                    existing = None
                     try:
-                        context._check_file(os.fstat(existing), "output", None)
-                    finally:
-                        os.close(existing)
-                os.replace(temp_name, name, src_dir_fd=parent, dst_dir_fd=parent)
-                created = False
+                        existing = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=parent)
+                    except FileNotFoundError:
+                        pass
+                    if existing is not None:
+                        try:
+                            context._check_file(os.fstat(existing), "output", None)
+                        finally:
+                            os.close(existing)
+                    os.replace(temp_name, name, src_dir_fd=parent, dst_dir_fd=parent)
+                    created = False
                 context._pinned.pop(context._absolute(target), None)
                 if name == "run-manifest.json" and context._absolute(target.parent) in context._runs:
                     context.refresh_run(target.parent)
+        except FileExistsError:
+            if no_clobber:
+                raise
+            failed = True
         except (OSError, ValueError, TypeError):
             failed = True
         finally:
@@ -126,13 +135,13 @@ def _write_private(path: str | Path, emit: Callable[[int], None]) -> Path:
     return target
 
 
-def write_private_bytes(path: str | Path, data: bytes) -> Path:
+def write_private_bytes(path: str | Path, data: bytes, *, no_clobber: bool = False) -> Path:
     """Atomically write to an admitted destination, refusing links and private identities."""
-    return _write_private(path, lambda fd: _write_all(fd, data))
+    return _write_private(path, lambda fd: _write_all(fd, data), no_clobber=no_clobber)
 
 
-def write_private_text(path: str | Path, content: str, *, encoding: str = "utf-8") -> Path:
-    return write_private_bytes(path, content.encode(encoding))
+def write_private_text(path: str | Path, content: str, *, encoding: str = "utf-8", no_clobber: bool = False) -> Path:
+    return write_private_bytes(path, content.encode(encoding), no_clobber=no_clobber)
 
 
 def copy_private_file(source: str | Path, destination: str | Path) -> Path:

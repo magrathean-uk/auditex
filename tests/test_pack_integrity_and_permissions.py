@@ -548,6 +548,28 @@ def test_a_rebuild_refuses_to_overwrite_a_new_file_at_a_pack_path_the_previous_p
     assert created.read_text(encoding="utf-8") == "operator's handoff draft"
 
 
+def test_a_rebuild_refuses_a_file_created_between_admission_and_write(
+    bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import azure_tenant_audit.private_io as private_io
+
+    pack = _write_pack(bundle, tmp_path)
+    target = pack / "handoff.md"
+    target.unlink()
+    real_link = private_io.os.link
+
+    def create_then_link(src: Any, dst: Any, *args: Any, **kwargs: Any) -> None:
+        if dst == "handoff.md":
+            target.write_bytes(b"operator's handoff draft\n")
+        real_link(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(private_io.os, "link", create_then_link)
+    with pytest.raises(PackOutputError, match="appeared in the pack folder"):
+        write_enterprise_handoff_pack(bundle, pack)
+
+    assert target.read_bytes() == b"operator's handoff draft\n"
+
+
 def test_a_rebuild_removes_a_listed_source_artifact_the_new_pack_no_longer_has(bundle: Path, tmp_path: Path) -> None:
     pack = _write_pack(bundle, tmp_path)
     old = pack / "source-artifacts" / "retired.json"
