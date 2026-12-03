@@ -25,6 +25,10 @@ from azure_tenant_audit.text_validity import valid_text
 # the encoding, so an ID spelt like a code point escape in either may be a repair (``ids_are_exact``).
 SCHEMA_VERSION = "2026-12-03"
 LEGACY_SCHEMA_VERSIONS = ("2026-10-18", "2026-12-02")
+# The shipped JSON Schema for each supported version (current output and the legacy files still read).
+SCHEMA_FILES = {
+    version: f"schemas/external_assessment-{version}.schema.json" for version in (*LEGACY_SCHEMA_VERSIONS, SCHEMA_VERSION)
+}
 SOURCES = ("maester", "scubagear", "monkey365")
 STATUSES = {"pass", "fail", "unknown", "not_applicable", "error"}
 SEVERITIES = {"critical", "high", "medium", "low", "info", "unknown"}
