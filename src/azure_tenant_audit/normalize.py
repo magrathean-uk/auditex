@@ -110,6 +110,7 @@ _PROVIDER_ID_READS = frozenset({
     ("identity_governance", "roleEligibilitySchedules"),
     ("auth_methods", "userRegistrationDetails"),
     ("licensing", "licensedUsers"),
+    ("app_credentials", "applicationCredentials"),
 })
 
 
