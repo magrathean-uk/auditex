@@ -366,10 +366,11 @@ def _value_rule_row_holds(record: dict[str, Any], version: str) -> bool:
     """The writer's own semantic and citation checks for one current-schema Microsoft 365 value-rule row
     (``validate_assessment``): the catalogue cell, its reason, its citation, and the claims, limitations and
     recommendations the cell implies, all together. A row that fails them is not a verdict."""
-    from azure_tenant_audit.resources import open_text_resource
     from azure_tenant_audit.scuba_assessment import (
         _LATE_EVIDENCE,
+        BASELINE_SCHEMA_VERSION,
         _legacy_safelinks_cell,
+        policy_catalogue,
     )
     from azure_tenant_audit.scuba_precheck import precheck_response
     from azure_tenant_audit.value_rules.catalogue import (
@@ -386,7 +387,9 @@ def _value_rule_row_holds(record: dict[str, Any], version: str) -> bool:
     )
     try:
         detail, policy_id = record["rule_precheck"], record["policy_id"]
-        policy = json.loads(open_text_resource("configs/scuba-policy-sections.json"))["policies"].get(policy_id)
+        # The writer's own catalogue for this schema version: the typed manual row exists only at the baseline
+        # schema (validate_assessment).
+        policy = policy_catalogue(include_manual=version == BASELINE_SCHEMA_VERSION)["policies"].get(policy_id)
         value_row = row_for(policy_id)
         if policy is None or value_row is None or not {"cell", "reason_code", "reason_text"} <= detail.keys():
             return False
