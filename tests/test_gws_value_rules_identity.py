@@ -354,3 +354,52 @@ def test_cc61_padded_user_id_is_the_same_account_not_a_second_one(mode):
     # " p1 " is "p1" read twice with different groups, so the read contradicts itself and no row is trusted.
     record = gws.assess("GWS.COMMONCONTROLS.6.1v1", _blank_second_admin(" p1 ", mode))
     assert (record["verdict"], record["cell"]) == _USERS
+
+
+# An unplaced privileged entry (null ``org_unit``) beside placed ones: a placed admin proven to use external SSO is a
+# violation whatever the unplaced account does, so it answers not_met; otherwise the unplaced account keeps the policy
+# undecided and nothing is met. A malformed entry still makes the section unusable.
+_UNPLACED = {"user": "p2", "org_unit": None, "groups": []}
+_PLACED_B = {"user": "p1", "org_unit": "ou:b", "groups": []}
+_PLACED_ROOT = {"user": "p3", "org_unit": "ou:root", "groups": []}
+
+
+def _cc61_unplaced(privileged: list, assignments: list) -> dict:
+    sections = _cc61_base()
+    sections["gws_admins"]["privileged"] = copy.deepcopy(privileged)
+    sections["gws_sso"]["assignments"] = copy.deepcopy(assignments)
+    return sections
+
+
+@pytest.mark.parametrize(("privileged", "assignments", "verdict", "reason_code"), [
+    # (a) one unplaced entry plus one placed admin on SAML_SSO, in either order.
+    ([_UNPLACED, _PLACED_B], [{"target": "ou:a", "sso_mode": "SAML_SSO"}], "not_met", "admin_uses_external_sso"),
+    ([_PLACED_B, _UNPLACED], [{"target": "ou:a", "sso_mode": "SAML_SSO"}], "not_met", "admin_uses_external_sso"),
+    ([_UNPLACED, _PLACED_ROOT, _PLACED_B], [{"target": "ou:b", "sso_mode": "OIDC_SSO"}], "not_met",
+     "admin_uses_external_sso"),
+    # (b) one unplaced entry plus placed admins that all sign in with Google.
+    ([_UNPLACED, _PLACED_B, _PLACED_ROOT], [{"target": "ou:a", "sso_mode": "SSO_OFF"}], "not_assessed",
+     "data_unavailable_org_unit_lineage"),
+    ([_PLACED_B, _UNPLACED], [], "not_assessed", "data_unavailable_org_unit_lineage"),
+    # The SAML assignment applies to no placed admin (ou:b sits under ou:a, not the other way round).
+    ([_UNPLACED, _PLACED_ROOT], [{"target": "ou:a", "sso_mode": "SAML_SSO"}], "not_assessed",
+     "data_unavailable_org_unit_lineage"),
+    # (c) unplaced entries only.
+    ([_UNPLACED], [{"target": "ou:a", "sso_mode": "SSO_OFF"}], "not_assessed", "data_unavailable_org_unit_lineage"),
+    ([_UNPLACED], [{"target": "ou:root", "sso_mode": "SAML_SSO"}], "not_assessed",
+     "data_unavailable_org_unit_lineage"),
+    # (d) a malformed entry beside a placed admin on SAML_SSO: the section is unusable, as before.
+    ([{"user": "p2", "groups": []}, _PLACED_B], [{"target": "ou:a", "sso_mode": "SAML_SSO"}], "not_assessed",
+     "data_unusable_section_shape"),
+    ([{"user": "p2", "org_unit": 7, "groups": []}, _PLACED_B], [{"target": "ou:a", "sso_mode": "SAML_SSO"}],
+     "not_assessed", "data_unusable_section_shape"),
+    ([{"user": "p2", "org_unit": None}, _PLACED_B], [{"target": "ou:a", "sso_mode": "SAML_SSO"}], "not_assessed",
+     "data_unusable_section_shape"),
+    ([{**_UNPLACED, "status": "failed"}, _PLACED_B], [{"target": "ou:a", "sso_mode": "SAML_SSO"}], "not_assessed",
+     "data_unusable_section_shape"),
+], ids=["a-unplaced-first", "a-unplaced-last", "a-oidc-beside-google", "b-google-assignment", "b-no-assignment",
+        "b-saml-elsewhere", "c-google", "c-saml-top", "d-org-unit-absent", "d-org-unit-wrong-type", "d-groups-absent",
+        "d-failure-marker"])
+def test_cc61_unplaced_entry_beside_placed_admins(privileged, assignments, verdict, reason_code):
+    record = gws.assess("GWS.COMMONCONTROLS.6.1v1", _cc61_unplaced(privileged, assignments))
+    assert (record["verdict"], record["reason_code"]) == (verdict, reason_code)
