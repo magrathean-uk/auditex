@@ -348,9 +348,14 @@ def test_a_policy_without_a_row_answers_none(controlled):
     assert gws.assess(UNIMPLEMENTED, {}) is None
 
 
-def test_m365_catalogue_never_uses_the_manual_code():
-    text = (ROOT / "configs/scuba-value-rules.json").read_text(encoding="utf-8")
-    assert "data_unavailable_manual_check" not in text
+def test_m365_catalogue_uses_the_manual_code_only_for_the_typed_manual_row():
+    data = json.loads((ROOT / "configs/scuba-value-rules.json").read_text(encoding="utf-8"))
+    rows = data["policies"]
+    manual = "MS.SECURITYSUITE.5.2v1"
+    assert len(rows) == 103 and len(set(rows) - {manual}) == 102
+    assert rows[manual]["kind"] == "manual_only"
+    assert {(policy, cell) for policy, row in rows.items() for cell, entry in row["cells"].items()
+            if entry["reason_code"] == "data_unavailable_manual_check"} == {(manual, "manual_check")}
     for path in (ROOT / "src/azure_tenant_audit/value_rules").glob("*.py"):
         assert "data_unavailable_manual_check" not in path.read_text(encoding="utf-8") or path.name == "record.py"
 

@@ -16,7 +16,8 @@ from synth_tenants.spec import parse_parity_spec  # noqa: E402
 
 SPEC = json.loads((REPO / "scripts/synth_tenants/specs/parity-small.json").read_text(encoding="utf-8"))["specs"][0]
 RULES = json.loads((REPO / "configs/scuba-value-rules.json").read_text(encoding="utf-8"))["policies"]
-POLICIES = sorted(p for p in RULES if p.startswith(("MS.EXO.", "MS.SECURITYSUITE.")))
+MANUAL = "MS.SECURITYSUITE.5.2v1"
+POLICIES = sorted(p for p in RULES if p.startswith(("MS.EXO.", "MS.SECURITYSUITE.")) and p != MANUAL)
 MINE = {*m365_exo.EXO_SECTIONS, *m365_security.SECURITY_SECTIONS}
 # Both paths read the sharing policy (57397358), so a clean tenant shows no lane B difference at all.
 EXPORT_WITHHELD: set[str] = set()
@@ -37,6 +38,8 @@ def test_builders_register_and_cover_the_33_policies() -> None:
     registered = {entry.section for entry in model.REGISTRY.entries("m365")}
     needed = {s for p in POLICIES for s in RULES[p]["sections"]} - {"scuba_config"}
     assert len(POLICIES) == 33 and needed <= registered and MINE <= registered
+    assert {p for p in RULES if p.startswith(("MS.EXO.", "MS.SECURITYSUITE."))} == set(POLICIES) | {MANUAL}
+    assert RULES[MANUAL]["kind"] == "manual_only"
 
 
 def test_operation_table_matches_the_defender_adapters() -> None:
@@ -121,13 +124,19 @@ def _lane_b(tmp: Path, sections: dict) -> dict:
     def verdicts(document: dict) -> dict:
         out = {}
         for record in document["policies"]:
+            if record["policy_id"] == MANUAL:
+                assert record["rule_precheck"]["cell"] == "manual_check"
+                assert record["rule_precheck"]["reason_code"] == "data_unavailable_manual_check"
+                assert {c["id"]: (c["status"], c["value"]) for c in record["claims"]}["requirement_met"] == (
+                    "unknown", None)
+                continue
             claim = {c["id"]: c for c in record["claims"]}["requirement_met"]
             out[record["policy_id"]] = (claim["status"], claim["value"])
         return out
 
     return {
-        "sample": verdicts(assess_run(run, policies=POLICIES)),
-        "export": verdicts(assess_scubagear_export(tmp / "export.json", tmp / "out", policies=POLICIES)),
+        "sample": verdicts(assess_run(run, policies=[*POLICIES, MANUAL])),
+        "export": verdicts(assess_scubagear_export(tmp / "export.json", tmp / "out", policies=[*POLICIES, MANUAL])),
         "reports": reports,
     }
 
