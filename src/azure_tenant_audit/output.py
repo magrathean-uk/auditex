@@ -208,6 +208,29 @@ class ResumeRefusedError(UnsafeRunFileError):
         return "Refusing resume-from: the folder is an offline replay, which cannot be resumed as a live run. Start a new run."
 
 
+# Set by the MCP command runner to a private file of its own: each writer appends the run folder it made (absolute,
+# NUL-terminated), so a caller learns its run from the command itself, never from a listing of a shared folder.
+RUN_DIR_RECORD_ENV = "AUDITEX_RUN_DIR_RECORD"
+
+
+def record_run_dir(run_dir: Path) -> None:
+    """Append ``run_dir`` to the file ``RUN_DIR_RECORD_ENV`` names, if set. The file must already exist and not be a
+    symbolic link; nothing is created, and a failure to record never stops the run."""
+    target = os.environ.get(RUN_DIR_RECORD_ENV)
+    if not target:
+        return
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return
+    try:
+        os.write(fd, os.fsencode(os.path.abspath(run_dir)) + b"\0")
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 class AuditWriter:
     # A class default as well, so a writer made without __init__ (a test double) can still count.
     lone_surrogates_replaced = 0
@@ -240,6 +263,7 @@ class AuditWriter:
                 self.run_id = normalized
         make_private_dirs(self.run_dir.parent, mode=0o755)
         self._mkdir_private(self.run_dir)
+        record_run_dir(self.run_dir)
 
         self.resume_from_path = None
         self.raw_dir = self.run_dir / "raw"

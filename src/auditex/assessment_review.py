@@ -17,7 +17,7 @@ from uuid import UUID
 
 from azure_tenant_audit.run_files import read_run_file
 
-from .external_assessments import LEGACY_SCHEMA_VERSION, validate_assessment
+from .external_assessments import ids_are_exact, validate_assessment
 
 SCHEMA_VERSION = "2026-10-18"
 _LEGACY_ESCAPE = re.compile(r"<U\+[0-9A-Fa-f]{4,6}>")
@@ -310,8 +310,9 @@ def compare_external_assessments(
             continue
         comparisons = []
         for left, right in combinations(supports, 2):
+            # Each external file's own schema version says whether its IDs are exact; an Auditex run's are.
             ambiguous = any(
-                assessment.get("schema_version") == LEGACY_SCHEMA_VERSION
+                "schema_version" in assessment and not ids_are_exact(assessment["schema_version"])
                 and (_LEGACY_ESCAPE.search(control_id) or any(
                     _LEGACY_ESCAPE.search(resource)
                     for check in grouped[assessment["assessment_id"]] for resource in check["resource_ids"]

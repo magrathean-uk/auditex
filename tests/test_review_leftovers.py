@@ -316,8 +316,8 @@ def test_output_contract_matches_the_code_on_compare_time_omissions_and_timeouts
     assert launching, "no command-launching tools found"
     for name in launching:
         assert f"`{name}`" in text[text.index("The MCP tools that launch an Auditex command"):], name
-    runner = inspect.getsource(command_runner.run_cli_command)
-    assert "len(new_folders) == 1" in runner and "if partial is not None:" in runner
+    runner = inspect.getsource(command_runner._run_recorded)
+    assert "resumable and len(recorded) == 1" in runner and "if partial is not None:" in runner
     assert "`partial_run_dir` is absent" in text
 
 

@@ -326,3 +326,76 @@ def test_nul_delimited_text_in_a_scubagear_title_imports(tmp_path: Path, require
     text = json.dumps(_scuba()).replace("Require MFA.<div>badge text</div>", json.dumps(requirement)[1:-1])
     title = import_assessment("scubagear", _write_raw(tmp_path, text))["checks"][0]["title"]
     assert "\x00" in title and "badge" not in title
+
+
+# rev-ids M3: every supported version has a shipped JSON Schema, and new output and legacy files validate against
+# their own version's schema.
+def _schema(version: str) -> dict:
+    root = Path(__file__).resolve().parents[1]
+    return json.loads((root / f"schemas/external_assessment-{version}.schema.json").read_text(encoding="utf-8"))
+
+
+def test_each_supported_version_names_its_shipped_schema() -> None:
+    from auditex.external_assessments import SCHEMA_FILES
+    from azure_tenant_audit.shipped_content import data_file_manifest
+
+    assert SCHEMA_FILES == {
+        "2026-10-18": "schemas/external_assessment-2026-10-18.schema.json",
+        "2026-12-02": "schemas/external_assessment-2026-12-02.schema.json",
+        "2026-12-03": "schemas/external_assessment-2026-12-03.schema.json",
+    }
+    for version, path in SCHEMA_FILES.items():
+        schema = _schema(version)
+        assert schema["properties"]["schema_version"]["const"] == version
+        assert schema["$id"] == f"https://magrathean.uk/solutions/auditex/{path}"
+        assert path in data_file_manifest()["auditex/schemas"]
+
+
+@pytest.mark.parametrize("source,factory", [("maester", _maester), ("scubagear", _scuba), ("monkey365", _monkey)])
+def test_new_import_output_validates_against_the_2026_12_03_schema(tmp_path: Path, source: str, factory) -> None:
+    import jsonschema
+
+    output = import_assessment(source, _write(tmp_path, factory()))
+    assert output["schema_version"] == "2026-12-03"
+    jsonschema.validate(output, _schema("2026-12-03"))
+    for legacy in ("2026-10-18", "2026-12-02"):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(output, _schema(legacy))
+
+
+@pytest.mark.parametrize("version", ["2026-10-18", "2026-12-02"])
+def test_supported_legacy_files_validate_against_their_own_schema(tmp_path: Path, version: str) -> None:
+    import jsonschema
+
+    legacy = copy.deepcopy(import_assessment("scubagear", _write(tmp_path, _scuba(("Pass", "Fail")))))
+    legacy["schema_version"] = version
+    legacy["source_version"] = "ScubaGear 1.5.0 (build Met: 138)"  # accepted before the version grammar
+    legacy["assessed_at"] = "2026-10-18T10:00:00+00:00"
+    legacy["checks"][0]["id"] = legacy["checks"][0]["control_ids"][0] = "MS.AAD.<U+D800>1v1"  # a repaired spelling
+    validate_assessment(legacy)
+    jsonschema.validate(legacy, _schema(version))
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(legacy, _schema("2026-12-03"))  # its version, version text and timestamp are not current
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda body: body.update(extra=True),
+    lambda body: body.update(tenant_id="00000000-0000-0000-0000-000000000000"),
+    lambda body: body.update(tenant_id=None),  # identity_source still says "source"
+    lambda body: body["provenance"].update(input_name="dir/a.json"),
+    lambda body: body["provenance"].update(input_sha256="A" * 64),
+    lambda body: body["checks"][0].update(evidence_refs=[]),
+    lambda body: body["checks"][0].update(status="passed"),
+    lambda body: body["checks"][0].update(id=" "),
+    lambda body: body["checks"][0]["evidence_refs"][0].update(json_pointer="Results"),
+    lambda body: body.update(source_version="ScubaGear 1.8.0"),
+])
+def test_the_2026_12_03_schema_rejects_what_the_reader_rejects(tmp_path: Path, mutation) -> None:
+    import jsonschema
+
+    body = copy.deepcopy(import_assessment("scubagear", _write(tmp_path, _scuba())))
+    mutation(body)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(body, _schema("2026-12-03"))
+    with pytest.raises(ValueError):
+        validate_assessment(body, strict=True)
