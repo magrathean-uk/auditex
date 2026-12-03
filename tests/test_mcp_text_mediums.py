@@ -191,16 +191,53 @@ def test_review_a_protected_field_too_large_for_a_page_is_paged_with_every_value
     assert rows == result["rows"]
 
 
+def _long_keys(pages: list[dict]) -> list[dict]:
+    """``result_long_keys`` rebuilt from pages 2 onwards: each item's ``key`` text and ``value``, nothing omitted."""
+    items: dict[int, dict] = {}
+    for page in pages[1:]:
+        for entry in page["page_items"]:
+            assert "omitted_bytes" not in entry and "omitted_chars" not in entry, entry
+            pointer = entry["pointer"]
+            if pointer == "/result_long_keys":
+                items.setdefault(entry["index"], {})
+            elif pointer.startswith("/result_long_keys/") and pointer.endswith("/key"):
+                item = items[int(pointer.split("/")[2])]
+                item["key"] = item.get("key", "") + entry["text"]
+            elif pointer.startswith("/result_long_keys/") and "item" in entry:
+                items[int(pointer.split("/")[2])][entry["key"]] = entry["item"]
+    return [items[index] for index in sorted(items)]
+
+
 def test_review_a_single_oversized_top_level_key_stays_within_the_budget() -> None:
     """Review rev-w3 (medium), literal: one 50,000-character key gave 100,482 emitted bytes against 48,000."""
     key = "x" * 50000
     pages = _pages("auditex_list_profiles", {"status": "ok", key: 1}, mcp_text.RESULT_BUDGET_BYTES)
-    assert [mcp_text.emitted_size(page) for page in pages] == [1_144, 12_675]
-    assert pages[0]["result_more_fields"] == {"omitted": 1, "cut_unit": "keys", "page": 2}
-    (entry,) = pages[1]["page_items"]
-    assert entry["pointer"] == "/result_more_fields" and entry["item"] == 1
-    assert entry["key"] == key[: len(entry["key"])] and entry["key_chars"] == 50000
-    assert entry["key_sha256"] == mcp_text._digest(key)
+    assert all(mcp_text.emitted_size(page) <= mcp_text.RESULT_BUDGET_BYTES for page in pages)
+    assert pages[0]["result_long_keys"] == {"omitted": 1, "cut_unit": "items", "page": 2, "last_page": 5}
+    assert _long_keys(pages) == [{"key": key, "value": 1}]
+
+
+def test_check_a_string_behind_an_oversized_key_is_paged_not_omitted() -> None:
+    """Fix check chk-text (high), literal: the string behind a 50,000-character key was omitted on page 2
+    (``omitted_chars`` 12) and unreachable."""
+    key = "x" * 50000
+    pages = _pages("auditex_list_profiles", {"status": "ok", key: "secret-value"}, mcp_text.RESULT_BUDGET_BYTES)
+    assert len(pages) == 5
+    assert all(mcp_text.emitted_size(page) <= mcp_text.RESULT_BUDGET_BYTES for page in pages)
+    assert _long_keys(pages) == [{"key": key, "value": "secret-value"}]
+
+
+def test_check_a_caller_key_with_the_folded_name_never_blocks_folding() -> None:
+    """Fix check chk-text (high), literal: a result_more_fields key of the caller's own bypassed folding, so the value
+    behind a 50,000-character key was omitted on a single page with nothing to retrieve it."""
+    key = "x" * 50000
+    result = {"status": "ok", "result_more_fields": {}, key: 1}
+    pages = _pages("auditex_list_profiles", result, mcp_text.RESULT_BUDGET_BYTES)
+    assert len(pages) == 5
+    assert all(mcp_text.emitted_size(page) <= mcp_text.RESULT_BUDGET_BYTES for page in pages)
+    assert "fields_omitted" not in pages[0]["result_truncated"]
+    assert pages[0]["result_more_fields"] == {"result_more_fields": {}}
+    assert _long_keys(pages) == [{"key": key, "value": 1}]
 
 
 def test_an_oversized_top_level_key_over_a_container_is_paged_within_the_budget() -> None:
@@ -208,9 +245,8 @@ def test_an_oversized_top_level_key_over_a_container_is_paged_within_the_budget(
     result = {"status": "ok", key: ["v" * 100] * 30, "rows": ["r" * 200] * 300}
     pages = _pages("auditex_list_profiles", result, 20_000)
     assert all(mcp_text.emitted_size(page) <= 20_000 for page in pages)
-    assert key not in pages[0] and "result_more_fields" in pages[0]
-    named = [entry for page in pages[1:] for entry in page["page_items"] if entry.get("key_chars") == 30000]
-    assert named and all(entry["key_sha256"] == mcp_text._digest(key) for entry in named)
+    assert key not in pages[0] and "result_long_keys" in pages[0]
+    assert _long_keys(pages) == [{"key": key, "value": ["v" * 100] * 30}]
 
 
 def test_a_page_the_fallbacks_cannot_hold_names_each_field_it_leaves_out() -> None:

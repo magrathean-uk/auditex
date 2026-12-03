@@ -917,26 +917,32 @@ def _core_of(key: str, value: Any) -> Any:
 _FOLDED = "result_more_fields"
 
 
-# A top-level key is never cut either, so one longer than ``_MIN_STRING_CHARS`` (whatever its value) moves there too:
-# its value is paged under a key clipped with its length and hash (``_unfit``), and the page stays within the budget.
+# A top-level key is never cut either, so one longer than ``_MIN_STRING_CHARS`` (whatever its value) moves into this
+# list as ``{"key": KEY, "value": VALUE}``: neither the key nor its value is then part of a pointer, so both are cut
+# and paged like any other item (review chk-text, high: a value behind a key in a pointer was omitted, not paged).
+_FOLDED_LONG = "result_long_keys"
 
 
 def _fold_short_fields(tool: str, result: dict[str, Any], budget: int) -> dict[str, Any]:
-    if _FOLDED in result:
-        return result
+    """The result with its short fields and long keys folded (above). A caller's own key with a folded name moves into
+    ``_FOLDED`` too whenever anything is folded, so the folded names never collide with the result's keys."""
     patterns = TENANT_TEXT_PATHS.get(tool, ())
     loose = [key for key, value in result.items()
              if key not in _FIRST_KEYS and key not in _KEPT_WHOLE and not isinstance(value, (dict, list))
              and not (isinstance(value, str) and len(value) > _MIN_STRING_CHARS)
              and not (patterns and holds_tenant_text(_pointer((key,)), patterns))]
-    long_keys = {key for key in result if len(str(key)) > _MIN_STRING_CHARS}
+    long_keys = [key for key in result if len(str(key)) > _MIN_STRING_CHARS]
     if len(loose) < 2 or _size({key: result[key] for key in loose}) <= budget // 4:
         loose = []
-    moved = set(loose) | long_keys
-    if not moved:
+    if not loose and not long_keys:
         return result
+    moved = set(loose) | set(long_keys) | {key for key in (_FOLDED, _FOLDED_LONG) if key in result}
     folded = {key: value for key, value in result.items() if key not in moved}
-    folded[_FOLDED] = {key: value for key, value in result.items() if key in moved}
+    short = {key: value for key, value in result.items() if key in moved and key not in long_keys}
+    if short:
+        folded[_FOLDED] = short
+    if long_keys:
+        folded[_FOLDED_LONG] = [{"key": key, "value": result[key]} for key in long_keys]
     return folded
 
 
