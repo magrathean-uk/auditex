@@ -95,6 +95,13 @@ def test_every_value_has_a_unique_reference_and_the_item_holds_its_facts():
 CATALOGUED = "Requirement met: a Conditional Access policy meets every condition."
 
 
+def test_manual_reason_is_shown_in_fallback_without_changing_scored_coverage():
+    reason = "Data unavailable: audit log retention requires manual confirmation."
+    item_digest = digest_from_assessment(assessment([row("MS.SECURITYSUITE.5.2v1", "not_assessed", reason=reason)]))
+    assert item_digest["catalogue"] == {"policies": 102, "assessed": 0}
+    assert 'Data unavailable: audit log retention requires manual confirmation.' in fallback_text(item_digest["items"][0])
+
+
 def test_digest_text_quotes_each_value_and_sentence_after_its_id_and_source():
     digest = digest_from_assessment(assessment([row("MS.AAD.1.1v1", "not_met", reason="Two\nlines."),
                                                 row("MS.AAD.3.2v2", "met", reason=CATALOGUED, field="DisplayName",
