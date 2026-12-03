@@ -176,6 +176,14 @@ agent families, generated from their tokenizer definitions, are escaped, and a f
 argument value: an argument the MCP SDK rejects is named with the reason only, and every error text is shaped and
 bounded.
 
+MCP preserves path text in fields sourced from tenant evidence or imported assessments, including drive mappings
+such as `H:\Users\x` and `\\fileserver\share`. The server identifies these fields from the tool's result structure
+before pagination. Shareable redaction, text escaping and response limits still apply. Errors, including
+diagnostics copied from a bundle, host-derived fields and mixed report text use lexical path masking. This covers
+drive-letter, UNC, device-prefix and escaped Windows paths on every host OS, as well as the configured MCP root,
+known POSIX host prefixes and other absolute POSIX paths with multiple components. Relative HTTP routes and
+evidence pointers keep their meaning. Displayed text is never used to probe the filesystem.
+
 No tool whose `read_only_hint` is true ever writes a run. Tools that derive pseudonyms from a run
 (summaries, diffs, comparisons, previews, notifications, the inventory and handoff tools) only read its key;
 they never create one. A keyless run (made by 1.4.0 or earlier, copied without `operator-inputs/`, or sealed on

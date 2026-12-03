@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 import mcp_client_view as client
 import pytest
 
-from auditex import mcp_text
+from auditex import mcp_registry, mcp_text
 from auditex.mcp_registry import McpToolEntry, _tool_decorator, serve_handler
 from auditex.mcp_special_tokens import NUMBERED, SOURCES, TOKENS
 from azure_tenant_audit.resources import resolve_resource_path
@@ -356,6 +357,148 @@ def test_client_never_receives_host_paths_in_success_or_errors(_root: Path) -> N
     assert client.payload(result) == {"log": "wrote offline/report.json using [host path]", "relative": "reports/file.json",
                                       "existing": "[host path]", "identifier": "/Sales", "url": "https://example.com/path",
                                       "windows": "[host path]", "unc": "[host path]"}
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    (r"[Errno 2] No such file or directory: 'C:\\Users\\bob\\auditex-mcp\\runs\\missing.json'",
+     "[Errno 2] No such file or directory: '[host path]'"),
+    (r"[WinError 3] ...: 'C:\\Users\\bob\\AppData\\Local\\Temp\\tmpab12\\x'",
+     "[WinError 3] ...: '[host path]'"),
+    (r"C:\Users\BOBSMI~1\AppData\Local\Temp\gone.json", "[host path]"),
+    (r"C:\PROGRA~1\Python311\Lib\gone.py", "[host path]"),
+    (r"cache C:\Windows\Temp\auditex-1234\state.json", "cache [host path]"),
+    (r"C:\ProgramData\auditex\state.json", "[host path]"),
+    (r"\\localhost\C$\Users\bob\gone.txt", "[host path]"),
+    (r"\\test-host\C$\Users\bob\gone.txt", "[host path]"),
+    (r"open \\?\C:\Users\bob\secret.json", "open [host path]"),
+    (r"\\?\UNC\localhost\C$\Users\bob\secret.json", "[host path]"),
+    (r"\\?\Volume{00000000-0000-0000-0000-000000000001}\gone.txt", "[host path]"),
+    (r"\\test-host@SSL\DavWWWRoot\gone.txt", "[host path]"),
+    (r"'C:\Program Files\Python311\Lib\gone.py'", "'[host path]'"),
+    (r"using c:/program files/Python311/Lib/gone.py", "using [host path]"),
+    (r"using \\?\C:\Users\Bob Smith\gone.txt", "using [host path]"),
+    (r"run C:\Users\bob\Audit Root [1]\gone.txt", "run [host path]"),
+    (r"cache c:/windows/temp/state.json", "cache [host path]"),
+    ("//localhost/C$/Users/bob/gone.txt", "[host path]"),
+    (r"cwd H:missing.json", "cwd [host path]"),
+])
+def test_windows_path_errors_are_masked_with_no_os_detection(monkeypatch, message: str, expected: str) -> None:
+    server = client.bare_server()
+    entry = McpToolEntry(name="auditex_diff_runs", description="d", read_only_hint=True)
+
+    def handler() -> dict:
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(mcp_registry, "_response_root", lambda: r"C:\Users\bob\Audit Root [1]")
+    monkeypatch.setattr(mcp_registry, "_host_prefixes", lambda: (
+        r"C:\Users\bob", r"C:\Users\bob\AppData\Local\Programs\Python\Python311", r"C:\Program Files\Python311",
+        r"C:\Users\Bob Smith",
+    ))
+    _tool_decorator(server, entry)(serve_handler(entry, handler))
+    result = client.call(server, "auditex_diff_runs", {})
+    assert result.isError
+    assert client.text(result) == f"Error executing tool auditex_diff_runs: {expected}"
+
+
+def test_bundle_drive_mappings_reach_both_client_copies(_root: Path) -> None:
+    from test_review_compare_bundle_mcp_compare import _pair
+
+    _run_a, run_b = _pair(_root)
+    (run_b / "normalized" / "drive_mappings.json").write_text(json.dumps({
+        "kind": "drive_mappings",
+        "records": [{
+            "id": "finance", "unc": r"\\fileserver\share", "drive": r"H:\Users\x",
+            "error": r"H:\Users\x", "resolver_error": r"\\fileserver\share",
+        }],
+    }), encoding="utf-8")
+    result = client.call(client.server(), "auditex_diff_runs", {"run_a": "run-a", "run_b": "run-b"})
+    expected = [{
+        "id": "finance", "unc": r"\\fileserver\share", "drive": r"H:\Users\x",
+        "error": "[host path]", "resolver_error": "[host path]",
+    }]
+    assert client.payload(result)["changes"]["drive_mappings"]["added"] == expected
+    assert result.structuredContent["result"]["changes"]["drive_mappings"]["added"] == expected
+    assert str(_root) not in client.wire(result)
+
+
+def test_serving_tenant_paths_does_not_probe_the_filesystem(monkeypatch) -> None:
+    unc = r"\\attacker.example\x"
+    drive = r"H:\Users\x"
+    posix = "/tenant/finance"
+    server = client.bare_server()
+    entry = McpToolEntry(name="auditex_diff_runs", description="d", read_only_hint=True)
+
+    def refuse_probe(*args, **kwargs):
+        raise AssertionError("response shaping attempted filesystem access")
+
+    def handler() -> dict:
+        return {
+            "changes": {"drive_mappings": {"added": [{"unc": unc, "drive": drive, "folder": posix}]}},
+            "diagnostic": f"{unc} {drive} {posix}",
+            "tenant_text_paths": ["/diagnostic"],
+        }
+
+    monkeypatch.setattr(mcp_registry, "_response_root", lambda: "/srv/auditex")
+    monkeypatch.setattr(mcp_registry, "_host_prefixes", lambda: ("/opt/python", r"H:\Users"))
+    _tool_decorator(server, entry)(serve_handler(entry, handler))
+    with monkeypatch.context() as patch:
+        patch.setattr(os.path, "exists", refuse_probe)
+        patch.setattr(os, "stat", refuse_probe)
+        patch.setattr(os, "open", refuse_probe)
+        patch.setattr(Path, "exists", refuse_probe)
+        patch.setattr(Path, "resolve", refuse_probe)
+        patch.setattr(Path, "stat", refuse_probe)
+        patch.setattr(Path, "open", refuse_probe)
+        patch.setattr("builtins.open", refuse_probe)
+        result = client.call(server, "auditex_diff_runs", {})
+    payload = client.payload(result)
+    assert payload["changes"]["drive_mappings"]["added"] == [
+        {"unc": r"\\attacker.example\x", "drive": r"H:\Users\x", "folder": "/tenant/finance"},
+    ]
+    assert payload["diagnostic"] == "[host path] [host path] [host path]"
+    assert "/diagnostic" not in payload["tenant_text_paths"]
+
+
+def test_paths_are_masked_or_preserved_before_the_response_is_paged() -> None:
+    server = client.bare_server()
+    entry = McpToolEntry(name="auditex_diff_runs", description="d", read_only_hint=True)
+
+    def handler() -> dict:
+        return {
+            "changes": {"drive_mappings": {"added": [{"drive": r"H:\Users\x", "label": "x" * 200} for _ in range(300)]}},
+            "diagnostics": [(r"\\localhost\C$\private.log " + "x" * 200)] * 300,
+        }
+
+    _tool_decorator(server, entry)(serve_handler(entry, handler))
+    first = client.payload(client.call(server, entry.name, {}))
+    entries = [
+        item for number in range(2, first["result_truncated"]["pages"] + 1)
+        for item in client.payload(client.call(server, entry.name, {"result_page": number}))["page_items"]
+    ]
+    assert any(item.get("tenant_text") is True and isinstance(item.get("item"), dict)
+               and item["item"].get("drive") == r"H:\Users\x" for item in entries)
+    assert any(item["pointer"] == "/diagnostics" and item.get("item") == "[host path] " + "x" * 200 for item in entries)
+    assert "private.log" not in json.dumps([first, entries])
+
+
+def test_relative_api_endpoints_keep_their_route(_root: Path) -> None:
+    from auditex.mcp_registry import register_fastmcp_tools
+
+    def handler(run_dir: str) -> dict:
+        return {"calls": [
+            {"method": "GET", "endpoint": "/v1.0/directoryRoles"},
+            {"method": "GET", "endpoint": r"C:\Windows\Temp\diagnostic.json"},
+            {"method": "COMMAND", "endpoint": "/private/logs/diagnostic.json"},
+        ]}
+
+    server = client.bare_server()
+    register_fastmcp_tools(server, {"auditex_api_inventory": handler})
+    payload = client.payload(client.call(server, "auditex_api_inventory", {"run_dir": "."}))
+    assert payload["calls"] == [
+        {"method": "GET", "endpoint": "/v1.0/directoryRoles"},
+        {"method": "GET", "endpoint": "[host path]"},
+        {"method": "COMMAND", "endpoint": "[host path]"},
+    ]
 
 
 def test_active_tool_page_is_rejected_before_handler_runs(_root: Path) -> None:

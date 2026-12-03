@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import functools
 import inspect
-import json
 import os
 import re
 import site
@@ -18,7 +17,9 @@ from .mcp_paths import McpPathError, confine_handler, mcp_root
 from .mcp_text import (
     SERVER_INSTRUCTIONS,
     TENANT_DATA_SENTENCE,
+    TENANT_TEXT_PATHS,
     fit_result,
+    pointer_matches,
     shape_result,
     shape_text,
 )
@@ -307,7 +308,8 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
 
     A tenant or run name that shaping would change is refused, so a run directory the server names round-trips. An
     error message that shaping would change is raised again as ``McpToolError`` with the shaped message. The result is
-    then held to the response budget (``mcp_text.fit_result``); a read-only tool takes ``result_page`` to read the
+    scrubbed using the tool's evidence field definitions, then held to the response budget
+    (``mcp_text.fit_result``). A read-only tool takes ``result_page`` to read the
     rest of a cut result (a tool that writes is not run again to page, so its cut result is not paged).
     """
     confined = confine_handler(entry, handler)
@@ -329,8 +331,11 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
         except Exception as exc:
             message = str(exc)
             if shape_text(message) != message:
-                raise McpToolError(shape_text(message)) from None
+                raise McpToolError(shape_text(_scrub_host_paths(message, _response_root(), error_text=True))) from None
             raise
+        # The rendered report combines evidence and host diagnostics in a single string.
+        tenant_paths = tuple(path for path in TENANT_TEXT_PATHS.get(entry.name, ()) if path != "/content")
+        result = _scrub_host_paths(result, _response_root(), tenant_paths=tenant_paths)
         return fit_result(entry.name, shape_result(entry.name, result), page=page, pageable=pageable)
 
     if not pageable:
@@ -381,7 +386,13 @@ def _argument_errors(error: BaseException) -> list[dict[str, Any]] | None:
 
 def client_error_text(tool: str, error: BaseException, *, known: bool = True) -> str:
     """What the client is told when a call fails: never a submitted argument value, always shaped and bounded."""
-    name = _bounded(tool, _NAME_MAX_CHARS)
+    root = _response_root()
+    prefixes = _host_prefixes()
+
+    def bounded(text: str, limit: int) -> str:
+        return _bounded(_scrub_host_paths(text, root, prefixes, error_text=True), limit)
+
+    name = bounded(tool, _NAME_MAX_CHARS)
     if not known:
         return f"Unknown tool: {name}"
     cause = error.__cause__ if error.__cause__ is not None else error
@@ -391,14 +402,35 @@ def client_error_text(tool: str, error: BaseException, *, known: bool = True) ->
         for item in found[:_ERRORS_LISTED]:
             where = ".".join(str(part) for part in item.get("loc", ())) or "arguments"
             reason = str(item.get("type") or "invalid").replace("_", " ")
-            parts.append(f"{_bounded(where, _NAME_MAX_CHARS)} ({_bounded(reason, _NAME_MAX_CHARS)})")
+            parts.append(f"{bounded(where, _NAME_MAX_CHARS)} ({bounded(reason, _NAME_MAX_CHARS)})")
         more = f"; {len(found) - _ERRORS_LISTED} more" if len(found) > _ERRORS_LISTED else ""
         return f"Invalid arguments for {name}: {'; '.join(parts)}{more}"
-    return _bounded(f"Error executing tool {tool}: {cause}", ERROR_MAX_CHARS)
+    return bounded(f"Error executing tool {tool}: {cause}", ERROR_MAX_CHARS)
 
 
 _PATH_SPLIT_CHARS = " \t\"'<>:,;()[]{}"
-_HOST_PATH = re.compile(r"https?://[^\s\"'<>]+|(?<![\w/])(?:[A-Za-z]:[\\/]|\\\\|/)[^\s\"'<>:,;()\[\]{}]+")
+_UNC = r"[\\/]{2,}"
+_DEVICE = rf"{_UNC}[?.][\\/]+"
+_DEVICE_TARGET = rf"{_DEVICE}(?:[A-Za-z]:|(?i:Volume)\{{[A-Fa-f0-9-]+\}})?"
+_WINDOWS_ABSOLUTE = rf"(?:[A-Za-z]:[\\/]|{_UNC})"
+_PATH_PART = r"[^\s\"'<>:,;()\[\]{}]"
+
+
+def _host_path_pattern(windows_prefixes: list[str], posix_prefixes: list[str]) -> re.Pattern[str]:
+    # Known Windows roots and profiles can have spaces or brackets even in unquoted messages.
+    known_windows = "|".join(r"[\\/]+".join(map(re.escape, re.split(r"[\\/]", path))) for path in windows_prefixes)
+    boundary = r"[\\/\s\"'<>:,;()\[\]{}]|$"
+    known = rf"(?:{_DEVICE})?(?i:{known_windows})(?={boundary}){_PATH_PART}*|" if known_windows else ""
+    known_posix = "|".join(map(re.escape, posix_prefixes))
+    literal = rf"|(?:{known_posix})(?P<relative_suffix>/{_PATH_PART}*|)" if known_posix else ""
+    return re.compile(
+        rf"(?P<url>(?i:https?)://[^\s\"'<>]+)"
+        rf"|(?P<quote>[\"']){_WINDOWS_ABSOLUTE}[^\"'\r\n]*(?P=quote)"
+        rf"|(?<![\w/])(?P<windows>{known}(?:[A-Za-z]:|{_DEVICE_TARGET}|{_UNC}){_PATH_PART}+)"
+        rf"{literal}"
+        rf"|(?<![\w/])/{_PATH_PART}+"
+    )
+
 
 def _host_prefixes() -> tuple[str, ...]:
     import auditex
@@ -412,52 +444,93 @@ def _host_prefixes() -> tuple[str, ...]:
     return tuple(prefixes)
 
 
-def _scrub_host_paths(value: Any, root: str, prefixes: tuple[str, ...] | None = None) -> Any:
-    """Sanitise the SDK result and errors at the common client boundary."""
+def _scrub_host_paths(
+    value: Any,
+    root: str,
+    prefixes: tuple[str, ...] | None = None,
+    *,
+    tenant_paths: tuple[str, ...] = (),
+    error_text: bool = False,
+) -> Any:
+    """Mask host paths lexically, with exemptions supplied only by the tool's evidence projection."""
     if prefixes is None:
         prefixes = _host_prefixes()
-    if isinstance(value, str):
 
+    windows_prefixes = [
+        path for path in sorted({root, *prefixes}, key=len, reverse=True)
+        if re.match(_WINDOWS_ABSOLUTE, path) and any(char in path for char in _PATH_SPLIT_CHARS if char != ":")
+    ]
+    literal_prefixes = sorted(
+        (prefix for prefix in prefixes if prefix.startswith("/") and any(char in prefix for char in _PATH_SPLIT_CHARS)),
+        key=len, reverse=True,
+    )
+    path_pattern = _host_path_pattern(windows_prefixes, literal_prefixes)
+
+    def scrub_text(value: str, *, api_endpoint: bool = False) -> str:
         def replace(match: re.Match[str]) -> str:
-            path = match.group()
-            if path.startswith(("http://", "https://")):
+            path = match[0]
+            if match["url"]:
                 return path
+            if quote := match["quote"]:
+                return f"{quote}[host path]{quote}"
+            if match["windows"]:
+                return "[host path]"
+            if literal_prefixes and match["relative_suffix"] is not None:
+                return "[host path]" + ("" if error_text else match["relative_suffix"])
             if root != "/" and (path == root or path.startswith(root + "/")):
                 return path[len(root) + 1:] if path != root else "[host path]"
-            if re.match(r"^(?:[A-Za-z]:[\\/]|\\\\)", path):
+            if error_text or any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes):
                 return "[host path]"
-            if any(path == prefix or path.startswith(prefix + os.sep) for prefix in prefixes) or os.path.exists(path):
+            if not api_endpoint and "/" in path[1:]:
                 return "[host path]"
             return path
 
-        # The regex splits on spaces and brackets, so a root or prefix holding one is replaced literally first.
+        # Preserve root-relative POSIX labels even when the root contains spaces or brackets.
         text = value
-        if root != "/" and any(char in root for char in _PATH_SPLIT_CHARS):
+        if root.startswith("/") and root != "/" and any(char in root for char in _PATH_SPLIT_CHARS):
             text = text.replace(root + "/", "").replace(root, "[host path]")
-        for prefix in sorted(prefixes, key=len, reverse=True):
-            if any(char in prefix for char in _PATH_SPLIT_CHARS):
-                text = text.replace(prefix, "[host path]")
-        return _HOST_PATH.sub(replace, text)
-    if isinstance(value, dict):
-        return {
-            _scrub_host_paths(k, root, prefixes): (
-                v if k in {"json_pointer", "pointer", "tenant_text_paths"}
-                else {key: _scrub_host_paths(item, root, prefixes) for key, item in v.items()}
-                if k == "result_verdicts" and isinstance(v, dict)
-                else _scrub_host_paths(v, root, prefixes)
-            ) for k, v in value.items()
-        }
-    if isinstance(value, list):
-        return [_scrub_host_paths(item, root, prefixes) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_scrub_host_paths(item, root, prefixes) for item in value)
-    if hasattr(value, "model_copy") and hasattr(value, "text"):
-        try:
-            parsed = json.loads(value.text)
-        except (ValueError, TypeError):
-            return value.model_copy(update={"text": _scrub_host_paths(value.text, root, prefixes)})
-        return value.model_copy(update={"text": json.dumps(_scrub_host_paths(parsed, root, prefixes), ensure_ascii=False, indent=2)})
-    return value
+        return path_pattern.sub(replace, text)
+
+    def walk(node: Any, pointer: str = "", *, tenant: bool = False, diagnostic: bool = False) -> Any:
+        tenant = not diagnostic and (tenant or any(pointer_matches(pointer, pattern) for pattern in tenant_paths))
+        if isinstance(node, str):
+            return node if tenant else scrub_text(node)
+        if isinstance(node, dict):
+            scrubbed: dict[Any, Any] = {}
+            for key, item in node.items():
+                child = pointer + "/" + str(key).replace("~", "~0").replace("/", "~1")
+                # Diffs contain locally generated records and error fields alongside collected values.
+                local = diagnostic or key in {"error", "error_message", "exception", "traceback", "diagnostics"}
+                local = local or (isinstance(key, str) and key.endswith("_error"))
+                if pointer.endswith("/changes"):
+                    local = local or key in {
+                        "auth_context", "capability_matrix", "collection_gaps", "coverage_ledger",
+                        "normalization_coverage", "probe_capability", "toolchain_readiness",
+                    }
+                if pointer.endswith("/drift_summary"):
+                    local = local or key in {"accepted_risk_summary", "stale_accepted_risks"}
+                base_key = scrub_text(key) if not tenant and isinstance(key, str) else key
+                new_key = base_key
+                number = 2
+                while new_key in scrubbed:
+                    new_key = f"{base_key} <dup {number}>"
+                    number += 1
+                if not local and key == "json_pointer" and isinstance(item, str) and item.startswith(("/", "#/")):
+                    scrubbed[new_key] = item
+                elif (not tenant and not local and key == "endpoint" and isinstance(item, str)
+                      and node.get("method") in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")):
+                    scrubbed[new_key] = scrub_text(item, api_endpoint=True)
+                else:
+                    scrubbed[new_key] = walk(item, child, tenant=tenant, diagnostic=local)
+            return scrubbed
+        if isinstance(node, (list, tuple)):
+            return [
+                walk(item, f"{pointer}/{index}", tenant=tenant, diagnostic=diagnostic)
+                for index, item in enumerate(node)
+            ]
+        return node
+
+    return walk(value)
 
 
 def _response_root() -> str:
@@ -485,10 +558,10 @@ def build_fastmcp_server(fastmcp_class: type, name: str = "auditex", **settings:
                 if tool is not None and set(arguments) - set(tool.parameters.get("properties", {})):
                     raise ToolError("Invalid arguments for active tool")
             try:
-                return _scrub_host_paths(await super().call_tool(name, arguments), _response_root())
+                return await super().call_tool(name, arguments)
             except Exception as error:
                 known = self._tool_manager.get_tool(name) is not None
-                raise ToolError(_scrub_host_paths(client_error_text(name, error, known=known), _response_root())) from None
+                raise ToolError(client_error_text(name, error, known=known)) from None
 
     settings.setdefault("instructions", SERVER_INSTRUCTIONS)
     return AuditexFastMCP(name, **settings)
