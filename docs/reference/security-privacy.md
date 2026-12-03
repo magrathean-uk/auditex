@@ -181,7 +181,12 @@ such as `H:\Users\x` and `\\fileserver\share`. The server identifies these field
 before pagination. Shareable redaction, text escaping and response limits still apply. Host-derived fields and
 mixed report text use lexical masking for absolute drive-letter, UNC, device-prefix and escaped Windows paths on
 every host OS. POSIX masking in these fields covers the configured MCP root, temporary directories and known host
-prefixes. HTTP routes, URLs and evidence fragments keep their meaning. Errors and diagnostics also mask other
+prefixes, also after a `#` (`e.json#/Users/x`, `e.json#//Users/x`) when the text after it, ignoring repeated leading
+separators, starts with the MCP root, a known host prefix or the configured temporary directory (`TMPDIR`, `TEMP`,
+`TMP`). Any other fragment is an evidence anchor and keeps its meaning, including one spelt like a generic host root
+(`#/tmp/records/3`, `#/srv/x`): pointer integrity is preferred over guessing. HTTP routes and URLs keep their meaning. In imported assessment results, a check or control ID and an
+evidence pointer segment (a ScubaGear product key) that is not ID-shaped reach the client as a marker with its
+length and SHA-256 prefix; the stored assessment keeps the exact value. Errors and diagnostics also mask other
 absolute POSIX paths and drive-relative Windows paths. Displayed text is never used to probe the filesystem.
 
 No tool whose `read_only_hint` is true ever writes a run. Tools that derive pseudonyms from a run

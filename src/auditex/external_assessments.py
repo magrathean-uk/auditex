@@ -138,7 +138,7 @@ def _severity(value: Any) -> str:
 
 def _pointer(*parts: Any) -> str:
     """The exact JSON pointer into the source export. A key that is not valid text (a lone surrogate) cannot be
-    written exactly, and an evidence pointer is never rewritten, so such an export is refused."""
+    written exactly, and a stored evidence pointer is never rewritten, so such an export is refused."""
     if any(isinstance(part, str) and _SURROGATE.search(part) for part in parts):
         raise ValueError("an object key on an evidence path is not valid text, so its JSON pointer cannot be kept exactly")
     return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in parts)
