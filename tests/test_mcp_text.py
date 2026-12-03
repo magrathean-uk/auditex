@@ -128,3 +128,11 @@ def test_external_assessment_identifiers_hide_non_ids_in_normalize_and_compare()
     assert shown["controls"][0]["assessments"][0]["checks"][0]["id"] == marker
     assert shown["coverage_gaps"][0]["check"]["control_ids"][0] == marker
     assert shown["controls"][0]["comparisons"][0]["right_check_ids"] == [marker]
+
+
+def test_server_instructions_prefer_returned_refs() -> None:
+    from auditex.mcp_text import SERVER_INSTRUCTIONS
+
+    assert "Pass a returned *_ref (auditex-path:v2) back instead of the displayed path, which may be rewritten." in (
+        SERVER_INSTRUCTIONS
+    )
