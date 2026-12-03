@@ -53,6 +53,42 @@ def test_declared_only_inventory_says_so() -> None:
     assert inventory["safety"]["observation_basis"] == "coverage_ledger_only"
 
 
+def test_breach_sweep_sku_read_is_declared_in_valid_bundle(tmp_path: Path) -> None:
+    from azure_tenant_audit import cli
+    from azure_tenant_audit.collectors.security import SecurityCollector
+    from azure_tenant_audit.graph import GraphError
+    from azure_tenant_audit.presets import load_collector_presets
+
+    writer, kwargs = _prepare_bundle_for_finalize(tmp_path)
+    for metadata in (kwargs["bundle_metadata"], kwargs["run_metadata"]):
+        metadata["mode"] = "live"
+
+    class Client:
+        def get_all(self, path, params=None):
+            writer.log_event("graph.request.started", "GET", {"method": "GET", "url": f"{GRAPH_ROOT}{path}", "attempt": 1, "params": params or {}})
+            if path == "/subscribedSkus":
+                raise GraphError("Forbidden", status=403)
+            return []
+
+    selected = load_collector_presets()["breach-sweep"]["include"]
+    assert "security" in selected and "licensing" not in selected
+    result = SecurityCollector().run({"client": Client(), **cli._collector_extra("security", {}, None, None)})
+    declared = build_api_call_inventory(
+        platform="m365", selected_collectors=selected, capability_rows=[], coverage_rows=result.coverage,
+        data_handling={"read_only": True},
+    )
+    path = writer.write_json_artifact("api-inventory.json", declared)
+    inventory = json.loads(path.read_text())
+    assert inventory["observed_ledger"]["outside_declared"]["count"] == 0
+    assert next(row for row in result.coverage if row["endpoint"] == "/subscribedSkus")["status"] == "failed"
+    assert result.status == "ok"
+    kwargs["bundle_metadata"]["api_inventory_path"] = "api-inventory.json"
+    finalize_bundle_contract(**kwargs)
+    validation = json.loads((writer.run_dir / "validation.json").read_text())
+    assert validation["valid"] is True
+    assert not any(issue["code"] == "observed_call_outside_declared" for issue in validation["issues"])
+
+
 def test_endpoint_template_strips_host_version_query_and_ids() -> None:
     assert endpoint_template(f"{GRAPH_ROOT}/users/{GUID}/mailboxSettings?$select=id") == ("/users/{id}/mailboxSettings", "v1.0")
     assert endpoint_template("https://graph.microsoft.com/beta/deviceManagement/deviceManagementScripts") == (

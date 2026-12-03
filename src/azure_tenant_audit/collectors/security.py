@@ -105,19 +105,24 @@ class SecurityCollector(Collector):
         if "entra_retention_days" in context and context["entra_retention_days"] is None and not context.get("licensing_read_attempted"):
             # Reuse the existing directory-read grant when licensing has not supplied a usable SKU read.
             # A denied or malformed read remains unknown and the audit uses its conservative default.
-            licensing, _ = run_graph_endpoints(
+            licensing, licensing_coverage = run_graph_endpoints(
                 self.name, client, {"subscribedSkus": {"endpoint": "/subscribedSkus", "apply_top": False, "inline": True}},
                 top=None, log_event=context.get("audit_logger"),
             )
+            coverage.extend(licensing_coverage)
             context = {**context, "entra_retention_days": entra_licence_retention_days(licensing)}
         breach_section, breach_coverage = self._breach_audits(context, client, page_size)
         payload[BREACH_AUDIT_SECTION] = breach_section
         coverage = [*coverage, breach_coverage]
         total = sum(item.get("item_count", 0) for item in coverage)
+        # The licence read only sets the breach retention basis; a failure falls back to the conservative default.
         # The breach read is scoped to its own coverage row and section: a partial or failed ``breachAudits`` read makes
         # only the breach signals partial or not assessed (they read the section's own state), never the sign-in and
         # directory-audit rules, which the collector's status decides.
-        partial = any(item.get("status") != "ok" for item in coverage if item.get("name") != BREACH_AUDIT_SECTION)
+        partial = any(
+            item.get("status") != "ok" for item in coverage
+            if item.get("name") not in {BREACH_AUDIT_SECTION, "subscribedSkus"}
+        )
         return CollectorResult(
             name=self.name,
             status="partial" if partial else "ok",
