@@ -31,7 +31,7 @@ authoritative wording.
 | Key | Framework | Version | Published | Identifier format |
 | --- | --- | --- | --- | --- |
 | `cis_m365_v7` | CIS Microsoft 365 Foundations Benchmark | 7.0.0 | 2026-05-19 | Section number, for example `5.2.2.1` |
-| `cisa_scuba` | CISA SCuBA Microsoft 365 secure configuration baselines | ScubaGear v1.8.0 baselines | 2026-05-07 | `MS.<PRODUCT>.<group>.<n>v<version>`, for example `MS.EXO.4.1v1` |
+| `cisa_scuba` | CISA SCuBA Microsoft 365 secure configuration baselines | ScubaGear v2.0.0 baselines | 2026-10-22 | `MS.<PRODUCT>.<group>.<n>v<version>`, for example `MS.EXO.4.1v1` |
 | `ms_secure_score` | Microsoft Secure Score control profiles | Rolling Graph service | Rolling | `secureScoreControlProfile` id, for example `AdminMFAV2` |
 | `ms_zero_trust` | Microsoft Zero Trust technology pillars | Zero Trust adoption model | 2025-02-26 | Pillar slug: `identities`, `endpoints`, `data`, `apps`, `infrastructure`, `network`, `secops` |
 | `mcsb` | Microsoft cloud security benchmark | v2 (preview, supersedes v1) | 2025-12-01 | `<domain>-<n>`, for example `IM-6` |
@@ -48,9 +48,11 @@ Verification sources:
   <https://www.tenable.com/audits/CIS_Microsoft_365_Foundations_v7.0.0_L2_E5>. Version 7.0.0 also
   adds Global Recommendation IDs (GRIDs). Auditex does not store GRIDs yet because no public
   source lists them.
-- CISA SCuBA: the policy ids come from the baseline documents at the ScubaGear v1.8.0 tag,
-  <https://github.com/cisagov/ScubaGear/tree/v1.8.0/PowerShell/ScubaGear/baselines>, released at
-  <https://github.com/cisagov/ScubaGear/releases/tag/v1.8.0>.
+- CISA SCuBA: all 18 catalogue policy ids were checked against the [v2.0.0 baseline asset](https://github.com/cisagov/ScubaGear/releases/download/v2.0.0/ScubaBaselines.json)
+  and [tagged baseline documents](https://github.com/cisagov/ScubaGear/tree/v2.0.0/PowerShell/ScubaGear/baselines).
+  They are a mapping subset, not the complete baseline. The [ScubaGear v2.0.0 release](https://github.com/cisagov/ScubaGear/releases/tag/v2.0.0)
+  was published on 2026-10-22; the asset has its own internal version, `2.10.20 [updated 10/20/2026]`.
+  This catalogue label does not change the value-rule specification or its pinned oracle.
 - Microsoft Secure Score: <https://learn.microsoft.com/en-us/graph/api/resources/securescorecontrolprofile>
   defines the resource. Microsoft has no published list of every control profile id. The ids
   `AdminMFAV2`, `MFARegistrationV2`, `OneAdmin`, `RoleOverlap`, and `IntegratedApps` appear in
@@ -645,5 +647,5 @@ each CE+ assessor test and what the assessor must witness. It adds no verdict. S
 - MCSB v2 is a preview release, and its ids could change before it is generally available.
 - Secure Score control ids are service-defined and change over time. Microsoft does not publish
   a complete list.
-- The SCuBA mappings use the policy version suffix current at v1.8.0. When CISA revises a policy
+- The SCuBA mappings use policy version suffixes verified at v2.0.0. When CISA revises a policy
   (`v1` to `v2`), update both the catalog and the mappings.

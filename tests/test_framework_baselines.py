@@ -114,6 +114,28 @@ def test_catalog_lists_exactly_the_known_framework_keys() -> None:
     assert _CATALOG["frameworks"]["cis_m365_v3"]["replaced_by"] == "cis_m365_v7"
 
 
+def test_cisa_catalog_matches_verified_v2_release() -> None:
+    entry = _CATALOG["frameworks"]["cisa_scuba"]
+    assert entry["version"] == "ScubaGear v2.0.0 baselines"
+    assert entry["published"] == "2026-10-22"
+    assert entry["sources"] == [
+        "https://github.com/cisagov/ScubaGear/releases/tag/v2.0.0",
+        "https://github.com/cisagov/ScubaGear/tree/v2.0.0/PowerShell/ScubaGear/baselines",
+        "https://github.com/cisagov/ScubaGear/releases/download/v2.0.0/ScubaBaselines.json",
+    ]
+    # Verified against the release asset and tagged baseline headings.
+    expected = {
+        "MS.AAD.1.1v1", "MS.AAD.3.1v1", "MS.AAD.3.2v2", "MS.AAD.3.6v1",
+        "MS.AAD.5.2v1", "MS.AAD.5.3v1", "MS.AAD.7.1v1", "MS.AAD.7.2v1", "MS.AAD.8.2v1",
+        "MS.EXO.1.1v2", "MS.EXO.2.2v3", "MS.EXO.3.1v1", "MS.EXO.4.1v1",
+        "MS.EXO.4.2v1", "MS.EXO.4.4v1", "MS.SHAREPOINT.1.1v1",
+        "MS.SHAREPOINT.1.3v1", "MS.SHAREPOINT.2.1v1",
+    }
+    assert set(entry["controls"]) == expected
+    emitted = {control for mapping in _MAPPINGS.values() for control in mapping.get("cisa_scuba", [])}
+    assert emitted <= expected
+
+
 @pytest.mark.parametrize("framework", BASELINE_FRAMEWORK_KEYS)
 def test_baseline_mappings_only_use_verified_catalog_ids(framework: str) -> None:
     verified = set(_CATALOG["frameworks"][framework]["controls"])

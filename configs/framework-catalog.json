@@ -48,13 +48,14 @@
     },
     "cisa_scuba": {
       "title": "CISA SCuBA Microsoft 365 Secure Configuration Baselines",
-      "version": "ScubaGear v1.8.0 baselines",
-      "published": "2026-05-07",
+      "version": "ScubaGear v2.0.0 baselines",
+      "published": "2026-10-22",
       "status": "current",
       "id_format": "MS.<PRODUCT>.<group>.<number>v<policy version>, for example MS.EXO.4.1v1",
       "sources": [
-        "https://github.com/cisagov/ScubaGear/releases/tag/v1.8.0",
-        "https://github.com/cisagov/ScubaGear/tree/v1.8.0/PowerShell/ScubaGear/baselines"
+        "https://github.com/cisagov/ScubaGear/releases/tag/v2.0.0",
+        "https://github.com/cisagov/ScubaGear/tree/v2.0.0/PowerShell/ScubaGear/baselines",
+        "https://github.com/cisagov/ScubaGear/releases/download/v2.0.0/ScubaBaselines.json"
       ],
       "controls": {
         "MS.AAD.1.1v1": "Legacy authentication blocked",
