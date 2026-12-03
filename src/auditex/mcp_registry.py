@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import functools
 import inspect
 import os
@@ -13,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .features import response_enabled
-from .mcp_paths import McpPathError, confine_handler, mcp_root
+from .mcp_paths import McpPathError, confine_handler, confine_path, mcp_root
 from .mcp_text import (
     SERVER_INSTRUCTIONS,
     TENANT_DATA_SENTENCE,
@@ -303,11 +305,118 @@ def _is_paging_argument(name: str) -> bool:
     return "page" in normalised or "cursor" in normalised or normalised in {"offset", "limit", "continuationtoken"}
 
 
+# A path reference is the stable name of a path under the MCP root, separate from its display label. A result's
+# path text is shaped for the model (a variation selector shows as <U+FE0F>) and host prefixes are masked, so a
+# label need not name the path it came from; the reference (base64url of the root-relative path) always does.
+_PATH_REF_PREFIX = "auditex-path:v1:"
+_PATH_REF_BODY = re.compile(r"[A-Za-z0-9_-]+")
+# Result fields that name a path: each absolute value under the root gains ``<field>_ref`` (``run_dir_refs`` for the
+# list ``run_dirs``), at any depth.
+PATH_RESULT_FIELDS = frozenset({"run_dir", "out_dir", "output_dir", "partial_run_dir", "pack_dir", "run_a", "run_b"})
+PATH_RESULT_LIST_FIELDS = {"run_dirs": "run_dir_refs"}
+# Spellings only a display label holds: a shaped code point or tag run, a masked host path. A plain path argument
+# that holds one is refused, so a label shown for one path never resolves to another; pass the reference instead.
+_DISPLAY_SPELLING = re.compile(r"<U\+[0-9A-Fa-f]{4,6}>|<\+[0-9]+ tag characters>|\[host path\]")
+_VARIATION_SELECTORS = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
+def path_reference(path: str | os.PathLike[str], root: Path | None = None) -> str | None:
+    """The reference for an absolute ``path`` under ``root`` (default the MCP root), else None."""
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        return None
+    try:
+        relative = candidate.relative_to(root or mcp_root())
+        if ".." in relative.parts:
+            return None
+        raw = os.fsencode(str(relative))
+    except (ValueError, UnicodeError):
+        return None
+    return _PATH_REF_PREFIX + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _path_argument(value: Any, name: str) -> Any:
+    """A path argument as the handler takes it: a reference decoded to its root-relative path, a list item by item;
+    a plain path with a display-only spelling is refused."""
+    if isinstance(value, (list, tuple)):
+        return [_path_argument(item, name) for item in value]
+    if not isinstance(value, str):
+        return value
+    if not value.startswith(_PATH_REF_PREFIX):
+        if _DISPLAY_SPELLING.search(value):
+            raise McpPathError(
+                f"{name} holds a display label (such as <U+FE0F> or [host path]), which may not name the path it was "
+                f"shown for; pass the path's reference from the matching _ref field instead"
+            )
+        return value
+    body = value[len(_PATH_REF_PREFIX):]
+    try:
+        if not _PATH_REF_BODY.fullmatch(body):
+            raise ValueError
+        raw = base64.b64decode(body + "=" * (-len(body) % 4), altchars=b"-_", validate=True)
+        if base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != body:
+            raise ValueError
+        decoded = os.fsdecode(raw)
+        if not decoded or Path(decoded).is_absolute() or ".." in Path(decoded).parts:
+            raise ValueError
+    except (ValueError, binascii.Error, UnicodeError):
+        raise McpPathError(f"{name} is not a valid path reference") from None
+    return decoded
+
+
+def _add_path_references(result: Any, root: Path) -> Any:
+    """``result`` with ``<field>_ref`` beside each path field (``PATH_RESULT_FIELDS``) whose value is under ``root``."""
+    if isinstance(result, list):
+        return [_add_path_references(item, root) for item in result]
+    if not isinstance(result, dict):
+        return result
+    out = {key: _add_path_references(value, root) for key, value in result.items()}
+    for key, value in result.items():
+        if key in PATH_RESULT_FIELDS and isinstance(value, str) and f"{key}_ref" not in result:
+            if (ref := path_reference(value, root)) is not None:
+                out[f"{key}_ref"] = ref
+        elif key in PATH_RESULT_LIST_FIELDS and isinstance(value, list) and PATH_RESULT_LIST_FIELDS[key] not in result:
+            refs = [path_reference(item, root) if isinstance(item, str) else None for item in value]
+            if any(ref is not None for ref in refs):
+                out[PATH_RESULT_LIST_FIELDS[key]] = refs
+    return out
+
+
+def _child_dirs(path: str | None) -> set[str]:
+    if not path:
+        return set()
+    try:
+        with os.scandir(path) as entries:
+            return {entry.name for entry in entries if entry.is_dir(follow_symlinks=False)}
+    except OSError:
+        return set()
+
+
+def _created_dirs(result: Any, out_dir: str, before: set[str]) -> Any:
+    """A writing tool's result with the folders that appeared in ``out_dir`` during the call (``created_dirs``) and,
+    when there is exactly one, the command succeeded and the result names none, that folder as ``run_dir``. The command's own output names
+    them only as text; these fields carry them with references."""
+    if not isinstance(result, dict):
+        return result
+    created = sorted(_child_dirs(out_dir) - before)
+    if not created:
+        return result
+    result = dict(result)
+    paths = [os.path.join(out_dir, name) for name in created]
+    result.setdefault("created_dirs", [{"path": path, "ref": path_reference(path)} for path in paths])
+    if len(paths) == 1 and "partial_run_dir" not in result and result.get("returncode", 0) == 0:
+        result.setdefault("run_dir", paths[0])
+    return result
+
+
 def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
     """The handler as the MCP client calls it: arguments confined (``mcp_paths``), the result shaped (``mcp_text``).
 
-    A tenant or run name that shaping would change is refused, so a run directory the server names round-trips. An
-    error message that shaping would change is raised again as ``McpToolError`` with the shaped message. The result is
+    A tenant or run name that shaping would change, other than by its variation selectors, or that holds a display
+    spelling, is refused. Path fields in the result gain references (``path_reference``) that a later call passes as
+    path arguments; a plain path argument holding a display spelling is refused. A writing tool with ``out_dir``
+    reports the folders the call created (``created_dirs``). An error message that shaping would change is raised
+    again as ``McpToolError`` with the shaped message. The result is
     scrubbed using the tool's evidence field definitions, then held to the response budget
     (``mcp_text.fit_result``). A read-only tool takes ``result_page`` to read the
     rest of a cut result (a tool that writes is not run again to page, so its cut result is not paged).
@@ -322,12 +431,25 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
             raise ValueError("result_page must be a whole number from 1")
         bound = signature.bind_partial(*args, **kwargs)
+        for name in (*entry.path_args, *entry.resource_args):
+            if name in bound.arguments:
+                bound.arguments[name] = _path_argument(bound.arguments[name], name)
         for name in entry.name_args:
             value = bound.arguments.get(name)
-            if isinstance(value, str) and shape_text(value) != value:
-                raise McpPathError(f"{name} must not contain control, format or tag characters or chat special tokens")
+            plain = _VARIATION_SELECTORS.sub("", value) if isinstance(value, str) else value
+            if isinstance(plain, str) and (shape_text(plain) != plain or _DISPLAY_SPELLING.search(plain)):
+                raise McpPathError(f"{name} must not contain control, format or tag characters, chat special tokens "
+                                   f"or display spellings such as <U+FE0F>")
+        out_dir = None
+        if not entry.read_only_hint and "out_dir" in entry.path_args:
+            value = bound.arguments.get("out_dir", signature.parameters["out_dir"].default)
+            try:
+                out_dir = confine_path(value, argument="out_dir") if isinstance(value, str) and value else None
+            except McpPathError:
+                out_dir = None  # the confined call refuses it
+        before = _child_dirs(out_dir)
         try:
-            result = confined(*args, **kwargs)
+            result = confined(*bound.args, **bound.kwargs)
         except Exception as exc:
             message = str(exc)
             if shape_text(message) != message:
@@ -335,6 +457,9 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
             raise
         # The rendered report combines evidence and host diagnostics in a single string.
         tenant_paths = tuple(path for path in TENANT_TEXT_PATHS.get(entry.name, ()) if path != "/content")
+        if out_dir is not None:
+            result = _created_dirs(result, out_dir, before)
+        result = _add_path_references(result, mcp_root()) if entry.path_args else result
         result = _scrub_host_paths(result, _response_root(), tenant_paths=tenant_paths)
         return fit_result(entry.name, shape_result(entry.name, result), page=page, pageable=pageable)
 

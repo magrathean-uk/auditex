@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from auditex.mcp_registry import iter_tool_specs, register_fastmcp_tools
 
 
@@ -178,3 +182,94 @@ def test_default_profile_lists_only_offline_read_tools(monkeypatch, tmp_path) ->
     monkeypatch.delenv(ACTIVE_TOOLS_ENV)
     monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
     assert {"auditex_list_response_actions", "auditex_run_response_action"} <= {item["name"] for item in iter_tool_specs()}
+
+
+def _writer(tmp_path, folder: str, *, returncode: int = 0, extra: dict | None = None):
+    from auditex.mcp_registry import McpToolEntry, serve_handler
+
+    def run(tenant_name: str, out_dir: str = "outputs") -> dict:
+        created = Path(out_dir) / folder
+        created.mkdir(parents=True)
+        return {"returncode": returncode, "stdout": f"Output in {created}", **(extra or {})}
+
+    entry = McpToolEntry(name="writer", description="", read_only_hint=False, path_args=("out_dir",),
+                         name_args=("tenant_name",))
+    return serve_handler(entry, run)
+
+
+def _reader():
+    from auditex.mcp_registry import McpToolEntry, serve_handler
+
+    entry = McpToolEntry(name="reader", description="", read_only_hint=True, path_args=("run_dir",))
+    # The name is reported as its code points: shaped text would show both folders alike.
+    return serve_handler(entry, lambda run_dir: {"opened": [ord(char) for char in Path(run_dir).name]})
+
+
+def test_a_run_folder_shown_rewritten_is_reached_by_its_reference(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    result = _writer(tmp_path, "tenant\ufe0f-1")(tenant_name="tenant\ufe0f")
+
+    assert result["run_dir"] == "outputs/tenant<U+FE0F>-1"
+    assert result["run_dir_ref"] == "auditex-path:v1:b3V0cHV0cy90ZW5hbnTvuI8tMQ"
+    assert result["created_dirs"] == [{"path": "outputs/tenant<U+FE0F>-1",
+                                       "ref": "auditex-path:v1:b3V0cHV0cy90ZW5hbnTvuI8tMQ"}]
+    assert result["stdout"] == "Output in outputs/tenant<U+FE0F>-1"
+    # A folder literally spelt like the label exists too: the reference still opens the folder the run wrote.
+    (tmp_path / "outputs" / "tenant<U+FE0F>-1").mkdir()
+    assert _reader()(run_dir=result["run_dir_ref"]) == {"opened": [ord(char) for char in "tenant\ufe0f-1"]}
+
+
+def test_a_display_label_is_refused_as_a_path_and_a_name(tmp_path, monkeypatch):
+    from auditex.mcp_paths import McpPathError
+
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    (tmp_path / "outputs" / "tenant<U+FE0F>-1").mkdir(parents=True)
+    for label in ("outputs/tenant<U+FE0F>-1", "[host path]/outputs", "run<+3 tag characters>"):
+        with pytest.raises(McpPathError, match="display label"):
+            _reader()(run_dir=label)
+    with pytest.raises(McpPathError, match="display spellings"):
+        _writer(tmp_path, "x")(tenant_name="tenant<U+FE0F>")
+    with pytest.raises(McpPathError, match="must not contain"):
+        _writer(tmp_path, "x")(tenant_name="tenant\u200b")
+
+
+@pytest.mark.parametrize("ref", [
+    "auditex-path:v1:Li4vc2VjcmV0",  # ../secret
+    "auditex-path:v1:L2V0Yy9wYXNzd2Q",  # /etc/passwd
+    "auditex-path:v1:cnVucy9i==",  # padded
+    "auditex-path:v1:cnVucy9",  # "runs/" with stray low bits: not the canonical spelling of its bytes
+    "auditex-path:v1:",
+    "auditex-path:v1:a+b/",
+])
+def test_a_malformed_or_escaping_reference_is_refused(tmp_path, monkeypatch, ref):
+    from auditex.mcp_paths import McpPathError
+
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    with pytest.raises(McpPathError, match="not a valid path reference"):
+        _reader()(run_dir=ref)
+
+
+def test_structured_path_fields_gain_references_at_any_depth(tmp_path, monkeypatch):
+    from auditex.mcp_registry import McpToolEntry, serve_handler
+
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    for name in ("a\ufe0f", "b"):
+        (tmp_path / "runs" / name).mkdir(parents=True)
+    entry = McpToolEntry(name="compare", description="", read_only_hint=True, path_args=("run_dirs",))
+    served = serve_handler(entry, lambda run_dirs: {"run_dirs": run_dirs, "runs": [{"run_dir": run_dirs[0]}]})
+
+    result = served(run_dirs=["runs/a\ufe0f", "auditex-path:v1:cnVucy9i"])
+
+    assert result["run_dirs"] == ["runs/a<U+FE0F>", "runs/b"]
+    assert result["run_dir_refs"] == ["auditex-path:v1:cnVucy9h77iP", "auditex-path:v1:cnVucy9i"]
+    assert result["runs"] == [{"run_dir": "runs/a<U+FE0F>", "run_dir_ref": "auditex-path:v1:cnVucy9h77iP"}]
+
+
+def test_a_timed_out_run_reports_its_partial_folder_by_reference_not_as_a_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    partial = str(tmp_path / "outputs" / "tenant-2")
+    result = _writer(tmp_path, "tenant-2", returncode=None, extra={"partial_run_dir": partial})(tenant_name="tenant")
+    assert result["partial_run_dir"] == "outputs/tenant-2"
+    assert result["partial_run_dir_ref"] == "auditex-path:v1:b3V0cHV0cy90ZW5hbnQtMg"
+    assert result["created_dirs"] == [{"path": "outputs/tenant-2", "ref": "auditex-path:v1:b3V0cHV0cy90ZW5hbnQtMg"}]
+    assert "run_dir" not in result
