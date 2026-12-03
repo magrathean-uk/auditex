@@ -415,9 +415,16 @@ _DEVICE_TARGET = rf"{_DEVICE}(?:[A-Za-z]:|(?i:Volume)\{{[A-Fa-f0-9-]+\}})?"
 _WINDOWS_ABSOLUTE = rf"(?:[A-Za-z]:[\\/]|{_UNC})"
 _PATH_PART = r"[^\s\"'<>:,;()\[\]{}]"
 _POSIX_HOST_ROOTS = ("/Users", "/home", "/Volumes", "/private", "/var/folders", "/tmp", "/var/tmp", "/opt", "/srv")
+# A ``#`` fragment whose body starts with the MCP root, a known host prefix or one of these roots is a host path, not
+# an evidence anchor (``e.json#/Users/x``). Roots a JSON pointer can plausibly start with (``#/private/...``) are not
+# listed, so such anchors keep their meaning.
+_FRAGMENT_HOST_ROOTS = ("/Users", "/home", "/Volumes", "/var/folders", "/private/var/folders", "/private/tmp", "/tmp",
+                        "/var/tmp")
 
 
-def _host_path_pattern(windows_prefixes: list[str], posix_prefixes: list[str], *, error_text: bool) -> re.Pattern[str]:
+def _host_path_pattern(
+    windows_prefixes: list[str], posix_prefixes: list[str], *, error_text: bool, fragment_hosts: tuple[str, ...] = (),
+) -> re.Pattern[str]:
     # Known Windows roots and profiles can have spaces or brackets even in unquoted messages.
     known_windows = "|".join(r"[\\/]+".join(map(re.escape, re.split(r"[\\/]", path))) for path in windows_prefixes)
     boundary = r"[\\/\s\"'<>:,;()\[\]{}]|$"
@@ -426,7 +433,10 @@ def _host_path_pattern(windows_prefixes: list[str], posix_prefixes: list[str], *
     literal = rf"(?P<literal>{known_posix})(?={boundary})(?:/{_PATH_PART}*)?|" if known_posix else ""
     drive = r"[A-Za-z]:" if error_text else r"[A-Za-z]:(?=[\\/])"
     glued_drive = rf"|(?P<glued_drive>(?<=\w)[A-Za-z]:[\\/]{_PATH_PART}*)" if error_text else ""
-    fragment = rf"|(?P<fragment>#/{_PATH_PART}*)" if not error_text else ""
+    # A fragment that starts with a host path is left to the path alternatives below.
+    hosts = "|".join(map(re.escape, sorted(fragment_hosts, key=len, reverse=True)))
+    not_host = rf"(?!(?:{hosts})(?={boundary}))" if hosts else ""
+    fragment = rf"|(?P<fragment>#{not_host}/{_PATH_PART}*)" if not error_text else ""
     url = r"[^\s\"'<>]+" if error_text else r"[^\s\"'<>/]*(?:<[\w.-]+>[^\s\"'<>/]*)*(?:/[^\s\"'<>]*)?"
     return re.compile(
         rf"(?P<url>(?i:https?)://{url})"
@@ -467,7 +477,7 @@ def _scrub_host_paths(
         if re.match(_WINDOWS_ABSOLUTE, path) and any(char in path for char in _PATH_SPLIT_CHARS if char != ":")
     ]
     # Read configured temp paths lexically. Discovering a writable temp directory would probe the filesystem.
-    temp_paths = (os.environ.get(name, "").rstrip("/") for name in ("TMPDIR", "TEMP", "TMP"))
+    temp_paths = tuple(os.environ.get(name, "").rstrip("/") for name in ("TMPDIR", "TEMP", "TMP"))
     posix_prefixes = {
         prefix for prefix in (*prefixes, *_POSIX_HOST_ROOTS, *temp_paths) if prefix.startswith("/") and prefix != "/"
     }
@@ -476,7 +486,12 @@ def _scrub_host_paths(
          if prefix.startswith("/") and any(char in prefix for char in _PATH_SPLIT_CHARS)),
         key=len, reverse=True,
     )
-    result_pattern = _host_path_pattern(windows_prefixes, literal_prefixes, error_text=False)
+    fragment_hosts = tuple(
+        prefix for prefix in {root, *prefixes, *temp_paths, *_FRAGMENT_HOST_ROOTS}
+        if prefix.startswith("/") and prefix != "/"
+    )
+    result_pattern = _host_path_pattern(windows_prefixes, literal_prefixes, error_text=False,
+                                        fragment_hosts=fragment_hosts)
     error_pattern = _host_path_pattern(windows_prefixes, literal_prefixes, error_text=True)
 
     def scrub_text(value: str, *, diagnostic: bool = False) -> str:

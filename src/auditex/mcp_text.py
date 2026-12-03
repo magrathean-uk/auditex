@@ -18,7 +18,9 @@ anything else:
 - each run of Unicode tag characters becomes one ``<U+E00XX>`` for its first character and a count of the rest.
 
 Keys are shaped like values. An evidence pointer (``json_pointer``) is never rewritten: it passes through, or is
-carried in its exact URI fragment form when shaping would change it (``pointer_fragment``). Every other string is
+carried in its exact URI fragment form when shaping would change it (``pointer_fragment``). In an external
+assessment result, an ID or pointer segment copied from the export that is not ID-shaped is shown as a marker with its
+length and hash (``_hide_invalid_ids``); the stored assessment keeps it exactly. Every other string is
 shaped, identifiers included: no tool takes a tenant-sourced value back
 as an argument, and a tenant or run name an MCP tool is given must already be unchanged by shaping
 (``mcp_registry``), so every run directory the MCP server names round-trips.
@@ -341,20 +343,40 @@ _ID_PATTERNS = {
 _ID_SHAPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@#+-]{0,127}\Z")
 
 
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
+
+
+def _hide_pointer_segments(pointer: str) -> str:
+    """An evidence pointer as the MCP client sees it: each segment whose key (``~1`` and ``~0`` decoded) is not
+    ID-shaped, such as a ScubaGear product key copied from the export, replaced by a marker with its length and hash.
+    The stored pointer is unchanged; ``input_sha256`` and the source export resolve it."""
+    if not pointer.startswith("/"):
+        return pointer
+    segments = []
+    for segment in pointer.split("/")[1:]:
+        key = segment.replace("~1", "/").replace("~0", "~")
+        segments.append(segment if _ID_SHAPE.fullmatch(key)
+                        else f"<segment not shown: {len(key)} chars, sha256 {_digest(key)}>")
+    return "/" + "/".join(segments)
+
+
 def _hide_invalid_ids(value: Any, patterns: tuple[str, ...], tokens: tuple[str, ...] = ()) -> Any:
     if isinstance(value, dict):
-        return {key: _hide_invalid_ids(item, patterns, (*tokens, str(key))) for key, item in value.items()}
+        return {key: _hide_pointer_segments(item) if key in _POINTER_KEYS and isinstance(item, str) and patterns
+                else _hide_invalid_ids(item, patterns, (*tokens, str(key))) for key, item in value.items()}
     if isinstance(value, list):
         return [_hide_invalid_ids(item, patterns, (*tokens, str(index))) for index, item in enumerate(value)]
     if isinstance(value, str) and any(pointer_matches("/" + "/".join(tokens), path) for path in patterns):
         if not _ID_SHAPE.fullmatch(value):
-            digest = hashlib.sha256(value.encode("utf-8", errors="surrogatepass")).hexdigest()[:12]
-            return f"<id not shown: {len(value)} chars, sha256 {digest}; see evidence_refs>"
+            return f"<id not shown: {len(value)} chars, sha256 {_digest(value)}; see evidence_refs>"
     return value
 
 
 def shape_result(tool: str, result: Any) -> Any:
-    """What the MCP client receives: the result shaped (``shape_value``) and its tenant text marked."""
+    """What the MCP client receives: the result shaped (``shape_value``) and its tenant text marked. In an external
+    assessment result, a check or control ID and an evidence pointer segment that is not ID-shaped are shown as a
+    marker with its length and hash."""
     return mark_tenant_text(tool, shape_value(_hide_invalid_ids(result, _ID_PATTERNS.get(tool, ()))))
 
 
