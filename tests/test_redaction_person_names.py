@@ -774,6 +774,8 @@ def _product_field_names() -> set[str]:
             "src/azure_tenant_audit/collection_markers.py": {"ReadState"},
             "src/auditex/reporting.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
             "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},
+            # An environment variable name the MCP command runner sets, not an output field.
+            "src/azure_tenant_audit/output.py": {"RUN_DIR_RECORD_ENV"},
         }.get(path.relative_to(root).as_posix(), set())
         tree.body = [statement for statement in tree.body if not ce_plus_renderer(statement)
                      and not (isinstance(statement, ast.Assign) and any(
@@ -802,7 +804,10 @@ def test_every_product_field_name_is_exempt_from_whole_key_masking() -> None:
     assert all(redaction._norm(name) == name for name in exempt)
     # These Google fields are structural within their own records. Elsewhere they can be people (``parameters`` is also
     # a Google Reports name, so the breach catalogue's key of that name stays maskable).
-    missing = sorted(_product_field_names() - exempt - {"asof", "region", "securityupdate", "inherited", "selectors", "parameters"})
+    # ``pointers`` is the per-field count in the MCP paging marker (``mcp_text``); a generic English word, so a tenant key
+    # of that spelling stays maskable.
+    missing = sorted(_product_field_names() - exempt - {"asof", "region", "securityupdate", "inherited", "selectors", "parameters",
+                                                        "pointers"})
     assert not missing, "regenerate _D5_FIELD_NAMES in src/azure_tenant_audit/output_redaction.py; missing: " + " ".join(missing)
 
 
@@ -1112,3 +1117,11 @@ def test_retired_font_name_is_masked_as_a_person_in_shareable_output() -> None:
     context = _context(_user("Barlow", "barlow@example.invalid"))
 
     assert redact_output({"Barlow": 1}, profile="shareable", context=context) == {"User bc49a881ec1aa4d5": 1}
+
+
+def test_a_generic_mcp_marker_word_is_not_a_product_field_exemption() -> None:
+    # ``pointers`` (the MCP paging marker's per-field count) is a generic word: a person or tenant key of that spelling
+    # stays maskable. The distinctive marker names are exempt.
+    assert "pointers" not in redaction._D5_FIELD_NAMES
+    assert "auditexrundirrecord" not in redaction._D5_FIELD_NAMES
+    assert {"resultmorefields", "resultlongkeys", "rundirrefs", "pointersha256"} <= redaction._D5_FIELD_NAMES

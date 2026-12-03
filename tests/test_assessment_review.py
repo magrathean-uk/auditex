@@ -325,7 +325,7 @@ def test_mcp_review_helpers_delegate_in_memory(monkeypatch, tmp_path: Path) -> N
 def test_legacy_repaired_control_is_inconclusive_against_literal_current_id(tmp_path: Path) -> None:
     legacy = _assessment(tmp_path, "maester", [_check("old", control="CISA.<U+D800>")])
     current = _assessment(tmp_path, "scubagear", [_check("new", control="CISA.<U+D800>")],
-                          schema_version="2026-12-02")
+                          schema_version="2026-12-03")
     before = legacy.read_bytes()
     result = compare_external_assessments([legacy, current])
     assert result["agreements"] == []
@@ -348,7 +348,7 @@ def test_legacy_escaped_literal_is_inconclusive_against_imported_current_id(tmp_
     export = tmp_path / "export.json"
     export.write_text(json.dumps(source), encoding="utf-8")
     imported = import_assessment("scubagear", export)
-    assert imported["schema_version"] == "2026-12-02"
+    assert imported["schema_version"] == "2026-12-03"
     assert imported["checks"][0]["control_ids"] == ["CISA.<U+003C>U+D800>"]
     current = tmp_path / "current.json"
     current.write_text(json.dumps(imported), encoding="utf-8")
@@ -363,7 +363,7 @@ def test_legacy_escaped_literal_is_inconclusive_against_imported_current_id(tmp_
 def test_legacy_repaired_resource_scope_is_inconclusive(tmp_path: Path) -> None:
     legacy = _assessment(tmp_path, "maester", [_check("old", resource_ids=["principal-<U+DFFF>"])])
     current = _assessment(tmp_path, "scubagear", [_check("new", resource_ids=["principal-<U+DFFF>"])],
-                          schema_version="2026-12-02")
+                          schema_version="2026-12-03")
     result = compare_external_assessments([legacy, current])
     assert result["agreements"] == []
     assert result["coverage_gaps"][0]["reason"] == "ambiguous_legacy_identifier"
@@ -381,12 +381,12 @@ def test_current_literal_escape_ids_round_trip_and_compare_exactly(tmp_path: Pat
     original = tmp_path / "source.json"
     original.write_text(json.dumps(source), encoding="utf-8")
     first = import_assessment("scubagear", original)
-    assert first["schema_version"] == "2026-12-02"
+    assert first["schema_version"] == "2026-12-03"
     assert [row["control_ids"] for row in first["checks"]] == [["CISA.<U+D800>"], ["CISA.<U+D801>"]]
     assert validate_assessment(json.loads(json.dumps(first))) == first
     other = _assessment(tmp_path, "maester", [_check("same", control="CISA.<U+D800>"),
                                              _check("different", "fail", "CISA.<U+D801>")],
-                        schema_version="2026-12-02")
+                        schema_version="2026-12-03")
     saved = tmp_path / "current.json"
     saved.write_text(json.dumps(first), encoding="utf-8")
     result = compare_external_assessments([saved, other])
@@ -398,9 +398,59 @@ def test_legacy_unambiguous_envelope_still_validates_and_compares(tmp_path: Path
     from auditex.external_assessments import validate_assessment
 
     old = _assessment(tmp_path, "maester", [_check("old")])
-    current = _assessment(tmp_path, "scubagear", [_check("new")], schema_version="2026-12-02")
+    current = _assessment(tmp_path, "scubagear", [_check("new")], schema_version="2026-12-03")
     payload = json.loads(old.read_text())
     assert validate_assessment(payload) == payload
     result = compare_external_assessments([old, current])
+    assert result["summary"]["agreement_pair_count"] == 1
+    assert result["summary"]["coverage_gap_count"] == 0
+
+
+def _import_literal_scuba(tmp_path: Path, control: str) -> Path:
+    from auditex.external_assessments import import_assessment
+
+    source = {"MetaData": {"Tool": "ScubaGear", "TenantId": TENANT, "ToolVersion": "1.8.0",
+                           "TimestampZulu": "2026-12-03T10:00:00Z"},
+              "Results": {"AAD": [{"Controls": [{"Control ID": control, "Requirement": "First", "Result": "Pass"}]}]}}
+    export = tmp_path / "export.json"
+    export.write_text(json.dumps(source), encoding="utf-8")
+    imported = import_assessment("scubagear", export)
+    assert imported["schema_version"] == "2026-12-03"
+    current = tmp_path / "current.json"
+    current.write_text(json.dumps(imported), encoding="utf-8")
+    return current
+
+
+def test_a_2026_12_02_escape_spelling_never_agrees_with_a_new_literal_id(tmp_path: Path) -> None:
+    # 2026-12-02 did not version the ID encoding, so its <U+D800> may be a repaired lone surrogate.
+    older = _assessment(tmp_path, "maester", [_check("old", control="CISA.<U+D800>")], schema_version="2026-12-02")
+    before = older.read_bytes()
+    current = _import_literal_scuba(tmp_path, "CISA.<U+D800>")
+
+    result = compare_external_assessments([older, current])
+
+    assert result["summary"]["agreement_pair_count"] == 0
+    assert result["summary"]["disagreement_pair_count"] == 0
+    assert result["coverage_gaps"][0]["reason"] == "ambiguous_legacy_identifier"
+    assert [item["schema_version"] for item in result["assessments"]] == ["2026-12-02", "2026-12-03"]
+    assert result["assessments"][0]["provenance"] == {
+        "input_sha256": sha256(b"maester").hexdigest(), "input_name": "maester.json", "identity_source": "source",
+    }
+    assert older.read_bytes() == before
+
+
+@pytest.mark.parametrize("version", ["2026-10-18", "2026-12-02"])
+def test_an_older_file_without_escape_spelling_still_agrees_with_a_new_import(tmp_path: Path, version: str) -> None:
+    older = _assessment(tmp_path, "maester", [_check("old", control="CISA.1")], schema_version=version)
+    current = _import_literal_scuba(tmp_path, "CISA.1")
+    result = compare_external_assessments([older, current])
+    assert result["summary"]["agreement_pair_count"] == 1
+    assert result["summary"]["coverage_gap_count"] == 0
+
+
+def test_two_exact_files_join_an_escape_spelling_exactly(tmp_path: Path) -> None:
+    other = _assessment(tmp_path, "maester", [_check("same", control="CISA.<U+D800>")], schema_version="2026-12-03")
+    current = _import_literal_scuba(tmp_path, "CISA.<U+D800>")
+    result = compare_external_assessments([other, current])
     assert result["summary"]["agreement_pair_count"] == 1
     assert result["summary"]["coverage_gap_count"] == 0

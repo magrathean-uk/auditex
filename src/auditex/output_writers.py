@@ -140,7 +140,7 @@ SINK_INVENTORY: tuple[SinkEntry, ...] = (
     SinkEntry("azure_tenant_audit.guarded_io:_stdin_text_buffer_is_empty", "private", "local pipe containing only a fixed buffer-probe value"),
     SinkEntry("azure_tenant_audit.guarded_io:GuardContext._write_temporary", "private", "the pseudonym key creator (GuardContext.create_pseudonym_key): the run's private key and its .gitignore, through 0600 temporaries in operator-inputs/"),
     SinkEntry("azure_tenant_audit.guarded_io:open_private_output", "private", "admitted private output descriptors; producer notice appends preserve an existing log mode"),
-    SinkEntry("azure_tenant_audit.output:*", "private", "run bundle working files and the private audit log"),
+    SinkEntry("azure_tenant_audit.output:*", "private", "run bundle working files, the private audit log, and the run folder path appended to the MCP command runner's per-call private record file (record_run_dir)"),
     SinkEntry("azure_tenant_audit.perf_runtime:*", "private", "local timing metrics, no tenant evidence"),
     SinkEntry("azure_tenant_audit.power_bi:*", "private", "read-only Power BI requests"),
     SinkEntry("azure_tenant_audit.power_platform:*", "private", "read-only Power Platform requests"),

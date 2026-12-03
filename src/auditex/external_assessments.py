@@ -18,8 +18,17 @@ from uuid import UUID
 
 from azure_tenant_audit.text_validity import valid_text
 
-SCHEMA_VERSION = "2026-12-02"
-LEGACY_SCHEMA_VERSION = "2026-10-18"
+# The schema version also versions the ID encoding. From 2026-12-03 every check, control and resource ID is the
+# export's own text (an ID with a lone surrogate is refused), so such IDs join exactly. Earlier files stay readable
+# and are never rewritten, but their IDs are not known to be exact: 2026-10-18 writers repaired a lone surrogate to
+# <U+D800> (and some wrote a literal "<U+" as "<U+003C>U+"), and 2026-12-02 shared that validator without recording
+# the encoding, so an ID spelt like a code point escape in either may be a repair (``ids_are_exact``).
+SCHEMA_VERSION = "2026-12-03"
+LEGACY_SCHEMA_VERSIONS = ("2026-10-18", "2026-12-02")
+# The shipped JSON Schema for each supported version (current output and the legacy files still read).
+SCHEMA_FILES = {
+    version: f"schemas/external_assessment-{version}.schema.json" for version in (*LEGACY_SCHEMA_VERSIONS, SCHEMA_VERSION)
+}
 SOURCES = ("maester", "scubagear", "monkey365")
 STATUSES = {"pass", "fail", "unknown", "not_applicable", "error"}
 SEVERITIES = {"critical", "high", "medium", "low", "info", "unknown"}
@@ -276,7 +285,7 @@ def validate_assessment(payload: Any, *, strict: bool = False) -> dict:
     """
     root = _object(payload, "external assessment")
     expected = {"schema_version", "source", "source_version", "tenant_id", "assessed_at", "provenance", "checks"}
-    if set(root) != expected or root.get("schema_version") not in (LEGACY_SCHEMA_VERSION, SCHEMA_VERSION):
+    if set(root) != expected or root.get("schema_version") not in (*LEGACY_SCHEMA_VERSIONS, SCHEMA_VERSION):
         raise ValueError("unsupported or malformed external assessment envelope")
     if not isinstance(root.get("source"), str) or root["source"] not in SOURCES:
         raise ValueError("unsupported assessment source")
@@ -368,6 +377,11 @@ def import_assessment(source: str, input_path: str | Path, tenant_id: str | None
     if valid_text(canonical)[1]:
         raise ValueError("external assessment holds text that is not valid Unicode outside its IDs and titles")
     return validate_assessment(canonical, strict=True)
+
+
+def ids_are_exact(schema_version: Any) -> bool:
+    """True when a canonical file of ``schema_version`` holds every ID exactly as its export wrote it."""
+    return schema_version == SCHEMA_VERSION
 
 
 def source_version(value: Any) -> str | None:
