@@ -414,21 +414,27 @@ _DEVICE = rf"{_UNC}[?.][\\/]+"
 _DEVICE_TARGET = rf"{_DEVICE}(?:[A-Za-z]:|(?i:Volume)\{{[A-Fa-f0-9-]+\}})?"
 _WINDOWS_ABSOLUTE = rf"(?:[A-Za-z]:[\\/]|{_UNC})"
 _PATH_PART = r"[^\s\"'<>:,;()\[\]{}]"
+_POSIX_HOST_ROOTS = ("/Users", "/home", "/Volumes", "/private", "/var/folders", "/tmp", "/var/tmp", "/opt", "/srv")
 
 
-def _host_path_pattern(windows_prefixes: list[str], posix_prefixes: list[str]) -> re.Pattern[str]:
+def _host_path_pattern(windows_prefixes: list[str], posix_prefixes: list[str], *, error_text: bool) -> re.Pattern[str]:
     # Known Windows roots and profiles can have spaces or brackets even in unquoted messages.
     known_windows = "|".join(r"[\\/]+".join(map(re.escape, re.split(r"[\\/]", path))) for path in windows_prefixes)
     boundary = r"[\\/\s\"'<>:,;()\[\]{}]|$"
     known = rf"(?:{_DEVICE})?(?i:{known_windows})(?={boundary}){_PATH_PART}*|" if known_windows else ""
     known_posix = "|".join(map(re.escape, posix_prefixes))
-    literal = rf"|(?:{known_posix})(?P<relative_suffix>/{_PATH_PART}*|)" if known_posix else ""
+    literal = rf"(?P<literal>{known_posix})(?={boundary})(?:/{_PATH_PART}*)?|" if known_posix else ""
+    drive = r"[A-Za-z]:" if error_text else r"[A-Za-z]:(?=[\\/])"
+    glued_drive = rf"|(?P<glued_drive>(?<=\w)[A-Za-z]:[\\/]{_PATH_PART}*)" if error_text else ""
+    fragment = rf"|(?P<fragment>#/{_PATH_PART}*)" if not error_text else ""
+    url = r"[^\s\"'<>]+" if error_text else r"[^\s\"'<>/]*(?:<[\w.-]+>[^\s\"'<>/]*)*(?:/[^\s\"'<>]*)?"
     return re.compile(
-        rf"(?P<url>(?i:https?)://[^\s\"'<>]+)"
+        rf"(?P<url>(?i:https?)://{url})"
+        rf"{fragment}"
         rf"|(?P<quote>[\"']){_WINDOWS_ABSOLUTE}[^\"'\r\n]*(?P=quote)"
-        rf"|(?<![\w/])(?P<windows>{known}(?:[A-Za-z]:|{_DEVICE_TARGET}|{_UNC}){_PATH_PART}+)"
-        rf"{literal}"
-        rf"|(?<![\w/])/{_PATH_PART}+"
+        rf"|(?<![\w/])(?P<windows>{known}(?:{drive}|{_DEVICE_TARGET}|{_UNC}){_PATH_PART}+)"
+        rf"{glued_drive}"
+        rf"|(?<![\w/])(?:{literal}/{_PATH_PART}+)"
     )
 
 
@@ -460,47 +466,52 @@ def _scrub_host_paths(
         path for path in sorted({root, *prefixes}, key=len, reverse=True)
         if re.match(_WINDOWS_ABSOLUTE, path) and any(char in path for char in _PATH_SPLIT_CHARS if char != ":")
     ]
+    # Read configured temp paths lexically. Discovering a writable temp directory would probe the filesystem.
+    temp_paths = (os.environ.get(name, "").rstrip("/") for name in ("TMPDIR", "TEMP", "TMP"))
+    posix_prefixes = {
+        prefix for prefix in (*prefixes, *_POSIX_HOST_ROOTS, *temp_paths) if prefix.startswith("/") and prefix != "/"
+    }
     literal_prefixes = sorted(
-        (prefix for prefix in prefixes if prefix.startswith("/") and any(char in prefix for char in _PATH_SPLIT_CHARS)),
+        (prefix for prefix in {root, *posix_prefixes}
+         if prefix.startswith("/") and any(char in prefix for char in _PATH_SPLIT_CHARS)),
         key=len, reverse=True,
     )
-    path_pattern = _host_path_pattern(windows_prefixes, literal_prefixes)
+    result_pattern = _host_path_pattern(windows_prefixes, literal_prefixes, error_text=False)
+    error_pattern = _host_path_pattern(windows_prefixes, literal_prefixes, error_text=True)
 
-    def scrub_text(value: str, *, api_endpoint: bool = False) -> str:
+    def scrub_text(value: str, *, diagnostic: bool = False) -> str:
+        strict = error_text or diagnostic
+
         def replace(match: re.Match[str]) -> str:
             path = match[0]
-            if match["url"]:
+            if match["url"] or (not strict and match["fragment"]):
                 return path
             if quote := match["quote"]:
                 return f"{quote}[host path]{quote}"
-            if match["windows"]:
+            if match["windows"] or (strict and match["glued_drive"]):
                 return "[host path]"
-            if literal_prefixes and match["relative_suffix"] is not None:
-                return "[host path]" + ("" if error_text else match["relative_suffix"])
             if root != "/" and (path == root or path.startswith(root + "/")):
                 return path[len(root) + 1:] if path != root else "[host path]"
-            if error_text or any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes):
+            if strict:
                 return "[host path]"
-            if not api_endpoint and "/" in path[1:]:
+            if literal_prefixes and (literal := match["literal"]) is not None:
+                return "[host path]" + path[len(literal):]
+            if any(path == prefix or path.startswith(prefix + "/") for prefix in posix_prefixes):
                 return "[host path]"
             return path
 
-        # Preserve root-relative POSIX labels even when the root contains spaces or brackets.
-        text = value
-        if root.startswith("/") and root != "/" and any(char in root for char in _PATH_SPLIT_CHARS):
-            text = text.replace(root + "/", "").replace(root, "[host path]")
-        return path_pattern.sub(replace, text)
+        return (error_pattern if strict else result_pattern).sub(replace, value)
 
     def walk(node: Any, pointer: str = "", *, tenant: bool = False, diagnostic: bool = False) -> Any:
         tenant = not diagnostic and (tenant or any(pointer_matches(pointer, pattern) for pattern in tenant_paths))
         if isinstance(node, str):
-            return node if tenant else scrub_text(node)
+            return node if tenant else scrub_text(node, diagnostic=diagnostic)
         if isinstance(node, dict):
             scrubbed: dict[Any, Any] = {}
             for key, item in node.items():
                 child = pointer + "/" + str(key).replace("~", "~0").replace("/", "~1")
                 # Diffs contain locally generated records and error fields alongside collected values.
-                local = diagnostic or key in {"error", "error_message", "exception", "traceback", "diagnostics"}
+                local = diagnostic or key in {"error", "error_message", "exception", "traceback", "diagnostic", "diagnostics"}
                 local = local or (isinstance(key, str) and key.endswith("_error"))
                 if pointer.endswith("/changes"):
                     local = local or key in {
@@ -509,7 +520,7 @@ def _scrub_host_paths(
                     }
                 if pointer.endswith("/drift_summary"):
                     local = local or key in {"accepted_risk_summary", "stale_accepted_risks"}
-                base_key = scrub_text(key) if not tenant and isinstance(key, str) else key
+                base_key = scrub_text(key, diagnostic=diagnostic) if not tenant and isinstance(key, str) else key
                 new_key = base_key
                 number = 2
                 while new_key in scrubbed:
@@ -517,9 +528,6 @@ def _scrub_host_paths(
                     number += 1
                 if not local and key == "json_pointer" and isinstance(item, str) and item.startswith(("/", "#/")):
                     scrubbed[new_key] = item
-                elif (not tenant and not local and key == "endpoint" and isinstance(item, str)
-                      and node.get("method") in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")):
-                    scrubbed[new_key] = scrub_text(item, api_endpoint=True)
                 else:
                     scrubbed[new_key] = walk(item, child, tenant=tenant, diagnostic=local)
             return scrubbed
@@ -528,7 +536,9 @@ def _scrub_host_paths(
                 walk(item, f"{pointer}/{index}", tenant=tenant, diagnostic=diagnostic)
                 for index, item in enumerate(node)
             ]
-        return node
+        if node is None or isinstance(node, (bool, int, float)):
+            return node
+        return scrub_text(str(node), diagnostic=diagnostic)
 
     return walk(value)
 

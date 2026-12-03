@@ -381,6 +381,7 @@ def test_client_never_receives_host_paths_in_success_or_errors(_root: Path) -> N
     (r"cache c:/windows/temp/state.json", "cache [host path]"),
     ("//localhost/C$/Users/bob/gone.txt", "[host path]"),
     (r"cwd H:missing.json", "cwd [host path]"),
+    (r"pathC:\Users\bob\x", "path[host path]"),
 ])
 def test_windows_path_errors_are_masked_with_no_os_detection(monkeypatch, message: str, expected: str) -> None:
     server = client.bare_server()
@@ -398,6 +399,42 @@ def test_windows_path_errors_are_masked_with_no_os_detection(monkeypatch, messag
     result = client.call(server, "auditex_diff_runs", {})
     assert result.isError
     assert client.text(result) == f"Error executing tool auditex_diff_runs: {expected}"
+
+
+@pytest.mark.parametrize("text", [
+    "Microsoft Graph refused /auditLogs/signIns",
+    "https://mta-sts.<domain>/.well-known/mta-sts.txt",
+    "v1.0 /security/secureScoreControlProfiles",
+    "td > p:last-child",
+    "#/records/3",
+    "normalized/users.json#/records/3",
+    "https://mta-sts.example.org/private/mta-sts.txt",
+    "#/private/records/3",
+])
+def test_report_preview_preserves_non_error_text(text: str) -> None:
+    server = client.bare_server()
+    entry = McpToolEntry(name="auditex_report_preview", description="d", read_only_hint=True)
+
+    def handler() -> dict:
+        return {"content": text}
+
+    _tool_decorator(server, entry)(serve_handler(entry, handler))
+    result = client.call(server, entry.name, {})
+    assert client.payload(result)["content"] == text
+    assert result.structuredContent["result"]["content"] == text
+
+
+def test_handler_path_value_is_masked_in_both_client_copies() -> None:
+    server = client.bare_server()
+    entry = McpToolEntry(name="auditex_report_preview", description="d", read_only_hint=True)
+
+    def handler() -> dict:
+        return {"where": Path.home() / "private" / "example.json"}
+
+    _tool_decorator(server, entry)(serve_handler(entry, handler))
+    result = client.call(server, entry.name, {})
+    assert client.payload(result)["where"] == "[host path]"
+    assert result.structuredContent["result"]["where"] == "[host path]"
 
 
 def test_bundle_drive_mappings_reach_both_client_copies(_root: Path) -> None:
