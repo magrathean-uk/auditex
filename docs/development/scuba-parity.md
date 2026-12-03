@@ -115,6 +115,9 @@ row: a failed prerequisite is not a documented rule difference.
   call an unrelated data gap documented; neither carries one. For the same reason `parity-triage-commoncontrols
   D3002` (a read with zero super admins) has an entry for CC.6.2 only: on CC.6.1 that read answers
   `data_unavailable_user_read_incomplete` too, so it reports as `auditex_not_assessed`.
+  CC.6.2 against a ScubaGoggles `fail` with `data_unavailable_user_read_incomplete` has no entry either: an
+  inconsistent or partial user read proves no super admin count, so Auditex withholds while ScubaGoggles counts the
+  accounts it holds; that is a data gap, reported as `auditex_not_assessed` (AIRR R1, seed 6102 index 71).
 - `m365-spec Dn`: the value-rules spec v3.9.1 divergences from the pinned ScubaGear Rego. These are derived from
   the spec's replay vectors whose disagreement reads `expected: Dn` (vectors sha256 recorded in the file),
   grouped by policy and D id, with the Rego gold mapped to a CISA class and the rule's verdict and reason codes
