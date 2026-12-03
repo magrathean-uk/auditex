@@ -7,6 +7,33 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-03
+
+### Changed
+
+- MCP path references: results give every run, output and pack folder under the MCP root a `<field>_ref`
+  (`auditex-path:v2:`, authenticated per server process, never written to disk) that clients pass back instead of
+  the displayed path. A displayed path may be rewritten by shaping or host-path masking; a plain path argument that
+  holds a display spelling (`<U+XXXX>`, tag-character markers or `[host path]`) is now refused, and so is a reference
+  the running server did not issue. A tool that runs a command reports the run folder only as the command itself
+  reports it, never by scanning a shared output folder.
+- MCP responses: a result over the 48,000-byte budget pages every value, including protected fields and long keys
+  (`result_more_fields`, `result_long_keys`, `more_available`); every omission is named. External assessment evidence
+  pointers are marked as tenant text, non-ID pointer segments show as a hashed marker, and a host path after `#` is
+  masked when it matches the MCP root, a configured prefix or the temp folder, while JSON-pointer anchors stay intact.
+- External assessments are written with `schema_version` `2026-12-03`, which versions the ID encoding; `2026-10-18`
+  and `2026-12-02` files still load, and their escape-spelt IDs compare as `ambiguous_legacy_identifier` gaps.
+  Schemas for all three versions now ship in `schemas/`.
+
+### Fixed
+
+- Breach sweep: the Microsoft 365 audit read now finds the tenant's Entra licence itself when the licensing collector
+  has not run, so P1 and P2 tenants get the 30-day window; a suspended, deleted or locked-out SKU counts as no premium
+  licence (7 days), so a lapsed licence can no longer make a signal read clear. The licence read is declared in the
+  API inventory.
+- Normalisation: a collision on a Google calendar or group id is reported beside an earlier failed or partial read of
+  the same id; conflicting Microsoft 365 application-credential rows mark coverage incomplete.
+
 ## [2.3.0] - 2026-12-03
 
 ### Added
