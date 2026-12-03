@@ -388,6 +388,7 @@ def admin_sso(policy_id: str, row: dict, sections: dict) -> dict:
     # admin is privileged (design 7), so fewer distinct privileged accounts than super admins means a partial list
     # whatever its ``complete`` flag says; a tenant always has a super admin, so a zero count is a broken read; and an
     # account read twice may carry contradictory OUs or groups, so no row of it is trusted.
+    # A zero count is judged before the role entries: a broken count taints every later judgement (both not_assessed).
     distinct = {user for user, _, _ in users}
     if count == 0:
         return _A(policy_id, "data_unusable_super_admin_count",

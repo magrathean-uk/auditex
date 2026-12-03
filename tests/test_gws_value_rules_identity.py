@@ -194,6 +194,16 @@ def test_cc61_unreadable_role_inventory_is_not_a_zero_admin_read():
     assert (record["verdict"], record["reason_code"]) == ("not_assessed", "data_unavailable_user_read_incomplete")
 
 
+def test_cc61_zero_count_beside_unreadable_role_inventory_keeps_the_zero_count_reason():
+    # Precedence: the zero count is checked before the role entries, because a broken count taints every later
+    # judgement; both answers are not_assessed, so neither can confirm met or not_met.
+    sections = _cc61_base()
+    sections["gws_admins"]["super_admin_count"] = 0
+    sections["gws_admins"]["privileged"] = [{"user": "user:unresolved", "org_unit": None, "groups": []}]
+    record = gws.assess("GWS.COMMONCONTROLS.6.1v1", sections)
+    assert (record["verdict"], record["reason_code"]) == ("not_assessed", "data_unusable_super_admin_count")
+
+
 _SHAPE = ("not_assessed", "section_shape_unusable")
 _NOT_COLLECTED = ("not_assessed", "section_not_collected")
 _USERS = ("not_assessed", "user_read_incomplete")
