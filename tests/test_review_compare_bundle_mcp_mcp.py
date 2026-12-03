@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -275,7 +276,8 @@ def test_a_resumable_command_timeout_names_the_partial_run_folder(monkeypatch: p
     monkeypatch.setenv("AUDITEX_MCP_COMMAND_TIMEOUT_SECONDS", "1")
     out = tmp_path / "live"
     (out / "acme-run_earlier").mkdir(parents=True)
-    script = 'mkdir -p "$2/$4-run_20261122T040000Z" && sleep 5'
+    script = ('mkdir -p "$2/$4-run_20261122T040000Z" && printf "%s\\0" "$2/$4-run_20261122T040000Z" >> "$AUDITEX_RUN_DIR_RECORD"'
+              ' && sleep 5')
 
     result = run_cli_command(["sh", "-c", script, "sh", "--out", str(out), "--tenant-name", "acme"], resumable=True)
 
@@ -296,8 +298,10 @@ def test_the_certificate_audit_tool_timeout_names_the_partial_run_folder(
     out = tmp_path / "out"
     partial = out / "lab-run_20261122T060000Z"
 
-    def start_then_time_out(command: list[str], **kwargs: object) -> None:
+    def start_then_time_out(command: list[str], **kwargs: Any) -> None:
         partial.mkdir(parents=True)
+        with open(kwargs["env"]["AUDITEX_RUN_DIR_RECORD"], "ab") as record:  # the engine's writer reports its run
+            record.write(str(partial).encode() + b"\0")
         raise subprocess.TimeoutExpired(command, kwargs.get("timeout") or 1)
 
     monkeypatch.setattr("auditex.command_runner._run_process", start_then_time_out)
@@ -439,6 +443,7 @@ def test_a_command_timeout_stops_the_descendant_it_started(monkeypatch: pytest.M
 _SIGNALLED_SERVER = """
 import os, signal, sys, threading, time
 from pathlib import Path
+from typing import Any
 from auditex import command_runner, mcp_server
 mcp_server._install_shutdown_handlers()
 pid_file = Path(sys.argv[1])

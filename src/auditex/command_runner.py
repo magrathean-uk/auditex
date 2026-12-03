@@ -3,13 +3,16 @@ from __future__ import annotations
 import atexit
 import os
 import re
+import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from azure_tenant_audit.output import RUN_DIR_RECORD_ENV
 from azure_tenant_audit.secret_hygiene import (
     collect_sensitive_argv_values,
     redact_argv,
@@ -270,38 +273,20 @@ def _collect(command: list[str], process: Any, timeout: int | None) -> subproces
     return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
-def _flag_values(command: list[str], flag: str) -> list[str]:
-    """The values given for exactly ``flag`` (``--out X`` or ``--out=X``). Unlike ``collect_sensitive_argv_values``
-    this reads no other flag: that helper also collects every certificate flag's value (R063)."""
-    values: list[str] = []
-    for index, item in enumerate(command):
-        name, separator, value = item.partition("=")
-        if name != flag:
-            continue
-        if separator:
-            values.append(value)
-        elif index + 1 < len(command):
-            values.append(command[index + 1])
-    return values
-
-
-def _run_folders(command: list[str], cwd: str | None) -> tuple[Path, str] | None:
-    """The ``--out`` folder and the ``<tenant-name>-`` prefix the engine names a new run folder with, if given."""
-    outs = sorted(set(_flag_values(command, "--out")))
-    tenants = sorted(set(_flag_values(command, "--tenant-name")))
-    if len(outs) != 1 or len(tenants) != 1 or not outs[0] or not tenants[0]:
-        return None
-    return Path(cwd or Path.cwd()) / outs[0], f"{tenants[0]}-"
-
-
-def _listed_run_folders(target: tuple[Path, str] | None) -> set[str]:
-    if target is None:
-        return set()
-    out, prefix = target
+def _recorded_run_dirs(record: Path, cwd: str | None) -> list[str]:
+    """The run folders the command's own writer reported (``RUN_DIR_RECORD_ENV``), first-seen order, deduplicated."""
     try:
-        return {entry.name for entry in os.scandir(out) if entry.name.startswith(prefix) and entry.is_dir(follow_symlinks=False)}
+        raw = record.read_bytes()
     except OSError:
-        return set()
+        return []
+    found: list[str] = []
+    for item in raw.split(b"\0"):
+        if not item:
+            continue
+        path = str(Path(cwd or Path.cwd()) / os.fsdecode(item))
+        if path not in found:
+            found.append(path)
+    return found
 
 
 def run_cli_command(
@@ -313,19 +298,39 @@ def run_cli_command(
     ``timeout_seconds`` defaults to ``command_timeout_seconds()`` (R063): four hours, not the fifteen minutes a
     full audit of a large tenant outlasts. On timeout the command's whole process group is stopped. ``resumable``
     marks a command whose run folder ``--resume-from`` can complete (the Microsoft 365 certificate audit); only its
-    timeout says so, naming the partial run folder (``partial_run_dir``) when exactly one new one appeared.
+    timeout says so, naming the partial run folder (``partial_run_dir``) when its writer reported exactly one. A
+    command whose writer reported exactly one run folder names it as ``run_dir``, whatever its exit status; a
+    command that made none names none.
     """
     if timeout_seconds is None:
         timeout_seconds = command_timeout_seconds()
-    run_target = _run_folders(command, cwd) if resumable else None
-    folders_before = _listed_run_folders(run_target)
-    child_env = None
     if scrub_operator_inputs:
         command = _without_operator_input_args(command)
         child_env = {
             key: value for key, value in os.environ.items()
             if not key.startswith("AUDITEX_") or key in OFFLINE_AUDITEX_ENV_ALLOWLIST
         }
+    else:
+        child_env = dict(os.environ)
+    # The run folder this call made is the one its own writer reports into this call's private record file, never
+    # one read from a directory listing that a concurrent call or process could change (rev-ids H2).
+    record_dir = Path(tempfile.mkdtemp(prefix="auditex-run-record-"))
+    record = record_dir / "run-dirs"
+    try:
+        record.touch(mode=0o600)
+        child_env[RUN_DIR_RECORD_ENV] = str(record)
+        return _run_recorded(
+            command, cwd, record, child_env=child_env, timeout_seconds=timeout_seconds,
+            scrub_operator_inputs=scrub_operator_inputs, resumable=resumable,
+        )
+    finally:
+        shutil.rmtree(record_dir, ignore_errors=True)
+
+
+def _run_recorded(
+    command: list[str], cwd: str | None, record: Path, *, child_env: dict[str, str], timeout_seconds: int,
+    scrub_operator_inputs: bool, resumable: bool,
+) -> dict[str, Any]:
     sensitive_values = _sensitive_values(command)
     operator_values = collect_sensitive_argv_values(command, sensitive_flags=OPERATOR_ARGS)
     for path in collect_sensitive_argv_values(command, sensitive_flags={"--out", "--run-dir"}):
@@ -356,8 +361,8 @@ def run_cli_command(
     except subprocess.TimeoutExpired as exc:
         stdout = exc.stdout or ""
         stderr = exc.stderr or ""
-        new_folders = sorted(_listed_run_folders(run_target) - folders_before)
-        partial = str(run_target[0] / new_folders[0]) if run_target is not None and len(new_folders) == 1 else None
+        recorded = _recorded_run_dirs(record, cwd)
+        partial = recorded[0] if resumable and len(recorded) == 1 else None
         if partial is not None:
             operator_values.add(partial)
         resume_hint = ""
@@ -379,9 +384,16 @@ def run_cli_command(
         if partial is not None:
             result["partial_run_dir"] = _redact_text(partial, sensitive_values, operator_values)
         return result
-    return {
+    recorded = _recorded_run_dirs(record, cwd)
+    run_dir = recorded[0] if len(recorded) == 1 else None
+    if run_dir is not None:
+        operator_values.add(run_dir)
+    result = {
         "command": redact_command(command),
         "returncode": completed.returncode,
         "stdout": _redact_text(completed.stdout, sensitive_values, operator_values),
         "stderr": _redact_text(completed.stderr, sensitive_values, operator_values),
     }
+    if run_dir is not None:
+        result["run_dir"] = _redact_text(run_dir, sensitive_values, operator_values)
+    return result

@@ -105,6 +105,9 @@ def test_offline_validation_scrubs_the_child_environment(
     result = tools["auditex_run_offline_validation"](tenant_name="sample", out_dir="offline")
 
     assert result["returncode"] == 0
+    # The only AUDITEX_ name the child gets is the server's private run-folder record file, never an operator input.
+    record = observed["env"].pop("AUDITEX_RUN_DIR_RECORD")
+    assert Path(record).name == "run-dirs" and Path(record).parent.name.startswith("auditex-run-record-")
     assert not any(name.startswith("AUDITEX_") for name in observed["env"])
     assert observed["env"] == {name: value for name, value in parent_env.items() if not name.startswith("AUDITEX_")}
     for name in ("TMPDIR", "DEVCACHE", "CLEAN_DEV_MODE", "CLEAN_DEV_BUILDS", "PATH", "HOME", "PYTHONHASHSEED"):
