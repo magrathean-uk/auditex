@@ -175,7 +175,7 @@ SMOKE_SEED_PSEUDONYM_KEY = $(PYTHON) -c 'import hashlib, os, sys; run = os.path.
 # Bind the engine targets to this checkout: a shared editable install may point at another checkout (a worktree would
 # otherwise test main's code). source-roots prints the resolved roots so the smoke log shows what it ran.
 SOURCE_ROOTS_PYTHONPATH = $(CURDIR)/src$(if $(PYTHONPATH),:$(PYTHONPATH))
-sample contract-smoke source-roots: export PYTHONPATH := $(SOURCE_ROOTS_PYTHONPATH)
+test acceptance release-check sample contract-smoke source-roots: export PYTHONPATH := $(SOURCE_ROOTS_PYTHONPATH)
 
 .PHONY: source-roots
 source-roots:
