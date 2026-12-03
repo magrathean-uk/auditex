@@ -474,14 +474,16 @@ def _verdict_block(tool: str, result: dict[str, Any], budget: int) -> dict[str, 
         elif len(tokens) > 1 and (protected or _verdict_key(tokens[-1])):
             if patterns and holds_tenant_text(_pointer(tokens), patterns):
                 return
-            shown = node if not isinstance(node, str) else node[:_VERDICT_TEXT_CHARS]
+            shown = node
+            if isinstance(node, str) and len(node) > _VERDICT_TEXT_CHARS:
+                shown = f"{node[:_VERDICT_TEXT_CHARS]}…<{len(node) - _VERDICT_TEXT_CHARS} chars omitted>"
             found.setdefault("".join("/*" if isinstance(t, int) else "/" + _escape(t) for t in tokens), []).append(shown)
 
     for key, value in result.items():
         if key not in {"result_truncated", "result_verdicts", "tenant_text_paths", "tenant_text_note"}:
             walk(value, (key,), key in _KEPT_WHOLE)
     block: dict[str, Any] = {}
-    omitted = 0
+    omitted: dict[str, dict[str, int]] = {}
     limit = max(budget // 4, 1_024)
     for pointer, values in found.items():
         if "/*" not in pointer and len(values) == 1:
@@ -495,11 +497,15 @@ def _verdict_block(tool: str, result: dict[str, Any], budget: int) -> dict[str, 
             if len(tally) > _VERDICT_VALUES_LISTED:
                 entry["<other values>"] = sum(sorted(tally.values(), reverse=True)[_VERDICT_VALUES_LISTED:])
         if _size({**block, pointer: entry}) > limit:
-            omitted += 1
+            # Never dropped silently: each top-level field names how many of its pointers, and how many bytes of
+            # them (compact JSON), the block leaves out.
+            field = omitted.setdefault("/" + pointer.split("/")[1], {"pointers": 0, "bytes": 0})
+            field["pointers"] += 1
+            field["bytes"] += _flat({pointer: entry}) - 2
             continue
         block[pointer] = entry
     if omitted:
-        block["<pointers omitted>"] = omitted
+        block["<omitted>"] = omitted
     return block
 
 
@@ -657,13 +663,24 @@ def _entry_size(entry: dict[str, Any]) -> int:
 
 
 def _unfit(entry: dict[str, Any], room: int) -> dict[str, Any]:
-    """An entry whose pointer or key alone is longer than a page: named by a clipped pointer, its value omitted."""
+    """An entry whose pointer or key alone is longer than a page: named by a clipped pointer (``pointer_chars`` and
+    ``pointer_sha256`` of the whole one), its key clipped the same way (``key_chars``), its value omitted with its size
+    (``omitted_bytes``; for text also the ``offset`` it starts at and ``omitted_chars``)."""
     keep = max(32, room // 8)
-    unfit = {"pointer": entry["pointer"][:keep], "pointer_chars": len(entry["pointer"]), "omitted_bytes": _entry_size(entry)}
+    pointer = entry["pointer"]
+    unfit: dict[str, Any] = {"pointer": pointer[:keep], "pointer_chars": len(pointer), "omitted_bytes": _entry_size(entry)}
+    if len(pointer) > keep:
+        unfit["pointer_sha256"] = _digest(pointer)
     if isinstance(entry.get("key"), str):
         unfit["key"] = entry["key"][:keep]
+        unfit["key_chars"] = len(entry["key"])
     elif "index" in entry:
         unfit["index"] = entry["index"]
+    if "text" in entry:
+        unfit["offset"] = entry["offset"]
+        unfit["omitted_chars"] = len(entry["text"])
+    elif isinstance(entry.get("item"), str):
+        unfit["omitted_chars"] = len(entry["item"])
     if entry.get("tenant_text"):
         unfit["tenant_text"] = True
     return unfit
@@ -679,8 +696,9 @@ def _text_entries(pointer: str, text: str, start: int, room: int, flags: dict[st
             size = _entry_size(entry)
             if size <= room:
                 break
-            if chunk <= 1:
-                return [*entries, _unfit(entry, room)]
+            if chunk <= 1:  # the pointer alone is over a page: the rest of the text is named, never dropped
+                rest = {"pointer": pointer, "offset": offset, "text": text[offset - start:], **flags}
+                return [*entries, _unfit(rest, room)]
             chunk = max(1, min(chunk - 1, chunk * room // size - 8))
         entries.append(entry)
         offset += max(chunk, 1)
@@ -741,6 +759,7 @@ def _marker(tool: str, live: list[tuple[tuple[Any, ...], str, int, int]], page: 
     if not pageable:
         marker["rest"] = "This tool's result is not paged; read the full output from the files the tool wrote."
     elif page < pages:
+        marker["more_available"] = True
         marker["next"] = f"Call {tool} again with the same arguments and result_page={page + 1} for the rest."
     return marker
 
@@ -753,8 +772,8 @@ def _skeleton(work: dict[str, Any]) -> dict[str, Any]:
 
 def _squeeze_skeleton(skeleton: dict[str, Any], budget: int) -> dict[str, Any]:
     """Last resort for a skeleton that alone is over budget: long strings clipped, big containers other than the
-    marker, the verdict block and ``tenant_text_paths`` counted (their verdicts, statuses and counts stay in
-    ``result_verdicts``)."""
+    marker, the verdict block and ``tenant_text_paths`` replaced by a note naming the field and its size (their
+    verdicts, statuses and counts stay in ``result_verdicts``, which names any it could not hold)."""
     if _size(skeleton) <= budget:
         return skeleton
     squeezed: dict[str, Any] = {}
@@ -763,15 +782,38 @@ def _squeeze_skeleton(skeleton: dict[str, Any], budget: int) -> dict[str, Any]:
             value = value[:_MIN_STRING_CHARS] + f"…<{len(value) - _MIN_STRING_CHARS} chars omitted>"
         elif (isinstance(value, (dict, list)) and _size(value) > budget // 8
               and key not in {"result_truncated", "result_verdicts", "tenant_text_paths", *_NEVER_DROPPED}):
-            value = {"omitted": True, "bytes": _size(value), "see": "result_verdicts"}
+            value = _omitted(key, value, skeleton.get("result_verdicts"))
         squeezed[key] = value
     return squeezed
 
 
-def _omitted(value: Any) -> Any:
+# Fields kept whole whose values ``_verdict_block`` does not carry.
+_NOT_IN_VERDICTS = frozenset({"result_truncated", "result_verdicts", "tenant_text_paths"})
+
+
+def _omitted(key: str, value: Any, verdicts: Any = None) -> Any:
+    """The note that takes the place of a top-level value a page cannot hold: the field, its size, and how many of its
+    values ``result_verdicts`` could not hold either."""
     if isinstance(value, str):
         return f"…<{len(value)} chars omitted>"
-    return {"omitted": True, "bytes": _size(value), "see": "result_verdicts"}
+    note: dict[str, Any] = {"omitted": True, "field": key, "bytes": _size(value)}
+    if key not in _KEPT_WHOLE or key in _NOT_IN_VERDICTS or not isinstance(verdicts, dict) or verdicts.get("omitted") is True:
+        return note
+    note["see"] = "result_verdicts"
+    missing = verdicts.get("<omitted>", {}).get("/" + _escape(key))
+    if isinstance(missing, dict) and missing.get("pointers"):
+        note["values_not_in_result_verdicts"] = missing["pointers"]
+    return note
+
+
+def _unsee(doc: dict[str, Any]) -> dict[str, Any]:
+    """Notes that point to ``result_verdicts`` stop doing so when the block itself had to go."""
+    verdicts = doc.get("result_verdicts")
+    if not (isinstance(verdicts, dict) and verdicts.get("omitted") is True):
+        return doc
+    return {key: {k: v for k, v in value.items() if k not in ("see", "values_not_in_result_verdicts")}
+            if isinstance(value, dict) and value.get("omitted") is True and value.get("see") == "result_verdicts"
+            else value for key, value in doc.items()}
 
 
 def _core(value: Any, row: bool = False) -> Any:
@@ -817,12 +859,12 @@ def _within(doc: dict[str, Any], budget: int) -> dict[str, Any]:
             break
         if _flat(doc[key]) > 96:
             replaced.append((key, doc[key]))
-            doc[key] = _core(doc[key]) if key in _NEVER_DROPPED else _omitted(doc[key])
+            doc[key] = _core_of(key, doc[key]) if key in _NEVER_DROPPED else _omitted(key, doc[key], doc.get("result_verdicts"))
     for key, original in reversed(replaced[:-1]):  # what fits again beside the last replacement goes back
         if _size({**doc, key: original}) <= budget:
             doc[key] = original
     if _size(doc) <= budget:
-        return doc
+        return _unsee(doc)
     marker = doc.get("result_truncated")
     if isinstance(marker, dict) and marker.get("cuts"):
         marker = dict(marker)
@@ -836,8 +878,39 @@ def _within(doc: dict[str, Any], budget: int) -> dict[str, Any]:
             marker["more_cuts"] = marker.get("more_cuts", 0) + 1
     for key in _NEVER_DROPPED:
         if _size(doc) > budget and isinstance(doc.get(key), (dict, list)) and _flat(doc[key]) > 96:
-            doc[key] = _omitted(doc[key])
-    return doc
+            doc[key] = _omitted(key, doc[key], doc.get("result_verdicts"))
+    return _unsee(doc)
+
+
+def _core_of(key: str, value: Any) -> Any:
+    """``_core`` of a field in ``_NEVER_DROPPED``, which says so (``<core only>``: the field and its full size)."""
+    core = _core(value)
+    if isinstance(core, dict):
+        core["<core only>"] = {"field": key, "bytes": _size(value)}
+    return core
+
+
+# Top-level scalars are never cut, so a result of many short fields could not be held to the budget. When the short
+# fields outside ``_FIRST_KEYS`` and the fields kept whole (tenant text excepted) take more than a quarter of it, they
+# move, in order, into this mapping, which is cut and paged like any other (its verdicts, statuses and counts stay in
+# ``result_verdicts``).
+_FOLDED = "result_more_fields"
+
+
+def _fold_short_fields(tool: str, result: dict[str, Any], budget: int) -> dict[str, Any]:
+    if _FOLDED in result:
+        return result
+    patterns = TENANT_TEXT_PATHS.get(tool, ())
+    loose = [key for key, value in result.items()
+             if key not in _FIRST_KEYS and key not in _KEPT_WHOLE and not isinstance(value, (dict, list))
+             and not (isinstance(value, str) and len(value) > _MIN_STRING_CHARS)
+             and not (patterns and holds_tenant_text(_pointer((key,)), patterns))]
+    if len(loose) < 2 or _size({key: result[key] for key in loose}) <= budget // 4:
+        return result
+    moved = set(loose)
+    folded = {key: value for key, value in result.items() if key not in moved}
+    folded[_FOLDED] = {key: result[key] for key in loose}
+    return folded
 
 
 def _page_skeleton(work: dict[str, Any], budget: int) -> dict[str, Any]:
@@ -864,7 +937,7 @@ def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, 
     ordered = _ordered(result)
     if page == 1 and _size(ordered) <= budget:
         return ordered
-    ordered = json.loads(json.dumps(ordered, default=str))
+    ordered = _fold_short_fields(tool, json.loads(json.dumps(ordered, default=str)), budget)
     work = json.loads(json.dumps(ordered))
     work["result_verdicts"] = _verdict_block(tool, ordered, budget)
     work = _ordered(work)
