@@ -176,3 +176,77 @@ def test_malformed_role_cannot_confirm_clean_roles_but_violation_wins(policy, vi
     result = assess(policy, sections)
     assert (result["verdict"], result["reason_code"], result["cell"], result["cited_sections"]) == (
         "not_met", "violation_found", "role_flagged", None)
+
+
+# These synthetic inputs were replayed through both the pinned oracle and tagged Rego.
+# The recorded upstream classes are literal observations, not Auditex-derived expectations.
+_RELEASE_ROWS = Path(__file__).parent / "fixtures" / "scuba-parity-regressions" / "aad-release-v2.jsonl"
+
+
+def _release_rows() -> list[dict]:
+    return [json.loads(line) for line in _RELEASE_ROWS.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+@pytest.mark.parametrize("row", _release_rows(), ids=lambda row: row["id"])
+def test_release_inputs_keep_the_pinned_auditex_answer(row):
+    from azure_tenant_audit.value_rules import assess
+
+    result = assess(row["policy"], deepcopy(row["sections"]))
+    assert [result["verdict"], result["reason_code"]] == row["expect"]
+
+
+def test_release_fixture_covers_the_tagged_input_boundaries():
+    rows = {row["id"]: row for row in _release_rows()}
+    assert set(rows) == {"v2-exemption-key", "missing-ApplicationRestrictions",
+                         "missing-ServicePrincipalRestrictions", "p2-without-agent-licence", "agent-exclusion",
+                         "agent-resource-normalisation"}
+    assert rows["v2-exemption-key"]["policy"] == "MS.AAD.3.2v2"
+    assert rows["missing-ApplicationRestrictions"]["policy"] == "MS.AAD.5.5v1"
+    assert rows["missing-ServicePrincipalRestrictions"]["policy"] == "MS.AAD.5.5v1"
+    assert rows["p2-without-agent-licence"]["policy"] == "MS.AAD.9.1v1"
+    assert rows["agent-exclusion"]["policy"] == "MS.AAD.9.1v1"
+    assert {key: (row["pinned_rego"], row["tagged_rego"]) for key, row in rows.items()} == {
+        "v2-exemption-key": ("fail", "pass"),
+        "missing-ApplicationRestrictions": ("pass", "fail"),
+        "missing-ServicePrincipalRestrictions": ("pass", "fail"),
+        "p2-without-agent-licence": ("fail", "manual"),
+        "agent-exclusion": ("pass", "fail"),
+        "agent-resource-normalisation": ("fail", "pass"),
+    }
+
+
+@pytest.mark.parametrize("cisa,auditex,category", [
+    ("pass", "not_assessed", "auditex_not_assessed"),
+    ("manual", "not_met", "auditex_decided"),
+    ("fail", "met", "disagreement"),
+])
+def test_unproven_release_pairs_keep_their_actual_grade(cisa, auditex, category):
+    from scripts.scuba_parity.compare import classify
+
+    assert classify("MS.AAD.9.1v1", cisa, auditex, "synthetic_reason", [], ()) == (category, [])
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("v2-exemption-key", ("met", "policy_meets_with_declared_exclusions")),
+    ("missing-ApplicationRestrictions", ("met", "restriction_compliant")),
+    ("missing-ServicePrincipalRestrictions", ("met", "restriction_compliant")),
+    ("agent-exclusion", ("met", "policy_meets_requirement")),
+])
+def test_release_boundary_against_a_control_input(case, expected):
+    from azure_tenant_audit.value_rules import assess
+
+    row = next(row for row in _release_rows() if row["id"] == case)
+    sections = deepcopy(row["sections"])
+    if case == "v2-exemption-key":
+        aad = sections["scuba_config"]["Aad"]
+        aad["MS.AAD.3.2v1"] = aad.pop("MS.AAD.3.2v2")
+    elif case.startswith("missing-"):
+        scope = sections["default_app_management_policy"][0][case.removeprefix("missing-")]
+        scope["PasswordCredentials"] = [{"RestrictionType": "passwordAddition", "State": "enabled",
+                                        "RestrictForAppsCreatedAfterDateTime": "0001-01-01T00:00:00Z",
+                                        "MaxLifetime": None}]
+    else:
+        sections["conditional_access_policies"][0]["Conditions"]["ClientApplications"][
+            "ExcludeAgentIdServicePrincipals"] = []
+    result = assess(row["policy"], sections)
+    assert (result["verdict"], result["reason_code"]) == expected

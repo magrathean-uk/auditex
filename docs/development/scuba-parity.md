@@ -133,23 +133,83 @@ anything, which is harmless.
 
 ### Version pinning
 
-Two different ScubaGear references exist; parity uses the rule one.
+The framework mapping and rule oracle have different histories:
 
 | reference | what it is | used by |
 |---|---|---|
-| ScubaGear Rego at commit `2446ad723b7f55031cc02c8aca244d731d468cba` (module 2.0.0) | the rule oracle the value-rules spec v3.9.1 replays; seven products: AAD, EXO, Security Suite, SharePoint, Teams, Power Platform, Power BI | value rules, the export adapter, parity |
-| ScubaGear v1.8.0 baselines | the framework mapping's catalogue entry (`configs/framework-catalog.json`); its product set has Defender (`MS.DEFENDER.*`) instead of Security Suite, and its `-ProductNames *` leaves out Power BI | framework mappings only |
+| ScubaGear Rego at commit `2446ad723b7f55031cc02c8aca244d731d468cba` (module 2.0.0) | the rule oracle the value-rules spec v3.9.1 replays; seven products | value rules, export adapter, parity |
+| ScubaGear v2.0.0 baselines | current framework catalogue label; the 18 mapped controls are a subset | framework mappings |
+| ScubaGear v1.8.0 baselines | historical framework label before the catalogue update, not the current label | historical mappings only |
 
-Parity pins ScubaGear release v2.0.0 (22 October 2026). The rule oracle is an ancestor of tag v2.0.0, eight
-commits behind it, in the same seven products, so `-ProductNames *` covers every catalogue product. The tagged v2.0.0
-sample compared in same-input mode covers all seven products but not every id: it has eight CISA-only manual controls
-and one Auditex-only id (`MS.POWERPLATFORM.2.3v1`), the report shows these counts, and `full_parity` is false. Four
-policies had Rego changes in those eight commits: MS.AAD.3.2v2 (#2515, exclusions read), MS.AAD.5.5v1 (#2513, a
-missing password-addition restriction in either scope), MS.AAD.5.6v1 (the same change through the lifetime check)
-and MS.AAD.9.1v1 (#2522, agent exclusions and an N/A when no agent licence exists). Each effect depends on the export,
-not on a verdict pair, so a difference on them stays a `disagreement` until it is explained against the exact rule
-revision; only then is a cited pair added to `RELEASE_DELTAS`. Every other v2.0.0 change in that range is report text,
-providers' throttling retries or tooling.
+Parity targets ScubaGear release [v2.0.0](https://github.com/cisagov/ScubaGear/releases/tag/v2.0.0)
+(tag `6e5a1a421b36c5a1fb3fd983b8c4bcd5b7a6c61d`). The rule oracle is eight commits behind that tag.
+The release asset's internal baseline version is `2.10.20 [updated 10/20/2026]`, distinct from the tool version.
+The v2.0.0 same-input sample covers seven products but not every ID. At the reviewed snapshot it had 101 common IDs,
+eight CISA-only manual IDs and one Auditex-only ID, so `full_parity` is false. The v1.8.0 comparison is historical:
+it uses Defender IDs in place of Security Suite and is not a v2.0.0 parity result. The synthetic sweep's Microsoft
+sample uses the pinned oracle commit above; its Google Workspace sample uses ScubaGoggles v1.1.0. Neither is a live
+release comparison.
+
+### Tagged Entra changes
+
+The [tagged AAD Rego](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/Rego/AADConfig.rego)
+and [AAD utilities](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/Rego/Utils/AAD.rego)
+show four distinct changes relative to the oracle:
+
+- `MS.AAD.3.2v2` reads user, group, application and guest exemptions under the v2 key; the oracle reads v1.
+  Auditex explicitly withholds for an ambiguous v2 exemption key.
+- `MS.AAD.5.5v1` detects a missing `passwordAddition` restriction in either application or service-principal scope.
+  Auditex has its own missing-entry cells.
+- `MS.AAD.9.1v1` uses agent exclusions separately from app exclusions and broadens and normalises resource matching.
+- `MS.AAD.9.1v1` can return N/A when a readable inventory has P2 but no Agent 365/E7 licence and no qualifying policy.
+  Auditex uses the pinned P2 logic.
+
+`MS.AAD.5.6v1` still calls the unchanged `PasswordAdditionFullyBlocked` helper; its direct changes and those of
+5.7 are report wording, not the new 5.5 predicate. The synthetic fixture
+`tests/fixtures/scuba-parity-regressions/aad-release-v2.jsonl` was replayed with OPA 1.20.2 against both the
+pinned oracle and tagged Rego, using the same inputs. The observed CISA classes are:
+
+| Synthetic boundary | pinned | v2.0.0 tag | Auditex |
+|---|---|---|---|
+| v2 exemption key | fail | pass | not_assessed |
+| missing application restriction | pass | fail | not_assessed |
+| missing service-principal restriction | pass | fail | not_assessed |
+| P2, readable SKU inventory without agent licence | fail | manual | not_met |
+| agent exclusion | pass | fail | not_assessed |
+| normalised agent resource | fail | pass | not_assessed |
+
+These observations establish the fixture-specific upstream pairs, not a general classification of all inputs for a
+policy. Actual non-agreements retain their normal categories; `RELEASE_DELTAS` remains empty.
+
+### Tagged manual coverage
+
+At the reviewed snapshot, the eight baseline IDs below existed in tagged baseline and Rego but not the Auditex
+rule catalogue. The tagged Rego classifies them as manual; a `Shall/Not-Implemented` entry with
+`RequirementMet: false` is also manual, not an automated failure. Sources: tagged
+[AAD baseline](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/baselines/aad.md),
+[Power Platform baseline](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/baselines/powerplatform.md),
+[Security Suite baseline](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/baselines/securitysuite.md),
+and their corresponding [Rego files](https://github.com/cisagov/ScubaGear/tree/v2.0.0/PowerShell/ScubaGear/Rego).
+
+| ID | level | manual evidence |
+|---|---|---|
+| `MS.AAD.2.2v1` | SHOULD | administrator notification of high-risk users; detections alone do not establish the setting |
+| `MS.AAD.4.1v1` | SHALL | security logs forwarded to the agency SOC; reading events does not prove forwarding |
+| `MS.AAD.8.3v1` | SHOULD | invitations restricted to authorised external domains |
+| `MS.POWERPLATFORM.3.2v1` | SHOULD | connector allowlist; an empty approved list can be correct and rules can be directional |
+| `MS.POWERPLATFORM.4.1v1` | SHALL | CSP enforcement for both Power Apps types in each Dataverse environment |
+| `MS.SECURITYSUITE.3.5v1` | SHOULD | DLP restrictions for apps and Bluetooth, qualified by device onboarding |
+| `MS.SECURITYSUITE.4.2v1` | SHOULD | alert delivery to a monitored address or SIEM |
+| `MS.SECURITYSUITE.5.2v1` | SHALL | at least three months searchable and twelve months retrievable audit retention |
+
+**Shipped coverage:** this checkout has no rule row for these eight IDs. If the separate manual-retention slice ships,
+5.2 becomes an explicit `not_assessed` manual result and the other seven remain gaps; do not reuse the snapshot count
+as a claim about a later build. The Power Platform collector is disabled by default, and its existing isolation and
+environment reads do not establish the two manual Power Platform controls.
+
+`MS.POWERPLATFORM.2.3v1` is in Auditex and [tagged Rego](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/Rego/PowerPlatformConfig.rego)
+but absent from both tagged active baseline Markdown and the release asset. It remains an Auditex-only baseline ID,
+not a reason to delete the rule. Its pinned no-baseline-text assessment state is preserved.
 
 ScubaGoggles is pinned to v1.1.0, the M13 oracle. The report records the CISA tool version, `version_matches`, the
 rule reference, the release-delta policies and `full_parity`, which is true only when the version matches, no id
