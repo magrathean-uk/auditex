@@ -180,6 +180,20 @@ def _cc61_base() -> dict:
             "gws_sso": {"complete": True, "assignments": [{"target": "ou:a", "sso_mode": "SSO_OFF"}]}}
 
 
+def test_cc61_zero_super_admins_has_a_distinct_reason():
+    sections = _cc61_base()
+    sections["gws_admins"]["super_admin_count"] = 0
+    record = gws.assess("GWS.COMMONCONTROLS.6.1v1", sections)
+    assert (record["verdict"], record["reason_code"]) == ("not_assessed", "data_unusable_super_admin_count")
+
+
+def test_cc61_unreadable_role_inventory_is_not_a_zero_admin_read():
+    sections = _cc61_base()
+    sections["gws_admins"]["privileged"].append({"user": "user:unresolved", "org_unit": None, "groups": []})
+    record = gws.assess("GWS.COMMONCONTROLS.6.1v1", sections)
+    assert (record["verdict"], record["reason_code"]) == ("not_assessed", "data_unavailable_user_read_incomplete")
+
+
 _SHAPE = ("not_assessed", "section_shape_unusable")
 _NOT_COLLECTED = ("not_assessed", "section_not_collected")
 _USERS = ("not_assessed", "user_read_incomplete")
@@ -224,7 +238,7 @@ _CC61_WALK = [
     ("count-bool", ("gws_admins", "super_admin_count"), True, _SHAPE),
     ("count-float", ("gws_admins", "super_admin_count"), 1.0, _SHAPE),
     ("count-negative", ("gws_admins", "super_admin_count"), -1, _SHAPE),
-    ("count-zero", ("gws_admins", "super_admin_count"), 0, _USERS),
+    ("count-zero", ("gws_admins", "super_admin_count"), 0, ("not_assessed", "count_unusable")),
     ("count-above-distinct-users", ("gws_admins", "super_admin_count"), 2, _USERS),
     ("memberships-absent", ("gws_admins", "memberships_complete"), _DROP, _SHAPE),
     ("memberships-null", ("gws_admins", "memberships_complete"), None, _SHAPE),

@@ -105,7 +105,7 @@
     "parity-triage-commoncontrols": {
       "D3000": "CC.6.1 with an inbound SSO assignment in DOMAIN_WIDE_SAML_IF_ENABLED mode applying to a privileged account: ScubaGoggles reads every mode but SSO_OFF and its Google-only aliases as external SSO and fails the unit (Commoncontrols.rego:1033-1060); the mode means external SSO only when a domain-wide SAML profile is enabled, which no read shows, so Auditex does not conclude (identity.py admin_sso, design 8.2, D14). Reproducers seed 7102 index 9, 1668",
       "D3001": "CC.16.1 with no enterprise_service_restrictions service status at the top unit: ScubaGoggles assumes a missing top-level service status is DISABLED (policy_api.py:1120-1131), which this baseline's reversed logic reads as access to additional services ON, and fails (Commoncontrols.rego:1873-1886); Auditex reads an absent setting as unknown (design 8.3 D2, D3). Reproducer seed 7102 index 7",
-      "D3002": "A read with no super admin (no user with isAdmin): ScubaGoggles fails CC.6.2 on the count (Commoncontrols.rego:1143-1165); a Google Workspace tenant always has a super admin, so Auditex reads a zero count as a broken admin read and does not assess it (identity.py super_admin_count, design 8.2, D13). Scoped to CC.6.2: ScubaGoggles judges CC.6.1 on the privileged users it holds, and Auditex answers CC.6.1 on a zero count with data_unavailable_user_read_incomplete, the same code as an incomplete or refused user or role read, so the report cannot tell the zero count apart and leaves that CC.6.1 row auditex_not_assessed. Reproducers seed 7102 index 5, 39",
+      "D3002": "A read with no super admin (no user with isAdmin): ScubaGoggles fails CC.6.2 on the count (Commoncontrols.rego:1143-1165); a Google Workspace tenant always has a super admin, so Auditex reads a zero count as a broken admin read and does not assess it (identity.py super_admin_count, design 8.2, D13). ScubaGoggles judges CC.6.1 on the privileged users it holds; Auditex withholds on the zero count with data_unusable_super_admin_count, distinct from an incomplete or refused user or role read. Reproducers seed 7102 index 5, 39",
       "D3003": "CC.6.1 with an SSO mode outside the pinned enum, or two disagreeing assignments on one target, applying to a privileged account: ScubaGoggles reads any mode but SSO_OFF as external and fails (Commoncontrols.rego:1045-1060) and folds non-ASCII look-alikes onto SSO_OFF with upper() (pass); Auditex does not conclude on an unknown or ambiguous mode (design 8.3a D14). Reproducer seed 7102 index 79",
       "D3004": "CC.6.2 when only a privileged user's group lookup fails: ScubaGoggles Provider.get_privileged_users (scubagoggles/provider.py:688-711) wraps the users, roles, role-assignments and every per-user groups.list(userKey=...) lookup in one try, so one failed group lookup (a 403 on a member read) adds directory/v1/users/list, directory/v1/roles/list and directory/v1/roleAssignments/list to unsuccessful_calls, and the reporter marks every test naming one of them as Error (reporter/reporter.py:355-379, 580-597), CC.6.2 included (prerequisite directory/v1/users/list, Commoncontrols.rego:1146-1147) although get_super_admins read the users in full; the super-admin count is known and Auditex judges it. Upstream bug (not filed): 6.2 should be judged on the super-admin read, only 6.1 depends on the group lookup. Reproducer seed 7102 index 50",
       "D3005": "CC.6.1 when a group lookup fails and no inbound SSO assignment targets a group: the same try block (scubagoggles/provider.py:688-711) sets privileged_users_error on one failed groups.list(userKey=...), so 6.1 answers its NoSuchEvent row (Commoncontrols.rego:1076-1110) and the reporter marks it Error (reporter/reporter.py:355-379, 580-597); with no group-targeted assignment, group membership cannot change any privileged user's mode (Commoncontrols.rego:1015-1043), so the OU lineage decides, and Auditex reads memberships only when a group is targeted (identity.py admin_sso). Upstream bug (not filed). Reproducer seed 7102 index 8"
@@ -19357,6 +19357,22 @@
       "policy_id": "GWS.COMMONCONTROLS.16.1v1",
       "reason_codes": [
         "data_unavailable_setting_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-triage-commoncontrols D3002",
+      "id": "D3002",
+      "policy_id": "GWS.COMMONCONTROLS.6.1v1",
+      "reason_codes": [
+        "data_unusable_super_admin_count"
       ],
       "kind": "intended"
     },

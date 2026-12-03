@@ -34,6 +34,24 @@
           ],
           "verdict": "not_assessed"
         },
+        "count_unusable": {
+          "cited": [
+            "gws_admins"
+          ],
+          "evidence_kind": "unusable",
+          "limitations": [
+            "evidence_unusable",
+            "evidence_unusable:<section>:unusable"
+          ],
+          "reason_code": "data_unusable_super_admin_count",
+          "reason_texts": [
+            "Data unusable: the read reports no super admin, which a Google Workspace tenant cannot have; the policy was not assessed."
+          ],
+          "recommendations": [
+            "recollect_unusable_evidence"
+          ],
+          "verdict": "not_assessed"
+        },
         "lineage_unresolved": {
           "cited": [
             "gws_tenant",

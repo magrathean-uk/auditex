@@ -893,9 +893,9 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     # LIVE-FIX-5 M2: D24's not_assessed answers are never labelled D24, as each reason code also stands for an unrelated
     # data gap: an unprovable role holder answers user_read_incomplete like any incomplete user or role read (review P1
     # M1), an unplaceable named admin answers org_unit_lineage (W08).
-    # P1 fix check: two super admins, a complete OU tree and a refused role read answer user_read_incomplete, which
-    # is not D3002 (a read with zero super admins); the reason code cannot tell the two apart, so D3002 covers CC.6.2
-    # only and CC.6.1 stays auditex_not_assessed against either ScubaGoggles verdict.
+    # Refused role reads remain data gaps; only a proven zero count carries D3002.
+    ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unusable_super_admin_count", ["D3002"]),
+    ("GWS.COMMONCONTROLS.6.1v1", "fail", "not_assessed", "data_unusable_super_admin_count", ["D3002"]),
     ("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed", "data_unavailable_user_read_incomplete", []),
     ("GWS.COMMONCONTROLS.6.1v1", "fail", "not_assessed", "data_unavailable_user_read_incomplete", []),
     ("GWS.COMMONCONTROLS.6.2v1", "fail", "not_assessed", "data_unusable_super_admin_count", ["D3002"]),
@@ -924,7 +924,7 @@ def test_a_refused_role_read_against_a_scubagoggles_pass_is_not_the_zero_super_a
                            "data_unavailable_user_read_incomplete", entries) == ("auditex_not_assessed", [])
     assert parity.classify("GWS.COMMONCONTROLS.6.2v1", "fail", "not_assessed",
                            "data_unusable_super_admin_count", entries) == ("documented_divergence", ["D3002"])
-    assert [e["policy_id"] for e in entries if e["id"] == "D3002"] == ["GWS.COMMONCONTROLS.6.2v1"]
+    assert [e["policy_id"] for e in entries if e["id"] == "D3002"] == ["GWS.COMMONCONTROLS.6.1v1", "GWS.COMMONCONTROLS.6.2v1"]
 
 
 @pytest.mark.parametrize("bad", [

@@ -32,6 +32,7 @@ CHECKS = {
     ("admin_sso", "admin_uses_external_sso"): "In the Admin console, move each privileged account that uses an external identity provider to sign in with Google.",
     ("admin_sso", "admins_use_google_sign_in"): "Check the SSO profile assignments again after any change.",
     ("admin_sso", "assignment_unusable"): "Check the inbound SSO profile assignments in the Admin console for an unknown mode or two that disagree for one target, then collect again.",
+    ("admin_sso", "count_unusable"): "Run the collection again; a tenant always has a super admin, so report it as an Auditex problem if the read keeps showing none.",
     ("admin_sso", "lineage_unresolved"): _RERUN.format("organisational unit") + ", then check the SSO assignments of privileged accounts.",
     ("admin_sso", "membership_incomplete"): _RERUN.format("group membership") + ", then check the groups that hold an SSO assignment.",
     ("admin_sso", "section_not_collected"): _SCOPE,

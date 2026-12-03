@@ -174,7 +174,7 @@ def test_check_line_depends_on_the_cell_not_only_the_verdict():
         "Check the setting in the Admin console for an unknown or malformed value, then collect again.")
     template = json.loads((ROOT / "configs/explainer-gws-template.json").read_text(encoding="utf-8"))["kinds"]
     lines = [cell["remediation_steps"] for kind in template.values() for cell in kind.values()]
-    assert len(lines) == 67
+    assert len(lines) == 68
     assert len(set(lines)) > 40
     assert not [line for line in lines if "—" in line or len(line.split()) > 30]
 

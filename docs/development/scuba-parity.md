@@ -112,9 +112,9 @@ row: a failed prerequisite is not a documented rule difference.
   `pass`; D24 `not_met` (`admin_uses_external_sso`) against `pass`. D24's `not_assessed` answers have no entry: an
   unprovable role holder gives `data_unavailable_user_read_incomplete`, which any incomplete user or role read also
   gives, and an unplaceable named admin gives `data_unavailable_org_unit_lineage`, so a D24 label on either pair would
-  call an unrelated data gap documented; neither carries one. For the same reason `parity-triage-commoncontrols
-  D3002` (a read with zero super admins) has an entry for CC.6.2 only: on CC.6.1 that read answers
-  `data_unavailable_user_read_incomplete` too, so it reports as `auditex_not_assessed`.
+  call an unrelated data gap documented; neither carries one. `parity-triage-commoncontrols D3002` covers a
+  zero-super-admin read for CC.6.1 and CC.6.2, identified by `data_unusable_super_admin_count`. A refused or
+  unreadable role read instead gives `data_unavailable_user_read_incomplete` and carries no D3002 label.
   CC.6.2 against a ScubaGoggles `fail` with `data_unavailable_user_read_incomplete` has no entry either: an
   inconsistent or partial user read proves no super admin count, so Auditex withholds while ScubaGoggles counts the
   accounts it holds; that is a data gap, reported as `auditex_not_assessed` (AIRR R1, seed 6102 index 71).

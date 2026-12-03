@@ -389,7 +389,11 @@ def admin_sso(policy_id: str, row: dict, sections: dict) -> dict:
     # whatever its ``complete`` flag says; a tenant always has a super admin, so a zero count is a broken read; and an
     # account read twice may carry contradictory OUs or groups, so no row of it is trusted.
     distinct = {user for user, _, _ in users}
-    if count == 0 or len(distinct) != len(users) or count > len(distinct):
+    if count == 0:
+        return _A(policy_id, "data_unusable_super_admin_count",
+                  "Data unusable: the read reports no super admin, which a Google Workspace tenant cannot have; the "
+                  "policy was not assessed.", "count_unusable", ["gws_admins"])
+    if len(distinct) != len(users) or count > len(distinct):
         return _user_read_incomplete(policy_id)
     if sso.get("complete") is not True:
         return _A(policy_id, "data_unavailable_sso_read_incomplete",

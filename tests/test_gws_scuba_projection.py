@@ -850,6 +850,15 @@ def test_a_cut_role_read_leaves_the_inventory_unresolved(bundle: Path, name, cut
     assert admins["complete"] is True and admins["privileged"][-1] == UNRESOLVED
 
 
+@pytest.mark.parametrize("role_list", [[], None, "roles", {}, [None], [{"roleId": None}]])
+def test_unreadable_role_lists_do_not_gain_the_zero_super_admin_reason(bundle: Path, role_list) -> None:
+    placed(bundle)
+    sso(bundle, {"target_org_unit": "orgUnits/root01", "sso_mode": "SSO_OFF"})
+    raw_directory(bundle, lambda raw: raw["roles"].__setitem__("value", role_list))
+    result = verdict(project_gws_run(bundle), "GWS.COMMONCONTROLS.6.1v1")
+    assert result == ("not_assessed", "data_unavailable_user_read_incomplete")
+
+
 def test_coverage_file_named_but_missing_is_unknown(bundle: Path) -> None:
     (bundle / "coverage.json").unlink()
     admins = project_gws_run(bundle)["gws_admins"]

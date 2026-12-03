@@ -19,6 +19,12 @@
         ],
         "remediation_steps": "Check the inbound SSO profile assignments in the Admin console for an unknown mode or two that disagree for one target, then collect again."
       },
+      "count_unusable": {
+        "reason_texts": [
+          "Data unusable: the read reports no super admin, which a Google Workspace tenant cannot have; the policy was not assessed."
+        ],
+        "remediation_steps": "Run the collection again; a tenant always has a super admin, so report it as an Auditex problem if the read keeps showing none."
+      },
       "lineage_unresolved": {
         "reason_texts": [
           "Data unavailable: the organisational unit read is incomplete or inconsistent, so the nearest SSO assignment of a privileged account cannot be found; the policy was not assessed.",
