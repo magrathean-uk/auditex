@@ -14,6 +14,17 @@ def _pages(tool: str, result: dict, budget: int) -> list[dict]:
                       for page in range(2, first["result_truncated"]["pages"] + 1)]
 
 
+def _paged(pages: list[dict], pointer: str) -> dict:
+    """The keys of the mapping at ``pointer`` as pages 2 onwards hold them (every value whole, none split)."""
+    found = {}
+    for page in pages[1:]:
+        for entry in page["page_items"]:
+            if entry["pointer"] == pointer:
+                assert "item_split" not in entry and "omitted_bytes" not in entry, entry
+                found[entry["key"]] = entry["item"]
+    return found
+
+
 # ------------------------------------------------------------------- 1. truncation is explicit and lossless in meaning
 
 
@@ -30,19 +41,22 @@ def test_verdict_block_names_each_field_whose_values_it_cannot_hold() -> None:
 
 def test_a_protected_field_squeezed_off_the_page_says_how_many_values_the_block_lacks() -> None:
     result = {"status": "ok", "summary": {f"metric_{i:03d}": i for i in range(200)}, "rows": ["r" * 200] * 400}
-    first = fit_result("auditex_proof_table", result, budget=8_000)
+    pages = _pages("auditex_proof_table", result, 8_000)
+    first = pages[0]
     assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 8_199, "see": "result_verdicts",
-                                "values_not_in_result_verdicts": 169}
+                                "values_not_in_result_verdicts": 169, "page": 2, "last_page": 8}
     assert first["result_verdicts"]["<omitted>"] == {"/summary": {"pointers": 169, "bytes": 4_325}}
-    assert mcp_text.emitted_size(first) <= 8_000
+    assert all(mcp_text.emitted_size(page) <= 8_000 for page in pages)
+    assert _paged(pages, "/summary") == result["summary"]  # every value, by its own key, on pages 2 to 8
 
 
 def test_an_omitted_verdict_block_is_never_pointed_to() -> None:
     result = {"status": "ok", "counts": {f"metric_{i:03d}": i for i in range(200)}, "rows": ["r" * 200] * 400}
     first = fit_result("auditex_proof_table", result, budget=8_000)
     assert first["result_verdicts"] == {"omitted": True, "field": "result_verdicts", "bytes": first["result_verdicts"]["bytes"]}
-    assert first["counts"] == {"omitted": True, "field": "counts", "bytes": first["counts"]["bytes"]}
+    assert first["counts"] == {"omitted": True, "field": "counts", "bytes": 8_199, "page": 2, "last_page": 6}
     assert mcp_text.emitted_size(first) <= 8_000
+    assert _paged(_pages("auditex_proof_table", result, 8_000), "/counts") == result["counts"]
 
 
 def test_verdict_block_marks_a_clipped_verdict_string() -> None:
@@ -70,7 +84,9 @@ def test_a_never_dropped_field_cut_to_its_core_says_so() -> None:
     source = shape_result("auditex_summarize_run", {"status": "ok", "breach_sweep": sweep})
     first = fit_result("auditex_summarize_run", source, budget=6_000)
     assert mcp_text.emitted_size(first) <= 6_000
-    assert first["breach_sweep"]["<core only>"] == {"field": "breach_sweep", "bytes": mcp_text.emitted_size(sweep)}
+    assert first["breach_sweep"]["<core only>"] == {"field": "breach_sweep", "bytes": mcp_text.emitted_size(sweep),
+                                                    "page": 2, "last_page": first["result_truncated"]["pages"]}
+    assert {"pointer": "/breach_sweep", "returned": 0, "total": 3, "cut_unit": "keys"} in first["result_truncated"]["cuts"]
     assert [row["id"] for row in first["breach_sweep"]["signals"]] == [row["id"] for row in sweep["signals"]]
 
 
@@ -153,3 +169,57 @@ def test_a_few_short_fields_stay_at_the_top_level() -> None:
     result = {"status": "ok", "run_id": "r1", "rows": ["r" * 200] * 400}
     first = fit_result("auditex_proof_table", result)
     assert first["run_id"] == "r1" and "result_more_fields" not in first
+
+
+# ------------------------------------------------------------------- 4. review rev-w3: nothing kept whole is discarded
+
+
+def test_review_a_protected_field_too_large_for_a_page_is_paged_with_every_value() -> None:
+    """Review rev-w3 (high), literal: summary was replaced on page 1, result_verdicts held 207 of its 3,000 values,
+    and no later page held the other 2,793."""
+    result = {"status": "ok", "summary": {f"metric_{i}": i for i in range(3000)}, "rows": ["x" * 200] * 100}
+    pages = _pages("auditex_proof_table", result, mcp_text.RESULT_BUDGET_BYTES)
+    assert all(mcp_text.emitted_size(page) <= mcp_text.RESULT_BUDGET_BYTES for page in pages)
+    first = pages[0]
+    assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 130_779, "see": "result_verdicts",
+                                "values_not_in_result_verdicts": 2_793, "page": 2, "last_page": 16}
+    assert first["result_truncated"]["cuts"][0] == {"pointer": "/summary", "returned": 0, "total": 3000, "cut_unit": "keys"}
+    assert len(pages) == 16
+    assert _paged(pages, "/summary") == result["summary"]
+    assert list(_paged(pages, "/summary")) == [f"metric_{i}" for i in range(3000)]
+    rows = first["rows"] + [entry["item"] for page in pages[1:] for entry in page["page_items"] if entry["pointer"] == "/rows"]
+    assert rows == result["rows"]
+
+
+def test_review_a_single_oversized_top_level_key_stays_within_the_budget() -> None:
+    """Review rev-w3 (medium), literal: one 50,000-character key gave 100,482 emitted bytes against 48,000."""
+    key = "x" * 50000
+    pages = _pages("auditex_list_profiles", {"status": "ok", key: 1}, mcp_text.RESULT_BUDGET_BYTES)
+    assert [mcp_text.emitted_size(page) for page in pages] == [1_144, 12_675]
+    assert pages[0]["result_more_fields"] == {"omitted": 1, "cut_unit": "keys", "page": 2}
+    (entry,) = pages[1]["page_items"]
+    assert entry["pointer"] == "/result_more_fields" and entry["item"] == 1
+    assert entry["key"] == key[: len(entry["key"])] and entry["key_chars"] == 50000
+    assert entry["key_sha256"] == mcp_text._digest(key)
+
+
+def test_an_oversized_top_level_key_over_a_container_is_paged_within_the_budget() -> None:
+    key = "k" * 30000
+    result = {"status": "ok", key: ["v" * 100] * 30, "rows": ["r" * 200] * 300}
+    pages = _pages("auditex_list_profiles", result, 20_000)
+    assert all(mcp_text.emitted_size(page) <= 20_000 for page in pages)
+    assert key not in pages[0] and "result_more_fields" in pages[0]
+    named = [entry for page in pages[1:] for entry in page["page_items"] if entry.get("key_chars") == 30000]
+    assert named and all(entry["key_sha256"] == mcp_text._digest(key) for entry in named)
+
+
+def test_a_page_the_fallbacks_cannot_hold_names_each_field_it_leaves_out() -> None:
+    doc = {"status": "ok", "result_truncated": {"page": 1, "pages": 1, "budget_bytes": 1_500}, "blob": "b" * 5_000,
+           "y" * 100: "z" * 5_000}
+    capped = mcp_text._capped(doc, 1_500)
+    assert mcp_text.emitted_size(capped) <= 1_500
+    assert capped["status"] == "ok"
+    assert capped["result_truncated"]["fields_omitted"] == [
+        {"field": "blob", "field_chars": 4, "bytes": mcp_text.emitted_size("b" * 5_000)},
+        {"field": "y" * 64, "field_chars": 100, "bytes": mcp_text.emitted_size("z" * 5_000),
+         "field_sha256": mcp_text._digest("y" * 100)}]
