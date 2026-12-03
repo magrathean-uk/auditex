@@ -14,8 +14,8 @@
   "lanes": {
     "lint": {
       "host": "linux",
-      "cmd": "make lint",
-      "reason": "compileall plus pinned Ruff; pure Python"
+      "cmd": "python3 -m venv .venv && .venv/bin/pip install -q -e \".[dev]\" && make lint",
+      "reason": "compileall plus pinned Ruff from the dev extra; pure Python"
     },
     "test": {
       "host": "linux",
