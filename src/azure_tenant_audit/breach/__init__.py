@@ -19,6 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ..capability_gate import _sku_is_active
 from ..resources import resolve_resource_path
 
 CATALOGUE_PATH = Path("configs/breach-signals.json")
@@ -185,7 +186,9 @@ _PREMIUM_PLANS = frozenset({"AAD_PREMIUM", "AAD_PREMIUM_P2"})
 
 
 def entra_licence_retention_days(licensing: Any) -> int | None:
-    """Directory-audit retention the licence shows: 30 for an Entra P1/P2 plan, 7 for a licence read without one.
+    """Directory-audit retention the licence shows: 30 for an Entra P1/P2 plan on an active SKU, 7 otherwise.
+
+    A SKU counts only when its ``capabilityStatus`` is empty, Enabled or Warning (as the Intune gate reads it).
 
     ``None`` when the licence is unknown (a missing, failed or unreadable ``subscribedSkus`` read, or any SKU that is
     not an object with a list of named service plans): the caller then uses the conservative 7 and labels it a
@@ -203,7 +206,8 @@ def entra_licence_retention_days(licensing: Any) -> int | None:
             for plan in plans
         ):
             return None
-        premium = premium or any(
+        # A lapsed SKU (Suspended, Deleted, LockedOut) still lists its plans as provisioned but grants no retention.
+        premium = premium or _sku_is_active(sku) and any(
             plan["servicePlanName"].upper() in _PREMIUM_PLANS
             and str(plan.get("provisioningStatus") or "").lower() != "disabled"
             for plan in plans

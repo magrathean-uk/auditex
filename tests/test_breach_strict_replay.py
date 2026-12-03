@@ -117,3 +117,18 @@ def test_an_unreadable_sku_list_is_an_unknown_licence_labelled_default(skus: lis
     section = SecurityCollector().run({"client": _Client(), "audit_logger": None, **extra}).payload["breachAudits"]
     assert (section["retention_days"], section["retention_basis"]) == (7, "default")
     assert breach.entra_licence_retention_days({"subscribedSkus": {"value": []}}) == 7
+
+
+@pytest.mark.parametrize("status", ["Suspended", "Deleted", "LockedOut"])
+def test_a_lapsed_premium_sku_reads_as_free_retention(status: str) -> None:
+    sku = {"capabilityStatus": status,
+           "servicePlans": [{"servicePlanName": "AAD_PREMIUM_P2", "provisioningStatus": "Success"}]}
+    assert breach.entra_licence_retention_days({"subscribedSkus": {"value": [sku]}}) == 7
+
+
+@pytest.mark.parametrize("status", [None, "", "Enabled", "Warning"])
+def test_an_active_premium_sku_reads_as_30(status: str | None) -> None:
+    sku = {"servicePlans": [{"servicePlanName": "AAD_PREMIUM_P2", "provisioningStatus": "Success"}]}
+    if status is not None:
+        sku["capabilityStatus"] = status
+    assert breach.entra_licence_retention_days({"subscribedSkus": {"value": [sku]}}) == 30
