@@ -615,15 +615,18 @@ def shared_parent_rows(payloads: dict[str, dict[str, Any]], coverage_rows: list[
     A child row joins its parent only by that id, so whose row it is cannot be known: the read for that id is
     incomplete and the run says so (a ``google.collector_issue`` naming the id, exit 1), as two users sharing an id do
     (GWS-R1). The child rows themselves are kept once, so a finding on them is raised once, never per parent. A read
-    of one parent twice (the same calendar or group id) is no collision. A row the live collector already marked is
-    not repeated."""
+    of one parent twice (the same calendar or group id) is no collision. A read of that id that failed or came back
+    partial for another reason keeps its own row and the collision gets its own, so both reasons are recorded; only a
+    row that already names the collision (the live collector marks an otherwise complete read) is not repeated
+    (CHECK-GWS-R4-REPAIR)."""
     def section(collector: str, name: str) -> Any:
         value = (payloads.get(collector) or {}).get(name) if isinstance(payloads.get(collector), dict) else None
         return value.get("value") if isinstance(value, dict) else None
 
     marked = {
-        (str(row.get("collector")), str(row.get("name")))
-        for row in coverage_rows if isinstance(row, dict) and row.get("status") != "ok"
+        (str(row.get("collector")), str(row.get("name")), str(row.get("error")))
+        for row in coverage_rows
+        if isinstance(row, dict) and row.get("status") != "ok" and row.get("error_class") == SHARED_PARENT_ERROR_CLASS
     }
     wanted: list[tuple[str, str, str]] = []
     if "google_calendar_posture" in payloads:
@@ -648,7 +651,7 @@ def shared_parent_rows(payloads: dict[str, dict[str, Any]], coverage_rows: list[
             "error": error,
         }
         for collector, name, error in wanted
-        if (collector, name) not in marked
+        if (collector, name, error) not in marked
     ]
 
 
