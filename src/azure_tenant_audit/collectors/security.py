@@ -3,7 +3,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from ..breach import ENTRA_FREE_RETENTION_DAYS, audit_activities, sanitise_audit_row
+from ..breach import (
+    ENTRA_FREE_RETENTION_DAYS,
+    audit_activities,
+    entra_licence_retention_days,
+    sanitise_audit_row,
+)
 from ..breach._build import parse_time
 from ..collection_gaps import REASON_OPERATOR_LIMIT
 from ..graph import GraphClient
@@ -97,6 +102,14 @@ class SecurityCollector(Collector):
             chunk_writer=context.get("chunk_writer"),
             log_event=context.get("audit_logger"),
         )
+        if "entra_retention_days" in context and context["entra_retention_days"] is None and not context.get("licensing_read_attempted"):
+            # Reuse the existing directory-read grant when licensing has not supplied a usable SKU read.
+            # A denied or malformed read remains unknown and the audit uses its conservative default.
+            licensing, _ = run_graph_endpoints(
+                self.name, client, {"subscribedSkus": {"endpoint": "/subscribedSkus", "apply_top": False, "inline": True}},
+                top=None, log_event=context.get("audit_logger"),
+            )
+            context = {**context, "entra_retention_days": entra_licence_retention_days(licensing)}
         breach_section, breach_coverage = self._breach_audits(context, client, page_size)
         payload[BREACH_AUDIT_SECTION] = breach_section
         coverage = [*coverage, breach_coverage]
