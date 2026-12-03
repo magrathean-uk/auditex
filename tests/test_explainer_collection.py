@@ -22,6 +22,8 @@ RAW = json.loads(RESOURCE.read_text(encoding="utf-8"))
 CATALOGUE = review_catalogue(
     json.loads(gzip.decompress((ROOT / "tests/fixtures/explainer/renderer/catalogue-v391-fixture.json.gz").read_bytes())))
 RECONCILIATION = json.loads(gzip.decompress((FIXTURES / "reconciliation.json.gz").read_bytes()))
+MANUAL_POLICY = "MS.SECURITYSUITE.5.2v1"
+MANUAL_CELL = f"{MANUAL_POLICY}/manual_check"
 
 
 def citation_cases():
@@ -78,14 +80,15 @@ def test_resource_errors_propagate_and_loads_do_not_share_state():
 def test_complete_v391_inventory_and_source_reconciliation(data):
     expected = {f"{p}/{cell}": c["verdict"] for p, policy in CATALOGUE.items() for cell, c in policy["cells"].items()}
     assert len(CATALOGUE) == 102
-    assert len(expected) == len(data["cells"]) == 1090
-    assert data["cell_inventory"] == expected
-    assert {r["id"]: r["verdict"] for r in data["cells"]} == expected
-    assert data["policy_sections"] == {p: v["sections"] for p, v in CATALOGUE.items()}
-    active = [r for r in data["cells"] if r["applies"]]
+    assert len(expected) == 1090
+    assert len(data["cells"]) == 1091
+    assert data["cell_inventory"] == {**expected, MANUAL_CELL: "not_assessed"}
+    assert {r["id"]: r["verdict"] for r in data["cells"]} == {**expected, MANUAL_CELL: "not_assessed"}
+    assert data["policy_sections"] == {**{p: v["sections"] for p, v in CATALOGUE.items()}, MANUAL_POLICY: []}
+    active = [r for r in data["cells"] if r["applies"] and r["id"] != MANUAL_CELL]
     assert len(active) == 767
     assert len({r["cell"] for r in active}) == 122
-    assert len(data["cells"]) - len(RECONCILIATION["source_entry_sha256"]) == 171
+    assert len(expected) - len(RECONCILIATION["source_entry_sha256"]) == 171
     assert len(CITATIONS) >= 1090
     assert {(r["policy_id"], r["cell"]) for r in CITATIONS} == {
         (p, cell) for p, v in CATALOGUE.items() for cell in v["cells"]}
@@ -105,11 +108,49 @@ def test_every_wording_entry_is_product_owned_and_pinned(data):
     assert data["ownership"]["owner"] == "Auditex"
     assert data["ownership"]["wording_file"] == collection.RESOURCE_PATH
     assert data["ownership"]["review_status"] == "pending_owner_review"
-    assert hashlib.sha256(RESOURCE.read_bytes()).hexdigest() == RECONCILIATION["product_data_sha256"]
+    original = copy.deepcopy(data)
+    original["cells"] = [entry for entry in original["cells"] if entry["id"] != MANUAL_CELL]
+    del original["cell_inventory"][MANUAL_CELL]
+    del original["policy_sections"][MANUAL_POLICY]
+    original_bytes = (json.dumps(original, indent=2, ensure_ascii=False) + "\n").encode()
+    assert hashlib.sha256(original_bytes).hexdigest() == RECONCILIATION["product_data_sha256"]
     pin = ROOT / "tests/fixtures/explainer/renderer/catalogue-v391-fixture.json.gz"
     assert hashlib.sha256(gzip.decompress(pin.read_bytes())).hexdigest() == RECONCILIATION["catalogue_pin_sha256"]
     assert data["rules_spec"] == "v3.9.1"
     assert data["input_sha256"] == RECONCILIATION["source_sha256"]
+
+
+def test_manual_wording_has_no_collection_key_or_section(data):
+    entry = next(entry for entry in data["cells"] if entry["id"] == MANUAL_CELL)
+    assert "collect" not in entry
+    assert data["policy_sections"][MANUAL_POLICY] == []
+    assert collection.collection_steps(data, MANUAL_POLICY, "manual_check", []) == [
+        "Confirm that audit logs are searchable for at least three months.",
+        "Confirm that audit logs are retrievable for at least twelve months.",
+    ]
+    with pytest.raises(ValueError, match="cannot cite collection sections"):
+        collection.collection_steps(data, MANUAL_POLICY, "manual_check", ["admin_audit_log_config"])
+
+
+@pytest.mark.parametrize("problem", ["missing_collect", "empty_collect", "null_collect", "string_collect",
+                                    "empty_sections", "null_sections", "wrong_typed_sections"])
+def test_non_manual_entry_requires_collection_key_and_sections(problem):
+    data = copy.deepcopy(RAW)
+    ordinary = next(e for e in data["cells"] if e["applies"] and e["id"] != MANUAL_CELL)
+    if problem == "missing_collect":
+        del ordinary["collect"]
+    elif problem == "empty_collect":
+        ordinary["collect"] = []
+    elif problem == "null_collect":
+        ordinary["collect"] = None
+    elif problem == "string_collect":
+        ordinary["collect"] = "admin_audit_log_config"
+    else:
+        data["policy_sections"][ordinary["policy_id"]] = {
+            "empty_sections": [], "null_sections": None, "wrong_typed_sections": [None],
+        }[problem]
+    with pytest.raises(ValueError):
+        load(data)
 
 
 @pytest.mark.parametrize("case", CITATIONS, ids=lambda c: f"{c['policy_id']}/{c['cell']}:{c['cited_sections']}")
@@ -179,7 +220,7 @@ def test_no_inactive_cell_ever_acquires_steps(data):
 
 def test_dependencies_are_metadata_and_a1_blocked_wording_is_fixed(data):
     for r in data["cells"]:
-        if not r["applies"]:
+        if not r["applies"] or r["id"] == MANUAL_CELL:
             continue
         ce = CATALOGUE[r["policy_id"]]["cells"][r["cell"]]
         assert r["recommendations"] == ce.get("recommendations", [])

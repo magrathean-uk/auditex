@@ -665,7 +665,8 @@ def test_the_answer_is_a_named_post_finalisation_output_of_a_sealed_bundle(tmp_p
         with pytest.raises(la.LocalAnswerError):
             la.load_answer(run)
     (run / la.ANSWER_PATH).write_text(json.dumps(stored))
-    assert answer["counts"]["items"] == 102 and la.completeness_problems(la.load_answer(run), build_digest(run)) == []
+    assert answer["counts"]["items"] == 103 and la.completeness_problems(la.load_answer(run), build_digest(run)) == []
+    assert sum(item["policy_id"] != "MS.SECURITYSUITE.5.2v1" for item in answer["items"]) == 102
 
     from auditex.reporting import preview_report
     expected = {"md": "## Local answer", "html": "<h2>Local answer</h2>", "json": '"local_answer"'}
@@ -782,7 +783,8 @@ def test_auditex_run_explain_answers_the_new_run_and_keeps_the_run_exit_status(t
     assert code == 0
     run = out / next(name for name in os.listdir(out) if name.startswith("ci-run_"))
     answer = json.loads((run / la.ANSWER_PATH).read_text())
-    assert answer["model"]["choice"] == "small" and answer["counts"]["items"] == 102
+    assert answer["model"]["choice"] == "small" and answer["counts"]["items"] == 103
+    assert sum(item["policy_id"] != "MS.SECURITYSUITE.5.2v1" for item in answer["items"]) == 102
     assert capsys.readouterr().out.startswith("Auditex answer for run")
 
     monkeypatch.setattr(la, "runtime_version", lambda: None)

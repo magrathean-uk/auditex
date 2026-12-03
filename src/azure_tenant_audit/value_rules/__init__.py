@@ -11,6 +11,8 @@ import pkgutil
 
 from .catalogue import cells_for, row_for, rule_policies
 from .gates import closed_gate
+from .manual import KIND as MANUAL_KIND
+from .manual import manual_only
 from .powerbi import aad_3_4, powerbi
 from .record import _not_collected, as_pack_response, checked, rule_failure
 
@@ -69,6 +71,8 @@ def assess(policy_id: str, sections: dict):
     row = row_for(policy_id)
     if row is None:
         return None
+    if row["kind"] == MANUAL_KIND:
+        return checked(manual_only(policy_id, row))
     record = (closed_gate(policy_id, sections) or _sections_gate(policy_id, row, sections)
               or _kind(row)(policy_id, row, sections))
     return checked(record)

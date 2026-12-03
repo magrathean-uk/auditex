@@ -58,9 +58,12 @@ _CURRENT = frozenset({"2026-11-05", "2026-11-22", BASELINE_SCHEMA_VERSION})
 _LATE_EVIDENCE = frozenset({"2026-11-22", BASELINE_SCHEMA_VERSION})
 
 
-def policy_catalogue(baseline: str = M365_BASELINE) -> dict[str, Any]:
+def policy_catalogue(baseline: str = M365_BASELINE, *, include_manual: bool = False) -> dict[str, Any]:
     resource = "configs/scuba-gws-policy-sections.json" if baseline == GWS_BASELINE else "configs/scuba-policy-sections.json"
-    return json.loads(open_text_resource(resource))
+    data = json.loads(open_text_resource(resource))
+    if include_manual and baseline == M365_BASELINE:
+        data["policies"].update(data["manual"])
+    return data
 
 
 SCAN_BOUND_FIELDS = frozenset({"scan_max_rows", "scan_max_bytes", "scan_max_chunks"})
@@ -259,7 +262,8 @@ def derive_explainer(row: dict[str, Any]) -> dict[str, Any] | None:
         if row["reason"] != "rule_precheck" or detail.get("class") != "value_rule":
             return None
         pid = row["policy_id"]
-        catalogue = policy_catalogue(GWS_BASELINE if pid.startswith("GWS.") else M365_BASELINE)["policies"]
+        catalogue = policy_catalogue(GWS_BASELINE if pid.startswith("GWS.") else M365_BASELINE,
+                                     include_manual=True)["policies"]
         order = list(catalogue[pid]["sections"])
         requirement = next(c for c in row["claims"] if c["id"] == "requirement_met")
         present = set(requirement["evidence_ids"])
@@ -319,9 +323,13 @@ def validate_assessment(payload: Any) -> None:
     schema = json.loads(open_text_resource(ASSESSMENT_SCHEMAS[version]))
     _check(payload, schema, schema, "assessment")
     google = payload.get("baseline", M365_BASELINE) == GWS_BASELINE
-    catalogue = policy_catalogue(GWS_BASELINE if google else M365_BASELINE)["policies"]
+    catalogue = policy_catalogue(GWS_BASELINE if google else M365_BASELINE,
+                                 include_manual=version == BASELINE_SCHEMA_VERSION)["policies"]
     prefix = "GWS." if google else "MS."
     from .scuba_precheck import optional_collection_entry
+    from .value_rules.manual import CELL as MANUAL_CELL
+    from .value_rules.manual import POLICY_ID as MANUAL_POLICY_ID
+
     optional = optional_collection_entry()
     optional_sections = {s for policy in optional["policies"].values() for s in policy["sections"]}
     if version == "2026-10-29" or version in _CURRENT:
@@ -432,6 +440,9 @@ def validate_assessment(payload: Any) -> None:
         if "reason_text" in row and row["reason"] != "rule_not_implemented":
             raise ValueError("Unexpected uncovered-policy text")
         is_rule = row["reason"] == "rule_precheck"
+        if policy and row["policy_id"] == MANUAL_POLICY_ID and (
+                not is_rule or row["rule_precheck"].get("cell") != MANUAL_CELL):
+            raise ValueError("Manual assessment requires its value-rule cell")
         if optional["reason_code"] in row["limitations"] and (
                 not is_rule or row.get("rule_precheck", {}).get("reason_code") != optional["reason_code"]):
             raise ValueError("Optional-collection limitation requires its pre-check")

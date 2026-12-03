@@ -15815,6 +15815,22 @@
         "admin_audit_log_config"
       ]
     },
+    "MS.SECURITYSUITE.5.2v1": {
+      "cells": {
+        "manual_check": {
+          "cited": [],
+          "reason_code": "data_unavailable_manual_check",
+          "reason_texts": [
+            "Data unavailable: audit log retention requires manual confirmation."
+          ],
+          "verdict": "not_assessed"
+        }
+      },
+      "kind": "manual_only",
+      "params": {},
+      "rule_id": "MS.SECURITYSUITE.5.2v1.manual_only",
+      "sections": []
+    },
     "MS.SECURITYSUITE.6.1v1": {
       "cells": {
         "custom_covers_compliant": {

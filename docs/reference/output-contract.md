@@ -531,9 +531,10 @@ assessment uses this version with `baseline: "cisa-scubagoggles-v1.1.0"` and
 `cisa-scuba-m365-v3.9.1` as a baseline. Every policy id and the projection section catalogue
 must match the envelope baseline. `2026-11-27` widens `policy_id` to `^(MS|GWS)\.[A-Z]+\.\d+\.\d+v\d+$`; a
 Google Workspace file holds only `GWS.*` ids and the six `gws_*` projection sections of
-`configs/scuba-gws-policy-sections.json` (see "SCuBA answers for Google Workspace"). Microsoft 365 writers continue to
-emit `2026-11-22`, which has an implicit Microsoft 365 baseline; its schema is the byte-preserved copy
-`schemas/model_assessment-2026-11-22.schema.json`, and `schemas/model_assessment.schema.json` is now `2026-11-27`.
+`configs/scuba-gws-policy-sections.json` (see "SCuBA answers for Google Workspace"). A Microsoft 365 run assessment
+that includes the manual audit retention policy uses `2026-11-27` with `baseline: "cisa-scuba-m365-v3.9.1"`.
+Other Microsoft 365 selections and the ScubaGear export adapter use `2026-11-22` with an implicit Microsoft 365
+baseline. The historical schema is preserved in `schemas/model_assessment-2026-11-22.schema.json`.
 `2026-11-22` is
 `2026-11-05` plus the optional projection-section field `rule_view` (`adapter` or `variant`),
 which names the value-rule view still built for a `not_collected` section; the schema itself
@@ -596,10 +597,10 @@ with `surrogatepass`, which equals plain UTF-8 for valid text.
 The four verdict totals are disjoint: `answered` counts validated known requirement verdicts, `unknown`
 counts validated abstentions, endpoint failures and transport losses, `invalid` counts exhausted answer
 validation retries (whose claims are unknown), and `skipped` counts policy IDs absent
-from the catalogue (`policy_not_in_catalogue`). All 102 shipped policy items preserve
+from the catalogue (`policy_not_in_catalogue`). The 102 original policy items preserve
 their training text, including the intentionally empty Power Platform excerpt.
 
-A catalogue policy without a registered value rule (none today: all 102 have one) uses
+A catalogue policy without a registered value rule uses
 `reason: "rule_not_implemented"` and exact
 `reason_text: "Not assessed: Auditex has no rule for this policy yet."`. Its status is `unknown`,
 both claims are unknown with null values and empty evidence IDs, limitations and recommendations
@@ -675,7 +676,8 @@ the four verdict totals still sum to the policy count.
 
 Version `2026-11-05` adds the `value_rule` class and the shipped
 `configs/scuba-value-rules.json` inventory (`spec_version` `v3.9.1`, addenda A1 and A2).
-The route covers 102 policies and 1,084 cells (`len(policies)` in that inventory):
+The original v3.9.1 pin covers 102 policies and 1,084 cells. The shipped decision inventory for those same policies
+has 1,090 cells after the Safe Links corrections:
 
 | Area | Policies | Policy suffixes (`MS.<area>.`) |
 | --- | --- | --- |
@@ -687,7 +689,16 @@ The route covers 102 policies and 1,084 cells (`len(policies)` in that inventory
 | SharePoint | 8 | `1.1v1`, `1.2v1`, `1.3v1`, `2.1v1`, `2.2v1`, `3.1v1`, `3.2v1`, `3.3v2` |
 | Teams | 14 | `1.1v1`, `1.2v2`, `1.3v1`, `1.4v1`, `1.5v1`, `1.6v1`, `1.7v2`, `2.1v2`, `2.2v2`, `2.3v2`, `4.1v1`, `5.1v2`, `5.2v2`, `5.3v2` |
 
-Assessment always enables the 102 registered value rules; no setting turns them off.
+Run assessment also includes one manual extension, `MS.SECURITYSUITE.5.2v1`, by default or when explicitly
+selected. It is always `not_assessed` with cell `manual_check` and reason code `data_unavailable_manual_check`.
+The baseline excerpt (`e0`) is its sole citation and `rule_precheck.section` is empty. The explainer has no
+collection key for the cell. It asks the operator to confirm that audit logs are searchable for at least three
+months and retrievable for at least twelve months. The row uses an unknown requirement, an empty limitations list
+and `review_policy_against_baseline_text`. It adds one to each of `unknown` and `rule_answered` when selected.
+Collection, the original decision cells and their scores retain the v3.9.1 contract.
+[ScubaGear v2.0.0 requirement](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/baselines/securitysuite.md#L857-L866),
+[operator instructions](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/baselines/securitysuite.md#L917-L932),
+[manual classification](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/Rego/SecuritySuiteConfig.rego#L819-L836).
 
 For a value-rule policy, a usable closed gate wins, then the rule's ordered read
 set determines missing or marked sections, then the value predicate answers before
@@ -718,7 +729,7 @@ A1 and A2 are accepted exactly: 68 contract cells carry their contract on the ce
 `cited_variants`, and `reason_texts_by_code` with `reason_codes`: the exact citation variants for 64 cells (A2 adds
 `[protection_policy_rules]` to SS 6.1 and 6.2 `rule_scope_unusable` and `[built_in_protection_rules]` to SS 1.3
 `list_element_unusable`), the two paired reason codes and texts for AAD 6.1 `orphan_sub_domain`, and the specified
-citation order for the three SS 7.x `preset_rule_unusable` cells. Every not-assessed cell carries `evidence_kind`
+citation order for the three SS 7.x `preset_rule_unusable` cells. Every not-assessed cell in the original inventory carries `evidence_kind`
 (null for `section_not_collected`), its `limitations` and its `recommendations`, which the loader checks against the
 reason code; the closed text lists that name any subset (missing sections, AAD 3.5v2 methods, SS 3.2 locations, SS 4.1
 alerts) hold every reachable text. Other codes, texts, citation lists and citation orders are rejected; the former
@@ -1022,9 +1033,8 @@ retains every required ProviderExport field. The usual lossy normalisation does 
 counts, shortened settings or renamed labels cannot recreate missing values.
 
 The synthetic offline demo projects `service_plans`, `tenant_id` and `privileged_users`
-(its 46 users are scanned, its seven administrators projected). Across 102 catalogue
-policies, all 102 receive value-rule answers and none reports `rule_not_implemented`. No model is
-called. Its original
+(its 46 users are scanned, its seven administrators projected). All 102 original policies receive
+value-rule answers and the audit retention row requires manual confirmation. Its original
 anonymous SharePoint defaults, high-severity sharing findings and explorer score of
 65 remain intact. Missing SharePoint fields, unsupported CA scope, failed coverage,
 source bounds and sparse PowerShell records are withheld rather than upgraded.
@@ -2186,8 +2196,8 @@ accepts known template policies with their complete fixed read set, and does
 not route or invent policies. The fault step is redacted before output; the
 exact public support address is preserved, while ordinary personal addresses remain masked.
 
-The product catalogue is v3.9.1 (102 policies, 1,084 cells) and the template is
-generated from it (`scripts/generate-explainer.py`; the catalogue's canonical digest is
+The template covers the 102 original policies and the manual audit retention extension. It is
+generated from the shipped catalogue (`scripts/generate-explainer.py`; its canonical digest is
 `input_sha256.catalogue`). The drift gates run against the shipped catalogue and
 fail until the template is regenerated. The independent pin is the spec's byte-exact
 `cell-catalogue.json` (`tests/fixtures/explainer/renderer/catalogue-v391-fixture.json.gz`);

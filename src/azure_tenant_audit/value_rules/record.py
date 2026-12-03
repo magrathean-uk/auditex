@@ -12,6 +12,7 @@ BAD_SECTION_LIST = "data_unusable_section_not_a_list"
 EMPTY_SECTION = "data_unavailable_section_empty"
 ITEM_VALUE = "data_unusable_item_value"
 ITEM_LABEL = "data_unusable_item_label_absent"
+MANUAL_ASSESSMENT_REQUIRED = "data_unavailable_manual_check"
 
 LIMIT_UNUSABLE = "evidence_unusable"
 REC_BY_KIND = {"blocked": "check_licence_or_permissions", "absent": "recollect_unusable_evidence",
@@ -21,7 +22,7 @@ BLOCKED_CODES = frozenset({"data_unavailable_no_licence", "data_unavailable_lice
 UNDECIDABLE_CODES = frozenset({"data_unusable_policy_set", "data_unusable_qualifier_shadowed",
                                "data_unusable_hidden_covering_rule", "data_unusable_partial_tier",
                                "data_unusable_partial_tier_may_cover", "data_unusable_rule_priority_tie",
-                               "data_unavailable_manual_check",
+                               MANUAL_ASSESSMENT_REQUIRED,
                                "data_unavailable_custom_policy_priority", "data_unavailable_no_baseline_text"})
 
 
@@ -131,8 +132,9 @@ def as_pack_response(record: dict[str, Any], criticality: str, section_order: li
     elif verdict == "not_assessed":
         claim = {"id": "requirement_met", "status": "unknown", "value": None,
                  "evidence_ids": _evidence_ids(record["cited_sections"], refs)}
-        kind = None if legacy else evidence_kind(record["reason_code"])
-        if kind is None:
+        if record["reason_code"] == MANUAL_ASSESSMENT_REQUIRED and record["cited_sections"] == []:
+            limits, recommendations = [], ["review_policy_against_baseline_text"]
+        elif (kind := None if legacy else evidence_kind(record["reason_code"])) is None:
             limits, recommendations = [SECTION_NOT_COLLECTED], ["collect_missing_evidence_section"]
         else:
             limits, recommendations = [LIMIT_UNUSABLE], [REC_BY_KIND[kind]]

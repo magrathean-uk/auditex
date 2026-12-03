@@ -104,8 +104,10 @@ def test_every_closed_reason_and_citation_variant(rec):
 
 
 def test_inventory_and_compact_schema():
-    assert len(T["cells"]) == 1090 and len(T["policies"]) == 102          # review R003: SS 7.x Built-In cells
-    assert len({(r["policy_id"], r["cell"]) for r in CASES}) == 1090
+    assert len(T["cells"]) == 1091 and len(T["policies"]) == 103
+    assert T["policies"]["MS.SECURITYSUITE.5.2v1"]["sections"] == []
+    assert sum(bool(policy["sections"]) for policy in T["policies"].values()) == 102
+    assert len({(r["policy_id"], r["cell"]) for r in CASES}) == 1091
     validator = jsonschema.Draft202012Validator(SCHEMA)
     for rec in CASES:
         validator.validate(baseline_case(rec)[1])
@@ -114,8 +116,10 @@ def test_inventory_and_compact_schema():
 def test_inherited_steps_match_independent_frozen_source_pins():
     pins = json.loads(gzip.decompress((FIX / "source-step-pins.json.gz").read_bytes()))
     changes = json.loads((ROOT / "tests/fixtures/explainer/integration/command-steps-change.json").read_text())["changes"]
-    assert set(pins) == {c["id"] for c in T["cells"]}
-    for cell in T["cells"]:
+    original = [c for c in T["cells"] if c["id"] != "MS.SECURITYSUITE.5.2v1/manual_check"]
+    assert len(original) == 1090
+    assert set(pins) == {c["id"] for c in original}
+    for cell in original:
         for key in ("remediation_steps", "remediation_steps_full"):
             # Reconstruct the frozen S strings from the exact reviewed R4 delta.
             steps = [s["text"] for s in cell[key]]

@@ -14,6 +14,7 @@ from typing import Any
 
 RESOURCE_PATH = "configs/explainer-what-to-collect.json"
 _VERDICTS = {"met", "not_met", "not_assessed", "not_applicable"}
+_MANUAL_ENTRY = ("MS.SECURITYSUITE.5.2v1", "manual_check")
 # Public section names pinned to v3.9.1, never taken from tenant evidence.
 _SECTION_NAMES = frozenset("""
 SPO_tenant accepted_domains admin_audit_log_config anti_malware_policies
@@ -45,7 +46,7 @@ def _strings(value: Any, name: str) -> list[str]:
     return value
 
 
-def _template(text: Any) -> None:
+def _template(text: Any, *, sections: bool = True) -> None:
     if not isinstance(text, str) or not text.strip():
         raise ValueError("collection wording must be non-empty text")
     if any(ord(char) < 32 or ord(char) == 127 for char in text):
@@ -53,7 +54,7 @@ def _template(text: Any) -> None:
     for literal, field, spec, conversion in Formatter().parse(text):
         if "{" in literal or "}" in literal:
             raise ValueError("literal braces are not collection wording")
-        if field is not None and (field != "sections" or spec or conversion):
+        if field is not None and (not sections or field != "sections" or spec or conversion):
             raise ValueError("only the fixed {sections} placeholder is allowed")
 
 
@@ -61,7 +62,7 @@ def _entry(entry: Any, dependencies: dict[str, str]) -> None:
     if not isinstance(entry, dict):
         raise ValueError("collection entry must be an object")
     required = {"id", "policy_id", "cell", "verdict", "applies", "text",
-                "rerun_text", "placeholders", "collect", "product_dependencies",
+                "rerun_text", "placeholders", "product_dependencies",
                 "input_condition", "source"}
     if not required <= entry.keys():
         raise ValueError("collection entry is missing required fields")
@@ -80,7 +81,10 @@ def _entry(entry: Any, dependencies: dict[str, str]) -> None:
         raise ValueError("invalid collection verdict")
     if type(entry["applies"]) is not bool or entry["applies"] != (entry["verdict"] == "not_assessed"):
         raise ValueError("collection applies only to ordinary not_assessed cells")
-    collect = _strings(entry["collect"], "collect")
+    manual = (entry["policy_id"], entry["cell"]) == _MANUAL_ENTRY
+    if not manual and "collect" not in entry:
+        raise ValueError("collection entry is missing the collect key")
+    collect = _strings(entry.get("collect", []), "collect")
     if any(key not in _SECTION_NAMES | _EXTRA_KEYS for key in collect):
         raise ValueError("collect contains an unknown section/key")
     deps = _strings(entry["product_dependencies"], "product_dependencies")
@@ -91,7 +95,13 @@ def _entry(entry: Any, dependencies: dict[str, str]) -> None:
             or not source["file"] or source.get("policy_id") != entry["policy_id"]
             or source.get("cell") != entry["cell"]):
         raise ValueError("collection source must identify its policy/cell")
-    if entry["applies"]:
+    if manual:
+        if (not entry["applies"] or "collect" in entry or deps
+                or entry["placeholders"] != {} or entry["input_condition"] is not None):
+            raise ValueError("manual wording must have no collection inputs")
+        _template(entry["text"], sections=False)
+        _template(entry["rerun_text"], sections=False)
+    elif entry["applies"]:
         _template(entry["text"])
         _template(entry["rerun_text"])
         if entry["placeholders"] != {"sections": "record.cited_sections"}:
@@ -147,9 +157,12 @@ def load_collection(read_text: Callable[[str], str]) -> dict[str, Any]:
         sections = data["policy_sections"]
         if not isinstance(sections, dict) or set(sections) != {e["policy_id"] for e in data["cells"]}:
             raise ValueError("collection policy sections disagree with entries")
-        for names in sections.values():
-            if not _strings(names, "policy_sections") or any(s not in _SECTION_NAMES for s in names):
+        for pid, names in sections.items():
+            if (bool(_strings(names, "policy_sections")) != (pid != _MANUAL_ENTRY[0])
+                    or any(s not in _SECTION_NAMES for s in names)):
                 raise ValueError("unknown fixed policy section")
+        if any(e["policy_id"] == _MANUAL_ENTRY[0] and e["cell"] != _MANUAL_ENTRY[1] for e in data["cells"]):
+            raise ValueError("manual policy must have only the manual cell")
     return data
 
 
@@ -161,7 +174,7 @@ def collection_steps(
     Unknown ordinary keys (including shared-reason sentinels) raise KeyError.
     Null citations mean the policy's full fixed section order; for a minimal
     injected mapping, use its fixed collect sections. An explicit empty list is
-    invalid for an applicable entry. No dependency id or input value is emitted.
+    invalid for a collection action. A manual check has fixed text and no citations.
     """
     matches = [e for e in data["cells"] if e["policy_id"] == policy_id and e["cell"] == cell]
     if not matches:
@@ -172,6 +185,10 @@ def collection_steps(
     _entry(entry, data["dependency_text"])
     if not entry["applies"]:
         return []
+    if (policy_id, cell) == _MANUAL_ENTRY:
+        if cited_sections is not None and _strings(cited_sections, "cited_sections"):
+            raise ValueError("manual wording cannot cite collection sections")
+        return [entry["text"], entry["rerun_text"]]
     allowed = data.get("policy_sections", {}).get(policy_id)
     if allowed is None:
         allowed = [s for s in entry["collect"] if s in _SECTION_NAMES]

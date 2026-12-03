@@ -457,9 +457,12 @@ def test_synthetic_demo_assess_split_and_prompt_privacy(tmp_path, monkeypatch):
     # The sample's accepted domains carry fields the training shape does not know: ignored and named, never withholding.
     assert sections['accepted_domains']['status'] == 'projected'
     assert sections['accepted_domains']['ignored_fields'] == ['Default', 'DomainType', 'Identity']
-    # Every catalogue policy has a value rule: all 102 rows are rule answers, none reaches a model. This file turns
-    # the area adapters off (autouse fixture), so more rows abstain than in the full demo (24 answered).
-    assert result['totals'] == {'answered': 13, 'unknown': 89, 'invalid': 0, 'skipped': 0, 'rule_answered': 102,
+    # The area adapters are off here, so more rows abstain than in the full demo.
+    assert len(result['policies']) == 103
+    original = [row for row in result['policies'] if row['policy_id'] != 'MS.SECURITYSUITE.5.2v1']
+    assert len(original) == 102
+    assert sum(row['comparison']['model_status'] in ('pass', 'fail') for row in original) == 13
+    assert result['totals'] == {'answered': 13, 'unknown': 90, 'invalid': 0, 'skipped': 0, 'rule_answered': 103,
                                 'scope_narrowed': 0}
     assert (result['endpoint_host'], result['model_name']) == ('none', 'rules-only') and 'serving' not in result
     assert result['projection']['redaction']['enabled']

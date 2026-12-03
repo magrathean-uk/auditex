@@ -268,10 +268,15 @@ def test_demo_budget_and_suppressed_rows(tmp_path):
     result = assess_run(tmp_path / "p1-demo")
     elapsed = time.monotonic() - start
     rows = result["policies"]
-    assert len(rows) == 102 and elapsed < 10
+    assert len(rows) == 103 and elapsed < 10
     assert Counter(value_rule_verdict(row) for row in rows) == {
+        "met": 3, "not_met": 22, "not_assessed": 78}
+    assert sum("explainer" in row for row in rows) == 77
+    original = [row for row in rows if row["policy_id"] != "MS.SECURITYSUITE.5.2v1"]
+    assert len(original) == 102
+    assert Counter(value_rule_verdict(row) for row in original) == {
         "met": 3, "not_met": 22, "not_assessed": 77}
-    assert sum("explainer" in row for row in rows) == 76
+    assert sum("explainer" in row for row in original) == 76
     optional = [row for row in rows if row["rule_precheck"].get("reason_code") == "optional_collection_not_enabled"]
     assert len(optional) == 16 and all("explainer" not in row for row in optional)
     suppressed = {f"MS.SECURITYSUITE.{suffix}v1" for suffix in

@@ -17,6 +17,16 @@
     "collect_missing_evidence_section",
     "review_policy_against_baseline_text"
   ],
+  "manual": {
+    "MS.SECURITYSUITE.5.2v1": {
+      "sections": [],
+      "policy_item": {
+        "baseline_text": "Audit logs SHALL be retained and searchable for a minimum of 3 months and retrievable for a minimum of 12 months.",
+        "criticality": "Shall",
+        "policy_id": "MS.SECURITYSUITE.5.2v1"
+      }
+    }
+  },
   "policies": {
     "MS.AAD.1.1v1": {
       "sections": [

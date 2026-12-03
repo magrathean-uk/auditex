@@ -132,7 +132,11 @@ def snapshot(root):
 def test_assessment_writes_valid_optional_artifact_and_unknown_totals(demo_bundle, monkeypatch):
     before = snapshot(demo_bundle)
     result = assess_run(demo_bundle)
-    assert result["totals"] == {"answered": 25, "unknown": 77, "invalid": 0, "skipped": 0, "rule_answered": 102,
+    assert len(result["policies"]) == 103
+    original = [row for row in result["policies"] if row["policy_id"] != "MS.SECURITYSUITE.5.2v1"]
+    assert len(original) == 102
+    assert sum(row["comparison"]["model_status"] in ("pass", "fail") for row in original) == 25
+    assert result["totals"] == {"answered": 25, "unknown": 78, "invalid": 0, "skipped": 0, "rule_answered": 103,
                                 "scope_narrowed": 0}
     assert result["limitations"] == []
     assert {name for name, detail in result["projection"]["sections"].items()
@@ -144,7 +148,7 @@ def test_assessment_writes_valid_optional_artifact_and_unknown_totals(demo_bundl
     assert result["endpoint_host"] == "none" and result["model_name"] == "rules-only" and result["run_id"] == "demo"
     assert "serving" not in result
     validate_assessment(result)
-    schema = json.loads((ROOT / "schemas/model_assessment-2026-11-22.schema.json").read_text())
+    schema = json.loads((ROOT / "schemas/model_assessment.schema.json").read_text())
     jsonschema.Draft202012Validator.check_schema(schema)
     jsonschema.validate(result, schema)
     assert json.loads((demo_bundle / "model_assessment.json").read_text()) == result

@@ -215,7 +215,13 @@ def test_residual_differences_are_only_the_documented_classes():
     raw = catalogue_gap(product, CAT)
     # Review R003/R099: the only cells the shipped catalogue adds to or retires from the pin.
     assert raw["missing_cells"] == [[pid, cell] for pid in R003_POLICIES for cell in R003_RETIRED]
-    assert raw["extra_cells"] == [[pid, cell] for pid in R003_POLICIES for cell in R003_ADDED]
+    assert raw["extra_policies"] == ["MS.SECURITYSUITE.5.2v1"]
+    assert raw["extra_cells"] == [
+        ["MS.SECURITYSUITE.5.2v1", "manual_check"],
+        *[[pid, cell] for pid in R003_POLICIES for cell in R003_ADDED],
+    ]
+    assert raw["product_policies"] == 103 and raw["product_cells"] == 1091
+    del product["policies"]["MS.SECURITYSUITE.5.2v1"]
     residual = catalogue_gap(product, REVIEWED)
     assert residual["product_spec"] == "v3.9.1" and residual["missing_policies"] == residual["extra_policies"] == []
     assert residual["missing_cells"] == residual["extra_cells"] == []
@@ -330,7 +336,8 @@ def test_a_changed_added_cell_disagrees_even_when_the_expectations_copy_it(pid, 
 
 def _assert_agrees_with_the_reviewed_pin(product, reviewed):
     assert product["spec_version"] == "v3.9.1"
-    assert set(product["policies"]) == set(CAT)
+    assert len(CAT) == 102
+    assert set(product["policies"]) == set(CAT) | {"MS.SECURITYSUITE.5.2v1"}
     assert "rule_failure" not in product and "cell_contracts" not in product
     for pid, pin in reviewed.items():
         row = product["policies"][pid]

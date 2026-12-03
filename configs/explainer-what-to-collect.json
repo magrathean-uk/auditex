@@ -16536,6 +16536,28 @@
       }
     },
     {
+      "id": "MS.SECURITYSUITE.5.2v1/manual_check",
+      "policy_id": "MS.SECURITYSUITE.5.2v1",
+      "cell": "manual_check",
+      "verdict": "not_assessed",
+      "applies": true,
+      "recommendations": [
+        "review_policy_against_baseline_text"
+      ],
+      "text": "Confirm that audit logs are searchable for at least three months.",
+      "rerun_text": "Confirm that audit logs are retrievable for at least twelve months.",
+      "placeholders": {},
+      "product_dependencies": [],
+      "input_condition": null,
+      "source": {
+        "file": "securitysuite.md",
+        "policy_id": "MS.SECURITYSUITE.5.2v1",
+        "cell": "manual_check",
+        "line_start": 857,
+        "line_end": 866
+      }
+    },
+    {
       "id": "MS.SECURITYSUITE.6.1v1/custom_covers_compliant",
       "policy_id": "MS.SECURITYSUITE.6.1v1",
       "cell": "custom_covers_compliant",
@@ -26964,6 +26986,7 @@
     "MS.SECURITYSUITE.5.1v1/no_usable_items": "not_assessed",
     "MS.SECURITYSUITE.5.1v1/section_not_a_list": "not_assessed",
     "MS.SECURITYSUITE.5.1v1/section_not_collected": "not_assessed",
+    "MS.SECURITYSUITE.5.2v1/manual_check": "not_assessed",
     "MS.SECURITYSUITE.6.1v1/custom_covers_compliant": "met",
     "MS.SECURITYSUITE.6.1v1/custom_order_dependent": "not_assessed",
     "MS.SECURITYSUITE.6.1v1/custom_policy_without_rule": "not_assessed",
@@ -27707,6 +27730,7 @@
     "MS.SECURITYSUITE.5.1v1": [
       "admin_audit_log_config"
     ],
+    "MS.SECURITYSUITE.5.2v1": [],
     "MS.SECURITYSUITE.6.1v1": [
       "accepted_domains",
       "hosted_content_filter_policies",

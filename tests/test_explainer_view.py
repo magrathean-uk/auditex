@@ -167,10 +167,12 @@ def test_shared_fault_requires_collected_evidence_and_ignores_diagnostics():
             build(dict(rec, **changes), sections)
 
 
-def test_direct_builder_fixed_read_sets_for_all_102_policies():
+def test_direct_builder_fixed_read_sets_for_all_policies():
     from azure_tenant_audit.explainer.textkit import expand_template
     template = expand_template(json.loads((Path(__file__).resolve().parents[1] / 'configs/explainer-template.json').read_text()))
-    assert len(C['policy_sections']) == len(template['policies']) == 102
+    assert len(C['policy_sections']) == len(template['policies']) == 103
+    assert C['policy_sections']['MS.SECURITYSUITE.5.2v1'] == []
+    assert sum(bool(sections) for sections in C['policy_sections'].values()) == 102
     for pid, meta in template['policies'].items():
         required = meta['sections']
         assert required == C['policy_sections'][pid]

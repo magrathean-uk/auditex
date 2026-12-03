@@ -32,6 +32,7 @@ from azure_tenant_audit.output_redaction import (
 )
 from azure_tenant_audit.private_io import make_private_dirs, write_private_text
 from azure_tenant_audit.scuba_assessment import (
+    BASELINE_SCHEMA_VERSION,
     GWS_BASELINE,
     M365_BASELINE,
     policy_catalogue,
@@ -45,6 +46,7 @@ from azure_tenant_audit.scuba_precheck import (
 )
 from azure_tenant_audit.strict_json import reject_json_constant, strict_pairs
 from azure_tenant_audit.value_rules.gws.catalogue import POLICY_ID as GWS_POLICY_ID
+from azure_tenant_audit.value_rules.manual import POLICY_ID as MANUAL_POLICY_ID
 
 from .scope_postcheck import collect_scope_evidence
 from .scuba_projection import (
@@ -97,7 +99,7 @@ def build_case(policy_id: str, projection: dict[str, Any], as_of: str, *,
     whose IDs also depend on generator inputs unavailable in a serving run.
     No timestamp or additional user-message field is introduced.
     """
-    data = catalogue if catalogue is not None else policy_catalogue()
+    data = catalogue if catalogue is not None else policy_catalogue(include_manual=True)
     if policy_id not in data["policies"]:
         raise PolicyUnavailable("policy_not_in_catalogue")
     entry = data["policies"][policy_id]
@@ -327,7 +329,7 @@ def _admit_run(run_dir: str | Path, policies: list[str] | None,
     if not isinstance(manifest, dict) or not isinstance(manifest.get("run_id"), str) or not manifest["run_id"]:
         raise ValueError("Run manifest requires a run_id")
     google = manifest.get("platform") == "google_workspace"
-    catalogue = policy_catalogue(GWS_BASELINE if google else M365_BASELINE)
+    catalogue = policy_catalogue(GWS_BASELINE if google else M365_BASELINE, include_manual=True)
     selected = _selected_policies(catalogue, policies, GWS_POLICY_ID if google else _POLICY_ID)
     # Never replace a file already sealed into the original bundle.
     from azure_tenant_audit.bundle_integrity import listed_artifact_paths
@@ -400,6 +402,9 @@ def _assess_m365_run(root: Path, selected: list[str], catalogue: dict[str, Any],
         explainer_context_error = type(exc).__name__
     records = _assess_policies(projection, selected, catalogue, generated_at, baseline=baseline,
                                explainer_context=explainer_context, explainer_context_error=explainer_context_error)
+    if MANUAL_POLICY_ID in selected:
+        return {**_envelope(projection, records, scope.summary, generated_at=generated_at, run_id=run_id,
+                            schema_version=BASELINE_SCHEMA_VERSION), "baseline": M365_BASELINE}
     return _envelope(projection, records, scope.summary, generated_at=generated_at, run_id=run_id)
 
 

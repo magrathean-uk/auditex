@@ -766,7 +766,6 @@
             "type": "string",
             "minLength": 1
           },
-          "minItems": 1,
           "uniqueItems": true
         },
         "cell": {
@@ -805,6 +804,24 @@
         "section",
         "field",
         "value"
+      ],
+      "anyOf": [
+        {
+          "properties": {
+            "section": { "minItems": 1 }
+          }
+        },
+        {
+          "description": "The baseline-only audit retention decision has a typed manual cell and no collector sections.",
+          "properties": {
+            "class": { "const": "value_rule" },
+            "rule_id": { "const": "MS.SECURITYSUITE.5.2v1.manual_only" },
+            "cell": { "const": "manual_check" },
+            "reason_code": { "const": "data_unavailable_manual_check" },
+            "section": { "maxItems": 0 }
+          },
+          "required": ["cell", "reason_code", "reason_text"]
+        }
       ],
       "additionalProperties": false
     },

@@ -72,6 +72,25 @@ def _check_shared_reasons(entries: Any) -> None:
         raise ValueError("Invalid value-rule shared reasons")
 
 
+def _check_manual_policy(policy_id: str, row: dict) -> None:
+    from .manual import CELL, KIND, POLICY_ID
+    from .record import MANUAL_ASSESSMENT_REQUIRED
+
+    if (policy_id != POLICY_ID or set(row) != {"rule_id", "kind", "params", "sections", "cells"}
+            or row["rule_id"] != f"{policy_id}.{KIND}" or row["sections"] != [] or row["params"] != {}
+            or not isinstance(row["cells"], dict) or set(row["cells"]) != {CELL}):
+        raise ValueError("Invalid manual value-rule policy")
+    entry = row["cells"][CELL]
+    if (not isinstance(entry, dict) or set(entry) != {"verdict", "cited", "reason_code", "reason_texts"}
+            or entry["verdict"] != "not_assessed" or entry["cited"] != []
+            or entry["reason_code"] != MANUAL_ASSESSMENT_REQUIRED):
+        raise ValueError("Invalid manual value-rule cell")
+    texts = entry["reason_texts"]
+    if (not isinstance(texts, list) or len(texts) != 1 or not isinstance(texts[0], str)
+            or not 0 < len(texts[0]) <= 400):
+        raise ValueError("Invalid manual value-rule reason text")
+
+
 def _check_evidence(policy_id: str, cell: str, entry: dict) -> None:
     """A1: collected-but-unusable evidence has a kind, two limitations and one recommendation; nothing else does."""
     from .record import (
@@ -104,13 +123,21 @@ _CELL_KEYS = {"cited", "cited_variants", "reason_code", "reason_codes", "reason_
 
 @lru_cache(maxsize=1)
 def catalogue() -> dict[str, Any]:
+    from .manual import KIND
+    from .record import MANUAL_ASSESSMENT_REQUIRED
+
     data = json.loads(open_text_resource("configs/scuba-value-rules.json"))
     if (data.get("schema_version") != 1 or data.get("scubagear_revision") != "2446ad72"
             or data.get("spec_version") != "v3.9.1" or not isinstance(data.get("policies"), dict)
             or {"rule_failure", "cell_contracts"} & data.keys()):
         raise ValueError("Invalid value-rule catalogue")
     _check_shared_reasons(data.get("shared_reasons"))
+    manual = {}
     for policy_id, row in data["policies"].items():
+        if row.get("kind") == KIND:
+            _check_manual_policy(policy_id, row)
+            manual[policy_id] = row
+            continue
         if (not re.fullmatch(r"MS\.[A-Z]+\.\d+\.\d+v\d+", policy_id)
                 or row.get("rule_id") != f"{policy_id}.{row.get('kind')}"
                 or not row.get("sections") or not row.get("cells") or not isinstance(row.get("params"), dict)):
@@ -134,6 +161,8 @@ def catalogue() -> dict[str, Any]:
                     any(not isinstance(text, str) or len(text) > 400 for text in texts)
                     or texts != sorted(set(texts))):
                 raise ValueError("Incomplete value-rule cell")
+            if entry["reason_code"] == MANUAL_ASSESSMENT_REQUIRED:
+                raise ValueError("Manual reason requires a manual value-rule policy")
             pairs = entry.get("reason_texts_by_code")
             if "reason_texts_by_code" in entry or "reason_codes" in entry:
                 _check_reason_variants(policy_id, cell, pairs)
@@ -163,11 +192,16 @@ def catalogue() -> dict[str, Any]:
     if sha256(json.dumps(contract, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
                          allow_nan=False).encode()).hexdigest() != _VARIANT_CONTRACT_SHA256:
         raise ValueError("Invalid value-rule cell citation")
+    # Keep the scored inventory read by v3.9.1 replay and coverage consumers.
+    for policy_id in manual:
+        del data["policies"][policy_id]
+    data["manual"] = manual
     return data
 
 
 def row_for(policy_id: str) -> dict[str, Any] | None:
-    return catalogue()["policies"].get(policy_id)
+    data = catalogue()
+    return data["policies"].get(policy_id) or data["manual"].get(policy_id)
 
 
 def rule_policies() -> tuple[str, ...]:

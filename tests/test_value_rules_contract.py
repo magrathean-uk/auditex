@@ -1,4 +1,5 @@
 """A1/A2 shared contract: exact variants, additive assessments and unchanged offline answers."""
+import gzip
 import json
 import os
 from collections import Counter
@@ -6,6 +7,7 @@ from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 
+import jsonschema
 import pytest
 
 from auditex.rule_assessment import (
@@ -81,6 +83,74 @@ def test_a1_exception_set_is_pinned_and_does_not_register_policies():
     assert TWO_CODES == {
         "data_unusable_sub_domain_root_case": "Data unusable: a managed sub-domain matches a managed verified root domain only when letter case is ignored, so the export does not establish that it is under that root and its password policy is unknown; the policy was not assessed.",
         "data_unusable_sub_domain_without_root": "Data unusable: a managed sub-domain has no managed verified root domain in the export, so its password policy is unknown; the policy was not assessed."}
+
+
+def test_manual_extension_is_outside_the_scored_pin():
+    fixture = ROOT / "tests/fixtures/explainer/renderer/catalogue-v391-fixture.json.gz"
+    pin = json.loads(gzip.decompress(fixture.read_bytes()))
+    assert len(pin) == len(SOURCE["policies"]) == 102
+    assert sum(len(row["cells"]) for row in pin.values()) == 1084
+    assert sum(len(row["cells"]) for row in SOURCE["policies"].values()) == 1090
+    assert set(SOURCE["manual"]) == {"MS.SECURITYSUITE.5.2v1"}
+
+
+@pytest.mark.parametrize("evidence", [
+    {}, None, [], "unreadable", {"admin_audit_log_config": None},
+    {"admin_audit_log_config": [{"UnifiedAuditLogIngestionEnabled": True}]},
+    {"admin_audit_log_config": [{"UnifiedAuditLogIngestionEnabled": False}]},
+    {"admin_audit_log_config": {"collection_status": "not_collected"}},
+])
+def test_manual_retention_ignores_tenant_evidence(evidence):
+    assert assess("MS.SECURITYSUITE.5.2v1", evidence) == {
+        "policy_id": "MS.SECURITYSUITE.5.2v1", "verdict": "not_assessed",
+        "reason_code": "data_unavailable_manual_check",
+        "reason_text": "Data unavailable: audit log retention requires manual confirmation.",
+        "cell": "manual_check", "cited_sections": [], "detail": {},
+    }
+
+
+def test_current_schema_and_validator_keep_non_manual_sections_required(tmp_path):
+    (tmp_path / "run-manifest.json").write_text('{"run_id":"synthetic-section-contract"}')
+    result = assess_run(tmp_path, policies=["MS.SECURITYSUITE.5.1v1", "MS.SECURITYSUITE.5.2v1"])
+    schema = json.loads((ROOT / "schemas/model_assessment.schema.json").read_text())
+    jsonschema.validate(result, schema)
+    for bad in ([], None, "", {}, [""], [None]):
+        modified = deepcopy(result)
+        modified["policies"][0]["rule_precheck"]["section"] = bad
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(modified, schema)
+        with pytest.raises(ValueError):
+            validate_assessment(modified)
+
+    modified = deepcopy(result)
+    del modified["policies"][0]["rule_precheck"]["section"]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(modified, schema)
+    with pytest.raises(ValueError):
+        validate_assessment(modified)
+
+    modified = deepcopy(result)
+    del modified["policies"][1]["rule_precheck"]["reason_code"]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(modified, schema)
+    with pytest.raises(ValueError):
+        validate_assessment(modified)
+
+    for bad_ids in ([], ["e1"], ["e0", "e1"]):
+        modified = deepcopy(result)
+        modified["policies"][1]["claims"][0]["evidence_ids"] = bad_ids
+        with pytest.raises(ValueError):
+            validate_assessment(modified)
+
+    modified = deepcopy(result)
+    manual = modified["policies"][1]
+    del manual["rule_precheck"]
+    manual.update(reason="policy_not_in_catalogue", validation_status="skipped", claims=[], recommendations=[])
+    manual.pop("explainer", None)
+    modified["totals"].update(unknown=1, skipped=1, rule_answered=1)
+    jsonschema.validate(modified, schema)
+    with pytest.raises(ValueError, match="Manual assessment requires its value-rule cell"):
+        validate_assessment(modified)
 
 
 A2_FIXTURE = ROOT / "tests/fixtures/value-rules/vectors-a2-constructed.jsonl"
