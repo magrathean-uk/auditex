@@ -39,6 +39,8 @@ class _AuditClient:
         self.rows_per_call = rows_per_call
 
     def get_all(self, path, params=None):  # noqa: ANN001
+        if path == "/subscribedSkus":
+            raise GraphError("Forbidden", status=403)
         flt = (params or {}).get("$filter", "")
         if path != "/auditLogs/directoryAudits" or "activityDisplayName" not in flt:
             return []
@@ -56,6 +58,27 @@ def _window(records):  # noqa: ANN001, ANN202
 
 def _run(client, **context):  # noqa: ANN001, ANN003
     return SecurityCollector().run({"client": client, "audit_logger": None, **context})
+
+
+@pytest.mark.parametrize("plan", ["AAD_PREMIUM", "AAD_PREMIUM_P2"])
+def test_breach_sweep_reads_premium_retention_without_licensing_collector(plan: str) -> None:
+    from azure_tenant_audit.presets import load_collector_presets
+
+    class PremiumClient(_AuditClient):
+        def get_all(self, path, params=None):  # noqa: ANN001
+            if path == "/subscribedSkus":
+                return [{"servicePlans": [{"servicePlanName": plan}]}]
+            return super().get_all(path, params)
+
+    assert "security" in load_collector_presets()["breach-sweep"]["include"]
+    result = _run(PremiumClient(), **cli._collector_extra("security", {}, None, None))
+    section = result.payload["breachAudits"]
+    assert (section["retention_days"], section["retention_basis"], section["retention_limited"]) == (30, "licence", False)
+    assert next(row for row in result.coverage if row["name"] == "breachAudits")["status"] == "ok"
+    records = build_normalized_snapshot(
+        tenant_name="t", run_id="r", collector_payloads={"security": result.payload}
+    )["breach_audit_events"]["records"]
+    assert _window(records)["state"] == "read"
 
 
 def test_pinned_activity_strings_and_one_filtered_get_each() -> None:

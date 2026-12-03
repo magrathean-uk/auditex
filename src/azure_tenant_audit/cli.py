@@ -737,6 +737,7 @@ def _collector_extra(
             "breach_window_days": window_days(breach_window_days),
             # Known only when licensing was read earlier in this run; None makes the collector use 7 as a default.
             "entra_retention_days": entra_licence_retention_days(collector_payloads.get("licensing")),
+            **({"licensing_read_attempted": True} if "licensing" in collector_payloads else {}),
         }
     if name == "dns_posture":
         return {

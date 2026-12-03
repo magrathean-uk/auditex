@@ -7,11 +7,14 @@ from azure_tenant_audit import breach, cli
 from azure_tenant_audit.collectors import security
 from azure_tenant_audit.collectors.security import SecurityCollector
 from azure_tenant_audit.findings import build_findings
+from azure_tenant_audit.graph import GraphError
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
 
 class _Client:
     def get_all(self, path, params=None):  # noqa: ANN001, ANN202
+        if path == "/subscribedSkus":
+            raise GraphError("Forbidden", status=403)
         return []
 
 
