@@ -132,3 +132,20 @@ def test_an_active_premium_sku_reads_as_30(status: str | None) -> None:
     if status is not None:
         sku["capabilityStatus"] = status
     assert breach.entra_licence_retention_days({"subscribedSkus": {"value": [sku]}}) == 30
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_active_and_lapsed_premium_skus_retain_30_days(reverse: bool) -> None:
+    active = {"capabilityStatus": "Enabled", "servicePlans": [{"servicePlanName": "AAD_PREMIUM"}]}
+    lapsed = {"capabilityStatus": "Suspended", "servicePlans": [{"servicePlanName": "AAD_PREMIUM_P2"}]}
+    skus = [lapsed, active] if reverse else [active, lapsed]
+    assert breach.entra_licence_retention_days({"subscribedSkus": {"value": skus}}) == 30
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_lapsed_and_malformed_skus_use_conservative_default(reverse: bool) -> None:
+    lapsed = {"capabilityStatus": "Suspended", "servicePlans": [{"servicePlanName": "AAD_PREMIUM_P2"}]}
+    skus = [{}, lapsed] if reverse else [lapsed, {}]
+    licensing = {"subscribedSkus": {"value": skus}}
+    assert breach.entra_licence_retention_days(licensing) is None
+    assert breach.entra_retention_days(licensing) == 7
