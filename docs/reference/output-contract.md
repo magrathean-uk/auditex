@@ -396,7 +396,8 @@ still load and validate). Google Workspace runs add the normalised sections `goo
 posture fields `alias`, `resolver_error`, `query_name`, `inherited`, `records` and the DKIM `selectors` map (see
 "Google Workspace evidence scope, domains and rules"). `model_assessment.json` gains schema version `2026-11-27` with a
 required `baseline`; a Google Workspace run is answered against the ScubaGoggles v1.1.0 baseline (138 `GWS.*`
-policies), while Microsoft 365 writers still emit `2026-11-22` (see "Evidence discipline" and "SCuBA answers for
+policies), while Microsoft 365 runs and default exports emit `2026-11-27` (exports selecting no manual policy emit
+`2026-11-22`; see "Evidence discipline" and "SCuBA answers for
 Google Workspace"). Removed: a Google Workspace bundle no longer records an explicit customer ID. The manifest and
 snapshot `customer_id` hold `my_customer` or null, and a consumer that read the real ID from them must stop.
 
@@ -689,13 +690,16 @@ has 1,090 cells after the Safe Links corrections:
 | SharePoint | 8 | `1.1v1`, `1.2v1`, `1.3v1`, `2.1v1`, `2.2v1`, `3.1v1`, `3.2v1`, `3.3v2` |
 | Teams | 14 | `1.1v1`, `1.2v2`, `1.3v1`, `1.4v1`, `1.5v1`, `1.6v1`, `1.7v2`, `2.1v2`, `2.2v2`, `2.3v2`, `4.1v1`, `5.1v2`, `5.2v2`, `5.3v2` |
 
-Run assessment also includes one manual extension, `MS.SECURITYSUITE.5.2v1`, by default or when explicitly
-selected. It is always `not_assessed` with cell `manual_check` and reason code `data_unavailable_manual_check`.
+Microsoft 365 run assessments, file-based ScubaGear export assessments and in-memory ScubaGear export assessments
+also include one manual extension, `MS.SECURITYSUITE.5.2v1`, by default or when explicitly selected. It is always
+`not_assessed` with cell `manual_check` and reason code `data_unavailable_manual_check`.
 The baseline excerpt (`e0`) is its sole citation and `rule_precheck.section` is empty. The explainer has no
 collection key for the cell. It asks the operator to confirm that audit logs are searchable for at least three
 months and retrievable for at least twelve months. The row uses an unknown requirement, an empty limitations list
 and `review_policy_against_baseline_text`. It adds one to each of `unknown` and `rule_answered` when selected.
 Collection, the original decision cells and their scores retain the v3.9.1 contract.
+The file-based ScubaGear adapter sidecar gives manual policies disposition `manual` with empty `sections`;
+they count in the ceiling's `total`, but not its `assessed` count. Other dispositions are `assessed` and `withheld`.
 [ScubaGear v2.0.0 requirement](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/baselines/securitysuite.md#L857-L866),
 [operator instructions](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/baselines/securitysuite.md#L917-L932),
 [manual classification](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/Rego/SecuritySuiteConfig.rego#L819-L836).

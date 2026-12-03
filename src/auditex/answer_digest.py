@@ -96,7 +96,10 @@ def _catalogue() -> tuple[frozenset, dict[str, frozenset]]:
     reasons = {pid: shared | {text for cell in row["cells"].values() for text in cell["reason_texts"]}
                | ({optional["reason_text"]} if pid in optional["policies"] else set())
                for pid, row in data["policies"].items()}
-    return frozenset(reasons), reasons
+    policies = frozenset(reasons)
+    reasons.update({pid: frozenset(text for cell in row["cells"].values() for text in cell["reason_texts"])
+                    for pid, row in data["manual"].items()})
+    return policies, reasons
 
 
 def _gws_catalogue() -> tuple[frozenset, dict[str, frozenset]]:

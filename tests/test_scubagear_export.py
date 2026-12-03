@@ -140,9 +140,9 @@ def test_fixture_ceiling_and_policy_disposition(tmp_path):
         assert manual["rule_precheck"]["reason_code"] == "data_unavailable_manual_check"
         assert {p["policy_id"] for p in prompts} == set(catalogue)
         disposition = dict(sidecar["disposition"])
-        assert disposition.pop("MS.SECURITYSUITE.5.2v1") == {"sections": {}, "status": "assessed"}
+        assert disposition.pop("MS.SECURITYSUITE.5.2v1") == {"sections": {}, "status": "manual"}
         assert disposition == json.loads((FIXTURES / disposition_file).read_text())["disposition"]
-        assert sidecar["ceiling"]["overall"] == {"assessed": expected + 1, "total": 103}
+        assert sidecar["ceiling"]["overall"] == {"assessed": expected, "total": 103}
         if source == PROVIDER:
             assert {pid for pid, row in disposition.items() if row["status"] == "assessed"} == {
                 pid for pid, item in catalogue.items() if all(section in PACK_SHAPE_DIGESTS for section in item["sections"])}
@@ -1769,7 +1769,7 @@ def test_internal_script_and_surface(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", [str(module_path), str(PROVIDER), "--output-dir", str(tmp_path / "script")])
     assert module.main() == 0
     summary = json.loads(capsys.readouterr().out)
-    assert summary["assessed"] == 45 and SENTINEL not in json.dumps(summary)
+    assert summary["assessed"] == 44 and SENTINEL not in json.dumps(summary)
     assert {p.name for p in (tmp_path / "script").iterdir()} == {"model_assessment.json", "scubagear_adapter_report.json"}
     assert summary["assessment_path"] == str(tmp_path / "script/model_assessment.json")
     import tomllib

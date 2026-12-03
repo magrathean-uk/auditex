@@ -990,6 +990,11 @@ def build_sidecar(loaded: LoadedExport, projection: Projection, extras: dict[str
                   catalogue: dict[str, Any], selected: list[str], baseline: dict[str, str],
                   reasons: dict[str, str], unmappable: list[str], verdict_source: str, verdict_state: str,
                   verdict_map: dict[str, str], generated_at: str, scope: ScopeEvidence | None) -> dict[str, Any]:
+    from azure_tenant_audit.value_rules.catalogue import (
+        catalogue as value_rule_catalogue,
+    )
+
+    manual_policies = value_rule_catalogue()["manual"]
     disposition, ceiling = {}, {}
     for policy_id, item in catalogue.items():
         failures = {}
@@ -1002,12 +1007,12 @@ def build_sidecar(loaded: LoadedExport, projection: Projection, extras: dict[str
                 outcome = section_report["synthesis"]["policies"].get(policy_id)
                 if outcome != "projected":
                     failures[section] = {"outcome": outcome}
-        disposition[policy_id] = {"status": "withheld", "sections": failures} if failures else {
-            "status": "assessed", "sections": {}}
+        status = "manual" if policy_id in manual_policies else "withheld" if failures else "assessed"
+        disposition[policy_id] = {"status": status, "sections": failures}
         family = policy_id.split(".")[1]
         bucket = ceiling.setdefault(family, {"assessed": 0, "total": 0})
         bucket["total"] += 1
-        bucket["assessed"] += not failures
+        bucket["assessed"] += status == "assessed"
     ceiling["overall"] = {"assessed": sum(item["assessed"] for item in ceiling.values()),
                           "total": sum(item["total"] for item in ceiling.values())}
     ceiling["claim"] = ("ceiling set by the validated shape gate (16 of 58 sections) after proof-gated pruning; "
