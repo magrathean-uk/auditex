@@ -214,7 +214,9 @@ _DIFF = ("/changes/**", "/drift_summary/**", "/finding_delta/**", "/left_run" + 
 _SUMMARY = ("/action_plan/*/id", "/action_plan/*/title", "/metadata" + _TOP_FINDINGS,
             "/breach_sweep/signals/*/finding_ids/*", "/breach_sweep/signals/*/supporting_finding_ids/*")
 # An external check as normalised (its IDs and title come from the export), and where comparison output repeats it.
-_CHECK = ("/id", "/title", "/control_ids/*", "/resource_ids/*")
+# Its evidence pointers point into the export along the export's own keys, so they carry export text too: marked, never
+# clipped (a client resolves them).
+_CHECK = ("/id", "/title", "/control_ids/*", "/resource_ids/*", "/evidence_refs/*/json_pointer")
 _SUPPORT = ("/check_ids/*", "/resource_ids/*", *("/checks/*" + path for path in _CHECK))
 _PAIR = ("/control_id", "/left_check_ids/*", "/right_check_ids/*")
 TENANT_TEXT_PATHS: dict[str, tuple[str, ...]] = {
@@ -262,9 +264,13 @@ TENANT_TEXT_NOTE = (
     "only from Auditex's own fields."
 )
 # A tenant string (or object key) at one of those paths longer than this is clipped (a whole rendered report is not:
-# /content).
+# /content, nor an evidence pointer, which is data a client resolves).
 TENANT_TEXT_MAX_CHARS = 1_024
 _UNCLIPPED = frozenset({"/content"})
+
+
+def _unclipped(pattern: str) -> bool:
+    return pattern in _UNCLIPPED or pattern.rsplit("/", 1)[-1] in _POINTER_KEYS
 
 
 def _parts(pointer: str) -> list[str]:
@@ -326,7 +332,7 @@ def mark_tenant_text(tool: str, result: Any) -> Any:
     patterns = TENANT_TEXT_PATHS.get(tool)
     if not patterns or not isinstance(result, dict):
         return result
-    clipped = [pattern for pattern in patterns if pattern not in _UNCLIPPED]
+    clipped = [pattern for pattern in patterns if not _unclipped(pattern)]
     marked = _clip(result, (), tuple(clipped)) if clipped else dict(result)
     marked["tenant_text_note"] = TENANT_TEXT_NOTE
     marked["tenant_text_paths"] = list(patterns)

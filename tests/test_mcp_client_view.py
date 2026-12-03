@@ -286,12 +286,13 @@ def test_paged_tenant_text_is_flagged_and_verdicts_repeat_on_every_page() -> Non
               "controls": controls, "read_only": True}
     tool = "auditex_compare_external_assessments"
     shaped = mcp_text.shape_result(tool, result)
-    first = mcp_text.fit_result(tool, shaped, budget=6_000)
-    pages = [first] + [mcp_text.fit_result(tool, shaped, page=n, budget=6_000)
+    # 7,000: each page repeats tenant_text_paths, which since the evidence pointers were marked holds 33 patterns
+    first = mcp_text.fit_result(tool, shaped, budget=7_000)
+    pages = [first] + [mcp_text.fit_result(tool, shaped, page=n, budget=7_000)
                        for n in range(2, first["result_truncated"]["pages"] + 1)]
     assert len(pages) > 2
     for page in pages:
-        assert mcp_text.emitted_size(page) <= 6_000
+        assert mcp_text.emitted_size(page) <= 7_000
         verdicts = page["result_verdicts"]
         assert verdicts["/controls/*/comparisons/*/outcome"] == {"agreement": 40, "disagreement": 20}
         assert verdicts["/summary/agreement_pair_count"] == 40 and verdicts["/summary/shared_control_count"] == 60

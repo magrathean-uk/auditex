@@ -1,5 +1,5 @@
-"""MCP text mediums (task mcp-text): every omitted value is named with its size, and a result of many short top-level
-fields is paged under the budget."""
+"""MCP text mediums (task mcp-text): every omitted value is named with its size, comparison evidence pointers are
+marked as tenant text, and a result of many short top-level fields is paged under the budget."""
 from __future__ import annotations
 
 import json
@@ -97,6 +97,34 @@ def test_an_unfit_key_names_its_length() -> None:
     unfit = [entry for page in pages[1:] for entry in page["page_items"] if "omitted_bytes" in entry]
     assert unfit and all(entry["key_chars"] == 2_000 for entry in unfit if "key" in entry)
     assert any("key" in entry for entry in unfit)
+
+
+# ------------------------------------------------------------------------- 2. comparison evidence pointers are marked
+
+
+def _check(pointer: str) -> dict:
+    return {"id": "MS.AAD.3.1v1", "title": "t", "status": "pass", "control_ids": ["MS.AAD.3.1v1"],
+            "evidence_refs": [{"source": "scubagear", "input_sha256": "0" * 64, "json_pointer": pointer}]}
+
+
+def test_comparison_evidence_pointers_are_marked_as_tenant_text() -> None:
+    pointer = "/Results/AAD/0/Controls/" + "/".join(f"seg{i}" for i in range(250))  # ID-shaped, over 1,024 chars
+    tool = "auditex_compare_external_assessments"
+    result = {"status": "ok", "controls": [{"control_id": "MS.AAD.3.1v1", "assessments": [{"checks": [_check(pointer)]}]}],
+              "coverage_gaps": [{"control_id": "MS.AAD.3.1v1", "check": _check(pointer),
+                                 "assessments": [{"checks": [_check(pointer)]}]}]}
+    shown = shape_result(tool, result)
+    patterns = shown["tenant_text_paths"]
+    for where in ("/controls/0/assessments/0/checks/0/evidence_refs/0/json_pointer",
+                  "/coverage_gaps/0/check/evidence_refs/0/json_pointer",
+                  "/coverage_gaps/0/assessments/0/checks/0/evidence_refs/0/json_pointer"):
+        assert any(mcp_text.pointer_matches(where, pattern) for pattern in patterns), where
+    assert "/controls/*/assessments/*/checks/*/evidence_refs/*/json_pointer" in patterns
+    # a pointer is data a client resolves: marked, never clipped
+    assert shown["coverage_gaps"][0]["check"]["evidence_refs"][0]["json_pointer"] == pointer
+    normalized = shape_result("auditex_normalize_external_assessment", {"checks": [_check(pointer)]})
+    assert "/checks/*/evidence_refs/*/json_pointer" in normalized["tenant_text_paths"]
+    assert normalized["checks"][0]["evidence_refs"][0]["json_pointer"] == pointer
 
 
 # ------------------------------------------------------------------ 3. many short top-level fields stay under budget
