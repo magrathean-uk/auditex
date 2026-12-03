@@ -6,6 +6,38 @@ the published baselines: it is not a CISA or ScubaGear result and CISA has not r
 compatibility) without changing findings, scores, reports, exports or customer packs. Nothing is sent anywhere:
 the assessment is computed locally from the run bundle.
 
+
+## Entra evidence boundaries
+
+Microsoft states that enabled Security Defaults block device-code flow, with this protection for new Entra tenants
+from 1 July 2026. Inspect the collected `identitySecurityDefaultsEnforcementPolicy.isEnabled`: enabled indicates that
+protection, disabled does not, and an unavailable or unreadable setting leaves it unknown. Tenant age alone is not
+evidence. The separate MS.AAD.3.9 assessment checks for a qualifying Conditional Access policy; Security Defaults do
+not substitute for that policy in the assessment. See [Microsoft Security Defaults](https://learn.microsoft.com/en-us/entra/fundamentals/security-defaults#block-device-code-flow)
+and the [tagged CISA rule](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/Rego/AADConfig.rego).
+
+The authentication methods policy describes tenant configuration; the registration report describes user
+registration. Microsoft ended legacy MFA and SSPR policy method management on 30 September 2025. Its migration guide
+covers tenant settings, not individual user settings. See [policy management](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-methods-manage)
+and the [migration guide](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-authentication-methods-manage).
+
+Directory-role PIM evidence projects expiration, notification and approval rules, not activation authentication
+context or enablement controls. PIM for Groups and directory role schedule requests are separate surfaces outside this
+projection. See [role settings](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings),
+[Groups settings](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/groups-role-settings)
+and [schedule requests](https://learn.microsoft.com/en-us/graph/api/rbacapplication-list-roleassignmentschedulerequests?view=graph-rest-1.0).
+
+Token Protection is a Conditional Access session control with platform, client and resource restrictions; named
+locations supply location-condition inputs. Auditex reads Conditional Access and named locations but does not score
+Token Protection as a dedicated SCuBA policy. See [Token Protection](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-token-protection)
+and [network assignments](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-assignment-network).
+Workload identity Conditional Access requires direct service-principal assignments and excludes managed identities;
+workload continuous access evaluation has supported principal, resource and client limitations. Auditex has no
+dedicated posture assessment for these; AAD 9.1 addresses the distinct risky-agent case. See
+[workload identity Conditional Access](https://learn.microsoft.com/en-us/entra/identity/conditional-access/workload-identity),
+[workload continuous access evaluation](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-continuous-access-evaluation-workload)
+and the [CISA baseline](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/baselines/aad.md).
+
 ## What decides each answer
 
 All 102 catalogue policies have value rules across Entra ID, Exchange Online, Power BI, Power Platform,

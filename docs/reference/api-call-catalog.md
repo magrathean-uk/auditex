@@ -296,6 +296,18 @@ The read guard (`check_sharepoint_admin_request`) refuses any other verb, host, 
 request is sent, and the coverage row and the `sharepoint_admin_rest.*` audit events name the host as
 `{tenant}-admin.sharepoint.com` (the token events name the token scope, as for every resource).
 
+
+The retained `EmailAttestationRequired` and `EmailAttestationReAuthDays` describe SharePoint's guest email
+attestation setting and interval; they do not establish the state of Entra B2B guest objects or invitation domain
+restrictions. Microsoft distinguishes the retiring SharePoint and OneDrive email one-time passcode (OTP) from
+Entra B2B email OTP, which continues. Its commercial rollout enables Entra B2B integration for new external sharing,
+including in existing tenants, during May to July; the old integration switch no longer controls that new sharing.
+SharePoint/OneDrive OTP retirement takes place during October. For older Specific people links, check whether the
+recipient has a matching guest object; Anyone links are unaffected. Public rollout guidance alone does not establish
+an individual tenant's state. See the [Microsoft FAQ](https://learn.microsoft.com/en-us/sharepoint/faqs-odspintegrationwithentrab2b),
+[integration guidance](https://learn.microsoft.com/en-us/sharepoint/sharepoint-azureb2b-integration) and
+[invitation domain restrictions](https://learn.microsoft.com/en-us/entra/external-id/allow-deny-list).
+
 ## Customer Use
 
 For enterprise review, create and verify a customer pack, inspect it for confidential data, and use the approved evidence channel. Keep raw evidence local unless separately authorized for disclosure. Review these artifacts first:

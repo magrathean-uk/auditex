@@ -158,6 +158,12 @@ Typical Microsoft Graph application permissions depend on selected collectors, b
 - `AccessReview.Read.All` and `EntitlementManagement.Read.All` (the rest of the `identity_governance` collector, which the `auto`, `global-reader` and `full` and `config-only` presets now include)
 - The PIM role policies of the directory roles (expiration, notification and approval rules, read for the `privileged_roles` evidence) need no scope beyond `RoleManagement.Read.Directory`, which covers them: an existing registration that grants it needs no change and is not asked to consent again. A new registration that wants least privilege for these policy reads may grant `RoleManagementPolicy.Read.Directory` for them (the `identity_governance` schedule reads still need `RoleManagement.Read.Directory`). Auditex does not require `RoleManagementPolicy.Read.Directory`: scope names are compared exactly, so a tenant that granted the existing set is never shown as blocked for want of it. PIM for Groups policies need `RoleManagementPolicy.Read.AzureADGroup` and are not read. Without either scope the policy reads are recorded as `blocked_permission` and named in `collection_gaps`, the `identity_governance` collector reads `partial`, and no `privileged_roles` evidence is written; its other reads are unaffected.
 - `Policy.Read.All`
+  The authentication methods policy is tenant configuration; the registration report describes user registration.
+  Microsoft ended legacy MFA and SSPR method management on 30 September 2025. Its migration guide covers tenant
+  settings, not individual user settings: [policy overview](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-methods-manage),
+  [migration guide](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-authentication-methods-manage).
+  Security Defaults are collected separately from Conditional Access; their device-code protection and the separate
+  AAD 3.9 assessment are explained in [Entra evidence boundaries](ai-assessment.md#entra-evidence-boundaries).
 - `AuditLog.Read.All` (also enables user `signInActivity` for stale-account findings, which needs Microsoft Entra ID P1 or P2, and the Graph beta `servicePrincipalSignInActivities` report for dormant-application findings)
 - `Reports.Read.All`
 - `ReportSettings.Read.All` (reads whether usage reports conceal user, group, and site names)

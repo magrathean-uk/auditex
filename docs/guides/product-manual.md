@@ -531,6 +531,28 @@ Assessments can attach deterministic template explanations to supported rule res
 Each policy's status is in the run's `model_assessment.json`; see [AI assessment](ai-assessment.md#run-and-read-the-result) for coverage and output.
 The deterministic rule pre-checks are described in [AI assessment](ai-assessment.md#rule-pre-checks).
 
+
+### Reading Exchange results alongside mailbox aggregates
+
+Microsoft's published plan changes Basic authentication for SMTP AUTH at the end of December 2026: existing tenants
+can re-enable Basic, while it is unavailable by default for newly created tenants after December. Microsoft plans to
+announce the final removal date in the second half of 2027. OAuth is separate. Mailbox settings can override the
+organisation's SMTP AUTH setting. The schedule alone does not establish a tenant's effective configuration. See the
+[Exchange team announcement](https://techcommunity.microsoft.com/blog/exchange/updated-exchange-online-smtp-auth-basic-authentication-deprecation-timeline/4489835)
+and [SMTP AUTH settings](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission).
+
+Read the MS.EXO.5.1 SCuBA result in `model_assessment.json` alongside the separate SMTP posture finding and
+`casMailboxSmtpAuth` count in `raw/exchange_policy.json`, when collected. The SCuBA rule checks the organisation flag;
+the aggregate counts mailboxes explicitly enabling SMTP AUTH, without retaining addresses. A missing or failed read is
+a coverage gap, not a zero count. See the [CISA rule](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/Rego/EXOConfig.rego).
+Likewise, MS.EXO.13.1 checks `AuditDisabled`, while `mailboxAuditBypass` is a separate aggregate of bypass-enabled
+accounts. Read it alongside the result; it is not part of that verdict. Microsoft documents the organisation default
+and bypass separately in [mailbox auditing](https://learn.microsoft.com/en-us/purview/audit-mailboxes).
+
+For SPF, Microsoft recommends hard fail (`-all`) as deployment guidance. The SCuBA EXO 2.2v3 rule also accepts soft
+fail (`~all`); the recommendation does not change the assessment. See [Microsoft SPF guidance](https://learn.microsoft.com/en-us/defender-office-365/email-authentication-spf-configure)
+and the [CISA baseline](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/baselines/exo.md).
+
 ## Local answer
 
 After a run, `auditex explain <run-dir>` (or `auditex run ... --explain`) answers in plain sentences what is wrong in

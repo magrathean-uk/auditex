@@ -131,6 +131,17 @@ other method, address, query or body before anything is sent, and every request 
 `api-inventory.json`. The permission itself, however, would let whoever holds the certificate change or delete
 every site; see [If the private key is stolen](#if-the-private-key-is-stolen).
 
+
+The collected attestation switch and reauthentication interval are SharePoint settings, not proof of matching
+Entra guest objects or invitation restrictions. Microsoft distinguishes the retiring SharePoint/OneDrive email OTP
+from continuing Entra B2B email OTP. Its May to July commercial rollout enables integration for new external sharing,
+including in existing tenants, and makes the old integration switch ineffective for that sharing. Retirement of the
+SharePoint/OneDrive OTP occurs during October; check for a matching guest object when reviewing older Specific people
+links. Anyone links are unaffected. The published rollout does not prove a particular tenant's state. See the
+[Microsoft FAQ](https://learn.microsoft.com/en-us/sharepoint/faqs-odspintegrationwithentrab2b),
+[integration guidance](https://learn.microsoft.com/en-us/sharepoint/sharepoint-azureb2b-integration) and
+[invitation restrictions](https://learn.microsoft.com/en-us/entra/external-id/allow-deny-list).
+
 ## Step 3: Assign the Global Reader role
 
 1. In the Microsoft Entra admin centre open **Roles & admins** (search box at the top) and select the
