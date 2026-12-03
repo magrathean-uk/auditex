@@ -55,6 +55,7 @@ WILDCARD_EXPANSIONS: dict[str, tuple[str, ...]] = {
         'azure_tenant_audit.output:AuditWriter.write_export_records',
         'azure_tenant_audit.output:AuditWriter.write_index_records',
         'azure_tenant_audit.output:_open_private',
+        'azure_tenant_audit.output:record_run_dir',
     ),
     'azure_tenant_audit.perf_runtime:*': (
         'azure_tenant_audit.perf_runtime:write_metric_snapshot',
