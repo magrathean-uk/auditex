@@ -435,6 +435,13 @@ def test_more_than_five_super_admins_give_the_sprawl_finding_and_a_valid_bundle(
     cited = {ref["record_key"] for ref in sprawl[0]["evidence_refs"]}
     assert cited and cited <= held
     assert cited == {f"google_user:u-{n}" for n in range(1, 7)}
+    # The first admin in record-key order is the primary reference and the rest follow in that order.
+    assert [ref["record_key"] for ref in sprawl[0]["evidence_refs"]] == [
+        "google_user:u-1", "google_user:u-2", "google_user:u-3", "google_user:u-4", "google_user:u-5", "google_user:u-6",
+    ]
+    assert [row["key"] for row in _records(run_dir, "google_users")] == [
+        "google_user:u-1", "google_user:u-2", "google_user:u-3", "google_user:u-4", "google_user:u-5", "google_user:u-6",
+    ]
 
 
 # GWS-R4: round 4 planted a second calendar's id onto a calendar (``calendars.id`` collision). Both calendars carried

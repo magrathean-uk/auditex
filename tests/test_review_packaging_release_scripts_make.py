@@ -304,3 +304,18 @@ def test_make_source_roots_resolve_to_this_checkout_not_the_editable_install():
         f"azure_tenant_audit source root: {ROOT / 'src' / 'azure_tenant_audit'}",
         f"auditex source root: {ROOT / 'src' / 'auditex'}",
     ]
+
+
+ENGINE_TARGETS = ["test", "acceptance", "release-check", "sample", "contract-smoke", "source-roots"]
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="needs make")
+@pytest.mark.parametrize("target", ENGINE_TARGETS)
+def test_make_engine_targets_set_pythonpath_to_this_checkouts_src(target):
+    env = _env()
+    env.pop("PYTHONPATH", None)
+    done = _make("-pRrn", target, f"PYTHON={sys.executable}", env=env, timeout=120)
+    # GNU make 4 prints "target: PYTHONPATH := value"; make 3.81 prints the value in the target's block.
+    expected = str(ROOT / "src")
+    block = next((b for b in done.stdout.split("\n\n") if f"\n{target}:" in f"\n{b}"), "")
+    assert f"{target}: PYTHONPATH := {expected}\n" in done.stdout or f"# PYTHONPATH := {expected}\n" in block, target
