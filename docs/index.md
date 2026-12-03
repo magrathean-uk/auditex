@@ -1,6 +1,6 @@
 # Auditex documentation
 
-This index covers Auditex 2.2.0 and separates operator guidance, the security model and contracts, and provenance material. Start
+This index covers Auditex 2.3.0 and separates operator guidance, the security model and contracts, and provenance material. Start
 with the [repository README](../README.md) for a short overview and the
 [runbook](development/runbook.md) for commands and local checks.
 

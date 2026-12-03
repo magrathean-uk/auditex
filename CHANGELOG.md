@@ -7,6 +7,27 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-03
+
+### Added
+
+- `MS.SECURITYSUITE.5.2v1` (ScubaGear v2.0.0, audit log retention) as a manual assessment: always `not_assessed`
+  with reason `data_unavailable_manual_check`, asking the operator to confirm that audit logs are searchable for at
+  least three months and retrievable for at least twelve. Run assessments and ScubaGear export assessments include
+  it; the export sidecar gives it disposition `manual`, so it counts in the ceiling's total but not as assessed.
+- Google Workspace CC 6.1: a read that reports no super admin now answers `data_unusable_super_admin_count`,
+  separate from an incomplete user or role read (`data_unavailable_user_read_incomplete`).
+- Operator guidance for ScubaGear v2.0.0 drift: SharePoint one-time passcode retirement, Entra device code and
+  authentication-method evidence, Exchange Online SMTP AUTH.
+
+### Changed
+
+- The framework catalogue labels the CISA SCuBA baselines at ScubaGear v2.0.0; earlier provenance is kept.
+- MCP: drive-mapping text read from tenant evidence reaches clients unmasked, decided by where the text comes
+  from and never by probing the local filesystem; host paths in errors stay masked. Graph endpoints, URLs and
+  anchors in result text are no longer over-masked, and non-JSON values and word-glued Windows paths are scrubbed.
+- The local-answer fallback carries the manual-confirmation text for manual rows.
+
 ## [2.2.0] - 2026-12-02
 
 ### Added
