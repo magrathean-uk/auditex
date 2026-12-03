@@ -205,7 +205,10 @@ def test_same_input_mode_runs_the_adapter_on_the_embedded_export(tmp_path, capsy
     }
     assert {row[0] for pid, row in rows.items() if pid not in {"MS.AAD.1.1v1", "MS.AAD.7.1v1", "MS.AAD.7.2v1",
                                                                "MS.AAD.7.3v1", "MS.AAD.7.4v1"}} == {"auditex_only"}
-    assert len(rows) == 102
+    # 102 scored rows plus the one typed manual row (MS.SECURITYSUITE.5.2v1), which the embedded export does not name.
+    assert len(rows) == 103
+    assert rows["MS.SECURITYSUITE.5.2v1"] == ("auditex_only", [], None, None, "not_assessed",
+                                              "data_unavailable_manual_check")
     report = json.loads((out / "scuba-parity.json").read_text(encoding="utf-8"))
     assert (report["mode"], report["cisa_tool_version"], report["version_matches"]) == ("same-input", "2.0.0", True)
     assert sorted(p.name for p in out.iterdir()) == ["scuba-parity.json", "scuba-parity.md"]

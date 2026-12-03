@@ -336,7 +336,7 @@ def assess_export_in_memory(document: dict[str, Any], *, policies: list[str] | N
     except (TypeError, ValueError, RecursionError):
         raise ValueError(_INVALID) from None
     loaded = _load_payload(payload)
-    catalogue = policy_catalogue()
+    catalogue = policy_catalogue(include_manual=True)
     selected = _selected_policies(catalogue, policies)
     projection, _extras = project_export(loaded, catalogue["policies"], redact=True,
                                          max_items=max_items, max_chars=max_chars)

@@ -531,10 +531,10 @@ assessment uses this version with `baseline: "cisa-scubagoggles-v1.1.0"` and
 `cisa-scuba-m365-v3.9.1` as a baseline. Every policy id and the projection section catalogue
 must match the envelope baseline. `2026-11-27` widens `policy_id` to `^(MS|GWS)\.[A-Z]+\.\d+\.\d+v\d+$`; a
 Google Workspace file holds only `GWS.*` ids and the six `gws_*` projection sections of
-`configs/scuba-gws-policy-sections.json` (see "SCuBA answers for Google Workspace"). A Microsoft 365 run assessment
+`configs/scuba-gws-policy-sections.json` (see "SCuBA answers for Google Workspace"). A Microsoft 365 run or ScubaGear export assessment
 that includes the manual audit retention policy uses `2026-11-27` with `baseline: "cisa-scuba-m365-v3.9.1"`.
-Other Microsoft 365 selections and the ScubaGear export adapter use `2026-11-22` with an implicit Microsoft 365
-baseline. The historical schema is preserved in `schemas/model_assessment-2026-11-22.schema.json`.
+Other Microsoft 365 selections use `2026-11-22` with an implicit Microsoft 365 baseline. The in-memory export
+assessment includes the same manual row by default and honours explicit policy selections like the file adapter. The historical schema is preserved in `schemas/model_assessment-2026-11-22.schema.json`.
 `2026-11-22` is
 `2026-11-05` plus the optional projection-section field `rule_view` (`adapter` or `variant`),
 which names the value-rule view still built for a `not_collected` section; the schema itself

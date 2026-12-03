@@ -151,8 +151,12 @@ def rows_v39():
 
 def test_catalogue_is_shipped_and_stage_set_is_exact():
     text = open_text_resource("configs/scuba-value-rules.json")
-    assert json.loads(text) == catalogue()
-    assert text == json.dumps(catalogue(), indent=2, ensure_ascii=False) + "\n"
+    shipped = json.loads(text)
+    loaded = deepcopy(catalogue())
+    assert set(loaded["manual"]) == {"MS.SECURITYSUITE.5.2v1"}
+    loaded["policies"].update(loaded.pop("manual"))
+    assert shipped == loaded
+    assert text == json.dumps(shipped, indent=2, ensure_ascii=False) + "\n"
     assert catalogue()["spec_version"] == "v3.9.1"
     assert set(rule_policies()) == STAGE_POLICIES and len(STAGE_POLICIES) == 102
     assert sum(len(cells_for(policy)) for policy in STAGE1_POLICIES) == 113

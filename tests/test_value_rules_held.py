@@ -79,9 +79,13 @@ def test_rows_are_enabled_as_prepared_plus_the_a1_evidence_fields_and_the_file_i
                     cell.pop(key, None)
         assert shipped == PREPARED[policy]
         assert set(cells_for(policy)) == set(PREPARED[policy]["cells"])
-    assert len(data["policies"]) == 102 == len(policy_catalogue()["policies"])
-    assert set(data["policies"]) == set(policy_catalogue()["policies"])
-    assert dict(Counter(policy.split(".")[1] for policy in data["policies"])) == AREA_COUNTS
+    manual = {"MS.SECURITYSUITE.5.2v1"}
+    original = set(data["policies"]) - manual
+    assert len(original) == 102 == len(policy_catalogue()["policies"])
+    assert original == set(policy_catalogue()["policies"])
+    assert set(data["policies"]) == original | manual
+    assert data["policies"]["MS.SECURITYSUITE.5.2v1"]["kind"] == "manual_only"
+    assert dict(Counter(policy.split(".")[1] for policy in original)) == AREA_COUNTS
 
 
 def test_fixture_covers_the_three_policies_and_every_cell():

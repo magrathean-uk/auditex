@@ -64,6 +64,9 @@ def test_export_in_memory_equals_the_file_path_on_50_variants(tmp_path) -> None:
             expected = assess.verdicts_of_assessment(reference)
             got = assess.assess_export(document)
             assert got == expected, number
+            assert len(got) == 103
+            assert got["MS.SECURITYSUITE.5.2v1"] == {
+                "verdict": "not_assessed", "reason_code": "data_unavailable_manual_check"}
             if number < 5:  # the parity tool's own reading of the same rows
                 theirs = tool.load_auditex(document=reference)
                 assert {k: (v["verdict"], v["reason_code"]) for k, v in got.items()} == {
@@ -85,6 +88,9 @@ def test_policy_subset_and_unknown_policy() -> None:
     document = json.loads(EXPORT.read_text())
     one = assess.assess_export(document, policies=["MS.AAD.1.1v1"])
     assert list(one) == ["MS.AAD.1.1v1"] and one["MS.AAD.1.1v1"] == assess.assess_export(document)["MS.AAD.1.1v1"]
+    manual = assess.assess_export(document, policies=["MS.SECURITYSUITE.5.2v1"])
+    assert manual == {"MS.SECURITYSUITE.5.2v1": {
+        "verdict": "not_assessed", "reason_code": "data_unavailable_manual_check"}}
     with pytest.raises(ValueError):
         assess.assess_export(document, policies=["nope"])
 

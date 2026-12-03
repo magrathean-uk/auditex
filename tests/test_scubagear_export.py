@@ -106,6 +106,23 @@ def _assess(tmp_path, source=PROVIDER, **kwargs):
     return result, sidecar, cases
 
 
+
+def test_manual_export_selection_uses_baseline_schema(tmp_path):
+    manual_id = "MS.SECURITYSUITE.5.2v1"
+    result = assess_scubagear_export(PROVIDER, tmp_path / "manual", policies=[manual_id])
+    assert result["schema_version"] == "2026-11-27"
+    assert result["baseline"] == "cisa-scuba-m365-v3.9.1"
+    assert len(result["policies"]) == 1
+    row = result["policies"][0]
+    assert row["policy_id"] == manual_id
+    assert row["rule_precheck"]["cell"] == "manual_check"
+    assert row["rule_precheck"]["reason_code"] == "data_unavailable_manual_check"
+    validate_assessment(result)
+    original = assess_scubagear_export(PROVIDER, tmp_path / "original", policies=["MS.AAD.1.1v1"])
+    assert original["schema_version"] == "2026-11-22"
+    assert "baseline" not in original
+    validate_assessment(original)
+
 def test_fixture_ceiling_and_policy_disposition(tmp_path):
     catalogue = policy_catalogue()["policies"]
     assert len(catalogue) == 102
@@ -115,12 +132,19 @@ def test_fixture_ceiling_and_policy_disposition(tmp_path):
     for source, disposition_file, expected in ((PROVIDER, "policy-disposition.json", 44),
                                                (REAL, "policy-disposition-realformat.json", 43)):
         result, sidecar, prompts = _assess(tmp_path / source.stem, source)
-        assert len(prompts) == len(result["policies"]) == len(catalogue)
+        assert len(prompts) == 102
+        rows = {row["policy_id"]: row for row in result["policies"]}
+        manual = rows.pop("MS.SECURITYSUITE.5.2v1")
+        assert set(rows) == set(catalogue) and len(rows) == 102
+        assert manual["rule_precheck"]["cell"] == "manual_check"
+        assert manual["rule_precheck"]["reason_code"] == "data_unavailable_manual_check"
         assert {p["policy_id"] for p in prompts} == set(catalogue)
-        assert sidecar["disposition"] == json.loads((FIXTURES / disposition_file).read_text())["disposition"]
-        assert sidecar["ceiling"]["overall"] == {"assessed": expected, "total": len(catalogue)}
+        disposition = dict(sidecar["disposition"])
+        assert disposition.pop("MS.SECURITYSUITE.5.2v1") == {"sections": {}, "status": "assessed"}
+        assert disposition == json.loads((FIXTURES / disposition_file).read_text())["disposition"]
+        assert sidecar["ceiling"]["overall"] == {"assessed": expected + 1, "total": 103}
         if source == PROVIDER:
-            assert {pid for pid, row in sidecar["disposition"].items() if row["status"] == "assessed"} == {
+            assert {pid for pid, row in disposition.items() if row["status"] == "assessed"} == {
                 pid for pid, item in catalogue.items() if all(section in PACK_SHAPE_DIGESTS for section in item["sections"])}
         assert sidecar["pruning"]["totals"]["pruned_keys"] == sum(
             row["pruned_keys"] for row in sidecar["pruning"]["sections"].values())
@@ -293,7 +317,10 @@ def test_whole_export_key_is_canonical_and_file_hash_is_bytes(tmp_path):
     a_cases = {row["policy_id"]: row["case_sha256"] for row in a_rows}
     b_cases = {row["policy_id"]: row["case_sha256"] for row in b_rows}
     assert len(a_cases) == len(b_cases) == 102
-    assert len(a["policies"]) == len(b["policies"]) == 102
+    for result in (a, b):
+        ids = {row["policy_id"] for row in result["policies"]}
+        assert ids - {"MS.SECURITYSUITE.5.2v1"} == set(a_cases)
+        assert len(ids) == 103 and "MS.SECURITYSUITE.5.2v1" in ids
     assert a_cases != b_cases
 
 
@@ -1642,7 +1669,9 @@ def test_assessment_no_network_or_process_and_refusal_no_output(tmp_path, monkey
     monkeypatch.setattr(os, "system", forbidden)
     monkeypatch.setattr(shutil, "which", forbidden)
     result, _, _ = _assess(tmp_path / "offline")
-    assert len(result["policies"]) == len(policy_catalogue()["policies"])
+    ids = {row["policy_id"] for row in result["policies"]}
+    assert ids - {"MS.SECURITYSUITE.5.2v1"} == set(policy_catalogue()["policies"])
+    assert len(ids) == 103 and "MS.SECURITYSUITE.5.2v1" in ids
     bad = _save(tmp_path, {"Raw": [], "MetaData": {}}, "invalid-shape.json")
     target = tmp_path / "absent"
     with pytest.raises(ValueError, match="Invalid ScubaGear export"):
@@ -1740,7 +1769,7 @@ def test_internal_script_and_surface(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", [str(module_path), str(PROVIDER), "--output-dir", str(tmp_path / "script")])
     assert module.main() == 0
     summary = json.loads(capsys.readouterr().out)
-    assert summary["assessed"] == 44 and SENTINEL not in json.dumps(summary)
+    assert summary["assessed"] == 45 and SENTINEL not in json.dumps(summary)
     assert {p.name for p in (tmp_path / "script").iterdir()} == {"model_assessment.json", "scubagear_adapter_report.json"}
     assert summary["assessment_path"] == str(tmp_path / "script/model_assessment.json")
     import tomllib
@@ -2091,8 +2120,12 @@ def test_noncommercial_export_case_bytes_and_prechecks_match_committed_behaviour
         assert prechecks['MS.AAD.9.1v1']['section'] == ['service_plans']
 
     result = assess_scubagear_export(export, tmp_path / 'assessed')
-    assert {row['policy_id']: row.get('rule_precheck') for row in result['policies']} == {
-        pid: detail if row_for(pid) else None for pid, detail in prechecks.items()}
+    actual = {row['policy_id']: row.get('rule_precheck') for row in result['policies']}
+    manual = actual.pop('MS.SECURITYSUITE.5.2v1')
+    assert manual['cell'] == 'manual_check'
+    assert manual['reason_code'] == 'data_unavailable_manual_check'
+    assert len(actual) == 102
+    assert actual == {pid: detail if row_for(pid) else None for pid, detail in prechecks.items()}
 
 
 @pytest.mark.parametrize('operator', ['AND', 'OR', None])

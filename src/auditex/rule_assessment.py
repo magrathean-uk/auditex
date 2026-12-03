@@ -421,7 +421,7 @@ def _export_view(export_path: str | Path, output_dir: str | Path, *, results_pat
         scubaresults_layout_ok,
     )
     target_dir = resolve_output_directory(output_dir)
-    catalogue = policy_catalogue()
+    catalogue = policy_catalogue(include_manual=True)
     selected = _selected_policies(catalogue, policies)
     loaded = load_export(export_path)
     projection, extras = project_export(loaded, catalogue["policies"], redact=True,
@@ -505,8 +505,11 @@ def assess_scubagear_export(export_path: str | Path, output_dir: str | Path, *,
                                baseline=view["baseline"], explainer_context=RedactionContext())
     sidecar = _export_sidecar(view, scope, verdict_map)
     loaded = view["loaded"]
+    envelope_options = ({"schema_version": BASELINE_SCHEMA_VERSION} if MANUAL_POLICY_ID in view["selected"] else {})
     result = _envelope(projection, records, scope.summary, generated_at=view["generated_at"],
-                       run_id="scubagear-" + (loaded.report_uuid or loaded.sha256[:16]))
+                       run_id="scubagear-" + (loaded.report_uuid or loaded.sha256[:16]), **envelope_options)
+    if MANUAL_POLICY_ID in view["selected"]:
+        result["baseline"] = M365_BASELINE
     from azure_tenant_audit.scuba_assessment import validate_assessment
     validate_assessment(result)
     content = json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n"

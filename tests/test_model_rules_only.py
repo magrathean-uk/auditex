@@ -221,7 +221,12 @@ def test_no_model_or_network_is_reachable_on_demo_and_mocktenant_exports(tmp_pat
     for result in results:
         assert result['endpoint_host'] == 'none' and result['model_name'] == 'rules-only' and 'serving' not in result
         assert {row['policy_id'] for row in result['policies'] if row['reason'] == 'rule_not_implemented'} == expected
-        assert result['totals']['rule_answered'] == 102 - len(expected)
+        rows = {row['policy_id']: row for row in result['policies']}
+        manual = rows.pop('MS.SECURITYSUITE.5.2v1')
+        assert len(rows) == 102
+        assert manual['rule_precheck']['cell'] == 'manual_check'
+        assert manual['rule_precheck']['reason_code'] == 'data_unavailable_manual_check'
+        assert result['totals']['rule_answered'] == 103 - len(expected)
         assert all(row['attempts'] == 0 and 'model_shadow' not in row for row in result['policies'])
         validate_assessment(result)
 
