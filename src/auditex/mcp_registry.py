@@ -415,11 +415,6 @@ _DEVICE_TARGET = rf"{_DEVICE}(?:[A-Za-z]:|(?i:Volume)\{{[A-Fa-f0-9-]+\}})?"
 _WINDOWS_ABSOLUTE = rf"(?:[A-Za-z]:[\\/]|{_UNC})"
 _PATH_PART = r"[^\s\"'<>:,;()\[\]{}]"
 _POSIX_HOST_ROOTS = ("/Users", "/home", "/Volumes", "/private", "/var/folders", "/tmp", "/var/tmp", "/opt", "/srv")
-# A ``#`` fragment whose body starts with the MCP root, a known host prefix or one of these roots is a host path, not
-# an evidence anchor (``e.json#/Users/x``). Roots a JSON pointer can plausibly start with (``#/private/...``) are not
-# listed, so such anchors keep their meaning.
-_FRAGMENT_HOST_ROOTS = ("/Users", "/home", "/Volumes", "/var/folders", "/private/var/folders", "/private/tmp", "/tmp",
-                        "/var/tmp")
 
 
 def _host_path_pattern(
@@ -433,9 +428,11 @@ def _host_path_pattern(
     literal = rf"(?P<literal>{known_posix})(?={boundary})(?:/{_PATH_PART}*)?|" if known_posix else ""
     drive = r"[A-Za-z]:" if error_text else r"[A-Za-z]:(?=[\\/])"
     glued_drive = rf"|(?P<glued_drive>(?<=\w)[A-Za-z]:[\\/]{_PATH_PART}*)" if error_text else ""
-    # A fragment that starts with a host path is left to the path alternatives below.
-    hosts = "|".join(map(re.escape, sorted(fragment_hosts, key=len, reverse=True)))
-    not_host = rf"(?!(?:{hosts})(?={boundary}))" if hosts else ""
+    # A fragment whose body, after any run of leading separators, starts with this host's MCP root, a host prefix or
+    # its configured temp directory is left to the path alternatives below, which mask it. Any other fragment is an
+    # evidence anchor and keeps its meaning, even one spelt like a host root (``#/tmp/records/3`` is a JSON pointer).
+    hosts = "|".join(re.escape(host.lstrip("/")) for host in sorted(fragment_hosts, key=len, reverse=True))
+    not_host = rf"(?![\\/]+(?:{hosts})(?={boundary}))" if hosts else ""
     fragment = rf"|(?P<fragment>#{not_host}/{_PATH_PART}*)" if not error_text else ""
     url = r"[^\s\"'<>]+" if error_text else r"[^\s\"'<>/]*(?:<[\w.-]+>[^\s\"'<>/]*)*(?:/[^\s\"'<>]*)?"
     return re.compile(
@@ -486,9 +483,9 @@ def _scrub_host_paths(
          if prefix.startswith("/") and any(char in prefix for char in _PATH_SPLIT_CHARS)),
         key=len, reverse=True,
     )
+    # Exact matches only: generic roots such as /tmp or /srv are not guessed, so pointers spelt like them survive.
     fragment_hosts = tuple(
-        prefix for prefix in {root, *prefixes, *temp_paths, *_FRAGMENT_HOST_ROOTS}
-        if prefix.startswith("/") and prefix != "/"
+        prefix for prefix in {root, *prefixes, *temp_paths} if prefix.startswith("/") and prefix.strip("/")
     )
     result_pattern = _host_path_pattern(windows_prefixes, literal_prefixes, error_text=False,
                                         fragment_hosts=fragment_hosts)

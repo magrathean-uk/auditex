@@ -461,17 +461,54 @@ def test_handler_path_value_is_masked_in_both_client_copies() -> None:
 @pytest.mark.parametrize(("where", "expected"), [
     ("home", "e.json#[host path]"),
     ("root", "e.json#runs/a.json"),
-    ("host_root", "e.json#[host path]"),
+    ("generic_root", "e.json#/Users/someone-else/x"),
     ("anchor", "e.json#/records/3"),
 ])
 def test_a_host_path_after_a_hash_is_masked_but_anchors_are_kept(_root: Path, where: str, expected: str) -> None:
-    """CHK-M13-T03-F1 N1: a host path that followed ``#`` reached the client unmasked."""
+    """CHK-M13-T03-F1 N1: a host path that followed ``#`` reached the client unmasked. A fragment that only looks like
+    a host root (rev-w2a H2) is a JSON pointer unless it starts with this host's root, prefix or temp directory."""
     text = {
         "home": f"e.json#{Path.home()}/x",
         "root": f"e.json#{_root}/runs/a.json",
-        "host_root": "e.json#/Users/someone-else/x",
+        "generic_root": "e.json#/Users/someone-else/x",
         "anchor": "e.json#/records/3",
     }[where]
+    server = client.bare_server()
+    entry = McpToolEntry(name="auditex_report_preview", description="d", read_only_hint=True)
+
+    def handler() -> dict:
+        return {"content": text}
+
+    _tool_decorator(server, entry)(serve_handler(entry, handler))
+    result = client.call(server, entry.name, {})
+    assert client.payload(result)["content"] == expected
+    assert result.structuredContent["result"]["content"] == expected
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("e.json#//Users/alice/private", "e.json#[host path]"),
+    ("e.json#///Users/alice/private", "e.json#[host path]"),
+    ("e.json#/Users/alice/private", "e.json#[host path]"),
+    ("e.json#/tmp/records/3", "e.json#/tmp/records/3"),
+    ("e.json#/srv/customer/private", "e.json#/srv/customer/private"),
+    ("e.json#/home/records/3", "e.json#/home/records/3"),
+    ("e.json#<root>/x", "e.json#x"),
+    ("e.json#/<root>/x", "e.json#[host path]"),
+    ("e.json#/var/tmp/auditex-host-tmp/x", "e.json#[host path]"),
+    ("e.json#//var/tmp/auditex-host-tmp/x", "e.json#[host path]"),
+    ("see https://example.org/x#/Users/alice/private", "see https://example.org/x#/Users/alice/private"),
+    ("https://example.org/Users/alice/private", "https://example.org/Users/alice/private"),
+])
+def test_a_hash_fragment_is_masked_only_for_this_hosts_root_prefix_or_temp_dir(
+    _root: Path, monkeypatch: pytest.MonkeyPatch, text: str, expected: str,
+) -> None:
+    """rev-w2a H1 and H2: repeated separators after ``#`` hid a host prefix, and a ``#/tmp/...`` pointer was masked.
+    The decision is exact text matching against the MCP root, host prefixes and the configured temp directory."""
+    monkeypatch.setattr(mcp_registry, "_host_prefixes", lambda: ("/Users/alice",))
+    monkeypatch.setenv("TMPDIR", "/var/tmp/auditex-host-tmp/")
+    monkeypatch.delenv("TEMP", raising=False)
+    monkeypatch.delenv("TMP", raising=False)
+    text = text.replace("<root>", str(_root))
     server = client.bare_server()
     entry = McpToolEntry(name="auditex_report_preview", description="d", read_only_hint=True)
 
