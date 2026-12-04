@@ -7,6 +7,14 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+### Changed
+
+- MCP run arguments: a well-formed path under the MCP root that holds no run is answered `No run at <path>
+  (run_not_found)` with a hint to pass the run folder as named, instead of `Refusing run: unsafe input.`, which models
+  read as tampering. The path is the caller's own root-relative spelling, never the root or a host path. Every real
+  refusal (outside the root, links, `..`, display spellings, forged or foreign references, control characters) and the
+  command line keep their existing text.
+
 ## [2.4.0] - 2026-12-03
 
 ### Changed

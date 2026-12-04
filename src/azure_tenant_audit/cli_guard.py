@@ -11,6 +11,7 @@ from typing import Any
 from .guarded_io import (
     _DIR_FLAGS,
     _MAX_MANIFEST,
+    RunNotFoundError,
     UnsafeRunFileError,
     _identity,
     _safe_directory,
@@ -188,6 +189,19 @@ def _bind(context, path: str, field: str) -> None:
         # A refusal with a reason is an admission finding (owner, link, alias, size): never ordinary.
         condition = _ordinary_condition(context, path) if reason is None else None
         raise RunArgumentRefusal(field, condition) from None
+
+
+def bind_run_or_not_found(context, path: str, shown: str, hint: str = "") -> None:
+    """Bind a run for a tool call. A refusal stays exactly as it was, except a path that plainly holds no run
+    (nothing there, or a plain file where a run folder was named), which raises :class:`RunNotFoundError` naming
+    ``shown`` (the caller's own confined spelling). Links, aliases, foreign or writable folders, private inputs and
+    storage errors are never reported as absent, so the answer tells the caller nothing about anything else."""
+    try:
+        context.bind_run(path)
+    except UnsafeRunFileError as exc:
+        if exc.reason is None and _ordinary_condition(context, path) == "absent":
+            raise RunNotFoundError(shown, hint) from None
+        raise
 
 
 def _pin(context, path: str, field: str) -> None:
