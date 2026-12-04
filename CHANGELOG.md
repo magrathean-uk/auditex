@@ -7,9 +7,16 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
-- Report local ExchangeOnlineManagement and PowerShell versions with Microsoft upgrade readiness advice.
+### Added
+
+- Probe and doctor report the local ExchangeOnlineManagement and PowerShell versions with Microsoft's upgrade readiness
+  advice (ExchangeOnlineManagement 3.10.1 recommended; 3.10.x on PowerShell 7 needs 7.6 or later). Advisory only: it
+  never blocks a probe or changes collection.
 
 ### Changed
+
+- Doctor JSON `exchange_module.module_version` is now the version string (for example `"3.10.1"`) instead of the
+  serialised PowerShell version object, and probe reports the highest installed module version.
 
 - MCP run arguments: a well-formed path under the MCP root that holds no run is answered `No run at <path>
   (run_not_found)` with a hint to pass the run folder as named, instead of `Refusing run: unsafe input.`, which models
