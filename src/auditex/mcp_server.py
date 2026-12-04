@@ -3,13 +3,16 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import os
 import sys
+import unicodedata
 from functools import wraps
 from pathlib import Path
 from typing import Any
 
 from azure_tenant_audit.adapters import list_adapters as _list_adapters
 from azure_tenant_audit.citations import build_citation_summary
+from azure_tenant_audit.cli_guard import bind_run_or_not_found
 from azure_tenant_audit.config import CollectorConfig
 from azure_tenant_audit.contracts import contract_schema_manifest
 from azure_tenant_audit.guarded_io import (
@@ -52,7 +55,7 @@ from .command_runner import run_cli_command
 from .features import response_disabled_message, response_enabled
 from .mcp_paths import McpPathError, mcp_root
 from .mcp_registry import build_fastmcp_server, iter_tool_specs, register_fastmcp_tools
-from .mcp_text import SERVER_INSTRUCTIONS
+from .mcp_text import SERVER_INSTRUCTIONS, shape_text
 from .rules import list_rule_inventory
 from .run_bundle import RunBundle
 from .setup_guide import build_setup_guide
@@ -1150,6 +1153,29 @@ def _install_shutdown_handlers() -> None:
     install_signal_stop(("SIGTERM", "SIGHUP"))
 
 
+_NOT_FOUND_HINT = ("pass the run folder as the task or an earlier result named it (run_dir or run_dir_ref), "
+                   "without adding a folder prefix such as runs/")
+_NOT_FOUND_SHOWN_MAX = 200
+
+
+def _bind_tool_run(context: Any, path: str) -> None:
+    """Bind a run argument; a well-formed in-root path with no run behind it is answered as not found (the caller's
+    own root-relative spelling, shaped), every other refusal as before. A spelling that shaping would change, or
+    that does not sit under the MCP root, keeps the ordinary refusal."""
+    try:
+        shown = os.path.relpath(path, mcp_root())
+    except (ValueError, McpPathError):
+        shown = ""
+    shown = Path(shown).as_posix() if shown else ""
+    plain = (shown not in ("", ".", "..") and not shown.startswith("../") and shape_text(shown) == shown
+             and not any(unicodedata.category(char).startswith("C") for char in shown)
+             and "[host path]" not in shown and len(shown) <= _NOT_FOUND_SHOWN_MAX)
+    if not plain:
+        context.bind_run(path)
+        return
+    bind_run_or_not_found(context, path, shown, _NOT_FOUND_HINT)
+
+
 def _guard_tool(handler):
     signature = inspect.signature(handler)
 
@@ -1163,7 +1189,7 @@ def _guard_tool(handler):
                 paths = value if isinstance(value, (list, tuple)) else [value]
                 for path in paths:
                     if isinstance(path, str) and path:
-                        context.bind_run(path)
+                        _bind_tool_run(context, path)
             for name, field in (("input_path", "input"), ("assessment_paths", "assessment"),
                                 ("sample_path", "sample"), ("config_path", "config")):
                 if name not in bound.arguments:

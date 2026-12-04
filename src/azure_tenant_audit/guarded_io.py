@@ -48,7 +48,29 @@ class UnsafeRunFileError(OSError):
         super().__init__(f"Refusing {self.field}: unsafe input.")
 
 
-UNSUPPORTED_PLATFORM_MESSAGE = "Auditex needs Linux, macOS or WSL2; native Windows is not supported yet."
+RUN_NOT_FOUND_REASON = "not_found"
+RUN_NOT_FOUND_CODE = "run_not_found"
+
+
+class RunNotFoundError(UnsafeRunFileError):
+    """A well-formed run path names nothing: the caller's own spelling (``shown``, which the caller has already
+    confined to its root and shaped) is the only path in the message, and no host path or other existence is named.
+    ``reason`` is ``not_found``; the message carries ``run_not_found``. Every other refusal keeps its fixed text."""
+
+    def __init__(self, shown: str, hint: str = "") -> None:
+        super().__init__("run", reason=RUN_NOT_FOUND_REASON)
+        self.shown = shown
+        self.hint = hint
+        self.args = (f"No run at {shown} ({RUN_NOT_FOUND_CODE})" + (f"; {hint}" if hint else "."),)
+
+    def __str__(self) -> str:
+        return self.args[0]
+
+    def __reduce__(self):
+        return type(self), (self.shown, self.hint)
+
+
+UNSUPPORTED_PLATFORM_MESSAGE ="Auditex needs Linux, macOS or WSL2; native Windows is not supported yet."
 
 
 class UnsupportedPlatformError(UnsafeRunFileError):
