@@ -3,10 +3,10 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
-import os
 import sys
 import unicodedata
 from functools import wraps
+from os.path import relpath
 from pathlib import Path
 from typing import Any
 
@@ -1163,7 +1163,7 @@ def _bind_tool_run(context: Any, path: str) -> None:
     own root-relative spelling, shaped), every other refusal as before. A spelling that shaping would change, or
     that does not sit under the MCP root, keeps the ordinary refusal."""
     try:
-        shown = os.path.relpath(path, mcp_root())
+        shown = relpath(path, mcp_root())
     except (ValueError, McpPathError):
         shown = ""
     shown = Path(shown).as_posix() if shown else ""
