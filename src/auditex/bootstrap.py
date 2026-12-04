@@ -313,6 +313,8 @@ def format_doctor_report(report: dict[str, Any]) -> str:
         _format_missing("Exchange ready", readiness.get("exchange_missing") or []),
         _format_missing("Pwsh ready", readiness.get("pwsh_missing") or []),
     ]
+    if exchange.get("advice_message"):
+        lines.append(f"Exchange advice: {exchange['advice_message']}")
     return "\n".join(lines)
 
 

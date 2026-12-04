@@ -115,3 +115,28 @@ def test_build_doctor_report_never_needs_a_sign_in_tool(monkeypatch) -> None:
     assert report["readiness"]["core_ready"] is True
     assert report["readiness"]["core_missing"] == []
     assert report["readiness"]["exchange_ready"] is True
+
+
+def test_exchange_doctor_reports_advice_without_affecting_readiness(monkeypatch):
+    from types import SimpleNamespace
+
+    from auditex import auth_runtime
+
+    FakeDoctorToolchain().install(monkeypatch, bootstrap)
+    monkeypatch.setattr(auth_runtime.shutil, 'which', lambda _: '/usr/bin/pwsh')
+    commands = []
+    def run(command, **kwargs):
+        commands.append(command)
+        return SimpleNamespace(returncode=0, stdout=json.dumps({
+            'Name': 'ExchangeOnlineManagement', 'Version': '3.10.1', 'PowerShellVersion': '7.4.0',
+        }), stderr='')
+    monkeypatch.setattr(auth_runtime.subprocess, 'run', run)
+    monkeypatch.setattr(bootstrap, 'exchange_module_status', auth_runtime.exchange_module_status)
+    report = bootstrap.build_doctor_report()
+    assert report['exchange_module']['module_version'] == '3.10.1'
+    assert report['exchange_module']['powershell_version'] == '7.4.0'
+    assert report['exchange_module']['advice'] == 'powershell_upgrade'
+    assert report['readiness']['exchange_ready'] is True
+    assert 'PowerShell 7.6' in bootstrap.format_doctor_report(report)
+    assert 'Sort-Object Version -Descending' in commands[0][-1]
+    assert 'Install-Module' not in commands[0][-1] and 'Update-Module' not in commands[0][-1]

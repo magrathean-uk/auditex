@@ -212,6 +212,55 @@ def _toolchain_row(
     return row
 
 
+# Local metadata only. Sorting happens in PowerShell, where Version is a numeric System.Version.
+EXCHANGE_METADATA_COMMAND = (
+    "$m = Get-Module -ListAvailable ExchangeOnlineManagement | Sort-Object Version -Descending | "
+    "Select-Object -First 1; "
+    "@{Name = $m.Name; Version = if ($m) { $m.Version.ToString() } else { $null }; "
+    "PowerShellVersion = $PSVersionTable.PSVersion.ToString()} | ConvertTo-Json -Compress"
+)
+
+
+def _read_version(value: object) -> tuple[tuple[int, ...], bool] | None:
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"(\d+(?:\.\d+){1,3})(?:-([0-9A-Za-z][0-9A-Za-z.-]*))?", value.strip())
+    if not match:
+        return None
+    parts = tuple(int(part) for part in match.group(1).split("."))
+    return (parts + (0,) * (4 - len(parts)), bool(match.group(2)))
+
+
+def exchange_version_advice(module_version: object, powershell_version: object, *, absent: bool = False) -> tuple[str, str]:
+    if absent:
+        return "absent", "ExchangeOnlineManagement is absent; install it for Exchange probes."
+    module = _read_version(module_version)
+    ps = _read_version(powershell_version)
+    if module is None:
+        return "unknown", "ExchangeOnlineManagement version is unknown; check the installed version."
+    if module[0] < (3, 10, 1, 0) or (module[0] == (3, 10, 1, 0) and module[1]):
+        return "upgrade", ("Microsoft recommends ExchangeOnlineManagement 3.10.1; enforcement is planned from "
+                           "31 March 2027 and older versions may fail in certain interactive logons.")
+    if ps is None:
+        return "unknown", "PowerShell version is unknown; check compatibility with ExchangeOnlineManagement."
+    if module[0] >= (3, 10, 0, 0) and ps[0][0] == 7 and (ps[0] < (7, 6, 0, 0) or (ps[0] == (7, 6, 0, 0) and ps[1])):
+        return "powershell_upgrade", "ExchangeOnlineManagement 3.10.x needs PowerShell 7.6 or later on PowerShell 7."
+    return "current", "ExchangeOnlineManagement and PowerShell versions meet the current readiness advice."
+
+
+def exchange_metadata(stdout: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(stdout)
+    except (ValueError, TypeError):
+        payload = None
+    payload = payload if isinstance(payload, dict) else {}
+    module = payload.get("Version")
+    powershell = payload.get("PowerShellVersion")
+    absent = bool(payload) and payload.get("Name") is None and module is None
+    advice, message = exchange_version_advice(module, powershell, absent=absent)
+    return {"module_version": module, "powershell_version": powershell, "advice": advice, "advice_message": message}
+
+
 def _probe_toolchain_statuses(
     *,
     include_response: bool = False,
@@ -238,10 +287,11 @@ def _probe_toolchain_statuses(
             "-NoLogo",
             "-NoProfile",
             "-Command",
-            "Get-Module -ListAvailable ExchangeOnlineManagement | Select-Object -First 1 Name,Version | ConvertTo-Json -Compress",
+            EXCHANGE_METADATA_COMMAND,
         ]
         code, stdout, stderr = _subprocess_probe(module_command)
-        if code == 0 and stdout.strip() and stdout.strip() != "null":
+        metadata = exchange_metadata(stdout)
+        if code == 0 and stdout.strip() and stdout.strip() != "null" and metadata["advice"] != "absent":
             results.append(
                 _toolchain_row(
                     name="exchange_online_module",
@@ -249,7 +299,7 @@ def _probe_toolchain_statuses(
                     status="supported",
                     message="ExchangeOnlineManagement module is installed.",
                     command=" ".join([Path(pwsh_exe).name, *module_command[1:]]),
-                    details={"stdout": stdout.strip()},
+                    details={"stdout": stdout.strip(), **metadata},
                 )
             )
         else:
@@ -262,6 +312,7 @@ def _probe_toolchain_statuses(
                     command=" ".join([Path(pwsh_exe).name, *module_command[1:]]),
                     error_class="command_timeout" if code is None else "module_not_found",
                     error=_module_lookup_error((stderr or stdout).strip()) or f"return_code:{code}",
+                    details=metadata,
                 )
             )
     else:
@@ -272,6 +323,7 @@ def _probe_toolchain_statuses(
                 status="blocked",
                 message="ExchangeOnlineManagement module cannot be checked without PowerShell.",
                 error_class="command_not_found",
+                details=exchange_metadata(""),
             )
         )
 
