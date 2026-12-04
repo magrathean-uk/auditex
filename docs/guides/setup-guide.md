@@ -18,6 +18,8 @@ selection. Power Platform and Power BI remain opt-in.
 A default run opens an Exchange Online PowerShell session for read-only
 `Get-*` policy reads, with an Exchange token minted silently from the reader app's
 certificate. Each fresh PowerShell process cannot inherit an operator's session.
+`auditex doctor` and the probe report the highest installed ExchangeOnlineManagement version and the local PowerShell version. Microsoft recommends upgrading to 3.10.1 and plans enforcement from 31 March 2027; older versions may fail in certain interactive logons. ExchangeOnlineManagement 3.10.x on PowerShell 7 needs PowerShell 7.6 or later. This is readiness advice and does not change the existing collection compatibility floor. See the [Exchange Team announcement](https://techcommunity.microsoft.com/blog/exchange/action-required-upgrade-exchangeonlinemanagement-powershell-module-to-version-3-/4561418).
+
 Install `pwsh` and `ExchangeOnlineManagement`; the app's `Exchange.ManageAsApp`
 permission and the Global Reader role are in [Reader app permissions](reader-app-permissions.md).
 `Exchange.ManageAsApp` is a write-capable-named permission used read-only. Its blast radius is

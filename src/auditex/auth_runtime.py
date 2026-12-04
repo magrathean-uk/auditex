@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from azure_tenant_audit.probe import EXCHANGE_METADATA_COMMAND, exchange_metadata
 from azure_tenant_audit.secret_hygiene import redact_output
 
 JsonCommand = Callable[[list[str]], dict[str, Any]]
@@ -91,6 +92,7 @@ def exchange_module_status() -> dict[str, Any]:
             "status": "blocked",
             "error_class": "command_not_found",
             "error": "pwsh not installed",
+            **exchange_metadata(""),
         }
     try:
         completed = subprocess.run(
@@ -99,8 +101,7 @@ def exchange_module_status() -> dict[str, Any]:
                 "-NoLogo",
                 "-NoProfile",
                 "-Command",
-                "Get-Module -ListAvailable ExchangeOnlineManagement | "
-                "Select-Object -First 1 Name,Version | ConvertTo-Json -Compress",
+                EXCHANGE_METADATA_COMMAND,
             ],
             text=True,
             capture_output=True,
@@ -113,10 +114,12 @@ def exchange_module_status() -> dict[str, Any]:
             "pwsh_path": pwsh_exe,
             "error_class": "command_timeout",
             "error": f"command_timeout:{COMMAND_TIMEOUT_SECONDS}s",
+            **exchange_metadata(""),
         }
     stdout = (completed.stdout or "").strip()
     stderr = (completed.stderr or "").strip()
-    if completed.returncode == 0 and stdout and stdout != "null":
+    metadata = exchange_metadata(stdout)
+    if completed.returncode == 0 and stdout and stdout != "null" and metadata["advice"] != "absent":
         payload: dict[str, Any] | None = None
         try:
             decoded = json.loads(stdout)
@@ -128,13 +131,14 @@ def exchange_module_status() -> dict[str, Any]:
             "status": "supported",
             "pwsh_path": pwsh_exe,
             "module_name": (payload or {}).get("Name") or "ExchangeOnlineManagement",
-            "module_version": (payload or {}).get("Version"),
+            **metadata,
         }
     return {
         "status": "blocked",
         "pwsh_path": pwsh_exe,
         "error_class": "module_not_found",
         "error": redact_output(stderr or stdout) or f"return_code:{completed.returncode}",
+        **metadata,
     }
 
 

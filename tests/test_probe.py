@@ -396,3 +396,63 @@ def test_probe_prints_selected_activity_before_toolchain_or_tenant_reads(tmp_pat
         tenant_name='constructed', tenant_id='constructed', output_dir=tmp_path,
         mode='app', surface=surface,
     )) == 1  # A missing certificate stops the probe after its notices.
+
+@pytest.mark.parametrize(('module', 'powershell', 'advice'), [
+    (None, '7.6.0', 'absent'),
+    ('3.5.0', '7.6.0', 'upgrade'),
+    ('3.9.2', '7.6.0', 'upgrade'),
+    ('3.10.1', '7.6.0', 'current'),
+    ('3.11.0', '7.6.0', 'current'),
+    ('3.10.1-preview1', '7.6.0', 'upgrade'),
+    ('garbage', '7.6.0', 'unknown'),
+    ('3.10.1', '7.4.0', 'powershell_upgrade'),
+    ('3.10.1', 'garbage', 'unknown'),
+])
+def test_exchange_readiness_advice(monkeypatch, module, powershell, advice):
+    from azure_tenant_audit import probe
+
+    commands = []
+    monkeypatch.setattr(probe.shutil, 'which', lambda _: '/usr/bin/pwsh')
+    def run(command):
+        commands.append(command)
+        return 0, json.dumps({'Name': 'ExchangeOnlineManagement' if module else None,
+                              'Version': module, 'PowerShellVersion': powershell}), ''
+    monkeypatch.setattr(probe, '_subprocess_probe', run)
+    row = probe._probe_toolchain_statuses()[1]
+    assert row['details']['module_version'] == module
+    assert row['details']['powershell_version'] == powershell
+    assert row['details']['advice'] == advice
+    if advice == 'upgrade':
+        assert '31 March 2027' in row['details']['advice_message']
+    if advice == 'powershell_upgrade':
+        assert 'PowerShell 7.6' in row['details']['advice_message']
+    assert row['status'] == ('blocked' if module is None else 'supported')
+    command = commands[0][-1]
+    assert 'Sort-Object Version -Descending' in command
+    assert 'Install-Module' not in command and 'Update-Module' not in command
+
+
+def test_exchange_readiness_without_pwsh(monkeypatch):
+    from azure_tenant_audit import probe
+    monkeypatch.setattr(probe.shutil, 'which', lambda _: None)
+    row = probe._probe_toolchain_statuses()[1]
+    assert row['details']['advice'] == 'unknown'
+
+
+def test_exchange_lookup_sorts_versions_before_selecting_first(monkeypatch):
+    from azure_tenant_audit import probe
+
+    installed = ["3.5.0", "3.11.0", "3.9.2", "3.10.1"]
+    monkeypatch.setattr(probe.shutil, "which", lambda _: "/usr/bin/pwsh")
+
+    def run(command):
+        script = command[-1]
+        assert script.index("Sort-Object Version -Descending") < script.index("Select-Object -First 1")
+        highest = max(installed, key=lambda value: tuple(map(int, value.split("."))))
+        return 0, json.dumps({"Name": "ExchangeOnlineManagement", "Version": highest,
+                              "PowerShellVersion": "7.6.0"}), ""
+
+    monkeypatch.setattr(probe, "_subprocess_probe", run)
+    row = probe._probe_toolchain_statuses()[1]
+    assert row["details"]["module_version"] == "3.11.0"
+    assert row["details"]["advice"] == "current"

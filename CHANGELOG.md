@@ -7,6 +7,8 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+- Report local ExchangeOnlineManagement and PowerShell versions with Microsoft upgrade readiness advice.
+
 ### Changed
 
 - MCP run arguments: a well-formed path under the MCP root that holds no run is answered `No run at <path>
