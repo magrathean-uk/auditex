@@ -94,9 +94,28 @@ def test_a_plain_file_where_a_run_folder_was_named_is_not_found(root: Path) -> N
     assert "No run at notes.txt (run_not_found)" in text
 
 
+def _present_run(root: Path, name: str) -> None:
+    run = root / name
+    run.mkdir(mode=0o700)
+    (run / "run-manifest.json").write_text("{}", encoding="utf-8")
+
+
 def test_a_missing_second_run_is_named_by_its_own_spelling(root: Path) -> None:
-    failed, text = _call("auditex_compare_runs", "nowhere/b")
-    assert failed and "No run at nowhere/b (run_not_found)" in text
+    _present_run(root, "first-run")
+    result = client.call(client.server(), "auditex_diff_runs", {"run_a": "first-run", "run_b": "nowhere/b"})
+    text = client.text(result)
+    assert result.isError and "No run at nowhere/b (run_not_found)" in text, text
+    assert "first-run" not in text.split("No run at", 1)[1].split(";", 1)[0]
+
+
+def test_a_missing_later_item_of_a_run_dirs_list_is_named_by_its_own_spelling(root: Path) -> None:
+    _present_run(root, "first-run")
+    _present_run(root, "second-run")
+    result = client.call(client.server(), "auditex_compare_runs",
+                         {"run_dirs": ["first-run", "second-run", "nowhere/third"]})
+    text = client.text(result)
+    assert result.isError and "No run at nowhere/third (run_not_found)" in text, text
+    assert "No run at first-run" not in text and "No run at second-run" not in text
 
 
 def test_an_exotic_but_shaped_spelling_is_echoed_unchanged(root: Path) -> None:
