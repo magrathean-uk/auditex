@@ -982,6 +982,15 @@ SCUBA_READ_SECTIONS = {
 }
 # Streams read by a pinned Reports event collector (the breach sweep shares the setting-events read and window logic).
 EVENT_STREAM_COLLECTORS = frozenset({"google_setting_events", "google_breach_events"})
+def token_authorize_vocabulary() -> tuple[str, str, frozenset[str]]:
+    """Pin the distinct Reports token application for a future bounded read, not the admin stream.
+
+    https://developers.google.com/workspace/admin/reports/v1/appendix/activity/token#authorize
+    These are request and parameter values, not output field names.
+    """
+    return "token", "authorize", frozenset({"client_id", "app_name", "scope"})
+
+
 # Parameters kept per breach event (Reports API admin event reference). Everything else is dropped on read.
 _BREACH_EVENT_PARAMETERS = {
     "AUTHORIZE_API_CLIENT_ACCESS": frozenset({"API_CLIENT_NAME", "API_SCOPES"}),
