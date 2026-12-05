@@ -19,6 +19,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ..application_audit import (
+    application_audit_activity,
+    minimise_application_audit_row,
+)
 from ..capability_gate import _sku_is_active
 from ..conditional_access_audit import is_ca_update, minimise_ca_audit_row
 from ..resources import resolve_resource_path
@@ -66,7 +70,9 @@ KNOWN_SECTIONS: dict[str, frozenset[str]] = {
 }
 
 RuleFunction = Callable[..., list[dict[str, Any]]]
+CoverageCheck = Callable[..., tuple[dict[str, str], dict[str, str]]]
 _REGISTRY: dict[str, list[RuleFunction]] = {provider: [] for provider in PROVIDERS}
+_COVERAGE_CHECKS: dict[str, list[CoverageCheck]] = {provider: [] for provider in PROVIDERS}
 
 
 def window_days(source: Any = None) -> int:
@@ -99,6 +105,17 @@ def register(rule_fn: RuleFunction, *, provider: str = "m365") -> RuleFunction:
     if rule_fn not in _REGISTRY[provider]:
         _REGISTRY[provider].append(rule_fn)
     return rule_fn
+
+
+def register_coverage(check: CoverageCheck, *, provider: str = "m365") -> CoverageCheck:
+    """Register a report check returning per-rule gaps and partials for the snapshot, window_days and now."""
+    if check not in _COVERAGE_CHECKS[provider]:
+        _COVERAGE_CHECKS[provider].append(check)
+    return check
+
+
+def coverage_checks(provider: str) -> tuple[CoverageCheck, ...]:
+    return tuple(_COVERAGE_CHECKS[provider])
 
 
 def run_rules(
@@ -226,7 +243,7 @@ def entra_retention_days(licensing: Any) -> int:
 
 
 # Only domain authentication and federation properties retain old and new text values. Conditional Access changes
-# retain projected exclusion IDs instead. Other modified properties can carry secrets or content.
+# and application audit changes retain projections instead. Other modified properties can carry secrets or content.
 BREACH_AUDIT_VALUE_PROPERTIES = frozenset(
     {
         "authenticationtype",
@@ -244,7 +261,7 @@ def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
 
     Kept: id, time, activity name, category, result, the initiator's ids, each target's id and its modified property
     names, and old/new values only for :data:`BREACH_AUDIT_VALUE_PROPERTIES` (cut to :data:`BREACH_AUDIT_VALUE_LIMIT`).
-    Conditional Access updates retain only event metadata and per-target exclusion diffs.
+    Conditional Access and application changes retain only event metadata and their per-target projections.
     Dropped: user principal names, display names, IP addresses, additional details and every other value. Applied
     before the raw write, so raw evidence and the offline sample copy never hold more than the normalised section.
     """
@@ -252,6 +269,8 @@ def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
         return None
     if is_ca_update(item.get("activityDisplayName")):
         return minimise_ca_audit_row(item)
+    if (activity := application_audit_activity(item.get("activityDisplayName"))) is not None:
+        return minimise_application_audit_row(item, activity)
     out: dict[str, Any] = {
         key: item[key]
         for key in ("id", "activityDateTime", "activityDisplayName", "category", "result")

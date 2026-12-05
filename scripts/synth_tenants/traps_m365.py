@@ -10,8 +10,23 @@ from datetime import timedelta
 from typing import Any
 
 from .core import iso, new_guid
-from .m365 import Tenant, add_app, add_domain, message_rule, password_credential
-from .plants_m365 import HIGH_RISK_DELEGATED, ca_exclusion_change
+from .m365 import (
+    ACTIVITY_UPDATE_APP,
+    ACTIVITY_UPDATE_SP,
+    Tenant,
+    add_app,
+    add_domain,
+    audit_event,
+    message_rule,
+    password_credential,
+)
+from .plants_m365 import (
+    HIGH_RISK_DELEGATED,
+    ca_exclusion_change,
+    consent_event,
+    federated_credential,
+    federation_event,
+)
 
 
 def _trap(t: Tenant, name: str, signal: str, rule_ids: list[str], object_ids: list[str], *, expected_severity: str | None = None) -> None:
@@ -92,6 +107,29 @@ def trap_unparsable_ca_exclusion(t: Tenant) -> None:
     _trap(t, "unparsable_ca_exclusion", "m365.ca_exclusion", ["breach.ca_exclusion_recent"], [policy["id"]], expected_severity="medium")
 
 
+def trap_old_consent(t: Tenant) -> None:
+    ref = add_app(t, "Established consent integration")
+    # Replay a saved span wider than the 30-day rule window so the rule sees the old event.
+    t.audit_window_days = t.audit_retention_days = 31
+    consent_event(t, ref, t.old(30.1, 30.9), "Mail.Send")
+    _trap(t, "old_consent", "m365.consent_grant", ["breach.consent_granted_recent"], [ref.sp_id])
+
+
+def trap_app_certificate_update(t: Tenant) -> None:
+    ref = add_app(t, "Certificate rotation integration")
+    audit_event(t, ACTIVITY_UPDATE_APP, t.recent(), {
+        "id": ref.object_id, "modifiedProperties": [{"displayName": "KeyDescription"}],
+    }, category="ApplicationManagement")
+    _trap(t, "app_certificate_update", "m365.app_credential", ["breach.federated_credential_added"], [ref.object_id])
+
+
+def trap_federated_credential_removed(t: Tenant) -> None:
+    ref = add_app(t, "Retired build integration")
+    credential = federated_credential(t)
+    federation_event(t, ACTIVITY_UPDATE_SP, ref.sp_id, [credential], [])
+    _trap(t, "federated_credential_removed", "m365.app_credential", ["breach.federated_credential_added"], [credential["Id"]])
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "rotation": trap_rotation,
     "internal_forward": trap_internal_forward,
@@ -101,4 +139,7 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "tidy_rule": trap_tidy_rule,
     "old_ca_exclusion": trap_old_ca_exclusion,
     "unparsable_ca_exclusion": trap_unparsable_ca_exclusion,
+    "old_consent": trap_old_consent,
+    "app_certificate_update": trap_app_certificate_update,
+    "federated_credential_removed": trap_federated_credential_removed,
 }

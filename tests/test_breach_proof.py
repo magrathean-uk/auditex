@@ -54,6 +54,8 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
     assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == 0
     assert totals["by_kind"] == {"clean": 2, "gap": 4, "single": 9, "trap": 6}
     assert report["signals"]["m365.ca_exclusion"] == {"planted": 3, "found": 3, "missed": 0, "found_rate": 1.0}
+    assert report["signals"]["m365.app_credential"] == {"planted": 3, "found": 3, "missed": 0, "found_rate": 1.0}
+    assert report["signals"]["m365.consent_grant"] == {"planted": 3, "found": 3, "missed": 0, "found_rate": 1.0}
     assert set(report["signals"]) == WAVE1 and all(row["planted"] >= 1 and row["missed"] == 0 for row in report["signals"].values())
     assert report["gaps"] and all(set(reads) <= {"partial", "not_assessed"} for reads in report["gaps"].values())
     assert not any(report["problems"].values())

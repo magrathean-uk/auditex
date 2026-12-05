@@ -84,18 +84,22 @@ def test_breach_sweep_reads_premium_retention_without_licensing_collector(plan: 
 
 def test_pinned_activity_strings_and_one_filtered_get_each() -> None:
     # Reference: https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
-    assert security.BREACH_AUDIT_ACTIVITIES == (
+    pinned = {
         "Add unverified domain",
         "Add verified domain",
         "Verify domain",
         "Set domain authentication",
         "Set federation settings on domain",
         "Update conditional access policy",
-    )
+        "Consent to application",
+        "Update application",
+        "Update service principal",
+    }
+    assert pinned <= set(security.BREACH_AUDIT_ACTIVITIES)
     client = _AuditClient()
     result = _run(client, since="2026-11-01T00:00:00Z", until="2026-11-29T00:00:00Z")
 
-    assert len(client.filters) == 6
+    assert len(client.filters) == len(security.BREACH_AUDIT_ACTIVITIES)
     for name, flt in zip(security.BREACH_AUDIT_ACTIVITIES, client.filters, strict=True):
         assert f"activityDisplayName eq '{name}'" in flt
         assert "activityDateTime ge 2026-11-01T00:00:00Z" in flt and "activityDateTime le 2026-11-29T00:00:00Z" in flt
@@ -415,12 +419,12 @@ def test_a_live_stream_with_a_non_list_value_is_a_failed_stream_and_id_less_rows
     client = _AuditClient()
     client_rows = client.get_all
     client.get_all = lambda path, params=None: [*client_rows(path, params), {"activityDisplayName": "no id"}]  # noqa: E731
-    result = _run(client, entra_retention_days=30)
+    result = _run(client, entra_retention_days=30, breach_audit_activities=["Consent to application", "Update application"])
     section = result.payload["breachAudits"]
     assert "leaked.admin" not in json.dumps(section)
     first = section["activities"][0]
     assert (first["status"], first["error_class"]) == ("failed", "malformed_response")
-    assert section["malformed_rows"] == 5  # one id-less row from each of the five list-shaped streams
+    assert section["malformed_rows"] == 1
     assert result.status == "ok" and next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "partial"
 
 

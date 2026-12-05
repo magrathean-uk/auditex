@@ -41,6 +41,10 @@ import re
 import sys
 from typing import Any, Literal
 
+from .application_audit import (
+    application_audit_activity,
+    minimise_application_audit_row,
+)
 from .collection_gaps import REASON_UNKNOWN, TRUNCATION_REASONS, section_was_cut
 from .conditional_access_audit import is_ca_update, minimise_ca_audit_row
 from .google_policy_schema import (
@@ -598,6 +602,8 @@ def minimise_user_text(value: Any) -> Any:
         return value
     if is_ca_update(value.get("activityDisplayName")):
         return minimise_ca_audit_row(value)
+    if (activity := application_audit_activity(value.get("activityDisplayName"))) is not None:
+        return minimise_application_audit_row(value, activity)
     result = {key: minimise_user_text(item) for key, item in value.items()}
     if "enableAutoReply" in result:
         result = strip_text_fields(result, VACATION_TEXT_FIELDS, keep_presence=False)

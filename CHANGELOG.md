@@ -13,6 +13,9 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
   advice (ExchangeOnlineManagement 3.10.1 recommended; 3.10.x on PowerShell 7 needs 7.6 or later). Advisory only: it
   never blocks a probe or changes collection.
 
+- Breach sweep detects recent application consents and federated identity credential additions in Entra audit logs.
+  Saved evidence keeps application IDs, permission names, credential IDs and issuer hosts.
+
 ### Changed
 
 - Doctor JSON `exchange_module.module_version` is now the version string (for example `"3.10.1"`) instead of the

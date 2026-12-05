@@ -13,13 +13,17 @@ from typing import Any
 from .core import iso, new_guid
 from .m365 import (
     ACTIVITY_ADD_DOMAIN,
+    ACTIVITY_CONSENT,
     ACTIVITY_SET_AUTH,
     ACTIVITY_SET_FEDERATION,
+    ACTIVITY_UPDATE_APP,
     ACTIVITY_UPDATE_CA,
+    ACTIVITY_UPDATE_SP,
     ACTIVITY_VERIFY_DOMAIN,
     MICROSOFT_TENANT_IDS,
     RETENTION_FREE_DAYS,
     TIER0_ROLES,
+    AppRef,
     Tenant,
     add_app,
     add_domain,
@@ -28,7 +32,7 @@ from .m365 import (
     password_credential,
 )
 
-# Every new wave 1 rule id of the M365 breach signals (plan section 2). Mapped hygiene rules are not listed.
+# Every active M365 breach rule id. Mapped hygiene rules are not listed.
 BREACH_RULE_IDS = (
     "breach.first_party_sp_credential",
     "breach.sp_credential_added",
@@ -39,6 +43,8 @@ BREACH_RULE_IDS = (
     "breach.domain_federation_changed",
     "breach.domain_added_recent",
     "breach.ca_exclusion_recent",
+    "breach.consent_granted_recent",
+    "breach.federated_credential_added",
 )
 
 HIGH_RISK_DELEGATED = ("Mail.ReadWrite", "Mail.Send", "Directory.ReadWrite.All", "full_access_as_user", "EWS.AccessAsUser.All")
@@ -74,6 +80,7 @@ def plant_app_credential(t: Tenant) -> None:
                       app_creds=[password_credential(t, "primary", t.old(100, 500), t.later(90, 600)), new],
                       roles=[(role, TIER0_ROLES[role])])
         _plant(t, signal, kind, ["breach.privileged_app_credential_added"], [ref.object_id, new["key_id"]])
+    plant_federated_credential(t)
 
 
 def plant_consent_grant(t: Tenant) -> None:
@@ -88,6 +95,7 @@ def plant_consent_grant(t: Tenant) -> None:
         grant.update(consentType="Principal", principalId=t.rng.choice(t.regular_users())["id"])
     t.grants.append(grant)
     _plant(t, "m365.consent_grant", "unverified_high_scope", ["breach.unverified_app_high_scope_consent"], [ref.sp_id, grant_id])
+    plant_recent_consent(t)
 
 
 def plant_mail_forwarding_rule(t: Tenant) -> None:
@@ -211,3 +219,56 @@ def apply_gap(t: Tenant, signal: str) -> None:
         t.dropped_collectors.append(collector)
         status, reason = "not_assessed", "collector_not_run"
     t.labels.gaps.append({"signal": signal, "mode": mode, "status": status, "reason": reason})
+
+
+def consent_event(t: Tenant, ref: AppRef, when: datetime, scopes: str) -> dict[str, Any]:
+    value = (
+        f"[] => [[Id: synthetic-grant, ClientId: {ref.sp_id}, PrincipalId: , ResourceId: {t.graph_sp_id}, "
+        f"ConsentType: AllPrincipals, Scope: {scopes}, CreatedDateTime: , LastModifiedDateTime ]]; "
+    )
+    event = audit_event(t, ACTIVITY_CONSENT, when, {
+        "id": ref.sp_id,
+        "type": "ServicePrincipal",
+        "modifiedProperties": [{"displayName": "ConsentAction.Permissions", "oldValue": None, "newValue": json.dumps(value)}],
+    }, category="ApplicationManagement")
+    event["additionalDetails"] = [{"key": "AppId", "value": ref.app_id}]
+    return event
+
+
+def plant_recent_consent(t: Tenant) -> None:
+    for scope, severity in (("User.Read Mail.Send", "high"), ("User.Read", "medium")):
+        ref = add_app(t, "New consent integration")
+        consent_event(t, ref, t.recent(), scope)
+        label = _plant(t, "m365.consent_grant", f"recent_consent_{severity}", ["breach.consent_granted_recent"], [ref.sp_id])
+        label["severity"] = severity
+
+
+def federated_credential(t: Tenant) -> dict[str, Any]:
+    credential_id = new_guid(t.rng)
+    return {
+        "Id": credential_id, "Issuer": "https://workloads.example/oidc", "Subject": f"synthetic:workload:{credential_id}",
+        "Name": f"build-workload-{credential_id}", "Audiences": ["api://AzureADTokenExchange"],
+    }
+
+
+def federation_event(
+    t: Tenant, activity: str, object_id: str, old: list[dict[str, Any]], new: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return audit_event(t, activity, t.recent(), {
+        "id": object_id,
+        "modifiedProperties": [{"displayName": "FederatedIdentityCredentials", "oldValue": json.dumps(old), "newValue": json.dumps(new)}],
+    }, category="ApplicationManagement")
+
+
+def plant_federated_credential(t: Tenant) -> None:
+    role = "RoleManagement.ReadWrite.Directory"
+    privileged = add_app(t, "Directory automation workload", roles=[(role, TIER0_ROLES[role])])
+    ordinary = add_app(t, "Build reporting workload")
+    for activity, target, severity in (
+        (ACTIVITY_UPDATE_APP, privileged.object_id, "high"),
+        (ACTIVITY_UPDATE_SP, ordinary.sp_id, "medium"),
+    ):
+        old, new = federated_credential(t), federated_credential(t)
+        federation_event(t, activity, target, [old], [old, new])
+        label = _plant(t, "m365.app_credential", f"federated_credential_{severity}", ["breach.federated_credential_added"], [new["Id"]])
+        label["severity"] = severity

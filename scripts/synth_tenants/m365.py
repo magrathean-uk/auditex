@@ -76,12 +76,15 @@ ACTIVITY_VERIFY_DOMAIN = "Verify domain"
 ACTIVITY_SET_AUTH = "Set domain authentication"
 ACTIVITY_SET_FEDERATION = "Set federation settings on domain"
 ACTIVITY_UPDATE_CA = "Update conditional access policy"
+ACTIVITY_CONSENT = "Consent to application"
+ACTIVITY_UPDATE_APP = "Update application"
+ACTIVITY_UPDATE_SP = "Update service principal"
 # Pinned directory-audit activity names the collector reads, one stream each (configs/breach-signals.json).
 AUDIT_STREAMS = (ACTIVITY_ADD_DOMAIN, "Add verified domain", ACTIVITY_VERIFY_DOMAIN, ACTIVITY_SET_AUTH, ACTIVITY_SET_FEDERATION,
-                 ACTIVITY_UPDATE_CA)
-# Domain fixtures keep the collector's properties. The CA fixture supplies Graph's JSON to exercise replay minimisation.
+                 ACTIVITY_UPDATE_CA, ACTIVITY_CONSENT, ACTIVITY_UPDATE_APP, ACTIVITY_UPDATE_SP)
+# Domain fixtures keep the collector's properties. Audit diffs also supply Graph's input to exercise replay minimisation.
 _AUDIT_VALUE_PROPERTIES = {"authenticationtype", "issueruri", "passivelogonuri", "activelogonuri", "federationbrandname",
-                           "conditionalaccesspolicy"}
+                           "conditionalaccesspolicy", "consentaction.permissions", "federatedidentitycredentials"}
 RETENTION_PREMIUM_DAYS = 30
 RETENTION_FREE_DAYS = 7
 
@@ -271,7 +274,7 @@ def audit_event(
     t: Tenant, activity: str, when: datetime, target: dict[str, Any], *, category: str = "DomainManagement"
 ) -> dict[str, Any]:
     admin_id = t.rng.choice(t.admin_ids)
-    # Allowlisted metadata plus the CA policy JSON that offline replay will project onto IDs.
+    # Allowlisted metadata plus values that offline replay projects before writing a bundle.
     properties = [
         {"displayName": prop["displayName"],
          **{key: prop[key] for key in ("oldValue", "newValue")

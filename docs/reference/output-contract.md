@@ -1448,6 +1448,26 @@ bundles keep their current-policy assessment. The [Entra audit activity referenc
 displays `Update Conditional Access policy`. The filter uses `Update conditional access policy`, the spelling used
 in [Microsoft Sentinel’s case-sensitive query](https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20Entra%20ID/Analytic%20Rules/Conditional%20Access%20-%20A%20Conditional%20Access%20usergrouprole%20exclusion%20has%20changed.yaml).
 
+Application audit changes add three filtered activities to the same GET. `Consent to application` projects
+`ConsentAction.Permissions` onto `consent_grants[]` in the normalised event. Each readable grant carries
+`service_principal_id`, `app_id` when supplied and `permission_names` from the new side of the audit transition.
+`Update application` and `Update service principal` project `FederatedIdentityCredentials` onto
+`federated_credential_diffs[]`. A readable diff carries `object_id`, `old_credential_ids` and
+`new_credentials[]` entries with `federated_identity_id` and `issuer_host`. An unrelated update has state `no_change`.
+An unreadable grant or credential diff has state `unparsable`. Raw targets carry the corresponding
+`consent_grant` or `federated_credential_diff` object. The raw and normalised evidence retain no actor
+details or original modified property values for these activities.
+
+`breach.consent_granted_recent` raises high when the event's permissions include a High or Critical
+delegated permission from `configs/risky-delegated-permissions.json`, `Mail.Send`, `full_access_as_user`
+or `EWS.AccessAsUser.All`. Other successful in-window consents raise medium. `breach.federated_credential_added`
+compares old and new credential IDs on a successful in-window change. Each new ID raises high when the
+principal holds a known tier-0 directory role or Graph application permission, and medium otherwise.
+An update to the same credential ID or a removal does not raise an addition. The rules require readable
+streams across the requested interval. Rule limits record `audit_span_short:<days>`, `collector_partial` or
+`unparsable` as applicable. See the [Entra activity reference](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities#core-directory)
+and [Sentinel's federated credential audit query](https://github.com/Azure/Azure-Sentinel/blob/master/Hunting%20Queries/AuditLogs/ServicePrincipalFederatedIdentityCredentialAdded.yaml).
+
 ### Collection limits and coverage gaps
 
 Compatibility notes for consumers of earlier bundles:

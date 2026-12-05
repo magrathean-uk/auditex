@@ -1,9 +1,11 @@
-"""Breach sweep rule for high-scope OAuth consent to an unverified application (signal ``m365.consent_grant``).
+"""Breach sweep rules for OAuth consent (signal ``m365.consent_grant``).
 
 Reads ``application_consents`` (delegated grants only) and the client's ``service_principals`` record
 (``verified_publisher_state``, ``app_owner_organization_id``), judged per high-risk grant. Nothing is raised for a
 grant whose client, publisher state or owner tenant was not read, or when this tenant's own id cannot be told: each
 such grant is a coverage gap (:func:`gaps`), never clear.
+
+Recent consents use the bounded directory audit read and its minimised grant scopes.
 """
 from __future__ import annotations
 
@@ -12,11 +14,15 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
+from ..application_audit import CONSENT_ACTIVITY, consent_grant
 from ..resources import resolve_resource_path
-from . import catalogue, register
+from . import catalogue, register, register_coverage
+from ._application_changes import SECTION, audited_changes
+from ._build import finding
 
 SIGNAL_ID = "m365.consent_grant"
 RULE_ID = "breach.unverified_app_high_scope_consent"
+RECENT_RULE_ID = "breach.consent_granted_recent"
 RISKY_PERMISSIONS_PATH = "configs/risky-delegated-permissions.json"
 EXTRA_HIGH_SCOPES = frozenset({"Mail.Send", "full_access_as_user", "EWS.AccessAsUser.All"})
 HIGH_RISK_LEVELS = frozenset({"High", "Critical"})
@@ -156,3 +162,46 @@ def unverified_app_high_scope_consent(snapshot: dict[str, Any], *, now: datetime
             )
         )
     return findings
+
+
+def _recent_consents(
+    snapshot: dict[str, Any], now: datetime | None, window_days: int,
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], str | None]:
+    return audited_changes(
+        snapshot, now=now, window_days=window_days, activities=(CONSENT_ACTIVITY,),
+        field="consent_grants", project=consent_grant,
+    )
+
+
+@register_coverage
+def recent_consent_coverage(
+    snapshot: dict[str, Any], *, now: datetime | None = None, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    _, gap = _recent_consents(snapshot, now, window_days)
+    return ({RECENT_RULE_ID: gap} if gap else {}), {}
+
+
+@register
+def consent_granted_recent(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    changes, _ = _recent_consents(snapshot, now, window_days)
+    if not changes:
+        return []
+    risky = {name.casefold() for name in high_scopes()}
+    findings = {}
+    for event, grant in changes:
+        principal_id = grant["service_principal_id"]
+        scope_names = grant["permission_names"]
+        high_risk = [name for name in scope_names if name.casefold() in risky]
+        finding_id = f"breach:consent_granted_recent:{event['id']}:{principal_id}"
+        findings[finding_id] = finding(
+            finding_id=finding_id,
+            rule_id=RECENT_RULE_ID,
+            severity="high" if high_risk else "medium",
+            title="Application consent granted inside the breach window",
+            collector="security",
+            section=SECTION,
+            record={key: event[key] for key in ("id", "key", "activity_time") if key in event},
+            affected=[principal_id],
+            returned_value={**grant, "high_risk_scopes": high_risk},
+        )
+    return list(findings.values())

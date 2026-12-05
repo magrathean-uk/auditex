@@ -81,6 +81,13 @@ event ID, time, activity, category and result, plus the policy ID and excluded u
 The ordinary directory audit sample and offline replay apply the same projection. Actor details, display names,
 raw policy JSON and other policy settings are discarded. An unreadable diff keeps its `unparsable` state and the
 policy ID when available. Every ID is tenant metadata and belongs in confidential evidence.
+
+The application-consent and federated credential streams use the same existing `AuditLog.Read.All` GET.
+Consent events keep the app ID when supplied, the client service principal ID and permission names.
+Federated credential changes keep the target ID, old credential IDs, and the current credential IDs and
+issuer hosts needed to check for additions. The ordinary audit sample and offline replay apply the same projection.
+The projection discards actor and target names, original values, issuer paths, subjects, claims expressions and
+secret material. An unreadable diff retains its `unparsable` marker.
 The identity collector's user inventory selects `onPremisesImmutableId`, so raw
 `identity.users` chunks hold it for every returned user, up to the 250,000-user
 safety ceiling. Previously only the hybrid collector's first 100 sampled users
