@@ -72,7 +72,8 @@ def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it()
 
     covered = {**kwargs, "normalized_snapshot": _application_audit_snapshot(), "now": AS_OF}
     waived = build_breach_sweep(findings=[_finding("breach.sp_credential_added", "accepted_risk")], **covered)
-    assert _signals(waived)["m365.app_credential"]["status"] == "clear"
+    row = _signals(waived)["m365.app_credential"]
+    assert (row["status"], row["reason"], row["finding_count"], row["limits"]) == ("clear", None, 0, [])
 
 
 def test_missing_or_incomplete_evidence_is_never_clear() -> None:
@@ -111,6 +112,7 @@ AS_OF = datetime(2026, 11, 29, tzinfo=UTC)
 ACTIVITIES = sorted(
     {name for rule in breach.domains.ACTIVITIES.values() for name in rule}
 )
+APP_ACTIVITIES = ["Consent to application", "Update application", "Update service principal"]
 
 
 def _window(*, days: int = 30, retention: int | None = 30, state: str = "read", streams: list[str] | None = None,
@@ -131,8 +133,45 @@ def _window(*, days: int = 30, retention: int | None = 30, state: str = "read", 
 
 
 def _application_audit_snapshot() -> dict:
-    stream_names = ["Consent to application", "Update application", "Update service principal"]
-    return {**M365_SNAPSHOT, "breach_audit_events": _section(_window(streams=stream_names))}
+    return {**M365_SNAPSHOT, "breach_audit_events": _section(_window(streams=APP_ACTIVITIES))}
+
+
+@pytest.mark.parametrize("signal_id", ["m365.consent_grant", "m365.app_credential"])
+@pytest.mark.parametrize(
+    ("days", "retention", "truncated_stream", "expected_consent", "expected_credential"),
+    [
+        (30, 7, None,
+         ("partial", "audit_span_short:7", ["audit_span_short:7", "breach.consent_granted_recent:audit_span_short:7"]),
+         ("partial", "audit_span_short:7", ["audit_span_short:7", "breach.federated_credential_added:audit_span_short:7"])),
+        (3, 30, None,
+         ("partial", "audit_span_short:3", ["audit_span_short:3", "breach.consent_granted_recent:audit_span_short:3"]),
+         ("partial", "audit_span_short:3", ["audit_span_short:3", "breach.federated_credential_added:audit_span_short:3"])),
+        (30, 30, "Update service principal", ("clear", None, []),
+         ("partial", "collector_partial", ["collector_partial", "breach.federated_credential_added:collector_partial"])),
+        (30, 30, "Consent to application",
+         ("partial", "collector_partial", ["collector_partial", "breach.consent_granted_recent:collector_partial"]),
+         ("clear", None, [])),
+    ],
+    ids=["retention-7", "window-3", "service-principal-truncated", "consent-truncated"],
+)
+def test_application_audit_report_requires_complete_rule_coverage(
+    days, retention, truncated_stream, expected_consent, expected_credential, signal_id,
+) -> None:
+    window = _window(days=days, retention=retention, streams=APP_ACTIVITIES)
+    if truncated_stream is not None:
+        window.update(state="partial", collection_truncated=True)
+        stream = next(row for row in window["activities"] if row["activity"] == truncated_stream)
+        stream.update(collection_truncated=True, item_count=5000)
+    elif retention == 7:
+        window.update(state="partial", retention_limited=True)
+    snapshot = {**M365_SNAPSHOT, "breach_audit_events": _section(window)}
+    block = build_breach_sweep(
+        provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=_ledger(*M365_COLLECTORS),
+        window_days=30, now=AS_OF,
+    )
+    row = _signals(block)[signal_id]
+    expected = {"m365.consent_grant": expected_consent, "m365.app_credential": expected_credential}
+    assert (row["status"], row["reason"], row["limits"]) == expected[signal_id]
 
 
 def _m365_domains(window: dict, ledger: list[dict] | None = None, now: datetime = AS_OF) -> dict:
