@@ -10,8 +10,15 @@ from datetime import timedelta
 from typing import Any
 
 from .core import iso, new_guid
-from .m365 import Tenant, add_app, add_domain, message_rule, password_credential
-from .plants_m365 import HIGH_RISK_DELEGATED
+from .m365 import (
+    Tenant,
+    add_app,
+    add_domain,
+    audit_event,
+    message_rule,
+    password_credential,
+)
+from .plants_m365 import HIGH_RISK_DELEGATED, _partner
 
 
 def _trap(t: Tenant, name: str, signal: str, rule_ids: list[str], object_ids: list[str]) -> None:
@@ -73,6 +80,15 @@ def trap_tidy_rule(t: Tenant) -> None:
           ["breach.inbox_rule_forward_and_hide", "breach.inbox_rule_obscure_name"], [rule["rule_id"], user["id"]])
 
 
+
+def trap_existing_partner(t: Tenant) -> None:
+    partner_id = new_guid(t.rng)
+    t.partners.append(_partner(partner_id, "Existing Services Partner", service_provider=True))
+    audit_event(t, "Add partner to company", t.old(60, 90), {"id": partner_id}, category="DirectoryManagement")
+    removed = audit_event(t, "Remove partner from company", t.recent(), {"id": new_guid(t.rng)}, category="DirectoryManagement")
+    _trap(t, "existing_partner", "m365.partner_relationship", ["breach.partner_added_recent"],
+          [partner_id, removed["id"]])
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "rotation": trap_rotation,
     "internal_forward": trap_internal_forward,
@@ -80,4 +96,5 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "old_federated_domain": trap_old_federated_domain,
     "verified_publisher_app": trap_verified_publisher_app,
     "tidy_rule": trap_tidy_rule,
+    "existing_partner": trap_existing_partner,
 }

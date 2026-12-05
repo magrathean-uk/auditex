@@ -416,4 +416,4 @@ def sanitise_audit_section(section: Any) -> dict[str, Any]:
 
 # Explicit, in the order the registry has always had (alphabetical): each module's ``register`` calls run on import, and
 # a static import keeps every rule module traceable. They sit last because they import this package's names.
-from . import conditional_access, consent, credentials, domains, mail, report  # noqa: E402, F401, I001
+from . import conditional_access, consent, credentials, domains, mail, partners, report  # noqa: E402, F401, I001

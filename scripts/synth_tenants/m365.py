@@ -75,7 +75,7 @@ ACTIVITY_VERIFY_DOMAIN = "Verify domain"
 ACTIVITY_SET_AUTH = "Set domain authentication"
 ACTIVITY_SET_FEDERATION = "Set federation settings on domain"
 # The five pinned directory-audit activity names the collector reads, one stream each (configs/breach-signals.json).
-AUDIT_STREAMS = (ACTIVITY_ADD_DOMAIN, "Add verified domain", ACTIVITY_VERIFY_DOMAIN, ACTIVITY_SET_AUTH, ACTIVITY_SET_FEDERATION)
+AUDIT_STREAMS = (ACTIVITY_ADD_DOMAIN, "Add verified domain", ACTIVITY_VERIFY_DOMAIN, ACTIVITY_SET_AUTH, ACTIVITY_SET_FEDERATION, "Add partner to company")
 # Modified properties whose values the live collector keeps (breach.BREACH_AUDIT_VALUE_PROPERTIES); all others keep names only.
 _AUDIT_VALUE_PROPERTIES = {"authenticationtype", "issueruri", "passivelogonuri", "activelogonuri", "federationbrandname",
                            "conditionalaccesspolicy"}

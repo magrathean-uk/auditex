@@ -1625,5 +1625,19 @@
       "AUDITEX-BREACH-UNVERIFIED-APP-HIGH-SCOPE-CONSENT"
     ],
     "expected_value": "High-risk scopes are granted only to verified or first-party applications."
+  },
+  "breach.partner_added_recent": {
+    "risk_rating": "high",
+    "description": "A successful directory audit event records a partner added to the company inside the breach window.",
+    "impact": "An unexpected partner relationship may grant an outside organisation a path to manage tenant resources.",
+    "remediation": "Confirm the relationship and initiator with the tenant owner. Investigate and remove unauthorised access.",
+    "references": [
+      "Microsoft Entra audit log activity reference",
+      "MITRE ATT&CK T1098 Account Manipulation"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-PARTNER-ADDED"
+    ],
+    "expected_value": "Partner additions in the breach window are authorised."
   }
 }

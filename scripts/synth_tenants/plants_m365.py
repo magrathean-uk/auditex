@@ -37,6 +37,7 @@ BREACH_RULE_IDS = (
     "breach.domain_federation_changed",
     "breach.domain_added_recent",
     "breach.ca_exclusion_recent",
+    "breach.partner_added_recent",
 )
 
 HIGH_RISK_DELEGATED = ("Mail.ReadWrite", "Mail.Send", "Directory.ReadWrite.All", "full_access_as_user", "EWS.AccessAsUser.All")
@@ -150,13 +151,20 @@ def _partner(partner_id: str, name: str, *, service_provider: bool) -> dict[str,
     }
 
 
+
+def plant_partner_relationship(t: Tenant) -> None:
+    partner_id = new_guid(t.rng)
+    t.partners.append(_partner(partner_id, "Managed Services Partner", service_provider=True))
+    event = audit_event(t, "Add partner to company", t.recent(), {"id": partner_id}, category="DirectoryManagement")
+    _plant(t, "m365.partner_relationship", "partner_added", ["breach.partner_added_recent"], [partner_id, event["id"]])
+
 PLANTS: dict[str, Callable[[Tenant], None]] = {
     "m365.app_credential": plant_app_credential,
     "m365.consent_grant": plant_consent_grant,
     "m365.mail_forwarding_rule": plant_mail_forwarding_rule,
     "m365.domain_federation": plant_domain_federation,
     "m365.ca_exclusion": plant_ca_exclusion,
-    "m365.partner_relationship": stub_partner_relationship,
+    "m365.partner_relationship": plant_partner_relationship,
     "m365.cross_tenant_sync": stub_cross_tenant_sync,
 }
 
