@@ -111,6 +111,10 @@ def judge(record: dict[str, Any], now: datetime) -> tuple[list[str], bool] | Non
     if nxt is not None:
         if not isinstance(nxt, dict) or not certificate_summary(nxt):
             return None
+        if str(nxt["thumbprint"]).upper() == str(current["thumbprint"]).upper():
+            # Graph returns the current certificate in both fields when no rollover is pending (List
+            # internalDomainFederations, v1.0 response example): one certificate, not a second signer.
+            return reasons, consistent is None
         current_start, current_end = certificate_time(current["not_before"]), certificate_time(current["not_after"])
         next_start, next_end = certificate_time(nxt["not_before"]), certificate_time(nxt["not_after"])
         rollover = (

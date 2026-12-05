@@ -518,11 +518,17 @@ def test_opaque_issuer_does_not_suppress_independent_certificate_check(issuer) -
 @pytest.mark.parametrize(("now", "next_certificate"), [
     (datetime(2027, 4, 1, tzinfo=UTC), B),
     (NOW, {**B, "not_before": "2027-03-01T00:00:00Z"}),
-    (NOW, A),
 ])
-def test_expired_nonoverlapping_or_duplicate_signing_pair_is_suspicious(now, next_certificate) -> None:
+def test_expired_or_nonoverlapping_signing_pair_is_suspicious(now, next_certificate) -> None:
     snapshot = _snapshot(_raw_section(_ok("contoso.example", nextSigningCertificate=next_certificate)))
     assert _found(snapshot, now)["breach:federation:contoso.example"]["returned_value"] == ["second_signing_certificate"]
+
+
+@pytest.mark.parametrize("now", [NOW, datetime(2026, 6, 1, tzinfo=UTC)])
+def test_next_certificate_equal_to_current_is_one_certificate(now) -> None:
+    snapshot = _snapshot(_raw_section(_ok("contoso.example", nextSigningCertificate=A)))
+    assert _found(snapshot, now) == {}
+    assert federation.coverage(snapshot, now=now) == ({}, {})
 
 
 def test_federation_minimisation_at_live_and_offline_writes(monkeypatch, tmp_path) -> None:
