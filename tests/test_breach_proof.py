@@ -20,7 +20,18 @@ from synth_tenants.spec import parse_spec  # noqa: E402
 SPECS = SCRIPTS / "synth_tenants" / "specs"
 SMALL = SPECS / "breach-small.json"
 FULL = SPECS / "breach-full.json"
-WAVE1 = {*m365.WAVE1_SIGNALS, *gws.WAVE1_SIGNALS}
+ASSESSED_SIGNALS = {
+    "m365.app_credential",
+    "m365.consent_grant",
+    "m365.mail_forwarding_rule",
+    "m365.domain_federation",
+    "m365.ca_exclusion",
+    "m365.partner_relationship",
+    "gws.dwd_client",
+    "gws.oauth_scope",
+    "gws.gmail_forwarding_filter",
+    "gws.super_admin",
+}
 
 
 def _read(path: Path) -> dict:
@@ -51,15 +62,30 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
     totals = report["totals"]
     assert report["ok"] is True
     assert totals["found_rate"] == 1.0 and totals["found"] == totals["planted"] and totals["missed"] == 0
-    assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == 0
-    assert totals["by_kind"] == {"clean": 2, "gap": 4, "single": 9, "trap": 4}
-    assert set(report["signals"]) == WAVE1 and all(row["planted"] >= 1 and row["missed"] == 0 for row in report["signals"].values())
+    assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == totals["gap_mismatches"] == 0
+    assert totals["by_kind"] == {"clean": 2, "gap": 6, "single": 10, "trap": 5}
+    assert set(report["signals"]) == ASSESSED_SIGNALS
+    assert all(row["planted"] == row["found"] == 1 and row["missed"] == 0 for row in report["signals"].values())
+    assert report["gaps"]["m365.partner_relationship"] == {"not_assessed": 2}
+    assert report["traps"]["existing_partner"] == {"tenants": 1, "false_alarms": 0}
     assert report["gaps"] and all(set(reads) <= {"partial", "not_assessed"} for reads in report["gaps"].values())
     assert not any(report["problems"].values())
     markdown = (out / "breach-proof.md").read_text(encoding="utf-8")
     assert "Result: **PASS**" in markdown and "## Signals" in markdown and "## Traps" in markdown and "## Gaps" in markdown
     for text in (json.dumps(report), markdown):
         assert not re.search(r"/Users/|/Volumes/", text)
+
+
+def test_suite_corpus_labels_both_partner_audit_gaps(tmp_path: Path) -> None:
+    m365_corpus, _ = proof.generate_corpora(SMALL, tmp_path)
+    partner_gaps = [
+        (gap["mode"], gap["status"], gap["reason"])
+        for path in sorted(m365_corpus.glob("*/labels.json"))
+        for gap in _read(path)["gaps"] if gap["signal"] == "m365.partner_relationship"
+    ]
+    assert sorted(partner_gaps) == [
+        ("absent", "not_assessed", "section_absent"), ("short_span", "not_assessed", "audit_span_short:7"),
+    ]
 
 
 def test_a_planted_object_the_findings_do_not_cite_is_a_miss(tmp_path: Path) -> None:
@@ -160,7 +186,7 @@ def test_the_specs_cover_every_signal_and_trap_and_the_full_one_is_about_500_ten
             spec = parse_spec(raw, module.signal_ids(), module.trap_names())
             count += spec.count
             variants |= {item.text for item in spec.variants}
-        assert {f"single:{signal}" for signal in WAVE1} <= variants
+        assert {f"single:{signal}" for signal in ASSESSED_SIGNALS} <= variants
         assert {f"trap:{name}" for name in (*m365.trap_names(), *gws.trap_names())} >= {v for v in variants if v.startswith("trap:")}
         assert total is None or count == total
     assert {f"trap:{name}" for name in (*m365.trap_names(), *gws.trap_names())} <= variants

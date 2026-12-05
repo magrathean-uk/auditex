@@ -3837,5 +3837,18 @@
       "T1528",
       "T1098.003"
     ]
+  },
+  "breach.partner_added_recent": {
+    "ms_zero_trust": [
+      "identities"
+    ],
+    "nist_800_53": [
+      "AC-2",
+      "AC-6",
+      "SI-4"
+    ],
+    "mitre_attack": [
+      "T1098"
+    ]
   }
 }

@@ -124,16 +124,20 @@
       "provider": "m365",
       "title": "New GDAP or DAP partner relationship",
       "wave": 2,
-      "rule_ids": [],
-      "planned_rule_ids": [
+      "rule_ids": [
         "breach.partner_added_recent"
       ],
+      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "cross_tenant_partner_objects",
         "breach_audit_events"
       ],
-      "parameters": {}
+      "parameters": {
+        "audit_activities": [
+          "Add partner to company"
+        ]
+      }
     },
     {
       "id": "m365.cross_tenant_sync",
