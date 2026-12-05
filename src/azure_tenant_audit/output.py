@@ -25,6 +25,7 @@ from .assurance import (
 from .collection_gaps import latest_coverage
 from .data_minimisation import minimise_user_text
 from .evidence_db import register_run_log
+from .federation_evidence import FEDERATION_KEY, sanitise_federation_section
 from .findings import apply_coverage_gaps_to_report_pack
 from .guarded_io import UnsafeRunFileError
 from .partner_domains import (
@@ -766,6 +767,8 @@ class AuditWriter:
         return target
 
     def write_raw(self, name: str, payload: dict[str, Any]) -> Path:
+        if name == "domains_hybrid" and FEDERATION_KEY in payload:
+            payload = {**payload, FEDERATION_KEY: sanitise_federation_section(payload[FEDERATION_KEY])}
         target = self.raw_dir / f"{name}.json"
         self._mkdir_private(target.parent)
         self._write_json_atomic(target, minimise_user_text(self.valid_text(payload)))

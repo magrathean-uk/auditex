@@ -47,6 +47,11 @@ from .effective_admins import (
 from .effective_admins import (
     admin_scope as build_admin_scope,
 )
+from .federation_evidence import (
+    FEDERATION_KEY,
+    federation_coverage_row,
+    sanitise_federation_section,
+)
 from .friendly_names import build_friendly_name_catalog
 from .identity_controls import (
     EVIDENCE_ABSENT,
@@ -361,83 +366,36 @@ def _record(kind: str, source: str, object_id: str, **fields: Any) -> dict[str, 
 
 
 
-_FEDERATION_ROW_STATUSES = frozenset({"ok", "failed", "malformed"})
-_FEDERATION_TEXT = {
+_FEDERATION_FIELDS = {
     "issuerUri": "issuer_uri",
     "passiveSignInUri": "passive_sign_in_uri",
     "activeSignInUri": "active_sign_in_uri",
     "federatedIdpMfaBehavior": "federated_idp_mfa_behavior",
+    "isSignedAuthenticationRequestRequired": "is_signed_authentication_request_required",
+    "signingCertificate": "signing_certificate",
+    "nextSigningCertificate": "next_signing_certificate",
 }
 
 
-def _federation_certificate(value: Any) -> dict[str, Any] | None:
-    if not isinstance(value, dict):
-        return None
-    kept = {key: value.get(key) for key in ("thumbprint", "not_before", "not_after", "subject_hash")}
-    return kept if all(isinstance(item, str) and item for item in kept.values()) else None
-
-
-def _domain_federation_records(section: Any) -> list[dict[str, Any]]:
-    """Normalised ``domain_federation_configs``: one read record, then one record per federated domain read.
-
-    Written whenever the raw ``federationConfigurations`` section exists, so a refused or failed read reads
-    ``not_assessed`` with its reason. A section or row that is not the collector's shape is never a configuration: the
-    read record says ``malformed_section``, and a row with a configuration that is not well formed reads ``malformed``.
-    """
-    if section is None:
-        return []
-    read = {"state": "not_assessed", "reason": "malformed_section"}
-    rows: list[dict[str, Any]] = []
-    values = section.get("value") if isinstance(section, dict) else None
-    if isinstance(section, dict) and isinstance(values, list):
-        state = section.get("state")
-        if state in ("read", "not_assessed"):
-            reason = section.get("not_assessed_reason") if state == "not_assessed" else None
-            read = {
-                "state": state,
-                "reason": reason if isinstance(reason, str) and reason else ("not_assessed" if state == "not_assessed" else None),
-                "error_class": section.get("refusal_class") if isinstance(section.get("refusal_class"), str) else None,
-            }
-            count = section.get("federated_domain_count")
-            if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-                read["federated_domain_count"] = count
-            elif state == "read":
-                read = {"state": "not_assessed", "reason": "malformed_section"}
-            if section.get("collection_truncated") is True:
-                read["collection_truncated"] = True
-                read["truncation_reason"] = str(section.get("truncation_reason") or "fanout_limit")[:64]
-    if read["state"] == "read":
-        for item in values or []:
-            domain = item.get("domain") if isinstance(item, dict) else None
-            if not isinstance(domain, str) or not domain:
-                read["malformed_rows"] = read.get("malformed_rows", 0) + 1
-                continue
-            status = item.get("status") if item.get("status") in _FEDERATION_ROW_STATUSES else "malformed"
-            fields: dict[str, Any] = {"domain": domain, "status": status}
-            config = item.get("configuration")
-            if status == "ok":
-                current = _federation_certificate(config.get("signingCertificate")) if isinstance(config, dict) else None
-                nxt_raw = config.get("nextSigningCertificate") if isinstance(config, dict) else None
-                nxt = _federation_certificate(nxt_raw) if nxt_raw is not None else None
-                signed = config.get("isSignedAuthenticationRequestRequired") if isinstance(config, dict) else None
-                texts = {
-                    target: config.get(source) for source, target in _FEDERATION_TEXT.items()
-                } if isinstance(config, dict) else {}
-                if (
-                    current is None or (nxt_raw is not None and nxt is None)
-                    or any(value is not None and not isinstance(value, str) for value in texts.values())
-                    or (signed is not None and not isinstance(signed, bool))
-                ):
-                    fields["status"] = "malformed"
-                else:
-                    fields.update(texts)
-                    fields.update(
-                        signing_certificate=current,
-                        next_signing_certificate=nxt,
-                        is_signed_authentication_request_required=signed,
-                    )
-            rows.append(_record("domain_federation_configuration", "domains_hybrid.federationConfigurations", domain, **fields))
-    return [_record("domain_federation_read", "domains_hybrid.federationConfigurations", "federation-read", **read), *rows]
+def _domain_federation_records(section: dict[str, Any]) -> list[dict[str, Any]]:
+    """Project the minimised federation envelope to one read record and one record per domain."""
+    source = f"domains_hybrid.{FEDERATION_KEY}"
+    read = _record(
+        "domain_federation_read", source, "federation-read",
+        state=section["state"], reason=section.get("not_assessed_reason"), error_class=section.get("refusal_class"),
+        federated_domain_count=section.get("federated_domain_count"),
+        collection_truncated=section.get("collection_truncated"), truncation_reason=section.get("truncation_reason"),
+        omitted_domain_count=section.get("omitted_domain_count"), malformed_rows=section.get("malformed_rows"),
+    )
+    rows = [read]
+    for item in section["value"]:
+        config = item.get("configuration", {})
+        rows.append(_record(
+            "domain_federation_configuration", source, item["domain"],
+            domain=item["domain"], status=item["status"], error_class=item.get("error_class"),
+            **{target: config.get(key) for key, target in _FEDERATION_FIELDS.items()},
+        ))
+    return rows
 
 
 def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
@@ -2805,10 +2763,13 @@ def build_normalized_snapshot(
                 synced_user_count=sum(1 for item in sync_users if bool(item.get("onPremisesSyncEnabled"))),
             )
         )
-    domain_federation_configs = _domain_federation_records(
-        collector_payloads.get("domains_hybrid", {}).get("federationConfigurations")
-        if isinstance(collector_payloads.get("domains_hybrid"), dict) else None
-    )
+    domain_federation_configs = []
+    hybrid = collector_payloads.get("domains_hybrid")
+    if isinstance(hybrid, dict) and FEDERATION_KEY in hybrid:
+        federation = sanitise_federation_section(hybrid[FEDERATION_KEY])
+        domain_federation_configs = _domain_federation_records(federation)
+        if not any(row.get("collector") == "domains_hybrid" and row.get("name") == FEDERATION_KEY for row in coverage_rows):
+            coverage_rows = [*coverage_rows, federation_coverage_row(federation)]
     onedrive_posture_objects: list[dict[str, Any]] = []
     for source_name in ("oneDriveSites", "teamSites"):
         for item in _values(collector_payloads.get("onedrive_posture", {}), source_name):

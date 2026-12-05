@@ -1,128 +1,97 @@
 from __future__ import annotations
 
-import base64
-import binascii
-import hashlib
 from collections.abc import Callable
-from datetime import UTC
 from typing import Any
 from urllib.parse import quote
 
+from requests.exceptions import RequestException
+
+from ..federation_evidence import (
+    FEDERATION_DOMAIN_LIMIT,
+    FEDERATION_ENDPOINT,
+    FEDERATION_KEY,
+    FEDERATION_SCOPE,
+    dns_name,
+    federation_coverage_row,
+    federation_summary,
+)
 from ..graph import GraphClient, GraphError
 from .base import Collector, CollectorResult, run_graph_endpoints
 
 SYNC_SAMPLE_LIMIT = 100
-# Federated domains whose federationConfiguration is read; more than this is a truncated fan-out (not assessed).
-FEDERATION_DOMAIN_LIMIT = 50
-FEDERATION_KEY = "federationConfigurations"
-# GET /domains/{id}/federationConfiguration (internalDomainFederation). Microsoft's permission table lists
-# Domain-InternalFederation.Read.All as the least-privileged application permission; Directory.Read.All is not listed.
-# https://learn.microsoft.com/en-us/graph/api/domain-list-federationconfiguration?view=graph-rest-1.0
-FEDERATION_SCOPE = "Domain-InternalFederation.Read.All"
 _REFUSED = {401: "unauthenticated", 403: "insufficient_permissions"}
-# The fields kept from a federation configuration; certificates are cut to a summary (never stored whole).
-_FEDERATION_TEXT_FIELDS = ("issuerUri", "passiveSignInUri", "activeSignInUri", "federatedIdpMfaBehavior")
 
 
-def certificate_summary(value: Any) -> dict[str, Any] | None:
-    """SHA-1 thumbprint (the form AD FS and Entra show), validity bounds and a subject hash of a Base64 DER certificate.
-
-    ``None`` for anything that is not one (the configuration is then malformed, never read as a single certificate).
-    """
-    if not isinstance(value, str) or not value.strip():
+def _federation_grant(client: Any) -> bool | None:
+    claims = client.token_claims() if hasattr(client, "token_claims") else {}
+    grants = [claims.get(key) for key in ("app_roles", "delegated_scopes")] if isinstance(claims, dict) else []
+    scopes = [value for value in grants if isinstance(value, list) and all(isinstance(item, str) for item in value)]
+    if not scopes:
         return None
-    try:
-        from cryptography import x509
-
-        der = base64.b64decode("".join(value.split()), validate=True)
-        cert = x509.load_der_x509_certificate(der)
-        not_before, not_after = cert.not_valid_before_utc, cert.not_valid_after_utc
-    except (binascii.Error, ValueError, TypeError):
-        return None
-    return {
-        "thumbprint": hashlib.sha1(der, usedforsecurity=False).hexdigest().upper(),
-        "not_before": not_before.astimezone(UTC).isoformat().replace("+00:00", "Z"),
-        "not_after": not_after.astimezone(UTC).isoformat().replace("+00:00", "Z"),
-        "subject_hash": hashlib.sha256(cert.subject.public_bytes()).hexdigest()[:16],
-    }
+    return any(FEDERATION_SCOPE.casefold() == scope.casefold() for values in scopes for scope in values)
 
 
-def federation_summary(item: Any) -> dict[str, Any] | None:
-    """One internalDomainFederation cut to the kept fields; ``None`` when it is not that shape (malformed)."""
-    if not isinstance(item, dict):
-        return None
-    out: dict[str, Any] = {}
-    for key in _FEDERATION_TEXT_FIELDS:
-        value = item.get(key)
-        if value is not None and not isinstance(value, str):
+def _federated_domains(domains: list[Any]) -> list[str] | None:
+    federated: list[str] = []
+    seen: set[str] = set()
+    for item in domains:
+        domain = dns_name(item.get("id")) if isinstance(item, dict) else None
+        if domain is None or "." not in domain or domain in seen:
             return None
-        if isinstance(value, str):
-            out[key] = value[:512]
-    signed = item.get("isSignedAuthenticationRequestRequired")
-    if signed is not None and not isinstance(signed, bool):
-        return None
-    if signed is not None:
-        out["isSignedAuthenticationRequestRequired"] = signed
-    current = certificate_summary(item.get("signingCertificate"))
-    if current is None or not out.get("issuerUri") or not out.get("passiveSignInUri"):
-        return None
-    out["signingCertificate"] = current
-    nxt = item.get("nextSigningCertificate")
-    if nxt is not None and nxt != "":
-        summary = certificate_summary(nxt)
-        if summary is None:
+        seen.add(domain)
+        auth_type = item.get("authenticationType")
+        if not isinstance(auth_type, str) or auth_type.lower() not in {"federated", "managed"}:
             return None
-        out["nextSigningCertificate"] = summary
-    return out
+        if auth_type.lower() == "federated":
+            federated.append(domain)
+    return sorted(federated)
 
 
 def read_federation_configurations(
-    client: Any, domains: list[dict[str, Any]], domains_ok: bool,
+    client: Any, domains: list[Any], domains_ok: bool,
     log_event: Callable[[str, str, dict[str, Any] | None], None] | None = None,
 ) -> dict[str, Any]:
-    """The federationConfiguration of each federated domain (GET only), bounded to FEDERATION_DOMAIN_LIMIT domains.
-
-    The section always says what it read: ``state`` is ``not_assessed`` (with ``not_assessed_reason``) when the
-    domain list was not read in full or the optional scope was refused; a domain whose read failed or answered with
-    anything but exactly one well-formed configuration is kept with that ``status`` and no configuration, never as clear.
-    """
+    """Read each admitted federated domain independently, with a tenant-wide fan-out bound."""
     section: dict[str, Any] = {"value": [], "state": "read", "fanout_limit": FEDERATION_DOMAIN_LIMIT}
-    if not domains_ok:
+    grant = _federation_grant(client)
+    if grant is False:
+        section.update(state="not_assessed", not_assessed_reason="scope_not_granted")
+        return section
+    federated = _federated_domains(domains) if domains_ok else None
+    if federated is None:
         section.update(state="not_assessed", not_assessed_reason="domains_unread")
         return section
-    federated = sorted(
-        str(item["id"]) for item in domains
-        if isinstance(item.get("id"), str) and item["id"] and str(item.get("authenticationType") or "").lower() == "federated"
-    )
     section["federated_domain_count"] = len(federated)
     if len(federated) > FEDERATION_DOMAIN_LIMIT:
-        section.update(collection_truncated=True, truncation_reason="fanout_limit")
+        section.update(collection_truncated=True, truncation_reason="fanout_limit",
+                       omitted_domain_count=len(federated) - FEDERATION_DOMAIN_LIMIT)
     for domain in federated[:FEDERATION_DOMAIN_LIMIT]:
         row: dict[str, Any] = {"domain": domain}
-        path = f"/domains/{quote(domain, safe='')}/federationConfiguration"
+        path = FEDERATION_ENDPOINT.format(id=quote(domain, safe=""))
         try:
-            if client is None or not hasattr(client, "get_json"):
-                raise GraphError("graph client unavailable", request=path)
+            if not hasattr(client, "get_json"):
+                raise GraphError("Graph client unavailable", request=path)
             answer = client.get_json(path)
         except GraphError as exc:
-            refused = _REFUSED.get(exc.status or 0)
-            if refused:
-                # The run's credential lacks the optional scope: every other domain would be refused the same way.
-                # ``refusal_class``, not ``error_class``: an optional read's refusal must not read as the collector's own
-                # section error (offline replay and resume would then mark domains_hybrid blocked).
-                section.update(state="not_assessed", not_assessed_reason="scope_not_granted", refusal_class=refused, value=[])
+            refused = _REFUSED.get(exc.status)
+            if refused and grant is None and not section["value"]:
+                # With no readable grant and no previous domain result, a refusal is the only grant evidence.
                 if log_event:
                     log_event("collector.optional_scope.refused", "Optional federation read refused", {"scope": FEDERATION_SCOPE})
-                return section
-            row.update(status="failed", error_class="read_failed")
-            section["value"].append(row)
-            continue
-        values = answer.get("value") if isinstance(answer, dict) else None
-        configs = [federation_summary(item) for item in values] if isinstance(values, list) else None
-        if configs is None or len(configs) != 1 or configs[0] is None:
-            row.update(status="malformed", error_class="malformed_response")
+                return {"state": "not_assessed", "not_assessed_reason": "scope_not_granted", "refusal_class": refused,
+                        "fanout_limit": FEDERATION_DOMAIN_LIMIT, "federated_domain_count": len(federated), "value": []}
+            row.update(status="failed", error_class=refused or "read_failed")
+        except ValueError:
+            row.update(status="failed", error_class="malformed_response")
+        except RequestException:
+            row.update(status="failed", error_class="transport_error")
         else:
-            row.update(status="ok", configuration=configs[0])
+            values = answer.get("value") if isinstance(answer, dict) and "@odata.nextLink" not in answer else None
+            config = federation_summary(values[0], from_graph=True) if isinstance(values, list) and len(values) == 1 else None
+            if config is None:
+                row.update(status="malformed", error_class="malformed_response")
+            else:
+                row.update(status="ok", configuration=config)
         section["value"].append(row)
     return section
 
@@ -138,17 +107,33 @@ class DomainsHybridCollector(Collector):
 
     def run(self, context: dict[str, Any]) -> CollectorResult:
         client: GraphClient = context["client"]
+        domain_rows: list[Any] = []
+        pages_seen = False
+        valid_pages = True
+        continuation = False
+
+        def observe_domain_page(page: dict[str, Any], selected: list[Any]) -> None:
+            nonlocal pages_seen, valid_pages, continuation
+            pages_seen = True
+            values = page.get("value")
+            next_link = page.get("@odata.nextLink")
+            continuation = bool(next_link)
+            if (
+                not isinstance(values, list) or any(not isinstance(row, dict) for row in values)
+                or (next_link is not None and (not isinstance(next_link, str) or not next_link))
+            ):
+                valid_pages = False
+            domain_rows.extend(selected)
+
         payload, coverage = run_graph_endpoints(
             self.name,
             client,
             {
                 "organization": {"endpoint": "/organization", "params": {}, "page": False},
-                # Inline (no chunk sample): the federation fan-out needs every domain row, not a 20-row sample.
                 "domains": {
                     "endpoint": "/domains",
                     "params": {"$select": "id,isDefault,isVerified,authenticationType,supportedServices"},
                     "apply_top": False,
-                    "inline": True,
                 },
                 "syncSampleUsers": {
                     "endpoint": "/users",
@@ -163,26 +148,22 @@ class DomainsHybridCollector(Collector):
             page_size=context.get("page_size"),
             chunk_writer=context.get("chunk_writer"),
             log_event=context.get("audit_logger"),
+            page_observers={"domains": observe_domain_page},
         )
         total = sum(item.get("item_count", 0) for item in coverage)
         partial = any(item.get("status") != "ok" for item in coverage)
-        domains_section = payload.get("domains") if isinstance(payload.get("domains"), dict) else {}
-        domain_rows = domains_section.get("value") if isinstance(domains_section.get("value"), list) else None
-        # Every domain row must be in hand: a cut list or a sample (fewer rows than the read counted) is not assessed.
-        counted = domains_section.get("item_count")
+        domains_section = payload.get("domains") or {}
+        if not pages_seen:
+            domain_rows = domains_section.get("value")
         domains_ok = (
-            domain_rows is not None
+            valid_pages and not continuation and isinstance(domain_rows, list)
             and not domains_section.get("collection_truncated")
-            and not domains_section.get("sample_truncated")
-            and not domains_section.get("chunk_files")
-            and (counted is None or counted == len(domain_rows))
+            and not domains_section.get("bounded_sample")
             and any(item.get("name") == "domains" and item.get("status") == "ok" for item in coverage)
         )
-        # The optional read never changes the collector's own status: its outcome is the section's state, which the
-        # breach rule reads (scope not granted, unread or malformed domains, a truncated fan-out are not assessed).
-        payload[FEDERATION_KEY] = read_federation_configurations(
-            client, [item for item in domain_rows or [] if isinstance(item, dict)], domains_ok, context.get("audit_logger"),
-        )
+        section = read_federation_configurations(client, domain_rows or [], domains_ok, context.get("audit_logger"))
+        payload[FEDERATION_KEY] = section
+        coverage.append(federation_coverage_row(section))
         return CollectorResult(
             name=self.name,
             status="partial" if partial else "ok",

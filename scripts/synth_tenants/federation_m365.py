@@ -39,7 +39,7 @@ def adfs_config(t: Tenant, domain: str, *, current: dict[str, Any] | None = None
 
 
 def okta_config(t: Tenant) -> dict[str, Any]:
-    """Okta's issuer is on www.okta.com and its sign-in page on the org's okta.com host: one registrable domain."""
+    """Okta uses the same application ID on its issuer host and the organisation's sign-in endpoint."""
     app = f"exk{_hex(t, 17).lower()}"
     return {
         "issuerUri": f"http://www.okta.com/{app}",
@@ -66,7 +66,8 @@ def federation_section(t: Tenant) -> dict[str, Any]:
         section.update(state="not_assessed", not_assessed_reason="scope_not_granted", refusal_class="insufficient_permissions")
         return section
     if len(federated) > FANOUT_LIMIT:
-        section.update(collection_truncated=True, truncation_reason="fanout_limit")
+        section.update(collection_truncated=True, truncation_reason="fanout_limit",
+                       omitted_domain_count=len(federated) - FANOUT_LIMIT)
     for name in federated[:FANOUT_LIMIT]:
         if name in t.federation_malformed:
             section["value"].append({"domain": name, "status": "malformed", "error_class": "malformed_response"})
@@ -121,7 +122,7 @@ def trap_managed_domain(t: Tenant) -> tuple[str, list[str]]:
 GAP_MODES = {
     "scope_missing": ("not_assessed", "scope_not_granted"),
     "malformed_config": ("not_assessed", "malformed_config"),
-    "fanout_truncated": ("not_assessed", "fanout_truncated"),
+    "fanout_truncated": ("partial", "fanout_truncated:1"),
 }
 
 

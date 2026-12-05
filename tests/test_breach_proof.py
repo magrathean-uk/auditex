@@ -53,7 +53,8 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
     assert totals["found_rate"] == 1.0 and totals["found"] == totals["planted"] and totals["missed"] == 0
     assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == 0
     assert totals["by_kind"] == {"clean": 2, "gap": 6, "single": 10, "trap": 7}
-    assert set(report["signals"]) == WAVE1 and all(row["planted"] >= 1 and row["missed"] == 0 for row in report["signals"].values())
+    assert set(report["signals"]) == WAVE1 | {"m365.federation_configuration"}
+    assert all(row["planted"] >= 1 and row["missed"] == 0 for row in report["signals"].values())
     assert report["gaps"] and all(set(reads) <= {"partial", "not_assessed"} for reads in report["gaps"].values())
     assert not any(report["problems"].values())
     markdown = (out / "breach-proof.md").read_text(encoding="utf-8")

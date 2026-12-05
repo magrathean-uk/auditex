@@ -46,6 +46,11 @@ from .dns_lookup import (
     safe_resolver_diagnostic,
     sanitise_resolver_fields,
 )
+from .federation_evidence import (
+    FEDERATION_KEY,
+    federation_coverage_row,
+    sanitise_federation_section,
+)
 from .resources import resolve_resource_path
 
 OFFLINE_ROW_TYPE = "offline_sample"
@@ -183,6 +188,9 @@ def replay_coverage_rows(collector: str, payload: Mapping[str, Any]) -> list[dic
     rows: list[dict[str, Any]] = resolver_error_rows(collector, payload)
     origin = doh_resolver_display(payload.get("doh_endpoint"))
     for name, section in sorted(payload.items()):
+        if collector == "domains_hybrid" and name == FEDERATION_KEY:
+            rows.append(federation_coverage_row(sanitise_federation_section(section)))
+            continue
         if not isinstance(section, Mapping):
             continue
         error = section.get("error")
@@ -239,5 +247,5 @@ def replay_coverage_rows(collector: str, payload: Mapping[str, Any]) -> list[dic
 
 
 def replay_collector_status(coverage_rows: list[dict[str, Any]]) -> str:
-    """``ok`` for clean reads or explicit non-failing skips, else ``partial``."""
-    return "partial" if any(row.get("status") != "skipped" for row in coverage_rows) else "ok"
+    """Only failures or cuts on the base reads make the collector partial."""
+    return "partial" if any(row.get("status") != "skipped" and not row.get(SECTION_SCOPED) for row in coverage_rows) else "ok"
