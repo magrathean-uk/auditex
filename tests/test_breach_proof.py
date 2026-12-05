@@ -168,10 +168,13 @@ def test_clean_tenants_report_any_signal_that_is_not_clear() -> None:
     block = {"signals": [
         {"id": "m365.app_credential", "provider": "m365", "wave": 1, "status": "clear", "reason": None},
         {"id": "m365.domain_federation", "provider": "m365", "wave": 1, "status": "partial", "reason": "audit_span_short:3"},
-        {"id": "m365.cross_tenant_sync", "provider": "m365", "wave": 2, "status": "not_assessed", "reason": "wave_2_planned"},
+        {"id": "m365.cross_tenant_sync", "provider": "m365", "wave": 2, "status": "not_assessed", "reason": "sync_section_absent"},
     ]}
     row = proof.score_tenant("t", meta, labels, {"valid": True, "findings": [], "block": block}, 0, {})
-    assert row["non_clear"] == [{"signal": "m365.domain_federation", "status": "partial", "reason": "audit_span_short:3"}]
+    assert row["non_clear"] == [
+        {"signal": "m365.cross_tenant_sync", "status": "not_assessed", "reason": "sync_section_absent"},
+        {"signal": "m365.domain_federation", "status": "partial", "reason": "audit_span_short:3"},
+    ]
     assert not row["false_alarms"]
     assert proof.summarise([row], ["m365.app_credential"])["totals"]["clean_tenants_not_clear"] == 1
 

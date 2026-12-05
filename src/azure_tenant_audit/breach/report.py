@@ -417,6 +417,9 @@ def render_markdown_lines(block: Mapping[str, Any], *, inline: Callable[[Any], s
         context = row.get("context_rows")
         for entry in context if isinstance(context, list) else ():
             if isinstance(entry, Mapping):
-                lines.append(f"  - context ({inline(entry.get('json_pointer'))}): {inline(entry.get('message'))}")
+                pointer = inline(entry.get("json_pointer"))
+                if artifact := entry.get("artifact_path"):
+                    pointer = f"{inline(artifact)}#{pointer}"
+                lines.append(f"  - context ({pointer}): {inline(entry.get('message'))}")
     lines.append("")
     return lines

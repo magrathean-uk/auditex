@@ -1,8 +1,8 @@
 # Breach sweep: was this tenant already compromised?
 
-The breach sweep answers one question per known compromise signal: found, clear, or not assessed. It is read-only. It
-adds no write to a tenant, reads no message body and no file content, and needs no scope the product does not already
-request.
+The breach sweep reports each compromise signal as found, clear, partial or not assessed. It makes read-only calls
+for audit events and configuration metadata. The federation configuration check uses the optional read-only
+`Domain-InternalFederation.Read.All` permission on Microsoft 365.
 
 ## Run it
 
@@ -26,7 +26,7 @@ Each signal has a `status`:
 | `found` | A breach rule of the signal raised a finding, listed in `finding_ids`. A waived finding no longer counts. |
 | `clear` | Everything the signal reads was collected completely and nothing was raised. |
 | `partial` | The signal was judged on less than was asked: a window longer than the log keeps, a missing or failed audit stream, a read cut at its cap, a collector that finished partially. `reason` says what. This is never "clear". |
-| `not_assessed` | The signal could not be judged: the collector did not run, was blocked or failed, the section or audit window is absent, the partner audit read was too short, or a rule could not tell (hidden inbox-rule state, no Conditional Access modified time, no own tenant for consents). `reason` says what. This is never "clear". |
+| `not_assessed` | The signal could not be judged: the collector did not run, was blocked or failed, the evidence or audit window is absent, or a required audit read was too short. `reason` says what. |
 
 Each status comes from what the run recorded: the coverage ledger, the per-rule gaps and partials of the breach rules,
 and for Google Workspace the `google_breach_events` read state. A signal reads `clear` only when every section and
@@ -70,9 +70,12 @@ A run that never collected any breach evidence carries no block.
   that ends even a minute before the as-of, starts a minute inside the window, or reaches a minute past what Reports
   keeps reads `partial`. Only a live run allows up to an hour between the end of its read and the report.
 - **Audit retention** bounds the history. The directory audit log keeps 7 days on Entra ID Free and 30 days on P1 and P2.
-  The Google Reports API keeps about 6 months. When a window is longer than what was read, the block says
-  `retention_limited` (Microsoft 365) or `audit_span_short` (Google Workspace) with the span actually read; it never
-  reports the unread days as clear. An unknown Entra licence is judged on 7 days and labelled `default`, not `licence`.
+  An unknown Entra licence uses the 7-day `default`. A short partner-addition read gives `not_assessed` with
+  `audit_span_short:<days>`, or `found` with that limit when an addition was observed. The recent consent and
+  federated credential rules also record `audit_span_short:<days>` when their read is too short. The domain-change
+  signal uses `retention_limited:<days>` if the window exceeds Entra retention and `audit_span_short:<days>` for
+  a shorter read within retention. The Google Reports API keeps about 6 months. Google reports `audit_span_short:<days>`
+  for an incomplete span and `retention_limited:<days>` when saved bounds reach further back than Reports keeps.
 - **Delegation still active (Google)** is claimed only as of the end of the audit read ("not removed as of
   <time>"), and only when the removal stream itself was read in full to within an hour of the run.
 - **Domain-wide delegation (Google)**: no Admin SDK endpoint lists delegated clients. The sweep reads the authorise and
@@ -89,7 +92,13 @@ A run that never collected any breach evidence carries no block.
 - **Partner relationships** raise a high finding for a successful `Add partner to company` event inside the window.
   A short audit read without an observed addition leaves the signal `not_assessed`. Saved service-provider
   configurations appear as context. An active GDAP or DAP grant requires separate confirmation.
-- **Cross-tenant sync** remains planned and reads `not_assessed` with `wave_2_planned`.
+- **Inbound cross-tenant sync** raises a medium finding when a partner policy allows inbound user synchronisation.
+  A successful in-window partner addition raises it to high. Audit gaps affecting that escalation appear in `limits`.
+  An unreadable partner policy prevents a clear result. The sweep reads up to 100 partner policies using `Policy.Read.All`.
+- **Federation configuration** raises a high finding when the issuer and passive sign-in hosts have different
+  registrable domains or a second signing certificate falls outside the expected same-subject rollover. The sweep
+  reads current configuration for up to 50 federated domains. If Graph refuses the optional scope, the signal reads
+  `not_assessed` with `scope_not_granted`.
 - Two existing grants are worth knowing: `admin.directory.user.security` is write-capable and the product calls only
   `tokens.list`; `MailboxSettings.Read` gives rule metadata, and keywords are reduced to counts before anything is written.
 

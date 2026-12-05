@@ -6,7 +6,13 @@ from typing import Any
 
 from ..tenant_identity import canonical_tenant_uuid
 from . import CROSS_TENANT_PARTNER_ADD, register, register_coverage
-from ._build import audit_window_record, covered_audit_interval, finding, parse_time, records
+from ._build import (
+    audit_window_record,
+    covered_audit_interval,
+    finding,
+    parse_time,
+    records,
+)
 from .domains import _short_span
 
 RULE = "breach.cross_tenant_sync_inbound"

@@ -83,7 +83,8 @@ def context_rows(snapshot: Mapping[str, Any]) -> list[dict[str, str]]:
     rows = section.get("records") if isinstance(section, Mapping) else None
     return [
         {
-            "json_pointer": f"/{PARTNER_SECTION}/records/{index}",
+            "artifact_path": f"normalized/{PARTNER_SECTION}.json",
+            "json_pointer": f"/records/{index}",
             "message": "service-provider partner configured; this alone does not prove an active GDAP/DAP grant",
         }
         for index, row in enumerate(rows if isinstance(rows, list) else ())

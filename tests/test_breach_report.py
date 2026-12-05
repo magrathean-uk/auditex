@@ -20,6 +20,7 @@ from azure_tenant_audit import breach
 from azure_tenant_audit import cli as engine_cli
 from azure_tenant_audit.breach import report as breach_report
 from azure_tenant_audit.breach.report import SECTION_COLLECTORS, build_breach_sweep
+from azure_tenant_audit.evidence_refs import resolve_json_pointer
 
 REPO = Path(__file__).resolve().parents[1]
 SCHEMA = json.loads((REPO / "schemas" / "report_pack.schema.json").read_text(encoding="utf-8"))
@@ -191,9 +192,16 @@ def test_partner_context_pack_is_additive_and_renders_without_partner_identifier
     pack = json.loads((run / "reports" / "report-pack.json").read_text(encoding="utf-8"))
     row = _signals(pack["breach_sweep"])["m365.partner_relationship"]
     message = "service-provider partner configured; this alone does not prove an active GDAP/DAP grant"
+    resolved_ids = []
+    for entry in row["context_rows"]:
+        artifact = json.loads((run / entry["artifact_path"]).read_text(encoding="utf-8"))
+        resolved, partner = resolve_json_pointer(artifact, entry["json_pointer"])
+        assert resolved and partner["is_service_provider"] is True
+        resolved_ids.append(partner["tenant_id"])
+    assert resolved_ids == ["12345678-1111-1111-1111-111111111111", "12345678-4444-4444-4444-444444444444"]
     assert row["context_rows"] == [
-        {"json_pointer": "/cross_tenant_partner_objects/records/0", "message": message},
-        {"json_pointer": "/cross_tenant_partner_objects/records/3", "message": message},
+        {"artifact_path": "normalized/cross_tenant_partner_objects.json", "json_pointer": "/records/0", "message": message},
+        {"artifact_path": "normalized/cross_tenant_partner_objects.json", "json_pointer": "/records/3", "message": message},
     ]
     assert (row["status"], row["reason"], row["finding_count"], row["finding_ids"]) == ("not_assessed", "section_absent", 0, [])
     assert "12345678-" not in json.dumps(pack["breach_sweep"])
@@ -201,11 +209,18 @@ def test_partner_context_pack_is_additive_and_renders_without_partner_identifier
     validator.validate(pack)
     for format_name in ("md", "html"):
         report = render_report(run_dir=str(run), format_name=format_name, profile="local")
-        assert message in Path(report["output_path"]).read_text(encoding="utf-8")
+        rendered = Path(report["output_path"]).read_text(encoding="utf-8")
+        assert message in rendered
+        if format_name == "md":
+            assert "normalized/cross_tenant_partner_objects.json#/records/0" in rendered
+        else:
+            assert "normalized/cross_tenant_partner_objects.json" in rendered and "/records/0" in rendered
     malformed = dict(row["context_rows"][0], json_pointer=123)
     row["context_rows"] = [malformed]
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(pack)
+    row["context_rows"] = [{"json_pointer": "/cross_tenant_partner_objects/records/0", "message": message}]
+    validator.validate(pack)
     del row["context_rows"]
     validator.validate(pack)
 

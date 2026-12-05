@@ -437,10 +437,11 @@ For the partner signal, a short read without a recorded addition gives `not_asse
 An observed addition gives `found` and retains the short-span reason in `limits`.
 
 The partner signal supplies one `context_rows` entry per configuration with a boolean `is_service_provider: true`.
-Each entry has a `json_pointer` into `normalized/snapshot.json` and the message
+Each entry carries the bundle-relative `artifact_path` `normalized/cross_tenant_partner_objects.json`, a
+`json_pointer` of the form `/records/<i>` into that file, and the message
 “service-provider partner configured; this alone does not prove an active GDAP/DAP grant”.
 These observations leave the signal’s status and finding count alone. Missing or non-boolean flags are unknown.
-Older signals without `context_rows` remain valid.
+Older signals without `context_rows` and older context rows without `artifact_path` remain valid.
 
 `auditex_summarize_run` lifts the block to the top level
 of its result and never drops it; under the 48 KB cap it keeps each signal's id, status and reason. The Markdown and
