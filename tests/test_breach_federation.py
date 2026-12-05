@@ -139,7 +139,7 @@ def test_refused_read_stops_the_fanout_and_reads_scope_not_granted() -> None:
     section = read_federation_configurations(client, _domains("a.example", "b.example"), True, lambda *e: events.append(e))
     assert client.calls == ["/domains/a.example/federationConfiguration"]
     assert section["state"] == "not_assessed" and section["not_assessed_reason"] == "scope_not_granted"
-    assert section["error_class"] == "insufficient_permissions" and section["value"] == []
+    assert section["refusal_class"] == "insufficient_permissions" and section["value"] == [] and "error_class" not in section
     assert events == [("collector.optional_scope.refused", "Optional federation read refused", {"scope": "Domain-InternalFederation.Read.All"})]
 
 
@@ -215,8 +215,32 @@ def test_live_run_with_the_scope_refused_reads_not_assessed(monkeypatch, tmp_pat
     rc, run_dir = run_collectors(monkeypatch, tmp_path, fake, "domains_hybrid")
     assert rc in (0, 1)
     normalized = json.loads((run_dir / "normalized" / "domain_federation_configs.json").read_text(encoding="utf-8"))
-    read = normalized["records"][0]
+    [read] = normalized["records"]
     assert read["state"] == "not_assessed" and read["reason"] == "scope_not_granted"
+    assert read["error_class"] == "insufficient_permissions"
+
+
+def _ledger_status(run_dir: Path, collector: str) -> set[str]:
+    ledger = json.loads((run_dir / "normalized" / "coverage_ledger.json").read_text(encoding="utf-8"))
+    rows = ledger.get("records") if isinstance(ledger, dict) else ledger
+    return {row.get("coverage_status") for row in rows if row.get("collector") == collector}
+
+
+def test_offline_replay_of_a_refused_federation_read_keeps_the_collector_ok(tmp_path) -> None:
+    """The refusal of the optional read is the section's state, never the collector's: a replay must not read blocked."""
+    from azure_tenant_audit import cli as engine_cli
+
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps({"domains_hybrid": {
+        "organization": {"value": [{"id": "t-1", "displayName": "Acme"}]},
+        "domains": {"value": _domains("contoso.example")},
+        "syncSampleUsers": {"value": []},
+        "federationConfigurations": {"value": [], "state": "not_assessed", "not_assessed_reason": "scope_not_granted",
+                                     "refusal_class": "insufficient_permissions", "fanout_limit": 50, "federated_domain_count": 1},
+    }}), encoding="utf-8")
+    assert engine_cli.main(["--offline", "--sample", str(sample), "--tenant-name", "t", "--run-name", "f", "--out", str(tmp_path),
+                            "--as-of", "2026-12-05"]) == 0
+    assert _ledger_status(tmp_path / "t-f", "domains_hybrid") == {"complete_offline_sample"}
 
 
 # ----------------------------------------------------------------------------------------------------------------- rule

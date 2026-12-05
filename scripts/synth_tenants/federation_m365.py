@@ -63,7 +63,7 @@ def federation_section(t: Tenant) -> dict[str, Any]:
     federated = sorted(d["id"] for d in t.domains if d["authenticationType"] == "Federated")
     section: dict[str, Any] = {"value": [], "state": "read", "fanout_limit": FANOUT_LIMIT, "federated_domain_count": len(federated)}
     if t.federation_gap == "scope_missing":
-        section.update(state="not_assessed", not_assessed_reason="scope_not_granted", error_class="insufficient_permissions")
+        section.update(state="not_assessed", not_assessed_reason="scope_not_granted", refusal_class="insufficient_permissions")
         return section
     if len(federated) > FANOUT_LIMIT:
         section.update(collection_truncated=True, truncation_reason="fanout_limit")

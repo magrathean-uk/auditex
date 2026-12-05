@@ -396,7 +396,7 @@ def _domain_federation_records(section: Any) -> list[dict[str, Any]]:
             read = {
                 "state": state,
                 "reason": reason if isinstance(reason, str) and reason else ("not_assessed" if state == "not_assessed" else None),
-                "error_class": section.get("error_class") if isinstance(section.get("error_class"), str) else None,
+                "error_class": section.get("refusal_class") if isinstance(section.get("refusal_class"), str) else None,
             }
             count = section.get("federated_domain_count")
             if isinstance(count, int) and not isinstance(count, bool) and count >= 0:

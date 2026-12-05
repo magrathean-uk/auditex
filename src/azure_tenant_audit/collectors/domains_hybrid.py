@@ -108,7 +108,9 @@ def read_federation_configurations(
             refused = _REFUSED.get(exc.status or 0)
             if refused:
                 # The run's credential lacks the optional scope: every other domain would be refused the same way.
-                section.update(state="not_assessed", not_assessed_reason="scope_not_granted", error_class=refused, value=[])
+                # ``refusal_class``, not ``error_class``: an optional read's refusal must not read as the collector's own
+                # section error (offline replay and resume would then mark domains_hybrid blocked).
+                section.update(state="not_assessed", not_assessed_reason="scope_not_granted", refusal_class=refused, value=[])
                 if log_event:
                     log_event("collector.optional_scope.refused", "Optional federation read refused", {"scope": FEDERATION_SCOPE})
                 return section
