@@ -9,9 +9,10 @@ Local files only, no network. Each tenant is replayed in-process through the off
 ``breach_sweep`` report block, so it does not depend on how the product decides a status:
 
 * plants: found when a finding of the plant's rules (breach rules, or the mapped hygiene rules the label names) cites a
-  planted object and the block reads ``found``;
-* traps and clean tenants: a false alarm is a finding of any breach rule id (the new ``breach.*`` and ``google.breach_*``
-  ids in the labels) or a wave 1 signal that reads ``found``; mapped hygiene rules may fire on traps and are not counted;
+  planted object, matches any labelled severity and the block reads ``found``;
+* traps and clean tenants: a breach finding or a wave 1 signal that reads ``found`` is a false alarm unless a trap
+  specifies that exact rule, object and severity. An expected trap finding must also be present. Mapped hygiene rules
+  may fire on traps and are counted only when they make the signal read ``found``;
 * gaps: the labelled signal must exist in the block and read the labelled status and reason (a labelled reason matches
   the block's reason exactly or as a prefix before ``:``). A missing signal row, ``clear``, ``found`` or any other
   status, or a different reason is a gap mismatch and fails the proof; ``clear`` also counts as wrongly clear. A label
@@ -198,20 +199,33 @@ def score_tenant(name: str, meta: dict[str, Any], labels: dict[str, Any], run: d
     breach_ids = set(labels.get("breach_rule_ids", []))
     breach_findings = [f for f in run["findings"] if f.get("rule_id") in breach_ids]
     statuses = _wave1_statuses(run["block"], meta["provider"])
-    for plant in labels.get("plants", []):
+    severity_traps = [trap for trap in labels.get("traps", []) if trap.get("expected_severity")] if kind == "trap" else []
+    allowed_findings = []
+    allowed_signals = set()
+    for plant in [*labels.get("plants", []), *severity_traps]:
         signal = plant["signal"]
-        rules = set(plant.get("rule_ids", [])) | set(catalogue.get(signal, []))
-        cited = [f["rule_id"] for f in run["findings"] if f["rule_id"] in rules and _cites(f, plant["object_ids"])]
+        severity = plant.get("expected_severity") or plant.get("severity")
+        rules = set(plant.get("rule_ids", []))
+        if not severity:
+            rules.update(catalogue.get(signal, []))
+        cited = [f for f in run["findings"] if f["rule_id"] in rules and _cites(f, plant["object_ids"])]
+        matched = [f for f in cited if not severity or f.get("severity") == severity]
         status = statuses.get(signal, {}).get("status", "absent")
         miss = [] if cited else ["no_finding_cites_the_planted_object"]
+        if cited and not matched:
+            miss.append(f"no_cited_finding_at_expected_severity:{severity}")
         if status != "found":
             miss.append(f"block_reads_{status}")
-        row["plants"].append({"signal": signal, "kind": plant.get("kind"), "found": not miss, "miss": miss,
-                              "rule_ids": sorted(set(cited))})
+        row["plants"].append({"signal": signal, "kind": plant.get("kind") or plant.get("trap"), "found": not miss, "miss": miss,
+                              "rule_ids": sorted({f["rule_id"] for f in matched})})
+        if "expected_severity" in plant and matched:
+            allowed_findings.extend(matched)
+            allowed_signals.add(signal)
     if kind in ("clean", "trap"):
-        found_signals = sorted(sig for sig, item in statuses.items() if item.get("status") == "found")
-        if breach_findings or found_signals:
-            row["false_alarms"].append({"rule_ids": sorted({f["rule_id"] for f in breach_findings}), "signals": found_signals})
+        found_signals = sorted(sig for sig, item in statuses.items() if item.get("status") == "found" and sig not in allowed_signals)
+        unexpected = [f for f in breach_findings if f not in allowed_findings]
+        if unexpected or found_signals:
+            row["false_alarms"].append({"rule_ids": sorted({f["rule_id"] for f in unexpected}), "signals": found_signals})
         expected = unchecked or {}
         row["non_clear"] = [{"signal": sig, "status": item.get("status"), "reason": item.get("reason")}
                             for sig, item in sorted(statuses.items()) if item.get("status") != "clear"

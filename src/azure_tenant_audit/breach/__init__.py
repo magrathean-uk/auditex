@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..capability_gate import _sku_is_active
+from ..conditional_access_audit import is_ca_update, minimise_ca_audit_row
 from ..resources import resolve_resource_path
 
 CATALOGUE_PATH = Path("configs/breach-signals.json")
@@ -224,8 +225,8 @@ def entra_retention_days(licensing: Any) -> int:
     return ENTRA_FREE_RETENTION_DAYS if known is None else known
 
 
-# Modified properties whose old and new values the breach sweep keeps (domain authentication and federation, and the
-# Conditional Access policy). Every other modified property keeps its name only: values can carry secrets or content.
+# Only domain authentication and federation properties retain old and new text values. Conditional Access changes
+# retain projected exclusion IDs instead. Other modified properties can carry secrets or content.
 BREACH_AUDIT_VALUE_PROPERTIES = frozenset(
     {
         "authenticationtype",
@@ -233,7 +234,6 @@ BREACH_AUDIT_VALUE_PROPERTIES = frozenset(
         "passivelogonuri",
         "activelogonuri",
         "federationbrandname",
-        "conditionalaccesspolicy",
     }
 )
 BREACH_AUDIT_VALUE_LIMIT = 256
@@ -244,11 +244,14 @@ def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
 
     Kept: id, time, activity name, category, result, the initiator's ids, each target's id and its modified property
     names, and old/new values only for :data:`BREACH_AUDIT_VALUE_PROPERTIES` (cut to :data:`BREACH_AUDIT_VALUE_LIMIT`).
+    Conditional Access updates retain only event metadata and per-target exclusion diffs.
     Dropped: user principal names, display names, IP addresses, additional details and every other value. Applied
     before the raw write, so raw evidence and the offline sample copy never hold more than the normalised section.
     """
-    if not isinstance(item, Mapping) or not item.get("id"):
+    if not isinstance(item, Mapping) or not isinstance(item.get("id"), str) or not item["id"]:
         return None
+    if is_ca_update(item.get("activityDisplayName")):
+        return minimise_ca_audit_row(item)
     out: dict[str, Any] = {
         key: item[key]
         for key in ("id", "activityDateTime", "activityDisplayName", "category", "result")

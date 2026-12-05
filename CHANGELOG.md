@@ -24,6 +24,9 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
   refusal (outside the root, links, `..`, display spellings, forged or foreign references, control characters) and the
   command line keep their existing text.
 
+- Breach sweep raises an existing Conditional Access exclusion finding to high when a complete directory audit read
+  confirms the policy gained an exclusion that still applies to a non-emergency principal. Saved diffs retain IDs only.
+
 ## [2.4.0] - 2026-12-03
 
 ### Changed

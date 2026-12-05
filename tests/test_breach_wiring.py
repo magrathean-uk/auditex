@@ -30,9 +30,9 @@ def test_window_flag_lands_in_the_security_collector_context() -> None:
 
 
 def test_audit_activities_come_from_the_catalogue_only() -> None:
-    domain = next(s for s in breach.catalogue("m365") if s["id"] == "m365.domain_federation")
-    assert tuple(domain["parameters"]["audit_activities"]) == breach.audit_activities("m365") == security.BREACH_AUDIT_ACTIVITIES
+    assert breach.audit_activities("m365") == security.BREACH_AUDIT_ACTIVITIES
     assert "Add verified domain" in security.BREACH_AUDIT_ACTIVITIES
+    assert "Update conditional access policy" in security.BREACH_AUDIT_ACTIVITIES
 
 
 def test_breach_audit_events_is_a_known_section_and_an_empty_registry_is_silent() -> None:

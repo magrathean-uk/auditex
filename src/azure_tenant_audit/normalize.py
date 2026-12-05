@@ -29,6 +29,7 @@ from .collection_gaps import (
     section_gap_records,
     truncations_from_payloads,
 )
+from .conditional_access_audit import is_ca_update, minimise_ca_audit_row
 from .data_minimisation import minimise_mailbox_settings
 from .detection_coverage import build_detection_signals
 from .directory_relationships import normalize_directory_relationships
@@ -368,7 +369,7 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
     reads ``not_assessed`` (with ``reason``) and a read that found nothing is distinguishable from one never made.
     A malformed row (not an object, or no id, parseable time, activity name or target id) is never an event: it is
     counted in the window record's ``malformed_rows``, with the activity names it carried in ``malformed_activities``
-    (``""`` for a row with none), so the rules read partial instead of silently using or dropping it.
+    (``""`` for a row with none). A CA update with unreadable targets keeps its event and unparsable diff marker.
     """
     if not isinstance(section, dict) or not section:
         return []
@@ -396,7 +397,7 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
             or _breach_parse_time(item.get("activityDateTime")) is None
             or not isinstance(name, str)
             or not name
-            or not any(t.get("id") for t in targets)
+            or (not is_ca_update(name) and not any(t.get("id") for t in targets))
         ):
             malformed += 1
             malformed_activities.add(name if isinstance(name, str) else "")
@@ -428,6 +429,10 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
         user = initiated.get("user") if isinstance(initiated.get("user"), dict) else {}
         app = initiated.get("app") if isinstance(initiated.get("app"), dict) else {}
         targets = [t for t in item.get("targetResources") or [] if isinstance(t, dict)]
+        ca_diffs = [
+            {**target["ca_exclusion_diff"], **({"policy_id": target["id"]} if "id" in target else {})}
+            for target in targets if "ca_exclusion_diff" in target
+        ]
         modified: list[dict[str, Any]] = []
         for target in targets:
             for prop in target.get("modifiedProperties") or []:
@@ -453,6 +458,7 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
                 initiator_type="user" if user.get("id") else ("app" if app else None),
                 target_ids=sorted({str(t["id"]) for t in targets if t.get("id")}),
                 modified_properties=modified,
+                ca_exclusion_diffs=ca_diffs,
             )
         )
     events.sort(key=lambda row: (str(row.get("activity_time") or ""), str(row["id"])))
@@ -2084,7 +2090,8 @@ def build_normalized_snapshot(
             initiated_by=item.get("initiatedBy") or {},
             target_resources=item.get("targetResources") or [],
         )
-        for item in _values(collector_payloads.get("security", {}), "directoryAudits")
+        for audit in _values(collector_payloads.get("security", {}), "directoryAudits")
+        for item in [minimise_ca_audit_row(audit) if is_ca_update(audit.get("activityDisplayName")) else audit]
         if item.get("id")
     ]
     exchange_mailbox_records: list[dict[str, Any]] = []

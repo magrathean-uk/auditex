@@ -11,11 +11,14 @@ from typing import Any
 
 from .core import iso, new_guid
 from .m365 import Tenant, add_app, add_domain, message_rule, password_credential
-from .plants_m365 import HIGH_RISK_DELEGATED
+from .plants_m365 import HIGH_RISK_DELEGATED, ca_exclusion_change
 
 
-def _trap(t: Tenant, name: str, signal: str, rule_ids: list[str], object_ids: list[str]) -> None:
-    t.labels.traps.append({"trap": name, "signal": signal, "rule_ids": rule_ids, "object_ids": sorted(object_ids)})
+def _trap(t: Tenant, name: str, signal: str, rule_ids: list[str], object_ids: list[str], *, expected_severity: str | None = None) -> None:
+    label = {"trap": name, "signal": signal, "rule_ids": rule_ids, "object_ids": sorted(object_ids)}
+    if expected_severity is not None:
+        label["expected_severity"] = expected_severity
+    t.labels.traps.append(label)
 
 
 def trap_rotation(t: Tenant) -> None:
@@ -38,10 +41,9 @@ def trap_internal_forward(t: Tenant) -> None:
 
 
 def trap_breakglass_ca_exclusion(t: Tenant) -> None:
-    """A policy edited inside the window that excludes only the emergency-access accounts."""
+    """An in-window policy update adds only the emergency-access accounts."""
     policy = t.rng.choice(t.ca_policies)
-    policy["conditions"]["users"]["excludeUsers"] = list(t.emergency_ids)
-    policy["modifiedDateTime"] = iso(t.recent())
+    ca_exclusion_change(t, policy, t.recent(), [], list(t.emergency_ids))
     _trap(t, "breakglass_ca_exclusion", "m365.ca_exclusion", ["breach.ca_exclusion_recent"], [policy["id"], *t.emergency_ids])
 
 
@@ -73,6 +75,23 @@ def trap_tidy_rule(t: Tenant) -> None:
           ["breach.inbox_rule_forward_and_hide", "breach.inbox_rule_obscure_name"], [rule["rule_id"], user["id"]])
 
 
+def trap_old_ca_exclusion(t: Tenant) -> None:
+    policy = t.rng.choice(t.ca_policies)
+    old = list(policy["conditions"]["users"]["excludeUsers"])
+    excluded = [*old, t.rng.choice(t.regular_users())["id"]]
+    ca_exclusion_change(t, policy, t.old(45, 60), old, excluded)
+    ca_exclusion_change(t, policy, t.recent(), excluded, excluded)
+    _trap(t, "old_ca_exclusion", "m365.ca_exclusion", ["breach.ca_exclusion_recent"], [policy["id"]], expected_severity="medium")
+
+
+def trap_unparsable_ca_exclusion(t: Tenant) -> None:
+    policy = t.rng.choice(t.ca_policies)
+    old = list(policy["conditions"]["users"]["excludeUsers"])
+    excluded = [*old, t.rng.choice(t.regular_users())["id"]]
+    ca_exclusion_change(t, policy, t.recent(), old, excluded, unparsable=True)
+    _trap(t, "unparsable_ca_exclusion", "m365.ca_exclusion", ["breach.ca_exclusion_recent"], [policy["id"]], expected_severity="medium")
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "rotation": trap_rotation,
     "internal_forward": trap_internal_forward,
@@ -80,4 +99,6 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "old_federated_domain": trap_old_federated_domain,
     "verified_publisher_app": trap_verified_publisher_app,
     "tidy_rule": trap_tidy_rule,
+    "old_ca_exclusion": trap_old_ca_exclusion,
+    "unparsable_ca_exclusion": trap_unparsable_ca_exclusion,
 }

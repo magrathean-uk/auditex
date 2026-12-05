@@ -32,7 +32,9 @@
         "gap:m365.consent_grant",
         "gap:m365.mail_forwarding_rule",
         "gap:m365.domain_federation",
-        "gap:m365.ca_exclusion"
+        "gap:m365.ca_exclusion",
+        "trap:old_ca_exclusion",
+        "trap:unparsable_ca_exclusion"
       ]
     },
     {

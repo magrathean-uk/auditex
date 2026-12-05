@@ -117,7 +117,11 @@
         "conditional_access_graph",
         "break_glass_assessment"
       ],
-      "parameters": {}
+      "parameters": {
+        "audit_activities": [
+          "Update conditional access policy"
+        ]
+      }
     },
     {
       "id": "m365.partner_relationship",

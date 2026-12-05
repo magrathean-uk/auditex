@@ -253,11 +253,14 @@ def _severity_for(error_class: str | None, status: str | None) -> str:
     return "medium"
 
 
-def _template_for(rule_id: str) -> dict[str, Any]:
+def _template_for(rule_id: str, *, severity: str | None = None) -> dict[str, Any]:
     template = deepcopy(_FALLBACK_FINDING_TEMPLATES.get(rule_id, {}))
     registry_template = _FINDING_TEMPLATE_REGISTRY.get(rule_id)
     if registry_template:
         template.update(deepcopy(registry_template))
+    severity_variants = template.pop("severity_variants", {})
+    if severity in severity_variants:
+        template.update(severity_variants[severity])
     return template
 
 
@@ -268,8 +271,8 @@ def _framework_mappings_for(rule_id: str) -> dict[str, list[str]]:
     return deepcopy(mappings)
 
 
-def _metadata_for(rule_id: str) -> dict[str, Any]:
-    metadata = _template_for(rule_id)
+def _metadata_for(rule_id: str, *, severity: str | None = None) -> dict[str, Any]:
+    metadata = _template_for(rule_id, severity=severity)
     framework_mappings = _framework_mappings_for(rule_id)
     if framework_mappings:
         metadata["framework_mappings"] = framework_mappings

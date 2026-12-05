@@ -110,7 +110,9 @@ def test_recent_evidence_sits_inside_the_window_and_clean_has_none(tmp_path: Pat
             continue  # a gap removes or blocks sections on purpose
         stamps = in_window(_read(out / f"t{index:05d}" / "sample.json"))
         assert all(start < stamp <= as_of for stamp in stamps), variant
-        assert bool(stamps) == variant.startswith(("single:m365.domain", "single:m365.ca", "trap:breakglass", "pair:")), variant
+        recent_variants = ("single:m365.domain", "single:m365.ca", "trap:breakglass", "pair:",
+                           "trap:old_ca_exclusion", "trap:unparsable_ca_exclusion")
+        assert bool(stamps) == variant.startswith(recent_variants), variant
     assert not in_window(_read(out / "t00000" / "sample.json"))
 
 
@@ -164,7 +166,7 @@ def test_the_audit_section_is_the_collectors_shape_with_allowlisted_rows(tmp_pat
     out = _build(tmp_path, "corpus", ["single:m365.domain_federation"])
     section = _read(out / "t00000" / "sample.json")["security"]["breachAudits"]
     assert {"retention_days", "covered_start", "retention_limited", "activities", "window_start", "window_end"} <= set(section)
-    assert len(section["activities"]) == 5 and all(row["status"] == "ok" for row in section["activities"])
+    assert len(section["activities"]) == 6 and all(row["status"] == "ok" for row in section["activities"])
     for row in section["value"]:
         assert set(row) <= {"id", "activityDateTime", "activityDisplayName", "category", "result", "initiatedBy", "targetResources"}
         assert set(row["initiatedBy"]["user"]) == {"id"}

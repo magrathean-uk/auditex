@@ -5,8 +5,9 @@ rest) and names the new breach rule ids it must raise. Wave 2 signals have stubs
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from .core import iso, new_guid
@@ -14,6 +15,7 @@ from .m365 import (
     ACTIVITY_ADD_DOMAIN,
     ACTIVITY_SET_AUTH,
     ACTIVITY_SET_FEDERATION,
+    ACTIVITY_UPDATE_CA,
     ACTIVITY_VERIFY_DOMAIN,
     MICROSOFT_TENANT_IDS,
     RETENTION_FREE_DAYS,
@@ -121,9 +123,25 @@ def plant_domain_federation(t: Tenant) -> None:
 def plant_ca_exclusion(t: Tenant) -> None:
     policy = t.rng.choice(t.ca_policies)
     user = t.rng.choice(t.regular_users())
-    policy["conditions"]["users"]["excludeUsers"] = [*policy["conditions"]["users"]["excludeUsers"], user["id"]]
-    policy["modifiedDateTime"] = iso(t.recent())
-    _plant(t, "m365.ca_exclusion", "user_excluded", ["breach.ca_exclusion_recent"], [policy["id"], user["id"]])
+    old = list(policy["conditions"]["users"]["excludeUsers"])
+    when = t.recent()
+    ca_exclusion_change(t, policy, when, old, [*old, user["id"]])
+    _plant(t, "m365.ca_exclusion", "user_excluded", ["breach.ca_exclusion_recent"], [policy["id"]])["severity"] = "high"
+
+
+def ca_exclusion_change(
+    t: Tenant, policy: dict[str, Any], when: datetime, old: list[str], new: list[str], *, unparsable: bool = False,
+) -> None:
+    def value(exclusions: list[str]) -> str:
+        return json.dumps({"id": policy["id"], "conditions": {"users": {"excludeUsers": exclusions}}})
+
+    policy["conditions"]["users"]["excludeUsers"] = new
+    policy["modifiedDateTime"] = iso(when)
+    audit_event(t, ACTIVITY_UPDATE_CA, when, {
+        "id": policy["id"], "modifiedProperties": [{
+            "displayName": "ConditionalAccessPolicy", "oldValue": "{invalid" if unparsable else value(old), "newValue": value(new),
+        }],
+    }, category="Policy")
 
 
 def stub_partner_relationship(t: Tenant) -> None:

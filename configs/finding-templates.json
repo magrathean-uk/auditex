@@ -1568,7 +1568,14 @@
     "control_ids": [
       "AUDITEX-BREACH-CA-EXCLUSION-RECENT"
     ],
-    "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals."
+    "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals.",
+    "severity_variants": {
+      "high": {
+        "description": "A successful directory audit event shows that an exclusion was added within the breach window. The enforced Conditional Access policy still excludes that principal, who is outside the emergency-access list.",
+        "impact": "The added exclusion lets the principal bypass the grant requirements or block enforced by this policy.",
+        "remediation": "Review the audit event for the change and confirm the exclusion was authorised. Remove any unauthorised exclusion and review the principal's sign-ins since the change."
+      }
+    }
   },
   "breach.first_party_sp_credential": {
     "risk_rating": "high",
