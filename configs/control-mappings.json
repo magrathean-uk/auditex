@@ -3837,5 +3837,19 @@
       "T1528",
       "T1098.003"
     ]
+  },
+  "breach.federation_config_suspicious": {
+    "ms_zero_trust": [
+      "identities"
+    ],
+    "nist_800_53": [
+      "IA-2",
+      "IA-5",
+      "SI-4"
+    ],
+    "mitre_attack": [
+      "T1606.002",
+      "T1484.002"
+    ]
   }
 }

@@ -225,6 +225,27 @@
         "google_breach_events"
       ],
       "parameters": {}
+    },
+    {
+      "id": "m365.federation_configuration",
+      "provider": "m365",
+      "title": "Federated domain configuration with a second signing certificate or a foreign issuer (Golden SAML pattern)",
+      "wave": 2,
+      "rule_ids": [
+        "breach.federation_config_suspicious"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "domain_federation_configs"
+      ],
+      "parameters": {
+        "section_collectors": {
+          "domain_federation_configs": [
+            "domains_hybrid"
+          ]
+        }
+      }
     }
   ]
 }

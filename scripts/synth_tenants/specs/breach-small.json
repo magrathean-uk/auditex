@@ -4,7 +4,7 @@
     {
       "seed": 4101,
       "provider": "m365",
-      "count": 10,
+      "count": 16,
       "as_of": "2026-11-11",
       "users": [
         10,
@@ -20,7 +20,13 @@
         "single:m365.domain_federation",
         "single:m365.ca_exclusion",
         "gap:m365.domain_federation",
-        "gap:m365.mail_forwarding_rule"
+        "gap:m365.mail_forwarding_rule",
+        "single:m365.federation_configuration",
+        "trap:federation_rollover",
+        "trap:federation_single_certificate",
+        "trap:managed_domain",
+        "gap:m365.federation_configuration",
+        "gap:m365.federation_configuration"
       ]
     },
     {

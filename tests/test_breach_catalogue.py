@@ -38,7 +38,7 @@ def _manifest(run_dir: Path) -> dict:
 
 def test_the_catalogue_loads_and_covers_the_eleven_signals() -> None:
     signals = breach.catalogue()
-    assert len(signals) == 11
+    assert len(signals) == 12
     assert {s["provider"] for s in signals} == {"m365", "gws"}
     assert len(breach.catalogue("gws")) == 4
     assert sum(1 for s in signals if s["wave"] == 1) == 9

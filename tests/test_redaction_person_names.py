@@ -806,8 +806,10 @@ def test_every_product_field_name_is_exempt_from_whole_key_masking() -> None:
     # a Google Reports name, so the breach catalogue's key of that name stays maskable).
     # ``pointers`` is the per-field count in the MCP paging marker (``mcp_text``); a generic English word, so a tenant key
     # of that spelling stays maskable.
+    # ``malformed`` is a federation-read status value (breach W2-4); a generic word, so a tenant key of that spelling
+    # stays maskable.
     missing = sorted(_product_field_names() - exempt - {"asof", "region", "securityupdate", "inherited", "selectors", "parameters",
-                                                        "pointers"})
+                                                        "pointers", "malformed"})
     assert not missing, "regenerate _D5_FIELD_NAMES in src/azure_tenant_audit/output_redaction.py; missing: " + " ".join(missing)
 
 

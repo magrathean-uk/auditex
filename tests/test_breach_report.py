@@ -61,7 +61,7 @@ def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it()
     # No audit read in this snapshot, so the audit-backed signal is never clear; wave 2 is planned, not clear.
     assert states["m365.domain_federation"]["reason"] == "section_absent"
     assert states["m365.partner_relationship"]["reason"] == "wave_2_planned"
-    assert clear["counts"] == {"found": 0, "clear": 4, "partial": 0, "not_assessed": 3}
+    assert clear["counts"] == {"found": 0, "clear": 4, "partial": 0, "not_assessed": 4}
 
     found = build_breach_sweep(findings=[_finding("breach.sp_credential_added")], **kwargs)
     row = _signals(found)["m365.app_credential"]
@@ -197,12 +197,14 @@ def test_every_catalogue_section_is_mapped_to_a_real_collector() -> None:
     from auditex.google_workspace.collectors import REGISTRY as GOOGLE_REGISTRY  # noqa: PLC0415
     from azure_tenant_audit.collectors import REGISTRY  # noqa: PLC0415
 
-    real = set(REGISTRY)
-    assert {name for names in SECTION_COLLECTORS["gws"].values() for name in names} <= set(GOOGLE_REGISTRY)
+    real = {"m365": set(REGISTRY), "gws": set(GOOGLE_REGISTRY)}
     for provider, mapping in SECTION_COLLECTORS.items():
+        assert {name for names in mapping.values() for name in names} <= real[provider]
         for signal in breach.catalogue(provider):
-            assert set(signal["required_sections"]) <= set(mapping), signal["id"]
-    assert {name for names in SECTION_COLLECTORS["m365"].values() for name in names} <= real
+            extra = signal["parameters"].get("section_collectors", {})
+            assert set(extra) <= set(signal["required_sections"]), signal["id"]
+            assert all(names and set(names) <= real[provider] for names in extra.values()), signal["id"]
+            assert set(signal["required_sections"]) <= (mapping.keys() | extra.keys()), signal["id"]
 
 
 GWS_COLLECTORS = ("google_directory", "google_gmail_settings", "google_breach_events")

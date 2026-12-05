@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
+from . import federation_m365
 from .core import iso, new_guid
 from .m365 import (
     ACTIVITY_ADD_DOMAIN,
@@ -37,6 +38,7 @@ BREACH_RULE_IDS = (
     "breach.domain_federation_changed",
     "breach.domain_added_recent",
     "breach.ca_exclusion_recent",
+    "breach.federation_config_suspicious",
 )
 
 HIGH_RISK_DELEGATED = ("Mail.ReadWrite", "Mail.Send", "Directory.ReadWrite.All", "full_access_as_user", "EWS.AccessAsUser.All")
@@ -118,6 +120,11 @@ def plant_domain_federation(t: Tenant) -> None:
         _plant(t, signal, "domain_added", ["breach.domain_added_recent"], [name, first["id"], second["id"]])
 
 
+def plant_federation(t: Tenant) -> None:
+    planted = federation_m365.plant_federation_configuration(t)
+    _plant(t, federation_m365.SIGNAL, planted["kind"], planted["rule_ids"], planted["object_ids"])
+
+
 def plant_ca_exclusion(t: Tenant) -> None:
     policy = t.rng.choice(t.ca_policies)
     user = t.rng.choice(t.regular_users())
@@ -158,6 +165,7 @@ PLANTS: dict[str, Callable[[Tenant], None]] = {
     "m365.ca_exclusion": plant_ca_exclusion,
     "m365.partner_relationship": stub_partner_relationship,
     "m365.cross_tenant_sync": stub_cross_tenant_sync,
+    "m365.federation_configuration": plant_federation,
 }
 
 # Required evidence per wave 1 signal: (collector, section) a run must read before the signal can read clear.
@@ -173,6 +181,9 @@ REQUIRED_SECTION = {
 def apply_gap(t: Tenant, signal: str) -> None:
     """Remove, block or shorten the evidence a signal needs. The signal must then read not assessed (or partial for a
     retention-limited audit read), never clear; the label names the status and the reason prefix it must carry."""
+    if signal == federation_m365.SIGNAL:
+        t.labels.gaps.append(federation_m365.apply_federation_gap(t))
+        return
     if signal not in REQUIRED_SECTION:
         t.labels.stubs.append({"signal": signal, "wave": 2, "gap": True})
         return

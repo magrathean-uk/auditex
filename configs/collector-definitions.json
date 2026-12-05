@@ -173,14 +173,15 @@
     },
     "domains_hybrid": {
       "enabled": true,
-      "description": "Domain posture and sampled hybrid sync signals.",
+      "description": "Domain posture and sampled hybrid sync signals; with the optional Domain-InternalFederation.Read.All, the federation settings of federated domains (GET only, at most 50).",
       "required_permissions": [
         "Directory.Read.All"
       ],
       "query_plan": [
         "organization",
         "domains",
-        "syncSampleUsers"
+        "syncSampleUsers",
+        "federationConfigurations"
       ]
     },
     "intune": {

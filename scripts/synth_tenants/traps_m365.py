@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
+from . import federation_m365
 from .core import iso, new_guid
 from .m365 import Tenant, add_app, add_domain, message_rule, password_credential
 from .plants_m365 import HIGH_RISK_DELEGATED
@@ -73,6 +74,12 @@ def trap_tidy_rule(t: Tenant) -> None:
           ["breach.inbox_rule_forward_and_hide", "breach.inbox_rule_obscure_name"], [rule["rule_id"], user["id"]])
 
 
+def _federation_trap(t: Tenant, name: str, build: Callable[[Tenant], tuple[str, list[str]]]) -> None:
+    """Golden SAML near misses (scripts/synth_tenants/federation_m365.py): the federation rule must stay silent."""
+    signal, object_ids = build(t)
+    _trap(t, name, signal, [federation_m365.RULE_ID], object_ids)
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "rotation": trap_rotation,
     "internal_forward": trap_internal_forward,
@@ -80,4 +87,7 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "old_federated_domain": trap_old_federated_domain,
     "verified_publisher_app": trap_verified_publisher_app,
     "tidy_rule": trap_tidy_rule,
+    "federation_single_certificate": lambda t: _federation_trap(t, "federation_single_certificate", federation_m365.trap_single_certificate),
+    "federation_rollover": lambda t: _federation_trap(t, "federation_rollover", federation_m365.trap_rollover),
+    "managed_domain": lambda t: _federation_trap(t, "managed_domain", federation_m365.trap_managed_domain),
 }
