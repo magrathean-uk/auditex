@@ -344,6 +344,41 @@ def test_a_known_positive_needs_its_signal_row_and_a_found_status() -> None:
     assert proof.score_tenant("t", meta, labels, partial, 0, {})["plants"][0]["miss"] == ["block_reads_partial"]
 
 
+def test_cross_tenant_sync_trap_expects_clear(tmp_path: Path) -> None:
+    corpus = _one_tenant_corpus(tmp_path, "trap:partner_sync_disabled_or_absent")
+    tenant = corpus / "t00000"
+    trap, = _read(tenant / "labels.json")["traps"]
+    assert (trap["signal"], trap["status"]) == ("m365.cross_tenant_sync", "clear")
+    sample = _read(tenant / "sample.json")["cross_tenant_access"]
+    partner, = [row for row in sample["partnerConfigurations"]["value"] if row["display_name"] == "No Synchronisation Policy"]
+    sync_read, = [row for row in sample["partnerIdentitySynchronization"]["value"] if row["tenant_id"] == partner["tenant_id"]]
+    assert (sync_read["read_status"], sync_read["is_sync_allowed"]) == ("read", False)
+
+
+@pytest.mark.parametrize(("status", "expected", "summary"), [
+    ("clear", [], (True, 0)),
+    ("not_assessed", [{"signal": "m365.consent_grant", "status": "not_assessed", "expected": "clear"}], (False, 1)),
+    (None, [{"signal": "m365.consent_grant", "status": "absent", "expected": "clear"}], (False, 1)),
+])
+def test_proof_requires_the_labelled_trap_status(status: str | None, expected: list[dict], summary: tuple[bool, int]) -> None:
+    meta = {"provider": "m365", "variant": "trap:verified_publisher_app", "seed": 9, "index": 0}
+    labels = {"traps": [{"signal": "m365.consent_grant", "status": "clear"}]}
+    signals = [] if status is None else [_signal("m365.consent_grant", status, None)]
+    run = {"valid": True, "findings": [], "block": {"signals": signals}}
+    row = proof.score_tenant("t", meta, labels, run, 0, {})
+    assert row["trap_mismatches"] == expected
+    assert row["false_alarms"] == []
+
+    plant = proof.score_tenant(
+        "p", {"provider": "m365", "variant": "single:m365.consent_grant", "seed": 9, "index": 1},
+        {"plants": [{"signal": "m365.consent_grant", "object_ids": ["app-1"], "rule_ids": ["breach.unverified_app_high_scope_consent"]}]},
+        {"valid": True, "findings": [{"rule_id": "breach.unverified_app_high_scope_consent", "evidence": ["app-1"]}],
+         "block": {"signals": [_signal("m365.consent_grant", "found", None)]}}, 0, {},
+    )
+    report = proof.summarise([row, plant], ["m365.consent_grant"])
+    assert (report["ok"], report["totals"]["trap_mismatches"]) == summary
+
+
 def test_deleting_one_signal_from_a_real_gap_replay_makes_the_proof_fail(tmp_path: Path) -> None:
     corpus = _one_tenant_corpus(tmp_path, ["single:m365.consent_grant", "gap:m365.domain_federation"], count=2)
     (tmp_path / "intact").mkdir()

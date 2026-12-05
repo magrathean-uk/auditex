@@ -40,7 +40,7 @@ from .collection_gaps import (
     TRUNCATION_ERROR_CLASS,
     section_was_cut,
 )
-from .collectors.cross_tenant_access import SYNC_PARTNER_LIMIT, SYNC_READ
+from .collectors.cross_tenant_access import SYNC_READ
 from .collectors.exchange_policy import DLP_READS, IPPS_OPERATIONS
 from .dns_lookup import (
     DNS_POSTURE_COLLECTORS,
@@ -214,7 +214,7 @@ def replay_coverage_rows(collector: str, payload: Mapping[str, Any]) -> list[dic
         if not failed and not cut:
             continue
         sync_read = collector == "cross_tenant_access" and name == SYNC_READ
-        limit = SYNC_PARTNER_LIMIT if sync_read else _positive_int(section.get("result_limit"))
+        limit = _positive_int(section.get("result_limit"))
         row: dict[str, Any] = {
             "collector": collector,
             "type": OFFLINE_ROW_TYPE,
