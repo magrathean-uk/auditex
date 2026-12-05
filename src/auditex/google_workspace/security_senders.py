@@ -46,34 +46,59 @@ def filter_domains(directory: Any, workspace_domain: str | None) -> tuple[set[st
 
 
 # https://support.google.com/mail/answer/7190
-_FROM_OPERATOR = re.compile(r'^(-?)from:(.+)$', re.IGNORECASE)
+_FROM_OPERATOR = re.compile(r'^(-?)from:(.*)$', re.IGNORECASE)
 _QUERY_TOKEN = re.compile(r'(?:[^\s"{}()]+|"[^"]*")+|[{}()]')
+_SENDER_FRAGMENT = re.compile(r"[\w.+%@'-]+(?: [\w.+%@'-]+)*")
 
 
-def _query_senders(query: Any) -> tuple[set[str] | None, set[str]] | None:
-    """Exact sender constraints. A complex sender expression stays unknown."""
+def _sender_constraint(value: Any) -> str | None:
+    address = rule_sender_address(value)
+    if address is not None:
+        return address
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if len(text) <= 254 and text.count("@") <= 1 and _SENDER_FRAGMENT.fullmatch(text) and any(
+            char.isalnum() for char in text
+        ):
+            return text
+    return None
+
+
+def _matches_sender(candidate: str, constraint: str) -> bool:
+    # Gmail's "me" is a mailbox alias, not a fragment of another account's address.
+    if constraint == "me":
+        return False
+    if rule_sender_address(constraint) is not None:
+        return candidate == constraint
+    return constraint in candidate
+
+
+def _query_senders(query: Any) -> tuple[list[set[str]], set[str]] | None:
+    """Each positive group is required, with alternatives within a group. Unreadable syntax stays unknown."""
     if not isinstance(query, str) or not query.strip() or query.count('"') % 2:
         return None
     tokens = _QUERY_TOKEN.findall(query)
-    from_terms = [(token, match) for token in tokens if (match := _FROM_OPERATOR.fullmatch(token))]
+    from_terms = [_FROM_OPERATOR.fullmatch(token) for token in tokens if token.lower().lstrip("-").startswith("from:")]
     if not from_terms:
-        # A truncated or grouped sender operator is not an empty constraint.
-        return None if any(token.lower().lstrip("-").startswith("from:") for token in tokens) else (None, set())
-    addresses = [(match[1], rule_sender_address(match[2].removeprefix('"').removesuffix('"'))) for _, match in from_terms]
-    if any(address is None for _, address in addresses):
-        return None
-    positives = {address for sign, address in addresses if not sign}
-    negatives = {address for sign, address in addresses if sign}
+        return [], set()
+    positives, negatives = set(), set()
+    for match in from_terms:
+        if match is None:
+            return None
+        constraint = _sender_constraint(match[2].removeprefix('"').removesuffix('"'))
+        if constraint is None:
+            return None
+        (negatives if match[1] else positives).add(constraint)
     grouped = tokens[0] == "{" and tokens[-1] == "}" and len(tokens) == len(from_terms) + 2
     alternates = len(tokens) == len(from_terms) * 2 - 1 and all(
         token.upper() == "OR" if index % 2 else _FROM_OPERATOR.fullmatch(token)
         for index, token in enumerate(tokens)
     )
     if not negatives and (grouped or alternates):
-        return positives, set()
+        return [positives], set()
     if any(token in "{}()" or token.upper() == "OR" for token in tokens):
         return None
-    return (set() if len(positives) > 1 else positives or None), negatives
+    return [{constraint} for constraint in positives], negatives
 
 
 def _from_security_sender(
@@ -81,26 +106,29 @@ def _from_security_sender(
 ) -> bool | None:
     if not isinstance(criteria, dict):
         return None
-    sender = rule_sender_address(criteria.get("from"))
+    sender = _sender_constraint(criteria.get("from"))
     if "from" in criteria and sender is None:
         return None
-    included, excluded = ({sender} if sender else None), set()
+    included, excluded = ([{sender}] if sender else []), set()
     if "query" in criteria:
         parsed = _query_senders(criteria["query"])
         if parsed is None:
             return None
         positive, excluded = parsed
-        if positive is not None:
-            included = positive if included is None else included & positive
+        included.extend(positive)
     elif not sender and not query_read:
         return None  # this older read may have discarded its entire Gmail query
     if "negatedQuery" in criteria:
         parsed = _query_senders(criteria["negatedQuery"])
-        if parsed != (None, set()):
+        if parsed != ([], set()):
             return None  # the legacy sample contains an exclusion whose sender effect is unproven
-    if included is None or not (included - excluded):
+    if not included or any(not (group - excluded - {"me"}) for group in included):
         return False
-    matching = (included - excluded) & security_sender_addresses(SIGNAL, domains)
+    matching = any(
+        all(any(_matches_sender(candidate, constraint) for constraint in group) for group in included)
+        and not any(_matches_sender(candidate, constraint) for constraint in excluded)
+        for candidate in security_sender_addresses(SIGNAL, domains)
+    )
     return True if matching else (False if complete else None)
 
 
@@ -120,7 +148,11 @@ def minimise_gmail_filter_senders(
         if FROM_SECURITY_SENDER not in row and gmail_filter_suppresses(row.get("action")) is not False:
             row[FROM_SECURITY_SENDER] = _from_security_sender(criteria, domains, complete, query_read=query_read)
         if isinstance(criteria, dict):
-            row["criteria"] = strip_text_fields(criteria, GMAIL_FILTER_TEXT_FIELDS, keep_presence=False)
+            kept = strip_text_fields(criteria, GMAIL_FILTER_TEXT_FIELDS, keep_presence=False)
+            # Preserve the existing address evidence and discard free-form sender fragments.
+            if rule_sender_address(kept.get("from")) is None:
+                kept.pop("from", None)
+            row["criteria"] = kept
         elif "criteria" in row:
             row["criteria"] = None
         rows.append(row)

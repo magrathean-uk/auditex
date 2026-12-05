@@ -9,6 +9,7 @@ from test_google_breach_events import _findings
 from test_mailbox_forwarding_collector import _FakeClient
 
 from auditex.google_workspace.breach_rules import gmail_security_sender_coverage
+from auditex.google_workspace.security_senders import minimise_gmail_filter_senders
 from azure_tenant_audit.breach import mail
 from azure_tenant_audit.collectors.mailbox_forwarding import (
     MailboxForwardingCollector,
@@ -118,6 +119,29 @@ def test_exchange_rule_pagination_supplies_a_complete_mailbox_or_a_gap(outcome):
     assert gap == ({} if outcome == "complete" else {
         "breach.inbox_rule_deletes_security_sender": "inbox_rule_security_sender_unreadable",
     })
+
+
+@pytest.mark.parametrize(("criteria", "expected"), [
+    ({"from": "linkedin.com"}, False),
+    ({"from": "@linkedin.com"}, False),
+    ({"from": "google.com"}, True),
+    ({"from": "@ACCOUNTS.GOOGLE.COM"}, True),
+    ({"from": "no-reply"}, True),
+    ({"query": "from:accounts.google.com"}, True),
+    ({"query": "from:me"}, False),
+    ({"query": "from:linkedin.com OR from:google.com"}, True),
+    ({"query": "from:google.com from:no-reply"}, True),
+    ({"from": "google.com", "query": "from:no-reply"}, True),
+    ({"query": "from:google.com -from:@accounts.google.com"}, False),
+    ({"query": "from:(accounts.google.com OR linkedin.com)"}, None),
+    ({"query": "from: from:google.com"}, None),
+    ({"query": "--from:google.com"}, None),
+])
+def test_gmail_classifies_partial_sender_constraints_in_memory(criteria, expected):
+    mailbox = {"filters": [{"id": "f1", "criteria": criteria, "action": {"addLabelIds": ["TRASH"]}}]}
+    [row] = minimise_gmail_filter_senders(mailbox, {"acme.example"}, True, query_read=True)["filters"]
+    assert row["from_security_sender"] is expected
+    assert row["criteria"] == {}
 
 
 def test_gmail_offline_filter_detection_minimises_query_and_handles_actions(tmp_path):
