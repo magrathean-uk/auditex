@@ -86,34 +86,36 @@ def test_legacy_exchange_replay_evaluates_conjunctive_conditions_and_sender_exce
     assert prepare_graph_inbox_rule_replay(replay) == replay
 
 
-@pytest.mark.parametrize("later_page_readable", [True, False])
-def test_exchange_rule_pagination_supplies_a_complete_mailbox_or_a_gap(later_page_readable):
+@pytest.mark.parametrize("outcome", ["complete", "malformed", "wrong_endpoint"])
+def test_exchange_rule_pagination_supplies_a_complete_mailbox_or_a_gap(outcome):
     cursor = "https://graph.microsoft.com/v1.0/users/u1/mailFolders/inbox/messageRules?$skip=1"
     hit = {"id": "r1", "isEnabled": True, "actions": {"delete": True}, "conditions": {"senderContains": [M365_SENDER]}}
+    continuation = "https://graph.microsoft.com/v1.0/users/u1/messages" if outcome == "wrong_endpoint" else cursor
+    traversed = []
 
     class Client(_FakeClient):
         def get_json(self, path, **kwargs):
+            if kwargs.get("full_url"):
+                traversed.append(path)
+                return {"value": [hit]} if outcome == "complete" else {}
             result = super().get_json(path, **kwargs)
             if path.endswith("/messageRules"):
-                result["@odata.nextLink"] = cursor
+                result["@odata.nextLink"] = continuation
             return result
-
-        def iter_pages(self, url):
-            assert url == cursor
-            yield {"value": [hit]} if later_page_readable else {}
 
     client = Client([{"id": "u1", "mail": "u@acme.example"}], [{"id": "acme.example", "isVerified": True}], {})
     result = MailboxForwardingCollector().run({"client": client})
+    assert traversed == ([] if outcome == "wrong_endpoint" else [cursor])
     status = next(row["status"] for row in result.coverage if row["name"] == "messageRules:u1")
-    assert status == ("ok" if later_page_readable else "failed")
+    assert status == ("ok" if outcome == "complete" else "failed")
     assert [row["suppresses_security_sender"] for row in result.payload["messageRules"]["value"]] == (
-        [True] if later_page_readable else []
+        [True] if outcome == "complete" else []
     )
     snap = build_normalized_snapshot(
         tenant_name="Acme", run_id="r", collector_payloads={"mailbox_forwarding": result.payload},
     )
     gap, _ = mail.security_sender_coverage(snap, now=NOW, window_days=30)
-    assert gap == ({} if later_page_readable else {
+    assert gap == ({} if outcome == "complete" else {
         "breach.inbox_rule_deletes_security_sender": "inbox_rule_security_sender_unreadable",
     })
 

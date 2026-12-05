@@ -14,6 +14,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..data_minimisation import (
     SECURITY_SENDER_SUPPRESSED,
@@ -21,7 +22,7 @@ from ..data_minimisation import (
     minimise_graph_inbox_rule,
     minimise_mailbox_settings,
 )
-from ..graph import GraphClient, GraphError
+from ..graph import GRAPH_ROOT, GraphClient, GraphError, graph_host_url
 from .base import Collector, CollectorResult, _classify_graph_error
 
 _USER_SELECT = "id,userPrincipalName,mail,accountEnabled,userType"
@@ -262,17 +263,24 @@ class MailboxForwardingCollector(Collector):
             if client is None or not hasattr(client, "get_json"):
                 raise GraphError("graph client unavailable", request=path)
             response = client.get_json(path)
-            if not isinstance(response, dict) or not isinstance(values := response.get("value"), list):
-                raise ValueError("The inbox rule list was unreadable.")
-            if "@odata.nextLink" in response:
+            expected_path = urlsplit(GRAPH_ROOT + path).path
+            visited: set[str] = set()
+            values = []
+            while True:
+                if not isinstance(response, dict) or not isinstance(page_values := response.get("value"), list):
+                    raise ValueError("The inbox rule page was unreadable.")
+                values.extend(page_values)
+                if "@odata.nextLink" not in response:
+                    break
                 next_link = response["@odata.nextLink"]
-                if not isinstance(next_link, str) or not next_link:
+                page_cap = getattr(client, "max_pages", None)
+                # Every continuation must stay on the mailbox's rule metadata endpoint.
+                if (not isinstance(next_link, str) or not graph_host_url(next_link)
+                        or urlsplit(next_link).path != expected_path or next_link in visited
+                        or (page_cap is not None and len(visited) + 1 >= page_cap)):
                     raise ValueError("The inbox rule list cursor was unreadable.")
-                values = list(values)
-                for page in client.iter_pages(next_link):
-                    if not isinstance(page_values := page.get("value"), list):
-                        raise ValueError("The inbox rule page was unreadable.")
-                    values.extend(page_values)
+                visited.add(next_link)
+                response = client.get_json(next_link, full_url=True)
             if not all(isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"] for item in values):
                 raise ValueError("An inbox rule identifier was unreadable.")
             rules = values
