@@ -75,8 +75,11 @@ def trap_tidy_rule(t: Tenant) -> None:
 
 def trap_cross_tenant_sync(t: Tenant) -> None:
     disabled = add_sync_partner(t, "Inbound Synchronisation Disabled", allowed=False)
-    absent = add_sync_partner(t, "No Synchronisation Policy", status="resource_not_found")
-    _trap(t, "partner_sync_disabled_or_absent", SYNC_SIGNAL, [SYNC_RULE], [disabled, absent])
+    absent = add_sync_partner(t, "No Synchronisation Policy", allowed=False)
+    t.labels.traps.append({
+        "trap": "partner_sync_disabled_or_absent", "signal": SYNC_SIGNAL, "rule_ids": [SYNC_RULE],
+        "object_ids": sorted([disabled, absent]), "status": "clear",
+    })
 
 
 TRAPS: dict[str, Callable[[Tenant], Any]] = {

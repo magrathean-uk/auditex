@@ -14,7 +14,6 @@ from typing import Any
 from ..collection_gaps import (
     REASON_FANOUT_LIMIT,
     SECTION_SCOPED,
-    TRUNCATION_ERROR_CLASS,
     section_was_cut,
 )
 from ..graph import GraphClient, GraphError
@@ -27,13 +26,10 @@ from .base import (
 )
 
 SYNC_READ = "partnerIdentitySynchronization"
-SYNC_PARTNER_LIMIT = 100
-# Graph v1.0 lists Policy.Read.All for delegated and application access and documents only the successful
-# response. A 404 doesn't prove a disabled or absent policy for an otherwise listed partner.
-# https://learn.microsoft.com/en-us/graph/api/crosstenantidentitysyncpolicypartner-get?view=graph-rest-1.0
-_SYNC_ENDPOINT = "/policies/crossTenantAccessPolicy/partners/{id}/identitySynchronization"
-_SYNC_HTTP_ERRORS = {403: "insufficient_permissions", 404: "resource_not_found", 429: "throttled"}
-_SYNC_ERRORS = frozenset({"malformed_response", "read_failed", *_SYNC_HTTP_ERRORS.values()})
+_PARTNERS_ENDPOINT = "/policies/crossTenantAccessPolicy/partners"
+# Saved bundles from the per-partner GET used this cap and these error statuses.
+_LEGACY_SYNC_PARTNER_LIMIT = 100
+_SYNC_ERRORS = frozenset({"malformed_response", "read_failed", "insufficient_permissions", "resource_not_found", "throttled"})
 _SYNC_STATUSES = _SYNC_ERRORS | {"read"}
 
 
@@ -71,33 +67,26 @@ class CrossTenantAccessCollector(Collector):
         if default_raw:
             payload["defaultPolicy"] = {"value": [_normalize_default_policy(default_raw)]}
 
-        partners_raw, partners_status = self._fetch_collection(client, "/policies/crossTenantAccessPolicy/partners")
-        coverage.append(self._coverage_row("partners", "/policies/crossTenantAccessPolicy/partners", partners_status, len(partners_raw)))
+        partners_raw, partners_status = self._fetch_partners(client)
+        coverage.append(self._coverage_row("partners", _PARTNERS_ENDPOINT, partners_status, len(partners_raw)))
         if log_event:
             self._log(log_event, "partners", partners_status, len(partners_raw))
         partners_normalized = [_normalize_partner_configuration(item) for item in partners_raw]
         payload["partnerConfigurations"] = {"value": partners_normalized}
 
         start = time.perf_counter()
-        sync = _collect_partner_sync(client, payload["partnerConfigurations"], partners_status["status"])
+        sync = _collect_partner_sync(partners_raw, payload["partnerConfigurations"], partners_status["status"])
         payload[SYNC_READ] = sync
-        cut = sync["collection_truncated"]
-        error_class = sync.get("error_class") or (TRUNCATION_ERROR_CLASS if cut else None)
+        error_class = sync.get("error_class")
         sync_status = {
             "status": ("failed" if partners_status["status"] != "ok" else "partial" if error_class else "ok"),
             "duration_ms": round((time.perf_counter() - start) * 1000, 2),
             "error_class": error_class,
             "error": None,
         }
-        sync_coverage = self._coverage_row(SYNC_READ, _SYNC_ENDPOINT, sync_status, len(sync["value"]))
-        sync_coverage.update(
-            collection_truncated=cut, result_limit=SYNC_PARTNER_LIMIT, **{SECTION_SCOPED: True},
-        )
-        if cut:
-            sync_coverage["truncation_reason"] = REASON_FANOUT_LIMIT
+        sync_coverage = self._coverage_row(SYNC_READ, _PARTNERS_ENDPOINT, sync_status, len(sync["value"]))
+        sync_coverage.update(type="derived", **{SECTION_SCOPED: True})
         coverage.append(sync_coverage)
-        if log_event:
-            self._log(log_event, SYNC_READ, sync_status, len(sync["value"]))
 
         partial = any(row.get("status") != "ok" and not row.get(SECTION_SCOPED) for row in coverage)
         return CollectorResult(
@@ -130,16 +119,16 @@ class CrossTenantAccessCollector(Collector):
         return None, status
 
     @staticmethod
-    def _fetch_collection(
-        client: GraphClient | None, path: str
-    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    def _fetch_partners(client: GraphClient | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         start = time.perf_counter()
         status: dict[str, Any] = {"status": "ok", "duration_ms": 0.0, "error_class": None, "error": None}
         items: list[dict[str, Any]] = []
         try:
             if client is None or not hasattr(client, "get_all"):
-                raise GraphError("graph client unavailable", request=path)
-            items = _validated_collection(client, path, {})
+                raise GraphError("graph client unavailable", request=_PARTNERS_ENDPOINT)
+            # Graph v1.0 List partners, example 2. Keep the other partner policy fields for the access rules.
+            # https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-list-partners?view=graph-rest-1.0
+            items = _validated_collection(client, _PARTNERS_ENDPOINT, params={"$expand": "identitySynchronization"})
         except Exception as exc:  # noqa: BLE001
             status["status"] = "failed"
             status["error_class"], status["error"] = _classify_graph_error(exc)
@@ -185,36 +174,31 @@ def _partner_ids(inventory: Any) -> tuple[list[str], bool]:
     return sorted(tenant_id for tenant_id in ids if tenant_id is not None), None in ids or section_was_cut(inventory)
 
 
-def _read_sync(client: GraphClient, tenant_id: str) -> dict[str, Any]:
-    row: dict[str, Any] = {"tenant_id": tenant_id}
-    try:
-        body = client.get_json(
-            f"/policies/crossTenantAccessPolicy/partners/{tenant_id}/identitySynchronization",
-            params={"$select": "tenantId,userSyncInbound"},
-        )
-    except ValueError:
-        return {**row, "read_status": "malformed_response"}
-    except GraphError as exc:
-        return {**row, "read_status": _SYNC_HTTP_ERRORS.get(exc.status, "read_failed")}
-    except Exception:  # noqa: BLE001
-        return {**row, "read_status": "read_failed"}
+def _read_sync(partner: dict[str, Any]) -> dict[str, Any]:
+    tenant_id = canonical_tenant_uuid(partner.get("tenantId"))
+    row = {"tenant_id": tenant_id, "read_status": "malformed_response"}
+    if tenant_id is None or "error" in partner:
+        return row
+    body = partner.get("identitySynchronization")
+    if body is None:
+        return {**row, "read_status": "read", "is_sync_allowed": False}
     inbound = body.get("userSyncInbound") if isinstance(body, dict) else None
     allowed = inbound.get("isSyncAllowed") if isinstance(inbound, dict) else None
     if (type(allowed) is not bool or canonical_tenant_uuid(body.get("tenantId")) != tenant_id
             or "error" in body):
-        return {**row, "read_status": "malformed_response"}
+        return row
     return {**row, "read_status": "read", "is_sync_allowed": allowed}
 
 
-def _collect_partner_sync(client: GraphClient | None, inventory: Any, list_status: str) -> dict[str, Any]:
+def _collect_partner_sync(partners: list[dict[str, Any]], inventory: dict[str, Any], list_status: str) -> dict[str, Any]:
     ids, _ = _partner_ids(inventory)
-    if list_status != "ok" or client is None:
+    if list_status != "ok":
         return {"value": [], "partner_count": 0, "collection_truncated": False, "error_class": "partner_list_unreadable"}
     return sanitise_partner_sync(
         {
-            "value": [_read_sync(client, tenant_id) for tenant_id in ids[:SYNC_PARTNER_LIMIT]],
+            "value": [_read_sync(partner) for partner in partners],
             "partner_count": len(ids),
-            "collection_truncated": len(ids) > SYNC_PARTNER_LIMIT,
+            "collection_truncated": False,
         },
         inventory,
     )
@@ -223,21 +207,23 @@ def _collect_partner_sync(client: GraphClient | None, inventory: Any, list_statu
 def sanitise_partner_sync(section: Any, inventory: Any) -> dict[str, Any]:
     """Keep the same metadata in live and replay bundles and bind each result to the listed partner."""
     ids, malformed_inventory = _partner_ids(inventory)
-    cut = len(ids) > SYNC_PARTNER_LIMIT
+    cut = (len(ids) > _LEGACY_SYNC_PARTNER_LIMIT and isinstance(section, dict)
+           and section.get("collection_truncated") is True)
     result: dict[str, Any] = {"value": [], "partner_count": len(ids), "collection_truncated": cut}
     if cut:
-        result.update(result_limit=SYNC_PARTNER_LIMIT, truncation_reason=REASON_FANOUT_LIMIT)
+        result.update(result_limit=_LEGACY_SYNC_PARTNER_LIMIT, truncation_reason=REASON_FANOUT_LIMIT)
     saved = section.get("error_class") if isinstance(section, dict) else None
     if saved == "partner_list_unreadable":
         return {**result, "error_class": "partner_list_unreadable"}
     known_error = isinstance(saved, str) and (saved in _SYNC_ERRORS or saved == "malformed_partner_list")
+    section_ids = ids[:_LEGACY_SYNC_PARTNER_LIMIT] if cut else ids
     if (not isinstance(section, dict) or "error" in section
             or ("error_class" in section and not known_error)
             or type(section.get("partner_count")) is not int or section["partner_count"] != len(ids)
             or section.get("collection_truncated") is not cut or not isinstance(section.get("value"), list)
-            or len(section["value"]) > SYNC_PARTNER_LIMIT):
+            or (cut and len(section["value"]) > _LEGACY_SYNC_PARTNER_LIMIT)):
         return {**result, "error_class": "malformed_response"}
-    expected = set(ids[:SYNC_PARTNER_LIMIT])
+    expected = set(section_ids)
     by_partner: dict[str, list[dict[str, Any]]] = {}
     malformed = False
     for row in section["value"]:
@@ -249,7 +235,7 @@ def sanitise_partner_sync(section: Any, inventory: Any) -> dict[str, Any]:
     errors = ["malformed_partner_list"] if malformed_inventory else []
     if malformed:
         errors.append("malformed_response")
-    for tenant_id in ids[:SYNC_PARTNER_LIMIT]:
+    for tenant_id in section_ids:
         matches = by_partner.get(tenant_id, [])
         row = matches[0] if len(matches) == 1 else {}
         status = row.get("read_status")

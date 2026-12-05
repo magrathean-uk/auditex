@@ -1445,15 +1445,15 @@ exposes it as `modified_properties[].new_value`.
 | `normalized/cross_tenant_sync_objects.json` | One `cross_tenant_sync_read` row with `state`, `partner_count`, `collection_truncated` and a `reason` when incomplete. Each attempted partner has a `cross_tenant_sync_partner` row with its `tenant_id`, `read_status` and an `is_sync_allowed` boolean when read successfully. |
 
 The raw and replay section `cross_tenant_access.partnerIdentitySynchronization` carries `value`, `partner_count`,
-`collection_truncated` and an optional `error_class`. When cut it also records the `result_limit` and
-`truncation_reason` (`fanout_limit`). A complete partner list is required. The collector reads
-the first 100 distinct partner UUIDs in ascending order through
-`GET /policies/crossTenantAccessPolicy/partners/{id}/identitySynchronization` with the existing `Policy.Read.All`.
-The endpoint coverage row uses the same path template. A 404 records `resource_not_found` because Microsoft
-documents the response only for success. An unread row or a cut list gives `not_assessed` with a reason unless
-another listed partner's policy already proves a finding. Policy read gaps belong to this section. Bundles without
-this section remain valid.
-[Microsoft Graph v1.0 partner sync policy](https://learn.microsoft.com/en-us/graph/api/crosstenantidentitysyncpolicypartner-get?view=graph-rest-1.0)
+`collection_truncated` and an optional `error_class`. The collector reads the existing paged partner list with
+`GET /policies/crossTenantAccessPolicy/partners?$expand=identitySynchronization` and `Policy.Read.All`.
+For a valid partner in a complete list, a null or absent `identitySynchronization` records `read` with
+`is_sync_allowed: false`. An incomplete partner list is withheld and marks the collector partial. Malformed
+expanded policies give this section a gap, so the signal reads `not_assessed` unless another listed partner's policy
+proves a finding. API inventory records the partner GET once, and the derived coverage row reports on this section.
+Replay still accepts the earlier `result_limit: 100` and `truncation_reason: fanout_limit` on capped reads and preserves
+their gaps, including legacy `resource_not_found` rows. Bundles without this section remain valid.
+[Microsoft Graph v1.0 list partners, example 2](https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-list-partners?view=graph-rest-1.0#example-2-list-the-user-synchronization-policy-for-all-partner-configurations)
 
 ### Collection limits and coverage gaps
 

@@ -181,7 +181,7 @@ def test_other_partners_still_prove_a_finding_when_a_read_fails_or_is_cut() -> N
 
 def test_offline_bundle_validates_the_section_and_minimises_policy_and_audit_text(tmp_path: Path) -> None:
     name = "sentinel-name.example"
-    cross_tenant = _cross_tenant([{**_read(NEW, True), "displayName": name}], NEW)
+    cross_tenant = _cross_tenant([_read(OLD, False), {**_read(NEW, True), "displayName": name}], OLD, NEW)
     event = _event()
     # The target ID is optional for this specific activity. The matching property is the UUID.
     event["targetResources"][0].pop("id")
@@ -196,14 +196,16 @@ def test_offline_bundle_validates_the_section_and_minimises_policy_and_audit_tex
     validation = json.loads((run / "validation.json").read_text(encoding="utf-8"))
     assert validation["valid"] is True and not validation["issues"]
     normalized = json.loads((run / "normalized" / "cross_tenant_sync_objects.json").read_text(encoding="utf-8"))
-    by_kind = {row["kind"]: row for row in normalized["records"]}
-    state, partner = by_kind["cross_tenant_sync_read"], by_kind["cross_tenant_sync_partner"]
+    state, = [row for row in normalized["records"] if row["kind"] == "cross_tenant_sync_read"]
+    partners = [row for row in normalized["records"] if row["kind"] == "cross_tenant_sync_partner"]
     assert (state["kind"], state["state"], state["partner_count"], state["collection_truncated"]) == (
-        "cross_tenant_sync_read", "read", 1, False,
+        "cross_tenant_sync_read", "read", 2, False,
     )
-    assert (partner["kind"], partner["tenant_id"], partner["read_status"], partner["is_sync_allowed"]) == (
-        "cross_tenant_sync_partner", NEW, "read", True,
-    )
+    assert [(row["kind"], row["tenant_id"], row["read_status"], row["is_sync_allowed"]) for row in partners] == [
+        ("cross_tenant_sync_partner", OLD, "read", False),
+        ("cross_tenant_sync_partner", NEW, "read", True),
+    ]
+    assert not (run / "normalized" / "collection_gaps.json").exists()
     raw = (run / "raw" / "sample_input.json").read_text(encoding="utf-8")
     assert name not in raw
     all_findings = json.loads((run / "findings" / "findings.json").read_text(encoding="utf-8"))
