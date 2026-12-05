@@ -60,12 +60,15 @@ KNOWN_SECTIONS: dict[str, frozenset[str]] = {
             "google_oauth_grants",
             "google_role_assignments",
             "google_users",
+            "google_token_authorize_events",
         }
     ),
 }
 
 RuleFunction = Callable[..., list[dict[str, Any]]]
+CoverageCheck = Callable[..., tuple[dict[str, str], dict[str, str]]]
 _REGISTRY: dict[str, list[RuleFunction]] = {provider: [] for provider in PROVIDERS}
+_COVERAGE_CHECKS: dict[str, list[CoverageCheck]] = {provider: [] for provider in PROVIDERS}
 
 
 def window_days(source: Any = None) -> int:
@@ -98,6 +101,17 @@ def register(rule_fn: RuleFunction, *, provider: str = "m365") -> RuleFunction:
     if rule_fn not in _REGISTRY[provider]:
         _REGISTRY[provider].append(rule_fn)
     return rule_fn
+
+
+def register_coverage(check: CoverageCheck, *, provider: str = "m365") -> CoverageCheck:
+    """Register a report check returning per-rule gaps and partials for the snapshot, window_days and now."""
+    if check not in _COVERAGE_CHECKS[provider]:
+        _COVERAGE_CHECKS[provider].append(check)
+    return check
+
+
+def coverage_checks(provider: str) -> tuple[CoverageCheck, ...]:
+    return tuple(_COVERAGE_CHECKS[provider])
 
 
 def run_rules(
@@ -163,6 +177,11 @@ def _load() -> tuple[dict[str, Any], ...]:
 def catalogue(provider: str | None = None) -> list[dict[str, Any]]:
     """The validated signals (copies), optionally only one provider's."""
     return [json.loads(json.dumps(signal)) for signal in _load() if provider in (None, signal["provider"])]
+
+
+def signal_parameters(signal_id: str) -> dict[str, Any]:
+    """A signal's catalogue parameters, copied for its rules and evidence readers."""
+    return next((signal["parameters"] for signal in catalogue() if signal["id"] == signal_id), {})
 
 
 def audit_activities(provider: str = "m365") -> tuple[str, ...]:

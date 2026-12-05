@@ -53,6 +53,7 @@ from .auth import (
 )
 from .client import (
     GMAIL_NOT_APPLICABLE_REASON,
+    TOKEN_AUTHORIZE_EVENT,
     GoogleWorkspaceClient,
     classify_google_error,
     classify_page_error,
@@ -565,6 +566,10 @@ def _collector_preflight_rows(client: Any, collector: str, *, domain: str | None
         event_name = "AUTHORIZE_API_CLIENT_ACCESS"
         rows.append(_preflight_call(collector, "breachEvents", lambda: scuba_probe_rows(
             client.list_admin_setting_events(event_name, limit=top), collector, event_name=event_name,
+        )))
+    elif collector == "google_token_authorize_events":
+        rows.append(_preflight_call(collector, "tokenAuthorizeEvents", lambda: scuba_probe_rows(
+            client.list_token_authorize_events(limit=top), collector, event_name=TOKEN_AUTHORIZE_EVENT,
         )))
     elif collector == "google_sso_assignments":
         rows.append(_preflight_call(collector, "inboundSsoAssignments", lambda: scuba_probe_rows(

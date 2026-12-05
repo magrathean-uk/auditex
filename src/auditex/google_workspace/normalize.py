@@ -537,6 +537,16 @@ def _scuba_read_records(
                     user_email=(params.get("USER_EMAIL") or {}).get("value"),
                     role_name=(params.get("ROLE_NAME") or {}).get("value"),
                 ))
+    elif collector == "google_token_authorize_events":
+        window = scuba_event_window(section, rows, derive=False) if isinstance(section, dict) else None
+        complete = complete and bool(window)
+        if window:
+            start, end = _time_text(window["window_start"]), _time_text(window["window_end"])
+            complete = complete and end - start <= timedelta(days=REPORTS_RETENTION_DAYS)
+        if complete:
+            ordered = sorted(rows, key=lambda row: (row["event_time"], row["client_id"], row["user_id"], row["scopes"]))
+            for index, row in enumerate(ordered, 1):
+                records.append(_record("google_token_authorize_event", source, str(index), **row))
     elif collector == "google_setting_events":
         window = scuba_event_window(section, rows) if isinstance(section, dict) else None
         complete = complete and window is not None
@@ -1578,6 +1588,9 @@ def build_google_normalized_snapshot(
         ),
         "google_sso_assignments": _scuba_read_records("google_sso_assignments", collector_payloads, result_rows, coverage_rows),
         "google_breach_events": _scuba_read_records("google_breach_events", collector_payloads, result_rows, coverage_rows),
+        "google_token_authorize_events": _scuba_read_records(
+            "google_token_authorize_events", collector_payloads, result_rows, coverage_rows,
+        ),
         "google_org_units": org_unit_records,
         "google_groups": groups,
         "google_group_members": group_members,

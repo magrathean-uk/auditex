@@ -103,6 +103,7 @@
       "title": "Google Workspace apps rules",
       "rules": [
         "google.breach_dwd_client_authorized",
+        "google.breach_token_authorize_spread",
         "google.breach_unverified_app_broad_scope",
         "google.oauth_high_risk_scope"
       ]
@@ -749,6 +750,7 @@
         "google.alert_active",
         "google.breach_dwd_client_authorized",
         "google.breach_super_admin_recent",
+        "google.breach_token_authorize_spread",
         "google.breach_unverified_app_broad_scope",
         "google.calendar_domain_acl",
         "google.calendar_external_acl",
@@ -889,6 +891,7 @@
         "google.admin_privilege_event",
         "google.admin_stale_login",
         "google.alert_active",
+        "google.breach_token_authorize_spread",
         "google.calendar_domain_acl",
         "google.calendar_external_acl",
         "google.calendar_public_acl",
@@ -1143,6 +1146,7 @@
         "external_identity.broad_guest_invite_policy",
         "google.breach_dwd_client_authorized",
         "google.breach_super_admin_recent",
+        "google.breach_token_authorize_spread",
         "google.breach_unverified_app_broad_scope",
         "google.dns_dkim_missing",
         "google.dns_dmarc_monitor_only",
@@ -1523,6 +1527,7 @@
         "google.alert_active",
         "google.breach_dwd_client_authorized",
         "google.breach_super_admin_recent",
+        "google.breach_token_authorize_spread",
         "google.breach_unverified_app_broad_scope",
         "google.calendar_domain_acl",
         "google.calendar_external_acl",
@@ -1708,6 +1713,7 @@
         "google.alert_active",
         "google.breach_dwd_client_authorized",
         "google.breach_super_admin_recent",
+        "google.breach_token_authorize_spread",
         "google.breach_unverified_app_broad_scope",
         "google.calendar_domain_acl",
         "google.calendar_external_acl",

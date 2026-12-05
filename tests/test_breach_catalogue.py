@@ -36,11 +36,11 @@ def _manifest(run_dir: Path) -> dict:
     return json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
 
 
-def test_the_catalogue_loads_and_covers_the_eleven_signals() -> None:
+def test_the_catalogue_loads_and_covers_wave_one_and_token_spread_signals() -> None:
     signals = breach.catalogue()
-    assert len(signals) == 11
+    assert len(signals) == 12
     assert {s["provider"] for s in signals} == {"m365", "gws"}
-    assert len(breach.catalogue("gws")) == 4
+    assert len(breach.catalogue("gws")) == 5
     assert sum(1 for s in signals if s["wave"] == 1) == 9
     rule_ids = [r for s in signals for k in ("rule_ids", "planned_rule_ids", "supporting_rule_ids") for r in s[k]]
     assert len(rule_ids) == len(set(rule_ids))
@@ -93,7 +93,9 @@ def test_the_breach_sweep_presets_select_the_listed_collectors() -> None:
         available=available, profile_default_collectors=(), preset_name="breach-sweep", presets=presets
     )
     assert sorted(selected) == sorted(M365_PRESET)
-    assert GOOGLE_PRESETS["breach-sweep"] == ("google_directory", "google_gmail_settings", "google_reports", "google_breach_events")
+    assert GOOGLE_PRESETS["breach-sweep"] == (
+        "google_directory", "google_gmail_settings", "google_reports", "google_breach_events", "google_token_authorize_events",
+    )
     google = _selected_collectors(GoogleRunConfig(tenant_name="t", out=Path("."), collector_preset="breach-sweep"))
     assert {"google_directory", "google_gmail_settings", "google_reports"} <= set(google)
 

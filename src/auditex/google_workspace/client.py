@@ -70,6 +70,9 @@ BREACH_ADMIN_EVENTS = (
     "GRANT_ADMIN_PRIVILEGE",
     "ASSIGN_ROLE",
 )
+# https://developers.google.com/workspace/admin/reports/v1/appendix/activity/token#authorize
+TOKEN_AUTHORIZE_APPLICATION = "token"
+TOKEN_AUTHORIZE_EVENT = "authorize"
 # Further bounds on the policies read: a read that needs more requests than this or repeats a page cursor is stopped
 # there and marked incomplete.
 POLICY_PAGE_BUDGET = 1_000
@@ -1178,15 +1181,32 @@ class GoogleWorkspaceClient:
         """
         if event_name not in SCUBA_ADMIN_EVENTS and event_name not in BREACH_ADMIN_EVENTS:
             raise ValueError("Unsupported admin event.")
-        surface = "Admin Reports setting events"
+        return self._list_pinned_report_events("admin", event_name, limit=limit, start_time=start_time, end_time=end_time)
+
+    def list_token_authorize_events(
+        self, *, limit: int | None = None, start_time: str | None = None, end_time: str | None = None,
+    ) -> CollectedRows:
+        return self._list_pinned_report_events(
+            TOKEN_AUTHORIZE_APPLICATION, TOKEN_AUTHORIZE_EVENT, limit=limit, start_time=start_time, end_time=end_time,
+        )
+
+    def _list_pinned_report_events(
+        self, application: str, event_name: str, *, limit: int | None, start_time: str | None, end_time: str | None,
+    ) -> CollectedRows:
+        token = application == TOKEN_AUTHORIZE_APPLICATION
+        surface = "Admin Reports token authorisations" if token else "Admin Reports setting events"
+        # actor.profileId is the Directory user identifier. No email, IP or customer id is needed.
+        # https://developers.google.com/workspace/admin/reports/reference/rest/v1/activities/list
+        actor = ",actor(profileId)" if token else ""
         cap = SCUBA_EVENT_LIMIT if limit is None else min(limit, SCUBA_EVENT_LIMIT)
         bounds = {key: value for key, value in (("startTime", start_time), ("endTime", end_time)) if value}
         try:
             service = self._service("admin", "reports_v1")
             rows = _collect_policy_pages(
-                lambda token: service.activities().list(
-                    userKey="all", applicationName="admin", eventName=event_name, pageToken=token,
-                    maxResults=min(self.page_size, cap, 1000), fields="kind,nextPageToken,items(id(time),events(name,parameters))",
+                lambda cursor: service.activities().list(
+                    userKey="all", applicationName=application, eventName=event_name, pageToken=cursor,
+                    maxResults=min(self.page_size, cap, 1000),
+                    fields=f"kind,nextPageToken,items(id(time),events(name,parameters){actor})",
                     **bounds,
                 ),
                 cap=cap, bounded=limit is not None, row_field="items", surface=surface,

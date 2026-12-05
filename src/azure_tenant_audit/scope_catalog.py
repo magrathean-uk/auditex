@@ -43,6 +43,7 @@ GOOGLE_API_ENABLEMENT = {
     "google_reports": ["Admin SDK API"],
     "google_setting_events": ["Admin SDK API"],
     "google_breach_events": ["Admin SDK API"],
+    "google_token_authorize_events": ["Admin SDK API"],
     "google_alert_center": ["Alert Center API"],
     "google_policies": ["Cloud Identity API"],
     "google_sso_assignments": ["Cloud Identity API"],

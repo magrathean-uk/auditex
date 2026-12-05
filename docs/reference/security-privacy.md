@@ -144,6 +144,11 @@ and scopes), super admin grants and role assignments (target user and role name)
 parameter are dropped before `raw/`. Google offers no endpoint that lists delegation clients, so a grant older than the
 Reports retention (about six months) is not visible; the normalised read state records the span actually read.
 
+The OAuth authorisation read (`google_token_authorize_events`) uses the existing `admin.reports.audit.readonly`
+scope for the Reports `token` application's `authorize` events. It keeps only the event time, OAuth client id,
+granted scopes and the actor's opaque Directory profile id for distinct-user counts. The client name, actor email,
+IP address and other parameters are discarded. A capped, partial or short read leaves the signal unassessed.
+
 The SCuBA setting-change read (`google_setting_events`) uses the existing `admin.reports.audit.readonly` scope. It
 asks the Admin Reports API for each pinned admin event name separately and requests only the activity time, the
 event names and their parameters, so the actor and the IP address are never returned. The collector keeps only the

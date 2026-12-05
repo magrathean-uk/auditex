@@ -225,6 +225,33 @@
         "google_breach_events"
       ],
       "parameters": {}
+    },
+    {
+      "id": "gws.token_authorize_spread",
+      "provider": "gws",
+      "title": "OAuth client authorised across multiple users",
+      "wave": 2,
+      "rule_ids": [
+        "google.breach_token_authorize_spread"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "google_token_authorize_events"
+      ],
+      "parameters": {
+        "section_collectors": {
+          "google_token_authorize_events": [
+            "google_token_authorize_events"
+          ]
+        },
+        "minimum_distinct_users": 5,
+        "minimum_distinct_users_reason": "Five distinct users separates a multi-user rollout from small-scale testing. Repeat grants by one user never add to the count.",
+        "allowed_client_ids": [
+          "77185425430.apps.googleusercontent.com"
+        ],
+        "allow_list_source": "https://chromium.googlesource.com/chromium/src/+/3bab9fc59e19c9ac922ea729616c074f7689fce9/chrome/common/net/gaia/gaia_urls.cc"
+      }
     }
   ]
 }

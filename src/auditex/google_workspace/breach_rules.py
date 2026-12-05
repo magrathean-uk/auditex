@@ -14,7 +14,13 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from azure_tenant_audit.breach import register
+from azure_tenant_audit.breach import register, register_coverage, signal_parameters
+
+from .collectors import token_authorize_row
+
+TOKEN_SPREAD_SIGNAL = "gws.token_authorize_spread"
+TOKEN_SPREAD_RULE = "google.breach_token_authorize_spread"
+TOKEN_SECTION = "google_token_authorize_events"
 
 # Scope URL fragments that make a delegated or unregistered client high risk: mail, Gmail settings, full Drive,
 # Apps Script and admin scopes. Matched as parts of the scope URL, like the hygiene rule's list.
@@ -245,5 +251,79 @@ def super_admin_recent(snapshot: dict[str, Any], *, now: datetime, window_days: 
     return out
 
 
-for _rule in (dwd_client_authorized, unverified_app_broad_scope, super_admin_recent):
+def _token_read(
+    snapshot: dict[str, Any], now: datetime, window_days: int,
+) -> tuple[list[dict[str, Any]], str | None]:
+    section = snapshot.get(TOKEN_SECTION)
+    if not isinstance(section, dict) or not isinstance(rows := section.get("records"), list):
+        return [], "token_authorise_section_absent"
+    if any(not isinstance(row, dict) for row in rows):
+        return [], "token_authorise_read_malformed"
+    states = [row for row in rows if row.get("kind") == f"{TOKEN_SECTION}_read_state"]
+    if len(states) != 1 or states[0].get("complete") is not True:
+        return [], "token_authorise_read_incomplete"
+    state = states[0]
+    start, end = _parse_time(state.get("window_start")), _parse_time(state.get("window_end"))
+    if start is None or end is None or start >= end or end - start > timedelta(days=184):
+        return [], "token_authorise_window_unreadable"
+    if start > now - timedelta(days=window_days) or end < now - _COVERAGE_TOLERANCE:
+        return [], "token_authorise_window_short"
+    activities = [row for row in rows if row.get("kind") == "google_token_authorize_event"]
+    count = state.get("record_count")
+    if type(count) is not int or count != len(activities) or len(rows) != count + 1:
+        return [], "token_authorise_read_malformed"
+    for row in activities:
+        activity = token_authorize_row({key: row.get(key) for key in ("event_time", "client_id", "user_id", "scopes")})
+        if activity is None or not start <= _parse_time(activity["event_time"]) <= end:
+            return [], "token_authorise_read_malformed"
+    return activities, None
+
+
+def token_authorize_spread(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    """One finding per non-allow-listed client authorised by enough distinct users in a complete window."""
+    from . import findings as gws
+
+    events, gap = _token_read(snapshot, now, window_days)
+    if gap:
+        return []
+    parameters = signal_parameters(TOKEN_SPREAD_SIGNAL)
+    allow_list = frozenset(parameters["allowed_client_ids"])
+    minimum = parameters["minimum_distinct_users"]
+    clients: dict[str, list[dict[str, Any]]] = {}
+    for event in events:
+        client = event["client_id"]
+        if client not in allow_list and _within(event["event_time"], now, window_days):
+            clients.setdefault(client, []).append(event)
+    out = []
+    for client, grants in sorted(clients.items()):
+        users = {grant["user_id"] for grant in grants}
+        if len(users) < minimum:
+            continue
+        scopes = sorted({scope for grant in grants for scope in grant["scopes"]})
+        out.append(gws._finding(
+            rule_id=TOKEN_SPREAD_RULE,
+            title="OAuth client authorised by multiple users in the breach window",
+            severity="high" if any(_high_scope(scope) or "/auth/admin." in scope for scope in scopes) else "medium",
+            category="persistence",
+            collector=TOKEN_SECTION,
+            section=TOKEN_SECTION,
+            record=grants[0],
+            description="A client outside the allow list was authorised by multiple users within the breach window.",
+            remediation="Confirm the client id and grants against approved integrations and investigate unexpected authorisations.",
+            returned_value={"client_id": client, "users": len(users), "scopes": scopes, "window_days": window_days},
+            finding_id=f"{TOKEN_SPREAD_RULE}:{client}",
+            affected_objects=[client],
+        ))
+    return out
+
+
+def token_authorize_coverage(
+    snapshot: dict[str, Any], *, now: datetime, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    _, gap = _token_read(snapshot, now, window_days)
+    return ({TOKEN_SPREAD_RULE: gap} if gap else {}), {}
+
+
+register_coverage(token_authorize_coverage, provider="gws")
+for _rule in (dwd_client_authorized, unverified_app_broad_scope, super_admin_recent, token_authorize_spread):
     register(_rule, provider="gws")

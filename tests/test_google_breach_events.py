@@ -196,7 +196,7 @@ def test_super_admin_recent_by_creation_or_grant_but_not_a_long_standing_admin(t
 def test_the_rules_are_registered_for_gws_and_listed_in_the_catalogue() -> None:
     listed = {rule for signal in breach.catalogue("gws") for rule in signal["rule_ids"]}
     assert listed == {"google.breach_dwd_client_authorized", "google.breach_unverified_app_broad_scope",
-                      "google.breach_super_admin_recent"}
+                      "google.breach_super_admin_recent", "google.breach_token_authorize_spread"}
     from auditex.google_workspace import findings
 
     metadata = findings.google_rule_metadata()

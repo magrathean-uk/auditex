@@ -62,6 +62,8 @@ from .client import (
     GMAIL_NOT_APPLICABLE_REASON,
     POLICY_MALFORMED_ERROR_CLASS,
     SCUBA_ADMIN_EVENTS,
+    TOKEN_AUTHORIZE_APPLICATION,
+    TOKEN_AUTHORIZE_EVENT,
     CollectedRows,
     PolicyReadError,
     classify_google_error,
@@ -979,16 +981,19 @@ SCUBA_READ_SECTIONS = {
     "google_setting_events": "settingEvents",
     "google_sso_assignments": "inboundSsoAssignments",
     "google_breach_events": "breachEvents",
+    "google_token_authorize_events": "tokenAuthorizeEvents",
 }
 # Streams read by a pinned Reports event collector (the breach sweep shares the setting-events read and window logic).
-EVENT_STREAM_COLLECTORS = frozenset({"google_setting_events", "google_breach_events"})
+EVENT_STREAM_COLLECTORS = frozenset({"google_setting_events", "google_breach_events", "google_token_authorize_events"})
+
+
 def token_authorize_vocabulary() -> tuple[str, str, frozenset[str]]:
-    """Pin the distinct Reports token application for a future bounded read, not the admin stream.
+    """Pin the distinct Reports token application and the fields of an authorisation.
 
     https://developers.google.com/workspace/admin/reports/v1/appendix/activity/token#authorize
     These are request and parameter values, not output field names.
     """
-    return "token", "authorize", frozenset({"client_id", "app_name", "scope"})
+    return TOKEN_AUTHORIZE_APPLICATION, TOKEN_AUTHORIZE_EVENT, frozenset({"client_id", "app_name", "scope"})
 
 
 # Parameters kept per breach event (Reports API admin event reference). Everything else is dropped on read.
@@ -1225,6 +1230,77 @@ def minimise_breach_activity(item: Any, event_name: str | None = None) -> dict[s
     return {"event_time": timestamp, "events": kept} if kept else None
 
 
+_TOKEN_AUTHORIZE_KEYS = frozenset({"event_time", "client_id", "user_id", "scopes"})
+_TOKEN_USER_ID = re.compile(r"[0-9]{1,40}")
+_TOKEN_CLIENT_ID = re.compile(r"[0-9]{1,40}(?:-[A-Za-z0-9_-]{1,120})?(?:\.apps\.googleusercontent\.com)?")
+_TOKEN_SCOPE = re.compile(r"https://(?:[A-Za-z0-9-]+\.)*(?:google\.com|googleapis\.com)/[A-Za-z0-9._/-]*")
+
+
+def token_authorize_row(item: Any) -> dict[str, Any] | None:
+    """Validate the minimal activity shape used by raw replay and by the normalised rule."""
+    if not isinstance(item, dict) or set(item) != _TOKEN_AUTHORIZE_KEYS or _time(item["event_time"]) is None:
+        return None
+    client_id, user_id, scopes = item["client_id"], item["user_id"], item["scopes"]
+    if not isinstance(client_id, str) or not _TOKEN_CLIENT_ID.fullmatch(client_id):
+        return None
+    if not isinstance(user_id, str) or not _TOKEN_USER_ID.fullmatch(user_id):
+        return None
+    if not isinstance(scopes, list) or not 0 < len(scopes) <= _BREACH_MULTI_VALUE_LIMIT:
+        return None
+    if not all(
+        isinstance(scope, str) and 0 < len(scope) <= _BREACH_VALUE_LIMIT
+        and (scope in {"openid", "email", "profile"} or _TOKEN_SCOPE.fullmatch(scope))
+        for scope in scopes
+    ):
+        return None
+    return {**item, "scopes": sorted(set(scopes))}
+
+
+def minimise_token_authorize_activity(item: Any) -> list[dict[str, Any]] | None:
+    """Keep explicit token grants only, dropping the application display name and all actor text."""
+    if not isinstance(item, dict):
+        return None
+    if "events" not in item:
+        row = token_authorize_row(item)
+        return [row] if row is not None else None
+    identity, actor, events = item.get("id"), item.get("actor"), item["events"]
+    if not isinstance(identity, dict) or not isinstance(actor, dict) or not isinstance(events, list) or not events:
+        return None
+    _, event_name, allowed = token_authorize_vocabulary()
+    rows = []
+    for event in events:
+        if not isinstance(event, dict) or not isinstance(event.get("name"), str):
+            return None
+        if event["name"] != event_name:
+            continue
+        parameters = event.get("parameters")
+        if not isinstance(parameters, list):
+            return None
+        values: dict[str, Any] = {}
+        for parameter in parameters:
+            if not isinstance(parameter, dict) or not isinstance(key := parameter.get("name"), str):
+                return None
+            if key not in allowed:
+                continue
+            if key in values:
+                return None
+            if key == "scope" and set(parameter) == {"name", "multiValue"}:
+                values[key] = parameter["multiValue"]
+            elif set(parameter) == {"name", "value"} and isinstance(value := parameter["value"], str):
+                values[key] = re.split(r"[,\s]+", value.strip()) if key == "scope" else value
+            else:
+                return None
+        # The name is free text and has no bearing on the assessment.
+        row = token_authorize_row({
+            "event_time": identity.get("time"), "user_id": actor.get("profileId"),
+            "client_id": values.get("client_id"), "scopes": values.get("scope"),
+        })
+        if row is None:
+            return None
+        rows.append(row)
+    return rows or None
+
+
 UNRECOGNISED_SSO_MODE = "unrecognised"
 
 
@@ -1255,6 +1331,9 @@ def scuba_read_rows(
 ) -> tuple[list[dict[str, Any]], bool]:
     if not isinstance(values, list):
         return [], False
+    if collector == "google_token_authorize_events":
+        groups = [minimise_token_authorize_activity(item) for item in values]
+        return [row for group in groups if group is not None for row in group], all(group is not None for group in groups)
     if collector == "google_setting_events":
         kept = [row for item in values if (row := minimise_scuba_activity(item, event_name)) is not None]
     elif collector == "google_breach_events":
@@ -1319,7 +1398,7 @@ def replay_scuba_payload(collector: str, payload: Any) -> Any:
     rows, readable = scuba_read_rows(values, collector)
     out: dict[str, Any] = {"value": rows}
     if collector in EVENT_STREAM_COLLECTORS and isinstance(section, dict):
-        window = scuba_event_window(section, rows, derive=collector != "google_breach_events")
+        window = scuba_event_window(section, rows, derive=collector == "google_setting_events")
         if window is None:
             readable = False
         else:
@@ -1339,6 +1418,7 @@ def replay_scuba_payload(collector: str, payload: Any) -> Any:
         )
     if not readable or (isinstance(section, dict) and (
         "error" in section or "error_class" in section
+        or (collector == "google_token_authorize_events" and section.get("status", "ok") != "ok")
         or ("collection_truncated" in section and type(section["collection_truncated"]) is not bool)
         or ("collection_limit_reached" in section and type(section["collection_limit_reached"]) is not bool)
     )):
@@ -1444,6 +1524,27 @@ class GoogleBreachEventsCollector:
         if scuba_event_window(section, section["value"], derive=False) is None:
             result.status = "partial"
             section.update(error_class=POLICY_MALFORMED_ERROR_CLASS, error="The breach event window could not be read.")
+        return result
+
+
+class GoogleTokenAuthorizeEventsCollector:
+    name = "google_token_authorize_events"
+    description = "Google Workspace OAuth token authorisations for the breach sweep."
+    required_scopes = GoogleSettingEventsCollector.required_scopes
+
+    def run(self, context: dict[str, Any]) -> CollectorResult:
+        client = context.get("client")
+        end = datetime.now(UTC).replace(microsecond=0)
+        bounds = {"start_time": _rfc3339(end - timedelta(days=BREACH_READ_DAYS)), "end_time": _rfc3339(end)}
+        result = _scuba_read(
+            self.name, context, [(TOKEN_AUTHORIZE_EVENT, lambda: client.list_token_authorize_events(**bounds))],
+            endpoint="activities.list",
+        )
+        section = result.payload[SCUBA_READ_SECTIONS[self.name]]
+        section.update(window_start=bounds["start_time"], window_end=bounds["end_time"])
+        if scuba_event_window(section, section["value"], derive=False) is None:
+            result.status = "partial"
+            section.update(error_class=POLICY_MALFORMED_ERROR_CLASS, error="The token authorisation window could not be read.")
         return result
 
 
@@ -2124,6 +2225,7 @@ REGISTRY = {
     "google_drive_posture": GoogleDrivePostureCollector(),
     "google_groups_settings": GoogleGroupsSettingsCollector(),
     "google_calendar_posture": GoogleCalendarPostureCollector(),
+    "google_token_authorize_events": GoogleTokenAuthorizeEventsCollector(),
 }
 
 DEFAULT_ORDER = tuple(REGISTRY.keys())
@@ -2140,7 +2242,8 @@ PRESETS = {
         "google_devices",
         "google_dns_posture",
     ),
-    "breach-sweep": ("google_directory", "google_gmail_settings", "google_reports", "google_breach_events"),
+    "breach-sweep": ("google_directory", "google_gmail_settings", "google_reports", "google_breach_events",
+                     "google_token_authorize_events"),
     "everything": tuple(REGISTRY.keys()),
     "identity": ("google_directory", "google_reports", "google_alert_center", "google_policies",
                  "google_setting_events", "google_sso_assignments"),
