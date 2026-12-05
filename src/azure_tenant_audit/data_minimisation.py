@@ -4,8 +4,8 @@ Gmail vacation-responder text, Gmail send-as signatures and Microsoft Graph auto
 message bodies are written by the mailbox owner and are mailbox content in all but name. The
 findings read only the booleans around them, so only whether a field is set and how long it is
 leave the collectors for the Graph reply bodies: each dropped field ``f`` becomes ``fLength`` (an integer)
-and ``hasF`` (a boolean). The Gmail fields are excluded at request level (DEC-012, ``fields`` masks in
-``google_workspace/client.py``) and these functions only drop them, leaving no length or flag behind.
+and ``hasF`` (a boolean). Gmail vacation text, signatures and other filter text are excluded by the
+request masks. Gmail filter ``criteria.query`` is requested for in-memory sender matching and discarded after classification.
 
 The words an owner chose for an inbox rule or a Gmail filter are dropped. Graph word lists become
 ``fCount`` and ``hasF``. Security-sender matching runs in memory, leaving a boolean and no new addresses.

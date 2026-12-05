@@ -58,6 +58,10 @@ A run that never collected any breach evidence carries no block.
 
 - **Inbox rules** are read through Microsoft Graph as rule metadata only. Rules hidden through MAPI are not visible to
   Graph, so a clear mail signal cannot rule them out.
+- **Security-sender suppression** in Gmail filters and Exchange inbox rules requires a positive sender condition
+  matching a known security sender. Gmail domain and partial sender terms match against the candidate addresses.
+  The checks use only sender criteria and the rule action. Keyword-only and catch-all rules or filters without a
+  positive sender condition are outside this check, including filters with only sender exclusions.
 - **Exchange forwarding** (mailbox `ForwardingSmtpAddress` or `ForwardingAddress`, and transport rules that redirect,
   copy or blind-copy outside the accepted domains) comes from the `exchange_policy` collector. It runs only in app-only
   certificate mode with `Exchange.ManageAsApp` and Global Reader on the reader app, `pwsh` and the
@@ -66,6 +70,10 @@ A run that never collected any breach evidence carries no block.
 - **OAuth apps (Google)**: wave 1 checks unregistered (anonymous) OAuth clients only. Apps Script projects holding
   broad scopes are not checked yet, so the OAuth signal never reads `clear`: with nothing found it reads `partial` with
   `apps_script_not_assessed`, and a found signal lists that limit.
+- **OAuth token spread (Google)** counts distinct readable users who authorised a client within the breach window.
+  The Reports read covers the window plus an hour, up to 180 days and 20,000 activities. A capped read or one with
+  unreadable events can still establish a finding once a client reaches the threshold. The count is a lower bound
+  and the signal records incomplete coverage. When no client reaches the threshold, the incomplete read stays partial.
 - **Replay bounds** are compared exactly against the window ending at the run's as-of instant. A replayed Google read
   that ends even a minute before the as-of, starts a minute inside the window, or reaches a minute past what Reports
   keeps reads `partial`. Only a live run allows up to an hour between the end of its read and the report.
