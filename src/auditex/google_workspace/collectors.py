@@ -10,6 +10,7 @@ from fractions import Fraction
 from functools import lru_cache
 from typing import Any, Literal
 
+from azure_tenant_audit.breach import window_days
 from azure_tenant_audit.collection_gaps import (
     REASON_OPERATOR_LIMIT,
     REASON_PAGINATION_FAILED,
@@ -1005,6 +1006,7 @@ _BREACH_MULTI_VALUE_PARAMETERS = frozenset({"API_SCOPES"})
 # The breach read asks Reports for this many days, the same explicit bounds on all four streams. Admin events are
 # kept about six months, so 180 days never claims more than the API holds.
 BREACH_READ_DAYS = 180
+BREACH_COVERAGE_TOLERANCE = timedelta(hours=1)
 _BREACH_STREAM_STATUSES = frozenset({"ok", "partial", "failed"})
 
 
@@ -1248,49 +1250,54 @@ def token_authorize_row(item: Any) -> dict[str, Any] | None:
     return {**item, "scopes": sorted(set(scopes))}
 
 
-def minimise_token_authorize_activity(item: Any) -> list[dict[str, Any]] | None:
-    """Keep explicit token grants only, dropping the application display name and all actor text."""
-    if not isinstance(item, dict):
+def _token_authorize_event(
+    event: dict[str, Any], allowed: frozenset[str], *, timestamp: Any, user_id: Any,
+) -> dict[str, Any] | None:
+    parameters = event.get("parameters")
+    if not isinstance(parameters, list):
         return None
+    values: dict[str, Any] = {}
+    for parameter in parameters:
+        if not isinstance(parameter, dict) or not isinstance(key := parameter.get("name"), str):
+            return None
+        if key not in allowed:
+            continue
+        if key in values:
+            return None
+        if key == "scope" and set(parameter) == {"name", "multiValue"}:
+            values[key] = parameter["multiValue"]
+        elif set(parameter) == {"name", "value"} and isinstance(value := parameter["value"], str):
+            values[key] = re.split(r"[,\s]+", value.strip()) if key == "scope" else value
+        else:
+            return None
+    return token_authorize_row({
+        "event_time": timestamp, "user_id": user_id, "client_id": values.get("client_id"), "scopes": values.get("scope"),
+    })
+
+
+def minimise_token_authorize_activity(item: Any) -> tuple[list[dict[str, Any]], bool]:
+    """Keep readable grants, dropping the application display name and actor text."""
+    if not isinstance(item, dict):
+        return [], False
     if "events" not in item:
         row = token_authorize_row(item)
-        return [row] if row is not None else None
+        return ([row], True) if row is not None else ([], False)
     identity, actor, events = item.get("id"), item.get("actor"), item["events"]
     if not isinstance(identity, dict) or not isinstance(actor, dict) or not isinstance(events, list) or not events:
-        return None
+        return [], False
     _, event_name, allowed = token_authorize_vocabulary()
     rows = []
+    readable = True
     for event in events:
         if not isinstance(event, dict) or not isinstance(event.get("name"), str):
-            return None
-        if event["name"] != event_name:
-            continue
-        parameters = event.get("parameters")
-        if not isinstance(parameters, list):
-            return None
-        values: dict[str, Any] = {}
-        for parameter in parameters:
-            if not isinstance(parameter, dict) or not isinstance(key := parameter.get("name"), str):
-                return None
-            if key not in allowed:
-                continue
-            if key in values:
-                return None
-            if key == "scope" and set(parameter) == {"name", "multiValue"}:
-                values[key] = parameter["multiValue"]
-            elif set(parameter) == {"name", "value"} and isinstance(value := parameter["value"], str):
-                values[key] = re.split(r"[,\s]+", value.strip()) if key == "scope" else value
+            readable = False
+        elif event["name"] == event_name:
+            row = _token_authorize_event(event, allowed, timestamp=identity.get("time"), user_id=actor.get("profileId"))
+            if row is None:
+                readable = False
             else:
-                return None
-        # The name is free text and has no bearing on the assessment.
-        row = token_authorize_row({
-            "event_time": identity.get("time"), "user_id": actor.get("profileId"),
-            "client_id": values.get("client_id"), "scopes": values.get("scope"),
-        })
-        if row is None:
-            return None
-        rows.append(row)
-    return rows or None
+                rows.append(row)
+    return rows, readable and bool(rows)
 
 
 UNRECOGNISED_SSO_MODE = "unrecognised"
@@ -1324,8 +1331,13 @@ def scuba_read_rows(
     if not isinstance(values, list):
         return [], False
     if collector == "google_token_authorize_events":
-        groups = [minimise_token_authorize_activity(item) for item in values]
-        return [row for group in groups if group is not None for row in group], all(group is not None for group in groups)
+        kept = []
+        readable = True
+        for item in values:
+            rows, activity_readable = minimise_token_authorize_activity(item)
+            kept.extend(rows)
+            readable = readable and activity_readable
+        return kept, readable
     if collector == "google_setting_events":
         kept = [row for item in values if (row := minimise_scuba_activity(item, event_name)) is not None]
     elif collector == "google_breach_events":
@@ -1527,7 +1539,11 @@ class GoogleTokenAuthorizeEventsCollector:
     def run(self, context: dict[str, Any]) -> CollectorResult:
         client = context.get("client")
         end = datetime.now(UTC).replace(microsecond=0)
-        bounds = {"start_time": _rfc3339(end - timedelta(days=BREACH_READ_DAYS)), "end_time": _rfc3339(end)}
+        span = min(
+            timedelta(days=min(window_days(context.get("rule_parameters")), BREACH_READ_DAYS)) + BREACH_COVERAGE_TOLERANCE,
+            timedelta(days=BREACH_READ_DAYS),
+        )
+        bounds = {"start_time": _rfc3339(end - span), "end_time": _rfc3339(end)}
         _, event_name, _ = token_authorize_vocabulary()
         result = _scuba_read(
             self.name, context, [(event_name, lambda: client.list_token_authorize_events(**bounds))],

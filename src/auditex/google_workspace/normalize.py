@@ -540,11 +540,13 @@ def _scuba_read_records(
                 ))
     elif collector == "google_token_authorize_events":
         window = scuba_event_window(section, rows, derive=False) if isinstance(section, dict) else None
-        complete = complete and bool(window)
+        complete = complete and bool(window) and section.get("status", "ok") == "ok"
         if window:
             start, end = _time_text(window["window_start"]), _time_text(window["window_end"])
-            complete = complete and end - start <= timedelta(days=REPORTS_RETENTION_DAYS)
-        if complete:
+            if end - start > timedelta(days=REPORTS_RETENTION_DAYS):
+                window, complete = None, False
+        if window:
+            # Valid rows prove a lower bound even if a later page or another row could not be read.
             ordered = sorted(rows, key=lambda row: (row["event_time"], row["client_id"], row["user_id"], row["scopes"]))
             for index, row in enumerate(ordered, 1):
                 records.append(_record("google_token_authorize_event", source, str(index), **row))

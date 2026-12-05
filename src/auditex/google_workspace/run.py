@@ -1117,6 +1117,11 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
     hooks = CollectorRunHooks(audit_logger=lambda event, message, details: events.append((event, message, details)))
     start = time.time()
     runner = CollectorRunner()
+    rule_parameters = google_rule_parameters(
+        stale_user_days=config.stale_user_days,
+        stale_device_days=config.stale_device_days,
+        breach_window_days=config.breach_window_days,
+    )
     with collect_customer_ids(ids):
         outputs = [
             runner.run(
@@ -1129,7 +1134,10 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
                     since=config.since,
                     until=config.until,
                     hooks=hooks,
-                    extra={"domain": config.domain, "customer_id": config.customer_id, "doh_endpoint": doh_endpoint},
+                    extra={
+                        "domain": config.domain, "customer_id": config.customer_id, "doh_endpoint": doh_endpoint,
+                        "rule_parameters": rule_parameters,
+                    },
                 ),
                 name=name,
             )

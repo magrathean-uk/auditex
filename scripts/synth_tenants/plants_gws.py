@@ -184,9 +184,9 @@ def apply_gap(t: Tenant, signal: str) -> None:
                                    "error": "tokens.list was refused for this user."})
         status, reason = "partial", "oauth_grants_unreadable"
     elif mode == "token_cap":
-        add_token_authorisations(t, dwd_client_id(t), 5)
+        add_token_authorisations(t, dwd_client_id(t), 4)
         t.token_authorisations_capped = True
-        status, reason = "not_assessed", "token_authorise_read_incomplete"
+        status, reason = "partial", f"collector_partial:{collector}"
     elif mode == "single_mailbox":
         # Only the signed-in mailbox is read and its delegates are skipped: the Gmail read is partial. The block's
         # ``subject_scoped`` reason comes from the auth mode of a live run, which an offline replay does not carry.

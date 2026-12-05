@@ -16,7 +16,7 @@ from typing import Any
 
 from azure_tenant_audit.breach import register, register_coverage, signal_parameters
 
-from .collectors import token_authorize_row
+from .collectors import BREACH_COVERAGE_TOLERANCE, token_authorize_row
 from .security_senders import FROM_SECURITY_SENDER, gmail_filter_suppresses
 
 TOKEN_SPREAD_SIGNAL = "gws.token_authorize_spread"
@@ -80,10 +80,6 @@ def _broad_scope(scope: str) -> bool:
     return text in _MAIL_SCOPES or any(term in text for term in _BROAD_SCOPE_TERMS) or text.endswith(_FULL_DRIVE_SUFFIXES)
 
 
-# The read ends when collection ends, a little before the rules run; a removal event can only be missed in that gap.
-_COVERAGE_TOLERANCE = timedelta(hours=1)
-
-
 def _removal_coverage_gap(snapshot: dict[str, Any], now: datetime) -> tuple[str | None, str | None]:
     """Why ``REMOVE_API_CLIENT_ACCESS`` events are not known to be read through ``now`` (``None`` when they are), and
     the end of the read (``window_end``), the instant any "not removed" claim is made as of."""
@@ -101,7 +97,7 @@ def _removal_coverage_gap(snapshot: dict[str, Any], now: datetime) -> tuple[str 
         return "removal_stream_incomplete", as_of
     if end is None:
         return "read_window_missing", None
-    if end < now - _COVERAGE_TOLERANCE:
+    if end < now - BREACH_COVERAGE_TOLERANCE:
         return "read_ended_before_evaluation", as_of
     return None, as_of
 
@@ -264,31 +260,33 @@ def _token_read(
     if any(not isinstance(row, dict) for row in rows):
         return [], "token_authorise_read_malformed"
     states = [row for row in rows if row.get("kind") == f"{TOKEN_SECTION}_read_state"]
-    if len(states) != 1 or states[0].get("complete") is not True:
-        return [], "token_authorise_read_incomplete"
+    if len(states) != 1 or type(states[0].get("complete")) is not bool:
+        return [], "token_authorise_read_malformed"
     state = states[0]
     start, end = _parse_time(state.get("window_start")), _parse_time(state.get("window_end"))
     if start is None or end is None or start >= end or end - start > timedelta(days=184):
         return [], "token_authorise_window_unreadable"
-    if start > now - timedelta(days=window_days) or end < now - _COVERAGE_TOLERANCE:
+    if state["complete"] and (start > now - timedelta(days=window_days) or end < now - BREACH_COVERAGE_TOLERANCE):
         return [], "token_authorise_window_short"
     activities = [row for row in rows if row.get("kind") == "google_token_authorize_event"]
     count = state.get("record_count")
     if type(count) is not int or count != len(activities) or len(rows) != count + 1:
         return [], "token_authorise_read_malformed"
+    readable = []
     for row in activities:
         activity = token_authorize_row({key: row.get(key) for key in ("event_time", "client_id", "user_id", "scopes")})
-        if activity is None or not start <= _parse_time(activity["event_time"]) <= end:
-            return [], "token_authorise_read_malformed"
-    return activities, None
+        if activity is not None and start <= _parse_time(activity["event_time"]) <= end:
+            readable.append(row)
+    complete = state["complete"] and len(readable) == count
+    return readable, None if complete else "token_authorise_read_incomplete"
 
 
 def token_authorize_spread(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
-    """One finding per non-allow-listed client authorised by enough distinct users in a complete window."""
+    """One finding per non-allow-listed client with enough readable grants from distinct users."""
     from . import findings as gws
 
     events, gap = _token_read(snapshot, now, window_days)
-    if gap:
+    if not events:
         return []
     parameters = signal_parameters(TOKEN_SPREAD_SIGNAL)
     allow_list = frozenset(parameters["allowed_client_ids"])
@@ -312,7 +310,10 @@ def token_authorize_spread(snapshot: dict[str, Any], *, now: datetime, window_da
             collector=TOKEN_SECTION,
             section=TOKEN_SECTION,
             record=grants[0],
-            description="A client outside the allow list was authorised by multiple users within the breach window.",
+            description=(
+                "A client outside the allow list was authorised by multiple users within the breach window."
+                + (" The user count is a lower bound because the read was incomplete." if gap else "")
+            ),
             remediation="Confirm the client id and grants against approved integrations and investigate unexpected authorisations.",
             returned_value={"client_id": client, "users": len(users), "scopes": scopes, "window_days": window_days},
             finding_id=f"{TOKEN_SPREAD_RULE}:{client}",
@@ -325,6 +326,8 @@ def token_authorize_coverage(
     snapshot: dict[str, Any], *, now: datetime, window_days: int,
 ) -> tuple[dict[str, str], dict[str, str]]:
     _, gap = _token_read(snapshot, now, window_days)
+    if gap == "token_authorise_read_incomplete":
+        return {}, {TOKEN_SPREAD_RULE: gap}
     return ({TOKEN_SPREAD_RULE: gap} if gap else {}), {}
 
 
