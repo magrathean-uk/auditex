@@ -1432,6 +1432,29 @@ The `security` collector reads `breachAudits` beside the 500-row `directoryAudit
 
 The raw section carries `value` (rows merged across names, deduplicated by id), `window_start`, `window_end`, `breach_window_days`, `retention_days`, `retention_basis`, `covered_start`, `retention_limited`, `activities[]` (each name's status, row count and truncation) and, when a read failed, `error` and `error_class`. One coverage row named `breachAudits` summarises it. The normalised section `breach_audit_events` holds one `breach_audit_window` record (`window_start`, `window_end`, `covered_start`, `retention_days`, `retention_basis`, `state` of `read`, `partial` or `not_assessed`, `reason`, `activities`) and one `breach_audit_event` record per event (`activity_time`, `activity_display_name`, `category`, `result`, `initiator_id`, `initiator_type`, `target_ids`, `modified_properties`). A modified property keeps its name only; old and new values are kept (cut at 256 characters) for `AuthenticationType`, `IssuerUri`, `PassiveLogOnUri`, `ActiveLogOnUri`, `FederationBrandName` and `ConditionalAccessPolicy`. User principal names and display names are not copied, and the raw `breachAudits` rows and the offline `sample_input.json` copy are cut to the same allowlist (ids, time, activity, category, result, initiator and target ids, property names and the values above) before they are written. The raw section records the effective `breach_window_days` it was read for; a resume whose `--breach-window-days` is longer than the saved one, or whose saved section records none, re-runs `security`. Offline replay accepts the same raw section under `security.breachAudits`.
 
+The cross-tenant sync signal adds the Entra activity `Add a partner to cross-tenant access setting`.
+For that activity the raw projection keeps only the new `tenantId` property value when it is a valid tenant UUID.
+This value identifies the added partner even when the audit target has no resource ID. The normalised audit event
+exposes it as `modified_properties[].new_value`.
+[Entra audit activity reference](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities)
+
+### Inbound cross-tenant synchronisation
+
+| Artifact | Records and coverage |
+|---|---|
+| `normalized/cross_tenant_sync_objects.json` | One `cross_tenant_sync_read` row with `state`, `partner_count`, `collection_truncated` and a `reason` when incomplete. Each attempted partner has a `cross_tenant_sync_partner` row with its `tenant_id`, `read_status` and an `is_sync_allowed` boolean when read successfully. |
+
+The raw and replay section `cross_tenant_access.partnerIdentitySynchronization` carries `value`, `partner_count`,
+`collection_truncated` and an optional `error_class`. When cut it also records the `result_limit` and
+`truncation_reason` (`fanout_limit`). A complete partner list is required. The collector reads
+the first 100 distinct partner UUIDs in ascending order through
+`GET /policies/crossTenantAccessPolicy/partners/{id}/identitySynchronization` with the existing `Policy.Read.All`.
+The endpoint coverage row uses the same path template. A 404 records `resource_not_found` because Microsoft
+documents the response only for success. An unread row or a cut list gives `not_assessed` with a reason unless
+another listed partner's policy already proves a finding. Policy read gaps belong to this section. Bundles without
+this section remain valid.
+[Microsoft Graph v1.0 partner sync policy](https://learn.microsoft.com/en-us/graph/api/crosstenantidentitysyncpolicypartner-get?view=graph-rest-1.0)
+
 ### Collection limits and coverage gaps
 
 Compatibility notes for consumers of earlier bundles:

@@ -12,9 +12,11 @@ from . import privileged_roles as privileged_roles_artifact
 from .breach import (
     BREACH_AUDIT_VALUE_LIMIT,
     BREACH_AUDIT_VALUE_PROPERTIES,
+    CROSS_TENANT_PARTNER_ADD,
     sanitise_audit_section,
 )
 from .breach._build import parse_time as _breach_parse_time
+from .breach.cross_tenant_sync import SECTION as CROSS_TENANT_SYNC_SECTION
 from .chunk_reader import iter_endpoint_records
 from .collection_gaps import (
     BOUNDED_SAMPLE_SECTION,
@@ -29,6 +31,7 @@ from .collection_gaps import (
     section_gap_records,
     truncations_from_payloads,
 )
+from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
 from .data_minimisation import minimise_mailbox_settings
 from .detection_coverage import build_detection_signals
 from .directory_relationships import normalize_directory_relationships
@@ -396,7 +399,14 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
             or _breach_parse_time(item.get("activityDateTime")) is None
             or not isinstance(name, str)
             or not name
-            or not any(t.get("id") for t in targets)
+            or not (
+                any(t.get("id") for t in targets)
+                # The partner tenant is identified by the UUID in the audited property.
+                or name == CROSS_TENANT_PARTNER_ADD and any(
+                    prop.get("displayName") == "tenantId" and prop.get("newValue")
+                    for target in targets for prop in target.get("modifiedProperties", [])
+                )
+            )
         ):
             malformed += 1
             malformed_activities.add(name if isinstance(name, str) else "")
@@ -439,6 +449,8 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
                     for field, source in (("old_value", "oldValue"), ("new_value", "newValue")):
                         if isinstance(prop.get(source), str):
                             entry[field] = prop[source][:BREACH_AUDIT_VALUE_LIMIT]
+                elif name == "tenantId" and item.get("activityDisplayName") == CROSS_TENANT_PARTNER_ADD and prop.get("newValue"):
+                    entry["new_value"] = prop["newValue"]
                 modified.append(entry)
         events.append(
             _record(
@@ -457,6 +469,21 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
         )
     events.sort(key=lambda row: (str(row.get("activity_time") or ""), str(row["id"])))
     return [*records, *events]
+
+
+def _cross_tenant_sync_records(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict) or SYNC_READ not in payload:
+        return []
+    read = sanitise_partner_sync(payload[SYNC_READ], payload.get("partnerConfigurations"))
+    source = f"cross_tenant_access.{SYNC_READ}"
+    reason = "sync_fanout_truncated" if read["collection_truncated"] else read.get("error_class")
+    return [
+        _record(
+            "cross_tenant_sync_read", source, "read", state="not_assessed" if reason else "read",
+            reason=reason, partner_count=read["partner_count"], collection_truncated=read["collection_truncated"],
+        ),
+        *[_record("cross_tenant_sync_partner", source, row["tenant_id"], **row) for row in read["value"]],
+    ]
 
 
 def _count_or_zero(value: Any) -> int:
@@ -3313,6 +3340,7 @@ def build_normalized_snapshot(
         "mailbox_setting_objects": mailbox_setting_objects,
         "cross_tenant_default_objects": cross_tenant_default_objects,
         "cross_tenant_partner_objects": cross_tenant_partner_objects,
+        CROSS_TENANT_SYNC_SECTION: _cross_tenant_sync_records(collector_payloads.get("cross_tenant_access")),
         "dns_posture_objects": dns_posture_objects,
         "public_footprint_objects": public_footprint_objects,
         "identity_protection_objects": identity_protection_objects,

@@ -32,7 +32,10 @@
         "gap:m365.consent_grant",
         "gap:m365.mail_forwarding_rule",
         "gap:m365.domain_federation",
-        "gap:m365.ca_exclusion"
+        "gap:m365.ca_exclusion",
+        "single:m365.cross_tenant_sync",
+        "trap:partner_sync_disabled_or_absent",
+        "gap:m365.cross_tenant_sync"
       ]
     },
     {

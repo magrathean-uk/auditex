@@ -11,7 +11,7 @@ from typing import Any
 
 from .core import iso, new_guid
 from .m365 import Tenant, add_app, add_domain, message_rule, password_credential
-from .plants_m365 import HIGH_RISK_DELEGATED
+from .plants_m365 import HIGH_RISK_DELEGATED, SYNC_RULE, SYNC_SIGNAL, add_sync_partner
 
 
 def _trap(t: Tenant, name: str, signal: str, rule_ids: list[str], object_ids: list[str]) -> None:
@@ -73,6 +73,12 @@ def trap_tidy_rule(t: Tenant) -> None:
           ["breach.inbox_rule_forward_and_hide", "breach.inbox_rule_obscure_name"], [rule["rule_id"], user["id"]])
 
 
+def trap_cross_tenant_sync(t: Tenant) -> None:
+    disabled = add_sync_partner(t, "Inbound Synchronisation Disabled", allowed=False)
+    absent = add_sync_partner(t, "No Synchronisation Policy", status="resource_not_found")
+    _trap(t, "partner_sync_disabled_or_absent", SYNC_SIGNAL, [SYNC_RULE], [disabled, absent])
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "rotation": trap_rotation,
     "internal_forward": trap_internal_forward,
@@ -80,4 +86,5 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "old_federated_domain": trap_old_federated_domain,
     "verified_publisher_app": trap_verified_publisher_app,
     "tidy_rule": trap_tidy_rule,
+    "partner_sync_disabled_or_absent": trap_cross_tenant_sync,
 }

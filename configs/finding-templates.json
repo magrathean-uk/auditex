@@ -1625,5 +1625,19 @@
       "AUDITEX-BREACH-UNVERIFIED-APP-HIGH-SCOPE-CONSENT"
     ],
     "expected_value": "High-risk scopes are granted only to verified or first-party applications."
+  },
+  "breach.cross_tenant_sync_inbound": {
+    "risk_rating": "medium",
+    "description": "A partner's cross-tenant access policy allows inbound user synchronisation. Severity is high when a successful Entra audit event identifies the partner as added within the breach window.",
+    "impact": "An external tenant may provision and manage identities in this tenant when its synchronisation job is configured.",
+    "remediation": "Verify the partner tenant and authorisation for inbound user synchronisation. Review recent changes and waive approved partners by finding id.",
+    "references": [
+      "https://learn.microsoft.com/en-us/graph/api/crosstenantidentitysyncpolicypartner-get?view=graph-rest-1.0",
+      "https://learn.microsoft.com/en-us/entra/architecture/multi-tenant-common-considerations#monitor-your-multitenant-environment"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-CROSS-TENANT-SYNC-INBOUND"
+    ],
+    "expected_value": "Inbound synchronisation is allowed only for approved partner tenants."
   }
 }

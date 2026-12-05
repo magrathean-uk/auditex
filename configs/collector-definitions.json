@@ -161,14 +161,15 @@
     },
     "cross_tenant_access": {
       "enabled": true,
-      "description": "Microsoft Entra cross-tenant access policy: default and partner-scoped B2B Collaboration / B2B Direct Connect access plus inbound trust acceptance.",
+      "description": "Microsoft Entra cross-tenant access policy: default and partner-scoped B2B Collaboration / B2B Direct Connect access, inbound trust and inbound user synchronisation.",
       "required_permissions": [
         "Policy.Read.All"
       ],
       "query_plan": [
         "crossTenantAccessPolicy",
         "defaultPolicy",
-        "partnerConfigurations"
+        "partnerConfigurations",
+        "partnerIdentitySynchronization"
       ]
     },
     "domains_hybrid": {

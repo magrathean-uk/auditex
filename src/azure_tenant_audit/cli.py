@@ -46,6 +46,7 @@ from .collector_runner import (
 )
 from .collectors import REGISTRY
 from .collectors.base import normalize_collection_limit
+from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
 from .config import (
     AUTH_MODE,
     CERTIFICATE_WAY,
@@ -433,6 +434,12 @@ def run_offline(
         sample = {
             **sample,
             "security": {**sample["security"], "breachAudits": sanitise_audit_section(sample["security"]["breachAudits"])},
+        }
+    cross_tenant_access = sample.get("cross_tenant_access")
+    if isinstance(cross_tenant_access, dict) and SYNC_READ in cross_tenant_access:
+        sample["cross_tenant_access"] = {
+            **cross_tenant_access,
+            SYNC_READ: sanitise_partner_sync(cross_tenant_access[SYNC_READ], cross_tenant_access.get("partnerConfigurations")),
         }
     sample_copy = dict(sample)
     if "_fixture_provenance" in sample_copy:

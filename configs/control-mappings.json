@@ -3837,5 +3837,19 @@
       "T1528",
       "T1098.003"
     ]
+  },
+  "breach.cross_tenant_sync_inbound": {
+    "ms_zero_trust": [
+      "identity"
+    ],
+    "nist_800_53": [
+      "AC-2",
+      "AC-20",
+      "IA-8"
+    ],
+    "iso_27001": [
+      "A.5.16",
+      "A.5.18"
+    ]
   }
 }

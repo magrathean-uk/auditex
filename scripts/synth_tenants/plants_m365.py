@@ -1,7 +1,7 @@
 """Plants: one planted breach signal per function, each recording what must be found in ``t.labels``.
 
 Every plant keeps its dates relative to ``as_of`` (inside the 30-day window for recent events, well outside it for the
-rest) and names the new breach rule ids it must raise. Wave 2 signals have stubs that add context evidence only.
+rest) and names the breach rule ids it must raise. Planned signals supply context evidence through stubs.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any
 from .core import iso, new_guid
 from .m365 import (
     ACTIVITY_ADD_DOMAIN,
+    ACTIVITY_ADD_SYNC_PARTNER,
     ACTIVITY_SET_AUTH,
     ACTIVITY_SET_FEDERATION,
     ACTIVITY_VERIFY_DOMAIN,
@@ -26,7 +27,7 @@ from .m365 import (
     password_credential,
 )
 
-# Every new wave 1 rule id of the M365 breach signals (plan section 2). Mapped hygiene rules are not listed.
+# Implemented M365 breach rule ids (plan section 2). Mapped hygiene rules are excluded.
 BREACH_RULE_IDS = (
     "breach.first_party_sp_credential",
     "breach.sp_credential_added",
@@ -37,6 +38,7 @@ BREACH_RULE_IDS = (
     "breach.domain_federation_changed",
     "breach.domain_added_recent",
     "breach.ca_exclusion_recent",
+    "breach.cross_tenant_sync_inbound",
 )
 
 HIGH_RISK_DELEGATED = ("Mail.ReadWrite", "Mail.Send", "Directory.ReadWrite.All", "full_access_as_user", "EWS.AccessAsUser.All")
@@ -133,11 +135,27 @@ def stub_partner_relationship(t: Tenant) -> None:
     t.labels.stubs.append({"signal": "m365.partner_relationship", "wave": 2, "object_ids": [partner_id]})
 
 
-def stub_cross_tenant_sync(t: Tenant) -> None:
-    """Wave 2: a partner row only. The per-partner identitySynchronization read arrives in W2-2."""
-    partner_id = new_guid(t.rng)
-    t.partners.append(_partner(partner_id, "Sister Company", service_provider=False))
-    t.labels.stubs.append({"signal": "m365.cross_tenant_sync", "wave": 2, "object_ids": [partner_id]})
+SYNC_SIGNAL = "m365.cross_tenant_sync"
+SYNC_RULE = "breach.cross_tenant_sync_inbound"
+
+
+def add_sync_partner(t: Tenant, name: str, *, status: str = "read", allowed: bool | None = None) -> str:
+    partner = new_guid(t.rng)
+    t.partners.append(_partner(partner, name, service_provider=False))
+    row: dict[str, Any] = {"tenant_id": partner, "read_status": status}
+    if allowed is not None:
+        row["is_sync_allowed"] = allowed
+    t.partner_sync.append(row)
+    return partner
+
+
+def plant_cross_tenant_sync(t: Tenant) -> None:
+    old_partner = add_sync_partner(t, "Existing Sister Company", allowed=True)
+    new_partner = add_sync_partner(t, "New Sister Company", allowed=True)
+    event = audit_event(t, ACTIVITY_ADD_SYNC_PARTNER, t.recent(), {"id": t.tenant_id}, category="CrossTenantAccessSettings")
+    event["targetResources"][0]["modifiedProperties"] = [{"displayName": "tenantId", "newValue": new_partner}]
+    _plant(t, SYNC_SIGNAL, "existing_partner_sync_allowed", [SYNC_RULE], [old_partner])
+    _plant(t, SYNC_SIGNAL, "recent_partner_sync_allowed", [SYNC_RULE], [new_partner])
 
 
 def _partner(partner_id: str, name: str, *, service_provider: bool) -> dict[str, Any]:
@@ -157,10 +175,10 @@ PLANTS: dict[str, Callable[[Tenant], None]] = {
     "m365.domain_federation": plant_domain_federation,
     "m365.ca_exclusion": plant_ca_exclusion,
     "m365.partner_relationship": stub_partner_relationship,
-    "m365.cross_tenant_sync": stub_cross_tenant_sync,
+    "m365.cross_tenant_sync": plant_cross_tenant_sync,
 }
 
-# Required evidence per wave 1 signal: (collector, section) a run must read before the signal can read clear.
+# Evidence sections the generic gap generator can block, drop or shorten.
 REQUIRED_SECTION = {
     "m365.app_credential": ("app_credentials", "applicationCredentials"),
     "m365.consent_grant": ("app_consent", "oauth2PermissionGrants"),
@@ -173,6 +191,10 @@ REQUIRED_SECTION = {
 def apply_gap(t: Tenant, signal: str) -> None:
     """Remove, block or shorten the evidence a signal needs. The signal must then read not assessed (or partial for a
     retention-limited audit read), never clear; the label names the status and the reason prefix it must carry."""
+    if signal == SYNC_SIGNAL:
+        add_sync_partner(t, "Unreadable Partner", status="insufficient_permissions")
+        t.labels.gaps.append({"signal": signal, "mode": "blocked", "status": "not_assessed", "reason": "insufficient_permissions"})
+        return
     if signal not in REQUIRED_SECTION:
         t.labels.stubs.append({"signal": signal, "wave": 2, "gap": True})
         return
