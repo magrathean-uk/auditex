@@ -1,34 +1,20 @@
-"""Breach sweep, federation configuration: the Golden SAML pattern on a federated domain.
-
-Answered from ``domain_federation_configs`` (the ``domains_hybrid`` collector's read of
-``GET /domains/{id}/federationConfiguration`` for each federated domain, with the optional
-``Domain-InternalFederation.Read.All`` permission). ``breach.federation_config_suspicious`` (high) fires for a federated
-domain whose configuration, read in full, shows either:
-
-* an issuer that does not belong to the sign-in host: the registrable domain of the ``issuerUri`` host differs from that
-  of the ``passiveSignInUri`` host (a forged-token issuer next to a genuine sign-in page). An issuer that is not an
-  http(s) URL (a URN, as some IdPs use) has no host to compare and is not judged on this test;
-* a second signing certificate that is not a rollover. Entra accepts tokens signed with ``nextSigningCertificate``, so an
-  attacker who adds one can mint tokens for every user of the domain. A rollover, as AD FS automatic rollover and
-  Okta/Ping key rotation do it, is: the same subject as the current certificate, a validity that starts no earlier and
-  ends later than the current one, and a current certificate inside ``ROLLOVER_DAYS`` of expiry. Anything else (another
-  subject, a parked certificate months before expiry, one that ends first) fires.
-
-False positives: a planned IdP move (AD FS to Okta, say) or a manual early rollover. Waive the finding by domain: its id
-is ``breach:federation:<domain>``. The rule reads configuration state, not events, so the window does not bound it.
-
-Not assessed is never clear. :func:``coverage`` returns per-rule gaps (section absent, the read not assessed with its
-reason such as ``scope_not_granted``, a malformed section, a truncated fan-out, or no domain judged) and partials (some
-federated domains unread or malformed, named with their count).
-"""
+"""Detect suspicious issuer relationships and second signing certificates in Entra federation settings."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from ipaddress import ip_address
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..federation_evidence import (
+    certificate_summary,
+    certificate_time,
+    dns_name,
+    federation_uri,
+    okta_app_id,
+)
 from . import register, register_coverage
-from ._build import finding, parse_time, records
+from ._build import finding, records
 
 SECTION = "domain_federation_configs"
 RULE_ID = "breach.federation_config_suspicious"
@@ -37,70 +23,104 @@ DOMAIN_KIND = "domain_federation_configuration"
 # AD FS generates the next certificate 20 days before expiry (CertificateGenerationThreshold) and promotes it 5 days
 # later; Okta and Ping publish the next key weeks ahead. 45 days covers both with room.
 ROLLOVER_DAYS = 45
-# Two-letter country-code TLDs whose registrable domains sit one label deeper (contoso.co.uk).
+# Common structured country-code registries and private multi-tenant suffixes. Where the boundary cannot
+# be inferred from the host names, leave the issuer comparison unjudged. No suffix data is fetched at runtime.
 _SECOND_LEVEL = frozenset({"ac", "co", "com", "edu", "gov", "ltd", "net", "org", "plc", "ne", "or", "go"})
+_PRIVATE_SUFFIXES = (
+    "github.io", "azurewebsites.net", "cloudapp.net", "herokuapp.com",
+    "okta.com", "oktapreview.com", "okta-emea.com", "appspot.com", "pages.dev",
+    "vercel.app", "netlify.app", "onmicrosoft.com", "sharepoint.com", "cloudfront.net",
+)
 MISMATCH = "issuer_host_mismatch"
 SECOND_CERT = "second_signing_certificate"
 
 
+def _under(host: str, domain: str) -> bool:
+    return host == domain or host.endswith(f".{domain}")
+
+
+def _private_scope(host: str) -> tuple[str, str] | None:
+    for suffix in _PRIVATE_SUFFIXES:
+        if _under(host, suffix):
+            prefix = host.removesuffix(suffix).rstrip(".")
+            return suffix, prefix.rsplit(".", 1)[-1]
+    return None
+
+
 def _base_domain(host: str) -> str:
-    labels = [label for label in host.lower().rstrip(".").split(".") if label]
-    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL:
+    labels = host.split(".")
+    if len(labels[-1]) == 2 and len(labels) >= 3 and labels[-2] in _SECOND_LEVEL:
         return ".".join(labels[-3:])
     return ".".join(labels[-2:])
 
 
-def _host(value: Any) -> str | None:
-    """The host of an http(s) URL; ``""`` for a well-formed non-URL issuer (a URN); ``None`` for anything else."""
-    if not isinstance(value, str) or not value.strip():
+def _issuer_matches(domain: str, issuer: str, passive: str) -> bool | None:
+    """Whether the issuer is consistent with the domain or sign-in endpoint. Unknown returns None."""
+    issuer_parts, passive_parts = urlsplit(issuer), urlsplit(passive)
+    iss, sign_in = issuer_parts.hostname, passive_parts.hostname
+    if not iss or not sign_in or (okta_app_id(iss) and issuer_parts.path in ("", "/")):
         return None
-    try:
-        parts = urlsplit(value.strip())
-    except ValueError:
+    # AD FS multi-domain trust derives IssuerUri from the federated domain, even when the service is on another one.
+    # https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/how-to-connect-install-multiple-domains
+    if iss == sign_in or _under(iss, domain):
+        return True
+    issuer_scope, passive_scope = _private_scope(iss), _private_scope(sign_in)
+    if issuer_scope or passive_scope:
+        if issuer_scope == passive_scope and issuer_scope and issuer_scope[1]:
+            return True
+        # Okta can use its product host for the issuer. Match the app identifier in both documented URI shapes.
+        # https://help.okta.com/en-us/Content/Topics/Apps/Office365/Use_Okta_MFA_Azure_AD_MFA.htm
+        app = issuer_parts.path.strip("/")
+        if (
+            iss == "www.okta.com" and passive_scope and passive_scope[0] == "okta.com"
+            and okta_app_id(app) and passive_parts.path.startswith(f"/app/office365/{app}/sso/wsfed/")
+        ):
+            return True
         return None
-    if parts.scheme.lower() in ("http", "https"):
-        return parts.hostname or None
-    return "" if parts.scheme and ":" in value else None
+    for host in (iss, sign_in):
+        try:
+            ip_address(host)
+        except ValueError:
+            if "." not in host:
+                return None
+        else:
+            return False
+    issuer_base, passive_base = _base_domain(iss), _base_domain(sign_in)
+    if issuer_base != passive_base:
+        return False
+    # A deeper subtree under an unclassified country-code registry may itself be a public suffix.
+    if len(issuer_base.rsplit(".", 1)[-1]) == 2 and issuer_base.count(".") == 1:
+        if max(iss.count("."), sign_in.count(".")) > 2:
+            return None
+    return True
 
 
-def _certificate(value: Any) -> tuple[str, str, datetime, datetime] | None:
-    if not isinstance(value, dict):
-        return None
-    thumbprint, subject = value.get("thumbprint"), value.get("subject_hash")
-    start, end = parse_time(value.get("not_before")), parse_time(value.get("not_after"))
-    if not isinstance(thumbprint, str) or not thumbprint or not isinstance(subject, str) or not subject:
-        return None
-    if start is None or end is None or end <= start:
-        return None
-    return thumbprint.upper(), subject, start, end
-
-
-def judge(record: dict[str, Any], now: datetime) -> list[str] | None:
-    """The suspicious patterns of one domain's configuration (empty when none); ``None`` when it cannot be judged."""
+def judge(record: dict[str, Any], now: datetime) -> tuple[list[str], bool] | None:
+    """Return suspicious reasons and whether the issuer was unjudged, or None for a malformed row."""
     if record.get("status") != "ok":
         return None
-    issuer, passive = _host(record.get("issuer_uri")), _host(record.get("passive_sign_in_uri"))
-    current = _certificate(record.get("signing_certificate"))
-    if issuer is None or not passive or current is None:
+    domain = dns_name(record.get("domain"))
+    issuer = federation_uri(record.get("issuer_uri"), issuer=True)
+    passive = federation_uri(record.get("passive_sign_in_uri"))
+    current = record.get("signing_certificate")
+    if not domain or issuer is None or passive is None or not isinstance(current, dict) or not certificate_summary(current):
         return None
-    reasons: list[str] = []
-    if issuer and _base_domain(issuer) != _base_domain(passive):
-        reasons.append(MISMATCH)
-    raw_next = record.get("next_signing_certificate")
-    if raw_next is not None:
-        nxt = _certificate(raw_next)
-        if nxt is None:
+    consistent = _issuer_matches(domain, issuer, passive)
+    reasons = [MISMATCH] if consistent is False else []
+    nxt = record.get("next_signing_certificate")
+    if nxt is not None:
+        if not isinstance(nxt, dict) or not certificate_summary(nxt):
             return None
-        if nxt[0] != current[0]:
-            rollover = (
-                nxt[1] == current[1]
-                and nxt[2] >= current[2]
-                and nxt[3] > current[3]
-                and current[3] - now <= timedelta(days=ROLLOVER_DAYS)
-            )
-            if not rollover:
-                reasons.append(SECOND_CERT)
-    return reasons
+        current_start, current_end = certificate_time(current["not_before"]), certificate_time(current["not_after"])
+        next_start, next_end = certificate_time(nxt["not_before"]), certificate_time(nxt["not_after"])
+        rollover = (
+            nxt["subject_hash"].lower() == current["subject_hash"].lower()
+            and current_start <= next_start <= current_end < next_end
+            and timedelta(0) <= current_end - now <= timedelta(days=ROLLOVER_DAYS)
+        )
+        if not rollover:
+            reasons.append(SECOND_CERT)
+    return reasons, consistent is None
 
 
 def _read(snapshot: dict[str, Any]) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
@@ -123,19 +143,36 @@ def coverage(snapshot: dict[str, Any], *, window_days: int = 30, now: datetime) 
     count = read.get("federated_domain_count")
     if not isinstance(count, int) or isinstance(count, bool) or count < 0:
         return {RULE_ID: "malformed_section"}, {}
-    if read.get("collection_truncated"):
-        return {RULE_ID: "fanout_truncated"}, {}
-    if len(domains) != count or read.get("malformed_rows"):
+    if read.get("malformed_rows"):
         return {RULE_ID: "malformed_section"}, {}
-    unread = sum(1 for row in domains if row.get("status") == "failed")
-    malformed = sum(1 for row in domains if row.get("status") != "failed" and judge(row, now) is None)
-    if count and unread + malformed == count:
-        return {RULE_ID: "malformed_config" if malformed else "federation_config_unread"}, {}
-    if malformed:
-        return {}, {RULE_ID: f"malformed_config:{malformed}"}
-    if unread:
-        return {}, {RULE_ID: f"federation_config_unread:{unread}"}
-    return {}, {}
+    if read.get("collection_truncated") is True:
+        omitted = read.get("omitted_domain_count", count - len(domains))
+        if type(omitted) is not int or omitted <= 0 or len(domains) + omitted != count:
+            return {RULE_ID: "malformed_section"}, {}
+        return {}, {RULE_ID: f"fanout_truncated:{omitted}"}
+    if len(domains) != count:
+        return {RULE_ID: "malformed_section"}, {}
+    unread = malformed = issuer_unjudged = 0
+    for row in domains:
+        if row.get("status") == "failed":
+            unread += 1
+            continue
+        assessment = judge(row, now)
+        if assessment is None:
+            malformed += 1
+        elif assessment[1]:
+            issuer_unjudged += 1
+    missing = unread + malformed + issuer_unjudged
+    if not missing:
+        return {}, {}
+    reason, number = (
+        ("malformed_config", malformed) if malformed else
+        ("federation_config_unread", unread) if unread else
+        ("issuer_not_judged", issuer_unjudged)
+    )
+    if missing == count:
+        return {RULE_ID: reason}, {}
+    return {}, {RULE_ID: f"{reason}:{number}"}
 
 
 @register
@@ -145,9 +182,10 @@ def federation_config(snapshot: dict[str, Any], *, now: datetime, window_days: i
     if read is None or read.get("state") != "read":
         return out
     for record in domains:
-        reasons = judge(record, now)
-        if not reasons:
+        assessment = judge(record, now)
+        if assessment is None or not assessment[0]:
             continue
+        reasons, _issuer_unjudged = assessment
         domain = str(record.get("domain") or record.get("id"))
         out.append(
             finding(

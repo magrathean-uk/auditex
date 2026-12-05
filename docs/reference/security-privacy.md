@@ -60,9 +60,9 @@ Auditex never requests.
 With the optional `Domain-InternalFederation.Read.All` permission, `domains_hybrid` reads the federation settings of
 federated domains (`GET /domains/{id}/federationConfiguration`, at most 50 domains). Blast radius: read-only access to
 every domain's federation settings (domain names, issuer and sign-in endpoints, MFA behaviour and the public
-token-signing certificates); no setting can be changed with it. Auditex keeps the URIs, the MFA behaviour, the
-signed-request flag and each certificate's SHA-1 thumbprint, validity dates and a subject hash, never a whole
-certificate. Without it the federation breach signal reads not assessed, never clear. `Domain.ReadWrite.All` and
+token-signing certificates). The live and replay bundles keep the scheme, host and path from federation URLs, the
+MFA behaviour, the signed-request flag and each certificate's SHA-1 thumbprint, validity dates and a subject hash.
+A token known to lack the grant makes no federation requests and the signal reads not assessed. `Domain.ReadWrite.All` and
 `Domain-InternalFederation.ReadWrite.All` are never requested.
 Google Workspace directory users are read through a field mask (ID, primary e-mail, full name, admin and 2-step
 verification flags, suspension, archive state, sign-in and creation times and organisational unit): recovery e-mail,

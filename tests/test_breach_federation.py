@@ -6,15 +6,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from graph_fakes import FakeGraph, run_collectors
+from graph_fakes import FakeGraph, load, run_collectors
+from requests.exceptions import Timeout
 
 from azure_tenant_audit import breach
+from azure_tenant_audit.api_inventory import build_api_call_inventory
 from azure_tenant_audit.breach import federation
 from azure_tenant_audit.collectors.domains_hybrid import (
     DomainsHybridCollector,
-    certificate_summary,
     read_federation_configurations,
 )
+from azure_tenant_audit.federation_evidence import certificate_summary
 from azure_tenant_audit.graph import GraphError
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
@@ -169,7 +171,8 @@ def test_fanout_is_bounded_and_marked_truncated() -> None:
     section = read_federation_configurations(client, _domains(*names), True)
     assert len(client.calls) == 50 and section["collection_truncated"] is True and section["truncation_reason"] == "fanout_limit"
     assert section["federated_domain_count"] == 51
-    assert federation.coverage(_snapshot(section), now=NOW) == ({RULE: "fanout_truncated"}, {})
+    assert section["omitted_domain_count"] == 1
+    assert federation.coverage(_snapshot(section), now=NOW) == ({}, {RULE: "fanout_truncated:1"})
 
 
 def test_unread_domain_list_is_not_assessed_without_any_call() -> None:
@@ -277,9 +280,7 @@ def test_next_certificate_that_is_not_a_rollover_fires(nxt: dict) -> None:
 
 @pytest.mark.parametrize("config", [
     {},  # one certificate, issuer on the sign-in host
-    {"nextSigningCertificate": A},  # the next certificate is the current one
     {"issuerUri": "http://www.okta.com/exk1abc", "passiveSignInUri": "https://acme.okta.com/app/office365/exk1abc/sso/wsfed/passive"},
-    {"issuerUri": "urn:federation:acme", "passiveSignInUri": "https://idp.acme.example/sso"},
     {"issuerUri": "http://idp.contoso.co.uk/adfs/services/trust", "passiveSignInUri": "https://sts.contoso.co.uk/adfs/ls/"},
 ])
 def test_normal_configurations_raise_nothing(config: dict) -> None:
@@ -349,3 +350,283 @@ def test_catalogue_registers_the_signal_and_the_rule() -> None:
     [signal] = [s for s in breach.catalogue("m365") if s["id"] == "m365.federation_configuration"]
     assert signal["rule_ids"] == [RULE] and signal["wave"] == 2 and signal["required_sections"] == ["domain_federation_configs"]
     assert signal["parameters"]["section_collectors"] == {"domain_federation_configs": ["domains_hybrid"]}
+
+
+@pytest.mark.parametrize("claims", [{"app_roles": ["Directory.Read.All"]}, {"delegated_scopes": ["Directory.Read.All"]}, {"app_roles": []}])
+@pytest.mark.parametrize("federated", [True, False])
+def test_known_missing_grant_skips_federation_even_with_no_federated_domains(claims, federated) -> None:
+    domains = _domains("contoso.example") if federated else _domains(managed=("contoso.example",))
+    client = FakeGraph(lists={"/domains": domains}, objects={"/domains/contoso.example/federationConfiguration": _config()})
+    client.token_claims = lambda: claims
+    result = DomainsHybridCollector().run({"client": client})
+    assert "json /domains/contoso.example/federationConfiguration" not in client.calls
+    assert federation.coverage(_snapshot(result.payload["federationConfigurations"]), now=NOW) == (
+        {"breach.federation_config_suspicious": "scope_not_granted"}, {},
+    )
+    assert result.status == "ok"
+
+
+@pytest.mark.parametrize("claims", [
+    {"app_roles": ["Domain-InternalFederation.Read.All"]},
+    {"delegated_scopes": ["Domain-InternalFederation.Read.All"]},
+])
+def test_granted_managed_only_inventory_is_clear(claims) -> None:
+    client = FakeGraph(lists={"/domains": _domains(managed=("contoso.example",))})
+    client.token_claims = lambda: claims
+    result = DomainsHybridCollector().run({"client": client})
+    assert federation.coverage(_snapshot(result.payload["federationConfigurations"]), now=NOW) == ({}, {})
+
+
+@pytest.mark.parametrize(("failure", "error_class"), [
+    (GraphError("Forbidden", status=403), "insufficient_permissions"),
+    (Timeout("read timed out"), "transport_error"),
+    (ValueError("expected JSON"), "malformed_response"),
+])
+def test_federation_failure_after_success_preserves_the_collector_and_each_domain(failure, error_class) -> None:
+    class MixedGraph(FakeGraph):
+        def get_json(self, path, params=None, full_url=False):
+            if path == "/domains/b.example/federationConfiguration":
+                self.calls.append("json " + path)
+                raise failure
+            return super().get_json(path, params=params, full_url=full_url)
+
+    client = MixedGraph(
+        lists={"/domains": _domains("a.example", "b.example", "c.example"), "/users": [{"id": "sample-user"}]},
+        objects={
+            "/organization": {"value": [{"id": "sample-org"}]},
+            "/domains/a.example/federationConfiguration": _config(issuerUri="https://elsewhere.example/sso"),
+            "/domains/c.example/federationConfiguration": _config(),
+        },
+    )
+    result = DomainsHybridCollector().run({"client": client})
+    assert result.status == "ok"
+    assert result.payload["domains"]["value"] == [
+        {"id": "a.example", "authenticationType": "Federated"},
+        {"id": "b.example", "authenticationType": "Federated"},
+        {"id": "c.example", "authenticationType": "Federated"},
+    ]
+    assert result.payload["organization"]["value"] == [{"id": "sample-org"}]
+    assert result.payload["syncSampleUsers"]["value"] == [{"id": "sample-user"}]
+    section = result.payload["federationConfigurations"]
+    assert [(row["domain"], row["status"]) for row in section["value"]] == [
+        ("a.example", "ok"), ("b.example", "failed"), ("c.example", "ok"),
+    ]
+    assert section["value"][1]["error_class"] == error_class
+    snapshot = _snapshot(section)
+    assert list(_found(snapshot)) == ["breach:federation:a.example"]
+    assert federation.coverage(snapshot, now=NOW) == ({}, {"breach.federation_config_suspicious": "federation_config_unread:1"})
+
+
+@pytest.mark.parametrize("page", [
+    {"value": [{"id": "a.example", "authenticationType": None}]},
+    {"value": [{"id": None, "authenticationType": "Managed"}]},
+    {"value": [{"id": "bad/host", "authenticationType": "Managed"}]},
+    {"value": ["unknown-domain-row"]},
+    {},
+])
+def test_malformed_domain_inventory_cannot_clear_federation(page) -> None:
+    class BadInventoryGraph(FakeGraph):
+        def iter_pages(self, path, params=None):
+            if path == "/domains":
+                yield page
+            else:
+                yield from super().iter_pages(path, params=params)
+
+        def iter_items(self, path, params=None, result_limit=None):
+            if path == "/domains":
+                return iter(page.get("value", []))
+            return super().iter_items(path, params=params, result_limit=result_limit)
+
+    result = DomainsHybridCollector().run({"client": BadInventoryGraph(), "chunk_writer": lambda *_: "chunk.json"})
+    assert federation.coverage(_snapshot(result.payload["federationConfigurations"]), now=NOW) == (
+        {"breach.federation_config_suspicious": "domains_unread"}, {},
+    )
+
+
+@pytest.mark.parametrize("answer", [
+    {"value": [ADFS], "@odata.nextLink": "https://graph.microsoft.com/v1.0/domains?skip=1"},
+    _config(passiveSignInUri="https://sts.contoso.example:bad/adfs/ls/"),
+    _config(issuerUri="https://[not-a-host]/id"),
+    _config(activeSignInUri="https://sts.contoso.example:99999/trust"),
+    _config(passiveSignInUri="https://sts.contoso.example:/adfs/ls/"),
+])
+def test_malformed_federation_response_never_marks_a_domain_ok(answer) -> None:
+    section = read_federation_configurations(Client({"a.example": answer}), _domains("a.example"), True)
+    assert section["value"] == [{"domain": "a.example", "status": "malformed", "error_class": "malformed_response"}]
+    assert federation.coverage(_snapshot(section), now=NOW) == ({"breach.federation_config_suspicious": "malformed_config"}, {})
+
+
+def _replay_federation(tmp_path, section) -> Path:
+    from azure_tenant_audit import cli as engine_cli
+
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps({"domains_hybrid": {
+        "organization": {"value": [{"id": "t-1", "displayName": "Acme"}]},
+        "domains": {"value": _domains("contoso.example")},
+        "syncSampleUsers": {"value": []},
+        "federationConfigurations": section,
+    }}), encoding="utf-8")
+    assert engine_cli.main(["--offline", "--sample", str(sample), "--tenant-name", "t", "--run-name", "f",
+                            "--out", str(tmp_path), "--as-of", "2026-12-05"]) == 0
+    return tmp_path / "t-f"
+
+
+@pytest.mark.parametrize("status", [[], {"value": "ok"}])
+def test_replay_of_wrong_typed_status_keeps_an_unread_row(tmp_path, status) -> None:
+    run_dir = _replay_federation(tmp_path, _raw_section({"domain": "contoso.example", "status": status}))
+    normalized = load(run_dir, "normalized/domain_federation_configs.json")
+    [row] = [row for row in normalized["records"] if row["kind"] == "domain_federation_configuration"]
+    assert row["domain"] == "contoso.example" and row["status"] == "malformed"
+    assert federation.coverage({"domain_federation_configs": normalized}, now=NOW) == (
+        {"breach.federation_config_suspicious": "malformed_config"}, {},
+    )
+
+
+@pytest.mark.parametrize(("issuer", "passive"), [
+    ("https://one.github.io/issuer", "https://two.github.io/sso"),
+    ("https://one.azurewebsites.net/issuer", "https://two.azurewebsites.net/sso"),
+    ("https://one.okta.com/issuer", "https://two.okta.com/sso"),
+    ("https://one.foo.kawasaki.jp/issuer", "https://two.foo.kawasaki.jp/sso"),
+])
+def test_shared_provider_suffix_alone_does_not_clear_issuer(issuer, passive) -> None:
+    snapshot = _snapshot(_raw_section(_ok("contoso.example", issuerUri=issuer, passiveSignInUri=passive)))
+    assert _found(snapshot) == {}
+    assert federation.coverage(snapshot, now=NOW) == ({"breach.federation_config_suspicious": "issuer_not_judged"}, {})
+
+
+def test_same_tenant_under_shared_provider_suffix_is_consistent() -> None:
+    snapshot = _snapshot(_raw_section(_ok("contoso.example", issuerUri="https://login.one.github.io/issuer",
+                                         passiveSignInUri="https://one.github.io/sso")))
+    assert _found(snapshot) == {} and federation.coverage(snapshot, now=NOW) == ({}, {})
+
+
+@pytest.mark.parametrize("issuer", ["https://fabrikam.example/adfs/services/trust", "https://iss.fabrikam.example/adfs/trust"])
+def test_adfs_per_domain_issuer_can_use_another_brands_service(issuer) -> None:
+    snapshot = _snapshot(_raw_section(_ok("fabrikam.example", issuerUri=issuer)))
+    assert _found(snapshot) == {} and federation.coverage(snapshot, now=NOW) == ({}, {})
+
+
+@pytest.mark.parametrize("issuer", ["exk1abc00234567890xyz", "https://exk1abc00234567890xyz", "urn:example:acme/issuer"])
+def test_opaque_issuer_does_not_suppress_independent_certificate_check(issuer) -> None:
+    rogue = {**B, "subject_hash": "0123456789abcdef"}
+    snapshot = _snapshot(_raw_section(_ok("contoso.example", issuerUri=issuer,
+                                        passiveSignInUri="https://acme.okta.com/sso", nextSigningCertificate=rogue)))
+    assert _found(snapshot)["breach:federation:contoso.example"]["returned_value"] == ["second_signing_certificate"]
+    assert federation.coverage(snapshot, now=NOW) == ({"breach.federation_config_suspicious": "issuer_not_judged"}, {})
+
+
+@pytest.mark.parametrize(("now", "next_certificate"), [
+    (datetime(2027, 4, 1, tzinfo=UTC), B),
+    (NOW, {**B, "not_before": "2027-03-01T00:00:00Z"}),
+    (NOW, A),
+])
+def test_expired_nonoverlapping_or_duplicate_signing_pair_is_suspicious(now, next_certificate) -> None:
+    snapshot = _snapshot(_raw_section(_ok("contoso.example", nextSigningCertificate=next_certificate)))
+    assert _found(snapshot, now)["breach:federation:contoso.example"]["returned_value"] == ["second_signing_certificate"]
+
+
+def test_federation_minimisation_at_live_and_offline_writes(monkeypatch, tmp_path) -> None:
+    raw = {
+        **ADFS,
+        "issuerUri": "https://user-marker:pass-marker@sts.contoso.example:8443/adfs/trust?opaque-issuer#private-fragment",
+        "passiveSignInUri": "https://sts.contoso.example/adfs/ls/?opaque-passive",
+        "activeSignInUri": "https://sts.contoso.example/adfs/active#opaque-active",
+        "nextSigningCertificate": CERT_B,
+        "unrecognisedField": "private-config-marker",
+    }
+    client = FakeGraph(lists={"/domains": _domains("contoso.example")}, objects={
+        "/domains/contoso.example/federationConfiguration": {"value": [raw]},
+    })
+    _, live = run_collectors(monkeypatch, tmp_path, client, "domains_hybrid")
+    offline = _replay_federation(tmp_path, _raw_section(_ok("contoso.example", **raw)))
+    for run_dir in (live, offline):
+        for path in run_dir.rglob("*.json"):
+            contents = path.read_text(encoding="utf-8")
+            for marker in (CERT_A[:40], CERT_B[:40], "user-marker", "pass-marker", "opaque-issuer",
+                           "private-fragment", "opaque-passive", "opaque-active", "private-config-marker"):
+                assert marker not in contents, path.name
+        records = load(run_dir, "normalized/domain_federation_configs.json")["records"]
+        [row] = [row for row in records if row["kind"] == "domain_federation_configuration"]
+        assert row["issuer_uri"] == "https://sts.contoso.example/adfs/trust"
+        assert row["passive_sign_in_uri"] == "https://sts.contoso.example/adfs/ls/"
+        assert row["active_sign_in_uri"] == "https://sts.contoso.example/adfs/active"
+        assert row["signing_certificate"] == {
+            "thumbprint": "5D95D9CFC82099237040197ECA51E2E8193B87BC", "not_before": "2026-01-01T00:00:00Z",
+            "not_after": "2027-01-01T00:00:00Z", "subject_hash": "77f419aa6a5a5ccf",
+        }
+
+
+def test_invalid_certificate_summary_fields_are_not_replayed_as_evidence(tmp_path) -> None:
+    run_dir = _replay_federation(tmp_path, _raw_section(_ok("contoso.example", signingCertificate={
+        **A, "thumbprint": "opaque-summary-marker",
+    })))
+    assert "opaque-summary-marker" not in (run_dir / "raw/sample_input.json").read_text(encoding="utf-8")
+    [row] = [row for row in load(run_dir, "normalized/domain_federation_configs.json")["records"]
+             if row["kind"] == "domain_federation_configuration"]
+    assert row["status"] == "malformed" and "signing_certificate" not in row
+
+
+def test_federation_get_matches_its_declared_template_and_optional_permission() -> None:
+    client = FakeGraph(lists={"/domains": _domains("contoso.example")}, objects={
+        "/domains/contoso.example/federationConfiguration": _config(),
+    })
+    result = DomainsHybridCollector().run({"client": client})
+    [coverage] = [row for row in result.coverage if row["name"] == "federationConfigurations"]
+    assert coverage["section_scoped"] is True
+    inventory = build_api_call_inventory(
+        platform="m365", selected_collectors=["domains_hybrid"], capability_rows=[], coverage_rows=result.coverage,
+        data_handling={"read_only": True},
+        audit_events=[{"event": "graph.request.started", "details": {
+            "method": "GET", "url": "https://graph.microsoft.com/v1.0/domains/contoso.example/federationConfiguration",
+        }}],
+    )
+    [declared] = [row for row in inventory["observed_calls"] if row["name"] == "federationConfigurations"]
+    assert declared["method"] == "GET" and declared["api_version"] == "v1.0"
+    assert declared["endpoint"] == "/domains/{id}/federationConfiguration"
+    assert declared["optional_permissions"] == ["Domain-InternalFederation.Read.All"]
+    assert inventory["observed_ledger"]["graph"]["endpoints"][0]["endpoint"] == "/domains/{id}/federationConfiguration"
+    assert inventory["observed_ledger"]["outside_declared"]["count"] == 0
+
+
+def test_fanout_cap_is_section_scoped_in_live_and_offline_bundles(monkeypatch, tmp_path) -> None:
+    names = [f"d{n:02d}.example" for n in range(51)]
+    client = FakeGraph(lists={"/domains": _domains(*names)}, objects={
+        f"/domains/{name}/federationConfiguration": _config() for name in names
+    })
+    client.token_claims = lambda: {"app_roles": ["Directory.Read.All", "Domain-InternalFederation.Read.All"]}
+    _, live = run_collectors(monkeypatch, tmp_path, client, "domains_hybrid")
+    raw = load(live, "raw/domains_hybrid.json")["federationConfigurations"]
+    offline = _replay_federation(tmp_path, raw)
+    assert _ledger_status(live, "domains_hybrid") == {"complete_exact_scope"}
+    assert _ledger_status(offline, "domains_hybrid") == {"complete_offline_sample"}
+    for run_dir in (live, offline):
+        records = load(run_dir, "normalized/domain_federation_configs.json")
+        assert federation.coverage({"domain_federation_configs": records}, now=NOW) == (
+            {}, {"breach.federation_config_suspicious": "fanout_truncated:1"},
+        )
+
+
+def test_domains_chunks_drive_federation_past_the_inline_sample(monkeypatch, tmp_path) -> None:
+    domains = _domains(managed=tuple(f"d{n:02d}.example" for n in range(21))) + _domains("federated.example")
+    client = FakeGraph(lists={"/domains": domains}, objects={"/domains/federated.example/federationConfiguration": _config()})
+    client.page_size = 20
+    _, run_dir = run_collectors(monkeypatch, tmp_path, client, "domains_hybrid")
+    assert client.calls.count("pages /domains") == 1
+    assert client.calls.count("json /domains/federated.example/federationConfiguration") == 1
+    raw = load(run_dir, "raw/domains_hybrid.json")["domains"]
+    assert raw["page_count"] == 2 and raw["item_count"] == 22 and raw["chunk_count"] == 2
+    assert raw["sample_truncated"] is True and len(raw["value"]) == 20
+    assert all((run_dir / chunk).is_file() for chunk in raw["chunk_files"])
+    records = load(run_dir, "normalized/domain_hybrid_objects.json")["records"]
+    assert any(row.get("domain_name") == "federated.example" or row.get("id") == "federated.example" for row in records)
+
+
+def test_federation_normalized_path_is_public_in_guard_diagnostics() -> None:
+    from azure_tenant_audit.output_redaction import _safe_label
+
+    assert _safe_label(["normalized", "domain_federation_configs.json"]) == "normalized/domain_federation_configs.json"
+
+
+def test_federation_module_has_no_blank_line_at_eof() -> None:
+    source = Path("src/azure_tenant_audit/breach/federation.py").read_bytes()
+    assert source.endswith(b"\n") and not source.endswith(b"\n\n")

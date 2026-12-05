@@ -65,6 +65,7 @@ from .dns_lookup import (
     sanitise_resolver_fields,
 )
 from .endpoint_posture import STALE_SYNC_DAYS_MAX
+from .federation_evidence import FEDERATION_KEY, sanitise_federation_section
 from .findings import build_findings
 from .graph import GraphClient, GraphError
 from .guarded_io import current_context
@@ -442,6 +443,9 @@ def run_offline(
             SYNC_READ: sanitise_partner_sync(cross_tenant_access[SYNC_READ], cross_tenant_access.get("partnerConfigurations")),
         }
     sample = prepare_graph_inbox_rule_replay(sample)
+    hybrid = sample.get("domains_hybrid")
+    if isinstance(hybrid, dict) and FEDERATION_KEY in hybrid:
+        sample = {**sample, "domains_hybrid": {**hybrid, FEDERATION_KEY: sanitise_federation_section(hybrid[FEDERATION_KEY])}}
     sample_copy = dict(sample)
     if "_fixture_provenance" in sample_copy:
         sample_copy["_fixture_provenance"] = fixture_provenance_for_bundle(sample_copy["_fixture_provenance"])

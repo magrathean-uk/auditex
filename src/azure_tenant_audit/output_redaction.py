@@ -814,7 +814,8 @@ _PUBLIC_SECTION_LABELS = frozenset(
         "auth_methods", "bounded_samples", "break_glass_assessment", "capabilities", "capability_matrix",
         "collection_gaps", "compliance_policy_objects", "conditional_access_graph", "consent_policy_objects",
         "coverage_ledger", "cross_tenant_access_objects", "defender_av_objects", "detection_signal_objects",
-        "device_posture", "devices", "directory_relationship_objects", "domain_hybrid_objects", "effective_admin_set",
+        "device_posture", "devices", "directory_relationship_objects", "domain_federation_configs",
+        "domain_hybrid_objects", "effective_admin_set",
         "exchange_policy_objects", "google_alias_errors", "google_calendar_acl_errors", "google_domains",
         "google_drive_files", "google_gmail_settings", "google_group_member_errors", "google_group_setting_errors",
         "google_group_settings", "google_mailbox_settings", "google_oauth_grant_errors", "google_oauth_tokens",
@@ -2796,7 +2797,7 @@ observedcommands observedcontentreadcalls observedcount observedglobaladmincount
 observedgraphrequests observedledger observedlogcomplete observedmethods observedoutsidedeclared observedpermissions
 observedsharepointadminrestendpoints observedsharepointadminrestrequests observedteamsadminrestendpoints
 observedteamsadminrestrequests observedvalue observedwritecalls ocloexec odbsharingcapability odirectory office office365
-office365activeusercounts officemobilesubscription officesubscription offlinebundle offlinereplay offlinesample oldcredentialids oldest offset oldexcludedids omitted omittedbytes omittedchars
+office365activeusercounts officemobilesubscription officesubscription offlinebundle offlinereplay offlinesample oldcredentialids oldest offset oldexcludedids omitted omittedbytes omittedchars omitteddomaincount
 omittedsections oneadmin onedrive onedrivefilecontentreads onedriveforbusiness onedrivelocation onedriveposture
 onedrivepostureobjects onedrivesharingcapability onedriveusageaccountdetail onenote onlylegacyunresolvedrefs onofollow
 ononblock onpremisesimmutableid onpremisessamaccountname open opencount openended openfindingcount openfindings
@@ -2861,7 +2862,7 @@ reasonvariantsseen rebootrequired reception recipientcontains recipientdomainis 
 recommendation recommendationids recommendations recommendationtext recommendedgranted recommendedpolicytype
 recommendedroles recomputed record recordcount recordkey recordkeycount recordkeys recordnotfound records redacted
 redactedartifacts redaction redactionmode redirect redirectrefused redirects redirectsrefused redirecturis reducer references
-refindex refreshtoken refs refusalreason refused refusedcalls refusedcount registrationcontext
+refindex refreshtoken refs refusalclass refusalreason refused refusedcalls refusedcount registrationcontext
 registrationreportincomplete regoread reject relateddocuments relatedobservations relation relationship
 relationshipcount relationshipcoverage relationships relationshiptype release releasedatedisplayname releasenotintable
 releaseref releases relevantevidence remainingchanged remainingseconds remarks remediation remediationsource

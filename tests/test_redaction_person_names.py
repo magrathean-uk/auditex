@@ -772,6 +772,7 @@ def _product_field_names() -> set[str]:
         # These constants describe internal state values and projection keys carried as values, not output fields.
         internal_constants = {
             "src/azure_tenant_audit/collection_markers.py": {"ReadState"},
+            "src/azure_tenant_audit/federation_evidence.py": {"_UNASSESSED_REASONS", "_ROW_ERRORS", "_REFUSAL_CLASSES"},
             "src/auditex/reporting.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
             "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},
             # An environment variable name the MCP command runner sets, not an output field.

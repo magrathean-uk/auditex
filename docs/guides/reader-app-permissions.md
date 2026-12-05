@@ -316,10 +316,11 @@ registration); without a certificate nobody can sign in as it. Upload a new cert
 - No Power BI API permission (never `Tenant.Read.All`).
 - Nothing outside steps 1 to 6.
 
-## Optional collectors (not part of the grant)
+## Optional collectors and federation settings
 
-The full audit in step 7 does not use these collectors and does not need their permissions. Add a permission only
-if the person running Auditex plans to select that collector, and remove it afterwards with the app. One profile
+The full audit in step 7 leaves these permissions out of its default grant. `domains_hybrid` is a default collector
+and reads the domain inventory and hybrid sync sample. Its federation breach check needs the optional grant below.
+Add a permission only if the run needs that read and remove it afterwards with the app. One profile
 selects one of them by default: the `app-readonly-full` auditor profile adds `ediscovery` (with `purview` and
 `intune_depth`, which need nothing beyond this guide), so a run with that profile needs `eDiscovery.Read.All`
 below. Without it the `ediscovery` collector fails on the missing permission and the run is partial.
@@ -328,7 +329,7 @@ below. Without it the `ediscovery` collector fails on the missing permission and
 | --- | --- | --- | --- | --- | --- |
 | mailbox_forwarding | `MailboxSettings.Read` | Microsoft Graph | Application | Yes | Reads the inbox rules and mailbox settings of every mailbox (no messages). The full audit reads mailbox forwarding through Exchange Online instead. |
 | mailbox_forwarding (inbox-rule move targets) | `Mail.ReadBasic.All` | Microsoft Graph | Application | Yes | The least-privileged grant Microsoft documents for `/users/{id}/mailFolders`. By its nature it allows basic message properties (subject, sender, recipients, dates, never a body or attachment) in every mailbox; Auditex calls only the folder routes and reads folder metadata (folder IDs and names, never a message) to tell whether an inbox rule moves mail to a folder that hides it (Junk Email, Deleted Items, Archive, Conversation History, RSS Feeds). Without it those rules are reported as not assessed, never as clean. |
-| domains_hybrid (federation settings) | `Domain-InternalFederation.Read.All` | Microsoft Graph | Application | Yes | The least-privileged grant Microsoft documents for `GET /domains/{id}/federationConfiguration`. Read-only access to federated domains' issuer and sign-in endpoints, MFA behaviour and public token-signing certificates; Auditex keeps certificate thumbprints and dates only, for the Golden SAML breach check. Without it that check is reported as not assessed, never as clean. |
+| domains_hybrid (federation settings) | `Domain-InternalFederation.Read.All` | Microsoft Graph | Application | Yes | The least-privileged application grant Microsoft documents for the [federation configuration list call](https://learn.microsoft.com/en-us/graph/api/domain-list-federationconfiguration?view=graph-rest-1.0). It gives read-only access to every domain’s federation settings. Auditex retains the scheme, host and path of the URLs, MFA behaviour, the signed-request flag, and each certificate’s thumbprint, validity dates and subject hash. The Golden SAML breach check reads not assessed without the grant. |
 | identity_protection | `IdentityRiskyUser.Read.All` | Microsoft Graph | Application | Yes | Counts risky users (Microsoft Entra ID P2). |
 | defender_cloud_apps | `ConsentRequest.Read.All` | Microsoft Graph | Application | Yes | Reads app consent requests. |
 | ediscovery | `eDiscovery.Read.All` | Microsoft Graph | Application | Yes | Reads eDiscovery cases with their searches and operations. |
