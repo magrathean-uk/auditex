@@ -29,7 +29,7 @@ Each signal has a `status`:
 | `not_assessed` | The signal could not be judged: the collector did not run, was blocked or failed, the evidence or audit window is absent, or a required audit read was too short. `reason` says what. |
 
 Each status comes from what the run recorded: the coverage ledger, the per-rule gaps and partials of the breach rules,
-and for Google Workspace the `google_breach_events` read state. A signal reads `clear` only when every section and
+and for Google Workspace the `google_breach_events` and `google_token_authorize_events` read states. A signal reads `clear` only when every section and
 audit stream it needs was read in full for the window.
 
 Reasons: `collector_not_run`, `collector_blocked:<collector>`, `collector_failed:<collector>`,
@@ -49,8 +49,8 @@ A found signal keeps any gap in `limits`, so you see what the run could not read
 that the catalogue maps to a signal appear as `supporting_finding_ids`; they do not make the signal `found`, except for
 a signal with no breach rule of its own (the Gmail forwarding filter) and the Exchange mailbox-forwarding and
 transport-redirect rules on the mail signal (the signal's `found` parameter in the catalogue). When Gmail was read for
-the signed-in mailbox only, a hit there stays in `supporting_finding_ids` and the signal reads `not_assessed` with
-`subject_scoped`: one mailbox says nothing about the rest of the domain.
+the signed-in mailbox only, both Gmail signals read `not_assessed` with `subject_scoped`. A forwarding hit there
+appears in `supporting_finding_ids`.
 
 A run that never collected any breach evidence carries no block.
 
@@ -70,13 +70,15 @@ A run that never collected any breach evidence carries no block.
 - **OAuth apps (Google)**: wave 1 checks unregistered (anonymous) OAuth clients only. Apps Script projects holding
   broad scopes are not checked yet, so the OAuth signal never reads `clear`: with nothing found it reads `partial` with
   `apps_script_not_assessed`, and a found signal lists that limit.
-- **OAuth token spread (Google)** counts distinct readable users who authorised a client within the breach window.
+- **OAuth token spread (Google)** raises a finding when five distinct users authorised a client outside the allow list
+  within the breach window.
   The Reports read covers the window plus an hour, up to 180 days and 20,000 activities. A capped read or one with
   unreadable events can still establish a finding once a client reaches the threshold. The count is a lower bound
   and the signal records incomplete coverage. When no client reaches the threshold, the incomplete read stays partial.
-- **Replay bounds** are compared exactly against the window ending at the run's as-of instant. A replayed Google read
-  that ends even a minute before the as-of, starts a minute inside the window, or reaches a minute past what Reports
-  keeps reads `partial`. Only a live run allows up to an hour between the end of its read and the report.
+- **Replay bounds** for Google admin breach events are compared exactly against the window ending at the run's as-of
+  instant. Short or retention-limited bounds read `partial`. A live admin-event read allows up to an hour between
+  the end of its read and the report. The separate token authorisation check uses that hour of end-time tolerance
+  for both live and offline runs.
 - **Audit retention** bounds the history. The directory audit log keeps 7 days on Entra ID Free and 30 days on P1 and P2.
   An unknown Entra licence uses the 7-day `default`. A short partner-addition read gives `not_assessed` with
   `audit_span_short:<days>`, or `found` with that limit when an addition was observed. The recent consent and
@@ -101,12 +103,15 @@ A run that never collected any breach evidence carries no block.
   A short audit read without an observed addition leaves the signal `not_assessed`. Saved service-provider
   configurations appear as context. An active GDAP or DAP grant requires separate confirmation.
 - **Inbound cross-tenant sync** raises a medium finding when a partner policy allows inbound user synchronisation.
-  A successful in-window partner addition raises it to high. Audit gaps affecting that escalation appear in `limits`.
-  An unreadable partner policy prevents a clear result. The sweep reads up to 100 partner policies using `Policy.Read.All`.
-- **Federation configuration** raises a high finding when the issuer and passive sign-in hosts have different
-  registrable domains or a second signing certificate falls outside the expected same-subject rollover. The sweep
-  reads current configuration for up to 50 federated domains. If Graph refuses the optional scope, the signal reads
-  `not_assessed` with `scope_not_granted`.
+  A successful in-window `Add a partner to cross-tenant access setting` event raises it to high. Audit gaps affecting
+  that escalation appear in `limits`. The sweep uses `Policy.Read.All` to read the paged partner list with
+  `$expand=identitySynchronization`. A null or absent policy in a complete list counts as disabled. An unreadable
+  policy prevents a clear result.
+- **Federation configuration** raises a high finding when the issuer is foreign to the domain and its sign-in
+  service, or a second signing certificate falls outside the expected same-subject rollover. Ambiguous issuer
+  comparisons leave a coverage gap. The read covers up to 50 federated domains, with `partial` coverage above
+  that limit. A known missing grant, or a first request refused when the grant is unknown, gives `scope_not_granted`.
+  Other request failures affect the individual domains.
 - Two existing grants are worth knowing: `admin.directory.user.security` is write-capable and the product calls only
   `tokens.list`; `MailboxSettings.Read` gives rule metadata, and keywords are reduced to counts before anything is written.
 

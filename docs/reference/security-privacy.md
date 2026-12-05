@@ -171,7 +171,8 @@ Reports retention (about six months) is not visible; the normalised read state r
 The OAuth authorisation read (`google_token_authorize_events`) uses the existing `admin.reports.audit.readonly`
 scope for the Reports `token` application's `authorize` events. It keeps only the event time, OAuth client id,
 granted scopes and the actor's opaque Directory profile id for distinct-user counts. The client name, actor email,
-IP address and other parameters are discarded. A capped, partial or short read leaves the signal unassessed.
+IP address and other parameters are discarded. A capped or otherwise incomplete read with usable events can still
+establish a lower-bound finding. Without a finding it reads partial.
 
 The SCuBA setting-change read (`google_setting_events`) uses the existing `admin.reports.audit.readonly` scope. It
 asks the Admin Reports API for each pinned admin event name separately and requests only the activity time, the
