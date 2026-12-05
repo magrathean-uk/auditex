@@ -70,9 +70,16 @@ BREACH_ADMIN_EVENTS = (
     "GRANT_ADMIN_PRIVILEGE",
     "ASSIGN_ROLE",
 )
-# https://developers.google.com/workspace/admin/reports/v1/appendix/activity/token#authorize
-TOKEN_AUTHORIZE_APPLICATION = "token"
-TOKEN_AUTHORIZE_EVENT = "authorize"
+
+
+def token_authorize_vocabulary() -> tuple[str, str, frozenset[str]]:
+    """Pin the Reports application, event and parameters.
+
+    https://developers.google.com/workspace/admin/reports/v1/appendix/activity/token#authorize
+    """
+    return "token", "authorize", frozenset({"client_id", "app_name", "scope"})
+
+
 # Further bounds on the policies read: a read that needs more requests than this or repeats a page cursor is stopped
 # there and marked incomplete.
 POLICY_PAGE_BUDGET = 1_000
@@ -150,13 +157,13 @@ _USER_FIELDS = (
 _DRIVE_PERMISSION_FIELDS = "id,type,role,emailAddress,domain,allowFileDiscovery,deleted"
 
 
-# Gmail settings `fields` masks: only what normalize.py and findings.py read; no vacation text, signature or filter text.
+# Gmail settings masks omit vacation text and signatures. Filter query is used in memory for security-sender matching.
 GMAIL_VACATION_FIELDS = "enableAutoReply,restrictToContacts,restrictToDomain,startTime,endTime"
 GMAIL_SEND_AS_FIELDS = (
     "sendAs(sendAsEmail,displayName,replyToAddress,isPrimary,isDefault,treatAsAlias,smtpMsa,verificationStatus)"
 )
 GMAIL_FILTERS_FIELDS = (
-    "filter(id,action(forward,addLabelIds,removeLabelIds),criteria(from,to,hasAttachment,excludeChats,size,sizeComparison))"
+    "filter(id,action(forward,addLabelIds,removeLabelIds),criteria(from,to,query,hasAttachment,excludeChats,size,sizeComparison))"
 )
 
 
@@ -1009,7 +1016,7 @@ class GoogleWorkspaceClient:
             service = self._service("gmail", "v1")
         settings = service.users().settings()
         payload: dict[str, Any] = {"userEmail": user_email}
-        # Request-level masks (DEC-012): owner-written text is never requested, so it never reaches the collector.
+        # Request-level masks omit owner-written settings text except the filter query used for in-memory matching.
 
         def _capture(name: str, getter: Callable[[], Any], *, list_key: str | None = None, default: Any = None) -> None:
             try:
@@ -1186,18 +1193,20 @@ class GoogleWorkspaceClient:
     def list_token_authorize_events(
         self, *, limit: int | None = None, start_time: str | None = None, end_time: str | None = None,
     ) -> CollectedRows:
+        application, event_name, _ = token_authorize_vocabulary()
         return self._list_pinned_report_events(
-            TOKEN_AUTHORIZE_APPLICATION, TOKEN_AUTHORIZE_EVENT, limit=limit, start_time=start_time, end_time=end_time,
+            application, event_name, limit=limit, start_time=start_time, end_time=end_time,
         )
 
     def _list_pinned_report_events(
         self, application: str, event_name: str, *, limit: int | None, start_time: str | None, end_time: str | None,
     ) -> CollectedRows:
-        token = application == TOKEN_AUTHORIZE_APPLICATION
+        token = application == "token"
         surface = "Admin Reports token authorisations" if token else "Admin Reports setting events"
         # actor.profileId is the Directory user identifier. No email, IP or customer id is needed.
         # https://developers.google.com/workspace/admin/reports/reference/rest/v1/activities/list
         actor = ",actor(profileId)" if token else ""
+        parameters = "parameters(name,value,multiValue)" if token else "parameters"
         cap = SCUBA_EVENT_LIMIT if limit is None else min(limit, SCUBA_EVENT_LIMIT)
         bounds = {key: value for key, value in (("startTime", start_time), ("endTime", end_time)) if value}
         try:
@@ -1206,7 +1215,7 @@ class GoogleWorkspaceClient:
                 lambda cursor: service.activities().list(
                     userKey="all", applicationName=application, eventName=event_name, pageToken=cursor,
                     maxResults=min(self.page_size, cap, 1000),
-                    fields=f"kind,nextPageToken,items(id(time),events(name,parameters){actor})",
+                    fields=f"kind,nextPageToken,items(id(time),events(name,{parameters}){actor})",
                     **bounds,
                 ),
                 cap=cap, bounded=limit is not None, row_field="items", surface=surface,

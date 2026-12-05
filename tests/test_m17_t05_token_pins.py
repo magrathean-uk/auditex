@@ -16,6 +16,7 @@ from auditex.google_workspace.collectors import (
     token_authorize_vocabulary,
 )
 from auditex.google_workspace.normalize import _scuba_read_records
+from azure_tenant_audit.waivers import apply_waivers
 
 CLIENT = "123456789-test.apps.googleusercontent.com"
 CALENDAR = "https://www.googleapis.com/auth/calendar.readonly"
@@ -61,6 +62,8 @@ def test_token_spread_uses_distinct_users_one_finding_per_client_and_client_id_w
         ("google.breach_token_authorize_spread:222", "medium", 5),
     ]
     assert rows[0]["affected_objects"] == [CLIENT]
+    waived = apply_waivers(rows, [{"rule_id": RULE, "finding_id": "google.breach_token_authorize_spread:222"}])
+    assert [row["status"] for row in waived] == ["open", "accepted_risk"]
     raw = (run / "raw/google_token_authorize_events.json").read_text()
     assert "Private application name" not in raw and "private-actor@example.com" not in raw
     assert snapshot(section(events))[COLLECTOR]["records"][-1]["complete"] is True
@@ -74,6 +77,7 @@ def test_token_spread_uses_distinct_users_one_finding_per_client_and_client_id_w
     (grant(None), {}, "token_authorise_read_incomplete"),
     (grant(42), {}, "token_authorise_read_incomplete"),
     (grant(" "), {}, "token_authorise_read_incomplete"),
+    (grant("105250506097979753968"), {}, "token_authorise_read_incomplete"),
     (grant("42", client=None), {}, "token_authorise_read_incomplete"),
     (grant("42", client=""), {}, "token_authorise_read_incomplete"),
     (grant("42", scopes=None), {}, "token_authorise_read_incomplete"),
@@ -105,7 +109,7 @@ def test_live_client_requests_only_the_token_authorise_stream():
     assert call["applicationName"] == "token"
     assert call["eventName"] == "authorize"
     assert call["userKey"] == "all"
-    assert call["fields"] == "kind,nextPageToken,items(id(time),events(name,parameters),actor(profileId))"
+    assert call["fields"] == "kind,nextPageToken,items(id(time),events(name,parameters(name,value,multiValue)),actor(profileId))"
     assert call["startTime"] == result.payload["tokenAuthorizeEvents"]["window_start"]
     assert call["endTime"] == result.payload["tokenAuthorizeEvents"]["window_end"]
 

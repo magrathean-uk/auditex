@@ -2472,10 +2472,9 @@ def test_google_rules_have_framework_mapping_floor() -> None:
         assert mapping.get("nist_800_53") or mapping.get("iso_27001"), f"{rule_id} missing NIST or ISO mapping"
 
 
-def test_gmail_settings_requests_carry_fields_masks_without_owner_text() -> None:
+def test_gmail_settings_masks_request_filter_query_and_exclude_other_owner_text() -> None:
     from auditex.google_workspace.client import GoogleWorkspaceClient
     from azure_tenant_audit.data_minimisation import (
-        GMAIL_FILTER_TEXT_FIELDS,
         SEND_AS_TEXT_FIELDS,
         VACATION_TEXT_FIELDS,
     )
@@ -2537,12 +2536,13 @@ def test_gmail_settings_requests_carry_fields_masks_without_owner_text() -> None
     for name, excluded in (
         ("vacation", VACATION_TEXT_FIELDS),
         ("sendAs", SEND_AS_TEXT_FIELDS),
-        ("filters", GMAIL_FILTER_TEXT_FIELDS),
+        ("filters", ("subject", "negatedQuery")),
     ):
         mask = calls[name].get("fields")
         assert mask, f"{name} must request a fields mask"
         for field in excluded:
             assert field not in mask, f"{name} mask names {field}"
+    assert ",query," in calls["filters"]["fields"]
 
     from auditex.google_workspace.client import GMAIL_SEND_AS_FIELDS
 

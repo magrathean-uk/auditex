@@ -53,7 +53,6 @@ from .auth import (
 )
 from .client import (
     GMAIL_NOT_APPLICABLE_REASON,
-    TOKEN_AUTHORIZE_EVENT,
     GoogleWorkspaceClient,
     classify_google_error,
     classify_page_error,
@@ -97,6 +96,7 @@ from .normalize import (
     unplaced_user_count,
     user_read_malformed,
 )
+from .security_senders import filter_domains, minimise_gmail_filter_senders
 
 LOG = logging.getLogger("auditex.google_workspace")
 _OFFLINE_SAMPLE_METADATA_KEYS = frozenset({"_fixture_provenance"})
@@ -569,7 +569,7 @@ def _collector_preflight_rows(client: Any, collector: str, *, domain: str | None
         )))
     elif collector == "google_token_authorize_events":
         rows.append(_preflight_call(collector, "tokenAuthorizeEvents", lambda: scuba_probe_rows(
-            client.list_token_authorize_events(limit=top), collector, event_name=TOKEN_AUTHORIZE_EVENT,
+            client.list_token_authorize_events(limit=top), collector,
         )))
     elif collector == "google_sso_assignments":
         rows.append(_preflight_call(collector, "inboundSsoAssignments", lambda: scuba_probe_rows(
@@ -758,13 +758,19 @@ def _write_google_bundle(
     return 1 if overall_status == "partial" else 0
 
 
-def _replay_gmail_payload(collector: str, payload: Any) -> Any:
+def _minimise_gmail_payload(
+    collector: str, payload: Any, domains: set[str], domains_complete: bool, *, query_read: bool = False,
+) -> Any:
     """A sample's Gmail mailbox rows as the live collector keeps them (:func:`minimise_gmail_settings`): a
     ``userEmail`` naming no readable mailbox is replaced before any raw, coverage or normalised copy is written."""
     section = payload.get("mailboxSettings") if collector == "google_gmail_settings" and isinstance(payload, dict) else None
     if not isinstance(section, dict) or not isinstance(section.get("value"), list):
         return payload
-    rows = [minimise_gmail_settings(row) if isinstance(row, dict) else row for row in section["value"]]
+    rows = [
+        minimise_gmail_filter_senders(minimise_gmail_settings(row), domains, domains_complete, query_read=query_read)
+        if isinstance(row, dict) else row
+        for row in section["value"]
+    ]
     return {**payload, "mailboxSettings": {**section, "value": rows}}
 
 
@@ -926,10 +932,13 @@ def run_google_offline(
     # A value used to identify evidence (for example an OU path) can become unusable after masking.
     withheld_collectors: set[str] = set()
     safe_sample: dict[str, Any] = {}
+    domains, domains_complete = filter_domains(sample.get("google_directory"), domain)
     for key, value in sample.items():
         safe_key = ids.text(key, "customer-id-withheld")
         if key not in _OFFLINE_SAMPLE_METADATA_KEYS:
-            value = _replay_gmail_payload(key, replay_scuba_payload(key, replay_policy_payload(key, value)))
+            value = _minimise_gmail_payload(
+                key, replay_scuba_payload(key, replay_policy_payload(key, value)), domains, domains_complete,
+            )
         safe_sample[safe_key], changed = ids.evidence(value)
         if changed or safe_key != key:
             withheld_collectors.add(safe_key)
@@ -1126,7 +1135,16 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
             )
             for name in selected
         ]
-    for output in outputs:
+    directory = next(
+        (mark_incomplete_sections(name, output.result.payload, output.coverage_rows)
+         for name, output in zip(selected, outputs, strict=True) if name == "google_directory"),
+        None,
+    )
+    domains, domains_complete = filter_domains(directory, config.domain)
+    for name, output in zip(selected, outputs, strict=True):
+        output.result.payload = _minimise_gmail_payload(
+            name, output.result.payload, domains, domains_complete, query_read=True,
+        )
         ids.learn(output.result.payload)
         ids.learn(output.coverage_rows)
     ids.learn([detail for _, _, detail in events])

@@ -94,6 +94,16 @@ def trap_token_allow_list(t: Tenant) -> None:
     _trap(t, "token_allow_list", "gws.token_authorize_spread", ["google.breach_token_authorize_spread"], [GOOGLE_OWNED_CLIENT_ID])
 
 
+def trap_filter_forwards_security_sender(t: Tenant) -> None:
+    filter_id = t.tok.slot(f"filter-{t.tok.tag()}", "system", "mailboxSettings.filters.id")
+    t.mailboxes[0]["filters"].append({
+        "id": filter_id, "criteria": {"query": "from:no-reply@accounts.google.com"},
+        "action": {"forward": f"it@{t.domain}"},
+    })
+    _trap(t, "filter_forwards_security_sender", "gws.filter_trashes_security_sender",
+          ["google.breach_filter_trashes_security_sender"], [filter_id])
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "google_owned_client": trap_google_owned_client,
     "old_super_admin": trap_old_super_admin,
@@ -102,4 +112,5 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "dwd_old_grant": trap_dwd_old_grant,
     "token_below_threshold": trap_token_below_threshold,
     "token_allow_list": trap_token_allow_list,
+    "filter_forwards_security_sender": trap_filter_forwards_security_sender,
 }

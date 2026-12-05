@@ -65,6 +65,7 @@ from .collectors import (
 from .customer_id import valid_activity_id
 from .drive_scope import tenant_domain_names
 from .identity import identity_key, org_unit_path
+from .security_senders import filter_domains, minimise_gmail_filter_senders
 
 
 def _values(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
@@ -1098,7 +1099,7 @@ def _settings_record(item: dict[str, Any], object_id: str, **identity: Any) -> d
         value = item.get(f"{name}_error")
         return value if isinstance(value, dict) else {}
 
-    return _record(
+    record = _record(
         "google_mailbox_setting",
         "google_gmail_settings.mailboxSettings",
         object_id,
@@ -1120,6 +1121,9 @@ def _settings_record(item: dict[str, Any], object_id: str, **identity: Any) -> d
         vacation=setting("vacation"),
         vacation_error=error("vacation"),
     )
+    if gmail_setting_observed(item, "filters") and isinstance(item.get("filters"), list):
+        record["filters"] = minimised["filters"]
+    return record
 
 
 def build_google_normalized_snapshot(
@@ -1344,7 +1348,9 @@ def build_google_normalized_snapshot(
     ]
     mailbox_settings: list[dict[str, Any]] = []
     placeholders: Counter[str] = Counter()
-    for item in _values(collector_payloads.get("google_gmail_settings", {}), "mailboxSettings"):
+    mail_domains, mail_domains_complete = filter_domains(collector_payloads.get("google_directory"), workspace_domain)
+    for row in _values(collector_payloads.get("google_gmail_settings", {}), "mailboxSettings"):
+        item = minimise_gmail_filter_senders(row, mail_domains, mail_domains_complete)
         # A row with ``userEmail`` omitted names no readable mailbox exactly like a blank or unreadable one (R3): it
         # is never skipped, so its proven findings stay under the placeholder and its coverage gap stays visible.
         if gmail_mailbox_identifier(item.get("userEmail")):

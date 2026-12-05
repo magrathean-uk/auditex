@@ -73,6 +73,13 @@ def trap_tidy_rule(t: Tenant) -> None:
           ["breach.inbox_rule_forward_and_hide", "breach.inbox_rule_obscure_name"], [rule["rule_id"], user["id"]])
 
 
+def trap_rule_deletes_newsletters(t: Tenant) -> None:
+    user = t.rng.choice(t.regular_users())
+    rule = message_rule(t, user, "Old newsletters", delete=True, conditions={"senderContains": ["news@mailer.example"]})
+    _trap(t, "rule_deletes_newsletters", "m365.inbox_rule_deletes_security_sender",
+          ["breach.inbox_rule_deletes_security_sender"], [rule["rule_id"]])
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "rotation": trap_rotation,
     "internal_forward": trap_internal_forward,
@@ -80,4 +87,5 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "old_federated_domain": trap_old_federated_domain,
     "verified_publisher_app": trap_verified_publisher_app,
     "tidy_rule": trap_tidy_rule,
+    "rule_deletes_newsletters": trap_rule_deletes_newsletters,
 }

@@ -17,10 +17,14 @@ from typing import Any
 from azure_tenant_audit.breach import register, register_coverage, signal_parameters
 
 from .collectors import token_authorize_row
+from .security_senders import FROM_SECURITY_SENDER, gmail_filter_suppresses
 
 TOKEN_SPREAD_SIGNAL = "gws.token_authorize_spread"
 TOKEN_SPREAD_RULE = "google.breach_token_authorize_spread"
 TOKEN_SECTION = "google_token_authorize_events"
+GMAIL_SECURITY_RULE = "google.breach_filter_trashes_security_sender"
+GMAIL_SECTION = "google_mailbox_settings"
+GMAIL_COLLECTOR = "google_gmail_settings"
 
 # Scope URL fragments that make a delegated or unregistered client high risk: mail, Gmail settings, full Drive,
 # Apps Script and admin scopes. Matched as parts of the scope URL, like the hygiene rule's list.
@@ -325,5 +329,78 @@ def token_authorize_coverage(
 
 
 register_coverage(token_authorize_coverage, provider="gws")
-for _rule in (dwd_client_authorized, unverified_app_broad_scope, super_admin_recent, token_authorize_spread):
+
+
+def _gmail_filter_match(row: Any) -> bool | None:
+    if (not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip()
+            or not isinstance(row.get("criteria"), dict)):
+        return None
+    suppresses = gmail_filter_suppresses(row.get("action"))
+    if suppresses is not True:
+        return suppresses
+    sender = row.get(FROM_SECURITY_SENDER)
+    return sender if type(sender) is bool else None
+
+
+def filter_trashes_security_sender(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    from . import findings as gws
+
+    out = []
+    for mailbox in _records(snapshot, GMAIL_SECTION):
+        filters = mailbox.get("filters")
+        if (mailbox.get("mail_service") or mailbox.get("mailbox_address") or mailbox.get("filters_error")
+                or not isinstance(filters, list) or not isinstance(mailbox.get("id"), str) or not mailbox["id"]):
+            continue
+        for row in filters:
+            if _gmail_filter_match(row) is not True:
+                continue
+            out.append(gws._finding(
+                rule_id=GMAIL_SECURITY_RULE,
+                title="Gmail filter suppresses mail from a security sender",
+                severity="high",
+                category="persistence",
+                collector=GMAIL_COLLECTOR,
+                section=GMAIL_SECTION,
+                record=mailbox,
+                description="A Gmail filter sends security mail to Trash or removes it from the inbox.",
+                remediation="Review the filter with the mailbox owner and investigate unexpected rules that hide security mail.",
+                returned_value={"filter_id": row["id"], FROM_SECURITY_SENDER: True},
+                finding_id=f"{GMAIL_SECURITY_RULE}:{mailbox['id']}:{row['id']}",
+            ))
+    return out
+
+
+def gmail_security_sender_coverage(
+    snapshot: dict[str, Any], *, now: datetime, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    summary = snapshot.get("snapshot")
+    scope = summary.get("subject_scope") if isinstance(summary, dict) else None
+    if isinstance(scope, dict) and scope.get(GMAIL_COLLECTOR) == "admin":
+        return {GMAIL_SECURITY_RULE: "subject_scoped"}, {}
+    section = snapshot.get(GMAIL_SECTION)
+    if GMAIL_SECTION not in snapshot:
+        return {}, {}  # The report handles a missing collector and an empty complete run.
+    rows = section.get("records") if isinstance(section, dict) else None
+    if not isinstance(rows, list):
+        return {GMAIL_SECURITY_RULE: "gmail_security_filter_unreadable"}, {}
+    for mailbox in rows:
+        if not isinstance(mailbox, dict):
+            return {GMAIL_SECURITY_RULE: "gmail_security_filter_unreadable"}, {}
+        delegates_error = mailbox.get("delegates_error")
+        if mailbox.get("user_email") == "me" or (
+            isinstance(delegates_error, dict) and delegates_error.get("error_class") == "subject_scope"
+        ):
+            return {GMAIL_SECURITY_RULE: "subject_scoped"}, {}
+        if mailbox.get("mail_service") == "not_enabled":
+            continue
+        filters = mailbox.get("filters")
+        if (mailbox.get("filters_error") or mailbox.get("mailbox_address") or mailbox.get("mail_service")
+                or not isinstance(filters, list) or any(_gmail_filter_match(row) is None for row in filters)):
+            return {GMAIL_SECURITY_RULE: "gmail_security_filter_unreadable"}, {}
+    return {}, {}
+
+
+register_coverage(gmail_security_sender_coverage, provider="gws")
+for _rule in (dwd_client_authorized, unverified_app_broad_scope, super_admin_recent,
+              token_authorize_spread, filter_trashes_security_sender):
     register(_rule, provider="gws")

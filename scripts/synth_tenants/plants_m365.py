@@ -37,6 +37,7 @@ BREACH_RULE_IDS = (
     "breach.domain_federation_changed",
     "breach.domain_added_recent",
     "breach.ca_exclusion_recent",
+    "breach.inbox_rule_deletes_security_sender",
 )
 
 HIGH_RISK_DELEGATED = ("Mail.ReadWrite", "Mail.Send", "Directory.ReadWrite.All", "full_access_as_user", "EWS.AccessAsUser.All")
@@ -150,6 +151,14 @@ def _partner(partner_id: str, name: str, *, service_provider: bool) -> dict[str,
     }
 
 
+def plant_inbox_rule_deletes_security_sender(t: Tenant) -> None:
+    user = t.rng.choice(t.regular_users())
+    sender = f"security@{t.primary_domain}"
+    rule = message_rule(t, user, "Security notices", delete=True, conditions={"senderContains": [sender]})
+    _plant(t, "m365.inbox_rule_deletes_security_sender", "deletes_security_mail",
+           ["breach.inbox_rule_deletes_security_sender"], [rule["rule_id"]])
+
+
 PLANTS: dict[str, Callable[[Tenant], None]] = {
     "m365.app_credential": plant_app_credential,
     "m365.consent_grant": plant_consent_grant,
@@ -158,6 +167,7 @@ PLANTS: dict[str, Callable[[Tenant], None]] = {
     "m365.ca_exclusion": plant_ca_exclusion,
     "m365.partner_relationship": stub_partner_relationship,
     "m365.cross_tenant_sync": stub_cross_tenant_sync,
+    "m365.inbox_rule_deletes_security_sender": plant_inbox_rule_deletes_security_sender,
 }
 
 # Required evidence per wave 1 signal: (collector, section) a run must read before the signal can read clear.
@@ -167,6 +177,7 @@ REQUIRED_SECTION = {
     "m365.mail_forwarding_rule": ("mailbox_forwarding", "messageRules"),
     "m365.domain_federation": ("security", "breachAudits"),
     "m365.ca_exclusion": ("conditional_access", "conditionalAccessPolicies"),
+    "m365.inbox_rule_deletes_security_sender": ("mailbox_forwarding", "messageRules"),
 }
 
 

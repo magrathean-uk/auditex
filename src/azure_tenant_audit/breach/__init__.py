@@ -181,7 +181,8 @@ def catalogue(provider: str | None = None) -> list[dict[str, Any]]:
 
 def signal_parameters(signal_id: str) -> dict[str, Any]:
     """A signal's catalogue parameters, copied for its rules and evidence readers."""
-    return next((signal["parameters"] for signal in catalogue() if signal["id"] == signal_id), {})
+    parameters = next((signal["parameters"] for signal in _load() if signal["id"] == signal_id), {})
+    return json.loads(json.dumps(parameters))
 
 
 def audit_activities(provider: str = "m365") -> tuple[str, ...]:

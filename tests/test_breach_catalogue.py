@@ -36,11 +36,11 @@ def _manifest(run_dir: Path) -> dict:
     return json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
 
 
-def test_the_catalogue_loads_and_covers_wave_one_and_token_spread_signals() -> None:
+def test_the_catalogue_loads_and_covers_wave_one_and_active_wave_two_signals() -> None:
     signals = breach.catalogue()
-    assert len(signals) == 12
+    assert len(signals) == 14
     assert {s["provider"] for s in signals} == {"m365", "gws"}
-    assert len(breach.catalogue("gws")) == 5
+    assert len(breach.catalogue("gws")) == 6
     assert sum(1 for s in signals if s["wave"] == 1) == 9
     rule_ids = [r for s in signals for k in ("rule_ids", "planned_rule_ids", "supporting_rule_ids") for r in s[k]]
     assert len(rule_ids) == len(set(rule_ids))

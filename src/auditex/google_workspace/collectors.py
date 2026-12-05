@@ -62,8 +62,6 @@ from .client import (
     GMAIL_NOT_APPLICABLE_REASON,
     POLICY_MALFORMED_ERROR_CLASS,
     SCUBA_ADMIN_EVENTS,
-    TOKEN_AUTHORIZE_APPLICATION,
-    TOKEN_AUTHORIZE_EVENT,
     CollectedRows,
     PolicyReadError,
     classify_google_error,
@@ -72,6 +70,7 @@ from .client import (
     gmail_settings_status,
     minimise_gmail_settings,
     policy_malformed_error,
+    token_authorize_vocabulary,
 )
 from .customer_id import WITHHELD, CustomerIds, withheld_coverage_row
 from .drive_scope import DOMAIN_SCOPE, DOMAIN_SCOPE_NOTE, read_tenant_domains
@@ -987,15 +986,6 @@ SCUBA_READ_SECTIONS = {
 EVENT_STREAM_COLLECTORS = frozenset({"google_setting_events", "google_breach_events", "google_token_authorize_events"})
 
 
-def token_authorize_vocabulary() -> tuple[str, str, frozenset[str]]:
-    """Pin the distinct Reports token application and the fields of an authorisation.
-
-    https://developers.google.com/workspace/admin/reports/v1/appendix/activity/token#authorize
-    These are request and parameter values, not output field names.
-    """
-    return TOKEN_AUTHORIZE_APPLICATION, TOKEN_AUTHORIZE_EVENT, frozenset({"client_id", "app_name", "scope"})
-
-
 # Parameters kept per breach event (Reports API admin event reference). Everything else is dropped on read.
 _BREACH_EVENT_PARAMETERS = {
     "AUTHORIZE_API_CLIENT_ACCESS": frozenset({"API_CLIENT_NAME", "API_SCOPES"}),
@@ -1231,9 +1221,9 @@ def minimise_breach_activity(item: Any, event_name: str | None = None) -> dict[s
 
 
 _TOKEN_AUTHORIZE_KEYS = frozenset({"event_time", "client_id", "user_id", "scopes"})
-_TOKEN_USER_ID = re.compile(r"[0-9]{1,40}")
+_TOKEN_USER_ID = re.compile(r"[1-9][0-9]{0,39}")
 _TOKEN_CLIENT_ID = re.compile(r"[0-9]{1,40}(?:-[A-Za-z0-9_-]{1,120})?(?:\.apps\.googleusercontent\.com)?")
-_TOKEN_SCOPE = re.compile(r"https://(?:[A-Za-z0-9-]+\.)*(?:google\.com|googleapis\.com)/[A-Za-z0-9._/-]*")
+_TOKEN_SCOPE = re.compile(r"https://(?:[A-Za-z0-9-]+\.)*(?:google\.com|googleapis\.com)(?:/[A-Za-z0-9._/-]*)?")
 
 
 def token_authorize_row(item: Any) -> dict[str, Any] | None:
@@ -1243,7 +1233,9 @@ def token_authorize_row(item: Any) -> dict[str, Any] | None:
     client_id, user_id, scopes = item["client_id"], item["user_id"], item["scopes"]
     if not isinstance(client_id, str) or not _TOKEN_CLIENT_ID.fullmatch(client_id):
         return None
-    if not isinstance(user_id, str) or not _TOKEN_USER_ID.fullmatch(user_id):
+    # Google can substitute this placeholder for an actor's profile id.
+    # https://developers.google.com/workspace/admin/reports/reference/rest/v1/activities/list
+    if not isinstance(user_id, str) or not _TOKEN_USER_ID.fullmatch(user_id) or user_id == "105250506097979753968":
         return None
     if not isinstance(scopes, list) or not 0 < len(scopes) <= _BREACH_MULTI_VALUE_LIMIT:
         return None
@@ -1536,8 +1528,9 @@ class GoogleTokenAuthorizeEventsCollector:
         client = context.get("client")
         end = datetime.now(UTC).replace(microsecond=0)
         bounds = {"start_time": _rfc3339(end - timedelta(days=BREACH_READ_DAYS)), "end_time": _rfc3339(end)}
+        _, event_name, _ = token_authorize_vocabulary()
         result = _scuba_read(
-            self.name, context, [(TOKEN_AUTHORIZE_EVENT, lambda: client.list_token_authorize_events(**bounds))],
+            self.name, context, [(event_name, lambda: client.list_token_authorize_events(**bounds))],
             endpoint="activities.list",
         )
         section = result.payload[SCUBA_READ_SECTIONS[self.name]]

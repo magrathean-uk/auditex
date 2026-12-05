@@ -1,0 +1,162 @@
+"""Breach signals for Exchange and Gmail rules that suppress security mail."""
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+from test_google_breach_events import _findings
+from test_mailbox_forwarding_collector import _FakeClient
+
+from auditex.google_workspace.breach_rules import gmail_security_sender_coverage
+from azure_tenant_audit.breach import mail
+from azure_tenant_audit.collectors.mailbox_forwarding import (
+    MailboxForwardingCollector,
+    _classify_message_rule,
+)
+from azure_tenant_audit.data_minimisation import prepare_graph_inbox_rule_replay
+from azure_tenant_audit.normalize import build_normalized_snapshot
+
+M365_SENDER = "account-security-noreply@accountprotection.microsoft.com"
+GMAIL_SENDER = "no-reply@accounts.google.com"
+NOW = datetime(2026, 11, 29, 12, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(("actions", "conditions", "resolved", "enabled", "expected"), [
+    ({"delete": True}, {"fromAddresses": [{"emailAddress": {"address": M365_SENDER}}]}, set(), True, True),
+    ({"permanentDelete": True}, {"senderContains": ["IT@ACME.EXAMPLE"]}, set(), True, True),
+    ({"moveToFolder": "folder42"}, {"senderContains": ["security@acme.example"]}, {"folder42"}, True, True),
+    ({"moveToFolder": "deleteditems"}, {"senderContains": ["security@acme.example"]}, None, True, True),
+    ({"markAsRead": True, "moveToFolder": "folder422"}, {"senderContains": [M365_SENDER]}, None, True, True),
+    ({"delete": True}, {"senderContains": ["news@acme.example"]}, set(), True, False),
+    ({"markAsRead": True}, {"senderContains": [M365_SENDER]}, set(), True, False),
+    ({"moveToFolder": "folder42"}, {"senderContains": [M365_SENDER]}, set(), True, False),
+    ({"delete": True}, {"senderContains": [M365_SENDER]}, set(), False, True),
+    ({"delete": True}, {"senderContains": [M365_SENDER]}, set(), "false", True),
+    ({"delete": True}, {"senderContains": None}, set(), True, None),
+    ({"delete": None}, {"senderContains": [M365_SENDER]}, set(), True, None),
+    ({"delete": True}, {"senderContains": []}, set(), True, False),
+    ({"delete": True}, {"fromAddresses": [{}]}, set(), True, None),
+    ({"delete": True}, {"senderContains": [None]}, set(), True, None),
+    ({"delete": True}, None, set(), True, None),
+    ({"moveToFolder": "folder42"}, {"senderContains": [M365_SENDER]}, None, True, None),
+])
+def test_exchange_classifies_the_raw_rule_without_retaining_sender_addresses(actions, conditions, resolved, enabled, expected):
+    raw = {"id": "r1", "displayName": "Alerts", "isEnabled": enabled, "actions": actions, "conditions": conditions}
+    collected = _classify_message_rule(raw, {"id": "u1", "mail": "u@acme.example"},
+                                       {"acme.example"}, deleted_folder_ids=resolved)
+    assert collected["suppresses_security_sender"] is expected
+    assert M365_SENDER not in json.dumps(collected)
+    assert "security@acme.example" not in json.dumps(collected)
+    if isinstance(conditions, dict) and conditions.get("senderContains") == [M365_SENDER]:
+        assert collected["conditions"]["senderContainsCount"] == 1
+    snap = build_normalized_snapshot(
+        tenant_name="Acme", run_id="r", collector_payloads={"mailbox_forwarding": {"messageRules": {"value": [collected]}}},
+    )
+    findings = mail.security_sender_rules(snap, now=NOW, window_days=30)
+    assert [row["id"] for row in findings] == (
+        ["breach:u1:r1:deletes_security_sender"] if expected is True and enabled is True else []
+    )
+    gap, _ = mail.security_sender_coverage(snap, now=NOW, window_days=30)
+    assert gap == ({"breach.inbox_rule_deletes_security_sender": "inbox_rule_security_sender_unreadable"}
+                   if type(enabled) is not bool or (enabled and expected is None) else {})
+
+
+def test_legacy_exchange_replay_evaluates_conjunctive_conditions_and_sender_exceptions():
+    base = {
+        "rule_id": "r1", "user_id": "u1", "display_name": "Security",
+        "is_enabled": True, "actions": {"delete": True}, "conditions": {
+            "fromAddresses": [{"emailAddress": {"address": "Security@Acme.example"}}],
+            "senderContains": ["acme.example"],
+        },
+    }
+    sample = {
+        "domains_hybrid": {"domains": {"value": [{"id": "Acme.example", "isVerified": True}]}},
+        "mailbox_forwarding": {"messageRules": {"value": [
+            base,
+            {**base, "rule_id": "r2", "exceptions": {"senderContains": ["security@acme.example"]}},
+            {**base, "rule_id": "r3", "conditions": {**base["conditions"], "senderContains": ["other.example"]}},
+            {**base, "rule_id": "r4", "conditions": {"senderContainsCount": 1, "hasSenderContains": True}},
+        ]}},
+    }
+    replay = prepare_graph_inbox_rule_replay(sample)
+    rules = replay["mailbox_forwarding"]["messageRules"]["value"]
+    assert [row["suppresses_security_sender"] for row in rules] == [True, False, False, None]
+    assert "Security@Acme.example" not in json.dumps(replay)
+    assert prepare_graph_inbox_rule_replay(replay) == replay
+
+
+@pytest.mark.parametrize("later_page_readable", [True, False])
+def test_exchange_rule_pagination_supplies_a_complete_mailbox_or_a_gap(later_page_readable):
+    cursor = "https://graph.microsoft.com/v1.0/users/u1/mailFolders/inbox/messageRules?$skip=1"
+    hit = {"id": "r1", "isEnabled": True, "actions": {"delete": True}, "conditions": {"senderContains": [M365_SENDER]}}
+
+    class Client(_FakeClient):
+        def get_json(self, path, **kwargs):
+            result = super().get_json(path, **kwargs)
+            if path.endswith("/messageRules"):
+                result["@odata.nextLink"] = cursor
+            return result
+
+        def iter_pages(self, url):
+            assert url == cursor
+            yield {"value": [hit]} if later_page_readable else {}
+
+    client = Client([{"id": "u1", "mail": "u@acme.example"}], [{"id": "acme.example", "isVerified": True}], {})
+    result = MailboxForwardingCollector().run({"client": client})
+    status = next(row["status"] for row in result.coverage if row["name"] == "messageRules:u1")
+    assert status == ("ok" if later_page_readable else "failed")
+    assert [row["suppresses_security_sender"] for row in result.payload["messageRules"]["value"]] == (
+        [True] if later_page_readable else []
+    )
+    snap = build_normalized_snapshot(
+        tenant_name="Acme", run_id="r", collector_payloads={"mailbox_forwarding": result.payload},
+    )
+    gap, _ = mail.security_sender_coverage(snap, now=NOW, window_days=30)
+    assert gap == ({} if later_page_readable else {
+        "breach.inbox_rule_deletes_security_sender": "inbox_rule_security_sender_unreadable",
+    })
+
+
+def test_gmail_offline_filter_detection_minimises_query_and_handles_actions(tmp_path):
+    rows = [
+        {"id": "trash", "criteria": {"query": 'from:"SECURITY@acme.example" "my unique private phrase"'},
+         "action": {"addLabelIds": ["TRASH"]}},
+        {"id": "archive", "criteria": {"from": GMAIL_SENDER}, "action": {"removeLabelIds": ["INBOX"]}},
+        {"id": "mark-and-skip", "criteria": {"query": "{from:security@alias.example from:news@other.example}"},
+         "action": {"removeLabelIds": ["UNREAD", "INBOX"]}},
+        {"id": "read", "criteria": {"from": GMAIL_SENDER}, "action": {"removeLabelIds": ["UNREAD"]}},
+        {"id": "forward", "criteria": {"query": f"from:{GMAIL_SENDER}"}, "action": {"forward": "it@acme.example"}},
+        {"id": "newsletter", "criteria": {"query": "from:newsletter@acme.example"}, "action": {"addLabelIds": ["TRASH"]}},
+        {"id": "excluded", "criteria": {"from": GMAIL_SENDER, "query": f"-from:{GMAIL_SENDER}"},
+         "action": {"addLabelIds": ["TRASH"]}},
+    ]
+    sample = {
+        "google_directory": {"domains": {"value": [
+            {"domainName": "acme.example", "domainAliases": [{"domainAliasName": "alias.example"}]},
+        ]}},
+        "google_gmail_settings": {"mailboxSettings": {"value": [{"userEmail": "u@acme.example", "filters": rows}]}},
+    }
+    run, findings = _findings(tmp_path, sample)
+    assert sorted(row["returned_value"]["filter_id"] for row in findings) == ["archive", "mark-and-skip", "trash"]
+    assert {row["rule_id"] for row in findings} == {"google.breach_filter_trashes_security_sender"}
+    for path in (run / "raw/google_gmail_settings.json", run / "normalized/google_mailbox_settings.json"):
+        evidence = path.read_text()
+        assert "my unique private phrase" not in evidence
+        assert '"query"' not in evidence and "SECURITY@acme.example" not in evidence
+        assert '"from_security_sender": true' in evidence
+
+
+@pytest.mark.parametrize(("mailbox", "reason"), [
+    ({"user_email": "me", "filters": []}, "subject_scoped"),
+    ({"user_email": "u@acme.example", "delegates_error": {"error_class": "subject_scope"}}, "subject_scoped"),
+    ({"user_email": "u@acme.example", "filters_error": {"error_class": "forbidden"}}, "gmail_security_filter_unreadable"),
+    ({"user_email": "u@acme.example", "filters": [{"id": "a", "action": {"addLabelIds": None}}]}, "gmail_security_filter_unreadable"),
+    ({"user_email": "u@acme.example", "filters": [{"id": "a", "action": {"addLabelIds": ["TRASH"]}}]},
+     "gmail_security_filter_unreadable"),
+])
+def test_gmail_partial_or_subject_scoped_evidence_has_a_gap(mailbox, reason):
+    snapshot = {"google_mailbox_settings": {"records": [mailbox]}}
+    assert gmail_security_sender_coverage(snapshot, now=NOW, window_days=30) == (
+        {"google.breach_filter_trashes_security_sender": reason}, {},
+    )
