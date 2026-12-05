@@ -48,7 +48,10 @@
         "trap:federation_rollover",
         "trap:federation_single_certificate",
         "trap:managed_domain",
-        "gap:m365.federation_configuration"
+        "gap:m365.federation_configuration",
+        "trap:rule_deletes_newsletters",
+        "single:m365.inbox_rule_deletes_security_sender",
+        "gap:m365.inbox_rule_deletes_security_sender"
       ]
     },
     {
@@ -78,7 +81,14 @@
         "gap:gws.dwd_client",
         "gap:gws.oauth_scope",
         "gap:gws.gmail_forwarding_filter",
-        "gap:gws.super_admin"
+        "gap:gws.super_admin",
+        "trap:token_below_threshold",
+        "trap:token_allow_list",
+        "trap:filter_forwards_security_sender",
+        "single:gws.token_authorize_spread",
+        "single:gws.filter_trashes_security_sender",
+        "gap:gws.token_authorize_spread",
+        "gap:gws.filter_trashes_security_sender"
       ]
     }
   ]

@@ -883,7 +883,7 @@ def test_inbox_rule_keywords_become_counts_and_gmail_filter_terms_are_dropped() 
     conditions = minimised["messageRules"][0]["conditions"]
     assert conditions["subjectContainsCount"] == 2 and conditions["hasSubjectContains"] is True and conditions["bodyContainsCount"] == 1
     # Addresses stay: forwarding classification and the actions are what the rules judge.
-    assert conditions["fromAddresses"][0]["emailAddress"]["address"] == "cfo@example.com"
+    assert "fromAddresses" not in conditions
     assert minimised["messageRules"][0]["actions"]["forwardTo"][0]["emailAddress"]["address"] == "x@example.net"
     criteria = minimised["filters"][0]["criteria"]
     assert "queryLength" not in criteria and "hasQuery" not in criteria and criteria["from"] == "boss@example.com"

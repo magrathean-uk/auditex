@@ -55,7 +55,7 @@ from .config import (
     CollectorConfig,
 )
 from .data_handling import collector_activity_notices
-from .data_minimisation import minimise_user_text
+from .data_minimisation import minimise_user_text, prepare_graph_inbox_rule_replay
 from .diagnostics import build_diagnostics as _build_diagnostics
 from .diagnostics import load_permission_hints as _load_permission_hints
 from .dns_lookup import (
@@ -441,6 +441,7 @@ def run_offline(
             **cross_tenant_access,
             SYNC_READ: sanitise_partner_sync(cross_tenant_access[SYNC_READ], cross_tenant_access.get("partnerConfigurations")),
         }
+    sample = prepare_graph_inbox_rule_replay(sample)
     sample_copy = dict(sample)
     if "_fixture_provenance" in sample_copy:
         sample_copy["_fixture_provenance"] = fixture_provenance_for_bundle(sample_copy["_fixture_provenance"])

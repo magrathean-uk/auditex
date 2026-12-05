@@ -9,12 +9,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from . import register
+from ..data_minimisation import SECURITY_SENDER_SUPPRESSED
+from . import register, register_coverage
 from ._build import finding, records
 
 SECTION = "inbox_rule_objects"
 FORWARD_AND_HIDE = "breach.inbox_rule_forward_and_hide"
 OBSCURE_NAME = "breach.inbox_rule_obscure_name"
+DELETES_SECURITY_SENDER = "breach.inbox_rule_deletes_security_sender"
 
 
 def _hides(rule: dict[str, Any]) -> bool | None:
@@ -78,3 +80,49 @@ def inbox_rules(snapshot: dict[str, Any], *, now: datetime, window_days: int) ->
                 )
             )
     return out
+
+
+@register
+def security_sender_rules(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    return [
+        finding(
+            finding_id=f"breach:{rule['user_id']}:{rule['rule_id']}:deletes_security_sender",
+            rule_id=DELETES_SECURITY_SENDER,
+            severity="high",
+            title="Inbox rule suppresses mail from a security sender",
+            collector="mailbox_forwarding",
+            section=SECTION,
+            record=rule,
+            affected=[rule.get("user_principal_name") or rule.get("user_mail") or rule["user_id"]],
+            returned_value=True,
+        )
+        for rule in records(snapshot, SECTION) or []
+        if rule.get("is_enabled") is True and rule.get(SECURITY_SENDER_SUPPRESSED) is True
+        and all(isinstance(rule.get(key), str) and rule[key] for key in ("rule_id", "user_id"))
+    ]
+
+
+@register_coverage
+def security_sender_coverage(
+    snapshot: dict[str, Any], *, now: datetime, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    if any(
+        row.get("source") == "mailbox_forwarding.messageRules"
+        and (row.get("complete") is not True or row.get("collection_status") != "collected")
+        for row in records(snapshot, "normalization_coverage") or []
+    ):
+        return {DELETES_SECURITY_SENDER: "inbox_rule_security_sender_unreadable"}, {}
+    section = snapshot.get(SECTION)
+    if SECTION not in snapshot:
+        return {}, {}  # The report's collector ledger distinguishes a complete empty list from an absent collector.
+    rows = section.get("records") if isinstance(section, dict) else None
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or type(row.get("is_enabled")) is not bool
+        or (row["is_enabled"] and (
+            type(row.get(SECURITY_SENDER_SUPPRESSED)) is not bool
+            or not all(isinstance(row.get(key), str) and row[key] for key in ("rule_id", "user_id"))
+        ))
+        for row in rows
+    ):
+        return {DELETES_SECURITY_SENDER: "inbox_rule_security_sender_unreadable"}, {}
+    return {}, {}

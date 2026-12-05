@@ -68,6 +68,7 @@ KNOWN_SECTIONS: dict[str, frozenset[str]] = {
             "google_oauth_grants",
             "google_role_assignments",
             "google_users",
+            "google_token_authorize_events",
         }
     ),
 }
@@ -184,6 +185,12 @@ def _load() -> tuple[dict[str, Any], ...]:
 def catalogue(provider: str | None = None) -> list[dict[str, Any]]:
     """The validated signals (copies), optionally only one provider's."""
     return [json.loads(json.dumps(signal)) for signal in _load() if provider in (None, signal["provider"])]
+
+
+def signal_parameters(signal_id: str) -> dict[str, Any]:
+    """A signal's catalogue parameters, copied for its rules and evidence readers."""
+    parameters = next((signal["parameters"] for signal in _load() if signal["id"] == signal_id), {})
+    return json.loads(json.dumps(parameters))
 
 
 def audit_activities(provider: str = "m365") -> tuple[str, ...]:

@@ -4,7 +4,7 @@
     {
       "seed": 4101,
       "provider": "m365",
-      "count": 25,
+      "count": 28,
       "as_of": "2026-11-11",
       "users": [
         10,
@@ -35,13 +35,16 @@
         "trap:federation_single_certificate",
         "trap:managed_domain",
         "gap:m365.federation_configuration",
-        "gap:m365.federation_configuration"
+        "gap:m365.federation_configuration",
+        "single:m365.inbox_rule_deletes_security_sender",
+        "trap:rule_deletes_newsletters",
+        "gap:m365.inbox_rule_deletes_security_sender"
       ]
     },
     {
       "seed": 4102,
       "provider": "gws",
-      "count": 9,
+      "count": 15,
       "as_of": "2026-11-11",
       "users": [
         10,
@@ -56,7 +59,13 @@
         "single:gws.gmail_forwarding_filter",
         "single:gws.super_admin",
         "gap:gws.dwd_client",
-        "gap:gws.oauth_scope"
+        "gap:gws.oauth_scope",
+        "single:gws.token_authorize_spread",
+        "single:gws.filter_trashes_security_sender",
+        "trap:token_below_threshold",
+        "trap:filter_forwards_security_sender",
+        "gap:gws.token_authorize_spread",
+        "gap:gws.filter_trashes_security_sender"
       ]
     }
   ]

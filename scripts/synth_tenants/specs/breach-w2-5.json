@@ -1,0 +1,35 @@
+{
+  "description": "Wave 2 OAuth authorisation spread and mail-rule security sender suppression.",
+  "specs": [
+    {
+      "seed": 4251,
+      "provider": "m365",
+      "count": 8,
+      "as_of": "2026-11-29",
+      "users": [10, 12],
+      "variants": [
+        "single:m365.inbox_rule_deletes_security_sender",
+        "trap:rule_deletes_newsletters",
+        "gap:m365.inbox_rule_deletes_security_sender",
+        "clean"
+      ]
+    },
+    {
+      "seed": 4252,
+      "provider": "gws",
+      "count": 16,
+      "as_of": "2026-11-29",
+      "users": [10, 12],
+      "variants": [
+        "single:gws.token_authorize_spread",
+        "single:gws.filter_trashes_security_sender",
+        "trap:token_below_threshold",
+        "trap:token_allow_list",
+        "trap:filter_forwards_security_sender",
+        "gap:gws.token_authorize_spread",
+        "gap:gws.filter_trashes_security_sender",
+        "clean"
+      ]
+    }
+  ]
+}

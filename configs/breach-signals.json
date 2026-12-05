@@ -272,6 +272,83 @@
           ]
         }
       }
+    },
+    {
+      "id": "gws.token_authorize_spread",
+      "provider": "gws",
+      "title": "OAuth client authorised across multiple users",
+      "wave": 2,
+      "rule_ids": [
+        "google.breach_token_authorize_spread"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "google_token_authorize_events"
+      ],
+      "parameters": {
+        "section_collectors": {
+          "google_token_authorize_events": [
+            "google_token_authorize_events"
+          ]
+        },
+        "minimum_distinct_users": 5,
+        "minimum_distinct_users_reason": "Five distinct users separates a multi-user rollout from small-scale testing. Repeat grants by one user never add to the count.",
+        "allowed_client_ids": [
+          "77185425430.apps.googleusercontent.com"
+        ],
+        "allow_list_source": "https://chromium.googlesource.com/chromium/src/+/3bab9fc59e19c9ac922ea729616c074f7689fce9/chrome/common/net/gaia/gaia_urls.cc"
+      }
+    },
+    {
+      "id": "m365.inbox_rule_deletes_security_sender",
+      "provider": "m365",
+      "title": "Inbox rules suppressing security mail",
+      "wave": 2,
+      "rule_ids": [
+        "breach.inbox_rule_deletes_security_sender"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "inbox_rule_objects"
+      ],
+      "parameters": {
+        "security_sender_local_parts": [
+          "security",
+          "it",
+          "helpdesk"
+        ],
+        "vendor_security_senders": [
+          "account-security-noreply@accountprotection.microsoft.com"
+        ],
+        "vendor_sender_source": "https://support.microsoft.com/en-gb/accounts-billing/security/what-happens-if-there-s-an-unusual-sign-in-to-your-account"
+      }
+    },
+    {
+      "id": "gws.filter_trashes_security_sender",
+      "provider": "gws",
+      "title": "Gmail filters trashing or archiving security mail",
+      "wave": 2,
+      "rule_ids": [
+        "google.breach_filter_trashes_security_sender"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "google_mailbox_settings"
+      ],
+      "parameters": {
+        "security_sender_local_parts": [
+          "security",
+          "it",
+          "helpdesk"
+        ],
+        "vendor_security_senders": [
+          "no-reply@accounts.google.com"
+        ],
+        "vendor_sender_source": "https://support.google.com/accounts/thread/87074689"
+      }
     }
   ]
 }

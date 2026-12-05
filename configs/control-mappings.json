@@ -3948,5 +3948,20 @@
       "T1606.002",
       "T1484.002"
     ]
+  },
+  "breach.inbox_rule_deletes_security_sender": {
+    "nist_800_53": [
+      "SI-4",
+      "IR-4"
+    ],
+    "iso_27001": [
+      "A.8.16"
+    ],
+    "soc2": [
+      "CC7.2"
+    ],
+    "mitre_attack": [
+      "T1564.008"
+    ]
   }
 }

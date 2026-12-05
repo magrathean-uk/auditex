@@ -14,7 +14,17 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from azure_tenant_audit.breach import register
+from azure_tenant_audit.breach import register, register_coverage, signal_parameters
+
+from .collectors import BREACH_COVERAGE_TOLERANCE, token_authorize_row
+from .security_senders import FROM_SECURITY_SENDER, gmail_filter_suppresses
+
+TOKEN_SPREAD_SIGNAL = "gws.token_authorize_spread"
+TOKEN_SPREAD_RULE = "google.breach_token_authorize_spread"
+TOKEN_SECTION = "google_token_authorize_events"
+GMAIL_SECURITY_RULE = "google.breach_filter_trashes_security_sender"
+GMAIL_SECTION = "google_mailbox_settings"
+GMAIL_COLLECTOR = "google_gmail_settings"
 
 # Scope URL fragments that make a delegated or unregistered client high risk: mail, Gmail settings, full Drive,
 # Apps Script and admin scopes. Matched as parts of the scope URL, like the hygiene rule's list.
@@ -70,10 +80,6 @@ def _broad_scope(scope: str) -> bool:
     return text in _MAIL_SCOPES or any(term in text for term in _BROAD_SCOPE_TERMS) or text.endswith(_FULL_DRIVE_SUFFIXES)
 
 
-# The read ends when collection ends, a little before the rules run; a removal event can only be missed in that gap.
-_COVERAGE_TOLERANCE = timedelta(hours=1)
-
-
 def _removal_coverage_gap(snapshot: dict[str, Any], now: datetime) -> tuple[str | None, str | None]:
     """Why ``REMOVE_API_CLIENT_ACCESS`` events are not known to be read through ``now`` (``None`` when they are), and
     the end of the read (``window_end``), the instant any "not removed" claim is made as of."""
@@ -91,7 +97,7 @@ def _removal_coverage_gap(snapshot: dict[str, Any], now: datetime) -> tuple[str 
         return "removal_stream_incomplete", as_of
     if end is None:
         return "read_window_missing", None
-    if end < now - _COVERAGE_TOLERANCE:
+    if end < now - BREACH_COVERAGE_TOLERANCE:
         return "read_ended_before_evaluation", as_of
     return None, as_of
 
@@ -245,5 +251,159 @@ def super_admin_recent(snapshot: dict[str, Any], *, now: datetime, window_days: 
     return out
 
 
-for _rule in (dwd_client_authorized, unverified_app_broad_scope, super_admin_recent):
+def _token_read(
+    snapshot: dict[str, Any], now: datetime, window_days: int,
+) -> tuple[list[dict[str, Any]], str | None]:
+    section = snapshot.get(TOKEN_SECTION)
+    if not isinstance(section, dict) or not isinstance(rows := section.get("records"), list):
+        return [], "token_authorise_section_absent"
+    if any(not isinstance(row, dict) for row in rows):
+        return [], "token_authorise_read_malformed"
+    states = [row for row in rows if row.get("kind") == f"{TOKEN_SECTION}_read_state"]
+    if len(states) != 1 or type(states[0].get("complete")) is not bool:
+        return [], "token_authorise_read_malformed"
+    state = states[0]
+    start, end = _parse_time(state.get("window_start")), _parse_time(state.get("window_end"))
+    if start is None or end is None or start >= end or end - start > timedelta(days=184):
+        return [], "token_authorise_window_unreadable"
+    if state["complete"] and (start > now - timedelta(days=window_days) or end < now - BREACH_COVERAGE_TOLERANCE):
+        return [], "token_authorise_window_short"
+    activities = [row for row in rows if row.get("kind") == "google_token_authorize_event"]
+    count = state.get("record_count")
+    if type(count) is not int or count != len(activities) or len(rows) != count + 1:
+        return [], "token_authorise_read_malformed"
+    readable = []
+    for row in activities:
+        activity = token_authorize_row({key: row.get(key) for key in ("event_time", "client_id", "user_id", "scopes")})
+        if activity is not None and start <= _parse_time(activity["event_time"]) <= end:
+            readable.append(row)
+    complete = state["complete"] and len(readable) == count
+    return readable, None if complete else "token_authorise_read_incomplete"
+
+
+def token_authorize_spread(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    """One finding per non-allow-listed client with enough readable grants from distinct users."""
+    from . import findings as gws
+
+    events, gap = _token_read(snapshot, now, window_days)
+    if not events:
+        return []
+    parameters = signal_parameters(TOKEN_SPREAD_SIGNAL)
+    allow_list = frozenset(parameters["allowed_client_ids"])
+    minimum = parameters["minimum_distinct_users"]
+    clients: dict[str, list[dict[str, Any]]] = {}
+    for event in events:
+        client = event["client_id"]
+        if client not in allow_list and _within(event["event_time"], now, window_days):
+            clients.setdefault(client, []).append(event)
+    out = []
+    for client, grants in sorted(clients.items()):
+        users = {grant["user_id"] for grant in grants}
+        if len(users) < minimum:
+            continue
+        scopes = sorted({scope for grant in grants for scope in grant["scopes"]})
+        out.append(gws._finding(
+            rule_id=TOKEN_SPREAD_RULE,
+            title="OAuth client authorised by multiple users in the breach window",
+            severity="high" if any(_high_scope(scope) or "/auth/admin." in scope for scope in scopes) else "medium",
+            category="persistence",
+            collector=TOKEN_SECTION,
+            section=TOKEN_SECTION,
+            record=grants[0],
+            description=(
+                "A client outside the allow list was authorised by multiple users within the breach window."
+                + (" The user count is a lower bound because the read was incomplete." if gap else "")
+            ),
+            remediation="Confirm the client id and grants against approved integrations and investigate unexpected authorisations.",
+            returned_value={"client_id": client, "users": len(users), "scopes": scopes, "window_days": window_days},
+            finding_id=f"{TOKEN_SPREAD_RULE}:{client}",
+            affected_objects=[client],
+        ))
+    return out
+
+
+def token_authorize_coverage(
+    snapshot: dict[str, Any], *, now: datetime, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    _, gap = _token_read(snapshot, now, window_days)
+    if gap == "token_authorise_read_incomplete":
+        return {}, {TOKEN_SPREAD_RULE: gap}
+    return ({TOKEN_SPREAD_RULE: gap} if gap else {}), {}
+
+
+register_coverage(token_authorize_coverage, provider="gws")
+
+
+def _gmail_filter_match(row: Any) -> bool | None:
+    if (not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip()
+            or not isinstance(row.get("criteria"), dict)):
+        return None
+    suppresses = gmail_filter_suppresses(row.get("action"))
+    if suppresses is not True:
+        return suppresses
+    sender = row.get(FROM_SECURITY_SENDER)
+    return sender if type(sender) is bool else None
+
+
+def filter_trashes_security_sender(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    from . import findings as gws
+
+    out = []
+    for mailbox in _records(snapshot, GMAIL_SECTION):
+        filters = mailbox.get("filters")
+        if (mailbox.get("mail_service") or mailbox.get("mailbox_address") or mailbox.get("filters_error")
+                or not isinstance(filters, list) or not isinstance(mailbox.get("id"), str) or not mailbox["id"]):
+            continue
+        for row in filters:
+            if _gmail_filter_match(row) is not True:
+                continue
+            out.append(gws._finding(
+                rule_id=GMAIL_SECURITY_RULE,
+                title="Gmail filter suppresses mail from a security sender",
+                severity="high",
+                category="persistence",
+                collector=GMAIL_COLLECTOR,
+                section=GMAIL_SECTION,
+                record=mailbox,
+                description="A Gmail filter sends security mail to Trash or removes it from the inbox.",
+                remediation="Review the filter with the mailbox owner and investigate unexpected rules that hide security mail.",
+                returned_value={"filter_id": row["id"], FROM_SECURITY_SENDER: True},
+                finding_id=f"{GMAIL_SECURITY_RULE}:{mailbox['id']}:{row['id']}",
+            ))
+    return out
+
+
+def gmail_security_sender_coverage(
+    snapshot: dict[str, Any], *, now: datetime, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    summary = snapshot.get("snapshot")
+    scope = summary.get("subject_scope") if isinstance(summary, dict) else None
+    if isinstance(scope, dict) and scope.get(GMAIL_COLLECTOR) == "admin":
+        return {GMAIL_SECURITY_RULE: "subject_scoped"}, {}
+    section = snapshot.get(GMAIL_SECTION)
+    if GMAIL_SECTION not in snapshot:
+        return {}, {}  # The report handles a missing collector and an empty complete run.
+    rows = section.get("records") if isinstance(section, dict) else None
+    if not isinstance(rows, list):
+        return {GMAIL_SECURITY_RULE: "gmail_security_filter_unreadable"}, {}
+    for mailbox in rows:
+        if not isinstance(mailbox, dict):
+            return {GMAIL_SECURITY_RULE: "gmail_security_filter_unreadable"}, {}
+        delegates_error = mailbox.get("delegates_error")
+        if mailbox.get("user_email") == "me" or (
+            isinstance(delegates_error, dict) and delegates_error.get("error_class") == "subject_scope"
+        ):
+            return {GMAIL_SECURITY_RULE: "subject_scoped"}, {}
+        if mailbox.get("mail_service") == "not_enabled":
+            continue
+        filters = mailbox.get("filters")
+        if (mailbox.get("filters_error") or mailbox.get("mailbox_address") or mailbox.get("mail_service")
+                or not isinstance(filters, list) or any(_gmail_filter_match(row) is None for row in filters)):
+            return {GMAIL_SECURITY_RULE: "gmail_security_filter_unreadable"}, {}
+    return {}, {}
+
+
+register_coverage(gmail_security_sender_coverage, provider="gws")
+for _rule in (dwd_client_authorized, unverified_app_broad_scope, super_admin_recent,
+              token_authorize_spread, filter_trashes_security_sender):
     register(_rule, provider="gws")

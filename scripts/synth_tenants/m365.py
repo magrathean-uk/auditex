@@ -35,7 +35,12 @@ WAVE1_SIGNALS = (
     "m365.domain_federation",
     "m365.ca_exclusion",
 )
-WAVE2_SIGNALS = ("m365.partner_relationship", "m365.cross_tenant_sync", "m365.federation_configuration")
+WAVE2_SIGNALS = (
+    "m365.partner_relationship",
+    "m365.cross_tenant_sync",
+    "m365.federation_configuration",
+    "m365.inbox_rule_deletes_security_sender",
+)
 ALL_SIGNALS = WAVE1_SIGNALS + WAVE2_SIGNALS
 
 # Graph application permission ids for the tier-0 roles the plants use (``attack_graph.GRAPH_APP_ROLE_IDS``).

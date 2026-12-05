@@ -156,6 +156,13 @@ def _federation_trap(t: Tenant, name: str, build: Callable[[Tenant], tuple[str, 
     _trap(t, name, signal, [federation_m365.RULE_ID], object_ids)
 
 
+def trap_rule_deletes_newsletters(t: Tenant) -> None:
+    user = t.rng.choice(t.regular_users())
+    rule = message_rule(t, user, "Old newsletters", delete=True, conditions={"senderContains": ["news@mailer.example"]})
+    _trap(t, "rule_deletes_newsletters", "m365.inbox_rule_deletes_security_sender",
+          ["breach.inbox_rule_deletes_security_sender"], [rule["rule_id"]])
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "rotation": trap_rotation,
     "internal_forward": trap_internal_forward,
@@ -173,4 +180,5 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "federation_single_certificate": lambda t: _federation_trap(t, "federation_single_certificate", federation_m365.trap_single_certificate),
     "federation_rollover": lambda t: _federation_trap(t, "federation_rollover", federation_m365.trap_rollover),
     "managed_domain": lambda t: _federation_trap(t, "managed_domain", federation_m365.trap_managed_domain),
+    "rule_deletes_newsletters": trap_rule_deletes_newsletters,
 }

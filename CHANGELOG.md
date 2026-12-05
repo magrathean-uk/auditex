@@ -23,6 +23,9 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
   Saved evidence keeps application IDs, permission names, credential IDs and issuer hosts.
 - Breach sweep flags inbound user synchronisation for Entra partners and raises severity when audit evidence shows a recent addition.
 
+- The breach sweep detects OAuth authorisations spreading across Google Workspace users and Gmail or Exchange rules
+  that suppress security mail. Sender classification keeps a boolean and discards the search text.
+
 ### Changed
 
 - Doctor JSON `exchange_module.module_version` is now the version string (for example `"3.10.1"`) instead of the

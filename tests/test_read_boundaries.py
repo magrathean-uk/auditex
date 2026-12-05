@@ -202,7 +202,9 @@ _TEXT_EXPOSURES: tuple[dict[str, Any], ...] = (
     {"id": "G4", "file": "src/azure_tenant_audit/collectors/mailbox_forwarding.py",
      "needle": "/mailFolders/inbox/messageRules\"", "fields": RULE_CONDITION_WORD_FIELDS, "disposition": "discarded"},
     {"id": "G5", "file": "src/auditex/google_workspace/client.py", "needle": "settings.filters().list(",
-     "fields": GMAIL_FILTER_TEXT_FIELDS, "disposition": "removed at request level"},
+     "fields": ("query",), "disposition": "discarded"},
+    {"id": "G5", "file": "src/auditex/google_workspace/client.py", "needle": "settings.filters().list(",
+     "fields": ("negatedQuery", "subject"), "disposition": "removed at request level"},
     {"id": "G6", "file": "configs/collector-definitions.json", "needle": "Get-TransportRule | Select-Object",
      "fields": ("ApplyHtmlDisclaimerText",), "disposition": "removed_at_request"},
     {"id": "G6", "file": "src/azure_tenant_audit/collectors/exchange_policy.py", "needle": "Get-TransportRule | Select-Object",
@@ -3566,7 +3568,7 @@ def test_discarded_graph_mailbox_text_never_leaves_the_collector() -> None:
     }
     written = minimise_user_text({"value": [rule], "settings": settings})
     assert marker not in json.dumps(written)
-    assert written["value"][0]["conditions"]["fromAddresses"] == rule["conditions"]["fromAddresses"]
+    assert "fromAddresses" not in written["value"][0]["conditions"]
 
 
 # ---------------------------------------------------------------------------------------------------------

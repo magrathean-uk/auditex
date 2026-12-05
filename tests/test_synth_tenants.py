@@ -280,6 +280,12 @@ def test_gws_events_sit_inside_or_outside_the_window_as_planted(tmp_path: Path) 
         expect = {"trap:dwd_old_grant": [False], "trap:old_super_admin": [False], "trap:dwd_cancelled": [True, True], "clean": []}
         if variant in expect:
             assert sorted(in_window) == sorted(expect[variant]), variant
+        elif variant == "single:gws.super_admin" and not stamps:
+            [plant] = _read(out / f"t{index:05d}" / "labels.json")["plants"]
+            assert plant["kind"] == "new_account"
+            users = sample["google_directory"]["users"]["value"]
+            [admin] = [user for user in users if user["id"] in plant["object_ids"]]
+            assert admin["isAdmin"] is True and start <= datetime.fromisoformat(admin["creationTime"]).replace(tzinfo=None) <= as_of
         elif variant.startswith(("single:gws.dwd", "single:gws.super", "pair:")):
             assert in_window and all(in_window), variant
         assert {name for e in section["value"] for ev in e["events"] for name in [ev["name"]]} <= {

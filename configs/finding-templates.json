@@ -1703,5 +1703,18 @@
       "AUDITEX-BREACH-FEDERATION-CONFIG-SUSPICIOUS"
     ],
     "expected_value": "Each federated domain has one signing certificate (or a same-subject rollover near expiry) and an issuer on the sign-in host."
+  },
+  "breach.inbox_rule_deletes_security_sender": {
+    "risk_rating": "high",
+    "description": "An enabled Exchange inbox rule deletes or hides mail from a security sender.",
+    "impact": "Rules that suppress security mail can hide alerts or notices that would prompt an account owner to investigate.",
+    "remediation": "Confirm the rule with the mailbox owner and investigate unexpected rules that suppress security mail.",
+    "references": [
+      "https://learn.microsoft.com/en-us/graph/api/resources/messageruleactions?view=graph-rest-1.0"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-INBOX-RULE-DELETES-SECURITY-SENDER"
+    ],
+    "expected_value": "Enabled inbox rules leave security mail visible to mailbox owners."
   }
 }

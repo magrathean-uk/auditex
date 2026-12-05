@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from .core import iso
 from .gws import (
     SCOPE_ROOT,
     SHORT_SPAN_DAYS,
@@ -25,6 +26,8 @@ BREACH_RULE_IDS = (
     "google.breach_dwd_client_authorized",
     "google.breach_unverified_app_broad_scope",
     "google.breach_super_admin_recent",
+    "google.breach_token_authorize_spread",
+    "google.breach_filter_trashes_security_sender",
 )
 MAPPED_RULE_IDS = (
     "google.gmail_filter_external_forwarding",
@@ -45,6 +48,8 @@ REQUIRED_SECTION = {
     "gws.super_admin": ("google_breach_events", "breachEvents"),
     "gws.oauth_scope": ("google_directory", "oauthGrants"),
     "gws.gmail_forwarding_filter": ("google_gmail_settings", "mailboxSettings"),
+    "gws.token_authorize_spread": ("google_token_authorize_events", "tokenAuthorizeEvents"),
+    "gws.filter_trashes_security_sender": ("google_gmail_settings", "mailboxSettings"),
 }
 
 
@@ -112,11 +117,43 @@ def plant_super_admin(t: Tenant) -> None:
            [user["id"], user["primaryEmail"], event["id"]["uniqueQualifier"]])
 
 
+def add_token_authorisations(t: Tenant, client: str, count: int) -> None:
+    for index in range(count):
+        t.token_authorisations.append({
+            "id": {"time": iso(t.recent())},
+            "actor": {"profileId": str(100_000 + index)},
+            "events": [{"name": "authorize", "parameters": [
+                {"name": "client_id", "value": client},
+                {"name": "app_name", "value": "Synthetic OAuth client"},
+                {"name": "scope", "value": f"{SCOPE_ROOT}gmail.modify"},
+            ]}],
+        })
+
+
+def plant_token_authorize_spread(t: Tenant) -> None:
+    client = f"{dwd_client_id(t)}.apps.googleusercontent.com"
+    add_token_authorisations(t, client, 5)
+    _plant(t, "gws.token_authorize_spread", "five_distinct_users", ["google.breach_token_authorize_spread"], [client])
+
+
+def plant_security_sender_filter(t: Tenant) -> None:
+    mailbox = t.mailboxes[0]
+    filter_id = t.tok.slot(f"filter-{t.tok.tag()}", "system", "mailboxSettings.filters.id")
+    mailbox["filters"].append({
+        "id": filter_id, "criteria": {"query": f"from:security@{t.domain}"},
+        "action": {"addLabelIds": ["TRASH"]},
+    })
+    _plant(t, "gws.filter_trashes_security_sender", "trashes_security_mail",
+           ["google.breach_filter_trashes_security_sender"], [filter_id])
+
+
 PLANTS: dict[str, Callable[[Tenant], None]] = {
     "gws.dwd_client": plant_dwd_client,
     "gws.oauth_scope": plant_oauth_scope,
     "gws.gmail_forwarding_filter": plant_gmail_forwarding_filter,
     "gws.super_admin": plant_super_admin,
+    "gws.token_authorize_spread": plant_token_authorize_spread,
+    "gws.filter_trashes_security_sender": plant_security_sender_filter,
 }
 
 
@@ -129,6 +166,8 @@ def apply_gap(t: Tenant, signal: str) -> None:
         "gws.super_admin": ["blocked", "absent", "short_span"],
         "gws.oauth_scope": ["blocked", "unreadable_grants"],
         "gws.gmail_forwarding_filter": ["blocked", "absent", "single_mailbox"],
+        "gws.token_authorize_spread": ["token_cap"],
+        "gws.filter_trashes_security_sender": ["single_mailbox"],
     }[signal]
     mode = t.rng.choice(modes)
     if mode == "blocked":
@@ -144,11 +183,17 @@ def apply_gap(t: Tenant, signal: str) -> None:
             t.grant_errors.append({"userKey": user["primaryEmail"], "error_class": "insufficient_permissions",
                                    "error": "tokens.list was refused for this user."})
         status, reason = "partial", "oauth_grants_unreadable"
+    elif mode == "token_cap":
+        add_token_authorisations(t, dwd_client_id(t), 4)
+        t.token_authorisations_capped = True
+        status, reason = "partial", f"collector_partial:{collector}"
     elif mode == "single_mailbox":
         # Only the signed-in mailbox is read and its delegates are skipped: the Gmail read is partial. The block's
         # ``subject_scoped`` reason comes from the auth mode of a live run, which an offline replay does not carry.
         t.single_mailbox = True
-        status, reason = "partial", f"collector_partial:{collector}"
+        status, reason = ("not_assessed", "subject_scoped") if signal == "gws.filter_trashes_security_sender" else (
+            "partial", f"collector_partial:{collector}",
+        )
     else:
         t.dropped_collectors.append(collector)
         status, reason = "not_assessed", "collector_not_run"

@@ -35,7 +35,12 @@ from .collection_gaps import (
 )
 from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
 from .conditional_access_audit import is_ca_update
-from .data_minimisation import minimise_mailbox_settings
+from .data_minimisation import (
+    SECURITY_SENDER_SUPPRESSED,
+    graph_rule_domains,
+    minimise_mailbox_settings,
+    replay_graph_inbox_rule,
+)
 from .detection_coverage import build_detection_signals
 from .directory_relationships import normalize_directory_relationships
 from .distinct_records import (
@@ -204,6 +209,11 @@ class _NormalizationSources:
         # A row repeated in the read (paging overlap, a replayed export) is the same evidence and is read once, before
         # anything builds records or evidence from it, so a repeat changes no key, finding id or count.
         rows = collapse_repeated_rows(rows)
+        if collector == "mailbox_forwarding" and key == "messageRules" and (
+            section.get("status", "ok") != "ok"
+            or any(not all(isinstance(row.get(field), str) and row[field] for field in ("user_id", "rule_id")) for row in rows)
+        ):
+            issues.append({"code": "incomplete_inbox_rules"})
         if (collector, key) in _PROVIDER_ID_READS:
             conflict = conflicting_rows_issue(rows)
             if conflict:
@@ -3009,6 +3019,7 @@ def build_normalized_snapshot(
                 **effective,
             )
         )
+    inbox_rule_domains = graph_rule_domains(collector_payloads)
     inbox_rule_objects = [
         _record(
             "inbox_rule",
@@ -3030,9 +3041,13 @@ def build_normalized_snapshot(
             # An unresolved move target is unknown, never false (R006): the field is left out and the state named.
             hide_from_user=None if item.get("hide_from_user_state") == "unknown" else bool(item.get("hide_from_user")),
             hide_from_user_state="unknown" if item.get("hide_from_user_state") == "unknown" else None,
+            suppresses_security_sender=(
+                item[SECURITY_SENDER_SUPPRESSED] if type(item.get(SECURITY_SENDER_SUPPRESSED)) is bool else None
+            ),
         )
-        for item in _values(collector_payloads.get("mailbox_forwarding", {}), "messageRules")
-        if item.get("user_id") and item.get("rule_id")
+        for row in _values(collector_payloads.get("mailbox_forwarding", {}), "messageRules")
+        for item in (replay_graph_inbox_rule(row, inbox_rule_domains),)
+        if all(isinstance(item.get(key), str) and item[key] for key in ("user_id", "rule_id"))
     ]
     mailbox_setting_objects = [
         _record(

@@ -50,6 +50,7 @@ BREACH_RULE_IDS = (
     "breach.federated_credential_added",
     "breach.cross_tenant_sync_inbound",
     "breach.federation_config_suspicious",
+    "breach.inbox_rule_deletes_security_sender",
 )
 
 HIGH_RISK_DELEGATED = ("Mail.ReadWrite", "Mail.Send", "Directory.ReadWrite.All", "full_access_as_user", "EWS.AccessAsUser.All")
@@ -195,12 +196,19 @@ def _partner(partner_id: str, name: str, *, service_provider: bool) -> dict[str,
     }
 
 
-
 def plant_partner_relationship(t: Tenant) -> None:
     partner_id = new_guid(t.rng)
     t.partners.append(_partner(partner_id, "Managed Services Partner", service_provider=True))
     event = audit_event(t, "Add partner to company", t.recent(), {"id": partner_id}, category="DirectoryManagement")
     _plant(t, "m365.partner_relationship", "partner_added", ["breach.partner_added_recent"], [partner_id, event["id"]])
+
+
+def plant_inbox_rule_deletes_security_sender(t: Tenant) -> None:
+    user = t.rng.choice(t.regular_users())
+    sender = f"security@{t.primary_domain}"
+    rule = message_rule(t, user, "Security notices", delete=True, conditions={"senderContains": [sender]})
+    _plant(t, "m365.inbox_rule_deletes_security_sender", "deletes_security_mail",
+           ["breach.inbox_rule_deletes_security_sender"], [rule["rule_id"]])
 
 PLANTS: dict[str, Callable[[Tenant], None]] = {
     "m365.app_credential": plant_app_credential,
@@ -211,6 +219,7 @@ PLANTS: dict[str, Callable[[Tenant], None]] = {
     "m365.partner_relationship": plant_partner_relationship,
     "m365.cross_tenant_sync": plant_cross_tenant_sync,
     "m365.federation_configuration": plant_federation,
+    "m365.inbox_rule_deletes_security_sender": plant_inbox_rule_deletes_security_sender,
 }
 
 # Required evidence per assessed signal: (collector, section) a run must read before the signal can read clear.
@@ -221,6 +230,7 @@ REQUIRED_SECTION = {
     "m365.domain_federation": ("security", "breachAudits"),
     "m365.ca_exclusion": ("conditional_access", "conditionalAccessPolicies"),
     "m365.partner_relationship": ("security", "breachAudits"),
+    "m365.inbox_rule_deletes_security_sender": ("mailbox_forwarding", "messageRules"),
 }
 
 

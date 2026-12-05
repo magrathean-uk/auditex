@@ -29,10 +29,13 @@ ASSESSED_SIGNALS = {
     "m365.partner_relationship",
     "m365.cross_tenant_sync",
     "m365.federation_configuration",
+    "m365.inbox_rule_deletes_security_sender",
     "gws.dwd_client",
     "gws.oauth_scope",
     "gws.gmail_forwarding_filter",
     "gws.super_admin",
+    "gws.token_authorize_spread",
+    "gws.filter_trashes_security_sender",
 }
 
 
@@ -65,7 +68,7 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
     assert report["ok"] is True
     assert totals["found_rate"] == 1.0 and totals["found"] == totals["planted"] and totals["missed"] == 0
     assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == totals["gap_mismatches"] == 0
-    assert totals["by_kind"] == {"clean": 2, "gap": 9, "single": 12, "trap": 11}
+    assert totals["by_kind"] == {"clean": 2, "gap": 12, "single": 15, "trap": 14}
     assert {signal: row["planted"] for signal, row in report["signals"].items()} == {
         "m365.app_credential": 3,
         "m365.consent_grant": 3,
@@ -75,10 +78,13 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
         "m365.partner_relationship": 1,
         "m365.cross_tenant_sync": 2,
         "m365.federation_configuration": 1,
+        "m365.inbox_rule_deletes_security_sender": 1,
         "gws.dwd_client": 1,
         "gws.oauth_scope": 1,
         "gws.gmail_forwarding_filter": 1,
         "gws.super_admin": 1,
+        "gws.token_authorize_spread": 1,
+        "gws.filter_trashes_security_sender": 1,
     }
     assert all(row["missed"] == 0 and row["found_rate"] == 1.0 for row in report["signals"].values())
     assert report["gaps"]["m365.partner_relationship"] == {"not_assessed": 2}
