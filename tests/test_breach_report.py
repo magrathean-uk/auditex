@@ -66,7 +66,8 @@ def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it()
     assert states["m365.partner_relationship"]["reason"] == "section_absent"
     assert states["m365.cross_tenant_sync"]["reason"] == "sync_section_absent"
     assert states["m365.federation_configuration"]["reason"] == "section_absent"
-    assert clear["counts"] == {"found": 0, "clear": 2, "partial": 0, "not_assessed": 6}
+    assert states["m365.inbox_rule_deletes_security_sender"]["status"] == "clear"
+    assert clear["counts"] == {"found": 0, "clear": 3, "partial": 0, "not_assessed": 6}
 
     found = build_breach_sweep(findings=[_finding("breach.sp_credential_added")], **kwargs)
     row = _signals(found)["m365.app_credential"]
@@ -363,20 +364,20 @@ def _read_state(**overrides: object) -> dict:
 
 def test_a_catalogue_wave_two_signal_uses_gws_audit_and_new_section_coverage(monkeypatch) -> None:
     signal = {
-        "id": "gws.token_authorize_spread", "provider": "gws", "wave": 2,
-        "rule_ids": ["google.breach_token_authorize_spread"],
-        "required_sections": ["google_breach_events", "google_token_events"],
-        "parameters": {"section_collectors": {"google_token_events": ["google_breach_events"]}},
+        "id": "gws.test_combined_audit_coverage", "provider": "gws", "wave": 2,
+        "rule_ids": ["google.breach_test_combined_audit_coverage"],
+        "required_sections": ["google_breach_events", "google_test_audit_section"],
+        "parameters": {"section_collectors": {"google_test_audit_section": ["google_breach_events"]}},
     }
     monkeypatch.setattr(breach_report, "catalogue", lambda provider: [signal])
-    sid = "gws.token_authorize_spread"
+    sid = "gws.test_combined_audit_coverage"
     assert _gws(_read_state())["signals"][sid]["status"] == "clear"
     short = _gws(_read_state(window_start="2026-11-20T00:00:00Z"))["signals"][sid]
     assert (short["status"], short["reason"]) == ("partial", "audit_span_short:9")
     missing = _gws(None)["signals"][sid]
     assert (missing["status"], missing["reason"]) == ("not_assessed", "section_absent")
-    hit = _gws(_read_state(), findings=[_finding("google.breach_token_authorize_spread")])["signals"][sid]
-    assert (hit["status"], hit["finding_ids"]) == ("found", ["google.breach_token_authorize_spread:x"])
+    hit = _gws(_read_state(), findings=[_finding("google.breach_test_combined_audit_coverage")])["signals"][sid]
+    assert (hit["status"], hit["finding_ids"]) == ("found", ["google.breach_test_combined_audit_coverage:x"])
 
 
 def test_the_google_status_comes_from_the_breach_event_read_state_and_the_subject_scope() -> None:
