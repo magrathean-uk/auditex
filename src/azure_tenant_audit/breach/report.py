@@ -2,14 +2,14 @@
 
 Every signal of the provider reads exactly one of four statuses:
 
-* ``found``: a breach rule of the signal raised a finding (for a signal with no wave 1 rule of its own, a mapped
-  hygiene rule did; a signal's ``found`` parameter names mapped hygiene rules that decide it too). Waived findings do not count.
+* ``found``: a breach rule of the signal raised a finding (built-in wave 1 mappings can also be answered by hygiene
+  rules; a signal's ``found`` parameter names mapped hygiene rules that decide it too). Waived findings do not count.
 * ``clear``: every section and audit stream the signal needs was read in full for the window and nothing was raised.
 * ``partial``: the signal was judged on less than was asked (a read cut short, a window longer than the log keeps, a
   missing audit stream, a collector that finished partially). ``reason`` says what; it is never read as clear.
-* ``not_assessed``: the signal could not be judged at all (collector not run, blocked or failed, section or window
-  absent, a saved read not exactly the shape the collector writes, Gmail read for one mailbox only). ``reason`` says
-  what. A hit from the one mailbox stays as a supporting finding.
+* ``not_assessed``: the signal could not be judged (collector not run, blocked or failed, absent or unreadable
+  evidence, Gmail read for one mailbox only, or a partner-addition rule with too short an audit span). ``reason``
+  says what. A hit from the one mailbox stays as a supporting finding.
 
 Where each status comes from, with no second opinion: the coverage ledger (collector ran, was blocked, partial); the
 per-rule ``gaps`` and ``partials`` of the rule modules (audit streams, retention, hidden inbox-rule state, Conditional
@@ -24,7 +24,16 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import DEFAULT_WINDOW_DAYS, catalogue, conditional_access, consent, domains, mail
+from . import (
+    DEFAULT_WINDOW_DAYS,
+    catalogue,
+    conditional_access,
+    consent,
+    coverage_checks,
+    domains,
+    mail,
+    partners,
+)
 from ._build import parse_time as _build_parse_time
 
 STATUS_FOUND = "found"
@@ -155,13 +164,16 @@ def _audit_span(snapshot: Mapping[str, Any], provider: str) -> dict[str, Any] | 
 
 
 def _section_gaps(
-    signal: Mapping[str, Any], snapshot: Mapping[str, Any], ledger: list[dict[str, Any]], hard: list[str], soft: list[str],
+    signal: Mapping[str, Any], parameters: Mapping[str, Any], snapshot: Mapping[str, Any], ledger: list[dict[str, Any]],
+    hard: list[str], soft: list[str],
 ) -> None:
     """Coverage-ledger and section gaps: a collector that did not run, was blocked or failed is a hard gap; one that
     finished partially is a soft gap. An empty section is absent from the snapshot, so a section the ledger shows read
-    in full counts as read, empty; with no ledger at all only a present section does."""
+    in full counts as read, empty; with no ledger at all only a present section does. The catalogue can name the
+    collectors for new sections in ``parameters.section_collectors``."""
     provider = signal["provider"]
     mapping = SECTION_COLLECTORS[provider]
+    extra = parameters.get("section_collectors")
     audit = AUDIT_SECTIONS[provider]
     scope = (snapshot.get("snapshot") or {}).get("subject_scope") if isinstance(snapshot.get("snapshot"), Mapping) else None
 
@@ -170,8 +182,8 @@ def _section_gaps(
             bucket.append(reason)
 
     for section in signal.get("required_sections") or []:
-        collectors = mapping.get(section)
-        if collectors is None:
+        collectors = extra.get(section, mapping.get(section)) if isinstance(extra, Mapping) else mapping.get(section)
+        if not isinstance(collectors, (list, tuple)) or not collectors or not all(isinstance(name, str) and name for name in collectors):
             add(hard, "section_unmapped")
             continue
         states = [_ledger_status(ledger, name) if ledger else "unknown" for name in collectors]
@@ -206,12 +218,21 @@ def _rule_gaps(
     rule_ids = list(signal.get("rule_ids") or [])
     snap = dict(snapshot)
     gapped: dict[str, str] = {}
-    for source in (domains.gaps, *_RULE_GAPS):
-        for rule_id, reason in source(snap).items():
-            # An empty section is not written, so a rule module cannot tell empty from absent: the ledger decides.
-            if rule_id in rule_ids and (reason != "section_absent" or source is domains.gaps):
-                gapped.setdefault(rule_id, reason)
-    soft_by_rule = {rule: reason for rule, reason in domains.partials(snap, window_days=window, now=now).items() if rule in rule_ids}
+    soft_by_rule: dict[str, str] = {}
+    if signal["provider"] == "m365":
+        gapped.update(domains.gaps(snap))
+        for source in _RULE_GAPS:
+            for rule_id, reason in source(snap).items():
+                # Empty ordinary sections are omitted, so the ledger decides whether they were read.
+                if reason != "section_absent":
+                    gapped.setdefault(rule_id, reason)
+        soft_by_rule.update(domains.partials(snap, window_days=window, now=now))
+    for check in coverage_checks(signal["provider"]):
+        gaps, partials = check(snap, window_days=window, now=now)
+        gapped.update(gaps)
+        soft_by_rule.update(partials)
+    gapped = {rule: reason for rule, reason in gapped.items() if rule in rule_ids}
+    soft_by_rule = {rule: reason for rule, reason in soft_by_rule.items() if rule in rule_ids}
     for rule_id, reason in {**soft_by_rule, **gapped}.items():
         limits.append(f"{rule_id}:{reason}")
     if rule_ids and len(gapped) == len(rule_ids):
@@ -307,25 +328,24 @@ def build_breach_sweep(
         # Mapped hygiene rules whose open finding answers the signal as found (external mailbox forwarding on the
         # mail signal); only rules the signal maps count.
         also = [rule for rule in parameters.get("found") or [] if rule in supporting]
-        mapping_only = not rule_ids and bool(supporting)
-        planned = signal.get("wave") != 1 or not (rule_ids or supporting)
+        mapping_only = signal.get("wave") == 1 and not rule_ids and bool(supporting)
+        planned = not (rule_ids or mapping_only)
         # A planned signal answers nothing yet: its mapped hygiene findings are context only.
         deciding = [] if planned else _finding_ids(open_findings, supporting if mapping_only else [*rule_ids, *also])
-        context = [] if mapping_only and not planned else _finding_ids(open_findings, [r for r in supporting if r not in also])
+        supporting_findings = [] if mapping_only else _finding_ids(open_findings, [r for r in supporting if r not in also])
         hard: list[str] = []
         soft: list[str] = []
         rule_limits: list[str] = []
         if not planned:
-            _section_gaps(signal, snapshot, ledger, hard, soft)
-            if provider == "m365":
-                _rule_gaps(signal, snapshot, window, as_of, hard, soft, rule_limits)
-            elif AUDIT_SECTIONS[provider] in (signal.get("required_sections") or []):
+            _section_gaps(signal, parameters, snapshot, ledger, hard, soft)
+            _rule_gaps(signal, snapshot, window, as_of, hard, soft, rule_limits)
+            if provider == "gws" and AUDIT_SECTIONS[provider] in (signal.get("required_sections") or []):
                 _gws_events(snapshot, span, window, as_of, tolerance, hard, soft, rule_limits)
-            # Parts of the signal no wave 1 rule checks (Apps Script projects on the OAuth signal): never clear.
+            # Parts of the signal no active rule checks (Apps Script projects on the OAuth signal).
             soft.extend(str(code) for code in parameters.get("not_assessed_reasons") or [] if str(code) not in soft)
             if "subject_scoped" in hard and deciding:
                 # One signed-in mailbox is not the tenant: its hit is kept as supporting evidence, never a tenant answer.
-                context, deciding = list(dict.fromkeys([*deciding, *context])), []
+                supporting_findings, deciding = list(dict.fromkeys([*deciding, *supporting_findings])), []
         limits = list(dict.fromkeys([*hard, *soft, *rule_limits, *STATIC_LIMITS.get(signal["id"], [])]))
         if planned:
             status, reason = STATUS_NOT_ASSESSED, "wave_2_planned"
@@ -337,21 +357,22 @@ def build_breach_sweep(
             status, reason = STATUS_PARTIAL, soft[0]
         else:
             status, reason = STATUS_CLEAR, None
-        rows.append(
-            {
-                "id": signal["id"],
-                "provider": provider,
-                "title": signal.get("title") or signal["id"],
-                "wave": signal["wave"],
-                "status": status,
-                "reason": reason,
-                "finding_count": len(deciding),
-                "finding_ids": deciding[:MAX_LISTED_FINDINGS],
-                "supporting_finding_ids": context[:MAX_LISTED_FINDINGS],
-                "limits": limits,
-            }
-        )
-    if all(row["reason"] in ("collector_not_run", "wave_2_planned") for row in rows):
+        row = {
+            "id": signal["id"],
+            "provider": provider,
+            "title": signal.get("title") or signal["id"],
+            "wave": signal["wave"],
+            "status": status,
+            "reason": reason,
+            "finding_count": len(deciding),
+            "finding_ids": deciding[:MAX_LISTED_FINDINGS],
+            "supporting_finding_ids": supporting_findings[:MAX_LISTED_FINDINGS],
+            "limits": limits,
+        }
+        if signal["id"] == "m365.partner_relationship" and (context := partners.context_rows(snapshot)):
+            row["context_rows"] = context
+        rows.append(row)
+    if all(row["reason"] in ("collector_not_run", "wave_2_planned") and not row.get("context_rows") for row in rows):
         return None
     counts = {key: sum(1 for row in rows if row["status"] == key) for key in STATUSES}
     return {"window_days": window, "audit_span": span, "counts": counts, "signals": rows}
@@ -393,5 +414,9 @@ def render_markdown_lines(block: Mapping[str, Any], *, inline: Callable[[Any], s
         limits = row.get("limits")
         for limit in limits if isinstance(limits, list) else ():
             lines.append(f"  - limit: {inline(limit)}")
+        context = row.get("context_rows")
+        for entry in context if isinstance(context, list) else ():
+            if isinstance(entry, Mapping):
+                lines.append(f"  - context ({inline(entry.get('json_pointer'))}): {inline(entry.get('message'))}")
     lines.append("")
     return lines

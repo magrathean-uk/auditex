@@ -176,7 +176,7 @@ def _normalize_partner_configuration(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": str(payload.get("tenantId") or ""),
         "tenant_id": payload.get("tenantId"),
-        "is_service_provider": bool(payload.get("isServiceProvider")),
+        "is_service_provider": flag if isinstance(flag := payload.get("isServiceProvider"), bool) else None,
         "b2b_collaboration_outbound_access": _access_type(payload.get("b2bCollaborationOutbound"), "applications"),
         "b2b_collaboration_inbound_access": _access_type(payload.get("b2bCollaborationInbound"), "applications"),
         "b2b_direct_connect_outbound_access": _access_type(payload.get("b2bDirectConnectOutbound"), "applications"),

@@ -2869,7 +2869,7 @@ def build_normalized_snapshot(
                 "cross_tenant_access.partnerConfigurations",
                 str(item.get("tenant_id") or item.get("id") or ""),
                 tenant_id=item.get("tenant_id"),
-                is_service_provider=bool(item.get("is_service_provider")),
+                is_service_provider=flag if isinstance(flag := item.get("is_service_provider"), bool) else None,
                 inherited_from_default=inherited or None,
                 **effective,
             )

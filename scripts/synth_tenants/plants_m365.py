@@ -127,13 +127,6 @@ def plant_ca_exclusion(t: Tenant) -> None:
     _plant(t, "m365.ca_exclusion", "user_excluded", ["breach.ca_exclusion_recent"], [policy["id"], user["id"]])
 
 
-def stub_partner_relationship(t: Tenant) -> None:
-    """Wave 2: a service-provider partner row only. The audit event and ``breach.partner_added_recent`` arrive in W2-1."""
-    partner_id = new_guid(t.rng)
-    t.partners.append(_partner(partner_id, "Managed Services Partner", service_provider=True))
-    t.labels.stubs.append({"signal": "m365.partner_relationship", "wave": 2, "object_ids": [partner_id]})
-
-
 def stub_cross_tenant_sync(t: Tenant) -> None:
     """Wave 2: a partner row only. The per-partner identitySynchronization read arrives in W2-2."""
     partner_id = new_guid(t.rng)
@@ -168,13 +161,14 @@ PLANTS: dict[str, Callable[[Tenant], None]] = {
     "m365.cross_tenant_sync": stub_cross_tenant_sync,
 }
 
-# Required evidence per wave 1 signal: (collector, section) a run must read before the signal can read clear.
+# Required evidence per assessed signal: (collector, section) a run must read before the signal can read clear.
 REQUIRED_SECTION = {
     "m365.app_credential": ("app_credentials", "applicationCredentials"),
     "m365.consent_grant": ("app_consent", "oauth2PermissionGrants"),
     "m365.mail_forwarding_rule": ("mailbox_forwarding", "messageRules"),
     "m365.domain_federation": ("security", "breachAudits"),
     "m365.ca_exclusion": ("conditional_access", "conditionalAccessPolicies"),
+    "m365.partner_relationship": ("security", "breachAudits"),
 }
 
 
@@ -186,6 +180,8 @@ def apply_gap(t: Tenant, signal: str) -> None:
         return
     collector, section = REQUIRED_SECTION[signal]
     modes = ["blocked", "absent"] + (["short_span"] if signal == "m365.domain_federation" else [])
+    if signal == "m365.partner_relationship":
+        modes = ["absent", "short_span"]
     mode = t.rng.choice(modes)
     if mode == "blocked":
         t.blocked_sections.append((collector, section))
@@ -194,6 +190,8 @@ def apply_gap(t: Tenant, signal: str) -> None:
         # Entra Free keeps directory audits 7 days: the 30-day window is read for its last 7 only (partial).
         t.audit_retention_days = RETENTION_FREE_DAYS
         status, reason = "partial", f"retention_limited:{RETENTION_FREE_DAYS}"
+        if signal == "m365.partner_relationship":
+            status, reason = "not_assessed", f"audit_span_short:{RETENTION_FREE_DAYS}"
     elif collector == "security":
         t.dropped_sections.append((collector, section))
         status, reason = "not_assessed", "section_absent"

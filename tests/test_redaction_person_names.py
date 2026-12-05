@@ -1093,6 +1093,7 @@ def test_contextual_google_policy_fields_survive_in_their_own_setting() -> None:
 
 def test_released_breach_sweep_is_a_structural_field() -> None:
     assert "breachsweep" in redaction._D5_FIELD_NAMES
+    assert "contextrows" in redaction._D5_FIELD_NAMES
     assert "breached" in redaction._D5_FIELD_NAMES
     assert "breaches" in redaction._D5_FIELD_NAMES
 

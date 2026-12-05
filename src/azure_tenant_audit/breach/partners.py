@@ -1,15 +1,17 @@
 """Recent customer-side partner additions from the Entra directory audit log."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from . import register
+from . import register, register_coverage
 from ._build import finding, parse_time, records, within_window
 from .domains import _bounds, _short_span, _window_record
 
 RULE = "breach.partner_added_recent"
 SECTION = "breach_audit_events"
+PARTNER_SECTION = "cross_tenant_partner_objects"
 # https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
 ACTIVITY = "Add partner to company"
 
@@ -34,11 +36,7 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     return {}
 
 
-def partials(snapshot: dict[str, Any], *, window_days: int, now: datetime | None = None) -> dict[str, str]:
-    if gaps(snapshot):
-        return {}
-    window = _window_record(records(snapshot, SECTION) or [])
-    assert window is not None
+def _partials(snapshot: dict[str, Any], window: dict[str, Any]) -> dict[str, str]:
     streams = [item for item in window.get("activities") or []
                if isinstance(item, dict) and item.get("activity") == ACTIVITY]
     if any(item.get("status") != "ok" and not item.get("collection_truncated") for item in streams):
@@ -53,14 +51,37 @@ def partials(snapshot: dict[str, Any], *, window_days: int, now: datetime | None
             result = event.get("result")
             if not isinstance(result, str) or result.lower() not in {"success", "failure", "timeout"}:
                 return {RULE: "malformed_event_result"}
-    short = _short_span(window, window_days=window_days, now=now)
-    if short is not None:
-        return {RULE: f"audit_span_short:{short}"}
     if window.get("collection_truncated") or any(item.get("collection_truncated") for item in streams):
         return {RULE: "collection_truncated"}
     if window.get("state") != "read" and (window.get("state") != "partial" or window.get("error_class")):
         return {RULE: "audit_read_partial"}
     return {}
+
+
+@register_coverage
+def coverage(snapshot: dict[str, Any], *, window_days: int, now: datetime | None = None) -> tuple[dict[str, str], dict[str, str]]:
+    missing = gaps(snapshot)
+    if missing:
+        return missing, {}
+    window = _window_record(records(snapshot, SECTION) or [])
+    assert window is not None
+    incomplete = _partials(snapshot, window)
+    short = _short_span(window, window_days=window_days, now=now)
+    return ({RULE: f"audit_span_short:{short}"} if short is not None else {}), incomplete
+
+
+def context_rows(snapshot: Mapping[str, Any]) -> list[dict[str, str]]:
+    """Point to configured service providers without copying their tenant identifiers into the report."""
+    section = snapshot.get(PARTNER_SECTION)
+    rows = section.get("records") if isinstance(section, Mapping) else None
+    return [
+        {
+            "json_pointer": f"/{PARTNER_SECTION}/records/{index}",
+            "message": "service-provider partner configured; this alone does not prove an active GDAP/DAP grant",
+        }
+        for index, row in enumerate(rows if isinstance(rows, list) else ())
+        if isinstance(row, Mapping) and row.get("kind") == "cross_tenant_partner" and row.get("is_service_provider") is True
+    ]
 
 
 @register

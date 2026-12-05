@@ -79,6 +79,18 @@
               "finding_count": { "type": "integer", "minimum": 0 },
               "finding_ids": { "type": "array", "items": { "type": "string" } },
               "supporting_finding_ids": { "type": "array", "items": { "type": "string" } },
+              "context_rows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["json_pointer", "message"],
+                  "properties": {
+                    "json_pointer": { "type": "string", "pattern": "^/" },
+                    "message": { "type": "string", "minLength": 1 }
+                  }
+                }
+              },
               "limits": { "type": "array", "items": { "type": "string" } }
             }
           }

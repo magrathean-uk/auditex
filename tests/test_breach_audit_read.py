@@ -89,11 +89,12 @@ def test_pinned_activity_strings_and_one_filtered_get_each() -> None:
         "Verify domain",
         "Set domain authentication",
         "Set federation settings on domain",
+        "Add partner to company",
     )
     client = _AuditClient()
     result = _run(client, since="2026-11-01T00:00:00Z", until="2026-11-29T00:00:00Z")
 
-    assert len(client.filters) == 5
+    assert len(client.filters) == 6
     for name, flt in zip(security.BREACH_AUDIT_ACTIVITIES, client.filters, strict=True):
         assert f"activityDisplayName eq '{name}'" in flt
         assert "activityDateTime ge 2026-11-01T00:00:00Z" in flt and "activityDateTime le 2026-11-29T00:00:00Z" in flt
@@ -347,7 +348,7 @@ def test_a_live_stream_with_a_non_list_value_is_a_failed_stream_and_id_less_rows
     assert "leaked.admin" not in json.dumps(section)
     first = section["activities"][0]
     assert (first["status"], first["error_class"]) == ("failed", "malformed_response")
-    assert section["malformed_rows"] == 4  # one id-less row from each of the four list-shaped streams
+    assert section["malformed_rows"] == 5  # one id-less row from each of the five list-shaped streams
     assert result.status == "ok" and next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "partial"
 
 

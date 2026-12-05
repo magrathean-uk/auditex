@@ -425,14 +425,24 @@ does a run that collected none of the evidence any signal reads. A bundle withou
 | `window_days` | The breach window used (`--breach-window-days`, default 30). |
 | `audit_span` | `window_start`, `window_end`, `days` (whole days covered), `complete`, and when the log's retention is known `covered_start` and `retention_days`, of the audit-log read; null when the run had none. |
 | `counts` | Signals by status: `found`, `clear`, `partial`, `not_assessed`. |
-| `signals[]` | `id`, `provider` (`m365` or `gws`), `title`, `wave`, `status`, `reason`, `finding_count`, `finding_ids` (first 10), `supporting_finding_ids` (first 10), `limits`. |
+| `signals[]` | `id`, `provider` (`m365` or `gws`), `title`, `wave`, `status`, `reason`, `finding_count`, `finding_ids` (first 10), `supporting_finding_ids` (first 10), `limits`, and optional `context_rows`. |
 
-`status` is `found` when a breach rule of the signal has an open finding (a signal with no breach rule of its own uses
+`status` is `found` when a breach rule of the signal has an open finding (a wave 1 mapping-only signal uses
 its mapped hygiene rules); `clear` only when every section and audit stream the signal needs was read in full for the
 window; `partial` when it was judged on less than asked (`retention_limited:<days>`, `activity_stream_missing`,
 `audit_span_short:<days>`, `collector_partial:<c>`, `collection_truncated`, `events_read_incomplete`); otherwise
 `not_assessed` (`collector_not_run`, `collector_blocked:<c>`, `section_absent`, `invalid_window`, `subject_scoped`,
-`wave_2_planned` and the per-rule reasons listed in the guide). `auditex_summarize_run` lifts the block to the top level
+`wave_2_planned` for a wave 2 signal without active rules, and the per-rule reasons listed in the guide).
+For the partner signal, a short read without a recorded addition gives `not_assessed` with `audit_span_short:<days>`.
+An observed addition gives `found` and retains the short-span reason in `limits`.
+
+The partner signal supplies one `context_rows` entry per configuration with a boolean `is_service_provider: true`.
+Each entry has a `json_pointer` into `normalized/snapshot.json` and the message
+“service-provider partner configured; this alone does not prove an active GDAP/DAP grant”.
+These observations leave the signal’s status and finding count alone. Missing or non-boolean flags are unknown.
+Older signals without `context_rows` remain valid.
+
+`auditex_summarize_run` lifts the block to the top level
 of its result and never drops it; under the 48 KB cap it keeps each signal's id, status and reason. The Markdown and
 HTML reports render it as the `breach_sweep` section (`configs/report-sections.json`). See
 [the breach sweep guide](../guides/breach-sweep.md).
