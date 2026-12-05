@@ -381,10 +381,14 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
         return []
     section = sanitise_audit_section(section)
     reason = section.get("not_assessed_reason")
-    failed = bool(section.get("error_class")) and not section.get("value")
+    error_class = section.get("error_class")
+    statuses = {item["status"] for item in section["activities"]}
+    # A successful stream can return zero rows beside a failed stream.
+    mixed_read = error_class == "incomplete_evidence" and "failed" in statuses and bool(statuses & {"ok", "partial"})
+    failed = bool(error_class) and not section.get("value") and not mixed_read
     cut = bool(section.get("collection_truncated"))
     limited = bool(section.get("retention_limited"))
-    state = "not_assessed" if reason or failed else ("partial" if cut or limited or section.get("error_class") else "read")
+    state = "not_assessed" if reason or failed else ("partial" if cut or limited or error_class else "read")
     activities = [
         _compact({"activity": item.get("activity"), "status": item.get("status"), "item_count": item.get("item_count"),
                   "collection_truncated": item.get("collection_truncated") or None})
@@ -420,9 +424,9 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
             retention_days=section.get("retention_days"),
             retention_basis=section.get("retention_basis"),
             state=state,
-            reason=reason or (section.get("error_class") if failed else None),
+            reason=reason or (error_class if failed else None),
             # A read that went ahead but recorded an error: the rules read it partial even when no stream says why.
-            error_class=None if reason or failed else section.get("error_class"),
+            error_class=None if reason or failed else error_class,
             collection_truncated=cut or None,
             activities=activities,
             malformed_rows=malformed or None,

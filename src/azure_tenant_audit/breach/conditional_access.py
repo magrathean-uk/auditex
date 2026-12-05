@@ -10,10 +10,15 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from ..conditional_access_audit import added_exclusion_ids, is_ca_update
+from ..conditional_access_audit import (
+    CA_UPDATE_ACTIVITY,
+    added_exclusion_ids,
+    is_ca_update,
+)
 from . import register
 from ._build import (
     audit_span_contains,
+    audit_streams_complete,
     audit_window_record,
     covered_audit_interval,
     finding,
@@ -62,10 +67,7 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
 
 
 def _covers_rule_window(window: dict[str, Any], start: datetime, end: datetime) -> tuple[datetime, datetime] | None:
-    if window.get("state") != "read" or window.get("collection_truncated"):
-        return None
-    streams = [stream for stream in window.get("activities") or [] if isinstance(stream, dict) and is_ca_update(stream.get("activity"))]
-    if len(streams) != 1 or streams[0].get("status") != "ok" or streams[0].get("collection_truncated"):
+    if not audit_streams_complete(window, (CA_UPDATE_ACTIVITY,), ignore_case=True):
         return None
     if window.get("malformed_rows") and any(
         not name or is_ca_update(name) for name in window.get("malformed_activities") or [""]

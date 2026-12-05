@@ -19,6 +19,7 @@ from ._build import (
     audit_bounds,
     audit_retention,
     audit_span_contains,
+    audit_streams_complete,
     audit_window_record,
     covered_audit_interval,
     finding,
@@ -117,8 +118,8 @@ def partials(snapshot: dict[str, Any], *, window_days: int, now: datetime | None
     Less than asked is: a pinned stream of the rule missing, failed or not fully read; a malformed row the rule may
     have needed; a window longer than the directory-audit retention (the record's ``retention_days``; absent reads
     as the Free 7); a covered interval that does not contain the rule interval (short, or ending before ``now``);
-    a read cut at its row cap (a stream of the rule, or the section as a whole); or a window record in any state but
-    ``read`` that names an error for no reason above.
+    a read cut at its row cap (a stream of the rule, or a cut with no named stream); or an incomplete read
+    that cannot be attributed to another stream.
     """
     rows = records(snapshot, SECTION)
     window = audit_window_record(rows) if rows is not None else None
@@ -146,11 +147,9 @@ def partials(snapshot: dict[str, Any], *, window_days: int, now: datetime | None
             found[rule_id] = f"retention_limited:{retention}"
         elif short is not None:
             found[rule_id] = f"audit_span_short:{short}"
-        elif window.get("collection_truncated") or any(item.get("collection_truncated") for item in read):
-            # The whole read cut at its cap counts even when no stream of this rule says so.
-            found[rule_id] = "collection_truncated"
-        elif window.get("state") != "read" and (window.get("state") != "partial" or window.get("error_class")):
-            found[rule_id] = "audit_read_partial"
+        elif not audit_streams_complete(window, ACTIVITIES[rule_id], allow_partial_window=True):
+            cut = window.get("collection_truncated") or any(item.get("collection_truncated") for item in read)
+            found[rule_id] = "collection_truncated" if cut else "audit_read_partial"
     return found
 
 

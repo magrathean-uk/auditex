@@ -1,35 +1,19 @@
 """Read the bounded Entra application audit streams used by the two application rules."""
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
 from ..application_audit import application_audit_activity
-from ._build import audit_span_contains, covered_audit_interval, parse_time
+from ._build import (
+    audit_span_contains,
+    audit_streams_complete,
+    covered_audit_interval,
+    parse_time,
+)
 
 SECTION = "breach_audit_events"
-
-
-def _stream_complete(window: dict[str, Any], names: tuple[str, ...]) -> bool:
-    streams = window.get("activities")
-    if not isinstance(streams, list) or not all(isinstance(stream, dict) for stream in streams):
-        return False
-    selected = [stream for stream in streams if application_audit_activity(stream.get("activity")) in names]
-    if Counter(application_audit_activity(stream.get("activity")) for stream in selected) != Counter(names):
-        return False
-
-    def incomplete(stream: dict[str, Any]) -> bool:
-        return stream.get("status") != "ok" or stream.get("collection_truncated", False) is not False
-
-    if any(incomplete(stream) for stream in selected):
-        return False
-    cut = window.get("collection_truncated", False)
-    if not isinstance(cut, bool) or (cut and not any(stream.get("collection_truncated") for stream in streams)):
-        return False
-    # A section-wide gap is compatible with a complete selected read only when a different stream accounts for it.
-    return (window["state"] == "read" and not window.get("error_class")) or any(incomplete(stream) for stream in streams)
 
 
 def _might_have_malformed_rows(window: dict[str, Any], names: tuple[str, ...]) -> bool:
@@ -73,7 +57,7 @@ def audited_changes(
     if min(end, as_of) - covered < duration or not audit_span_contains(covered, end, rule_start=start, rule_end=as_of):
         days = max((min(end, as_of) - max(start, covered)).days, 0)
         return [], f"audit_span_short:{days}"
-    if not _stream_complete(window, activities):
+    if not audit_streams_complete(window, activities, ignore_case=True):
         return [], "collector_partial"
 
     unreadable = _might_have_malformed_rows(window, activities)

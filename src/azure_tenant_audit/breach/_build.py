@@ -1,6 +1,8 @@
 """Shared helpers for breach rule modules: snapshot reads, window test and the finding builder."""
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -61,6 +63,46 @@ def covered_audit_interval(window: dict[str, Any]) -> tuple[datetime, datetime] 
 
 def audit_span_contains(start: datetime, end: datetime, *, rule_start: datetime, rule_end: datetime) -> bool:
     return start <= rule_start + AUDIT_SPAN_TOLERANCE and end + AUDIT_SPAN_TOLERANCE >= rule_end
+
+
+def audit_streams_complete(
+    window: dict[str, Any],
+    names: Iterable[str],
+    *,
+    ignore_case: bool = False,
+    allow_partial_window: bool = False,
+) -> bool:
+    """Check the rule's streams after its interval and malformed rows have been considered separately.
+
+    A different stream can account for a section-wide gap. Callers that already check retention and covered
+    bounds can also accept a partial window with no read error or truncation.
+    """
+    state = window.get("state")
+    streams = window.get("activities")
+    if state not in ("read", "partial") or not isinstance(streams, list) or not all(
+        isinstance(stream, dict) and isinstance(stream.get("activity"), str) for stream in streams
+    ):
+        return False
+
+    def key(name: str) -> str:
+        return name.casefold() if ignore_case else name
+
+    expected = Counter(key(name) for name in names)
+    selected = [(name, stream) for stream in streams if (name := key(stream["activity"])) in expected]
+    if Counter(name for name, _ in selected) != expected:
+        return False
+
+    def incomplete(stream: dict[str, Any]) -> bool:
+        return stream.get("status") != "ok" or stream.get("collection_truncated", False) is not False
+
+    if any(incomplete(stream) for _, stream in selected):
+        return False
+    cut = window.get("collection_truncated", False)
+    if not isinstance(cut, bool) or (cut and not any(stream.get("collection_truncated") is True for stream in streams)):
+        return False
+    return ((state == "read" or allow_partial_window) and not window.get("error_class")) or any(
+        incomplete(stream) for stream in streams
+    )
 
 
 def finding(
