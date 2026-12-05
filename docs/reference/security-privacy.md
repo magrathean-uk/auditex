@@ -75,6 +75,19 @@ Conditional Access policy display names in `scope_post_check` are retained as
 tenant configuration metadata, with e-mail local parts masked, as specified in
 the output contract. Administrators can put personal names in those labels;
 assessment bundles containing them remain confidential.
+The breach-sweep Conditional Access update stream adds one filtered GET to the existing `AuditLog.Read.All`
+directory audit read. Graph returns old and new policy JSON. Before writing the audit event, Auditex retains the
+event ID, time, activity, category and result, plus the policy ID and excluded user, group and role IDs on each side.
+The ordinary directory audit sample and offline replay apply the same projection. Actor details, display names,
+raw policy JSON and other policy settings are discarded. An unreadable diff keeps its `unparsable` state and the
+policy ID when available. Every ID is tenant metadata and belongs in confidential evidence.
+
+The application-consent and federated credential streams use the same existing `AuditLog.Read.All` GET.
+Consent events keep the app ID when supplied, the client service principal ID and permission names.
+Federated credential changes keep the target ID, old credential IDs, and the current credential IDs and
+issuer hosts needed to check for additions. The ordinary audit sample and offline replay apply the same projection.
+The projection discards actor and target names, original values, issuer paths, subjects, claims expressions and
+secret material. An unreadable diff retains its `unparsable` marker.
 The identity collector's user inventory selects `onPremisesImmutableId`, so raw
 `identity.users` chunks hold it for every returned user, up to the 250,000-user
 safety ceiling. Previously only the hybrid collector's first 100 sampled users

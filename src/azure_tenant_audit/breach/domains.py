@@ -15,7 +15,17 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from . import register
-from ._build import finding, parse_time, records, within_window
+from ._build import (
+    audit_bounds,
+    audit_retention,
+    audit_span_contains,
+    audit_window_record,
+    covered_audit_interval,
+    finding,
+    parse_time,
+    records,
+    within_window,
+)
 
 SECTION = "breach_audit_events"
 FEDERATION_CHANGED = "breach.domain_federation_changed"
@@ -30,14 +40,6 @@ _RULES = {
     FEDERATION_CHANGED: ("federation", "high", "Domain federation or authentication settings were changed"),
     ADDED_RECENT: ("added", "medium", "A domain was added or verified"),
 }
-# A window read a little under its requested length (second truncation, clock skew) is not a short span.
-_SPAN_TOLERANCE_SECONDS = 3600
-# Entra Free keeps directory audits 7 days; a record that does not say is judged on that, never on 30.
-_DEFAULT_RETENTION = 7
-
-
-def _window_record(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
-    return next((row for row in rows if row.get("kind") == "breach_audit_window"), None)
 
 
 def _read_activities(window: dict[str, Any], rule_id: str) -> list[dict[str, Any]]:
@@ -52,11 +54,6 @@ def _stream_names(window: dict[str, Any], rule_id: str) -> set[str]:
     return {str(item.get("activity")) for item in _read_activities(window, rule_id)}
 
 
-def _bounds(window: dict[str, Any]) -> tuple[datetime, datetime] | None:
-    start, end = parse_time(window.get("window_start")), parse_time(window.get("window_end"))
-    return None if start is None or end is None or start >= end else (start, end)
-
-
 def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     """Rule id to the reason it was not assessed; a rule that is absent from the result was assessed.
 
@@ -65,12 +62,12 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     empty or misspelled list) is not a clean read.
     """
     rows = records(snapshot, SECTION)
-    window = _window_record(rows) if rows is not None else None
+    window = audit_window_record(rows) if rows is not None else None
     if window is None:
         return {rule_id: "section_absent" for rule_id in ACTIVITIES}
     if window.get("state") == "not_assessed":
         return {rule_id: str(window.get("reason") or "not_assessed") for rule_id in ACTIVITIES}
-    if _bounds(window) is None:
+    if audit_bounds(window) is None:
         return {rule_id: "invalid_window" for rule_id in ACTIVITIES}
     if window.get("covered_start") is not None and parse_time(window.get("covered_start")) is None:
         # A covered start the collector would never write: what the read covered cannot be told.
@@ -85,11 +82,6 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     return found
 
 
-def _retention(window: dict[str, Any]) -> int:
-    value = window.get("retention_days")
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else _DEFAULT_RETENTION
-
-
 def _short_span(window: dict[str, Any], *, window_days: int, now: datetime | None) -> int | None:
     """Whole days of the rule interval the read covered when it covered less than all of it; None when it covered all.
 
@@ -98,15 +90,13 @@ def _short_span(window: dict[str, Any], *, window_days: int, now: datetime | Non
     ``covered_start``, ``window_start`` and ``window_end`` minus the retention: a record that claims more than the log
     keeps, or that names no covered start, is judged on what the log could hold, whatever wrote the record.
     """
-    bounds = _bounds(window)
-    if bounds is None:
+    interval = covered_audit_interval(window)
+    if interval is None:
         return 0
-    start, end = bounds
-    covered = max(parse_time(window.get("covered_start")) or start, start, end - timedelta(days=_retention(window)))
+    covered, end = interval
     eval_end = now or end
     rule_start = eval_end - timedelta(days=window_days)
-    tolerance = timedelta(seconds=_SPAN_TOLERANCE_SECONDS)
-    if covered <= rule_start + tolerance and end + tolerance >= eval_end:
+    if audit_span_contains(covered, end, rule_start=rule_start, rule_end=eval_end):
         return None
     overlap = min(end, eval_end) - max(covered, rule_start)
     return max(int(overlap.total_seconds() // 86400), 0)
@@ -131,11 +121,11 @@ def partials(snapshot: dict[str, Any], *, window_days: int, now: datetime | None
     ``read`` that names an error for no reason above.
     """
     rows = records(snapshot, SECTION)
-    window = _window_record(rows) if rows is not None else None
+    window = audit_window_record(rows) if rows is not None else None
     if window is None:
         return {}
     skipped = gaps(snapshot)
-    retention = _retention(window)
+    retention = audit_retention(window)
     short = _short_span(window, window_days=window_days, now=now)
     found: dict[str, str] = {}
     for rule_id in ACTIVITIES:

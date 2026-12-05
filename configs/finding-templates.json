@@ -1568,7 +1568,14 @@
     "control_ids": [
       "AUDITEX-BREACH-CA-EXCLUSION-RECENT"
     ],
-    "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals."
+    "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals.",
+    "severity_variants": {
+      "high": {
+        "description": "A successful directory audit event shows that an exclusion was added within the breach window. The enforced Conditional Access policy still excludes that principal, who is outside the emergency-access list.",
+        "impact": "The added exclusion lets the principal bypass the grant requirements or block enforced by this policy.",
+        "remediation": "Review the audit event for the change and confirm the exclusion was authorised. Remove any unauthorised exclusion and review the principal's sign-ins since the change."
+      }
+    }
   },
   "breach.first_party_sp_credential": {
     "risk_rating": "high",
@@ -1639,5 +1646,33 @@
       "AUDITEX-BREACH-PARTNER-ADDED"
     ],
     "expected_value": "Partner additions in the breach window are authorised."
+  },
+  "breach.consent_granted_recent": {
+    "risk_rating": "high",
+    "description": "A successful Entra audit event records application consent inside the breach window. Grants with high-risk permissions are high severity. Other grants are medium severity.",
+    "impact": "An application can access tenant resources under the granted permissions. Broad permissions can expose mail, files or directory data.",
+    "remediation": "Confirm the consent and permission names against the approved application inventory. Review activity and revoke any unauthorised grant.",
+    "references": [
+      "https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/app-perms-audit-logs",
+      "MITRE ATT&CK T1528 Steal Application Access Token"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-CONSENT-GRANTED-RECENT"
+    ],
+    "expected_value": "App consents inside the breach window are approved and use the minimum permissions required."
+  },
+  "breach.federated_credential_added": {
+    "risk_rating": "high",
+    "description": "A successful Entra application or service principal update added a federated identity credential inside the breach window.",
+    "impact": "The credential lets an external workload authenticate as the application. An unapproved trust on a privileged application can expose its directory roles or application permissions.",
+    "remediation": "Confirm the credential ID and issuer host with the workload owner. Review the principal's privileges and remove any unapproved credential.",
+    "references": [
+      "https://learn.microsoft.com/en-us/graph/api/resources/federatedidentitycredential",
+      "MITRE ATT&CK T1098.001 Additional Cloud Credentials"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-FEDERATED-CREDENTIAL-ADDED"
+    ],
+    "expected_value": "Federated identity credentials are added only for approved workload trusts."
   }
 }

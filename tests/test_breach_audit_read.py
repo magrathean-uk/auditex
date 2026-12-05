@@ -11,6 +11,7 @@ from azure_tenant_audit.collectors import security
 from azure_tenant_audit.collectors.security import SecurityCollector
 from azure_tenant_audit.graph import GraphError
 from azure_tenant_audit.normalize import build_normalized_snapshot
+from azure_tenant_audit.output import AuditWriter
 
 DOMAIN_EVENT = {
     "id": "Directory_evt-1",
@@ -83,18 +84,23 @@ def test_breach_sweep_reads_premium_retention_without_licensing_collector(plan: 
 
 def test_pinned_activity_strings_and_one_filtered_get_each() -> None:
     # Reference: https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
-    assert security.BREACH_AUDIT_ACTIVITIES == (
+    pinned = {
         "Add unverified domain",
         "Add verified domain",
         "Verify domain",
         "Set domain authentication",
         "Set federation settings on domain",
         "Add partner to company",
-    )
+        "Update conditional access policy",
+        "Consent to application",
+        "Update application",
+        "Update service principal",
+    }
+    assert pinned <= set(security.BREACH_AUDIT_ACTIVITIES)
     client = _AuditClient()
     result = _run(client, since="2026-11-01T00:00:00Z", until="2026-11-29T00:00:00Z")
 
-    assert len(client.filters) == 6
+    assert len(client.filters) == 10
     for name, flt in zip(security.BREACH_AUDIT_ACTIVITIES, client.filters, strict=True):
         assert f"activityDisplayName eq '{name}'" in flt
         assert "activityDateTime ge 2026-11-01T00:00:00Z" in flt and "activityDateTime le 2026-11-29T00:00:00Z" in flt
@@ -102,6 +108,77 @@ def test_pinned_activity_strings_and_one_filtered_get_each() -> None:
     assert (section["window_start"], section["window_end"]) == ("2026-11-01T00:00:00Z", "2026-11-29T00:00:00Z")
     assert section["collection_truncated"] is False
     assert [row["name"] for row in result.coverage if row["name"] == "breachAudits"] == ["breachAudits"]
+
+
+@pytest.mark.parametrize("parseable", [True, False])
+def test_ca_audit_values_are_projected_before_live_or_offline_storage(tmp_path: Path, parseable: bool) -> None:
+    activity = "Update conditional access policy"
+    policy_id = "00000000-0000-0000-0000-0000000000a1"
+    old_id = "00000000-0000-0000-0000-0000000000b1"
+    group_id = "00000000-0000-0000-0000-0000000000b2"
+    role_id = "00000000-0000-0000-0000-0000000000b3"
+    policy = {
+        "id": policy_id, "displayName": "Private policy title" * 30,
+        "conditions": {"users": {"excludeUsers": [old_id], "excludeGroups": [], "excludeRoles": []}},
+        "grantControls": {"termsOfUse": ["private grant configuration"]},
+    }
+    old = json.dumps(policy)
+    policy["conditions"]["users"].update(excludeGroups=[group_id], excludeRoles=[role_id])
+    event = {
+        "id": "Directory_CA_event", "activityDateTime": "2026-11-20T10:00:00Z",
+        "activityDisplayName": "Update Conditional Access policy", "category": "Policy", "result": "success",
+        "initiatedBy": {"user": {"id": "actor-id", "displayName": "Private actor name"}},
+        "targetResources": [{
+            "id": policy_id, "displayName": "Private target name",
+            "modifiedProperties": [
+                {"displayName": "ConditionalAccessPolicy", "oldValue": old if parseable else "private malformed text",
+                 "newValue": json.dumps(policy)},
+                {"displayName": "Unrelated property", "newValue": "private other value"},
+            ],
+        }],
+    }
+
+    class Client(_AuditClient):
+        def get_all(self, path, params=None):  # noqa: ANN001
+            query = (params or {}).get("$filter", "")
+            if path == "/auditLogs/directoryAudits" and ("activityDisplayName" not in query or f"activityDisplayName eq '{activity}'" in query):
+                return [event]
+            return []
+
+    collected = _run(Client(), since="2026-10-30T00:00:00Z", until="2026-11-29T00:00:00Z", entra_retention_days=30)
+    section = collected.payload["breachAudits"]
+    kept, = section["value"]
+    expected = ({"state": "read", "old_excluded_ids": [old_id], "new_excluded_ids": [old_id, group_id, role_id]}
+                if parseable else {"state": "unparsable"})
+    assert kept == {
+        "id": "Directory_CA_event", "activityDateTime": "2026-11-20T10:00:00Z",
+        "activityDisplayName": "Update conditional access policy", "category": "Policy", "result": "success",
+        "targetResources": [{"id": policy_id, "ca_exclusion_diff": expected}],
+    }
+    assert breach.sanitise_audit_row(kept) == kept
+    writer = AuditWriter(tmp_path, "ci", run_name="ca-live")
+    raw = writer.write_raw("security", collected.payload)
+    chunk = writer.write_chunk_records("security", "directoryAudits", 1, [event])
+    assert json.loads(raw.read_text(encoding="utf-8"))["directoryAudits"]["value"] == [kept]
+    assert json.loads(chunk.read_text(encoding="utf-8")) == kept
+
+    # Replaying Graph-shaped evidence must also minimise the ordinary directory sample, which can contain the same event.
+    sample_path = tmp_path / "ca.json"
+    sample_path.write_text(json.dumps({"security": {"breachAudits": {**section, "value": [event]},
+                                                  "directoryAudits": {"value": [event]}}}), encoding="utf-8")
+    assert cli.main(["--tenant-name", "ci", "--offline", "--sample", str(sample_path), "--as-of", "2026-11-29",
+                     "--run-name", "ca", "--out", str(tmp_path)]) == 0
+    run = tmp_path / "ci-ca"
+    normal = json.loads((run / "normalized" / "breach_audit_events.json").read_text(encoding="utf-8"))
+    row = next(r for r in normal["records"] if r["kind"] == "breach_audit_event")
+    assert row["ca_exclusion_diffs"] == [{**expected, "policy_id": policy_id}]
+    assert "modified_properties" not in row
+    for path in (raw, chunk, run / "raw/sample_input.json", run / "normalized/breach_audit_events.json",
+                 run / "normalized/security_directory_audit_events.json"):
+        contents = path.read_text(encoding="utf-8")
+        for text in ("Private policy title", "Private actor name", "Private target name", "Unrelated property",
+                     "private grant configuration", "private other value", "private malformed text", "oldValue", "newValue"):
+            assert text not in contents
 
 
 def test_default_window_is_breach_window_days_before_now() -> None:
@@ -343,12 +420,12 @@ def test_a_live_stream_with_a_non_list_value_is_a_failed_stream_and_id_less_rows
     client = _AuditClient()
     client_rows = client.get_all
     client.get_all = lambda path, params=None: [*client_rows(path, params), {"activityDisplayName": "no id"}]  # noqa: E731
-    result = _run(client, entra_retention_days=30)
+    result = _run(client, entra_retention_days=30, breach_audit_activities=["Consent to application", "Update application"])
     section = result.payload["breachAudits"]
     assert "leaked.admin" not in json.dumps(section)
     first = section["activities"][0]
     assert (first["status"], first["error_class"]) == ("failed", "malformed_response")
-    assert section["malformed_rows"] == 5  # one id-less row from each of the five list-shaped streams
+    assert section["malformed_rows"] == 1
     assert result.status == "ok" and next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "partial"
 
 

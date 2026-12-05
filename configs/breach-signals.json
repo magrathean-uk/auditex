@@ -11,7 +11,8 @@
       "rule_ids": [
         "breach.first_party_sp_credential",
         "breach.sp_credential_added",
-        "breach.privileged_app_credential_added"
+        "breach.privileged_app_credential_added",
+        "breach.federated_credential_added"
       ],
       "planned_rule_ids": [],
       "supporting_rule_ids": [],
@@ -20,14 +21,19 @@
         "service_principal_credential_objects",
         "service_principals",
         "application_consents",
-        "role_assignments"
+        "role_assignments",
+        "breach_audit_events"
       ],
       "parameters": {
         "microsoft_tenant_ids": [
           "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
           "72f988bf-86f1-41af-91ab-2d7cd011db47"
         ],
-        "first_party_exceptions": []
+        "first_party_exceptions": [],
+        "audit_activities": [
+          "Update application",
+          "Update service principal"
+        ]
       }
     },
     {
@@ -36,19 +42,23 @@
       "title": "High-scope OAuth consent to an unverified application",
       "wave": 1,
       "rule_ids": [
-        "breach.unverified_app_high_scope_consent"
-      ],
-      "planned_rule_ids": [
+        "breach.unverified_app_high_scope_consent",
         "breach.consent_granted_recent"
       ],
+      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "app_consent.high_privilege"
       ],
       "required_sections": [
         "application_consents",
-        "service_principals"
+        "service_principals",
+        "breach_audit_events"
       ],
-      "parameters": {}
+      "parameters": {
+        "audit_activities": [
+          "Consent to application"
+        ]
+      }
     },
     {
       "id": "m365.mail_forwarding_rule",
@@ -117,7 +127,11 @@
         "conditional_access_graph",
         "break_glass_assessment"
       ],
-      "parameters": {}
+      "parameters": {
+        "audit_activities": [
+          "Update conditional access policy"
+        ]
+      }
     },
     {
       "id": "m365.partner_relationship",

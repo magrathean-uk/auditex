@@ -35,7 +35,12 @@
         "gap:m365.ca_exclusion",
         "single:m365.partner_relationship",
         "trap:existing_partner",
-        "gap:m365.partner_relationship"
+        "gap:m365.partner_relationship",
+        "trap:old_ca_exclusion",
+        "trap:unparsable_ca_exclusion",
+        "trap:old_consent",
+        "trap:app_certificate_update",
+        "trap:federated_credential_removed"
       ]
     },
     {

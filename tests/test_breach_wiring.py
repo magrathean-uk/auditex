@@ -35,10 +35,16 @@ def test_audit_activities_come_from_the_catalogue_only() -> None:
         "Add unverified domain", "Add verified domain", "Verify domain",
         "Set domain authentication", "Set federation settings on domain",
     )
+    credentials = ("Update application", "Update service principal")
+    consent = ("Consent to application",)
+    ca = ("Update conditional access policy",)
     partners = ("Add partner to company",)
     assert tuple(signals["m365.domain_federation"]["parameters"]["audit_activities"]) == domains
     assert tuple(signals["m365.partner_relationship"]["parameters"]["audit_activities"]) == partners
-    assert breach.audit_activities("m365") == security.BREACH_AUDIT_ACTIVITIES == domains + partners
+    assert tuple(signals["m365.app_credential"]["parameters"]["audit_activities"]) == credentials
+    assert tuple(signals["m365.consent_grant"]["parameters"]["audit_activities"]) == consent
+    assert tuple(signals["m365.ca_exclusion"]["parameters"]["audit_activities"]) == ca
+    assert breach.audit_activities("m365") == security.BREACH_AUDIT_ACTIVITIES == credentials + consent + domains + ca + partners
 
 
 def test_breach_audit_events_is_a_known_section_and_an_empty_registry_is_silent() -> None:

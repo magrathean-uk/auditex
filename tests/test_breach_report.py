@@ -58,25 +58,29 @@ def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it()
     clear = build_breach_sweep(findings=[], **kwargs)
     assert {row["id"] for row in clear["signals"]} == {s["id"] for s in breach.catalogue("m365")}
     states = _signals(clear)
-    assert states["m365.app_credential"]["status"] == "clear"
-    # The two audit-backed signals need a saved audit read. Sync still only maps supporting rules.
+    # Each active audit-backed signal needs a saved audit read.
+    assert states["m365.app_credential"]["reason"] == "section_absent"
+    assert states["m365.consent_grant"]["reason"] == "section_absent"
     assert states["m365.domain_federation"]["reason"] == "section_absent"
     assert states["m365.partner_relationship"]["reason"] == "section_absent"
     assert states["m365.cross_tenant_sync"]["reason"] == "wave_2_planned"
-    assert clear["counts"] == {"found": 0, "clear": 4, "partial": 0, "not_assessed": 3}
+    assert clear["counts"] == {"found": 0, "clear": 2, "partial": 0, "not_assessed": 5}
 
     found = build_breach_sweep(findings=[_finding("breach.sp_credential_added")], **kwargs)
     row = _signals(found)["m365.app_credential"]
     assert (row["status"], row["finding_ids"], row["finding_count"]) == ("found", ["breach.sp_credential_added:x"], 1)
 
-    waived = build_breach_sweep(findings=[_finding("breach.sp_credential_added", "accepted_risk")], **kwargs)
+    covered = {**kwargs, "normalized_snapshot": _application_audit_snapshot(), "now": AS_OF}
+    waived = build_breach_sweep(findings=[_finding("breach.sp_credential_added", "accepted_risk")], **covered)
     assert _signals(waived)["m365.app_credential"]["status"] == "clear"
 
 
 def test_missing_or_incomplete_evidence_is_never_clear() -> None:
-    def state(ledger: list[dict], snapshot: dict = M365_SNAPSHOT) -> dict:
+    audit_snapshot = _application_audit_snapshot()
+
+    def state(ledger: list[dict], snapshot: dict = audit_snapshot) -> dict:
         block = build_breach_sweep(
-            provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger
+            provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger, now=AS_OF
         )
         return _signals(block)["m365.consent_grant"]
 
@@ -87,7 +91,7 @@ def test_missing_or_incomplete_evidence_is_never_clear() -> None:
     partial = state(_ledger(*M365_COLLECTORS, app_consent="partial_success"))
     assert (partial["status"], partial["reason"]) == ("partial", "collector_partial:app_consent")
     # An empty section is not written to a snapshot: a collector that finished in full read it, empty.
-    assert state(_ledger(*M365_COLLECTORS), {k: v for k, v in M365_SNAPSHOT.items() if k != "service_principals"})[
+    assert state(_ledger(*M365_COLLECTORS), {k: v for k, v in audit_snapshot.items() if k != "service_principals"})[
         "status"] == "clear"
     # With no ledger at all an absent section proves nothing.
     absent = build_breach_sweep(provider="m365", findings=[], normalized_snapshot={}, coverage_ledger=[])
@@ -124,6 +128,11 @@ def _window(*, days: int = 30, retention: int | None = 30, state: str = "read", 
     if retention:
         record["retention_days"] = retention
     return record
+
+
+def _application_audit_snapshot() -> dict:
+    stream_names = ["Consent to application", "Update application", "Update service principal"]
+    return {**M365_SNAPSHOT, "breach_audit_events": _section(_window(streams=stream_names))}
 
 
 def _m365_domains(window: dict, ledger: list[dict] | None = None, now: datetime = AS_OF) -> dict:
@@ -253,7 +262,8 @@ def test_mail_ca_and_consent_gaps_are_not_assessed_and_an_empty_read_is_clear() 
     grant = {"source_name": "oauth2PermissionGrants", "service_principal_id": "s", "scope": "Mail.Send"}
     snapshot = {**M365_SNAPSHOT, "application_consents": _section(grant)}
     rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger))
-    assert (rows["m365.consent_grant"]["status"], rows["m365.consent_grant"]["reason"]) == ("not_assessed", "own_tenant_unknown")
+    assert (rows["m365.consent_grant"]["status"], rows["m365.consent_grant"]["reason"]) == ("not_assessed", "section_absent")
+    assert "breach.unverified_app_high_scope_consent:own_tenant_unknown" in rows["m365.consent_grant"]["limits"]
 
     # Sections a real run leaves out when empty (no inbox rule, no Conditional Access policy) read clear on a complete ledger.
     bare = {"breach_audit_events": _section(_window())}

@@ -78,8 +78,8 @@ def test_labels_name_the_planted_objects(tmp_path: Path) -> None:
         if kind == "trap":
             assert [row["trap"] for row in labels["traps"]] == [rest] and not labels["plants"]
         if kind in ("single", "pair"):
-            planted = [row["signal"] for row in labels["plants"] + labels["stubs"]]
-            assert sorted(planted) == sorted(rest.split("+"))
+            planted = {row["signal"] for row in labels["plants"] + labels["stubs"]}
+            assert planted == set(rest.split("+"))
         if kind == "gap":
             assert [row["signal"] for row in labels["gaps"]] == [rest]
             assert labels["gaps"][0]["reason"].split(":")[0] in {
@@ -110,10 +110,15 @@ def test_recent_evidence_sits_inside_the_window_and_clean_has_none(tmp_path: Pat
         if variant.startswith("gap:"):
             continue  # a gap removes or blocks sections on purpose
         stamps = in_window(_read(out / f"t{index:05d}" / "sample.json"))
+        if variant == "trap:old_consent":
+            assert len(stamps) == 1 and stamps[0] < start
+            continue
         assert all(start < stamp <= as_of for stamp in stamps), variant
         assert bool(stamps) == variant.startswith((
             "single:m365.domain", "single:m365.ca", "single:m365.partner_relationship",
             "trap:breakglass", "trap:existing_partner", "pair:",
+            "trap:old_ca_exclusion", "trap:unparsable_ca_exclusion", "single:m365.consent",
+            "single:m365.app_credential", "trap:app_certificate_update", "trap:federated_credential_removed",
         )), variant
     assert not in_window(_read(out / "t00000" / "sample.json"))
 
@@ -148,6 +153,7 @@ def _check_replay(out: Path, run: Path) -> None:
         "single:m365.mail_forwarding_rule", "single:m365.domain_federation", "single:m365.ca_exclusion",
         "gap:m365.domain_federation", "gap:m365.mail_forwarding_rule", "pair:m365.consent_grant+m365.domain_federation",
         "single:m365.partner_relationship", "trap:existing_partner", "gap:m365.partner_relationship",
+        "trap:old_consent", "trap:app_certificate_update", "trap:federated_credential_removed",
     ],
 )
 def test_samples_replay_to_a_valid_bundle(tmp_path: Path, variant: str) -> None:
@@ -172,6 +178,8 @@ def test_the_audit_section_is_the_collectors_shape_with_allowlisted_rows(tmp_pat
     assert [(row["activity"], row["status"]) for row in section["activities"]] == [
         ("Add unverified domain", "ok"), ("Add verified domain", "ok"), ("Verify domain", "ok"),
         ("Set domain authentication", "ok"), ("Set federation settings on domain", "ok"), ("Add partner to company", "ok"),
+        ("Update conditional access policy", "ok"), ("Consent to application", "ok"),
+        ("Update application", "ok"), ("Update service principal", "ok"),
     ]
     for row in section["value"]:
         assert set(row) <= {"id", "activityDateTime", "activityDisplayName", "category", "result", "initiatedBy", "targetResources"}

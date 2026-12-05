@@ -63,9 +63,20 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
     assert report["ok"] is True
     assert totals["found_rate"] == 1.0 and totals["found"] == totals["planted"] and totals["missed"] == 0
     assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == totals["gap_mismatches"] == 0
-    assert totals["by_kind"] == {"clean": 2, "gap": 6, "single": 10, "trap": 5}
-    assert set(report["signals"]) == ASSESSED_SIGNALS
-    assert all(row["planted"] == row["found"] == 1 and row["missed"] == 0 for row in report["signals"].values())
+    assert totals["by_kind"] == {"clean": 2, "gap": 6, "single": 10, "trap": 7}
+    assert {signal: row["planted"] for signal, row in report["signals"].items()} == {
+        "m365.app_credential": 3,
+        "m365.consent_grant": 3,
+        "m365.mail_forwarding_rule": 1,
+        "m365.domain_federation": 1,
+        "m365.ca_exclusion": 3,
+        "m365.partner_relationship": 1,
+        "gws.dwd_client": 1,
+        "gws.oauth_scope": 1,
+        "gws.gmail_forwarding_filter": 1,
+        "gws.super_admin": 1,
+    }
+    assert all(row["missed"] == 0 and row["found_rate"] == 1.0 for row in report["signals"].values())
     assert report["gaps"]["m365.partner_relationship"] == {"not_assessed": 2}
     assert report["traps"]["existing_partner"] == {"tenants": 1, "false_alarms": 0}
     assert report["gaps"] and all(set(reads) <= {"partial", "not_assessed"} for reads in report["gaps"].values())
@@ -113,6 +124,26 @@ def test_a_breach_finding_on_a_tenant_labelled_a_trap_is_a_false_alarm(tmp_path:
     assert code == 1 and report["totals"]["false_alarms"] == 1
     assert report["traps"] == {"verified_publisher_app": {"tenants": 1, "false_alarms": 1}}
     assert report["problems"]["false_alarms"][0]["signals"] == ["m365.consent_grant"]
+
+
+def test_ca_proof_rejects_the_wrong_severity_on_a_plant_and_a_trap() -> None:
+    signal = "m365.ca_exclusion"
+    rule = "breach.ca_exclusion_recent"
+    label = {"signal": signal, "rule_ids": [rule], "object_ids": ["policy-1"]}
+    finding = {"id": "breach:ca_exclusion_recent:policy-1", "rule_id": rule, "severity": "medium"}
+    block = {"signals": [{"id": signal, "provider": "m365", "wave": 1, "status": "found"}]}
+    run = {"valid": True, "findings": [finding], "block": block}
+    meta = {"provider": "m365", "variant": "single:m365.ca_exclusion"}
+    labels = {"breach_rule_ids": [rule], "plants": [{**label, "severity": "high"}]}
+    row = proof.score_tenant("sample", meta, labels, run, 0, {signal: [rule]})
+    assert row["plants"][0]["miss"] == ["no_cited_finding_at_expected_severity:high"]
+
+    finding["severity"] = "high"
+    meta["variant"] = "trap:old_ca_exclusion"
+    labels = {"breach_rule_ids": [rule], "traps": [{**label, "trap": "old_ca_exclusion", "expected_severity": "medium"}]}
+    row = proof.score_tenant("sample", meta, labels, run, 0, {signal: [rule]})
+    assert row["plants"][0]["miss"] == ["no_cited_finding_at_expected_severity:medium"]
+    assert row["false_alarms"] == [{"rule_ids": [rule], "signals": [signal]}]
 
 
 def test_a_gap_that_reads_clear_is_wrongly_clear(tmp_path: Path) -> None:

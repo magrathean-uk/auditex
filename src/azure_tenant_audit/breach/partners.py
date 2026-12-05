@@ -6,8 +6,15 @@ from datetime import datetime
 from typing import Any
 
 from . import register, register_coverage
-from ._build import finding, parse_time, records, within_window
-from .domains import _bounds, _short_span, _window_record
+from ._build import (
+    audit_bounds,
+    audit_window_record,
+    finding,
+    parse_time,
+    records,
+    within_window,
+)
+from .domains import _short_span
 
 RULE = "breach.partner_added_recent"
 SECTION = "breach_audit_events"
@@ -18,12 +25,12 @@ ACTIVITY = "Add partner to company"
 
 def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     rows = records(snapshot, SECTION)
-    window = _window_record(rows) if rows is not None else None
+    window = audit_window_record(rows) if rows is not None else None
     if window is None:
         return {RULE: "section_absent"}
     if window.get("state") == "not_assessed":
         return {RULE: str(window.get("reason") or "not_assessed")}
-    if _bounds(window) is None:
+    if audit_bounds(window) is None:
         return {RULE: "invalid_window"}
     if window.get("covered_start") is not None and parse_time(window.get("covered_start")) is None:
         return {RULE: "invalid_covered_start"}
@@ -63,7 +70,7 @@ def coverage(snapshot: dict[str, Any], *, window_days: int, now: datetime | None
     missing = gaps(snapshot)
     if missing:
         return missing, {}
-    window = _window_record(records(snapshot, SECTION) or [])
+    window = audit_window_record(records(snapshot, SECTION) or [])
     assert window is not None
     incomplete = _partials(snapshot, window)
     short = _short_span(window, window_days=window_days, now=now)

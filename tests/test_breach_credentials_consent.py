@@ -41,11 +41,12 @@ def _sp_cred(sp_id: str, owner: str, *, password=(), key=(), tags=(), app_id: st
 def test_the_rules_register_on_import_and_the_catalogue_names_them() -> None:
     names = {rule.__name__ for rule in breach._REGISTRY["m365"]}
     assert {"first_party_sp_credential", "sp_credential_added", "privileged_app_credential_added",
-            "unverified_app_high_scope_consent"} <= names
+            "unverified_app_high_scope_consent", "federated_credential_added", "consent_granted_recent"} <= names
     ids = {rule_id for signal in breach.catalogue("m365") if signal["id"] in (credentials.SIGNAL_ID, consent.SIGNAL_ID)
            for rule_id in signal["rule_ids"]}
     assert {"breach.first_party_sp_credential", "breach.sp_credential_added",
-            "breach.privileged_app_credential_added", "breach.unverified_app_high_scope_consent"} == ids
+            "breach.privileged_app_credential_added", "breach.unverified_app_high_scope_consent",
+            "breach.federated_credential_added", "breach.consent_granted_recent"} == ids
 
 
 def test_first_party_principal_credential_is_high_and_old_keys_are_not_new() -> None:

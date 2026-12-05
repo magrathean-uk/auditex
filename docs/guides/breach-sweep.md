@@ -26,7 +26,7 @@ Each signal has a `status`:
 | `found` | A breach rule of the signal raised a finding, listed in `finding_ids`. A waived finding no longer counts. |
 | `clear` | Everything the signal reads was collected completely and nothing was raised. |
 | `partial` | The signal was judged on less than was asked: a window longer than the log keeps, a missing or failed audit stream, a read cut at its cap, a collector that finished partially. `reason` says what. This is never "clear". |
-| `not_assessed` | The signal could not be judged: the collector did not run, was blocked or failed, the section or audit window is absent, or a rule could not tell (hidden inbox-rule state, no Conditional Access modified time, no own tenant for consents). `reason` says what. This is never "clear". |
+| `not_assessed` | The signal could not be judged: the collector did not run, was blocked or failed, the section or audit window is absent, the partner audit read was too short, or a rule could not tell (hidden inbox-rule state, no Conditional Access modified time, no own tenant for consents). `reason` says what. This is never "clear". |
 
 Each status comes from what the run recorded: the coverage ledger, the per-rule gaps and partials of the breach rules,
 and for Google Workspace the `google_breach_events` read state. A signal reads `clear` only when every section and
@@ -80,23 +80,31 @@ A run that never collected any breach evidence carries no block.
   latest event up to the as-of decides: a removal ends it, and the latest authorisation is the grant in force, judged on
   its own scopes only, so a removed or replaced broad grant never raises a later narrow one. Events after the as-of are
   ignored, so replaying the same bundle at the same as-of always gives the same answer.
-- **Conditional Access exclusions** are judged from `modifiedDateTime` in wave 1: any edit to a policy moves it, so a
-  recent edit with an old exclusion matches. That is why it is a medium finding.
-- **Planned signals** (partner relationships, cross-tenant sync) read `not_assessed` with `wave_2_planned`.
+- **Conditional Access exclusions** raise a medium finding when a recently edited enforced policy has a current
+  non-emergency exclusion. The finding rises to high when a complete audit read confirms a successful in-window
+  update added a principal the policy still excludes.
+- **Application consent and federated credentials (Microsoft 365)** use directory audit changes. Recent successful
+  consents are high for high-risk permissions and medium for other permissions. Recent federated credential
+  additions are high for principals with known tier-0 privileges and medium otherwise.
+- **Partner relationships** raise a high finding for a successful `Add partner to company` event inside the window.
+  A short audit read without an observed addition leaves the signal `not_assessed`. Saved service-provider
+  configurations appear as context. An active GDAP or DAP grant requires separate confirmation.
+- **Cross-tenant sync** remains planned and reads `not_assessed` with `wave_2_planned`.
 - Two existing grants are worth knowing: `admin.directory.user.security` is write-capable and the product calls only
   `tokens.list`; `MailboxSettings.Read` gives rule metadata, and keywords are reduced to counts before anything is written.
 
 ## Waivers
 
-Breach findings use stable ids, so a waiver clears a legitimate case for good (a planned credential rotation, an expected
-backup tool, a new IT administrator). The signal then reads `clear` or `found` on the remaining findings.
+Breach findings use stable ids, so a waiver can accept a legitimate case (a planned credential rotation, an expected
+backup tool, a new IT administrator). The report uses the remaining open findings and the recorded coverage to
+determine the signal's status.
 
 ## Synthetic proof
 
 `scripts/breach-proof.py` replays a generated synthetic corpus offline and scores each tenant against the generator's
 labels. A gap variant passes only when the named signal row exists in the sweep block and reads the labelled status
 and reason (`partial` or `not_assessed`); a missing row, `clear`, `found` or a different status or reason fails the
-proof as a gap mismatch. The earlier "236/236" figure (236 of 236 planted signals found, 109 gap reads reading partial
-or not assessed) is a historical measurement taken with the older scorer, which passed any gap whose status was not
-`clear`, so a deleted signal row could pass. It was not re-run against the whole corpus with the stricter scorer, and it
-does not prove that every unknown is handled.
+proof as a gap mismatch. The scorer also checks the severity and affected object where the label specifies them.
+For example, a recent edit to a Conditional Access policy with an old exclusion must still produce the medium
+finding. The earlier "236/236" figure (236 of 236 planted signals found, 109 gap reads reading partial or not assessed)
+is a historical result from a scorer that accepted a missing gap row.
