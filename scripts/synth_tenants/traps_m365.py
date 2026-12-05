@@ -22,7 +22,10 @@ from .m365 import (
 )
 from .plants_m365 import (
     HIGH_RISK_DELEGATED,
+    SYNC_RULE,
+    SYNC_SIGNAL,
     _partner,
+    add_sync_partner,
     ca_exclusion_change,
     consent_event,
     federated_credential,
@@ -139,6 +142,13 @@ def trap_federated_credential_removed(t: Tenant) -> None:
     federation_event(t, ACTIVITY_UPDATE_SP, ref.sp_id, [credential], [])
     _trap(t, "federated_credential_removed", "m365.app_credential", ["breach.federated_credential_added"], [credential["Id"]])
 
+
+def trap_cross_tenant_sync(t: Tenant) -> None:
+    disabled = add_sync_partner(t, "Inbound Synchronisation Disabled", allowed=False)
+    absent = add_sync_partner(t, "No Synchronisation Policy", status="resource_not_found")
+    _trap(t, "partner_sync_disabled_or_absent", SYNC_SIGNAL, [SYNC_RULE], [disabled, absent])
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "rotation": trap_rotation,
     "internal_forward": trap_internal_forward,
@@ -152,4 +162,5 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "old_consent": trap_old_consent,
     "app_certificate_update": trap_app_certificate_update,
     "federated_credential_removed": trap_federated_credential_removed,
+    "partner_sync_disabled_or_absent": trap_cross_tenant_sync,
 }

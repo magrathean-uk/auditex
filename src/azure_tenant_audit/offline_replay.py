@@ -31,6 +31,7 @@ from typing import Any
 
 from .collection_gaps import (
     REASON_DLP_LICENCE_NOT_DETECTED,
+    REASON_FANOUT_LIMIT,
     REASON_IPPS_SESSION_NOT_OPENED,
     REASON_OPERATOR_LIMIT,
     REASON_UNKNOWN,
@@ -39,6 +40,7 @@ from .collection_gaps import (
     TRUNCATION_ERROR_CLASS,
     section_was_cut,
 )
+from .collectors.cross_tenant_access import SYNC_PARTNER_LIMIT, SYNC_READ
 from .collectors.exchange_policy import DLP_READS, IPPS_OPERATIONS
 from .dns_lookup import (
     DNS_POSTURE_COLLECTORS,
@@ -211,12 +213,13 @@ def replay_coverage_rows(collector: str, payload: Mapping[str, Any]) -> list[dic
             continue
         if not failed and not cut:
             continue
-        limit = _positive_int(section.get("result_limit"))
+        sync_read = collector == "cross_tenant_access" and name == SYNC_READ
+        limit = SYNC_PARTNER_LIMIT if sync_read else _positive_int(section.get("result_limit"))
         row: dict[str, Any] = {
             "collector": collector,
             "type": OFFLINE_ROW_TYPE,
             "name": str(name),
-            "status": "failed" if failed else "partial",
+            "status": "failed" if failed and not sync_read else "partial",
             "item_count": _row_count(section),
             "result_limit": limit,
             "collection_truncated": bool(cut),
@@ -224,10 +227,13 @@ def replay_coverage_rows(collector: str, payload: Mapping[str, Any]) -> list[dic
             "error": str(error or error_class) if failed else None,
             "message": "Replayed from an offline sample that recorded this read as failed or cut short.",
         }
+        if sync_read:
+            row[SECTION_SCOPED] = True
         if error_class == DNS_RESOLVER_ERROR_CLASS and origin:
             row["doh_endpoint"] = origin
         if cut:
-            reason = str(section.get("truncation_reason") or (REASON_OPERATOR_LIMIT if limit else REASON_UNKNOWN))
+            reason = (REASON_FANOUT_LIMIT if sync_read else
+                      str(section.get("truncation_reason") or (REASON_OPERATOR_LIMIT if limit else REASON_UNKNOWN)))
             row["truncation_reason"] = reason
             if not failed:
                 row["error"] = (
@@ -240,4 +246,4 @@ def replay_coverage_rows(collector: str, payload: Mapping[str, Any]) -> list[dic
 
 def replay_collector_status(coverage_rows: list[dict[str, Any]]) -> str:
     """``ok`` for clean reads or explicit non-failing skips, else ``partial``."""
-    return "partial" if any(row.get("status") != "skipped" for row in coverage_rows) else "ok"
+    return "partial" if any(row.get("status") != "skipped" and not row.get(SECTION_SCOPED) for row in coverage_rows) else "ok"

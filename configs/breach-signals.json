@@ -158,19 +158,27 @@
       "provider": "m365",
       "title": "Inbound cross-tenant synchronisation allowed for a partner",
       "wave": 2,
-      "rule_ids": [],
-      "planned_rule_ids": [
+      "rule_ids": [
         "breach.cross_tenant_sync_inbound"
       ],
+      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "cross_tenant_access.auto_user_consent_inbound_enabled",
         "cross_tenant_access.partner_inbound_no_mfa"
       ],
       "required_sections": [
-        "cross_tenant_default_objects",
-        "cross_tenant_partner_objects"
+        "cross_tenant_sync_objects"
       ],
-      "parameters": {}
+      "parameters": {
+        "section_collectors": {
+          "cross_tenant_sync_objects": [
+            "cross_tenant_access"
+          ]
+        },
+        "audit_activities": [
+          "Add a partner to cross-tenant access setting"
+        ]
+      }
     },
     {
       "id": "gws.dwd_client",

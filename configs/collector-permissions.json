@@ -137,7 +137,7 @@
         "Global Reader",
         "Security Reader"
       ],
-      "notes": "Cross-tenant access settings are read via /policies/crossTenantAccessPolicy and surface default and partner-scoped trust posture."
+      "notes": "Cross-tenant access settings are read via /policies/crossTenantAccessPolicy and surface default and partner-scoped trust posture. The existing Policy.Read.All also reads the inbound user synchronisation permission at /policies/crossTenantAccessPolicy/partners/{id}/identitySynchronization for up to 100 configured partners."
     },
     "domains_hybrid": {
       "graph_scopes": [

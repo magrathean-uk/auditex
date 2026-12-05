@@ -91,6 +91,7 @@ def test_pinned_activity_strings_and_one_filtered_get_each() -> None:
         "Set domain authentication",
         "Set federation settings on domain",
         "Add partner to company",
+        "Add a partner to cross-tenant access setting",
         "Update conditional access policy",
         "Consent to application",
         "Update application",
@@ -100,7 +101,7 @@ def test_pinned_activity_strings_and_one_filtered_get_each() -> None:
     client = _AuditClient()
     result = _run(client, since="2026-11-01T00:00:00Z", until="2026-11-29T00:00:00Z")
 
-    assert len(client.filters) == 10
+    assert len(client.filters) == 11
     for name, flt in zip(security.BREACH_AUDIT_ACTIVITIES, client.filters, strict=True):
         assert f"activityDisplayName eq '{name}'" in flt
         assert "activityDateTime ge 2026-11-01T00:00:00Z" in flt and "activityDateTime le 2026-11-29T00:00:00Z" in flt

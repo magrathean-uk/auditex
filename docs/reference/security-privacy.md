@@ -49,6 +49,10 @@ metadata, OAuth grant metadata, sharing metadata (file and folder names, owners 
 the addresses a file is shared with), and audit-event metadata such as sign-in and
 activity records with their IP addresses, locations and device details.
 Treat every bundle as confidential.
+The cross-tenant access collector uses the existing `Policy.Read.All` permission to read inbound user synchronisation
+metadata for up to 100 partner tenants. It requests the partner tenant ID and inbound permission and retains those
+fields plus the read status. The filtered Entra partner-add event retains a validated new partner UUID for correlation.
+[Microsoft Graph permissions and request fields](https://learn.microsoft.com/en-us/graph/api/crosstenantidentitysyncpolicypartner-get?view=graph-rest-1.0)
 With the optional `Mail.ReadBasic.All` permission, `mailbox_forwarding` reads mailbox folder metadata
 (folder IDs and display names) for users whose inbox rules move mail, never a message or header. The
 permission itself also allows basic message properties (subject, sender, recipients, dates), which

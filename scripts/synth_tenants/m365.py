@@ -27,7 +27,7 @@ from .spec import Spec, Variant
 MICROSOFT_TENANT_IDS = ("f8cdef31-a31e-4b4a-93e4-5f571e91255a", "72f988bf-86f1-41af-91ab-2d7cd011db47")
 GRAPH_APP_ID = "00000003-0000-0000-c000-000000000000"
 
-# Wave 1 signals are planted for real; wave 2 signals have stubs that add context evidence only.
+# Signal variants grouped by the catalogue's rollout waves.
 WAVE1_SIGNALS = (
     "m365.app_credential",
     "m365.consent_grant",
@@ -79,9 +79,12 @@ ACTIVITY_UPDATE_CA = "Update conditional access policy"
 ACTIVITY_CONSENT = "Consent to application"
 ACTIVITY_UPDATE_APP = "Update application"
 ACTIVITY_UPDATE_SP = "Update service principal"
+# https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+ACTIVITY_ADD_SYNC_PARTNER = "Add a partner to cross-tenant access setting"
 # Pinned directory-audit activity names the collector reads, one stream each (configs/breach-signals.json).
 AUDIT_STREAMS = (ACTIVITY_ADD_DOMAIN, "Add verified domain", ACTIVITY_VERIFY_DOMAIN, ACTIVITY_SET_AUTH, ACTIVITY_SET_FEDERATION,
-                 "Add partner to company", ACTIVITY_UPDATE_CA, ACTIVITY_CONSENT, ACTIVITY_UPDATE_APP, ACTIVITY_UPDATE_SP)
+                 "Add partner to company", ACTIVITY_UPDATE_CA, ACTIVITY_CONSENT, ACTIVITY_UPDATE_APP, ACTIVITY_UPDATE_SP,
+                 ACTIVITY_ADD_SYNC_PARTNER)
 # Domain fixtures keep the collector's properties. Audit diffs also supply Graph's input to exercise replay minimisation.
 _AUDIT_VALUE_PROPERTIES = {"authenticationtype", "issueruri", "passivelogonuri", "activelogonuri", "federationbrandname",
                            "conditionalaccesspolicy", "consentaction.permissions", "federatedidentitycredentials"}
@@ -130,6 +133,7 @@ class Tenant:
     blocked_sections: list[tuple[str, str]] = field(default_factory=list)
     dropped_collectors: list[str] = field(default_factory=list)
     dropped_sections: list[tuple[str, str]] = field(default_factory=list)
+    partner_sync: list[dict[str, Any]] = field(default_factory=list)
     labels: Labels = field(default_factory=Labels)
     graph_sp_id: str = ""
     emergency_ids: list[str] = field(default_factory=list)
@@ -453,6 +457,11 @@ def render(t: Tenant) -> dict[str, Any]:
                 "automatic_user_consent_inbound_allowed": False, "automatic_user_consent_outbound_allowed": False,
             }]},
             "partnerConfigurations": {"value": t.partners},
+            "partnerIdentitySynchronization": {
+                "value": t.partner_sync,
+                "partner_count": len(t.partners),
+                "collection_truncated": False,
+            },
         },
         "security": {
             "directoryAudits": {"value": [_benign_audit(t)]},

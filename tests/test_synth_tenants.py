@@ -116,7 +116,7 @@ def test_recent_evidence_sits_inside_the_window_and_clean_has_none(tmp_path: Pat
         assert all(start < stamp <= as_of for stamp in stamps), variant
         assert bool(stamps) == variant.startswith((
             "single:m365.domain", "single:m365.ca", "single:m365.partner_relationship",
-            "trap:breakglass", "trap:existing_partner", "pair:",
+            "single:m365.cross_tenant_sync", "trap:breakglass", "trap:existing_partner", "pair:",
             "trap:old_ca_exclusion", "trap:unparsable_ca_exclusion", "single:m365.consent",
             "single:m365.app_credential", "trap:app_certificate_update", "trap:federated_credential_removed",
         )), variant
@@ -180,6 +180,7 @@ def test_the_audit_section_is_the_collectors_shape_with_allowlisted_rows(tmp_pat
         ("Set domain authentication", "ok"), ("Set federation settings on domain", "ok"), ("Add partner to company", "ok"),
         ("Update conditional access policy", "ok"), ("Consent to application", "ok"),
         ("Update application", "ok"), ("Update service principal", "ok"),
+        ("Add a partner to cross-tenant access setting", "ok"),
     ]
     for row in section["value"]:
         assert set(row) <= {"id", "activityDateTime", "activityDisplayName", "category", "result", "initiatedBy", "targetResources"}

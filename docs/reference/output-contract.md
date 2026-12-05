@@ -1478,6 +1478,29 @@ streams across the requested interval. Rule limits record `audit_span_short:<day
 `unparsable` as applicable. See the [Entra activity reference](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities#core-directory)
 and [Sentinel's federated credential audit query](https://github.com/Azure/Azure-Sentinel/blob/master/Hunting%20Queries/AuditLogs/ServicePrincipalFederatedIdentityCredentialAdded.yaml).
 
+The cross-tenant sync signal adds the Entra activity `Add a partner to cross-tenant access setting`.
+For that activity the raw projection keeps only the new `tenantId` property value when it is a valid tenant UUID.
+This value identifies the added partner even when the audit target has no resource ID. The normalised audit event
+exposes it as `modified_properties[].new_value`.
+[Entra audit activity reference](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities)
+
+### Inbound cross-tenant synchronisation
+
+| Artifact | Records and coverage |
+|---|---|
+| `normalized/cross_tenant_sync_objects.json` | One `cross_tenant_sync_read` row with `state`, `partner_count`, `collection_truncated` and a `reason` when incomplete. Each attempted partner has a `cross_tenant_sync_partner` row with its `tenant_id`, `read_status` and an `is_sync_allowed` boolean when read successfully. |
+
+The raw and replay section `cross_tenant_access.partnerIdentitySynchronization` carries `value`, `partner_count`,
+`collection_truncated` and an optional `error_class`. When cut it also records the `result_limit` and
+`truncation_reason` (`fanout_limit`). A complete partner list is required. The collector reads
+the first 100 distinct partner UUIDs in ascending order through
+`GET /policies/crossTenantAccessPolicy/partners/{id}/identitySynchronization` with the existing `Policy.Read.All`.
+The endpoint coverage row uses the same path template. A 404 records `resource_not_found` because Microsoft
+documents the response only for success. An unread row or a cut list gives `not_assessed` with a reason unless
+another listed partner's policy already proves a finding. Policy read gaps belong to this section. Bundles without
+this section remain valid.
+[Microsoft Graph v1.0 partner sync policy](https://learn.microsoft.com/en-us/graph/api/crosstenantidentitysyncpolicypartner-get?view=graph-rest-1.0)
+
 ### Collection limits and coverage gaps
 
 Compatibility notes for consumers of earlier bundles:

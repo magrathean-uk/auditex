@@ -1415,6 +1415,16 @@ def test_the_role_assignment_schedule_instance_read_is_scanned_and_reads_no_cont
     assert all(_content_reason(instances, params) is None for _, params in reads)
 
 
+def test_cross_tenant_partner_sync_is_scanned_as_a_metadata_read() -> None:
+    file = "src/azure_tenant_audit/collectors/cross_tenant_access.py"
+    reads, unresolved = _endpoints_in(_module_for(REPO_ROOT / file))
+    endpoint = "/policies/crossTenantAccessPolicy/partners/{id}/identitySynchronization"
+    params = [params for _, _, path, params in reads if api_inventory.endpoint_template(path)[0] == endpoint]
+    assert {"$select": "tenantId,userSyncInbound"} in params
+    assert all(_content_reason(endpoint, query) is None for query in params)
+    assert not unresolved
+
+
 def test_unresolved_requests_are_exactly_the_reviewed_ones() -> None:
     _, unresolved = _engine_endpoint_scan()
     assert {(file, qualname) for file, qualname, _, _ in unresolved} == set(_UNRESOLVED_REQUESTS)

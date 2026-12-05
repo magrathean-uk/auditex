@@ -15,6 +15,7 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 - Breach sweep detects recent application consents and federated identity credential additions in Entra audit logs.
   Saved evidence keeps application IDs, permission names, credential IDs and issuer hosts.
+- Breach sweep flags inbound user synchronisation for Entra partners and raises severity when audit evidence shows a recent addition.
 
 ### Changed
 

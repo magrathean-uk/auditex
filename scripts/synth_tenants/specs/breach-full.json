@@ -40,7 +40,10 @@
         "trap:unparsable_ca_exclusion",
         "trap:old_consent",
         "trap:app_certificate_update",
-        "trap:federated_credential_removed"
+        "trap:federated_credential_removed",
+        "single:m365.cross_tenant_sync",
+        "trap:partner_sync_disabled_or_absent",
+        "gap:m365.cross_tenant_sync"
       ]
     },
     {
