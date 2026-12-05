@@ -1568,7 +1568,14 @@
     "control_ids": [
       "AUDITEX-BREACH-CA-EXCLUSION-RECENT"
     ],
-    "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals."
+    "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals.",
+    "severity_variants": {
+      "high": {
+        "description": "A successful directory audit event shows that an exclusion was added within the breach window. The enforced Conditional Access policy still excludes that principal, who is outside the emergency-access list.",
+        "impact": "The added exclusion lets the principal bypass the grant requirements or block enforced by this policy.",
+        "remediation": "Review the audit event for the change and confirm the exclusion was authorised. Remove any unauthorised exclusion and review the principal's sign-ins since the change."
+      }
+    }
   },
   "breach.first_party_sp_credential": {
     "risk_rating": "high",
@@ -1625,5 +1632,89 @@
       "AUDITEX-BREACH-UNVERIFIED-APP-HIGH-SCOPE-CONSENT"
     ],
     "expected_value": "High-risk scopes are granted only to verified or first-party applications."
+  },
+  "breach.partner_added_recent": {
+    "risk_rating": "high",
+    "description": "A successful directory audit event records a partner added to the company inside the breach window.",
+    "impact": "An unexpected partner relationship may grant an outside organisation a path to manage tenant resources.",
+    "remediation": "Confirm the relationship and initiator with the tenant owner. Investigate and remove unauthorised access.",
+    "references": [
+      "Microsoft Entra audit log activity reference",
+      "MITRE ATT&CK T1098 Account Manipulation"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-PARTNER-ADDED"
+    ],
+    "expected_value": "Partner additions in the breach window are authorised."
+  },
+  "breach.consent_granted_recent": {
+    "risk_rating": "high",
+    "description": "A successful Entra audit event records application consent inside the breach window. Grants with high-risk permissions are high severity. Other grants are medium severity.",
+    "impact": "An application can access tenant resources under the granted permissions. Broad permissions can expose mail, files or directory data.",
+    "remediation": "Confirm the consent and permission names against the approved application inventory. Review activity and revoke any unauthorised grant.",
+    "references": [
+      "https://learn.microsoft.com/en-us/entra/identity/enterprise-apps/app-perms-audit-logs",
+      "MITRE ATT&CK T1528 Steal Application Access Token"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-CONSENT-GRANTED-RECENT"
+    ],
+    "expected_value": "App consents inside the breach window are approved and use the minimum permissions required."
+  },
+  "breach.federated_credential_added": {
+    "risk_rating": "high",
+    "description": "A successful Entra application or service principal update added a federated identity credential inside the breach window.",
+    "impact": "The credential lets an external workload authenticate as the application. An unapproved trust on a privileged application can expose its directory roles or application permissions.",
+    "remediation": "Confirm the credential ID and issuer host with the workload owner. Review the principal's privileges and remove any unapproved credential.",
+    "references": [
+      "https://learn.microsoft.com/en-us/graph/api/resources/federatedidentitycredential",
+      "MITRE ATT&CK T1098.001 Additional Cloud Credentials"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-FEDERATED-CREDENTIAL-ADDED"
+    ],
+    "expected_value": "Federated identity credentials are added only for approved workload trusts."
+  },
+  "breach.cross_tenant_sync_inbound": {
+    "risk_rating": "medium",
+    "description": "A partner's cross-tenant access policy allows inbound user synchronisation. Severity is high when a successful Entra audit event identifies the partner as added within the breach window.",
+    "impact": "An external tenant may provision and manage identities in this tenant when its synchronisation job is configured.",
+    "remediation": "Verify the partner tenant and authorisation for inbound user synchronisation. Review recent changes and waive approved partners by finding id.",
+    "references": [
+      "https://learn.microsoft.com/en-us/graph/api/crosstenantidentitysyncpolicypartner-get?view=graph-rest-1.0",
+      "https://learn.microsoft.com/en-us/entra/architecture/multi-tenant-common-considerations#monitor-your-multitenant-environment"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-CROSS-TENANT-SYNC-INBOUND"
+    ],
+    "expected_value": "Inbound synchronisation is allowed only for approved partner tenants."
+  },
+  "breach.federation_config_suspicious": {
+    "risk_rating": "high",
+    "description": "A federated domain's federation configuration has a second token-signing certificate that is not a rollover, or an issuer whose host does not belong to the sign-in host (the Golden SAML pattern).",
+    "impact": "Entra ID accepts tokens signed by either federation certificate, so whoever holds the second key, or controls the foreign issuer, can sign in as any user of the domain without a password or MFA.",
+    "remediation": "Confirm the domain's federation settings with the identity provider owner. If the certificate or issuer is not theirs, convert the domain to managed authentication or reset its federation settings, rotate the token-signing certificates, and review sign-ins for the domain. Waive a planned IdP move or early rollover by domain.",
+    "references": [
+      "Microsoft Graph internalDomainFederation resource",
+      "MITRE ATT&CK T1606.002 Forge Web Credentials: SAML Tokens",
+      "MITRE ATT&CK T1484.002 Trust Modification"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-FEDERATION-CONFIG-SUSPICIOUS"
+    ],
+    "expected_value": "Each federated domain has one signing certificate (or a same-subject rollover near expiry) and an issuer on the sign-in host."
+  },
+  "breach.inbox_rule_deletes_security_sender": {
+    "risk_rating": "high",
+    "description": "An enabled Exchange inbox rule deletes or hides mail from a security sender.",
+    "impact": "Rules that suppress security mail can hide alerts or notices that would prompt an account owner to investigate.",
+    "remediation": "Confirm the rule with the mailbox owner and investigate unexpected rules that suppress security mail.",
+    "references": [
+      "https://learn.microsoft.com/en-us/graph/api/resources/messageruleactions?view=graph-rest-1.0"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-INBOX-RULE-DELETES-SECURITY-SENDER"
+    ],
+    "expected_value": "Enabled inbox rules leave security mail visible to mailbox owners."
   }
 }

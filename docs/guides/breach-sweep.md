@@ -1,8 +1,8 @@
 # Breach sweep: was this tenant already compromised?
 
-The breach sweep answers one question per known compromise signal: found, clear, or not assessed. It is read-only. It
-adds no write to a tenant, reads no message body and no file content, and needs no scope the product does not already
-request.
+The breach sweep reports each compromise signal as found, clear, partial or not assessed. It makes read-only calls
+for audit events and configuration metadata. The federation configuration check uses the optional read-only
+`Domain-InternalFederation.Read.All` permission on Microsoft 365.
 
 ## Run it
 
@@ -26,10 +26,10 @@ Each signal has a `status`:
 | `found` | A breach rule of the signal raised a finding, listed in `finding_ids`. A waived finding no longer counts. |
 | `clear` | Everything the signal reads was collected completely and nothing was raised. |
 | `partial` | The signal was judged on less than was asked: a window longer than the log keeps, a missing or failed audit stream, a read cut at its cap, a collector that finished partially. `reason` says what. This is never "clear". |
-| `not_assessed` | The signal could not be judged: the collector did not run, was blocked or failed, the section or audit window is absent, or a rule could not tell (hidden inbox-rule state, no Conditional Access modified time, no own tenant for consents). `reason` says what. This is never "clear". |
+| `not_assessed` | The signal could not be judged: the collector did not run, was blocked or failed, the evidence or audit window is absent, or a required audit read was too short. `reason` says what. |
 
 Each status comes from what the run recorded: the coverage ledger, the per-rule gaps and partials of the breach rules,
-and for Google Workspace the `google_breach_events` read state. A signal reads `clear` only when every section and
+and for Google Workspace the `google_breach_events` and `google_token_authorize_events` read states. A signal reads `clear` only when every section and
 audit stream it needs was read in full for the window.
 
 Reasons: `collector_not_run`, `collector_blocked:<collector>`, `collector_failed:<collector>`,
@@ -49,8 +49,8 @@ A found signal keeps any gap in `limits`, so you see what the run could not read
 that the catalogue maps to a signal appear as `supporting_finding_ids`; they do not make the signal `found`, except for
 a signal with no breach rule of its own (the Gmail forwarding filter) and the Exchange mailbox-forwarding and
 transport-redirect rules on the mail signal (the signal's `found` parameter in the catalogue). When Gmail was read for
-the signed-in mailbox only, a hit there stays in `supporting_finding_ids` and the signal reads `not_assessed` with
-`subject_scoped`: one mailbox says nothing about the rest of the domain.
+the signed-in mailbox only, both Gmail signals read `not_assessed` with `subject_scoped`. A forwarding hit there
+appears in `supporting_finding_ids`.
 
 A run that never collected any breach evidence carries no block.
 
@@ -58,6 +58,10 @@ A run that never collected any breach evidence carries no block.
 
 - **Inbox rules** are read through Microsoft Graph as rule metadata only. Rules hidden through MAPI are not visible to
   Graph, so a clear mail signal cannot rule them out.
+- **Security-sender suppression** in Gmail filters and Exchange inbox rules requires a positive sender condition
+  matching a known security sender. Gmail domain and partial sender terms match against the candidate addresses.
+  The checks use only sender criteria and the rule action. Keyword-only and catch-all rules or filters without a
+  positive sender condition are outside this check, including filters with only sender exclusions.
 - **Exchange forwarding** (mailbox `ForwardingSmtpAddress` or `ForwardingAddress`, and transport rules that redirect,
   copy or blind-copy outside the accepted domains) comes from the `exchange_policy` collector. It runs only in app-only
   certificate mode with `Exchange.ManageAsApp` and Global Reader on the reader app, `pwsh` and the
@@ -66,13 +70,22 @@ A run that never collected any breach evidence carries no block.
 - **OAuth apps (Google)**: wave 1 checks unregistered (anonymous) OAuth clients only. Apps Script projects holding
   broad scopes are not checked yet, so the OAuth signal never reads `clear`: with nothing found it reads `partial` with
   `apps_script_not_assessed`, and a found signal lists that limit.
-- **Replay bounds** are compared exactly against the window ending at the run's as-of instant. A replayed Google read
-  that ends even a minute before the as-of, starts a minute inside the window, or reaches a minute past what Reports
-  keeps reads `partial`. Only a live run allows up to an hour between the end of its read and the report.
+- **OAuth token spread (Google)** raises a finding when five distinct users authorised a client outside the allow list
+  within the breach window.
+  The Reports read covers the window plus an hour, up to 180 days and 20,000 activities. A capped read or one with
+  unreadable events can still establish a finding once a client reaches the threshold. The count is a lower bound
+  and the signal records incomplete coverage. When no client reaches the threshold, the incomplete read stays partial.
+- **Replay bounds** for Google admin breach events are compared exactly against the window ending at the run's as-of
+  instant. Short or retention-limited bounds read `partial`. A live admin-event read allows up to an hour between
+  the end of its read and the report. The separate token authorisation check uses that hour of end-time tolerance
+  for both live and offline runs.
 - **Audit retention** bounds the history. The directory audit log keeps 7 days on Entra ID Free and 30 days on P1 and P2.
-  The Google Reports API keeps about 6 months. When a window is longer than what was read, the block says
-  `retention_limited` (Microsoft 365) or `audit_span_short` (Google Workspace) with the span actually read; it never
-  reports the unread days as clear. An unknown Entra licence is judged on 7 days and labelled `default`, not `licence`.
+  An unknown Entra licence uses the 7-day `default`. A short partner-addition read gives `not_assessed` with
+  `audit_span_short:<days>`, or `found` with that limit when an addition was observed. The recent consent and
+  federated credential rules also record `audit_span_short:<days>` when their read is too short. The domain-change
+  signal uses `retention_limited:<days>` if the window exceeds Entra retention and `audit_span_short:<days>` for
+  a shorter read within retention. The Google Reports API keeps about 6 months. Google reports `audit_span_short:<days>`
+  for an incomplete span and `retention_limited:<days>` when saved bounds reach further back than Reports keeps.
 - **Delegation still active (Google)** is claimed only as of the end of the audit read ("not removed as of
   <time>"), and only when the removal stream itself was read in full to within an hour of the run.
 - **Domain-wide delegation (Google)**: no Admin SDK endpoint lists delegated clients. The sweep reads the authorise and
@@ -80,23 +93,40 @@ A run that never collected any breach evidence carries no block.
   latest event up to the as-of decides: a removal ends it, and the latest authorisation is the grant in force, judged on
   its own scopes only, so a removed or replaced broad grant never raises a later narrow one. Events after the as-of are
   ignored, so replaying the same bundle at the same as-of always gives the same answer.
-- **Conditional Access exclusions** are judged from `modifiedDateTime` in wave 1: any edit to a policy moves it, so a
-  recent edit with an old exclusion matches. That is why it is a medium finding.
-- **Planned signals** (partner relationships, cross-tenant sync) read `not_assessed` with `wave_2_planned`.
+- **Conditional Access exclusions** raise a medium finding when a recently edited enforced policy has a current
+  non-emergency exclusion. The finding rises to high when a complete audit read confirms a successful in-window
+  update added a principal the policy still excludes.
+- **Application consent and federated credentials (Microsoft 365)** use directory audit changes. Recent successful
+  consents are high for high-risk permissions and medium for other permissions. Recent federated credential
+  additions are high for principals with known tier-0 privileges and medium otherwise.
+- **Partner relationships** raise a high finding for a successful `Add partner to company` event inside the window.
+  A short audit read without an observed addition leaves the signal `not_assessed`. Saved service-provider
+  configurations appear as context. An active GDAP or DAP grant requires separate confirmation.
+- **Inbound cross-tenant sync** raises a medium finding when a partner policy allows inbound user synchronisation.
+  A successful in-window `Add a partner to cross-tenant access setting` event raises it to high. Audit gaps affecting
+  that escalation appear in `limits`. The sweep uses `Policy.Read.All` to read the paged partner list with
+  `$expand=identitySynchronization`. A null or absent policy in a complete list counts as disabled. An unreadable
+  policy prevents a clear result.
+- **Federation configuration** raises a high finding when the issuer is foreign to the domain and its sign-in
+  service, or a second signing certificate falls outside the expected same-subject rollover. Ambiguous issuer
+  comparisons leave a coverage gap. The read covers up to 50 federated domains, with `partial` coverage above
+  that limit. A known missing grant, or a first request refused when the grant is unknown, gives `scope_not_granted`.
+  Other request failures affect the individual domains.
 - Two existing grants are worth knowing: `admin.directory.user.security` is write-capable and the product calls only
   `tokens.list`; `MailboxSettings.Read` gives rule metadata, and keywords are reduced to counts before anything is written.
 
 ## Waivers
 
-Breach findings use stable ids, so a waiver clears a legitimate case for good (a planned credential rotation, an expected
-backup tool, a new IT administrator). The signal then reads `clear` or `found` on the remaining findings.
+Breach findings use stable ids, so a waiver can accept a legitimate case (a planned credential rotation, an expected
+backup tool, a new IT administrator). The report uses the remaining open findings and the recorded coverage to
+determine the signal's status.
 
 ## Synthetic proof
 
 `scripts/breach-proof.py` replays a generated synthetic corpus offline and scores each tenant against the generator's
 labels. A gap variant passes only when the named signal row exists in the sweep block and reads the labelled status
 and reason (`partial` or `not_assessed`); a missing row, `clear`, `found` or a different status or reason fails the
-proof as a gap mismatch. The earlier "236/236" figure (236 of 236 planted signals found, 109 gap reads reading partial
-or not assessed) is a historical measurement taken with the older scorer, which passed any gap whose status was not
-`clear`, so a deleted signal row could pass. It was not re-run against the whole corpus with the stricter scorer, and it
-does not prove that every unknown is handled.
+proof as a gap mismatch. The scorer also checks the severity and affected object where the label specifies them.
+For example, a recent edit to a Conditional Access policy with an old exclusion must still produce the medium
+finding. The earlier "236/236" figure (236 of 236 planted signals found, 109 gap reads reading partial or not assessed)
+is a historical result from a scorer that accepted a missing gap row.

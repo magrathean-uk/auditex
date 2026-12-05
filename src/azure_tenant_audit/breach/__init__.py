@@ -19,8 +19,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ..application_audit import (
+    application_audit_activity,
+    minimise_application_audit_row,
+)
 from ..capability_gate import _sku_is_active
+from ..conditional_access_audit import is_ca_update, minimise_ca_audit_row
 from ..resources import resolve_resource_path
+from ..tenant_identity import canonical_tenant_uuid
 
 CATALOGUE_PATH = Path("configs/breach-signals.json")
 DEFAULT_WINDOW_DAYS = 30
@@ -51,6 +57,8 @@ KNOWN_SECTIONS: dict[str, frozenset[str]] = {
             "role_assignments",
             "service_principal_credential_objects",
             "service_principals",
+            "cross_tenant_sync_objects",
+            "domain_federation_configs",
         }
     ),
     "gws": frozenset(
@@ -60,12 +68,15 @@ KNOWN_SECTIONS: dict[str, frozenset[str]] = {
             "google_oauth_grants",
             "google_role_assignments",
             "google_users",
+            "google_token_authorize_events",
         }
     ),
 }
 
 RuleFunction = Callable[..., list[dict[str, Any]]]
+CoverageCheck = Callable[..., tuple[dict[str, str], dict[str, str]]]
 _REGISTRY: dict[str, list[RuleFunction]] = {provider: [] for provider in PROVIDERS}
+_COVERAGE_CHECKS: dict[str, list[CoverageCheck]] = {provider: [] for provider in PROVIDERS}
 
 
 def window_days(source: Any = None) -> int:
@@ -98,6 +109,17 @@ def register(rule_fn: RuleFunction, *, provider: str = "m365") -> RuleFunction:
     if rule_fn not in _REGISTRY[provider]:
         _REGISTRY[provider].append(rule_fn)
     return rule_fn
+
+
+def register_coverage(check: CoverageCheck, *, provider: str = "m365") -> CoverageCheck:
+    """Register a report check returning per-rule gaps and partials for the snapshot, window_days and now."""
+    if check not in _COVERAGE_CHECKS[provider]:
+        _COVERAGE_CHECKS[provider].append(check)
+    return check
+
+
+def coverage_checks(provider: str) -> tuple[CoverageCheck, ...]:
+    return tuple(_COVERAGE_CHECKS[provider])
 
 
 def run_rules(
@@ -165,6 +187,12 @@ def catalogue(provider: str | None = None) -> list[dict[str, Any]]:
     return [json.loads(json.dumps(signal)) for signal in _load() if provider in (None, signal["provider"])]
 
 
+def signal_parameters(signal_id: str) -> dict[str, Any]:
+    """A signal's catalogue parameters, copied for its rules and evidence readers."""
+    parameters = next((signal["parameters"] for signal in _load() if signal["id"] == signal_id), {})
+    return json.loads(json.dumps(parameters))
+
+
 def audit_activities(provider: str = "m365") -> tuple[str, ...]:
     """Directory-audit activity names the breach-sweep read asks for: every signal's ``audit_activities`` parameter.
 
@@ -224,8 +252,8 @@ def entra_retention_days(licensing: Any) -> int:
     return ENTRA_FREE_RETENTION_DAYS if known is None else known
 
 
-# Modified properties whose old and new values the breach sweep keeps (domain authentication and federation, and the
-# Conditional Access policy). Every other modified property keeps its name only: values can carry secrets or content.
+# Only domain authentication and federation properties retain old and new text values. Conditional Access changes
+# and application audit changes retain projections instead. Other modified properties can carry secrets or content.
 BREACH_AUDIT_VALUE_PROPERTIES = frozenset(
     {
         "authenticationtype",
@@ -233,10 +261,26 @@ BREACH_AUDIT_VALUE_PROPERTIES = frozenset(
         "passivelogonuri",
         "activelogonuri",
         "federationbrandname",
-        "conditionalaccesspolicy",
     }
 )
 BREACH_AUDIT_VALUE_LIMIT = 256
+
+# https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+CROSS_TENANT_PARTNER_ADD = "Add a partner to cross-tenant access setting"
+
+
+def cross_tenant_partner_audit_value(value: Any) -> str | None:
+    # Microsoft identifies the added tenant through modifiedProperties[].newValue for the tenantId property.
+    # https://learn.microsoft.com/en-us/entra/architecture/multi-tenant-common-considerations#monitor-your-multitenant-environment
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    value = value.strip()
+    if value.startswith('"'):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    return canonical_tenant_uuid(value)
 
 
 def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
@@ -244,11 +288,17 @@ def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
 
     Kept: id, time, activity name, category, result, the initiator's ids, each target's id and its modified property
     names, and old/new values only for :data:`BREACH_AUDIT_VALUE_PROPERTIES` (cut to :data:`BREACH_AUDIT_VALUE_LIMIT`).
+    Conditional Access and application changes retain only event metadata and their per-target projections.
+    The cross-tenant partner-add activity also keeps a validated new tenant UUID from the ``tenantId`` property.
     Dropped: user principal names, display names, IP addresses, additional details and every other value. Applied
     before the raw write, so raw evidence and the offline sample copy never hold more than the normalised section.
     """
-    if not isinstance(item, Mapping) or not item.get("id"):
+    if not isinstance(item, Mapping) or not isinstance(item.get("id"), str) or not item["id"]:
         return None
+    if is_ca_update(item.get("activityDisplayName")):
+        return minimise_ca_audit_row(item)
+    if (activity := application_audit_activity(item.get("activityDisplayName"))) is not None:
+        return minimise_application_audit_row(item, activity)
     out: dict[str, Any] = {
         key: item[key]
         for key in ("id", "activityDateTime", "activityDisplayName", "category", "result")
@@ -263,12 +313,14 @@ def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
     if kept_initiator:
         out["initiatedBy"] = kept_initiator
     targets: list[dict[str, Any]] = []
-    for target in item.get("targetResources") or []:
+    raw_targets = item.get("targetResources")
+    for target in raw_targets if isinstance(raw_targets, list) else ():
         if not isinstance(target, Mapping):
             continue
         entry: dict[str, Any] = {"id": target["id"]} if isinstance(target.get("id"), str) else {}
         props: list[dict[str, Any]] = []
-        for prop in target.get("modifiedProperties") or []:
+        raw_properties = target.get("modifiedProperties")
+        for prop in raw_properties if isinstance(raw_properties, list) else ():
             if not isinstance(prop, Mapping) or not prop.get("displayName"):
                 continue
             name = str(prop["displayName"])
@@ -277,6 +329,9 @@ def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
                 for field in ("oldValue", "newValue"):
                     if isinstance(prop.get(field), str):
                         kept[field] = prop[field][:BREACH_AUDIT_VALUE_LIMIT]
+            elif name == "tenantId" and out.get("activityDisplayName") == CROSS_TENANT_PARTNER_ADD:
+                if (partner_id := cross_tenant_partner_audit_value(prop.get("newValue"))) is not None:
+                    kept["newValue"] = partner_id
             props.append(kept)
         if props:
             entry["modifiedProperties"] = props
@@ -416,4 +471,14 @@ def sanitise_audit_section(section: Any) -> dict[str, Any]:
 
 # Explicit, in the order the registry has always had (alphabetical): each module's ``register`` calls run on import, and
 # a static import keeps every rule module traceable. They sit last because they import this package's names.
-from . import conditional_access, consent, credentials, domains, mail, report  # noqa: E402, F401, I001
+from . import (  # noqa: E402, F401, I001
+    conditional_access,
+    consent,
+    credentials,
+    cross_tenant_sync,
+    domains,
+    federation,
+    mail,
+    partners,
+    report,
+)

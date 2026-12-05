@@ -20,7 +20,23 @@ from synth_tenants.spec import parse_spec  # noqa: E402
 SPECS = SCRIPTS / "synth_tenants" / "specs"
 SMALL = SPECS / "breach-small.json"
 FULL = SPECS / "breach-full.json"
-WAVE1 = {*m365.WAVE1_SIGNALS, *gws.WAVE1_SIGNALS}
+ASSESSED_SIGNALS = {
+    "m365.app_credential",
+    "m365.consent_grant",
+    "m365.mail_forwarding_rule",
+    "m365.domain_federation",
+    "m365.ca_exclusion",
+    "m365.partner_relationship",
+    "m365.cross_tenant_sync",
+    "m365.federation_configuration",
+    "m365.inbox_rule_deletes_security_sender",
+    "gws.dwd_client",
+    "gws.oauth_scope",
+    "gws.gmail_forwarding_filter",
+    "gws.super_admin",
+    "gws.token_authorize_spread",
+    "gws.filter_trashes_security_sender",
+}
 
 
 def _read(path: Path) -> dict:
@@ -51,15 +67,46 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
     totals = report["totals"]
     assert report["ok"] is True
     assert totals["found_rate"] == 1.0 and totals["found"] == totals["planted"] and totals["missed"] == 0
-    assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == 0
-    assert totals["by_kind"] == {"clean": 2, "gap": 4, "single": 9, "trap": 4}
-    assert set(report["signals"]) == WAVE1 and all(row["planted"] >= 1 and row["missed"] == 0 for row in report["signals"].values())
+    assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == totals["gap_mismatches"] == 0
+    assert totals["by_kind"] == {"clean": 2, "gap": 12, "single": 15, "trap": 14}
+    assert {signal: row["planted"] for signal, row in report["signals"].items()} == {
+        "m365.app_credential": 3,
+        "m365.consent_grant": 3,
+        "m365.mail_forwarding_rule": 1,
+        "m365.domain_federation": 1,
+        "m365.ca_exclusion": 3,
+        "m365.partner_relationship": 1,
+        "m365.cross_tenant_sync": 2,
+        "m365.federation_configuration": 1,
+        "m365.inbox_rule_deletes_security_sender": 1,
+        "gws.dwd_client": 1,
+        "gws.oauth_scope": 1,
+        "gws.gmail_forwarding_filter": 1,
+        "gws.super_admin": 1,
+        "gws.token_authorize_spread": 1,
+        "gws.filter_trashes_security_sender": 1,
+    }
+    assert all(row["missed"] == 0 and row["found_rate"] == 1.0 for row in report["signals"].values())
+    assert report["gaps"]["m365.partner_relationship"] == {"not_assessed": 2}
+    assert report["traps"]["existing_partner"] == {"tenants": 1, "false_alarms": 0}
     assert report["gaps"] and all(set(reads) <= {"partial", "not_assessed"} for reads in report["gaps"].values())
     assert not any(report["problems"].values())
     markdown = (out / "breach-proof.md").read_text(encoding="utf-8")
     assert "Result: **PASS**" in markdown and "## Signals" in markdown and "## Traps" in markdown and "## Gaps" in markdown
     for text in (json.dumps(report), markdown):
         assert not re.search(r"/Users/|/Volumes/", text)
+
+
+def test_suite_corpus_labels_both_partner_audit_gaps(tmp_path: Path) -> None:
+    m365_corpus, _ = proof.generate_corpora(SMALL, tmp_path)
+    partner_gaps = [
+        (gap["mode"], gap["status"], gap["reason"])
+        for path in sorted(m365_corpus.glob("*/labels.json"))
+        for gap in _read(path)["gaps"] if gap["signal"] == "m365.partner_relationship"
+    ]
+    assert sorted(partner_gaps) == [
+        ("absent", "not_assessed", "section_absent"), ("short_span", "not_assessed", "audit_span_short:7"),
+    ]
 
 
 def test_a_planted_object_the_findings_do_not_cite_is_a_miss(tmp_path: Path) -> None:
@@ -89,6 +136,26 @@ def test_a_breach_finding_on_a_tenant_labelled_a_trap_is_a_false_alarm(tmp_path:
     assert report["problems"]["false_alarms"][0]["signals"] == ["m365.consent_grant"]
 
 
+def test_ca_proof_rejects_the_wrong_severity_on_a_plant_and_a_trap() -> None:
+    signal = "m365.ca_exclusion"
+    rule = "breach.ca_exclusion_recent"
+    label = {"signal": signal, "rule_ids": [rule], "object_ids": ["policy-1"]}
+    finding = {"id": "breach:ca_exclusion_recent:policy-1", "rule_id": rule, "severity": "medium"}
+    block = {"signals": [{"id": signal, "provider": "m365", "wave": 1, "status": "found"}]}
+    run = {"valid": True, "findings": [finding], "block": block}
+    meta = {"provider": "m365", "variant": "single:m365.ca_exclusion"}
+    labels = {"breach_rule_ids": [rule], "plants": [{**label, "severity": "high"}]}
+    row = proof.score_tenant("sample", meta, labels, run, 0, {signal: [rule]})
+    assert row["plants"][0]["miss"] == ["no_cited_finding_at_expected_severity:high"]
+
+    finding["severity"] = "high"
+    meta["variant"] = "trap:old_ca_exclusion"
+    labels = {"breach_rule_ids": [rule], "traps": [{**label, "trap": "old_ca_exclusion", "expected_severity": "medium"}]}
+    row = proof.score_tenant("sample", meta, labels, run, 0, {signal: [rule]})
+    assert row["plants"][0]["miss"] == ["no_cited_finding_at_expected_severity:medium"]
+    assert row["false_alarms"] == [{"rule_ids": [rule], "signals": [signal]}]
+
+
 def test_a_gap_that_reads_clear_is_wrongly_clear(tmp_path: Path) -> None:
     corpus = _one_tenant_corpus(tmp_path, "clean")
     meta = _read(corpus / "t00000" / "meta.json")
@@ -107,10 +174,13 @@ def test_clean_tenants_report_any_signal_that_is_not_clear() -> None:
     block = {"signals": [
         {"id": "m365.app_credential", "provider": "m365", "wave": 1, "status": "clear", "reason": None},
         {"id": "m365.domain_federation", "provider": "m365", "wave": 1, "status": "partial", "reason": "audit_span_short:3"},
-        {"id": "m365.cross_tenant_sync", "provider": "m365", "wave": 2, "status": "not_assessed", "reason": "wave_2_planned"},
+        {"id": "m365.cross_tenant_sync", "provider": "m365", "wave": 2, "status": "not_assessed", "reason": "sync_section_absent"},
     ]}
     row = proof.score_tenant("t", meta, labels, {"valid": True, "findings": [], "block": block}, 0, {})
-    assert row["non_clear"] == [{"signal": "m365.domain_federation", "status": "partial", "reason": "audit_span_short:3"}]
+    assert row["non_clear"] == [
+        {"signal": "m365.cross_tenant_sync", "status": "not_assessed", "reason": "sync_section_absent"},
+        {"signal": "m365.domain_federation", "status": "partial", "reason": "audit_span_short:3"},
+    ]
     assert not row["false_alarms"]
     assert proof.summarise([row], ["m365.app_credential"])["totals"]["clean_tenants_not_clear"] == 1
 
@@ -160,7 +230,7 @@ def test_the_specs_cover_every_signal_and_trap_and_the_full_one_is_about_500_ten
             spec = parse_spec(raw, module.signal_ids(), module.trap_names())
             count += spec.count
             variants |= {item.text for item in spec.variants}
-        assert {f"single:{signal}" for signal in WAVE1} <= variants
+        assert {f"single:{signal}" for signal in ASSESSED_SIGNALS} <= variants
         assert {f"trap:{name}" for name in (*m365.trap_names(), *gws.trap_names())} >= {v for v in variants if v.startswith("trap:")}
         assert total is None or count == total
     assert {f"trap:{name}" for name in (*m365.trap_names(), *gws.trap_names())} <= variants
@@ -272,6 +342,41 @@ def test_a_known_positive_needs_its_signal_row_and_a_found_status() -> None:
     assert row["plants"][0]["found"] is False and row["plants"][0]["miss"] == ["block_reads_absent"]
     partial = {**found, "block": {"signals": [_signal("m365.consent_grant", "partial", "collector_partial:app_consent")]}}
     assert proof.score_tenant("t", meta, labels, partial, 0, {})["plants"][0]["miss"] == ["block_reads_partial"]
+
+
+def test_cross_tenant_sync_trap_expects_clear(tmp_path: Path) -> None:
+    corpus = _one_tenant_corpus(tmp_path, "trap:partner_sync_disabled_or_absent")
+    tenant = corpus / "t00000"
+    trap, = _read(tenant / "labels.json")["traps"]
+    assert (trap["signal"], trap["status"]) == ("m365.cross_tenant_sync", "clear")
+    sample = _read(tenant / "sample.json")["cross_tenant_access"]
+    partner, = [row for row in sample["partnerConfigurations"]["value"] if row["display_name"] == "No Synchronisation Policy"]
+    sync_read, = [row for row in sample["partnerIdentitySynchronization"]["value"] if row["tenant_id"] == partner["tenant_id"]]
+    assert (sync_read["read_status"], sync_read["is_sync_allowed"]) == ("read", False)
+
+
+@pytest.mark.parametrize(("status", "expected", "summary"), [
+    ("clear", [], (True, 0)),
+    ("not_assessed", [{"signal": "m365.consent_grant", "status": "not_assessed", "expected": "clear"}], (False, 1)),
+    (None, [{"signal": "m365.consent_grant", "status": "absent", "expected": "clear"}], (False, 1)),
+])
+def test_proof_requires_the_labelled_trap_status(status: str | None, expected: list[dict], summary: tuple[bool, int]) -> None:
+    meta = {"provider": "m365", "variant": "trap:verified_publisher_app", "seed": 9, "index": 0}
+    labels = {"traps": [{"signal": "m365.consent_grant", "status": "clear"}]}
+    signals = [] if status is None else [_signal("m365.consent_grant", status, None)]
+    run = {"valid": True, "findings": [], "block": {"signals": signals}}
+    row = proof.score_tenant("t", meta, labels, run, 0, {})
+    assert row["trap_mismatches"] == expected
+    assert row["false_alarms"] == []
+
+    plant = proof.score_tenant(
+        "p", {"provider": "m365", "variant": "single:m365.consent_grant", "seed": 9, "index": 1},
+        {"plants": [{"signal": "m365.consent_grant", "object_ids": ["app-1"], "rule_ids": ["breach.unverified_app_high_scope_consent"]}]},
+        {"valid": True, "findings": [{"rule_id": "breach.unverified_app_high_scope_consent", "evidence": ["app-1"]}],
+         "block": {"signals": [_signal("m365.consent_grant", "found", None)]}}, 0, {},
+    )
+    report = proof.summarise([row, plant], ["m365.consent_grant"])
+    assert (report["ok"], report["totals"]["trap_mismatches"]) == summary
 
 
 def test_deleting_one_signal_from_a_real_gap_replay_makes_the_proof_fail(tmp_path: Path) -> None:

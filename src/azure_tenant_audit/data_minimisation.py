@@ -4,15 +4,12 @@ Gmail vacation-responder text, Gmail send-as signatures and Microsoft Graph auto
 message bodies are written by the mailbox owner and are mailbox content in all but name. The
 findings read only the booleans around them, so only whether a field is set and how long it is
 leave the collectors for the Graph reply bodies: each dropped field ``f`` becomes ``fLength`` (an integer)
-and ``hasF`` (a boolean). The Gmail fields are excluded at request level (DEC-012, ``fields`` masks in
-``google_workspace/client.py``) and these functions only drop them, leaving no length or flag behind.
+and ``hasF`` (a boolean). Gmail vacation text, signatures and other filter text are excluded by the
+request masks. Gmail filter ``criteria.query`` is requested for in-memory sender matching and discarded after classification.
 
-The words an owner chose for an inbox rule (``subjectContains``, ``bodyContains`` and the like) or a
-Gmail filter (``query``, ``negatedQuery``, ``subject``) say what the owner expects to find in mail
-bodies and subjects. No rule reads them. Graph word lists become ``fCount`` and ``hasF``; Gmail filter
-terms are dropped outright. Address lists such as
-``fromAddresses`` stay: forwarding classification needs them. A responder who needs the keywords of
-a suspect rule goes back to the tenant for them.
+The words an owner chose for an inbox rule or a Gmail filter are dropped. Graph word lists become
+``fCount`` and ``hasF``. Security-sender matching runs in memory, leaving a boolean and no new addresses.
+Graph sender address predicates are dropped. Forwarding targets still support forwarding classification.
 
 These functions run on live collection, on the offline replay path (the normalizers) and in the
 bundle writer, so the statement holds however a bundle was produced. Intune custom-profile records (``/deviceManagement/deviceConfigurations``) carry ``payload``, the
@@ -41,7 +38,12 @@ import re
 import sys
 from typing import Any, Literal
 
+from .application_audit import (
+    application_audit_activity,
+    minimise_application_audit_row,
+)
 from .collection_gaps import REASON_UNKNOWN, TRUNCATION_REASONS, section_was_cut
+from .conditional_access_audit import is_ca_update, minimise_ca_audit_row
 from .google_policy_schema import (
     CUSTOMER_ID,
     POLICY_VALUE_SCHEMAS,
@@ -54,7 +56,7 @@ from .google_policy_schema import (
 VACATION_TEXT_FIELDS = ("responseSubject", "responseBodyPlainText", "responseBodyHtml")
 SEND_AS_TEXT_FIELDS = ("signature",)
 AUTO_REPLY_TEXT_FIELDS = ("internalReplyMessage", "externalReplyMessage")
-# Graph messageRule predicates holding words the owner chose (arrays of strings); the address predicates stay.
+# Graph messageRule predicates holding words the owner chose (arrays of strings).
 RULE_CONDITION_WORD_FIELDS = (
     "subjectContains",
     "bodyContains",
@@ -64,6 +66,8 @@ RULE_CONDITION_WORD_FIELDS = (
     "recipientContains",
 )
 GMAIL_FILTER_TEXT_FIELDS = ("query", "negatedQuery", "subject")
+INBOX_SECURITY_SENDER_SIGNAL = "m365.inbox_rule_deletes_security_sender"
+SECURITY_SENDER_SUPPRESSED = "suppresses_security_sender"
 DEVICE_CONFIGURATION_PAYLOAD_FIELDS = ("payload",)
 DEVICE_CONFIGURATION_LABEL_FIELDS = ("payloadName", "payloadFileName")
 DEVICE_CONFIGURATION_SECTION_KEYS = ("deviceConfigurations", "deviceConfigurationProfiles")
@@ -102,6 +106,138 @@ def strip_word_lists(item: dict[str, Any], fields: tuple[str, ...]) -> dict[str,
         result.setdefault(f"{name}Count", count)
         result.setdefault(f"has{name[0].upper()}{name[1:]}", count > 0)
     return result
+
+
+_RULE_SENDER_ADDRESS = re.compile(r"[^\s<>@,]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def rule_sender_address(value: Any) -> str | None:
+    """Recognise only a whole address, optionally inside a display-name form."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith(">") and text.count("<") == text.count(">") == 1:
+        text = text.rsplit("<", 1)[1][:-1].strip()
+    return text.lower() if len(text) <= 254 and _RULE_SENDER_ADDRESS.fullmatch(text) else None
+
+
+def security_sender_addresses(signal_id: str, domains: set[str] | frozenset[str]) -> frozenset[str]:
+    from .breach import signal_parameters
+
+    params = signal_parameters(signal_id)
+    return frozenset(params["vendor_security_senders"]) | frozenset(
+        f"{local}@{domain}" for local in params["security_sender_local_parts"] for domain in domains
+    )
+
+
+def _graph_sender_predicates(predicates: Any) -> tuple[set[str], list[str]] | None:
+    # https://learn.microsoft.com/en-us/graph/api/resources/messagerulepredicates?view=graph-rest-1.0
+    if not isinstance(predicates, dict):
+        return None
+    raw_addresses, words = predicates.get("fromAddresses", []), predicates.get("senderContains", [])
+    if not isinstance(raw_addresses, list) or not isinstance(words, list):
+        return None
+    if not all(isinstance(word, str) and word.strip() for word in words):
+        return None
+    if not words and (predicates.get("senderContainsCount") or predicates.get("hasSenderContains")):
+        return None  # an older capture retained only the counts
+    addresses = set()
+    for entry in raw_addresses:
+        address = entry.get("emailAddress") if isinstance(entry, dict) else None
+        text = rule_sender_address(address.get("address")) if isinstance(address, dict) else None
+        if text is None:
+            return None
+        addresses.add(text)
+    return addresses, [word.lower() for word in words]
+
+
+def graph_security_sender_suppressed(
+    actions: Any, conditions: Any, exceptions: Any, domains: set[str] | None,
+    deleted_folder_ids: set[str] | None,
+) -> bool | None:
+    """Whether a rule suppresses a pinned security sender. An unreadable predicate or move stays unknown."""
+    # https://learn.microsoft.com/en-us/graph/api/resources/messageruleactions?view=graph-rest-1.0
+    if not isinstance(actions, dict):
+        return None
+    if any(key in actions and type(actions[key]) is not bool for key in ("delete", "permanentDelete", "markAsRead")):
+        return None
+    move = actions.get("moveToFolder")
+    if "moveToFolder" in actions and (not isinstance(move, str) or not move.strip()):
+        return None
+    # https://learn.microsoft.com/en-us/graph/api/resources/mailfolder?view=graph-rest-1.0
+    suppresses = bool(
+        actions.get("delete") or actions.get("permanentDelete")
+        or (move and (actions.get("markAsRead") or move.lower() in {"deleteditems", "deleted items"}
+                      or move in (deleted_folder_ids or ())))
+    )
+    if not suppresses and not (move and deleted_folder_ids is None):
+        return False
+    senders = _graph_sender_predicates(conditions)
+    excepted = _graph_sender_predicates(exceptions)
+    if senders is None or excepted is None:
+        return None
+    exact, contains = senders
+    if not exact and not contains:
+        return False
+    excluded, excludes_words = excepted
+    candidates = security_sender_addresses(INBOX_SECURITY_SENDER_SIGNAL, domains or set())
+    matched = any(
+        (not exact or sender in exact)
+        and (not contains or any(word in sender for word in contains))
+        and not ((excluded or excludes_words) and (not excluded or sender in excluded)
+                 and (not excludes_words or any(word in sender for word in excludes_words)))
+        for sender in candidates
+    )
+    if matched:
+        return True if suppresses else None
+    return False if domains is not None else None
+
+
+def minimise_graph_inbox_rule(item: dict[str, Any]) -> dict[str, Any]:
+    """Remove sender addresses and reduce rule and exception keywords to counts."""
+    result = dict(item)
+    for key in ("conditions", "exceptions"):
+        if isinstance(predicates := result.get(key), dict):
+            result[key] = strip_word_lists(predicates, RULE_CONDITION_WORD_FIELDS)
+            result[key].pop("fromAddresses", None)
+        elif key in result:
+            result[key] = None
+    return result
+
+
+def graph_rule_domains(payloads: dict[str, Any]) -> set[str] | None:
+    """Verified domains available to an offline inbox-rule replay."""
+    hybrid = payloads.get("domains_hybrid")
+    section = hybrid.get("domains") if isinstance(hybrid, dict) else None
+    if not isinstance(section, dict) or section_was_cut(section) or section.get("error") or section.get("error_class"):
+        return None
+    rows = section.get("value")
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"] and type(row.get("isVerified")) is bool
+        for row in rows
+    ):
+        return None
+    return {row["id"].lower() for row in rows if row["isVerified"]}
+
+
+def replay_graph_inbox_rule(item: dict[str, Any], domains: set[str] | None) -> dict[str, Any]:
+    """Derive the same boolean from an older capture, before minimising the legacy criteria."""
+    if SECURITY_SENDER_SUPPRESSED not in item:
+        suppressed = graph_security_sender_suppressed(
+            item.get("actions"), item.get("conditions", {}), item.get("exceptions", {}), domains, None,
+        )
+        item = {**item, SECURITY_SENDER_SUPPRESSED: suppressed}
+    return minimise_graph_inbox_rule(item)
+
+
+def prepare_graph_inbox_rule_replay(sample: dict[str, Any]) -> dict[str, Any]:
+    mailbox = sample.get("mailbox_forwarding")
+    section = mailbox.get("messageRules") if isinstance(mailbox, dict) else None
+    if not isinstance(section, dict) or not isinstance(items := section.get("value"), list):
+        return sample
+    domains = graph_rule_domains(sample)
+    rows = [replay_graph_inbox_rule(item, domains) if isinstance(item, dict) else item for item in items]
+    return {**sample, "mailbox_forwarding": {**mailbox, "messageRules": {**section, "value": rows}}}
 
 
 def _strip_custom_profile(item: dict[str, Any]) -> dict[str, Any]:
@@ -595,6 +731,10 @@ def minimise_user_text(value: Any) -> Any:
         return [minimise_user_text(item) for item in value]
     if not isinstance(value, dict):
         return value
+    if is_ca_update(value.get("activityDisplayName")):
+        return minimise_ca_audit_row(value)
+    if (activity := application_audit_activity(value.get("activityDisplayName"))) is not None:
+        return minimise_application_audit_row(value, activity)
     result = {key: minimise_user_text(item) for key, item in value.items()}
     if "enableAutoReply" in result:
         result = strip_text_fields(result, VACATION_TEXT_FIELDS, keep_presence=False)
@@ -609,9 +749,8 @@ def minimise_user_text(value: Any) -> Any:
     for section in DEVICE_CONFIGURATION_SECTION_KEYS:
         if isinstance(result.get(section), (dict, list)):
             result[section] = minimise_device_configurations(result[section])
-    if isinstance(result.get("conditions"), dict) and isinstance(result.get("actions"), dict):
-        # A Graph inbox rule: the words it matches on are the owner's, the actions and addresses are what is judged.
-        result["conditions"] = strip_word_lists(result["conditions"], RULE_CONDITION_WORD_FIELDS)
+    if "conditions" in result and "actions" in result:
+        result = minimise_graph_inbox_rule(result)
     if _is_policy(result):
         # A Cloud Identity policy, wherever it sits: no customer id or policy name, address lists become counts and
         # no address or local path is kept.

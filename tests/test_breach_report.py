@@ -18,7 +18,9 @@ from auditex.mcp_server import (
 from auditex.reporting import render_report
 from azure_tenant_audit import breach
 from azure_tenant_audit import cli as engine_cli
+from azure_tenant_audit.breach import report as breach_report
 from azure_tenant_audit.breach.report import SECTION_COLLECTORS, build_breach_sweep
+from azure_tenant_audit.evidence_refs import resolve_json_pointer
 
 REPO = Path(__file__).resolve().parents[1]
 SCHEMA = json.loads((REPO / "schemas" / "report_pack.schema.json").read_text(encoding="utf-8"))
@@ -57,24 +59,32 @@ def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it()
     clear = build_breach_sweep(findings=[], **kwargs)
     assert {row["id"] for row in clear["signals"]} == {s["id"] for s in breach.catalogue("m365")}
     states = _signals(clear)
-    assert states["m365.app_credential"]["status"] == "clear"
-    # No audit read in this snapshot, so the audit-backed signal is never clear; wave 2 is planned, not clear.
+    # Each active audit-backed signal needs a saved audit read.
+    assert states["m365.app_credential"]["reason"] == "section_absent"
+    assert states["m365.consent_grant"]["reason"] == "section_absent"
     assert states["m365.domain_federation"]["reason"] == "section_absent"
-    assert states["m365.partner_relationship"]["reason"] == "wave_2_planned"
-    assert clear["counts"] == {"found": 0, "clear": 4, "partial": 0, "not_assessed": 3}
+    assert states["m365.partner_relationship"]["reason"] == "section_absent"
+    assert states["m365.cross_tenant_sync"]["reason"] == "sync_section_absent"
+    assert states["m365.federation_configuration"]["reason"] == "section_absent"
+    assert states["m365.inbox_rule_deletes_security_sender"]["status"] == "clear"
+    assert clear["counts"] == {"found": 0, "clear": 3, "partial": 0, "not_assessed": 6}
 
     found = build_breach_sweep(findings=[_finding("breach.sp_credential_added")], **kwargs)
     row = _signals(found)["m365.app_credential"]
     assert (row["status"], row["finding_ids"], row["finding_count"]) == ("found", ["breach.sp_credential_added:x"], 1)
 
-    waived = build_breach_sweep(findings=[_finding("breach.sp_credential_added", "accepted_risk")], **kwargs)
-    assert _signals(waived)["m365.app_credential"]["status"] == "clear"
+    covered = {**kwargs, "normalized_snapshot": _application_audit_snapshot(), "now": AS_OF}
+    waived = build_breach_sweep(findings=[_finding("breach.sp_credential_added", "accepted_risk")], **covered)
+    row = _signals(waived)["m365.app_credential"]
+    assert (row["status"], row["reason"], row["finding_count"], row["limits"]) == ("clear", None, 0, [])
 
 
 def test_missing_or_incomplete_evidence_is_never_clear() -> None:
-    def state(ledger: list[dict], snapshot: dict = M365_SNAPSHOT) -> dict:
+    audit_snapshot = _application_audit_snapshot()
+
+    def state(ledger: list[dict], snapshot: dict = audit_snapshot) -> dict:
         block = build_breach_sweep(
-            provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger
+            provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger, now=AS_OF
         )
         return _signals(block)["m365.consent_grant"]
 
@@ -85,7 +95,7 @@ def test_missing_or_incomplete_evidence_is_never_clear() -> None:
     partial = state(_ledger(*M365_COLLECTORS, app_consent="partial_success"))
     assert (partial["status"], partial["reason"]) == ("partial", "collector_partial:app_consent")
     # An empty section is not written to a snapshot: a collector that finished in full read it, empty.
-    assert state(_ledger(*M365_COLLECTORS), {k: v for k, v in M365_SNAPSHOT.items() if k != "service_principals"})[
+    assert state(_ledger(*M365_COLLECTORS), {k: v for k, v in audit_snapshot.items() if k != "service_principals"})[
         "status"] == "clear"
     # With no ledger at all an absent section proves nothing.
     absent = build_breach_sweep(provider="m365", findings=[], normalized_snapshot={}, coverage_ledger=[])
@@ -105,6 +115,7 @@ AS_OF = datetime(2026, 11, 29, tzinfo=UTC)
 ACTIVITIES = sorted(
     {name for rule in breach.domains.ACTIVITIES.values() for name in rule}
 )
+APP_ACTIVITIES = ["Consent to application", "Update application", "Update service principal"]
 
 
 def _window(*, days: int = 30, retention: int | None = 30, state: str = "read", streams: list[str] | None = None,
@@ -124,12 +135,134 @@ def _window(*, days: int = 30, retention: int | None = 30, state: str = "read", 
     return record
 
 
+def _application_audit_snapshot() -> dict:
+    return {**M365_SNAPSHOT, "breach_audit_events": _section(_window(streams=APP_ACTIVITIES))}
+
+
+@pytest.mark.parametrize("signal_id", ["m365.consent_grant", "m365.app_credential"])
+@pytest.mark.parametrize(
+    ("days", "retention", "truncated_stream", "expected_consent", "expected_credential"),
+    [
+        (30, 7, None,
+         ("partial", "audit_span_short:7", ["audit_span_short:7", "breach.consent_granted_recent:audit_span_short:7"]),
+         ("partial", "audit_span_short:7", ["audit_span_short:7", "breach.federated_credential_added:audit_span_short:7"])),
+        (3, 30, None,
+         ("partial", "audit_span_short:3", ["audit_span_short:3", "breach.consent_granted_recent:audit_span_short:3"]),
+         ("partial", "audit_span_short:3", ["audit_span_short:3", "breach.federated_credential_added:audit_span_short:3"])),
+        (30, 30, "Update service principal", ("clear", None, []),
+         ("partial", "collector_partial", ["collector_partial", "breach.federated_credential_added:collector_partial"])),
+        (30, 30, "Consent to application",
+         ("partial", "collector_partial", ["collector_partial", "breach.consent_granted_recent:collector_partial"]),
+         ("clear", None, [])),
+    ],
+    ids=["retention-7", "window-3", "service-principal-truncated", "consent-truncated"],
+)
+def test_application_audit_report_requires_complete_rule_coverage(
+    days, retention, truncated_stream, expected_consent, expected_credential, signal_id,
+) -> None:
+    window = _window(days=days, retention=retention, streams=APP_ACTIVITIES)
+    if truncated_stream is not None:
+        window.update(state="partial", collection_truncated=True)
+        stream = next(row for row in window["activities"] if row["activity"] == truncated_stream)
+        stream.update(collection_truncated=True, item_count=5000)
+    elif retention == 7:
+        window.update(state="partial", retention_limited=True)
+    snapshot = {**M365_SNAPSHOT, "breach_audit_events": _section(window)}
+    block = build_breach_sweep(
+        provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=_ledger(*M365_COLLECTORS),
+        window_days=30, now=AS_OF,
+    )
+    row = _signals(block)[signal_id]
+    expected = {"m365.consent_grant": expected_consent, "m365.app_credential": expected_credential}
+    assert (row["status"], row["reason"], row["limits"]) == expected[signal_id]
+
+
 def _m365_domains(window: dict, ledger: list[dict] | None = None, now: datetime = AS_OF) -> dict:
     block = build_breach_sweep(
         provider="m365", findings=[], normalized_snapshot={**M365_SNAPSHOT, "breach_audit_events": _section(window)},
         coverage_ledger=ledger or _ledger(*M365_COLLECTORS), window_days=30, now=now,
     )
     return {"row": _signals(block)["m365.domain_federation"], "block": block}
+
+
+@pytest.mark.parametrize(
+    ("window", "findings", "expected"),
+    [
+        (_window(streams=["Add partner to company"]), [], ("clear", None, [], [])),
+        (_window(streams=[]), [], ("not_assessed", "activity_streams_absent", [],
+                                  ["activity_streams_absent", "breach.partner_added_recent:activity_streams_absent"])),
+        (_window(days=7, streams=["Add partner to company"]), [], ("not_assessed", "audit_span_short:7", [],
+                                                                ["audit_span_short:7", "breach.partner_added_recent:audit_span_short:7"])),
+        (
+            _window(truncated=True, streams=["Add partner to company"]),
+            [],
+            ("partial", "collection_truncated", [], ["collection_truncated", "breach.partner_added_recent:collection_truncated"]),
+        ),
+        (
+            _window(days=7, streams=["Add partner to company"]),
+            [_finding("breach.partner_added_recent")],
+            ("found", None, ["breach.partner_added_recent:x"],
+             ["audit_span_short:7", "breach.partner_added_recent:audit_span_short:7"]),
+        ),
+        (_window(streams=["Add partner to company"]), [_finding("breach.partner_added_recent", "accepted_risk")],
+         ("clear", None, [], [])),
+    ],
+)
+def test_active_wave_two_partner_signal_uses_its_audit_stream_and_findings(window, findings, expected) -> None:
+    block = build_breach_sweep(provider="m365", findings=findings,
+                               normalized_snapshot={"breach_audit_events": _section(window)},
+                               coverage_ledger=_ledger("security", "cross_tenant_access"), now=AS_OF)
+    row = _signals(block)["m365.partner_relationship"]
+    assert (row["status"], row["reason"], row["finding_ids"], row["limits"]) == expected
+
+
+def test_partner_context_pack_is_additive_and_renders_without_partner_identifiers(tmp_path: Path) -> None:
+    payload = json.loads(M365_SAMPLE.read_text(encoding="utf-8"))
+    payload["cross_tenant_access"] = {"partnerConfigurations": {"value": [
+        {"tenant_id": "12345678-1111-1111-1111-111111111111", "is_service_provider": True},
+        {"tenant_id": "12345678-2222-2222-2222-222222222222", "is_service_provider": "false"},
+        {"tenant_id": "12345678-3333-3333-3333-333333333333", "is_service_provider": False},
+        {"tenant_id": "12345678-4444-4444-4444-444444444444", "is_service_provider": True},
+    ]}}
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps(payload), encoding="utf-8")
+    assert engine_cli.main(["--offline", "--sample", str(sample), "--tenant-name", "t", "--run-name", "m",
+                            "--out", str(tmp_path), "--as-of", "2026-11-01"]) == 0
+    run = tmp_path / "t-m"
+    pack = json.loads((run / "reports" / "report-pack.json").read_text(encoding="utf-8"))
+    row = _signals(pack["breach_sweep"])["m365.partner_relationship"]
+    message = "service-provider partner configured; this alone does not prove an active GDAP/DAP grant"
+    resolved_ids = []
+    for entry in row["context_rows"]:
+        artifact = json.loads((run / entry["artifact_path"]).read_text(encoding="utf-8"))
+        resolved, partner = resolve_json_pointer(artifact, entry["json_pointer"])
+        assert resolved and partner["is_service_provider"] is True
+        resolved_ids.append(partner["tenant_id"])
+    assert resolved_ids == ["12345678-1111-1111-1111-111111111111", "12345678-4444-4444-4444-444444444444"]
+    assert row["context_rows"] == [
+        {"artifact_path": "normalized/cross_tenant_partner_objects.json", "json_pointer": "/records/0", "message": message},
+        {"artifact_path": "normalized/cross_tenant_partner_objects.json", "json_pointer": "/records/3", "message": message},
+    ]
+    assert (row["status"], row["reason"], row["finding_count"], row["finding_ids"]) == ("not_assessed", "section_absent", 0, [])
+    assert "12345678-" not in json.dumps(pack["breach_sweep"])
+    validator = jsonschema.Draft202012Validator(SCHEMA)
+    validator.validate(pack)
+    for format_name in ("md", "html"):
+        report = render_report(run_dir=str(run), format_name=format_name, profile="local")
+        rendered = Path(report["output_path"]).read_text(encoding="utf-8")
+        assert message in rendered
+        if format_name == "md":
+            assert "normalized/cross_tenant_partner_objects.json#/records/0" in rendered
+        else:
+            assert "normalized/cross_tenant_partner_objects.json" in rendered and "/records/0" in rendered
+    malformed = dict(row["context_rows"][0], json_pointer=123)
+    row["context_rows"] = [malformed]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(pack)
+    row["context_rows"] = [{"json_pointer": "/cross_tenant_partner_objects/records/0", "message": message}]
+    validator.validate(pack)
+    del row["context_rows"]
+    validator.validate(pack)
 
 
 def test_the_m365_audit_status_comes_from_the_window_record_and_the_domain_rules() -> None:
@@ -185,7 +318,8 @@ def test_mail_ca_and_consent_gaps_are_not_assessed_and_an_empty_read_is_clear() 
     grant = {"source_name": "oauth2PermissionGrants", "service_principal_id": "s", "scope": "Mail.Send"}
     snapshot = {**M365_SNAPSHOT, "application_consents": _section(grant)}
     rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=snapshot, coverage_ledger=ledger))
-    assert (rows["m365.consent_grant"]["status"], rows["m365.consent_grant"]["reason"]) == ("not_assessed", "own_tenant_unknown")
+    assert (rows["m365.consent_grant"]["status"], rows["m365.consent_grant"]["reason"]) == ("not_assessed", "section_absent")
+    assert "breach.unverified_app_high_scope_consent:own_tenant_unknown" in rows["m365.consent_grant"]["limits"]
 
     # Sections a real run leaves out when empty (no inbox rule, no Conditional Access policy) read clear on a complete ledger.
     bare = {"breach_audit_events": _section(_window())}
@@ -197,12 +331,14 @@ def test_every_catalogue_section_is_mapped_to_a_real_collector() -> None:
     from auditex.google_workspace.collectors import REGISTRY as GOOGLE_REGISTRY  # noqa: PLC0415
     from azure_tenant_audit.collectors import REGISTRY  # noqa: PLC0415
 
-    real = set(REGISTRY)
-    assert {name for names in SECTION_COLLECTORS["gws"].values() for name in names} <= set(GOOGLE_REGISTRY)
+    real = {"m365": set(REGISTRY), "gws": set(GOOGLE_REGISTRY)}
     for provider, mapping in SECTION_COLLECTORS.items():
+        assert {name for names in mapping.values() for name in names} <= real[provider]
         for signal in breach.catalogue(provider):
-            assert set(signal["required_sections"]) <= set(mapping), signal["id"]
-    assert {name for names in SECTION_COLLECTORS["m365"].values() for name in names} <= real
+            extra = signal["parameters"].get("section_collectors", {})
+            assert set(extra) <= set(signal["required_sections"]), signal["id"]
+            assert all(names and set(names) <= real[provider] for names in extra.values()), signal["id"]
+            assert set(signal["required_sections"]) <= (mapping.keys() | extra.keys()), signal["id"]
 
 
 GWS_COLLECTORS = ("google_directory", "google_gmail_settings", "google_breach_events")
@@ -224,6 +360,24 @@ def _gws(read_state: dict | list | None, *, scope: str = "user", extra: dict | N
 def _read_state(**overrides: object) -> dict:
     return {"kind": "google_breach_events_read_state", "complete": True, "removal_stream_complete": True,
             "window_start": "2026-06-01T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", **overrides}
+
+
+def test_a_catalogue_wave_two_signal_uses_gws_audit_and_new_section_coverage(monkeypatch) -> None:
+    signal = {
+        "id": "gws.test_combined_audit_coverage", "provider": "gws", "wave": 2,
+        "rule_ids": ["google.breach_test_combined_audit_coverage"],
+        "required_sections": ["google_breach_events", "google_test_audit_section"],
+        "parameters": {"section_collectors": {"google_test_audit_section": ["google_breach_events"]}},
+    }
+    monkeypatch.setattr(breach_report, "catalogue", lambda provider: [signal])
+    sid = "gws.test_combined_audit_coverage"
+    assert _gws(_read_state())["signals"][sid]["status"] == "clear"
+    short = _gws(_read_state(window_start="2026-11-20T00:00:00Z"))["signals"][sid]
+    assert (short["status"], short["reason"]) == ("partial", "audit_span_short:9")
+    missing = _gws(None)["signals"][sid]
+    assert (missing["status"], missing["reason"]) == ("not_assessed", "section_absent")
+    hit = _gws(_read_state(), findings=[_finding("google.breach_test_combined_audit_coverage")])["signals"][sid]
+    assert (hit["status"], hit["finding_ids"]) == ("found", ["google.breach_test_combined_audit_coverage:x"])
 
 
 def test_the_google_status_comes_from_the_breach_event_read_state_and_the_subject_scope() -> None:
@@ -385,7 +539,8 @@ def test_every_breach_field_reaches_markdown_and_html_through_the_shared_escapin
     path = run / "reports" / "report-pack.json"
     pack = json.loads(path.read_text(encoding="utf-8"))
     row = {"id": ATTACK, "provider": "m365", "title": ATTACK, "wave": 1, "status": "found", "reason": ATTACK,
-           "finding_count": 1, "finding_ids": [ATTACK], "supporting_finding_ids": [ATTACK], "limits": [ATTACK]}
+           "finding_count": 1, "finding_ids": [ATTACK], "supporting_finding_ids": [ATTACK], "limits": [ATTACK],
+           "context_rows": [{"json_pointer": "/cross_tenant_partner_objects/records/0", "message": ATTACK}]}
     pack["breach_sweep"] = {
         "window_days": 30, "counts": {"found": 1, "clear": 0, "partial": 0, "not_assessed": 0}, "signals": [row],
         "audit_span": {"window_start": ATTACK, "window_end": ATTACK, "days": 1, "complete": False},

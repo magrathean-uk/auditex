@@ -202,7 +202,9 @@ _TEXT_EXPOSURES: tuple[dict[str, Any], ...] = (
     {"id": "G4", "file": "src/azure_tenant_audit/collectors/mailbox_forwarding.py",
      "needle": "/mailFolders/inbox/messageRules\"", "fields": RULE_CONDITION_WORD_FIELDS, "disposition": "discarded"},
     {"id": "G5", "file": "src/auditex/google_workspace/client.py", "needle": "settings.filters().list(",
-     "fields": GMAIL_FILTER_TEXT_FIELDS, "disposition": "removed at request level"},
+     "fields": ("query",), "disposition": "discarded"},
+    {"id": "G5", "file": "src/auditex/google_workspace/client.py", "needle": "settings.filters().list(",
+     "fields": ("negatedQuery", "subject"), "disposition": "removed at request level"},
     {"id": "G6", "file": "configs/collector-definitions.json", "needle": "Get-TransportRule | Select-Object",
      "fields": ("ApplyHtmlDisclaimerText",), "disposition": "removed_at_request"},
     {"id": "G6", "file": "src/azure_tenant_audit/collectors/exchange_policy.py", "needle": "Get-TransportRule | Select-Object",
@@ -1413,6 +1415,17 @@ def test_the_role_assignment_schedule_instance_read_is_scanned_and_reads_no_cont
     # The literal in the collector, and every request site the scan traces it to.
     assert "src/azure_tenant_audit/collectors/identity_governance.py" in {file for file, _ in reads}
     assert all(_content_reason(instances, params) is None for _, params in reads)
+
+
+def test_cross_tenant_partner_sync_is_scanned_as_a_metadata_read() -> None:
+    file = "src/azure_tenant_audit/collectors/cross_tenant_access.py"
+    reads, unresolved = _endpoints_in(_module_for(REPO_ROOT / file))
+    endpoint = "/policies/crossTenantAccessPolicy/partners"
+    params = [params for _, _, path, params in reads if api_inventory.endpoint_template(path)[0] == endpoint]
+    assert {"$expand": "identitySynchronization"} in params
+    assert all(_content_reason(endpoint, query) is None for query in params)
+    assert not any(api_inventory.endpoint_template(path)[0].endswith("/identitySynchronization") for _, _, path, _ in reads)
+    assert not unresolved
 
 
 def test_unresolved_requests_are_exactly_the_reviewed_ones() -> None:
@@ -3556,7 +3569,7 @@ def test_discarded_graph_mailbox_text_never_leaves_the_collector() -> None:
     }
     written = minimise_user_text({"value": [rule], "settings": settings})
     assert marker not in json.dumps(written)
-    assert written["value"][0]["conditions"]["fromAddresses"] == rule["conditions"]["fromAddresses"]
+    assert "fromAddresses" not in written["value"][0]["conditions"]
 
 
 # ---------------------------------------------------------------------------------------------------------

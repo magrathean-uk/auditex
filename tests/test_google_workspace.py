@@ -450,6 +450,44 @@ def test_google_probe_without_reads_does_not_claim_live_verification(tmp_path: P
     assert plan["evidence_gates"] == readiness["evidence_gates"]
 
 
+def test_google_live_classifies_query_only_gmail_filter_without_writing_query(tmp_path: Path, monkeypatch) -> None:
+    from auditex.google_workspace import run as google_run
+
+    query = 'from:accounts.google.com "private synthetic filter phrase"'
+
+    class Client:
+        def list_directory(self, resource, *, top):
+            assert resource == "users"
+            return [{"primaryEmail": "u@example.com"}]
+
+        def get_gmail_settings_for_user(self, user_email):
+            return {"userEmail": user_email, "filters": [
+                {"id": "query-only", "criteria": {"query": query}, "action": {"addLabelIds": ["TRASH"]}},
+            ]}
+
+    monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True})
+    monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: object())
+    monkeypatch.setattr(google_run, "GoogleWorkspaceClient", lambda *_args, **_kwargs: Client())
+    config = google_run.GoogleRunConfig(
+        tenant_name="Example", out=tmp_path, run_name="query-filter", domain="example.com",
+        subject="admin@example.com", collectors="google_gmail_settings",
+    )
+
+    assert google_run.run_google_live(config) == 0
+    run_dir = tmp_path / "Example-query-filter"
+    raw = (run_dir / "raw/google_gmail_settings.json").read_text()
+    normalized = (run_dir / "normalized/google_mailbox_settings.json").read_text()
+    audit_log = (run_dir / "audit-log.jsonl").read_text()
+    [raw_mailbox] = json.loads(raw)["mailboxSettings"]["value"]
+    [normalized_mailbox] = json.loads(normalized)["records"]
+    assert raw_mailbox["filters"][0]["from_security_sender"] is True
+    assert normalized_mailbox["filters"][0]["from_security_sender"] is True
+    for output in (raw, normalized, audit_log):
+        assert "private synthetic filter phrase" not in output
+        assert "from:accounts.google.com" not in output
+        assert '"query"' not in output
+
+
 def test_google_live_without_coverage_is_unverified(tmp_path: Path, monkeypatch) -> None:
     from auditex.google_workspace import run as google_run
     from azure_tenant_audit.collectors.base import CollectorResult
@@ -2472,10 +2510,9 @@ def test_google_rules_have_framework_mapping_floor() -> None:
         assert mapping.get("nist_800_53") or mapping.get("iso_27001"), f"{rule_id} missing NIST or ISO mapping"
 
 
-def test_gmail_settings_requests_carry_fields_masks_without_owner_text() -> None:
+def test_gmail_settings_masks_request_filter_query_and_exclude_other_owner_text() -> None:
     from auditex.google_workspace.client import GoogleWorkspaceClient
     from azure_tenant_audit.data_minimisation import (
-        GMAIL_FILTER_TEXT_FIELDS,
         SEND_AS_TEXT_FIELDS,
         VACATION_TEXT_FIELDS,
     )
@@ -2537,12 +2574,13 @@ def test_gmail_settings_requests_carry_fields_masks_without_owner_text() -> None
     for name, excluded in (
         ("vacation", VACATION_TEXT_FIELDS),
         ("sendAs", SEND_AS_TEXT_FIELDS),
-        ("filters", GMAIL_FILTER_TEXT_FIELDS),
+        ("filters", ("subject", "negatedQuery")),
     ):
         mask = calls[name].get("fields")
         assert mask, f"{name} must request a fields mask"
         for field in excluded:
             assert field not in mask, f"{name} mask names {field}"
+    assert ",query," in calls["filters"]["fields"]
 
     from auditex.google_workspace.client import GMAIL_SEND_AS_FIELDS
 

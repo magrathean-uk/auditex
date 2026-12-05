@@ -19,7 +19,13 @@ from .gws import (
     authorize_event,
     remove_event,
 )
-from .plants_gws import HIGH_RISK_SCOPES, MAPPED_RULE_IDS, NARROW_SCOPES, dwd_client_id
+from .plants_gws import (
+    HIGH_RISK_SCOPES,
+    MAPPED_RULE_IDS,
+    NARROW_SCOPES,
+    add_token_authorisations,
+    dwd_client_id,
+)
 
 # Public id of a Google-owned client (Google Chrome's sign-in client). It is Google's, not a customer's; B5 and the
 # catalogue decide the exemption list, and this trap fails the proof if the chosen list misses it.
@@ -75,10 +81,36 @@ def trap_dwd_old_grant(t: Tenant) -> None:
     _trap(t, "dwd_old_grant", "gws.dwd_client", ["google.breach_dwd_client_authorized"], [client, event["id"]["uniqueQualifier"]])
 
 
+def trap_token_below_threshold(t: Tenant) -> None:
+    client = f"{dwd_client_id(t)}.apps.googleusercontent.com"
+    add_token_authorisations(t, client, 4)
+    # More events than the threshold, fewer distinct users.
+    t.token_authorisations.extend(t.token_authorisations[:2])
+    _trap(t, "token_below_threshold", "gws.token_authorize_spread", ["google.breach_token_authorize_spread"], [client])
+
+
+def trap_token_allow_list(t: Tenant) -> None:
+    add_token_authorisations(t, GOOGLE_OWNED_CLIENT_ID, 6)
+    _trap(t, "token_allow_list", "gws.token_authorize_spread", ["google.breach_token_authorize_spread"], [GOOGLE_OWNED_CLIENT_ID])
+
+
+def trap_filter_forwards_security_sender(t: Tenant) -> None:
+    filter_id = t.tok.slot(f"filter-{t.tok.tag()}", "system", "mailboxSettings.filters.id")
+    t.mailboxes[0]["filters"].append({
+        "id": filter_id, "criteria": {"query": "from:no-reply@accounts.google.com"},
+        "action": {"forward": f"it@{t.domain}"},
+    })
+    _trap(t, "filter_forwards_security_sender", "gws.filter_trashes_security_sender",
+          ["google.breach_filter_trashes_security_sender"], [filter_id])
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "google_owned_client": trap_google_owned_client,
     "old_super_admin": trap_old_super_admin,
     "internal_forward": trap_internal_forward,
     "dwd_cancelled": trap_dwd_cancelled,
     "dwd_old_grant": trap_dwd_old_grant,
+    "token_below_threshold": trap_token_below_threshold,
+    "token_allow_list": trap_token_allow_list,
+    "filter_forwards_security_sender": trap_filter_forwards_security_sender,
 }

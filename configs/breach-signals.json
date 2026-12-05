@@ -11,7 +11,8 @@
       "rule_ids": [
         "breach.first_party_sp_credential",
         "breach.sp_credential_added",
-        "breach.privileged_app_credential_added"
+        "breach.privileged_app_credential_added",
+        "breach.federated_credential_added"
       ],
       "planned_rule_ids": [],
       "supporting_rule_ids": [],
@@ -20,14 +21,19 @@
         "service_principal_credential_objects",
         "service_principals",
         "application_consents",
-        "role_assignments"
+        "role_assignments",
+        "breach_audit_events"
       ],
       "parameters": {
         "microsoft_tenant_ids": [
           "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
           "72f988bf-86f1-41af-91ab-2d7cd011db47"
         ],
-        "first_party_exceptions": []
+        "first_party_exceptions": [],
+        "audit_activities": [
+          "Update application",
+          "Update service principal"
+        ]
       }
     },
     {
@@ -36,19 +42,23 @@
       "title": "High-scope OAuth consent to an unverified application",
       "wave": 1,
       "rule_ids": [
-        "breach.unverified_app_high_scope_consent"
-      ],
-      "planned_rule_ids": [
+        "breach.unverified_app_high_scope_consent",
         "breach.consent_granted_recent"
       ],
+      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "app_consent.high_privilege"
       ],
       "required_sections": [
         "application_consents",
-        "service_principals"
+        "service_principals",
+        "breach_audit_events"
       ],
-      "parameters": {}
+      "parameters": {
+        "audit_activities": [
+          "Consent to application"
+        ]
+      }
     },
     {
       "id": "m365.mail_forwarding_rule",
@@ -117,42 +127,58 @@
         "conditional_access_graph",
         "break_glass_assessment"
       ],
-      "parameters": {}
+      "parameters": {
+        "audit_activities": [
+          "Update conditional access policy"
+        ]
+      }
     },
     {
       "id": "m365.partner_relationship",
       "provider": "m365",
       "title": "New GDAP or DAP partner relationship",
       "wave": 2,
-      "rule_ids": [],
-      "planned_rule_ids": [
+      "rule_ids": [
         "breach.partner_added_recent"
       ],
+      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "cross_tenant_partner_objects",
         "breach_audit_events"
       ],
-      "parameters": {}
+      "parameters": {
+        "audit_activities": [
+          "Add partner to company"
+        ]
+      }
     },
     {
       "id": "m365.cross_tenant_sync",
       "provider": "m365",
       "title": "Inbound cross-tenant synchronisation allowed for a partner",
       "wave": 2,
-      "rule_ids": [],
-      "planned_rule_ids": [
+      "rule_ids": [
         "breach.cross_tenant_sync_inbound"
       ],
+      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "cross_tenant_access.auto_user_consent_inbound_enabled",
         "cross_tenant_access.partner_inbound_no_mfa"
       ],
       "required_sections": [
-        "cross_tenant_default_objects",
-        "cross_tenant_partner_objects"
+        "cross_tenant_sync_objects"
       ],
-      "parameters": {}
+      "parameters": {
+        "section_collectors": {
+          "cross_tenant_sync_objects": [
+            "cross_tenant_access"
+          ]
+        },
+        "audit_activities": [
+          "Add a partner to cross-tenant access setting"
+        ]
+      }
     },
     {
       "id": "gws.dwd_client",
@@ -225,6 +251,104 @@
         "google_breach_events"
       ],
       "parameters": {}
+    },
+    {
+      "id": "m365.federation_configuration",
+      "provider": "m365",
+      "title": "Federated domain configuration with a second signing certificate or a foreign issuer (Golden SAML pattern)",
+      "wave": 2,
+      "rule_ids": [
+        "breach.federation_config_suspicious"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "domain_federation_configs"
+      ],
+      "parameters": {
+        "section_collectors": {
+          "domain_federation_configs": [
+            "domains_hybrid"
+          ]
+        }
+      }
+    },
+    {
+      "id": "gws.token_authorize_spread",
+      "provider": "gws",
+      "title": "OAuth client authorised across multiple users",
+      "wave": 2,
+      "rule_ids": [
+        "google.breach_token_authorize_spread"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "google_token_authorize_events"
+      ],
+      "parameters": {
+        "section_collectors": {
+          "google_token_authorize_events": [
+            "google_token_authorize_events"
+          ]
+        },
+        "minimum_distinct_users": 5,
+        "minimum_distinct_users_reason": "Five distinct users separates a multi-user rollout from small-scale testing. Repeat grants by one user never add to the count.",
+        "allowed_client_ids": [
+          "77185425430.apps.googleusercontent.com"
+        ],
+        "allow_list_source": "https://chromium.googlesource.com/chromium/src/+/3bab9fc59e19c9ac922ea729616c074f7689fce9/chrome/common/net/gaia/gaia_urls.cc"
+      }
+    },
+    {
+      "id": "m365.inbox_rule_deletes_security_sender",
+      "provider": "m365",
+      "title": "Inbox rules suppressing security mail",
+      "wave": 2,
+      "rule_ids": [
+        "breach.inbox_rule_deletes_security_sender"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "inbox_rule_objects"
+      ],
+      "parameters": {
+        "security_sender_local_parts": [
+          "security",
+          "it",
+          "helpdesk"
+        ],
+        "vendor_security_senders": [
+          "account-security-noreply@accountprotection.microsoft.com"
+        ],
+        "vendor_sender_source": "https://support.microsoft.com/en-gb/accounts-billing/security/what-happens-if-there-s-an-unusual-sign-in-to-your-account"
+      }
+    },
+    {
+      "id": "gws.filter_trashes_security_sender",
+      "provider": "gws",
+      "title": "Gmail filters trashing or archiving security mail",
+      "wave": 2,
+      "rule_ids": [
+        "google.breach_filter_trashes_security_sender"
+      ],
+      "planned_rule_ids": [],
+      "supporting_rule_ids": [],
+      "required_sections": [
+        "google_mailbox_settings"
+      ],
+      "parameters": {
+        "security_sender_local_parts": [
+          "security",
+          "it",
+          "helpdesk"
+        ],
+        "vendor_security_senders": [
+          "no-reply@accounts.google.com"
+        ],
+        "vendor_sender_source": "https://support.google.com/accounts/thread/87074689"
+      }
     }
   ]
 }

@@ -137,7 +137,7 @@
         "Global Reader",
         "Security Reader"
       ],
-      "notes": "Cross-tenant access settings are read via /policies/crossTenantAccessPolicy and surface default and partner-scoped trust posture."
+      "notes": "Cross-tenant access settings are read via /policies/crossTenantAccessPolicy and surface default and partner-scoped trust posture. The existing Policy.Read.All also reads inbound user synchronisation metadata via /policies/crossTenantAccessPolicy/partners?$expand=identitySynchronization."
     },
     "domains_hybrid": {
       "graph_scopes": [
@@ -146,7 +146,13 @@
       "minimum_role_hints": [
         "Global Reader"
       ],
-      "notes": "Hybrid posture is inferred from domains and sampled on-premises sync markers on users."
+      "optional_graph_scopes": [
+        "Domain-InternalFederation.Read.All"
+      ],
+      "optional_graph_scope_notes": {
+        "Domain-InternalFederation.Read.All": "Optional, not part of the default grant. Used only by domains_hybrid to read the federation settings of federated domains (GET /domains/{id}/federationConfiguration, at most 50 domains) for the Golden SAML breach check. Microsoft documents Domain-InternalFederation.Read.All as the least-privileged permission for that list call; Directory.Read.All does not cover it, and Domain.Read.All is not listed for it. Blast radius: read-only access to the federation settings of every domain (issuer and sign-in endpoints, MFA behaviour and the public token-signing certificates); Auditex keeps each endpoint URL's scheme, host and path, the MFA behaviour, the signed-request flag and each certificate's SHA-1 thumbprint, validity dates and a subject hash. The CLI uses app-only access. For delegated access the list operation supports Global Reader, Security Reader, Domain Name Administrator, External Identity Provider Administrator, Hybrid Identity Administrator, Security Administrator or a suitable custom role. If the token is known to lack the grant, the federation read is skipped and the m365.federation_configuration breach signal reads not assessed (scope_not_granted)."
+      },
+      "notes": "Hybrid posture is inferred from domains and sampled on-premises sync markers on users. The optional Domain-InternalFederation.Read.All grant enables the Golden SAML check for up to 50 federated domains; the signal is partial when more domains are present. Federation read gaps are scoped to its section."
     },
     "dns_posture": {
       "graph_scopes": [

@@ -1,0 +1,207 @@
+"""Recent application consent and federated credential audit diffs."""
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from azure_tenant_audit import breach
+from azure_tenant_audit.normalize import build_normalized_snapshot
+
+NOW = datetime(2026, 11, 30, tzinfo=UTC)
+APP_ID = "00000000-0000-0000-0000-000000000001"
+APP_OBJECT = "00000000-0000-0000-0000-000000000002"
+PRINCIPAL = "00000000-0000-0000-0000-000000000003"
+CRED_1 = "00000000-0000-0000-0000-000000000004"
+CRED_2 = "00000000-0000-0000-0000-000000000005"
+ACTIVITIES = ("Consent to application", "Update application", "Update service principal")
+CONSENT = "breach.consent_granted_recent"
+FIC = "breach.federated_credential_added"
+
+
+def event(activity, target, props, *, time="2026-11-27T00:00:00Z", result="success"):  # noqa: ANN001, ANN202
+    return {
+        "id": "Directory_synthetic-event", "activityDateTime": time, "activityDisplayName": activity,
+        "category": "ApplicationManagement", "result": result,
+        "additionalDetails": [{"key": "AppId", "value": APP_ID}, {"key": "Note", "value": "raw private note"}],
+        "initiatedBy": {"user": {"id": "raw user id", "displayName": "raw actor name"}},
+        "targetResources": [{"id": target, "displayName": "raw app name", "modifiedProperties": props}],
+    }
+
+
+def grant(scope, *, previous="User.Read"):  # noqa: ANN001, ANN202
+    def entry(value):  # noqa: ANN001, ANN202
+        return (
+            f"[[Id: opaque-grant-id, ClientId: {PRINCIPAL}, PrincipalId: omit-this-id, ResourceId: omit-this-id, "
+            f"ConsentType: Principal, Scope: {value}, CreatedDateTime: , LastModifiedDateTime ]]"
+        )
+
+    return {
+        "displayName": "ConsentAction.Permissions",
+        "oldValue": None,
+        "newValue": json.dumps(f"{entry(previous)} => {entry(scope)}; "),
+    }
+
+
+def credential(credential_id, *, subject="raw private subject"):  # noqa: ANN001, ANN202
+    return {
+        "Id": credential_id, "Issuer": "https://oidc.example/private-path", "Subject": subject,
+        "Name": "raw credential name", "Description": "raw credential description",
+        "Audiences": ["raw audience"],
+    }
+
+
+def fic(old, new):  # noqa: ANN001, ANN202
+    return {"displayName": "FederatedIdentityCredentials", "oldValue": json.dumps(old), "newValue": json.dumps(new)}
+
+
+def audit_section(*rows, **changes):  # noqa: ANN002, ANN003, ANN202
+    return {
+        "value": list(rows), "window_start": "2026-10-31T00:00:00Z", "window_end": "2026-11-30T00:00:00Z",
+        "covered_start": "2026-10-31T00:00:00Z", "retention_days": 30,
+        "activities": [{"activity": name, "status": "ok"} for name in ACTIVITIES],
+        **changes,
+    }
+
+
+def snapshot(*rows, **changes):  # noqa: ANN002, ANN003, ANN202
+    return build_normalized_snapshot(
+        tenant_name="t", run_id="r", collector_payloads={"security": {"breachAudits": audit_section(*rows, **changes)}}
+    )
+
+
+def findings(snap, rule_id):  # noqa: ANN001, ANN202
+    return [row for row in breach.run_rules(snap, now=NOW) if row["rule_id"] == rule_id]
+
+
+@pytest.mark.parametrize(
+    ("permission_names", "severity", "risky"),
+    [
+        ("Mail.Send User.Read", "high", ["Mail.Send"]),
+        ("full_access_as_user", "high", ["full_access_as_user"]),
+        ("EWS.AccessAsUser.All", "high", ["EWS.AccessAsUser.All"]),
+        ("mail.readwrite", "high", ["mail.readwrite"]),
+        ("User.Read profile", "medium", []),
+    ],
+)
+def test_recent_consent_uses_granted_scopes(permission_names, severity, risky):  # noqa: ANN001
+    snap = snapshot(event("Consent to application", PRINCIPAL, [grant(permission_names, previous="Directory.ReadWrite.All")]))
+    hit, = findings(snap, CONSENT)
+    assert hit["severity"] == severity
+    assert hit["affected_objects"] == [PRINCIPAL]
+    assert hit["returned_value"]["high_risk_scopes"] == risky
+    assert hit["returned_value"]["app_id"] == APP_ID
+    assert "raw actor name" not in json.dumps(hit)
+
+
+@pytest.mark.parametrize(("activity", "target"), [("Update application", APP_OBJECT), ("Update service principal", PRINCIPAL)])
+def test_fic_diff_compares_credential_ids(activity, target):  # noqa: ANN001
+    old = [credential(CRED_1)]
+    new = [credential(CRED_1, subject="edited subject"), credential(CRED_2)]
+    hit, = findings(snapshot(event(activity, target, [fic(old, new)])), FIC)
+    assert hit["severity"] == "medium"
+    assert hit["affected_objects"] == [target]
+    assert hit["returned_value"]["federated_identity_id"] == CRED_2
+    assert hit["returned_value"]["issuer_host"] == "oidc.example"
+    assert "raw private subject" not in json.dumps(hit)
+
+
+def test_fic_on_privileged_service_principal_is_high() -> None:
+    snap = snapshot(event("Update service principal", PRINCIPAL, [fic([], [credential(CRED_1)])]))
+    snap["role_assignments"] = {"records": [{
+        "principal_id": PRINCIPAL, "role_definition_id": "62e90394-69f5-4237-9190-012177145e10",
+    }]}
+    hit, = findings(snap, FIC)
+    assert hit["severity"] == "high"
+    assert hit["returned_value"]["privileged_roles"] == ["Global Administrator"]
+
+
+def test_minimised_audit_rows_survive_raw_and_offline_replay() -> None:
+    consent = event("Consent to application", PRINCIPAL, [grant("Mail.Send")])
+    change = event("Update application", APP_OBJECT, [fic([], [credential(CRED_1)])])
+    safe_consent = breach.sanitise_audit_row(consent)
+    safe_change = breach.sanitise_audit_row(change)
+    assert safe_consent["targetResources"] == [{
+        "id": PRINCIPAL, "consent_grant": {
+            "state": "read", "app_id": APP_ID, "service_principal_id": PRINCIPAL, "permission_names": ["Mail.Send"],
+        },
+    }]
+    assert safe_change["targetResources"] == [{
+        "id": APP_OBJECT, "federated_credential_diff": {
+            "state": "read", "old_credential_ids": [],
+            "new_credentials": [{"federated_identity_id": CRED_1, "issuer_host": "oidc.example"}],
+        },
+    }]
+    for row in (safe_consent, safe_change):
+        assert set(row) == {"id", "activityDateTime", "activityDisplayName", "category", "result", "targetResources"}
+        assert breach.sanitise_audit_row(row) == row
+        assert not any(value in json.dumps(row) for value in ("private-path", "raw ", "omit-this-id"))
+
+
+@pytest.mark.parametrize("bad", [None, "", "not JSON", "null", "{}", "[null]", '[{"Id":42}]'])
+@pytest.mark.parametrize("side", ["oldValue", "newValue"])
+def test_unreadable_fic_values_leave_a_gap(side, bad):  # noqa: ANN001
+    diff = fic([], [credential(CRED_1)])
+    diff[side] = bad
+    snap = snapshot(event("Update application", APP_OBJECT, [diff]))
+    assert not findings(snap, FIC)
+    rows = snap["breach_audit_events"]["records"]
+    record = next(row for row in rows if row["kind"] == "breach_audit_event")
+    assert record["federated_credential_diffs"] == [{"state": "unparsable", "object_id": APP_OBJECT}]
+    assert breach.credentials.federated_credential_coverage(snap, now=NOW, window_days=30) == ({FIC: "unparsable"}, {})
+
+
+@pytest.mark.parametrize("bad", [None, 2, "", "[]", '"[] => [[Scope: Mail.Send]]"', '"[] => [[ClientId: junk, Scope:]]"'])
+def test_unreadable_consent_leaves_a_gap(bad):  # noqa: ANN001
+    snap = snapshot(event("Consent to application", PRINCIPAL, [{"displayName": "ConsentAction.Permissions", "newValue": bad}]))
+    assert not findings(snap, CONSENT)
+    record = next(row for row in snap["breach_audit_events"]["records"] if row["kind"] == "breach_audit_event")
+    assert record["consent_grants"] == [{"state": "unparsable"}]
+    assert breach.consent.recent_consent_coverage(snap, now=NOW, window_days=30) == ({CONSENT: "unparsable"}, {})
+
+
+def test_unrelated_update_and_removal_leave_no_coverage_gap() -> None:
+    for props in ([{"displayName": "KeyDescription"}], [fic([credential(CRED_1)], [])]):
+        snap = snapshot(event("Update service principal", PRINCIPAL, props))
+        assert not findings(snap, FIC)
+        assert breach.credentials.federated_credential_coverage(snap, now=NOW, window_days=30) == ({}, {})
+
+
+def test_old_and_failed_consents_do_not_raise() -> None:
+    props = [grant("Mail.Send")]
+    old = event("Consent to application", PRINCIPAL, props, time="2026-10-30T16:00:00Z")
+    failed = event("Consent to application", PRINCIPAL, props, result="failure")
+    for item in (old, failed):
+        snap = snapshot(item, window_start="2026-10-30T00:00:00Z", covered_start="2026-10-30T00:00:00Z", retention_days=31)
+        assert not findings(snap, CONSENT)
+        assert breach.consent.recent_consent_coverage(snap, now=NOW, window_days=30) == ({}, {})
+
+
+@pytest.mark.parametrize("activity", ["Consent to application", "Update application", "Update service principal"])
+def test_missing_or_truncated_stream_only_gaps_its_rule(activity):  # noqa: ANN001
+    for activities in (
+        [{"activity": name, "status": "ok"} for name in ACTIVITIES if name != activity],
+        [{"activity": name, "status": "ok", "collection_truncated": name == activity} for name in ACTIVITIES],
+    ):
+        snap = snapshot(activities=activities)
+        consent, _ = breach.consent.recent_consent_coverage(snap, now=NOW, window_days=30)
+        credentials, _ = breach.credentials.federated_credential_coverage(snap, now=NOW, window_days=30)
+        assert {**consent, **credentials} == {CONSENT if activity == "Consent to application" else FIC: "collector_partial"}
+
+
+@pytest.mark.parametrize(
+    ("snap", "reason"),
+    [
+        ({}, "collector_partial"),
+        (snapshot(covered_start="2026-11-23T00:00:00Z", retention_days=7), "audit_span_short:7"),
+        (snapshot(covered_start="2026-10-31T00:30:00Z"), "audit_span_short:29"),
+        (snapshot(window_start="2026-10-30T00:00:00Z", window_end="2026-11-29T00:00:00Z"), "audit_span_short:29"),
+        (snapshot(covered_start="2026-12-01T00:00:00Z"), "collector_partial"),
+    ],
+)
+def test_short_or_missing_audit_span_gaps_both_rules(snap, reason):  # noqa: ANN001
+    assert breach.consent.recent_consent_coverage(snap, now=NOW, window_days=30) == ({CONSENT: reason}, {})
+    assert breach.credentials.federated_credential_coverage(snap, now=NOW, window_days=30) == ({FIC: reason}, {})
+    assert not findings(snap, CONSENT)
+    assert not findings(snap, FIC)

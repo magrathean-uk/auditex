@@ -233,3 +233,15 @@ def test_reader_guide_is_linked_from_the_setup_and_admin_guides() -> None:
     for name in ("setup-guide.md", "admin-permission-guide.md"):
         text = (ROOT / "docs" / "guides" / name).read_text(encoding="utf-8")
         assert "(reader-app-permissions.md)" in text, name
+
+
+def test_federation_permission_docs_describe_list_roles_and_retained_data() -> None:
+    config = _load("collector-permissions.json")
+    note = config["collector_permissions"]["domains_hybrid"]["optional_graph_scope_notes"]["Domain-InternalFederation.Read.All"]
+    for role in ("Global Reader", "Security Reader", "custom role"):
+        assert role in note
+    admin = GUIDE.read_text(encoding="utf-8")
+    reader = (ROOT / "docs" / "guides" / "reader-app-permissions.md").read_text(encoding="utf-8")
+    assert "subject hash" in next(line for line in admin.splitlines() if line.startswith("- `Domain-InternalFederation.Read.All`"))
+    assert "subject hash" in next(line for line in reader.splitlines() if line.startswith("| domains_hybrid (federation settings)"))
+    assert "`domains_hybrid` is a default collector" in reader

@@ -528,6 +528,7 @@ _DIRECT_GET_JSON_ALLOWED = {
     "consent_policy.py": "per-policy appliesTo, first page with $top=50; a next link sets appliesToTruncated and a coverage gap",
     "cross_tenant_access.py": "tenant-level policy objects; the partners list uses get_all",
     "dns_posture.py": "the /domains read falls back to get_json only when the client cannot page",
+    "domains_hybrid.py": "one federation configuration per domain; any continuation marks that domain malformed",
     "identity_protection.py": "a bounded riskyUsers sample (page size), summarised as counts",
     "mailbox_forwarding.py": "per-user messageRules and mailboxSettings",
     "reports_usage.py": "one report settings object per call",
@@ -883,7 +884,7 @@ def test_inbox_rule_keywords_become_counts_and_gmail_filter_terms_are_dropped() 
     conditions = minimised["messageRules"][0]["conditions"]
     assert conditions["subjectContainsCount"] == 2 and conditions["hasSubjectContains"] is True and conditions["bodyContainsCount"] == 1
     # Addresses stay: forwarding classification and the actions are what the rules judge.
-    assert conditions["fromAddresses"][0]["emailAddress"]["address"] == "cfo@example.com"
+    assert "fromAddresses" not in conditions
     assert minimised["messageRules"][0]["actions"]["forwardTo"][0]["emailAddress"]["address"] == "x@example.net"
     criteria = minimised["filters"][0]["criteria"]
     assert "queryLength" not in criteria and "hasQuery" not in criteria and criteria["from"] == "boss@example.com"

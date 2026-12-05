@@ -212,6 +212,7 @@ def test_live_fix_6_b1a_every_google_collector_marks_its_raw_sections() -> None:
     """Each collector is listed here or writes its own markers (policies, SCuBA reads, DNS posture)."""
     self_marking = {
         "google_policies", "google_setting_events", "google_sso_assignments", "google_dns_posture", "google_breach_events",
+        "google_token_authorize_events",
     }
     assert set(REGISTRY) == set(RAW_SECTION_READS) | self_marking
     assert set(RAW_SECTION_READS) & self_marking == set()

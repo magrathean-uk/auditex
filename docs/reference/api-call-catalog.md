@@ -156,7 +156,8 @@ These reads feed `report_pack["detection_coverage"]` and `report_pack["public_fo
 | `exchange_policy` | `Get-DlpCompliancePolicy` (same session) | `Name`, `Enabled`, `Mode`, `Workload` and the five location lists cast to text (`ExchangeLocation`, `SharePointLocation`, `OneDriveLocation`, `TeamsLocation`, `EndpointDlpLocation`; entries other than `All` stored as `location`); SS 3.1-3.4 | <https://learn.microsoft.com/en-us/powershell/module/exchangepowershell/get-dlpcompliancepolicy> |
 | `exchange_policy` | `Get-DlpComplianceRule` (same session) | `Name`, `ParentPolicyName`, `Disabled`, `IsAdvancedRule`, `AdvancedRule`, `ContentContainsSensitiveInformation`, `BlockAccess`, `BlockAccessScope`, `NotifyUser` (same-length `recipient` placeholders), `NotifyUserType`; SS 3.1-3.4 | <https://learn.microsoft.com/en-us/powershell/module/exchangepowershell/get-dlpcompliancerule> |
 | `identity_protection` (opt-in) | `GET /identityProtection/riskyUsers` (one page, `$select=id,riskLevel,riskState`) | Whether Identity Protection risk detection exists; counts only | <https://learn.microsoft.com/en-us/graph/api/riskyuser-list?view=graph-rest-1.0> |
-| `security` (breach sweep) | `GET /auditLogs/directoryAudits` filtered by `activityDateTime ge`/`le` and `activityDisplayName eq '<name>'`, one call per name: `Add unverified domain`, `Add verified domain`, `Verify domain`, `Set domain authentication`, `Set federation settings on domain`; paged, capped at 5,000 rows per name, scope `AuditLog.Read.All` (existing; no new scope) | Event id, time, activity name, category, result, initiator and target ids, modified property names; values kept only for domain authentication and federation properties and the Conditional Access policy. No user principal names, display names or other values reach the bundle. Directory audit retention is 7 days (Free, and the assumption when the licence is unknown) or 30 days (P1/P2); a longer window reads partial. Metadata GET only, no message or file content | <https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities> |
+| `security` (breach sweep) | `GET /auditLogs/directoryAudits` filtered by `activityDateTime ge`/`le` and `activityDisplayName eq '<name>'`, one call per name: `Add unverified domain`, `Add verified domain`, `Verify domain`, `Set domain authentication`, `Set federation settings on domain`, `Update conditional access policy`, `Add partner to company`, `Consent to application`, `Update application`, `Update service principal`, `Add a partner to cross-tenant access setting`; paged, capped at 5,000 rows per name, scope `AuditLog.Read.All` (existing; no new scope) | Event id, time, activity name, category, result, initiator and target ids, modified property names; values kept for domain authentication and federation properties. Conditional Access updates keep event metadata and the policy and old/new excluded principal IDs. `Consent to application` keeps the service principal ID, app ID when supplied and permission names. `Update application` and `Update service principal` keep the target object ID, old credential IDs, and new credential IDs with issuer hosts from federated credential changes. The cross-tenant partner-add event keeps the validated partner UUID. User principal names and display names are discarded. Directory audit retention is 7 days (Free, and the assumption when the licence is unknown) or 30 days (P1/P2); a longer window reads partial. Metadata GET only, no message or file content | <https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities> |
+| `cross_tenant_access` (inbound synchronisation) | `GET /policies/crossTenantAccessPolicy/partners?$expand=identitySynchronization`, paged | The sync evidence keeps the partner tenant ID, inbound sync permission and read status. Uses the existing `Policy.Read.All` | <https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-list-partners?view=graph-rest-1.0> |
 | `conditional_access`, `security`, `defender`, `sentinel_xdr` | existing reads | Risk-based policies, sign-in and directory audit availability, alerts API reachability | see collector definitions |
 | `dns_posture` | DoH `TXT <domain>` (Exchange accepted domains excluding coexistence; fallback: verified domains with the Email service) | Complete SPF TXT answers, public DNS without sign-in | Public DNS |
 | `dns_posture` | DoH `TXT _dmarc.<domain>` and up to seven parent labels (Exchange accepted domains excluding coexistence; fallback: verified domains with the Email service) | Complete DMARC TXT answers, public DNS without sign-in | Public DNS |
@@ -182,14 +183,15 @@ Public HTTPS lookups target only domains that Microsoft Graph reports as verifie
 
 ## Google Workspace SCuBA Reads
 
-These reads feed the Google Workspace SCuBA value rules (ScubaGoggles v1.1.0). Each is read-only and none reads
-message bodies or file content.
+These reads feed the Google Workspace SCuBA value rules (ScubaGoggles v1.1.0) and the breach sweep. Each is read-only
+and none reads message bodies or file content.
 
 | Collector | Call | Fields kept | Scope |
 | --- | --- | --- | --- |
 | `google_policies` | `GET https://cloudidentity.googleapis.com/v1/policies`, filter `customer == "customers/<id>" && setting.type.matches(...)`, paged, no operator `--top` (an internal 20,000-row cap and a 1,000-request budget; a cut read is incomplete) | Setting type, OU or group target, sort order, policy type and the allow-listed value fields; the 2-step verification policies are a subset of the same read. The filter is an allow-list of the service prefixes the baselines read (`gmail`, `security`, `drive_and_docs`, `calendar`, `chat`, `meet`, `classroom`, `groups_for_business`, `sites`, `takeout`, `data_regions`, `workspace_marketplace`, `api_controls`, `provisioning`, `multi_party_approval`, `enterprise_service_restrictions`, `early_access_apps`, `gemini_app`, `access_approval`, `access_management`), the exact Takeout types and `rule.system_defined_alerts`; `rule.dlp` is never requested | `cloud-identity.policies.readonly`, on its own token |
 | `google_setting_events` | `GET https://admin.googleapis.com/admin/reports/v1/activity/users/all/applications/admin?eventName=<event>` for each of the 16 pinned admin events (the union of ScubaGoggles' provider events: the application, Docs, Gmail and email setting changes, `TOGGLE_SERVICE_ENABLED`, `TOGGLE_CAA_ENABLEMENT`, `SYSTEM_DEFINED_RULE_UPDATED` and the OAuth access events), over the full retention, up to 20,000 activities per event | Activity time, event name and the `SETTING_NAME`, `NEW_VALUE`, `ORG_UNIT_NAME`, `GROUP_EMAIL` and `APPLICATION_NAME` parameters; no actor, IP address or `OLD_VALUE` | `admin.reports.audit.readonly` |
 | `google_breach_events` | `GET https://admin.googleapis.com/admin/reports/v1/activity/users/all/applications/admin?eventName=<event>` for each of the 4 pinned breach-sweep admin events (`AUTHORIZE_API_CLIENT_ACCESS`, `REMOVE_API_CLIENT_ACCESS`, `GRANT_ADMIN_PRIVILEGE`, `ASSIGN_ROLE`), paged, over the Reports retention (about 6 months), up to 20,000 activities per event | Activity time, event name and the `API_CLIENT_NAME`, `API_SCOPES`, `USER_EMAIL` and `ROLE_NAME` parameters; no actor, IP address or other parameter | `admin.reports.audit.readonly` |
+| `google_token_authorize_events` | `GET https://admin.googleapis.com/admin/reports/v1/activity/users/all/applications/token?eventName=authorize`, paged, with `fields=kind,nextPageToken,items(id(time),events(name,parameters(name,value,multiValue)),actor(profileId))`. Explicit `startTime` and `endTime` cover `--breach-window-days` plus one hour, capped at 180 days. The read is capped at 20,000 activities | Activity time, actor profile ID, client ID and scopes | `admin.reports.audit.readonly` |
 | `google_sso_assignments` | `GET https://cloudidentity.googleapis.com/v1/inboundSsoAssignments?filter=customer=="customers/<id>"`, paged | `targetOrgUnit`, `targetGroup` and `ssoMode` only | `cloud-identity.inboundsso.readonly`, on its own token |
 | `google_dns_posture` | Public DNS over the configured DoH resolver (see the table above) | SPF, DMARC (with alias domains and the parent walk) and DKIM (`google`, `selector1`, `selector2`) answers | none |
 
@@ -263,6 +265,22 @@ dates) of every mailbox, never a body, preview or attachment; Auditex calls only
 permission the folder lookup is refused, the rule's hide-from-user state is recorded as unknown (never false) and the
 collector is partial with one `mailFolders` gap row. RSS Feeds has no well-known name, so it is matched by its English
 display name only; in a mailbox in another language a move to RSS Feeds is not recognised.
+
+## Domain Federation Reads (optional permission)
+
+For the federation breach check, `domains_hybrid` reads the federation settings of each federated domain, only when
+the reader app holds the optional `Domain-InternalFederation.Read.All` permission
+(https://learn.microsoft.com/en-us/graph/api/domain-list-federationconfiguration?view=graph-rest-1.0). It is never
+part of the default reader-app plan.
+
+| Collector | Call | Fields read | Permission |
+| --- | --- | --- | --- |
+| `domains_hybrid` | `GET /domains/{id}/federationConfiguration` for each domain with `authenticationType` `Federated`, at most 50 (more gives partial coverage) | Issuer, passive and active sign-in URIs, MFA behaviour, the signed-request flag, and the signing and next signing certificates cut to SHA-1 thumbprint, validity dates and subject hash | `Domain-InternalFederation.Read.All` (optional) |
+
+Blast radius: read-only access to every domain's federation settings, which hold public data (endpoints and public
+certificates). A known missing grant skips the read. When the grant is unknown, an initial 401 or 403 stops the
+fan-out. In both cases the signal reads not assessed (`scope_not_granted`). Other refusals affect the individual
+domains. Federation coverage is recorded separately from the collector status.
 
 ## Teams Policy Reads
 

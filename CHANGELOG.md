@@ -12,6 +12,19 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 - Probe and doctor report the local ExchangeOnlineManagement and PowerShell versions with Microsoft's upgrade readiness
   advice (ExchangeOnlineManagement 3.10.1 recommended; 3.10.x on PowerShell 7 needs 7.6 or later). Advisory only: it
   never blocks a probe or changes collection.
+- Breach sweep: `breach.federation_config_suspicious` (high, signal `m365.federation_configuration`) flags the Golden
+  SAML pattern on a federated domain: a second signing certificate that is not a same-subject rollover near expiry, or
+  an issuer on another registrable domain than the sign-in page. `domains_hybrid` reads
+  `GET /domains/{id}/federationConfiguration` for up to 50 federated domains with the new optional read-only
+  `Domain-InternalFederation.Read.All` permission and keeps certificate thumbprints and dates only; without it the
+  signal reads not assessed. The domain list is now kept inline so every federated domain is read.
+
+- Breach sweep detects recent application consents and federated identity credential additions in Entra audit logs.
+  Saved evidence keeps application IDs, permission names, credential IDs and issuer hosts.
+- Breach sweep flags inbound user synchronisation for Entra partners and raises severity when audit evidence shows a recent addition.
+
+- The breach sweep detects OAuth authorisations spreading across Google Workspace users and Gmail or Exchange rules
+  that suppress security mail. Sender classification keeps a boolean and discards the search text.
 
 ### Changed
 
@@ -23,6 +36,9 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
   read as tampering. The path is the caller's own root-relative spelling, never the root or a host path. Every real
   refusal (outside the root, links, `..`, display spellings, forged or foreign references, control characters) and the
   command line keep their existing text.
+
+- Breach sweep raises an existing Conditional Access exclusion finding to high when a complete directory audit read
+  confirms the policy gained an exclusion that still applies to a non-emergency principal. Saved diffs retain IDs only.
 
 ## [2.4.0] - 2026-12-03
 

@@ -46,6 +46,7 @@ from .collector_runner import (
 )
 from .collectors import REGISTRY
 from .collectors.base import normalize_collection_limit
+from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
 from .config import (
     AUTH_MODE,
     CERTIFICATE_WAY,
@@ -54,7 +55,7 @@ from .config import (
     CollectorConfig,
 )
 from .data_handling import collector_activity_notices
-from .data_minimisation import minimise_user_text
+from .data_minimisation import minimise_user_text, prepare_graph_inbox_rule_replay
 from .diagnostics import build_diagnostics as _build_diagnostics
 from .diagnostics import load_permission_hints as _load_permission_hints
 from .dns_lookup import (
@@ -64,6 +65,7 @@ from .dns_lookup import (
     sanitise_resolver_fields,
 )
 from .endpoint_posture import STALE_SYNC_DAYS_MAX
+from .federation_evidence import FEDERATION_KEY, sanitise_federation_section
 from .findings import build_findings
 from .graph import GraphClient, GraphError
 from .guarded_io import current_context
@@ -434,6 +436,16 @@ def run_offline(
             **sample,
             "security": {**sample["security"], "breachAudits": sanitise_audit_section(sample["security"]["breachAudits"])},
         }
+    cross_tenant_access = sample.get("cross_tenant_access")
+    if isinstance(cross_tenant_access, dict) and SYNC_READ in cross_tenant_access:
+        sample["cross_tenant_access"] = {
+            **cross_tenant_access,
+            SYNC_READ: sanitise_partner_sync(cross_tenant_access[SYNC_READ], cross_tenant_access.get("partnerConfigurations")),
+        }
+    sample = prepare_graph_inbox_rule_replay(sample)
+    hybrid = sample.get("domains_hybrid")
+    if isinstance(hybrid, dict) and FEDERATION_KEY in hybrid:
+        sample = {**sample, "domains_hybrid": {**hybrid, FEDERATION_KEY: sanitise_federation_section(hybrid[FEDERATION_KEY])}}
     sample_copy = dict(sample)
     if "_fixture_provenance" in sample_copy:
         sample_copy["_fixture_provenance"] = fixture_provenance_for_bundle(sample_copy["_fixture_provenance"])

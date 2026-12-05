@@ -14,9 +14,15 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable
 from typing import Any
+from urllib.parse import urlsplit
 
-from ..data_minimisation import minimise_mailbox_settings
-from ..graph import GraphClient, GraphError
+from ..data_minimisation import (
+    SECURITY_SENDER_SUPPRESSED,
+    graph_security_sender_suppressed,
+    minimise_graph_inbox_rule,
+    minimise_mailbox_settings,
+)
+from ..graph import GRAPH_ROOT, GraphClient, GraphError, graph_host_url
 from .base import Collector, CollectorResult, _classify_graph_error
 
 _USER_SELECT = "id,userPrincipalName,mail,accountEnabled,userType"
@@ -26,6 +32,7 @@ _HIDE_FROM_USER_FOLDERS = {
     "junk email",
     "junk e-mail",
     "deleted items",
+    "deleteditems",
     "archive",
     "conversation history",
 }
@@ -55,6 +62,7 @@ class MailboxForwardingCollector(Collector):
 
         users = self._fetch_users(client, coverage, log_event)
         accepted_domains = self._fetch_accepted_domains(client, coverage, log_event)
+        domains_complete = coverage[-1]["status"] == "ok"
 
         all_rules: list[dict[str, Any]] = []
         all_settings: list[dict[str, Any]] = []
@@ -74,19 +82,23 @@ class MailboxForwardingCollector(Collector):
             # Graph returns moveToFolder as a folder ID, so the user's hide-from-user folders are resolved to IDs,
             # but only when a rule moves mail somewhere a display name does not already settle.
             hide_folder_ids: set[str] | None = set()
+            deleted_folder_ids: set[str] | None = set()
             if any(_needs_folder_resolution(rule) for rule in user_rules):
                 if folder_refusal is not None:
                     # The folder read was already refused for the run's credential: later users' move rules stay
                     # unknown on that one gap row instead of sending the same refused read per user.
-                    hide_folder_ids = None
+                    hide_folder_ids = deleted_folder_ids = None
                     folder_refusal["unresolved_user_count"] += 1
                 else:
-                    hide_folder_ids, folders_status = self._resolve_hide_folders(client, user_id)
+                    hide_folder_ids, deleted_folder_ids, folders_status = self._resolve_hide_folders(client, user_id)
                     coverage.append(folders_status)
                     if folders_status.get("error_class") in _FOLDER_REFUSAL_CLASSES:
                         folder_refusal = folders_status
             for rule in user_rules:
-                classified = _classify_message_rule(rule, user, accepted_domains, hide_folder_ids)
+                classified = _classify_message_rule(
+                    rule, user, accepted_domains, hide_folder_ids,
+                    domains_complete=domains_complete, deleted_folder_ids=deleted_folder_ids,
+                )
                 all_rules.append(classified)
 
             if rules_status.get("reason") == NO_MAILBOX:
@@ -108,7 +120,12 @@ class MailboxForwardingCollector(Collector):
             if settings_status is not None:
                 coverage.append(settings_status)
 
-        payload["messageRules"] = {"value": all_rules}
+        rules_incomplete = any(
+            (row["name"] == "users" or row["name"].startswith("messageRules:"))
+            and row["status"] not in {"ok", "skipped"}
+            for row in coverage
+        )
+        payload["messageRules"] = {"value": all_rules, **({"status": "partial"} if rules_incomplete else {})}
         payload["mailboxSettings"] = {"value": all_settings}
 
         # A user without a mailbox is a skipped row, not a failed read, so it does not make the collection partial.
@@ -137,8 +154,10 @@ class MailboxForwardingCollector(Collector):
             if client is None or not hasattr(client, "get_all"):
                 raise GraphError("graph client unavailable", request="/users")
             raw = client.get_all("/users", params={"$select": _USER_SELECT})
-            if isinstance(raw, list):
-                users = [item for item in raw if isinstance(item, dict)]
+            if isinstance(raw, list) and all(isinstance(item, dict) and item.get("id") for item in raw):
+                users = raw
+            else:
+                status, error_class, error = "partial", "malformed_response", "The mailbox user list was unreadable."
         except Exception as exc:  # noqa: BLE001
             status = "failed"
             error_class, error = _classify_graph_error(exc)
@@ -186,12 +205,15 @@ class MailboxForwardingCollector(Collector):
             if client is None or not hasattr(client, "get_all"):
                 raise GraphError("graph client unavailable", request="/domains")
             raw = client.get_all("/domains", params={"$select": "id,isVerified"})
-            if isinstance(raw, list):
+            if isinstance(raw, list) and all(
+                isinstance(domain, dict) and isinstance(domain.get("id"), str) and domain["id"]
+                and type(domain.get("isVerified")) is bool for domain in raw
+            ):
                 for domain in raw:
-                    if isinstance(domain, dict) and domain.get("isVerified"):
-                        domain_id = domain.get("id")
-                        if isinstance(domain_id, str) and domain_id:
-                            accepted.add(domain_id.lower())
+                    if domain["isVerified"]:
+                        accepted.add(domain["id"].lower())
+            else:
+                status, error_class, error = "partial", "malformed_response", "The verified domains list was unreadable."
         except Exception as exc:  # noqa: BLE001
             status = "failed"
             error_class, error = _classify_graph_error(exc)
@@ -241,10 +263,29 @@ class MailboxForwardingCollector(Collector):
             if client is None or not hasattr(client, "get_json"):
                 raise GraphError("graph client unavailable", request=path)
             response = client.get_json(path)
-            if isinstance(response, dict):
-                values = response.get("value", [])
-                if isinstance(values, list):
-                    rules = [item for item in values if isinstance(item, dict)]
+            expected_path = urlsplit(GRAPH_ROOT + path).path
+            visited: set[str] = set()
+            values = []
+            while True:
+                if not isinstance(response, dict) or not isinstance(page_values := response.get("value"), list):
+                    raise ValueError("The inbox rule page was unreadable.")
+                values.extend(page_values)
+                if "@odata.nextLink" not in response:
+                    break
+                next_link = response["@odata.nextLink"]
+                page_cap = getattr(client, "max_pages", None)
+                # Every continuation must stay on the mailbox's rule metadata endpoint.
+                if (not isinstance(next_link, str) or not graph_host_url(next_link)
+                        or urlsplit(next_link).path != expected_path or next_link in visited
+                        or (page_cap is not None and len(visited) + 1 >= page_cap)):
+                    raise ValueError("The inbox rule list cursor was unreadable.")
+                visited.add(next_link)
+                response = client.get_json(next_link, full_url=True)
+            if not all(isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"] for item in values):
+                raise ValueError("An inbox rule identifier was unreadable.")
+            rules = values
+        except ValueError:
+            status, error_class, error = "failed", "malformed_response", "The inbox rule list was unreadable."
         except Exception as exc:  # noqa: BLE001
             status = "skipped" if _no_mailbox(exc) else "failed"
             if status == "failed":
@@ -278,7 +319,9 @@ class MailboxForwardingCollector(Collector):
             )
         return rules, coverage_row
 
-    def _resolve_hide_folders(self, client: GraphClient | None, user_id: str) -> tuple[set[str] | None, dict[str, Any]]:
+    def _resolve_hide_folders(
+        self, client: GraphClient | None, user_id: str,
+    ) -> tuple[set[str] | None, set[str] | None, dict[str, Any]]:
         """IDs of the user's hide-from-user folders, or None when they could not be read.
 
         Folder metadata only (``$select=id,displayName`` on the top-level list, with ``includeHiddenFolders`` so a
@@ -289,6 +332,7 @@ class MailboxForwardingCollector(Collector):
         start = time.perf_counter()
         path = f"/users/{user_id}/mailFolders"
         ids: set[str] | None = set()
+        deleted: set[str] | None = set()
         error_class: str | None = None
         error: str | None = None
         try:
@@ -314,6 +358,8 @@ class MailboxForwardingCollector(Collector):
                             ids.add(str(folder.get("id") or ""))
                 elif status == 200 and isinstance(body, dict) and index > 0 and body.get("id"):
                     ids.add(str(body["id"]))
+                    if _HIDE_FROM_USER_WELL_KNOWN[index - 1] == "deleteditems":
+                        deleted.add(str(body["id"]))
                 elif not (status == 404 and index > 0):  # 404: the mailbox has no such folder (an archive is optional)
                     raise GraphError(
                         str((answer or {}).get("error") or "mail folder not read"),
@@ -323,7 +369,7 @@ class MailboxForwardingCollector(Collector):
                     )
             ids.discard("")
         except Exception as exc:  # noqa: BLE001
-            ids = None
+            ids = deleted = None
             error_class, error = _classify_graph_error(exc)
         row: dict[str, Any] = {
             "collector": self.name,
@@ -338,7 +384,7 @@ class MailboxForwardingCollector(Collector):
         }
         if ids is None:
             row["unresolved_user_count"] = 1
-        return ids, row
+        return ids, deleted, row
 
     def _fetch_mailbox_settings(
         self,
@@ -422,20 +468,26 @@ def _classify_message_rule(
     user: dict[str, Any],
     accepted_domains: Iterable[str],
     hide_folder_ids: set[str] | None = frozenset(),
+    *,
+    domains_complete: bool = True,
+    deleted_folder_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     accepted_set = {item.lower() for item in accepted_domains}
-    actions = rule.get("actions") or {}
-    conditions = rule.get("conditions") or {}
+    raw_actions, raw_conditions = rule.get("actions"), rule.get("conditions", {})
+    actions = raw_actions if isinstance(raw_actions, dict) else {}
+    conditions = raw_conditions if isinstance(raw_conditions, dict) else {}
 
     forwards_to: list[str] = []
     for action_key in ("forwardTo", "forwardAsAttachmentTo", "redirectTo"):
-        for entry in actions.get(action_key, []) or []:
-            if not isinstance(entry, dict):
+        entries = actions.get(action_key)
+        for entry in entries if isinstance(entries, list) else []:
+            recipient = entry.get("emailAddress") if isinstance(entry, dict) else None
+            if not isinstance(recipient, dict):
                 continue
-            email = _extract_smtp((entry.get("emailAddress") or {}).get("address"))
+            email = _extract_smtp(recipient.get("address"))
             # Fall back to ``name`` if Graph stuffed the angle-bracket form there.
             if not email:
-                email = _extract_smtp((entry.get("emailAddress") or {}).get("name"))
+                email = _extract_smtp(recipient.get("name"))
             if email:
                 forwards_to.append(email)
 
@@ -465,13 +517,17 @@ def _classify_message_rule(
         elif str(actions.get("moveToFolder")).strip() in hide_folder_ids:
             hide_from_user = True
 
-    return {
+    suppresses = graph_security_sender_suppressed(
+        raw_actions, raw_conditions, rule.get("exceptions", {}),
+        accepted_set if domains_complete else None, deleted_folder_ids,
+    )
+    return minimise_graph_inbox_rule({
         "rule_id": str(rule.get("id") or ""),
         "user_id": user.get("id"),
         "user_principal_name": user.get("userPrincipalName"),
         "user_mail": user.get("mail"),
         "display_name": rule.get("displayName"),
-        "is_enabled": bool(rule.get("isEnabled", False)),
+        "is_enabled": rule.get("isEnabled") if type(rule.get("isEnabled")) is bool else None,
         "sequence": rule.get("sequence"),
         "actions": actions,
         "conditions": conditions,
@@ -484,7 +540,8 @@ def _classify_message_rule(
         "delete_action": delete_action,
         "hide_from_user": hide_from_user,
         "hide_from_user_state": hide_state,
-    }
+        SECURITY_SENDER_SUPPRESSED: suppresses,
+    })
 
 
 def _is_accepted_address(address: str, accepted: set[str]) -> bool:

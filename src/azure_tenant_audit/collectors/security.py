@@ -17,10 +17,10 @@ from .base import Collector, CollectorResult, record_truncation, run_graph_endpo
 # Most recent events kept per Entra log when the operator sets no row limit.
 LOG_SAMPLE_LIMIT = 500
 
-# Breach-sweep audit read: one filtered GET per activity name, so a domain added weeks ago is found even when the
-# 500-row ``directoryAudits`` sample no longer reaches it. The exact ``activityDisplayName`` strings live in
-# ``configs/breach-signals.json`` (the catalogue is the single list), pinned from Microsoft's reference:
+# Breach-sweep audit read: one filtered GET per activity name, beyond the 500-row ``directoryAudits`` sample.
+# The ``activityDisplayName`` wire strings live in ``configs/breach-signals.json``. Microsoft's reference is:
 # https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+# See ``conditional_access_audit.py`` for Microsoft's case-sensitive match for the CA update activity.
 # A name outside that set is ignored, never sent as a filter.
 BREACH_AUDIT_ACTIVITIES: tuple[str, ...] = audit_activities("m365")
 BREACH_AUDIT_SECTION = "breachAudits"

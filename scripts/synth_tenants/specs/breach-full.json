@@ -32,7 +32,26 @@
         "gap:m365.consent_grant",
         "gap:m365.mail_forwarding_rule",
         "gap:m365.domain_federation",
-        "gap:m365.ca_exclusion"
+        "gap:m365.ca_exclusion",
+        "single:m365.partner_relationship",
+        "trap:existing_partner",
+        "gap:m365.partner_relationship",
+        "trap:old_ca_exclusion",
+        "trap:unparsable_ca_exclusion",
+        "trap:old_consent",
+        "trap:app_certificate_update",
+        "trap:federated_credential_removed",
+        "single:m365.cross_tenant_sync",
+        "trap:partner_sync_disabled_or_absent",
+        "gap:m365.cross_tenant_sync",
+        "single:m365.federation_configuration",
+        "trap:federation_rollover",
+        "trap:federation_single_certificate",
+        "trap:managed_domain",
+        "gap:m365.federation_configuration",
+        "trap:rule_deletes_newsletters",
+        "single:m365.inbox_rule_deletes_security_sender",
+        "gap:m365.inbox_rule_deletes_security_sender"
       ]
     },
     {
@@ -62,7 +81,14 @@
         "gap:gws.dwd_client",
         "gap:gws.oauth_scope",
         "gap:gws.gmail_forwarding_filter",
-        "gap:gws.super_admin"
+        "gap:gws.super_admin",
+        "trap:token_below_threshold",
+        "trap:token_allow_list",
+        "trap:filter_forwards_security_sender",
+        "single:gws.token_authorize_spread",
+        "single:gws.filter_trashes_security_sender",
+        "gap:gws.token_authorize_spread",
+        "gap:gws.filter_trashes_security_sender"
       ]
     }
   ]

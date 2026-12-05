@@ -772,6 +772,8 @@ def _product_field_names() -> set[str]:
         # These constants describe internal state values and projection keys carried as values, not output fields.
         internal_constants = {
             "src/azure_tenant_audit/collection_markers.py": {"ReadState"},
+            "src/azure_tenant_audit/federation_evidence.py": {"_UNASSESSED_REASONS", "_ROW_ERRORS", "_REFUSAL_CLASSES"},
+            "src/azure_tenant_audit/scuba_assessment.py": {"COLLECTOR_ERROR_CLASSES"},
             "src/auditex/reporting.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
             "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},
             # An environment variable name the MCP command runner sets, not an output field.
@@ -802,12 +804,15 @@ def _product_field_names() -> set[str]:
 def test_every_product_field_name_is_exempt_from_whole_key_masking() -> None:
     exempt = redaction._D5_FIELD_NAMES
     assert all(redaction._norm(name) == name for name in exempt)
+    assert "partnerlistunreadable" not in exempt  # An error value does not protect a matching tenant key.
     # These Google fields are structural within their own records. Elsewhere they can be people (``parameters`` is also
     # a Google Reports name, so the breach catalogue's key of that name stays maskable).
     # ``pointers`` is the per-field count in the MCP paging marker (``mcp_text``); a generic English word, so a tenant key
     # of that spelling stays maskable.
+    # ``malformed`` is a federation-read status value (breach W2-4); a generic word, so a tenant key of that spelling
+    # stays maskable.
     missing = sorted(_product_field_names() - exempt - {"asof", "region", "securityupdate", "inherited", "selectors", "parameters",
-                                                        "pointers"})
+                                                        "pointers", "malformed"})
     assert not missing, "regenerate _D5_FIELD_NAMES in src/azure_tenant_audit/output_redaction.py; missing: " + " ".join(missing)
 
 
@@ -1093,6 +1098,7 @@ def test_contextual_google_policy_fields_survive_in_their_own_setting() -> None:
 
 def test_released_breach_sweep_is_a_structural_field() -> None:
     assert "breachsweep" in redaction._D5_FIELD_NAMES
+    assert "contextrows" in redaction._D5_FIELD_NAMES
     assert "breached" in redaction._D5_FIELD_NAMES
     assert "breaches" in redaction._D5_FIELD_NAMES
 

@@ -31,7 +31,7 @@ from .core import Labels, as_of_instant, days_before, iso, tenant_rng
 from .spec import Spec, Variant
 
 WAVE1_SIGNALS = ("gws.dwd_client", "gws.oauth_scope", "gws.gmail_forwarding_filter", "gws.super_admin")
-ALL_SIGNALS = WAVE1_SIGNALS
+ALL_SIGNALS = WAVE1_SIGNALS + ("gws.token_authorize_spread", "gws.filter_trashes_security_sender")
 
 # The pinned admin events of the breach stream (plan section 2; slice B5 confirms them against the Reports API reference).
 EVENT_AUTHORIZE = "AUTHORIZE_API_CLIENT_ACCESS"
@@ -128,6 +128,8 @@ class Tenant:
     logins: list[dict[str, Any]] = field(default_factory=list)
     admin_acts: list[dict[str, Any]] = field(default_factory=list)
     breach_events: list[dict[str, Any]] = field(default_factory=list)
+    token_authorisations: list[dict[str, Any]] = field(default_factory=list)
+    token_authorisations_capped: bool = False
     breach_span_days: int = RETENTION_DAYS
     sso: list[dict[str, Any]] = field(default_factory=list)
     mobiles: list[dict[str, Any]] = field(default_factory=list)
@@ -344,6 +346,11 @@ def render(t: Tenant) -> dict[str, Any]:
         "google_policies": {"twoStepVerificationPolicies": {"value": two_step}, "policySettings": {"value": two_step}},
         "google_setting_events": {"settingEvents": {"window_start": iso(days_before(t.as_of, RETENTION_DAYS)), "window_end": iso(t.as_of), "value": []}},
         "google_breach_events": {"breachEvents": _breach_section(t, events)},
+        "google_token_authorize_events": {"tokenAuthorizeEvents": {
+            "window_start": iso(days_before(t.as_of, RETENTION_DAYS)), "window_end": iso(t.as_of),
+            "value": t.token_authorisations,
+            **({"collection_truncated": True, "truncation_reason": "operator_limit"} if t.token_authorisations_capped else {}),
+        }},
         "google_sso_assignments": {"inboundSsoAssignments": {"value": t.sso}},
         "google_devices": {"mobileDevices": {"value": t.mobiles}, "chromeosDevices": {"value": []}},
         "google_groups_settings": {"groupSettings": {"value": t.group_settings}},

@@ -214,6 +214,7 @@ def _bounded_pages(
     collection_limit: int | None,
     max_rows: int | None,
     max_empty_pages: int | None,
+    observe_page: Callable[[dict[str, Any], list[dict[str, Any]]], None] | None = None,
 ) -> Iterator[tuple[int, list[dict[str, Any]], bool, str | None, bool]]:
     """Read bounded pages and report whether the current page ends the read."""
     window = PageWindow.from_limit(collection_limit)
@@ -242,6 +243,8 @@ def _bounded_pages(
             truncated, reason, stop = True, REASON_PAGINATION_NOT_FOLLOWED, True
         else:
             truncated, reason, stop = False, None, False
+        if observe_page is not None:
+            observe_page(page_payload, selected)
         yield page_number, selected, truncated, reason, stop
         if stop:
             break
@@ -256,6 +259,7 @@ def run_graph_endpoints(
     page_size: int | None = None,
     chunk_writer: Callable[[str, str, int, list[dict[str, Any]], dict[str, Any] | None], str | None] | None = None,
     log_event: Callable[[str, str, dict[str, Any] | None], None] | None = None,
+    page_observers: Mapping[str, Callable[[dict[str, Any], list[dict[str, Any]]], None]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Execute a set of Graph endpoints for one collector.
 
@@ -270,6 +274,7 @@ def run_graph_endpoints(
     explicit ``pagination_not_followed`` gap. ``max_empty_pages`` stops empty-page loops.
     ``validate_collection`` opts a new list into atomic envelope validation;
     ``validate_object`` requires a non-empty object, optionally with ``required_key``.
+    An observer in ``page_observers`` receives its endpoint's list envelopes and admitted rows before sampling into chunks.
     """
     payload: dict[str, Any] = {}
     coverage: list[dict[str, Any]] = []
@@ -321,6 +326,7 @@ def run_graph_endpoints(
         collection_truncated = False
         truncation_reason: str | None = None
         max_rows = spec.get("max_rows")
+        observe_page = page_observers.get(key) if page_observers else None
 
         try:
             if page and spec.get("validate_collection"):
@@ -337,6 +343,7 @@ def run_graph_endpoints(
                     pages = _bounded_pages(
                         client, endpoint, query, collection_limit=collection_limit,
                         max_rows=max_rows, max_empty_pages=spec.get("max_empty_pages") if max_rows is not None else None,
+                        observe_page=observe_page,
                     )
                     for page_number, limited_values, cut, reason, stop in pages:
                         if limited_values:
@@ -357,12 +364,13 @@ def run_graph_endpoints(
                     item_count = accumulator.item_count
                     payload[key] = accumulator.payload()
                 else:
-                    if max_rows is not None:
+                    if max_rows is not None or (observe_page is not None and hasattr(client, "iter_pages")):
                         if not hasattr(client, "iter_pages"):
                             raise GraphError(f"Paged client required for bounded {endpoint}", request=endpoint)
                         for _page_number, limited_values, cut, reason, stop in _bounded_pages(
                             client, endpoint, query, collection_limit=collection_limit,
-                            max_rows=max_rows, max_empty_pages=spec.get("max_empty_pages", 50),
+                            max_rows=max_rows, max_empty_pages=spec.get("max_empty_pages", 50) if max_rows is not None else None,
+                            observe_page=observe_page,
                         ):
                             streamed_rows.extend(limited_values)
                             if stop:

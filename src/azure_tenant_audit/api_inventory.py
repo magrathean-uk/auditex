@@ -132,6 +132,7 @@ def _observed_call(
         "required_permissions": list(capability.get("required_permissions") or []),
         "missing_permissions": list(capability.get("missing_permissions") or []),
         "error_class": row.get("error_class"),
+        **({"optional_permissions": list(row["optional_permissions"])} if row.get("optional_permissions") else {}),
         **_command_fields(row),
     }
 
@@ -291,8 +292,12 @@ def endpoint_template(url: str, *, default_version: str | None = "v1.0") -> tupl
         version = segments[0]
         segments = segments[1:]
     parts: list[str] = []
-    for segment in segments:
+    for index, segment in enumerate(segments):
         segment = unquote(segment)
+        # A DNS name is the resource ID on the domain federation route.
+        if index == 1 and segments[0] == "domains" and segments[2:3] == ["federationConfiguration"]:
+            parts.append("{id}")
+            continue
         name, paren, _ = segment.partition("(")
         if paren:
             parts.append(f"{name}(...)")

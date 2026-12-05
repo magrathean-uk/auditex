@@ -11,20 +11,28 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from ..application_audit import (
+    FIC_ACTIVITIES,
+    application_audit_activity,
+    directory_object_id,
+    federated_credential_diff,
+)
 from ..attack_graph import (
     GRAPH_APP_ROLE_IDS,
     TIER0_GRAPH_PERMISSIONS,
     TIER0_ROLE_TEMPLATES,
 )
-from . import catalogue, register
+from . import catalogue, register, register_coverage
+from ._application_changes import SECTION, audited_changes
+from ._build import finding, records
 
 SIGNAL_ID = "m365.app_credential"
+FIC_RULE_ID = "breach.federated_credential_added"
 ROTATION_DAYS = 30
 
 
 def _records(snapshot: dict[str, Any], section: str) -> list[dict[str, Any]]:
-    rows = (snapshot.get(section) or {}).get("records") or []
-    return [row for row in rows if isinstance(row, dict)]
+    return records(snapshot, section) or []
 
 
 def _time(value: Any) -> datetime | None:
@@ -74,7 +82,7 @@ def _privileged_principals(snapshot: dict[str, Any]) -> dict[str, list[str]]:
         if consent.get("source_name") != "servicePrincipalAppRoleAssignments":
             continue
         role = consent.get("app_role_value") or GRAPH_APP_ROLE_IDS.get(str(consent.get("app_role_id") or "").lower())
-        if consent.get("principal_id") and role in TIER0_GRAPH_PERMISSIONS:
+        if consent.get("principal_id") and isinstance(role, str) and role in TIER0_GRAPH_PERMISSIONS:
             held.setdefault(str(consent["principal_id"]), []).append(str(role))
     for assignment in _records(snapshot, "role_assignments"):
         template = TIER0_ROLE_TEMPLATES.get(str(assignment.get("role_definition_id") or "").lower())
@@ -85,6 +93,14 @@ def _privileged_principals(snapshot: dict[str, Any]) -> dict[str, list[str]]:
 
 def _privilege_evidence_present(snapshot: dict[str, Any]) -> bool:
     return bool(_records(snapshot, "application_consents") or _records(snapshot, "role_assignments"))
+
+
+def _principals_by_app(snapshot: dict[str, Any]) -> dict[str, list[str]]:
+    principals: dict[str, list[str]] = {}
+    for principal in _records(snapshot, "service_principals"):
+        if principal.get("app_id") and principal.get("id"):
+            principals.setdefault(str(principal["app_id"]).lower(), []).append(str(principal["id"]))
+    return principals
 
 
 def _finding(
@@ -208,10 +224,7 @@ def privileged_app_credential_added(snapshot: dict[str, Any], *, now: datetime, 
     privileged = _privileged_principals(snapshot)
     if not privileged:
         return []
-    principals_by_app: dict[str, list[str]] = {}
-    for principal in _records(snapshot, "service_principals"):
-        if principal.get("app_id") and principal.get("id"):
-            principals_by_app.setdefault(str(principal["app_id"]).lower(), []).append(str(principal["id"]))
+    principals_by_app = _principals_by_app(snapshot)
     findings = []
     for record in _records(snapshot, "application_credential_objects"):
         roles = sorted({role for pid in principals_by_app.get(str(record.get("app_id") or "").lower(), []) for role in privileged.get(pid, [])})
@@ -242,3 +255,73 @@ def privileged_app_credential_added(snapshot: dict[str, Any], *, now: datetime, 
                 )
             )
     return findings
+
+
+def _project_fic(value: Any) -> dict[str, Any]:
+    diff = federated_credential_diff(value)
+    object_id = directory_object_id(value.get("object_id"))
+    if object_id is None:
+        raise ValueError("invalid application or service principal id")
+    return {"object_id": object_id, **diff}
+
+
+def _federated_changes(
+    snapshot: dict[str, Any], now: datetime | None, window_days: int,
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], str | None]:
+    return audited_changes(
+        snapshot, now=now, window_days=window_days, activities=FIC_ACTIVITIES,
+        field="federated_credential_diffs", project=_project_fic,
+    )
+
+
+@register_coverage
+def federated_credential_coverage(
+    snapshot: dict[str, Any], *, now: datetime | None = None, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    _, gap = _federated_changes(snapshot, now, window_days)
+    return ({FIC_RULE_ID: gap} if gap else {}), {}
+
+
+@register
+def federated_credential_added(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    changes, _ = _federated_changes(snapshot, now, window_days)
+    if not changes:
+        return []
+    privileged = {key.lower(): roles for key, roles in _privileged_principals(snapshot).items()}
+    principals = _principals_by_app(snapshot)
+    app_ids_by_object: dict[str, set[str]] = {}
+    for section in ("applications", "application_credential_objects"):
+        for record in _records(snapshot, section):
+            object_id = directory_object_id(record.get("id"))
+            app_id = directory_object_id(record.get("app_id"))
+            if object_id and app_id:
+                app_ids_by_object.setdefault(object_id, set()).add(app_id)
+    findings = {}
+    for event, diff in changes:
+        if diff["state"] != "read":
+            continue
+        object_id = diff["object_id"]
+        is_app = application_audit_activity(event.get("activity_display_name")) == FIC_ACTIVITIES[0]
+        app_ids = app_ids_by_object.get(object_id, set())
+        principal_ids = [object_id]
+        if is_app:
+            principal_ids = principals.get(next(iter(app_ids)), []) if len(app_ids) == 1 else []
+        roles = sorted({role for key in principal_ids for role in privileged.get(key.lower(), [])})
+        old_ids = set(diff["old_credential_ids"])
+        for credential in diff["new_credentials"]:
+            credential_id = credential["federated_identity_id"]
+            if credential_id in old_ids:
+                continue
+            finding_id = f"breach:federated_credential_added:{object_id}:{credential_id}"
+            findings[finding_id] = finding(
+                finding_id=finding_id,
+                rule_id=FIC_RULE_ID,
+                severity="high" if roles else "medium",
+                title="Federated identity credential added inside the breach window",
+                collector="security",
+                section=SECTION,
+                record={key: event[key] for key in ("id", "key", "activity_time") if key in event},
+                affected=[object_id],
+                returned_value={"object_id": object_id, **credential, "privileged_roles": roles},
+            )
+    return list(findings.values())

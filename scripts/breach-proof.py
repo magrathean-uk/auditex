@@ -9,9 +9,10 @@ Local files only, no network. Each tenant is replayed in-process through the off
 ``breach_sweep`` report block, so it does not depend on how the product decides a status:
 
 * plants: found when a finding of the plant's rules (breach rules, or the mapped hygiene rules the label names) cites a
-  planted object and the block reads ``found``;
-* traps and clean tenants: a false alarm is a finding of any breach rule id (the new ``breach.*`` and ``google.breach_*``
-  ids in the labels) or a wave 1 signal that reads ``found``; mapped hygiene rules may fire on traps and are not counted;
+  planted object, matches any labelled severity and the block reads ``found``;
+* traps and clean tenants: a breach finding or an assessed signal that reads ``found`` is a false alarm unless a trap
+  specifies that exact rule, object and severity. An expected trap finding must also be present. Mapped hygiene rules
+  may fire on traps and are counted only when they make the signal read ``found``;
 * gaps: the labelled signal must exist in the block and read the labelled status and reason (a labelled reason matches
   the block's reason exactly or as a prefix before ``:``). A missing signal row, ``clear``, ``found`` or any other
   status, or a different reason is a gap mismatch and fails the proof; ``clear`` also counts as wrongly clear. A label
@@ -33,6 +34,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -146,9 +148,14 @@ def load_run(run: Path) -> dict[str, Any]:
 # ------------------------------------------------------------------------------------------------------------------ score
 
 
-def _wave1_statuses(block: dict[str, Any], provider: str) -> dict[str, dict[str, Any]]:
+def _signal_statuses(block: dict[str, Any], provider: str) -> dict[str, dict[str, Any]]:
     rows = block.get("signals") or []
-    return {row["id"]: row for row in rows if row.get("provider") == provider and row.get("wave") == 1}
+    assessed = _assessed_signals()
+    return {
+        row["id"]: row for row in rows
+        if (signal := assessed.get(row.get("id"))) is not None
+        and row.get("provider") == provider == signal["provider"] and row.get("wave") == signal["wave"]
+    }
 
 
 def _cites(finding: dict[str, Any], object_ids: list[str]) -> bool:
@@ -160,7 +167,7 @@ GAP_STATUSES = ("partial", "not_assessed")
 
 
 def gap_misses(gap: dict[str, Any], item: dict[str, Any] | None) -> list[str]:
-    """Why a gap read does not satisfy its label; empty when it does. The named wave 1 signal row must exist: a missing
+    """Why a gap read does not satisfy its label; empty when it does. The named assessed signal row must exist: a missing
     row is never a pass. With a labelled status the row must read it, otherwise any gap status (never clear, found or
     unknown text). A labelled reason must equal the row's reason or be its prefix up to a ``:``."""
     if item is None:
@@ -185,37 +192,56 @@ def gap_misses(gap: dict[str, Any], item: dict[str, Any] | None) -> list[str]:
 def score_tenant(name: str, meta: dict[str, Any], labels: dict[str, Any], run: dict[str, Any] | None, rc: int | None,
                  catalogue: dict[str, list[str]], unchecked: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """One tenant's row. ``run`` is None when the replay crashed. ``unchecked`` is each signal's catalogue
-    ``not_assessed_reasons`` (parts no wave 1 rule checks): a clean tenant reading partial for one of them is expected."""
+    ``not_assessed_reasons`` (parts no rule checks): a clean tenant reading partial for one of them is expected."""
     variant = str(meta.get("variant", ""))
     kind = variant.partition(":")[0]
     row: dict[str, Any] = {
         "tenant": name, "provider": meta["provider"], "seed": meta.get("seed"), "index": meta.get("index"),
         "variant": variant, "kind": kind, "rc": rc, "valid": bool(run and run["valid"]),
-        "plants": [], "false_alarms": [], "gaps": [], "non_clear": [],
+        "plants": [], "false_alarms": [], "gaps": [], "non_clear": [], "trap_mismatches": [],
     }
     if run is None:
         return row
     breach_ids = set(labels.get("breach_rule_ids", []))
     breach_findings = [f for f in run["findings"] if f.get("rule_id") in breach_ids]
-    statuses = _wave1_statuses(run["block"], meta["provider"])
-    for plant in labels.get("plants", []):
+    statuses = _signal_statuses(run["block"], meta["provider"])
+    severity_traps = [trap for trap in labels.get("traps", []) if trap.get("expected_severity")] if kind == "trap" else []
+    allowed_findings = []
+    allowed_signals = set()
+    for plant in [*labels.get("plants", []), *severity_traps]:
         signal = plant["signal"]
-        rules = set(plant.get("rule_ids", [])) | set(catalogue.get(signal, []))
-        cited = [f["rule_id"] for f in run["findings"] if f["rule_id"] in rules and _cites(f, plant["object_ids"])]
+        severity = plant.get("expected_severity") or plant.get("severity")
+        rules = set(plant.get("rule_ids", []))
+        if not severity:
+            rules.update(catalogue.get(signal, []))
+        cited = [f for f in run["findings"] if f["rule_id"] in rules and _cites(f, plant["object_ids"])]
+        matched = [f for f in cited if not severity or f.get("severity") == severity]
         status = statuses.get(signal, {}).get("status", "absent")
         miss = [] if cited else ["no_finding_cites_the_planted_object"]
+        if cited and not matched:
+            miss.append(f"no_cited_finding_at_expected_severity:{severity}")
         if status != "found":
             miss.append(f"block_reads_{status}")
-        row["plants"].append({"signal": signal, "kind": plant.get("kind"), "found": not miss, "miss": miss,
-                              "rule_ids": sorted(set(cited))})
+        row["plants"].append({"signal": signal, "kind": plant.get("kind") or plant.get("trap"), "found": not miss, "miss": miss,
+                              "rule_ids": sorted({f["rule_id"] for f in matched})})
+        if "expected_severity" in plant and matched:
+            allowed_findings.extend(matched)
+            allowed_signals.add(signal)
     if kind in ("clean", "trap"):
-        found_signals = sorted(sig for sig, item in statuses.items() if item.get("status") == "found")
-        if breach_findings or found_signals:
-            row["false_alarms"].append({"rule_ids": sorted({f["rule_id"] for f in breach_findings}), "signals": found_signals})
+        found_signals = sorted(sig for sig, item in statuses.items() if item.get("status") == "found" and sig not in allowed_signals)
+        unexpected = [f for f in breach_findings if f not in allowed_findings]
+        if unexpected or found_signals:
+            row["false_alarms"].append({"rule_ids": sorted({f["rule_id"] for f in unexpected}), "signals": found_signals})
         expected = unchecked or {}
         row["non_clear"] = [{"signal": sig, "status": item.get("status"), "reason": item.get("reason")}
                             for sig, item in sorted(statuses.items()) if item.get("status") != "clear"
                             and not (item.get("status") == "partial" and item.get("reason") in expected.get(sig, []))]
+    for trap in labels.get("traps", []):
+        signal = trap["signal"]
+        expected_status = trap.get("status")
+        status = statuses.get(signal, {}).get("status", "absent")
+        if expected_status and status != expected_status:
+            row["trap_mismatches"].append({"signal": signal, "status": status, "expected": expected_status})
     for gap in labels.get("gaps", []):
         item = statuses.get(gap["signal"])
         miss = gap_misses(gap, item)
@@ -231,6 +257,7 @@ def summarise(rows: list[dict[str, Any]], signals: list[str]) -> dict[str, Any]:
     gaps: dict[str, Counter] = {}
     misses, false_alarms, wrongly_clear, replay_failures, clean_non_clear = [], [], [], [], []
     gap_mismatches: list[dict[str, Any]] = []
+    trap_mismatches: list[dict[str, Any]] = []
     counts = Counter()
     for row in rows:
         counts[row["kind"]] += 1
@@ -249,6 +276,7 @@ def summarise(rows: list[dict[str, Any]], signals: list[str]) -> dict[str, Any]:
             trap["false_alarms"] += len(row["false_alarms"])
         for alarm in row["false_alarms"]:
             false_alarms.append({**where, **alarm})
+        trap_mismatches.extend({**where, **mismatch} for mismatch in row["trap_mismatches"])
         if row["kind"] == "clean" and row["non_clear"]:
             clean_non_clear.append({**where, "signals": row["non_clear"]})
         for gap in row["gaps"]:
@@ -267,10 +295,11 @@ def summarise(rows: list[dict[str, Any]], signals: list[str]) -> dict[str, Any]:
         "missed": planted - found, "found_rate": round(found / planted, 4) if planted else None,
         "false_alarms": len(false_alarms), "gap_reads": gap_total, "wrongly_clear": len(wrongly_clear),
         "gap_mismatches": len(gap_mismatches),
+        "trap_mismatches": len(trap_mismatches),
         "clean_tenants_not_clear": len(clean_non_clear), "replay_failures": len(replay_failures),
     }
     ok = bool(planted) and not totals["missed"] and not false_alarms and not wrongly_clear \
-        and not gap_mismatches and not replay_failures
+        and not gap_mismatches and not trap_mismatches and not replay_failures
     return {
         "ok": ok, "totals": totals, "signals": dict(sorted(per_signal.items())),
         "traps": dict(sorted(traps.items())),
@@ -278,6 +307,7 @@ def summarise(rows: list[dict[str, Any]], signals: list[str]) -> dict[str, Any]:
         "problems": {
             "misses": misses[:MAX_LISTED], "false_alarms": false_alarms[:MAX_LISTED],
             "wrongly_clear": wrongly_clear[:MAX_LISTED], "gap_mismatches": gap_mismatches[:MAX_LISTED],
+            "trap_mismatches": trap_mismatches[:MAX_LISTED],
             "replay_failures": replay_failures[:MAX_LISTED],
             "clean_non_clear": clean_non_clear[:MAX_LISTED],
         },
@@ -296,6 +326,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         + ", ".join(f"{count} {kind}" for kind, count in totals["by_kind"].items()) + ".", "",
         f"- Planted signals found: {totals['found']} of {totals['planted']} ({pct(totals['found_rate'])})",
         f"- False alarms on clean and trap tenants: {totals['false_alarms']}",
+        f"- Trap reads that miss the labelled status: {totals['trap_mismatches']}",
         f"- Gap variants wrongly read clear: {totals['wrongly_clear']} of {totals['gap_reads']}",
         f"- Gap reads that miss the labelled signal row, status or reason: {totals['gap_mismatches']} of {totals['gap_reads']}",
         f"- Clean tenants with a signal not clear: {totals['clean_tenants_not_clear']}",
@@ -309,7 +340,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += ["", "## Gaps", "", "| Signal | Reads |", "|---|---|"]
     lines += [f"| {sig} | " + ", ".join(f"{count} {status}" for status, count in reads.items()) + " |" for sig, reads in report["gaps"].items()]
     for title, key in (("Misses", "misses"), ("False alarms", "false_alarms"), ("Wrongly clear", "wrongly_clear"),
-                       ("Gap mismatches", "gap_mismatches"),
+                       ("Gap mismatches", "gap_mismatches"), ("Trap mismatches", "trap_mismatches"),
                        ("Replay failures", "replay_failures"), ("Clean tenants not clear", "clean_non_clear")):
         rows = report["problems"][key]
         if rows:
@@ -323,14 +354,24 @@ def render_markdown(report: dict[str, Any]) -> str:
 # -------------------------------------------------------------------------------------------------------------------- run
 
 
-def catalogue_rules() -> dict[str, list[str]]:
+@cache
+def _assessed_signals() -> dict[str, dict[str, Any]]:
     data = _read(ROOT / "configs" / "breach-signals.json")
-    return {item["id"]: list(item.get("rule_ids", [])) for item in data["signals"]}
+    return {
+        item["id"]: item for item in data["signals"]
+        if item.get("rule_ids") or (item.get("wave") == 1 and item.get("supporting_rule_ids"))
+    }
+
+
+def catalogue_rules() -> dict[str, list[str]]:
+    return {signal: list(item.get("rule_ids", [])) for signal, item in _assessed_signals().items()}
 
 
 def catalogue_unchecked() -> dict[str, list[str]]:
-    data = _read(ROOT / "configs" / "breach-signals.json")
-    return {item["id"]: list((item.get("parameters") or {}).get("not_assessed_reasons", [])) for item in data["signals"]}
+    return {
+        signal: list((item.get("parameters") or {}).get("not_assessed_reasons", []))
+        for signal, item in _assessed_signals().items()
+    }
 
 
 def prove(corpora: list[Path], work: Path, limit: int | None) -> dict[str, Any]:
@@ -355,8 +396,7 @@ def prove(corpora: list[Path], work: Path, limit: int | None) -> dict[str, Any]:
     finally:
         logging.disable(logging.NOTSET)
     seconds = round(time.monotonic() - started, 1)
-    wave1 = sorted(item["id"] for item in _read(ROOT / "configs" / "breach-signals.json")["signals"] if item.get("wave") == 1)
-    report = {"schema_version": SCHEMA_VERSION, **summarise(rows, wave1)}
+    report = {"schema_version": SCHEMA_VERSION, **summarise(rows, sorted(catalogue))}
     report["timing"] = {"seconds": seconds, "seconds_per_tenant": round(seconds / len(rows), 2) if rows else None}
     return report
 
@@ -391,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     totals = report["totals"]
     print(f"breach-proof: {'PASS' if report['ok'] else 'FAIL'} - found {totals['found']}/{totals['planted']}, "
           f"false alarms {totals['false_alarms']}, wrongly clear {totals['wrongly_clear']}, "
-          f"gap mismatches {totals['gap_mismatches']}, "
+          f"gap mismatches {totals['gap_mismatches']}, trap mismatches {totals['trap_mismatches']}, "
           f"replay failures {totals['replay_failures']}, {report['timing']['seconds']} s")
     return 0 if report["ok"] else 1
 

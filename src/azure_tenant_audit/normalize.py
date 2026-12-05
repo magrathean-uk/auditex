@@ -9,12 +9,16 @@ from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection, external_sharing
 from . import privileged_roles as privileged_roles_artifact
+from .application_audit import application_audit_activity
 from .breach import (
     BREACH_AUDIT_VALUE_LIMIT,
     BREACH_AUDIT_VALUE_PROPERTIES,
+    CROSS_TENANT_PARTNER_ADD,
+    sanitise_audit_row,
     sanitise_audit_section,
 )
 from .breach._build import parse_time as _breach_parse_time
+from .breach.cross_tenant_sync import SECTION as CROSS_TENANT_SYNC_SECTION
 from .chunk_reader import iter_endpoint_records
 from .collection_gaps import (
     BOUNDED_SAMPLE_SECTION,
@@ -29,7 +33,14 @@ from .collection_gaps import (
     section_gap_records,
     truncations_from_payloads,
 )
-from .data_minimisation import minimise_mailbox_settings
+from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
+from .conditional_access_audit import is_ca_update
+from .data_minimisation import (
+    SECURITY_SENDER_SUPPRESSED,
+    graph_rule_domains,
+    minimise_mailbox_settings,
+    replay_graph_inbox_rule,
+)
 from .detection_coverage import build_detection_signals
 from .directory_relationships import normalize_directory_relationships
 from .distinct_records import (
@@ -46,6 +57,11 @@ from .effective_admins import (
 )
 from .effective_admins import (
     admin_scope as build_admin_scope,
+)
+from .federation_evidence import (
+    FEDERATION_KEY,
+    federation_coverage_row,
+    sanitise_federation_section,
 )
 from .friendly_names import build_friendly_name_catalog
 from .identity_controls import (
@@ -198,6 +214,11 @@ class _NormalizationSources:
         # A row repeated in the read (paging overlap, a replayed export) is the same evidence and is read once, before
         # anything builds records or evidence from it, so a repeat changes no key, finding id or count.
         rows = collapse_repeated_rows(rows)
+        if collector == "mailbox_forwarding" and key == "messageRules" and (
+            section.get("status", "ok") != "ok"
+            or any(not all(isinstance(row.get(field), str) and row[field] for field in ("user_id", "rule_id")) for row in rows)
+        ):
+            issues.append({"code": "incomplete_inbox_rules"})
         if (collector, key) in _PROVIDER_ID_READS:
             conflict = conflicting_rows_issue(rows)
             if conflict:
@@ -361,6 +382,42 @@ def _record(kind: str, source: str, object_id: str, **fields: Any) -> dict[str, 
 
 
 
+def _has_audit_projection(activity: Any) -> bool:
+    return is_ca_update(activity) or application_audit_activity(activity) is not None
+
+
+_FEDERATION_FIELDS = {
+    "issuerUri": "issuer_uri",
+    "passiveSignInUri": "passive_sign_in_uri",
+    "activeSignInUri": "active_sign_in_uri",
+    "federatedIdpMfaBehavior": "federated_idp_mfa_behavior",
+    "isSignedAuthenticationRequestRequired": "is_signed_authentication_request_required",
+    "signingCertificate": "signing_certificate",
+    "nextSigningCertificate": "next_signing_certificate",
+}
+
+
+def _domain_federation_records(section: dict[str, Any]) -> list[dict[str, Any]]:
+    """Project the minimised federation envelope to one read record and one record per domain."""
+    source = f"domains_hybrid.{FEDERATION_KEY}"
+    read = _record(
+        "domain_federation_read", source, "federation-read",
+        state=section["state"], reason=section.get("not_assessed_reason"), error_class=section.get("refusal_class"),
+        federated_domain_count=section.get("federated_domain_count"),
+        collection_truncated=section.get("collection_truncated"), truncation_reason=section.get("truncation_reason"),
+        omitted_domain_count=section.get("omitted_domain_count"), malformed_rows=section.get("malformed_rows"),
+    )
+    rows = [read]
+    for item in section["value"]:
+        config = item.get("configuration", {})
+        rows.append(_record(
+            "domain_federation_configuration", source, item["domain"],
+            domain=item["domain"], status=item["status"], error_class=item.get("error_class"),
+            **{target: config.get(key) for key, target in _FEDERATION_FIELDS.items()},
+        ))
+    return rows
+
+
 def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
     """Normalised ``breach_audit_events``: one window record, then one record per audited event, oldest first.
 
@@ -368,16 +425,20 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
     reads ``not_assessed`` (with ``reason``) and a read that found nothing is distinguishable from one never made.
     A malformed row (not an object, or no id, parseable time, activity name or target id) is never an event: it is
     counted in the window record's ``malformed_rows``, with the activity names it carried in ``malformed_activities``
-    (``""`` for a row with none), so the rules read partial instead of silently using or dropping it.
+    (``""`` for a row with none). A projected diff with unreadable targets keeps the event and unparsable marker.
     """
     if not isinstance(section, dict) or not section:
         return []
     section = sanitise_audit_section(section)
     reason = section.get("not_assessed_reason")
-    failed = bool(section.get("error_class")) and not section.get("value")
+    error_class = section.get("error_class")
+    statuses = {item["status"] for item in section["activities"]}
+    # A successful stream can return zero rows beside a failed stream.
+    mixed_read = error_class == "incomplete_evidence" and "failed" in statuses and bool(statuses & {"ok", "partial"})
+    failed = bool(error_class) and not section.get("value") and not mixed_read
     cut = bool(section.get("collection_truncated"))
     limited = bool(section.get("retention_limited"))
-    state = "not_assessed" if reason or failed else ("partial" if cut or limited or section.get("error_class") else "read")
+    state = "not_assessed" if reason or failed else ("partial" if cut or limited or error_class else "read")
     activities = [
         _compact({"activity": item.get("activity"), "status": item.get("status"), "item_count": item.get("item_count"),
                   "collection_truncated": item.get("collection_truncated") or None})
@@ -396,7 +457,15 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
             or _breach_parse_time(item.get("activityDateTime")) is None
             or not isinstance(name, str)
             or not name
-            or not any(t.get("id") for t in targets)
+            or not (
+                _has_audit_projection(name)
+                or any(t.get("id") for t in targets)
+                # The partner tenant is identified by the UUID in the audited property.
+                or name == CROSS_TENANT_PARTNER_ADD and any(
+                    prop.get("displayName") == "tenantId" and prop.get("newValue")
+                    for target in targets for prop in target.get("modifiedProperties", [])
+                )
+            )
         ):
             malformed += 1
             malformed_activities.add(name if isinstance(name, str) else "")
@@ -413,9 +482,9 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
             retention_days=section.get("retention_days"),
             retention_basis=section.get("retention_basis"),
             state=state,
-            reason=reason or (section.get("error_class") if failed else None),
+            reason=reason or (error_class if failed else None),
             # A read that went ahead but recorded an error: the rules read it partial even when no stream says why.
-            error_class=None if reason or failed else section.get("error_class"),
+            error_class=None if reason or failed else error_class,
             collection_truncated=cut or None,
             activities=activities,
             malformed_rows=malformed or None,
@@ -428,6 +497,15 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
         user = initiated.get("user") if isinstance(initiated.get("user"), dict) else {}
         app = initiated.get("app") if isinstance(initiated.get("app"), dict) else {}
         targets = [t for t in item.get("targetResources") or [] if isinstance(t, dict)]
+        ca_diffs = [
+            {**target["ca_exclusion_diff"], **({"policy_id": target["id"]} if "id" in target else {})}
+            for target in targets if "ca_exclusion_diff" in target
+        ]
+        consent_grants = [target["consent_grant"] for target in targets if "consent_grant" in target]
+        credential_diffs = [
+            {**target["federated_credential_diff"], **({"object_id": target["id"]} if "id" in target else {})}
+            for target in targets if "federated_credential_diff" in target
+        ]
         modified: list[dict[str, Any]] = []
         for target in targets:
             for prop in target.get("modifiedProperties") or []:
@@ -439,6 +517,8 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
                     for field, source in (("old_value", "oldValue"), ("new_value", "newValue")):
                         if isinstance(prop.get(source), str):
                             entry[field] = prop[source][:BREACH_AUDIT_VALUE_LIMIT]
+                elif name == "tenantId" and item.get("activityDisplayName") == CROSS_TENANT_PARTNER_ADD and prop.get("newValue"):
+                    entry["new_value"] = prop["newValue"]
                 modified.append(entry)
         events.append(
             _record(
@@ -453,10 +533,28 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
                 initiator_type="user" if user.get("id") else ("app" if app else None),
                 target_ids=sorted({str(t["id"]) for t in targets if t.get("id")}),
                 modified_properties=modified,
+                ca_exclusion_diffs=ca_diffs,
+                consent_grants=consent_grants,
+                federated_credential_diffs=credential_diffs,
             )
         )
     events.sort(key=lambda row: (str(row.get("activity_time") or ""), str(row["id"])))
     return [*records, *events]
+
+
+def _cross_tenant_sync_records(payload: Any) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict) or SYNC_READ not in payload:
+        return []
+    read = sanitise_partner_sync(payload[SYNC_READ], payload.get("partnerConfigurations"))
+    source = f"cross_tenant_access.{SYNC_READ}"
+    reason = "sync_fanout_truncated" if read["collection_truncated"] else read.get("error_class")
+    return [
+        _record(
+            "cross_tenant_sync_read", source, "read", state="not_assessed" if reason else "read",
+            reason=reason, partner_count=read["partner_count"], collection_truncated=read["collection_truncated"],
+        ),
+        *[_record("cross_tenant_sync_partner", source, row["tenant_id"], **row) for row in read["value"]],
+    ]
 
 
 def _count_or_zero(value: Any) -> int:
@@ -2084,8 +2182,9 @@ def build_normalized_snapshot(
             initiated_by=item.get("initiatedBy") or {},
             target_resources=item.get("targetResources") or [],
         )
-        for item in _values(collector_payloads.get("security", {}), "directoryAudits")
-        if item.get("id")
+        for audit in _values(collector_payloads.get("security", {}), "directoryAudits")
+        for item in [sanitise_audit_row(audit) if _has_audit_projection(audit.get("activityDisplayName")) else audit]
+        if item and item.get("id")
     ]
     exchange_mailbox_records: list[dict[str, Any]] = []
     for source_name in ("mailboxInventory", "mailboxCount"):
@@ -2726,6 +2825,13 @@ def build_normalized_snapshot(
                 synced_user_count=sum(1 for item in sync_users if bool(item.get("onPremisesSyncEnabled"))),
             )
         )
+    domain_federation_configs = []
+    hybrid = collector_payloads.get("domains_hybrid")
+    if isinstance(hybrid, dict) and FEDERATION_KEY in hybrid:
+        federation = sanitise_federation_section(hybrid[FEDERATION_KEY])
+        domain_federation_configs = _domain_federation_records(federation)
+        if not any(row.get("collector") == "domains_hybrid" and row.get("name") == FEDERATION_KEY for row in coverage_rows):
+            coverage_rows = [*coverage_rows, federation_coverage_row(federation)]
     onedrive_posture_objects: list[dict[str, Any]] = []
     for source_name in ("oneDriveSites", "teamSites"):
         for item in _values(collector_payloads.get("onedrive_posture", {}), source_name):
@@ -2869,11 +2975,12 @@ def build_normalized_snapshot(
                 "cross_tenant_access.partnerConfigurations",
                 str(item.get("tenant_id") or item.get("id") or ""),
                 tenant_id=item.get("tenant_id"),
-                is_service_provider=bool(item.get("is_service_provider")),
+                is_service_provider=flag if isinstance(flag := item.get("is_service_provider"), bool) else None,
                 inherited_from_default=inherited or None,
                 **effective,
             )
         )
+    inbox_rule_domains = graph_rule_domains(collector_payloads)
     inbox_rule_objects = [
         _record(
             "inbox_rule",
@@ -2895,9 +3002,13 @@ def build_normalized_snapshot(
             # An unresolved move target is unknown, never false (R006): the field is left out and the state named.
             hide_from_user=None if item.get("hide_from_user_state") == "unknown" else bool(item.get("hide_from_user")),
             hide_from_user_state="unknown" if item.get("hide_from_user_state") == "unknown" else None,
+            suppresses_security_sender=(
+                item[SECURITY_SENDER_SUPPRESSED] if type(item.get(SECURITY_SENDER_SUPPRESSED)) is bool else None
+            ),
         )
-        for item in _values(collector_payloads.get("mailbox_forwarding", {}), "messageRules")
-        if item.get("user_id") and item.get("rule_id")
+        for row in _values(collector_payloads.get("mailbox_forwarding", {}), "messageRules")
+        for item in (replay_graph_inbox_rule(row, inbox_rule_domains),)
+        if all(isinstance(item.get(key), str) and item[key] for key in ("user_id", "rule_id"))
     ]
     mailbox_setting_objects = [
         _record(
@@ -3300,6 +3411,7 @@ def build_normalized_snapshot(
         "external_identity_objects": external_identity_objects,
         "consent_policy_objects": consent_policy_objects,
         "domain_hybrid_objects": domain_hybrid_objects,
+        "domain_federation_configs": domain_federation_configs,
         "onedrive_posture_objects": onedrive_posture_objects,
         external_sharing.SECTION: sharepoint_tenant_settings,
         "purview_audit_jobs": purview_audit_jobs,
@@ -3313,6 +3425,7 @@ def build_normalized_snapshot(
         "mailbox_setting_objects": mailbox_setting_objects,
         "cross_tenant_default_objects": cross_tenant_default_objects,
         "cross_tenant_partner_objects": cross_tenant_partner_objects,
+        CROSS_TENANT_SYNC_SECTION: _cross_tenant_sync_records(collector_payloads.get("cross_tenant_access")),
         "dns_posture_objects": dns_posture_objects,
         "public_footprint_objects": public_footprint_objects,
         "identity_protection_objects": identity_protection_objects,

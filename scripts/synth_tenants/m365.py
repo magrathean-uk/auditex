@@ -8,7 +8,8 @@ per seed.
 
 Label contract (``labels.json``): every plant names its ``signal``, the new breach ``rule_ids`` that must fire and the
 ``object_ids`` of the planted objects; a finding from one of those rule ids that cites any of the object ids counts as
-found. Traps name the rule ids that must stay silent. Gaps name the signal and the ``reason`` prefix its status must read
+found. A severity label requires that exact severity. Traps name the rule ids that must stay silent or carry an
+``expected_severity`` for an intentionally retained finding. Gaps name the signal and the ``reason`` prefix its status must read
 (``not_assessed``, never clear). Existing hygiene rules that the catalogue only maps to a signal may still fire on plants
 and traps; labels list the new breach rule ids only.
 """
@@ -26,7 +27,7 @@ from .spec import Spec, Variant
 MICROSOFT_TENANT_IDS = ("f8cdef31-a31e-4b4a-93e4-5f571e91255a", "72f988bf-86f1-41af-91ab-2d7cd011db47")
 GRAPH_APP_ID = "00000003-0000-0000-c000-000000000000"
 
-# Wave 1 signals are planted for real; wave 2 signals have stubs that add context evidence only.
+# Signal variants grouped by the catalogue's rollout waves.
 WAVE1_SIGNALS = (
     "m365.app_credential",
     "m365.consent_grant",
@@ -34,7 +35,12 @@ WAVE1_SIGNALS = (
     "m365.domain_federation",
     "m365.ca_exclusion",
 )
-WAVE2_SIGNALS = ("m365.partner_relationship", "m365.cross_tenant_sync")
+WAVE2_SIGNALS = (
+    "m365.partner_relationship",
+    "m365.cross_tenant_sync",
+    "m365.federation_configuration",
+    "m365.inbox_rule_deletes_security_sender",
+)
 ALL_SIGNALS = WAVE1_SIGNALS + WAVE2_SIGNALS
 
 # Graph application permission ids for the tier-0 roles the plants use (``attack_graph.GRAPH_APP_ROLE_IDS``).
@@ -74,11 +80,19 @@ ACTIVITY_ADD_DOMAIN = "Add unverified domain"
 ACTIVITY_VERIFY_DOMAIN = "Verify domain"
 ACTIVITY_SET_AUTH = "Set domain authentication"
 ACTIVITY_SET_FEDERATION = "Set federation settings on domain"
-# The five pinned directory-audit activity names the collector reads, one stream each (configs/breach-signals.json).
-AUDIT_STREAMS = (ACTIVITY_ADD_DOMAIN, "Add verified domain", ACTIVITY_VERIFY_DOMAIN, ACTIVITY_SET_AUTH, ACTIVITY_SET_FEDERATION)
-# Modified properties whose values the live collector keeps (breach.BREACH_AUDIT_VALUE_PROPERTIES); all others keep names only.
+ACTIVITY_UPDATE_CA = "Update conditional access policy"
+ACTIVITY_CONSENT = "Consent to application"
+ACTIVITY_UPDATE_APP = "Update application"
+ACTIVITY_UPDATE_SP = "Update service principal"
+# https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
+ACTIVITY_ADD_SYNC_PARTNER = "Add a partner to cross-tenant access setting"
+# Pinned directory-audit activity names the collector reads, one stream each (configs/breach-signals.json).
+AUDIT_STREAMS = (ACTIVITY_ADD_DOMAIN, "Add verified domain", ACTIVITY_VERIFY_DOMAIN, ACTIVITY_SET_AUTH, ACTIVITY_SET_FEDERATION,
+                 "Add partner to company", ACTIVITY_UPDATE_CA, ACTIVITY_CONSENT, ACTIVITY_UPDATE_APP, ACTIVITY_UPDATE_SP,
+                 ACTIVITY_ADD_SYNC_PARTNER)
+# Domain fixtures keep the collector's properties. Audit diffs also supply Graph's input to exercise replay minimisation.
 _AUDIT_VALUE_PROPERTIES = {"authenticationtype", "issueruri", "passivelogonuri", "activelogonuri", "federationbrandname",
-                           "conditionalaccesspolicy"}
+                           "conditionalaccesspolicy", "consentaction.permissions", "federatedidentitycredentials"}
 RETENTION_PREMIUM_DAYS = 30
 RETENTION_FREE_DAYS = 7
 
@@ -124,10 +138,14 @@ class Tenant:
     blocked_sections: list[tuple[str, str]] = field(default_factory=list)
     dropped_collectors: list[str] = field(default_factory=list)
     dropped_sections: list[tuple[str, str]] = field(default_factory=list)
+    partner_sync: list[dict[str, Any]] = field(default_factory=list)
     labels: Labels = field(default_factory=Labels)
     graph_sp_id: str = ""
     emergency_ids: list[str] = field(default_factory=list)
     admin_ids: list[str] = field(default_factory=list)
+    federation_configs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    federation_malformed: set[str] = field(default_factory=set)
+    federation_gap: str | None = None
 
     @property
     def accepted_domains(self) -> set[str]:
@@ -268,7 +286,7 @@ def audit_event(
     t: Tenant, activity: str, when: datetime, target: dict[str, Any], *, category: str = "DomainManagement"
 ) -> dict[str, Any]:
     admin_id = t.rng.choice(t.admin_ids)
-    # The row as the collector writes it: cut to an allowlist before the raw write (no UPN, display name, IP or type).
+    # Allowlisted metadata plus values that offline replay projects before writing a bundle.
     properties = [
         {"displayName": prop["displayName"],
          **{key: prop[key] for key in ("oldValue", "newValue")
@@ -372,6 +390,8 @@ def _build_base(t: Tenant, user_count: int) -> None:
 
 def render(t: Tenant) -> dict[str, Any]:
     """The raw replay sample: collector name to section to payload, in the demo tenant's shape."""
+    from .federation_m365 import federation_section
+
     audit_start = days_before(t.as_of, t.audit_window_days)
     organization = {
         "id": t.tenant_id, "displayName": t.org_name, "countryLetterCode": "GB", "city": "Felixstowe", "state": "Suffolk",
@@ -402,6 +422,7 @@ def render(t: Tenant) -> dict[str, Any]:
             "organization": {"value": [{"id": t.tenant_id, "displayName": t.org_name}]},
             "domains": {"value": [{k: d[k] for k in ("id", "authenticationType", "isDefault", "isVerified")} for d in t.domains]},
             "syncSampleUsers": {"value": []},
+            "federationConfigurations": federation_section(t),
         },
         "conditional_access": {
             "conditionalAccessPolicies": {"value": t.ca_policies},
@@ -447,6 +468,11 @@ def render(t: Tenant) -> dict[str, Any]:
                 "automatic_user_consent_inbound_allowed": False, "automatic_user_consent_outbound_allowed": False,
             }]},
             "partnerConfigurations": {"value": t.partners},
+            "partnerIdentitySynchronization": {
+                "value": t.partner_sync,
+                "partner_count": len(t.partners),
+                "collection_truncated": False,
+            },
         },
         "security": {
             "directoryAudits": {"value": [_benign_audit(t)]},

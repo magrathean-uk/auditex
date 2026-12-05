@@ -28,6 +28,7 @@ ALL_VARIANTS = [
     "pair:m365.app_credential+m365.ca_exclusion",
     "pair:m365.consent_grant+m365.domain_federation",
     *[f"gap:{signal}" for signal in m365.WAVE1_SIGNALS],
+    "gap:m365.partner_relationship",
 ]
 
 
@@ -77,12 +78,12 @@ def test_labels_name_the_planted_objects(tmp_path: Path) -> None:
         if kind == "trap":
             assert [row["trap"] for row in labels["traps"]] == [rest] and not labels["plants"]
         if kind in ("single", "pair"):
-            planted = [row["signal"] for row in labels["plants"] + labels["stubs"]]
-            assert sorted(planted) == sorted(rest.split("+"))
+            planted = {row["signal"] for row in labels["plants"] + labels["stubs"]}
+            assert planted == set(rest.split("+"))
         if kind == "gap":
             assert [row["signal"] for row in labels["gaps"]] == [rest]
             assert labels["gaps"][0]["reason"].split(":")[0] in {
-                "collector_blocked", "collector_not_run", "section_absent", "retention_limited",
+                "collector_blocked", "collector_not_run", "section_absent", "retention_limited", "audit_span_short",
             }
             assert labels["gaps"][0]["status"] in {"not_assessed", "partial"}
         for row in [*labels["plants"], *labels["traps"], *labels["stubs"]]:
@@ -109,8 +110,16 @@ def test_recent_evidence_sits_inside_the_window_and_clean_has_none(tmp_path: Pat
         if variant.startswith("gap:"):
             continue  # a gap removes or blocks sections on purpose
         stamps = in_window(_read(out / f"t{index:05d}" / "sample.json"))
+        if variant == "trap:old_consent":
+            assert len(stamps) == 1 and stamps[0] < start
+            continue
         assert all(start < stamp <= as_of for stamp in stamps), variant
-        assert bool(stamps) == variant.startswith(("single:m365.domain", "single:m365.ca", "trap:breakglass", "pair:")), variant
+        assert bool(stamps) == variant.startswith((
+            "single:m365.domain", "single:m365.ca", "single:m365.partner_relationship",
+            "single:m365.cross_tenant_sync", "trap:breakglass", "trap:existing_partner", "pair:",
+            "trap:old_ca_exclusion", "trap:unparsable_ca_exclusion", "single:m365.consent",
+            "single:m365.app_credential", "trap:app_certificate_update", "trap:federated_credential_removed",
+        )), variant
     assert not in_window(_read(out / "t00000" / "sample.json"))
 
 
@@ -132,7 +141,7 @@ def _check_replay(out: Path, run: Path) -> None:
     if not labels["plants"] and not labels["gaps"]:
         # A signal with a part no wave 1 rule checks (Apps Script on the Google OAuth signal) reads partial, never clear.
         unchecked = {s["id"]: (s.get("parameters") or {}).get("not_assessed_reasons") for s in breach.catalogue()}
-        for row in (row for row in sweep.values() if row["wave"] == 1):
+        for row in (row for row in sweep.values() if row["wave"] == 1 or row["id"] == "m365.partner_relationship"):
             expected = ("partial", unchecked[row["id"]][0]) if unchecked.get(row["id"]) else ("clear", None)
             assert (row["status"], row["reason"]) == expected, row
 
@@ -143,6 +152,8 @@ def _check_replay(out: Path, run: Path) -> None:
         "clean", "trap:rotation", "trap:verified_publisher_app", "single:m365.app_credential", "single:m365.consent_grant",
         "single:m365.mail_forwarding_rule", "single:m365.domain_federation", "single:m365.ca_exclusion",
         "gap:m365.domain_federation", "gap:m365.mail_forwarding_rule", "pair:m365.consent_grant+m365.domain_federation",
+        "single:m365.partner_relationship", "trap:existing_partner", "gap:m365.partner_relationship",
+        "trap:old_consent", "trap:app_certificate_update", "trap:federated_credential_removed",
     ],
 )
 def test_samples_replay_to_a_valid_bundle(tmp_path: Path, variant: str) -> None:
@@ -164,7 +175,13 @@ def test_the_audit_section_is_the_collectors_shape_with_allowlisted_rows(tmp_pat
     out = _build(tmp_path, "corpus", ["single:m365.domain_federation"])
     section = _read(out / "t00000" / "sample.json")["security"]["breachAudits"]
     assert {"retention_days", "covered_start", "retention_limited", "activities", "window_start", "window_end"} <= set(section)
-    assert len(section["activities"]) == 5 and all(row["status"] == "ok" for row in section["activities"])
+    assert [(row["activity"], row["status"]) for row in section["activities"]] == [
+        ("Add unverified domain", "ok"), ("Add verified domain", "ok"), ("Verify domain", "ok"),
+        ("Set domain authentication", "ok"), ("Set federation settings on domain", "ok"), ("Add partner to company", "ok"),
+        ("Update conditional access policy", "ok"), ("Consent to application", "ok"),
+        ("Update application", "ok"), ("Update service principal", "ok"),
+        ("Add a partner to cross-tenant access setting", "ok"),
+    ]
     for row in section["value"]:
         assert set(row) <= {"id", "activityDateTime", "activityDisplayName", "category", "result", "initiatedBy", "targetResources"}
         assert set(row["initiatedBy"]["user"]) == {"id"}
@@ -263,6 +280,12 @@ def test_gws_events_sit_inside_or_outside_the_window_as_planted(tmp_path: Path) 
         expect = {"trap:dwd_old_grant": [False], "trap:old_super_admin": [False], "trap:dwd_cancelled": [True, True], "clean": []}
         if variant in expect:
             assert sorted(in_window) == sorted(expect[variant]), variant
+        elif variant == "single:gws.super_admin" and not stamps:
+            [plant] = _read(out / f"t{index:05d}" / "labels.json")["plants"]
+            assert plant["kind"] == "new_account"
+            users = sample["google_directory"]["users"]["value"]
+            [admin] = [user for user in users if user["id"] in plant["object_ids"]]
+            assert admin["isAdmin"] is True and start <= datetime.fromisoformat(admin["creationTime"]).replace(tzinfo=None) <= as_of
         elif variant.startswith(("single:gws.dwd", "single:gws.super", "pair:")):
             assert in_window and all(in_window), variant
         assert {name for e in section["value"] for ev in e["events"] for name in [ev["name"]]} <= {

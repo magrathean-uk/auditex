@@ -1,7 +1,10 @@
 """Breach sweep B3: inbox-rule and Conditional Access rules."""
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+
+import pytest
 
 from azure_tenant_audit import breach
 from azure_tenant_audit.breach import conditional_access, mail
@@ -60,8 +63,10 @@ def _policy(pid: str, modified: str, *, state: str = "enabled", exclude: list[st
             "grantControls": {"operator": "OR", "builtInControls": grant if grant is not None else ["mfa"]}}
 
 
-def _ca_snapshot(policies: list[dict[str, object]], break_glass: str | None = None) -> dict:
+def _ca_snapshot(policies: list[dict[str, object]], break_glass: str | None = None, *, audit: dict | None = None) -> dict:
     payloads = {"conditional_access": {"conditionalAccessPolicies": {"value": policies}}}
+    if audit is not None:
+        payloads["security"] = {"breachAudits": audit}
     return build_normalized_snapshot(tenant_name="acme", run_id="r", collector_payloads=payloads,
                                      break_glass_accounts=[break_glass] if break_glass else None)
 
@@ -109,3 +114,134 @@ def test_ca_recency_is_judged_per_policy_and_every_grant_control_counts() -> Non
     undated_strength = _policy("p6", "", exclude=["user-6"], grant=[])
     undated_strength["grantControls"]["authenticationStrength"] = {"id": "00000000-0000-0000-0000-000000000006"}
     assert conditional_access.gaps(_ca_snapshot([undated_strength])) == {conditional_access.RULE_ID: "modified_time_unavailable"}
+
+
+_POLICY = "00000000-0000-0000-0000-0000000000a1"
+_OTHER_POLICY = "00000000-0000-0000-0000-0000000000a2"
+_EXCLUDED = "00000000-0000-0000-0000-0000000000b1"
+_OTHER = "00000000-0000-0000-0000-0000000000b2"
+_ACTIVITY = "Update conditional access policy"
+_RECENT = "2026-11-20T10:00:00Z"
+
+
+def _diff(old: dict, new: dict) -> dict:
+    return {
+        "displayName": "ConditionalAccessPolicy",
+        "oldValue": json.dumps({"conditions": {"users": old}}),
+        "newValue": json.dumps({"conditions": {"users": new}}),
+    }
+
+
+def _audit(prop: dict, *, policy_id: str = _POLICY, time: str = _RECENT, result: str = "success") -> dict:
+    return {
+        "window_start": "2026-10-30T00:00:00Z",
+        "window_end": "2026-11-29T00:00:00Z",
+        "covered_start": "2026-10-30T00:00:00Z",
+        "retention_days": 30,
+        "activities": [{"activity": _ACTIVITY, "status": "ok", "item_count": 1}],
+        "value": [{
+            "id": "Directory_e1", "activityDisplayName": _ACTIVITY, "activityDateTime": time, "result": result,
+            "targetResources": [{"id": policy_id, "modifiedProperties": [prop]}],
+        }],
+    }
+
+
+def _ca_findings(snapshot: dict) -> list[dict]:
+    return [row for row in build_findings([], normalized_snapshot=snapshot, now=NOW)
+            if row["rule_id"] == "breach.ca_exclusion_recent"]
+
+
+@pytest.mark.parametrize("field", ["excludeUsers", "excludeGroups", "excludeRoles"])
+def test_ca_audit_diff_promotes_each_added_principal_type(field: str) -> None:
+    policy = _policy(_POLICY, _RECENT)
+    policy["conditions"]["users"][field] = [_EXCLUDED]
+    audit = _audit(_diff({field: []}, {field: [_EXCLUDED.upper()]}), policy_id=_POLICY.upper())
+    row, = _ca_findings(_ca_snapshot([policy], audit=audit))
+    assert row["id"] == "breach:ca_exclusion_recent:00000000-0000-0000-0000-0000000000a1"
+    assert row["severity"] == row["risk_rating"] == "high"
+    assert "audit event" in row["description"]
+    assert {(ref["artifact_path"], ref["record_key"]) for ref in row["evidence_refs"]} == {
+        ("normalized/breach_audit_events.json", "breach_audit_event:Directory_e1"),
+        ("normalized/conditional_access_graph.json", "conditional_access_policy:00000000-0000-0000-0000-0000000000a1"),
+    }
+
+
+@pytest.mark.parametrize("activity", ["Update application", "Update service principal"])
+@pytest.mark.parametrize("outcome", ["truncated", "failed"])
+def test_ca_audit_diff_stays_high_when_federated_credential_stream_is_incomplete(activity: str, outcome: str) -> None:
+    policy = _policy(_POLICY, _RECENT, exclude=[_EXCLUDED])
+    audit = _audit(_diff({"excludeUsers": []}, {"excludeUsers": [_EXCLUDED]}))
+    if outcome == "truncated":
+        audit["activities"].append({"activity": activity, "status": "ok", "item_count": 5000, "collection_truncated": True})
+        audit.update(collection_truncated=True, truncation_reason="operator_limit")
+    else:
+        audit["activities"].append({"activity": activity, "status": "failed", "item_count": 0, "error_class": "throttled"})
+        audit["error_class"] = "incomplete_evidence"
+    row, = _ca_findings(_ca_snapshot([policy], audit=audit))
+    assert row["severity"] == "high"
+    assert {ref["artifact_path"] for ref in row["evidence_refs"]} == {
+        "normalized/conditional_access_graph.json", "normalized/breach_audit_events.json",
+    }
+
+
+@pytest.mark.parametrize("case", [
+    "no audit", "no CA stream", "partial CA stream", "truncated CA stream", "short retention", "short bounds",
+    "stale bounds", "out of window", "future", "failed event", "different policy", "different principal",
+    "retained exclusion", "bad JSON", "old null", "no old list", "new wrong type", "old wrong type",
+    "other exclusion unreadable", "break glass", "cross-target diff",
+])
+def test_ca_audit_diff_keeps_medium_without_positive_evidence(case: str) -> None:
+    prop = _diff({"excludeUsers": []}, {"excludeUsers": [_EXCLUDED]})
+    audit = _audit(prop)
+    event = audit["value"][0]
+    policy = _policy(_POLICY, _RECENT, exclude=[_EXCLUDED, _OTHER])
+    break_glass = None
+    if case == "no audit":
+        audit = None
+    elif case == "no CA stream":
+        audit["activities"] = []
+    elif case == "partial CA stream":
+        audit["activities"][0]["status"] = "partial"
+    elif case == "truncated CA stream":
+        audit["activities"][0]["collection_truncated"] = True
+    elif case == "short retention":
+        audit["retention_days"] = 7
+    elif case == "short bounds":
+        audit["covered_start"] = "2026-11-10T00:00:00Z"
+    elif case == "stale bounds":
+        audit["window_end"] = "2026-11-28T00:00:00Z"
+    elif case == "out of window":
+        event["activityDateTime"] = "2026-10-29T23:59:59Z"
+    elif case == "future":
+        event["activityDateTime"] = "2026-11-29T00:00:01Z"
+    elif case == "failed event":
+        event["result"] = "failure"
+    elif case == "different policy":
+        event["targetResources"][0]["id"] = _OTHER_POLICY
+    elif case == "different principal":
+        policy["conditions"]["users"]["excludeUsers"] = [_OTHER]
+    elif case == "retained exclusion":
+        prop["oldValue"] = prop["newValue"]
+    elif case == "bad JSON":
+        prop["oldValue"] = "bad JSON"
+    elif case == "old null":
+        prop["oldValue"] = "null"
+    elif case == "no old list":
+        prop.update(_diff({}, {"excludeUsers": [_EXCLUDED]}))
+    elif case == "new wrong type":
+        prop.update(_diff({"excludeUsers": []}, {"excludeUsers": "new value"}))
+    elif case == "old wrong type":
+        prop.update(_diff({"excludeUsers": None}, {"excludeUsers": [_EXCLUDED]}))
+    elif case == "other exclusion unreadable":
+        prop.update(_diff({"excludeUsers": [], "excludeGroups": [123]}, {"excludeUsers": [_EXCLUDED], "excludeGroups": []}))
+    elif case == "break glass":
+        break_glass = _EXCLUDED
+    elif case == "cross-target diff":
+        event["targetResources"] = [
+            {"id": _OTHER_POLICY, "modifiedProperties": [prop]},
+            {"id": _POLICY, "modifiedProperties": [_diff({"excludeUsers": [_EXCLUDED]}, {"excludeUsers": [_EXCLUDED]})]},
+        ]
+    row, = _ca_findings(_ca_snapshot([policy], break_glass, audit=audit))
+    assert row["severity"] == "medium"
+    assert row["title"] == "Conditional Access policy edited recently excludes a non-emergency principal"
+    assert [ref["artifact_path"] for ref in row["evidence_refs"]] == ["normalized/conditional_access_graph.json"]
