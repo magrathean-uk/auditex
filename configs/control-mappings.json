@@ -3923,7 +3923,7 @@
   },
   "breach.cross_tenant_sync_inbound": {
     "ms_zero_trust": [
-      "identity"
+      "identities"
     ],
     "nist_800_53": [
       "AC-2",
@@ -3950,6 +3950,12 @@
     ]
   },
   "breach.inbox_rule_deletes_security_sender": {
+    "ms_zero_trust": [
+      "secops"
+    ],
+    "mcsb": [
+      "LT-1"
+    ],
     "nist_800_53": [
       "SI-4",
       "IR-4"

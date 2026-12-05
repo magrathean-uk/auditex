@@ -773,6 +773,7 @@ def _product_field_names() -> set[str]:
         internal_constants = {
             "src/azure_tenant_audit/collection_markers.py": {"ReadState"},
             "src/azure_tenant_audit/federation_evidence.py": {"_UNASSESSED_REASONS", "_ROW_ERRORS", "_REFUSAL_CLASSES"},
+            "src/azure_tenant_audit/scuba_assessment.py": {"COLLECTOR_ERROR_CLASSES"},
             "src/auditex/reporting.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
             "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},
             # An environment variable name the MCP command runner sets, not an output field.
@@ -803,6 +804,7 @@ def _product_field_names() -> set[str]:
 def test_every_product_field_name_is_exempt_from_whole_key_masking() -> None:
     exempt = redaction._D5_FIELD_NAMES
     assert all(redaction._norm(name) == name for name in exempt)
+    assert "partnerlistunreadable" not in exempt  # An error value does not protect a matching tenant key.
     # These Google fields are structural within their own records. Elsewhere they can be people (``parameters`` is also
     # a Google Reports name, so the breach catalogue's key of that name stays maskable).
     # ``pointers`` is the per-field count in the MCP paging marker (``mcp_text``); a generic English word, so a tenant key

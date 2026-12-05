@@ -18,11 +18,13 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Collection, Mapping
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection
+from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
 from .collection_gaps import bounded_sample_gap
 from .cyber_essentials import CE_FRAMEWORK_KEY, build_cyber_essentials_section
 from .effective_admins import (
@@ -125,6 +127,14 @@ _RULE_COLLECTORS = {
     "breach.ca_exclusion_recent": ("conditional_access", "identity"),
     "breach.inbox_rule_forward_and_hide": ("mailbox_forwarding",),
     "breach.inbox_rule_obscure_name": ("mailbox_forwarding",),
+    # The registered breach checks also judge each read's own coverage. Partner audit enrichment does not determine
+    # whether inbound sync is allowed, and credential privilege enrichment does not determine whether a credential was added.
+    "breach.consent_granted_recent": ("security",),
+    "breach.cross_tenant_sync_inbound": ("cross_tenant_access",),
+    "breach.federated_credential_added": ("security",),
+    "breach.federation_config_suspicious": ("domains_hybrid",),
+    "breach.inbox_rule_deletes_security_sender": ("mailbox_forwarding",),
+    "breach.partner_added_recent": ("security",),
 }
 # Collectors a rule also needs, where "complete" or "not_applicable" (skipped because the tenant
 # cannot have the data, for example no licence) both mean the evidence is as complete as it can be.
@@ -1311,6 +1321,8 @@ def build_baseline_alignment(
     normalized_snapshot: Mapping[str, Any] | None = None,
     coverage_ledger: list[dict[str, Any]] | None = None,
     mappings: Mapping[str, Mapping[str, list[str]]] | None = None,
+    breach_window: int = DEFAULT_WINDOW_DAYS,
+    breach_as_of: datetime | None = None,
 ) -> dict[str, Any]:
     """Per-framework control status plus Secure Score reconciliation.
 
@@ -1330,6 +1342,18 @@ def build_baseline_alignment(
     licence_limited = _licence_limited_collectors(coverage_ledger)
     platform = _bundle_platform(normalized_snapshot, findings, coverage_ledger)
     unevaluated = _findings_unevaluated_rules(findings)
+    if platform != GOOGLE_PLATFORM and any(
+        rule_id.startswith("breach.") and not unmet_rule_collectors(rule_id, complete=complete)
+        for rule_id in mapping_rows
+    ):
+        # A collector can complete even if an optional breach read failed or covered too short an interval.
+        snapshot = dict(normalized_snapshot or {})
+        now = breach_as_of or datetime.now(UTC)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
+        for check in coverage_checks("m365"):
+            gaps, partials = check(snapshot, window_days=breach_window, now=now)
+            unevaluated.update({**partials, **gaps})
     basis_requirements = _shipped_verdict_basis_requirements() if mappings is None else {}
 
     frameworks: dict[str, Any] = {}

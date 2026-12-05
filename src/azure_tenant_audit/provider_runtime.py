@@ -70,6 +70,7 @@ def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[st
     """Write the report pack and finalise the bundle; returns the finalisation result (its ``validation`` report)."""
     # Every artifact the findings cite is on disk by now; seal the citations before the report is built.
     findings = seal_run_findings(writer, plan.findings)
+    window_days = breach_window_days(plan.bundle_metadata.get("rule_parameters"))
     report_pack = build_report_pack(
         tenant_name=plan.tenant_name,
         overall_status=plan.overall_status,
@@ -80,6 +81,8 @@ def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[st
         attack_graph=_attack_graph_for(plan.normalized_snapshot, now=plan.as_of),
         normalized_snapshot=plan.normalized_snapshot,
         coverage_ledger=plan.coverage_ledger,
+        breach_window=window_days,
+        breach_as_of=plan.as_of,
     )
     detection_records = _section_records(plan.normalized_snapshot, DETECTION_SECTION)
     if detection_records:
@@ -94,7 +97,7 @@ def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[st
             findings=findings,
             normalized_snapshot=plan.normalized_snapshot,
             coverage_ledger=plan.coverage_ledger,
-            window_days=breach_window_days(plan.bundle_metadata.get("rule_parameters")),
+            window_days=window_days,
             now=plan.as_of,
         )
         if breach_sweep:

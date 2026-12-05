@@ -1,6 +1,7 @@
 """Baseline status per rule: a rule passes only when it was actually evaluated."""
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -833,3 +834,41 @@ def test_every_shipped_rule_with_a_mapping_has_an_evidence_collector() -> None:
     )
 
     assert missing == [], f"add these rules' namespaces to _NAMESPACE_COLLECTORS or list them in _RULE_COLLECTORS: {missing}"
+
+
+@pytest.mark.parametrize(("rule_id", "collector", "snapshot", "reason"), [
+    ("breach.consent_granted_recent", "security", {}, "collector_partial"),
+    ("breach.cross_tenant_sync_inbound", "cross_tenant_access", {}, "sync_section_absent"),
+    ("breach.federated_credential_added", "security", {}, "collector_partial"),
+    ("breach.federation_config_suspicious", "domains_hybrid", {}, "section_absent"),
+    ("breach.inbox_rule_deletes_security_sender", "mailbox_forwarding",
+     {"inbox_rule_objects": _section({"is_enabled": True})}, "inbox_rule_security_sender_unreadable"),
+    ("breach.partner_added_recent", "security", {}, "section_absent"),
+])
+def test_wave_two_breach_rules_need_readable_evidence_even_when_their_collector_completes(
+    rule_id: str, collector: str, snapshot: dict[str, Any], reason: str,
+) -> None:
+    assert rule_evidence_collectors(rule_id) == (collector,)
+    alignment = _alignment(rule_id, ledger=_ledger(collector), snapshot=snapshot)
+    assert _rule(alignment, rule_id) == {
+        "rule_id": rule_id, "status": "not_assessed", "evaluated": False, "reason": reason,
+    }
+
+
+@pytest.mark.parametrize(("days", "status", "reason"), [(7, "pass", None), (8, "not_assessed", "audit_span_short:7")])
+def test_partner_addition_baseline_uses_the_report_window(days: int, status: str, reason: str | None) -> None:
+    from azure_tenant_audit.findings import build_report_pack
+
+    pack = build_report_pack(
+        tenant_name="Example", overall_status="ok", findings=[], evidence_paths=[],
+        coverage_ledger=_ledger("security"), breach_window=days, breach_as_of=datetime(2026, 1, 8, tzinfo=UTC),
+        normalized_snapshot={"breach_audit_events": _section({
+            "kind": "breach_audit_window", "state": "read", "retention_days": 7,
+            "window_start": "2026-01-01T00:00:00Z", "window_end": "2026-01-08T00:00:00Z",
+            "activities": [{"activity": "Add partner to company", "status": "ok"}],
+        })},
+    )
+    controls = pack["baseline_alignment"]["frameworks"]["ms_zero_trust"]["controls"]
+    (identities,) = [control for control in controls if control["control_id"] == "identities"]
+    (row,) = [rule for rule in identities["rule_statuses"] if rule["rule_id"] == "breach.partner_added_recent"]
+    assert (row["status"], row.get("reason")) == (status, reason)

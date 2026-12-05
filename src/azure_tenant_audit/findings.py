@@ -4579,6 +4579,8 @@ def build_report_pack(
     attack_graph: dict[str, Any] | None = None,
     normalized_snapshot: dict[str, Any] | None = None,
     coverage_ledger: list[dict[str, Any]] | None = None,
+    breach_window: int = breach.DEFAULT_WINDOW_DAYS,
+    breach_as_of: datetime | None = None,
 ) -> dict[str, Any]:
     coverage_gap_rows = [dict(item) for item in (coverage_gaps or []) if isinstance(item, dict)]
     active_coverage_gap_rows = _active_coverage_gaps(coverage_gap_rows, findings)
@@ -4657,6 +4659,8 @@ def build_report_pack(
             findings,
             normalized_snapshot=normalized_snapshot,
             coverage_ledger=coverage_ledger,
+            breach_window=breach_window,
+            breach_as_of=breach_as_of,
         ),
     }
 

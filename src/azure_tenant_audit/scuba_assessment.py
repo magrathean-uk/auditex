@@ -74,10 +74,8 @@ SCUBA_CONFIG_OUTCOMES = frozenset({"projected", "operator_input_required", "brea
 # (``collectors/base.py`` ``_classify_graph_error`` and the literals elsewhere; a test keeps the two in step), plus the
 # classifier's fallback ``graph_http_<status>``. A projection diagnostic echoes only these: any other token, however
 # token-shaped, can be a person's name and reads ``unclassified``.
-# Breach-sweep read classes: ``invalid_argument`` (an argument was given but unusable, such as an unreadable or inverted
-# audit window; nothing was read), ``malformed_response`` (a read came back in a shape the collector will not keep, so its
-# rows are dropped and the stream counts as failed) and ``unknown_activity`` (an audit activity name outside the pinned
-# catalogue was requested; it is never sent and the rule it was meant for cannot read clear).
+# Breach-sweep diagnostics distinguish an unusable argument or unknown activity (no request), a malformed response,
+# an unreadable partner list (no per-partner reads), a failed read with no specific classification and a transport failure.
 COLLECTOR_ERROR_CLASSES = frozenset({
     "invalid_argument", "malformed_response", "unknown_activity",
     "app_missing_reply_url", "bad_request", "client_error", "collection_limit", "command_error", "command_exception",
@@ -86,11 +84,11 @@ COLLECTOR_ERROR_CLASSES = frozenset({
     "dns_resolver_error", "graph_transient", "incomplete_evidence", "insufficient_permissions", "invalid_object_id", "ipps_session_not_opened",
     "lab_guard", "license_required", "missing_app_credentials", "missing_argument", "missing_intent",
     "module_compatibility_unverified", "module_incompatible", "module_not_found", "next_link_refused",
-    "permission_stop", "preflight_blocked", "profile_not_allowed", "public_lookup_error", "query_page_minimum",
-    "resource_not_found", "response_adapter_override_disabled", "response_argument_malformed",
+    "partner_list_unreadable", "permission_stop", "preflight_blocked", "profile_not_allowed", "public_lookup_error",
+    "query_page_minimum", "read_failed", "resource_not_found", "response_adapter_override_disabled", "response_argument_malformed",
     "response_argument_unsafe", "response_command_override_disabled", "response_invalid_adapter_override",
     "response_write_guard", "section_absent", "service_not_available", "session_not_connected",
-    "teams_powershell_not_supported", "teams_token_unavailable", "toolchain_unavailable",
+    "teams_powershell_not_supported", "teams_token_unavailable", "toolchain_unavailable", "transport_error",
     "unauthenticated", "unknown", "unknown_action", "unsupported_environment", "unsupported_query",
 })
 _GRAPH_HTTP_ERROR_CLASS = re.compile(r"graph_http_[1-5][0-9]{2}")
