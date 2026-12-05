@@ -58,6 +58,7 @@ KNOWN_SECTIONS: dict[str, frozenset[str]] = {
             "service_principal_credential_objects",
             "service_principals",
             "cross_tenant_sync_objects",
+            "domain_federation_configs",
         }
     ),
     "gws": frozenset(
@@ -463,4 +464,14 @@ def sanitise_audit_section(section: Any) -> dict[str, Any]:
 
 # Explicit, in the order the registry has always had (alphabetical): each module's ``register`` calls run on import, and
 # a static import keeps every rule module traceable. They sit last because they import this package's names.
-from . import conditional_access, consent, credentials, cross_tenant_sync, domains, mail, partners, report  # noqa: E402, F401, I001
+from . import (  # noqa: E402, F401, I001
+    conditional_access,
+    consent,
+    credentials,
+    cross_tenant_sync,
+    domains,
+    federation,
+    mail,
+    partners,
+    report,
+)

@@ -43,7 +43,12 @@
         "trap:federated_credential_removed",
         "single:m365.cross_tenant_sync",
         "trap:partner_sync_disabled_or_absent",
-        "gap:m365.cross_tenant_sync"
+        "gap:m365.cross_tenant_sync",
+        "single:m365.federation_configuration",
+        "trap:federation_rollover",
+        "trap:federation_single_certificate",
+        "trap:managed_domain",
+        "gap:m365.federation_configuration"
       ]
     },
     {

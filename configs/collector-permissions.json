@@ -146,7 +146,13 @@
       "minimum_role_hints": [
         "Global Reader"
       ],
-      "notes": "Hybrid posture is inferred from domains and sampled on-premises sync markers on users."
+      "optional_graph_scopes": [
+        "Domain-InternalFederation.Read.All"
+      ],
+      "optional_graph_scope_notes": {
+        "Domain-InternalFederation.Read.All": "Optional, not part of the default grant. Used only by domains_hybrid to read the federation settings of federated domains (GET /domains/{id}/federationConfiguration, at most 50 domains) for the Golden SAML breach check. Microsoft documents Domain-InternalFederation.Read.All as the least-privileged permission for that list call; Directory.Read.All does not cover it, and Domain.Read.All is not listed for it. Blast radius: read-only access to the federation settings of every domain (issuer and sign-in endpoints, MFA behaviour and the public token-signing certificates); Auditex keeps the issuer and sign-in URIs, the MFA behaviour, the signed-request flag and each certificate's SHA-1 thumbprint, validity dates and a subject hash, never a whole certificate. Delegated runs also need the Security Administrator or External Identity Provider Administrator role. Without it the read is refused and the m365.federation_configuration breach signal reads not assessed (scope_not_granted), never clear; the collector status is unchanged."
+      },
+      "notes": "Hybrid posture is inferred from domains and sampled on-premises sync markers on users. With the optional Domain-InternalFederation.Read.All permission it also reads GET /domains/{id}/federationConfiguration for each federated domain (at most 50; more is a truncated read, not assessed), keeping issuer and sign-in URIs, MFA behaviour, the signed-request flag and certificate thumbprints, validity dates and subject hashes only. A refused read (401/403) marks the federation section not assessed (scope_not_granted) and does not change the collector status."
     },
     "dns_posture": {
       "graph_scopes": [

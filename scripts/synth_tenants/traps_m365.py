@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
+from . import federation_m365
 from .core import iso, new_guid
 from .m365 import (
     ACTIVITY_UPDATE_APP,
@@ -149,6 +150,12 @@ def trap_cross_tenant_sync(t: Tenant) -> None:
     _trap(t, "partner_sync_disabled_or_absent", SYNC_SIGNAL, [SYNC_RULE], [disabled, absent])
 
 
+def _federation_trap(t: Tenant, name: str, build: Callable[[Tenant], tuple[str, list[str]]]) -> None:
+    """Golden SAML near misses (scripts/synth_tenants/federation_m365.py): the federation rule must stay silent."""
+    signal, object_ids = build(t)
+    _trap(t, name, signal, [federation_m365.RULE_ID], object_ids)
+
+
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "rotation": trap_rotation,
     "internal_forward": trap_internal_forward,
@@ -163,4 +170,7 @@ TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "app_certificate_update": trap_app_certificate_update,
     "federated_credential_removed": trap_federated_credential_removed,
     "partner_sync_disabled_or_absent": trap_cross_tenant_sync,
+    "federation_single_certificate": lambda t: _federation_trap(t, "federation_single_certificate", federation_m365.trap_single_certificate),
+    "federation_rollover": lambda t: _federation_trap(t, "federation_rollover", federation_m365.trap_rollover),
+    "managed_domain": lambda t: _federation_trap(t, "managed_domain", federation_m365.trap_managed_domain),
 }

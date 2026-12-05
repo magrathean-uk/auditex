@@ -35,7 +35,7 @@ WAVE1_SIGNALS = (
     "m365.domain_federation",
     "m365.ca_exclusion",
 )
-WAVE2_SIGNALS = ("m365.partner_relationship", "m365.cross_tenant_sync")
+WAVE2_SIGNALS = ("m365.partner_relationship", "m365.cross_tenant_sync", "m365.federation_configuration")
 ALL_SIGNALS = WAVE1_SIGNALS + WAVE2_SIGNALS
 
 # Graph application permission ids for the tier-0 roles the plants use (``attack_graph.GRAPH_APP_ROLE_IDS``).
@@ -138,6 +138,9 @@ class Tenant:
     graph_sp_id: str = ""
     emergency_ids: list[str] = field(default_factory=list)
     admin_ids: list[str] = field(default_factory=list)
+    federation_configs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    federation_malformed: set[str] = field(default_factory=set)
+    federation_gap: str | None = None
 
     @property
     def accepted_domains(self) -> set[str]:
@@ -382,6 +385,8 @@ def _build_base(t: Tenant, user_count: int) -> None:
 
 def render(t: Tenant) -> dict[str, Any]:
     """The raw replay sample: collector name to section to payload, in the demo tenant's shape."""
+    from .federation_m365 import federation_section
+
     audit_start = days_before(t.as_of, t.audit_window_days)
     organization = {
         "id": t.tenant_id, "displayName": t.org_name, "countryLetterCode": "GB", "city": "Felixstowe", "state": "Suffolk",
@@ -412,6 +417,7 @@ def render(t: Tenant) -> dict[str, Any]:
             "organization": {"value": [{"id": t.tenant_id, "displayName": t.org_name}]},
             "domains": {"value": [{k: d[k] for k in ("id", "authenticationType", "isDefault", "isVerified")} for d in t.domains]},
             "syncSampleUsers": {"value": []},
+            "federationConfigurations": federation_section(t),
         },
         "conditional_access": {
             "conditionalAccessPolicies": {"value": t.ca_policies},

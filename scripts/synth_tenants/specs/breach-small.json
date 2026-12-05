@@ -4,7 +4,7 @@
     {
       "seed": 4101,
       "provider": "m365",
-      "count": 16,
+      "count": 25,
       "as_of": "2026-11-11",
       "users": [
         10,
@@ -26,7 +26,16 @@
         "gap:m365.partner_relationship",
         "gap:m365.partner_relationship",
         "trap:old_ca_exclusion",
-        "trap:unparsable_ca_exclusion"
+        "trap:unparsable_ca_exclusion",
+        "single:m365.cross_tenant_sync",
+        "trap:partner_sync_disabled_or_absent",
+        "gap:m365.cross_tenant_sync",
+        "single:m365.federation_configuration",
+        "trap:federation_rollover",
+        "trap:federation_single_certificate",
+        "trap:managed_domain",
+        "gap:m365.federation_configuration",
+        "gap:m365.federation_configuration"
       ]
     },
     {

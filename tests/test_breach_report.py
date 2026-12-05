@@ -64,7 +64,8 @@ def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it()
     assert states["m365.domain_federation"]["reason"] == "section_absent"
     assert states["m365.partner_relationship"]["reason"] == "section_absent"
     assert states["m365.cross_tenant_sync"]["reason"] == "sync_section_absent"
-    assert clear["counts"] == {"found": 0, "clear": 2, "partial": 0, "not_assessed": 5}
+    assert states["m365.federation_configuration"]["reason"] == "section_absent"
+    assert clear["counts"] == {"found": 0, "clear": 2, "partial": 0, "not_assessed": 6}
 
     found = build_breach_sweep(findings=[_finding("breach.sp_credential_added")], **kwargs)
     row = _signals(found)["m365.app_credential"]

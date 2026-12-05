@@ -14,7 +14,11 @@ def test_r006_default_reader_app_plan_omits_the_optional_folder_scope() -> None:
 
     assert OPTIONAL_FOLDER_SCOPE not in guide["graph_permissions"]
     assert OPTIONAL_FOLDER_SCOPE not in guide["graph_permissions_csv"]
-    assert not [row for row in guide.get("optional_graph_permissions") or [] if row["collector"] != "mailbox_forwarding"]
+    # The only optional scope of a default-plan collector is the read-only federation-settings grant (W2-4).
+    assert [(row["permission"], row["collector"]) for row in guide.get("optional_graph_permissions") or []] == [
+        ("Domain-InternalFederation.Read.All", "domains_hybrid")
+    ]
+    assert "Domain-InternalFederation.Read.All" not in guide["graph_permissions"]
 
 
 def test_r006_mailbox_forwarding_plan_lists_the_folder_scope_only_as_optional() -> None:
@@ -52,7 +56,8 @@ def test_r006_default_plan_markdown_has_no_optional_heading() -> None:
     markdown = render_setup_guide_markdown(build_m365_setup_guide())
 
     assert OPTIONAL_FOLDER_SCOPE not in markdown
-    assert "## Optional Microsoft Graph Permissions" not in markdown
+    required, _, optional = markdown.partition("## Optional Microsoft Graph Permissions")
+    assert "Domain-InternalFederation.Read.All" not in required and "`Domain-InternalFederation.Read.All`" in optional
 
 
 def test_r006_scope_catalog_keeps_optional_scopes_apart_from_required_ones() -> None:
