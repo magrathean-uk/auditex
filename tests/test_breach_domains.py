@@ -4,8 +4,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from azure_tenant_audit import breach
 from azure_tenant_audit.breach import domains
+from azure_tenant_audit.breach.report import build_breach_sweep
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
 NOW = datetime(2026, 11, 29, tzinfo=UTC)
@@ -91,6 +94,27 @@ def test_failed_or_cut_activity_reads_are_partial_or_not_assessed() -> None:
     assert domains.partials(cut, window_days=30) == {FED: "collection_truncated"}
 
 
+@pytest.mark.parametrize("activity", ["Update application", "Update service principal"])
+@pytest.mark.parametrize("outcome", ["cut", "failed"])
+@pytest.mark.parametrize("events", [(), (_event("e1", "Verify domain", time="2026-09-01T00:00:00Z"),)], ids=["empty", "old-event"])
+def test_domain_coverage_stays_complete_when_federated_credential_stream_is_incomplete(
+    activity: str, outcome: str, events: tuple[dict, ...],
+) -> None:
+    section_gap = {"collection_truncated": True} if outcome == "cut" else {"error_class": "incomplete_evidence"}
+    snapshot = _snapshot(*events, activities=[*ALL_OK, *_acts(**{activity: outcome})], **section_gap)
+    assert domains.gaps(snapshot) == {}
+    assert domains.partials(snapshot, window_days=30, now=NOW) == {}
+    block = build_breach_sweep(
+        provider="m365", findings=[], normalized_snapshot=snapshot, window_days=30, now=NOW,
+        coverage_ledger=[
+            {"collector": "domains_hybrid", "coverage_status": "complete_exact_scope"},
+            {"collector": "security", "coverage_status": "partial_success"},
+        ],
+    )
+    row = next(row for row in block["signals"] if row["id"] == "m365.domain_federation")
+    assert (row["status"], row["reason"], row["limits"]) == ("clear", None, ["audit_retention_7_days_free_30_days_p1"])
+
+
 def test_absent_or_misspelled_streams_never_read_clear() -> None:
     event = _event("e1", "Set federation settings on domain")
     # No streams at all (an empty or fully misspelled list): not assessed, whatever the rows say.
@@ -147,8 +171,6 @@ def test_replay_coverage_is_an_interval_that_must_contain_the_rule_interval() ->
     assert domains.partials(claimed, window_days=7, now=NOW) == {}
     assert domains.partials(_snapshot(), window_days=30, now=NOW) == {}
     # The report block judges the same interval at the run's as-of instant.
-    from azure_tenant_audit.breach.report import build_breach_sweep
-
     block = build_breach_sweep(provider="m365", findings=[], normalized_snapshot=disjoint, coverage_ledger=None,
                                window_days=30, now=NOW)
     row = next(r for r in block["signals"] if r["id"] == "m365.domain_federation")

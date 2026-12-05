@@ -166,6 +166,24 @@ def test_ca_audit_diff_promotes_each_added_principal_type(field: str) -> None:
     }
 
 
+@pytest.mark.parametrize("activity", ["Update application", "Update service principal"])
+@pytest.mark.parametrize("outcome", ["truncated", "failed"])
+def test_ca_audit_diff_stays_high_when_federated_credential_stream_is_incomplete(activity: str, outcome: str) -> None:
+    policy = _policy(_POLICY, _RECENT, exclude=[_EXCLUDED])
+    audit = _audit(_diff({"excludeUsers": []}, {"excludeUsers": [_EXCLUDED]}))
+    if outcome == "truncated":
+        audit["activities"].append({"activity": activity, "status": "ok", "item_count": 5000, "collection_truncated": True})
+        audit.update(collection_truncated=True, truncation_reason="operator_limit")
+    else:
+        audit["activities"].append({"activity": activity, "status": "failed", "item_count": 0, "error_class": "throttled"})
+        audit["error_class"] = "incomplete_evidence"
+    row, = _ca_findings(_ca_snapshot([policy], audit=audit))
+    assert row["severity"] == "high"
+    assert {ref["artifact_path"] for ref in row["evidence_refs"]} == {
+        "normalized/conditional_access_graph.json", "normalized/breach_audit_events.json",
+    }
+
+
 @pytest.mark.parametrize("case", [
     "no audit", "no CA stream", "partial CA stream", "truncated CA stream", "short retention", "short bounds",
     "stale bounds", "out of window", "future", "failed event", "different policy", "different principal",
