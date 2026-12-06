@@ -18,9 +18,10 @@ FORWARD_AND_HIDE = "breach.inbox_rule_forward_and_hide"
 OBSCURE_NAME = "breach.inbox_rule_obscure_name"
 DELETES_SECURITY_SENDER = "breach.inbox_rule_deletes_security_sender"
 
-# These Hangul fillers are the only alphanumeric Default_Ignorable_Code_Point characters.
+# The Hangul fillers are default-ignorable.
 # https://www.unicode.org/Public/UCD/latest/ucd/DerivedCoreProperties.txt
-_HANGUL_FILLERS = frozenset("\u115f\u1160\u3164\uffa0")
+# Egyptian Hieroglyph Full Blank and Half Blank also render blank.
+_BLANK_ALPHANUMERICS = frozenset("\u115f\u1160\u3164\uffa0\U00013441\U00013442")
 
 
 def _hides(rule: dict[str, Any]) -> bool | None:
@@ -31,7 +32,7 @@ def _hides(rule: dict[str, Any]) -> bool | None:
 
 
 def _obscure(name: Any) -> bool:
-    return not any(char.isalnum() and char not in _HANGUL_FILLERS for char in str(name or ""))
+    return not any(char.isalnum() and char not in _BLANK_ALPHANUMERICS for char in str(name or ""))
 
 
 def _enabled(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

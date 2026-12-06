@@ -53,6 +53,8 @@ def test_obscure_name_needs_hiding_and_an_unreadable_name() -> None:
     ("\uffa0", {"breach.inbox_rule_obscure_name"}),
     ("\u115f", {"breach.inbox_rule_obscure_name"}),
     ("\u1160", {"breach.inbox_rule_obscure_name"}),
+    ("\U00013441", {"breach.inbox_rule_obscure_name"}),
+    ("\U00013442", {"breach.inbox_rule_obscure_name"}),
     ("\u2800", {"breach.inbox_rule_obscure_name"}),
     ("\u034f", {"breach.inbox_rule_obscure_name"}),
     ("\u180e", {"breach.inbox_rule_obscure_name"}),
