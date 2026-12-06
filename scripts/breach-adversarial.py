@@ -161,12 +161,10 @@ class Round:
                 for counter in (*totals, self.by_signal[signal]):
                     counter["false_alarms"] += 1
                 self.false_alarms.append({**context, "signal": signal, "rule_ids": alarm["rule_ids"]})
-        for item in row["non_clear"]:
-            for counter in (*totals, self.by_signal[item["signal"]]):
-                counter["benign_non_clear"] += 1
-        for signal in set(signals) - statuses.keys():
-            for counter in (*totals, self.by_signal[signal]):
-                counter["benign_non_clear"] += 1
+        for signal in signals:
+            if statuses.get(signal, {}).get("status") != "clear":
+                for counter in (*totals, self.by_signal[signal]):
+                    counter["benign_non_clear"] += 1
 
     def report(self, base: Row, mutated: Row) -> Row:
         return {
@@ -189,7 +187,8 @@ def render_markdown(report: Row) -> str:
         f"Mutation seed {report['seed']}. Base proof found {base['found']}/{base['planted']} plants in "
         f"{base['tenants']} tenants, with {base['false_alarms']} false alarms and {base['replay_failures']} replay failures.", "",
         "Applied counts are per sample. Plant outcomes count all plant labels in each valid replay, including co-plants. "
-        "False alarms and benign non-clear reads count affected signals. Label failures were discarded before replay.",
+        "False alarms and benign non-clear reads count affected signals. Non-clear includes expected partial reads and "
+        "labelled medium trap findings. Label failures were discarded before replay.",
     ]
     for title, key in (("Providers", "by_provider"), ("Signals", "by_signal"), ("Operators", "by_operator")):
         lines.extend(("", f"## {title}", "", "| Name | " + " | ".join(COUNTS) + " |",

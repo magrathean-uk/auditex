@@ -324,6 +324,22 @@ def test_report_distinguishes_evasion_from_a_missing_signal_or_severity(miss, ou
     assert adversarial._plant_outcome({"found": not miss, "miss": miss}) == outcome
 
 
+def test_benign_report_counts_covered_signals_that_read_partial_or_absent():
+    operators = tuple(op for op in adversarial._operators(None) if op.id == "gws.any/benign-twins")
+    round_ = adversarial.Round(7001, operators)
+    round_.add("s1-gws", Attempt("mutated", "t00002", "gws.any/benign-twins", "gws", "benign", (), False))
+    round_.observe({"tenant": "s1-gws/mutated", "rc": 0, "valid": True, "false_alarms": [], "non_clear": []}, {
+        "gws.dwd_client": {"status": "clear"},
+        "gws.oauth_scope": {"status": "partial", "reason": "apps_script_not_assessed"},
+        "gws.gmail_forwarding_filter": {"status": "clear"},
+        "gws.super_admin": {"status": "clear"},
+        "gws.filter_trashes_security_sender": {"status": "clear"},
+    })
+    assert round_.by_provider["gws"]["benign_non_clear"] == 2
+    assert round_.by_signal["gws.oauth_scope"]["benign_non_clear"] == 1
+    assert round_.by_signal["gws.token_authorize_spread"]["benign_non_clear"] == 1
+
+
 def test_cli_replays_a_recorded_attempt_and_keeps_both_corpora(tmp_path):
     out = tmp_path / "out"
     command = ["build", "--spec", str(SMALL), "--seed", "7001", "--out", str(out),
