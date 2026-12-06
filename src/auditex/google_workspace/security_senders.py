@@ -178,6 +178,9 @@ def _query_senders(query: Any) -> tuple[list[set[str]], set[str]] | None:
                     break
             if group[-1] != _GROUP_END[opener] or len(group) < 3 or any(part in "{}()" for part in group[1:-1]):
                 return None
+            # A term inside another operator's group can affect sender matching.
+            if operator.lower() != "from" and any(":" in part for part in group[1:-1]):
+                return None
         else:
             group = [value]
 
