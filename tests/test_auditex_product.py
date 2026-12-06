@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.machinery
 import json
 import shutil
 import sys
@@ -205,8 +206,13 @@ def test_mcp_main_uses_current_fastmcp_tool_decorator(monkeypatch: pytest.Monkey
             assert transport == "stdio"
 
     fake_module = types.ModuleType("mcp.server.fastmcp")
+    fake_module.__spec__ = importlib.machinery.ModuleSpec("mcp.server.fastmcp", loader=None, is_package=True)
+    fake_module.__path__ = []
     fake_module.FastMCP = _FakeFastMCP
+    fake_exceptions = types.ModuleType("mcp.server.fastmcp.exceptions")
+    fake_exceptions.ToolError = type("ToolError", (Exception,), {})
     monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", fake_module)
+    monkeypatch.setitem(sys.modules, "mcp.server.fastmcp.exceptions", fake_exceptions)
 
     monkeypatch.setattr(sys, "argv", ["auditex-mcp"])
     assert mcp_main() == 0
