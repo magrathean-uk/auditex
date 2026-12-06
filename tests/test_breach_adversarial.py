@@ -1,0 +1,341 @@
+"""Offline mutation coverage, literal oracle checks and report classification."""
+from __future__ import annotations
+
+import ast
+import importlib
+import json
+import random
+import sys
+from copy import deepcopy
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+adversarial = importlib.import_module("breach-adversarial")
+
+from synth_tenants.mutate import (  # noqa: E402
+    Attempt,
+    MutationError,
+    apply_data,
+    data_mutation,
+    mutate_corpus,
+    still_benign,
+    still_malicious,
+)
+
+SMALL = SCRIPTS / "synth_tenants" / "specs" / "breach-small.json"
+NOW = datetime(2026, 11, 11, 12, tzinfo=UTC)
+DOC = "https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0"
+
+
+@pytest.fixture(scope="module")
+def small_corpora(tmp_path_factory):
+    return adversarial.PROOF.generate_corpora(SMALL, tmp_path_factory.mktemp("base"))
+
+
+def _files(corpus):
+    return sorted(path.relative_to(corpus) for path in corpus.rglob("*") if path.is_file())
+
+
+def test_seed_reproduces_every_mutated_byte_and_manifest(small_corpora, tmp_path):
+    ops = adversarial._operators(None)
+    for corpus in small_corpora:
+        first = tmp_path / "first" / corpus.name
+        second = tmp_path / "second" / corpus.name
+        a = mutate_corpus(corpus, first, 7001, ops, 3)
+        b = mutate_corpus(corpus, second, 7001, reversed(ops), 3)
+        assert a == b
+        assert a
+        assert all(sum(attempt.base == name for attempt in a) <= 3 for name in {attempt.base for attempt in a})
+        paths = _files(first)
+        assert paths == _files(second)
+        assert Path("SHA256SUMS") in paths
+        for path in paths:
+            assert (first / path).read_bytes() == (second / path).read_bytes()
+        changed = next(attempt for attempt in a if not attempt.label_broken)
+        result = first / changed.tenant
+        base = corpus / changed.base
+        meta = json.loads((result / "meta.json").read_text())
+        assert (meta["base"], meta["mutation"]) == (changed.base, changed.operator)
+        assert (result / "labels.json").read_bytes() == (base / "labels.json").read_bytes()
+        assert (result / "sample.json").read_bytes() != (base / "sample.json").read_bytes()
+
+
+def test_small_spec_covers_the_operator_registry_and_assessed_catalogue(small_corpora, tmp_path):
+    ops = adversarial._operators(None)
+    attempts = [attempt for corpus in small_corpora
+                for attempt in mutate_corpus(corpus, tmp_path / corpus.name, 7001, ops, len(ops))]
+    assert {attempt.operator for attempt in attempts if not attempt.label_broken} == {op.id for op in ops}
+    signals = {
+        "m365.app_credential",
+        "m365.consent_grant",
+        "m365.mail_forwarding_rule",
+        "m365.domain_federation",
+        "m365.ca_exclusion",
+        "m365.partner_relationship",
+        "m365.cross_tenant_sync",
+        "m365.federation_configuration",
+        "m365.inbox_rule_deletes_security_sender",
+        "gws.dwd_client",
+        "gws.oauth_scope",
+        "gws.gmail_forwarding_filter",
+        "gws.super_admin",
+        "gws.token_authorize_spread",
+        "gws.filter_trashes_security_sender",
+    }
+    assert {signal for attempt in attempts for signal in attempt.signals if attempt.kind == "evasion"} == signals
+    assert set(adversarial.PROOF.catalogue_rules()) == signals
+    assert any(attempt.kind == "benign" and not attempt.signals for attempt in attempts)
+
+
+def _activity(name, target, **details):
+    return {"security": {"breachAudits": {"value": [
+        {"id": "audit-1", "activityDateTime": "2026-11-03T16:45:00Z", "activityDisplayName": name,
+         "result": "success", "targetResources": [{"id": target, **details}]},
+    ]}}}
+
+
+def _gws_audit(name, params):
+    return {"google_breach_events": {"breachEvents": {"value": [
+        {"id": {"time": "2026-11-03T16:45:00Z", "uniqueQualifier": "g-audit-1"},
+         "events": [{"name": name, "parameters": params}]},
+    ]}}}
+
+
+def _rule(actions, conditions=None):
+    return {"mailbox_forwarding": {"messageRules": {"value": [
+        {"rule_id": "rule-1", "user_id": "marie", "is_enabled": True,
+         "display_name": "Team rules", "actions": actions, "conditions": conditions or {}},
+    ]}}}
+
+
+def _mailbox(filter_):
+    return {
+        "google_directory": {"domains": {"value": [{"domainName": "corp.example", "verified": True}]}},
+        "google_gmail_settings": {"mailboxSettings": {"value": [
+            {"userEmail": "user@corp.example", "filters": [filter_]},
+        ]}},
+    }
+
+
+ORACLE_CASES = [
+    ("m365.app_credential", "sp_credential", ["sp-1", "key-1"],
+     {"app_credentials": {"servicePrincipalCredentials": {"value": [
+         {"id": "sp-1", "password_credentials": [{"key_id": "key-1", "start_date_time": "2026-11-02T01:00:00Z",
+                                                 "end_date_time": "2027-11-02T01:00:00Z"}]},
+     ]}}}, "/app_credentials/servicePrincipalCredentials/value/0/password_credentials/0/start_date_time", "2025-11-02T01:00:00Z"),
+    ("m365.consent_grant", "unverified_high_scope", ["sp-1", "grant-1"],
+     {"app_consent": {"servicePrincipals": {"value": [{"id": "sp-1", "appOwnerOrganizationId": "foreign", "verifiedPublisher": {}}]},
+                      "oauth2PermissionGrants": {"value": [{"id": "grant-1", "clientId": "sp-1", "scope": "User.Read Mail.Send"}]}}},
+     "/app_consent/servicePrincipals/value/0/verifiedPublisher", {"verifiedPublisherId": "verified"}),
+    ("m365.mail_forwarding_rule", "forward_and_hide", ["rule-1", "marie"],
+     _rule({"redirectTo": [{"emailAddress": {"address": "out@relay.example"}}], "permanentDelete": True}),
+     "/mailbox_forwarding/messageRules/value/0/actions/permanentDelete", False),
+    ("m365.mail_forwarding_rule", "obscure_name", ["rule-1"],
+     {"mailbox_forwarding": {"messageRules": {"value": [
+         {"rule_id": "rule-1", "user_id": "u-1", "is_enabled": True, "display_name": " ．． ", "actions": {"delete": True}},
+     ]}}}, "/mailbox_forwarding/messageRules/value/0/display_name", "Work"),
+    ("m365.domain_federation", "domain_added", ["new.example", "audit-1"],
+     _activity("Add unverified domain", "new.example"), "/security/breachAudits/value/0/result", "failure"),
+    ("m365.ca_exclusion", "user_excluded", ["policy-1"],
+     {"conditional_access": {"conditionalAccessPolicies": {"value": [
+         {"id": "policy-1", "state": "enabled", "modifiedDateTime": "2026-10-15T01:00:00Z",
+          "grantControls": {"builtInControls": ["mfa"]}, "conditions": {"users": {"excludeUsers": ["u1"]}}},
+     ]}}}, "/conditional_access/conditionalAccessPolicies/value/0/state", "enabledForReportingButNotEnforced"),
+    ("m365.partner_relationship", "partner_added", ["partner-1", "audit-1"],
+     _activity("Add partner to company", "partner-1"), "/security/breachAudits/value/0/activityDisplayName", "Remove partner from company"),
+    ("m365.cross_tenant_sync", "existing_partner_sync_allowed", ["partner-1"],
+     {"cross_tenant_access": {"partnerIdentitySynchronization": {"value": [
+         {"tenant_id": "partner-1", "read_status": "read", "is_sync_allowed": True},
+     ]}}}, "/cross_tenant_access/partnerIdentitySynchronization/value/0/is_sync_allowed", "false"),
+    ("m365.federation_configuration", "issuer_mismatch", ["corp.example"],
+     {"domains_hybrid": {"federationConfigurations": {"value": [
+         {"domain": "corp.example", "status": "ok",
+          "configuration": {"issuerUri": "http://other.example/issuer", "passiveSignInUri": "https://sso.corp.example/login",
+                            "signingCertificate": {"thumbprint": "4F71", "subject_hash": "3e64",
+                                                   "not_before": "2026-01-01T00:00:00Z", "not_after": "2027-01-01T00:00:00Z"}}},
+     ]}}}, "/domains_hybrid/federationConfigurations/value/0/configuration/issuerUri", "http://SSO.CORP.EXAMPLE./issuer"),
+    ("m365.inbox_rule_deletes_security_sender", "deletes_security_mail", ["rule-1"],
+     _rule({"moveToFolder": "deleteditems"}, {"fromAddresses": [{"emailAddress": {"address": "ACCOUNT-SECURITY-NOREPLY@ACCOUNTPROTECTION.MICROSOFT.COM"}}]}),
+     "/mailbox_forwarding/messageRules/value/0/actions/moveToFolder", "newsletters"),
+    ("gws.dwd_client", "broad_scopes", ["client-1", "g-audit-1"],
+     _gws_audit("AUTHORIZE_API_CLIENT_ACCESS", [{"name": "API_CLIENT_NAME", "value": "client-1"},
+                                               {"name": "API_SCOPES", "multiValue": ["https://mail.google.com/"]}]),
+     "/google_breach_events/breachEvents/value/0/events/0/name", "REMOVE_API_CLIENT_ACCESS"),
+    ("gws.oauth_scope", "anonymous", ["client-1", "user@corp.example"],
+     {"google_directory": {"oauthGrants": {"value": [{"clientId": "client-1", "userKey": "user@corp.example", "anonymous": True,
+                                                      "scopes": ["https://www.googleapis.com/auth/drive"]}]}}},
+     "/google_directory/oauthGrants/value/0/scopes", ["https://www.googleapis.com/auth/drive.file"]),
+    ("gws.gmail_forwarding_filter", "hidden_filter", ["filter-1", "user@corp.example", "out@relay.example"],
+     _mailbox({"id": "filter-1", "action": {"forward": "out@relay.example", "removeLabelIds": ["INBOX"]}}),
+     "/google_gmail_settings/mailboxSettings/value/0/filters/0/action/forward", "other@corp.example"),
+    ("gws.super_admin", "new_account", ["user-1"],
+     {"google_directory": {"users": {"value": [{"id": "user-1", "primaryEmail": "user@corp.example",
+                                                 "creationTime": "2026-10-12T12:00:00+00:00", "isAdmin": True}]}}},
+     "/google_directory/users/value/0/creationTime", "2026-10-12T11:59:59Z"),
+    ("gws.token_authorize_spread", "five_distinct_users", ["client-1"],
+     {"google_token_authorize_events": {"tokenAuthorizeEvents": {"value": [
+         {"id": {"time": "2026-10-15T01:00:00+01:00"}, "actor": {"profileId": ident},
+          "events": [{"name": "authorize", "parameters": [{"name": "client_id", "value": "client-1"}]}]}
+         for ident in ("10", "20", "30", "40", "50")
+     ]}}}, "/google_token_authorize_events/tokenAuthorizeEvents/value/4/actor/profileId", "40"),
+    ("gws.filter_trashes_security_sender", "trashes_security_mail", ["filter-1"],
+     _mailbox({"id": "filter-1", "criteria": {"query": ' from:"SECURITY@CORP.EXAMPLE" '}, "action": {"addLabelIds": ["TRASH"]}}),
+     "/google_gmail_settings/mailboxSettings/value/0/filters/0/action", {"removeLabelIds": ["INBOX", "UNREAD"]}),
+]
+
+
+@pytest.mark.parametrize(("signal", "kind", "ids", "sample", "path", "bad"), ORACLE_CASES)
+def test_oracle_checks_the_backdoor_and_rejects_a_broken_plant(signal, kind, ids, sample, path, bad):
+    label = {"signal": signal, "kind": kind, "object_ids": ids}
+    assert still_malicious(sample, label, now=NOW)
+    changed = deepcopy(sample)
+    apply_data(changed, {"op": "set", "path": path, "value": bad}, random.Random(1))
+    assert not still_malicious(changed, label, now=NOW)
+
+
+def test_benign_oracle_checks_signals_outside_the_trap_label():
+    sample = _mailbox({"id": "filter-1", "criteria": {"from": "security@corp.example"}, "action": {"forward": "it@corp.example"}})
+    sample["_fixture_provenance"] = {"provider": "google_workspace"}
+    labels = {"plants": [], "traps": [{"signal": "gws.filter_trashes_security_sender", "object_ids": ["filter-1"]}]}
+    assert still_benign(sample, labels, now=NOW)
+    sample["google_gmail_settings"]["mailboxSettings"]["value"][0]["filters"][0]["action"]["forward"] = "third@relay.example"
+    assert not still_benign(sample, labels, now=NOW)
+
+
+def test_benign_oracle_refuses_a_destructive_filter_it_cannot_read():
+    sample = _mailbox({"id": "filter-1", "criteria": {"query": "{from:security from:it}"}, "action": {"addLabelIds": ["TRASH"]}})
+    sample["_fixture_provenance"] = {"provider": "google_workspace"}
+    assert not still_benign(sample, {"plants": [], "traps": []}, now=NOW)
+
+
+def test_oracle_discards_a_broken_mutation_before_replay(small_corpora, tmp_path):
+    operator = data_mutation("m365.mail_forwarding_rule/disable", "m365", "evasion", "m365.mail_forwarding_rule", DOC,
+                             [{"op": "set", "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/is_enabled", "value": False}])
+    out = tmp_path / "mutated"
+    assert mutate_corpus(small_corpora[0], out, 7001, (operator,), 1, only_base="t00005") == [
+        Attempt("t00005--m365.mail_forwarding_rule--disable", "t00005", "m365.mail_forwarding_rule/disable",
+                "m365", "evasion", ("m365.mail_forwarding_rule",), True),
+    ]
+    assert _files(out) == [Path("SHA256SUMS")]
+    assert (out / "SHA256SUMS").read_text() == ""
+
+
+@pytest.mark.parametrize(("operation", "expected"), [
+    ({"op": "set", "path": "/list/@id=$object/extra", "value": None}, {"id": "one", "text": "Café", "extra": None}),
+    ({"op": "delete", "path": "/list/@id=$object/text"}, {"id": "one"}),
+    ({"op": "case", "path": "/list/@id=$object/text", "value": "upper"}, {"id": "one", "text": "CAFÉ"}),
+    ({"op": "unicode", "path": "/list/@id=$object/text", "value": "NFD"}, {"id": "one", "text": "Cafe\u0301"}),
+    ({"op": "wrap", "path": "/list/@id=$object/text", "value": [" ", ". "]}, {"id": "one", "text": " Café. "}),
+    ({"op": "rename", "path": "/list/@id=$object/text", "value": "label"}, {"id": "one", "label": "Café"}),
+])
+def test_data_string_and_object_operations(operation, expected):
+    sample = {"list": [{"id": "one", "text": "Café"}, {"id": "two", "text": "Other"}]}
+    apply_data(sample, operation, random.Random(1), ["one"])
+    assert sample == {"list": [expected, {"id": "two", "text": "Other"}]}
+
+
+def test_data_list_operations_nested_selectors_and_pointer_escapes():
+    sample = {"list": [{"id": {"qualifier": "x"}, "items/with~escape": [1, 2, 3, 4]}]}
+    path = "/list/@id.qualifier=$object/items~1with~0escape"
+    apply_data(sample, {"op": "shuffle", "path": path}, random.Random(1), ["x"])
+    assert sample["list"][0]["items/with~escape"] == [4, 1, 3, 2]
+    apply_data(sample, {"op": "reverse", "path": path}, random.Random(1), ["x"])
+    assert sample["list"][0]["items/with~escape"] == [2, 3, 1, 4]
+
+
+@pytest.mark.parametrize(("form", "expected"), [
+    ("fractional", "2026-11-11T12:00:00.000000Z"),
+    ("offset-zero", "2026-11-11T12:00:00+00:00"),
+    ("offset-east", "2026-11-11T17:30:00+05:30"),
+    ("lower-z", "2026-11-11T12:00:00z"),
+])
+def test_data_time_operation(form, expected):
+    sample = {"time": "2026-11-11T12:00:00Z"}
+    apply_data(sample, {"op": "time", "path": "/time", "value": form}, random.Random(1))
+    assert sample == {"time": expected}
+
+
+@pytest.mark.parametrize("path", [
+    "", "/", "list/0", "/list/-1", "/list/01", "/list/10", "/list/@id=literal", "/list/@id=$object",
+    "/list/0/no-such-field", "/list/0/id/~2", "/list/0/id/next", "/_fixture_provenance/synthetic",
+])
+def test_data_operation_refuses_bad_or_ambiguous_paths(path):
+    sample = {"list": [{"id": "one"}, {"id": "one"}], "_fixture_provenance": {"synthetic": True}}
+    with pytest.raises(MutationError):
+        apply_data(sample, {"op": "delete", "path": path}, random.Random(1), ["one"])
+
+
+def test_data_operation_is_atomic_when_a_later_selector_does_not_match():
+    op = data_mutation("m365.mail_forwarding_rule/composed", "m365", "evasion", "m365.mail_forwarding_rule", DOC, [
+        {"op": "set", "path": "/list/0/text", "value": "changed"},
+        {"op": "delete", "path": "/list/@id=$object/text"},
+    ])
+    sample = {"list": [{"id": "one", "text": "Original"}]}
+    labels = {"plants": [{"signal": "m365.mail_forwarding_rule", "kind": "forward_and_hide", "object_ids": ["other"]}]}
+    assert op.apply(sample, labels, random.Random(1)) is None
+    assert sample == {"list": [{"id": "one", "text": "Original"}]}
+
+
+def test_import_guard():
+    permitted_local = {"core", "gws", "m365", "mutate", "mutations_gws", "mutations_m365", "traps_gws"}
+    for filename in ("mutate.py", "mutations_gws.py", "mutations_m365.py"):
+        tree = ast.parse((SCRIPTS / "synth_tenants" / filename).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                assert all(alias.name.partition(".")[0] in sys.stdlib_module_names for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    local = {node.module} if node.module else {alias.name for alias in node.names}
+                    assert local <= permitted_local
+                else:
+                    assert node.module.partition(".")[0] in sys.stdlib_module_names
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                assert node.func.id not in {"__import__", "exec", "eval"}
+
+
+@pytest.mark.parametrize("abbreviated", ["--spe", "--see", "--ou", "--max-per-ten", "--oper"])
+def test_cli_refuses_abbreviations(abbreviated, capsys):
+    with pytest.raises(SystemExit) as error:
+        adversarial.build_parser().parse_args(["build", "--spec", "spec.json", "--seed", "3", "--out", "out", abbreviated, "x"])
+    assert error.value.code == 2
+    assert f"unrecognized arguments: {abbreviated}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("miss", "outcome"), [
+    ([], ("found", "found")),
+    (["block_reads_clear"], ("evaded_clear", "clear")),
+    (["no_finding_cites_the_planted_object"], ("evaded_clear", "found")),
+    (["no_finding_cites_the_planted_object", "block_reads_partial"], ("evaded_not_assessed", "partial")),
+    (["block_reads_not_assessed"], ("evaded_not_assessed", "not_assessed")),
+    (["no_cited_finding_at_expected_severity:high"], ("severity_mismatch", "found")),
+    (["block_reads_absent"], ("unexpected_status", "absent")),
+])
+def test_report_distinguishes_evasion_from_a_missing_signal_or_severity(miss, outcome):
+    assert adversarial._plant_outcome({"found": not miss, "miss": miss}) == outcome
+
+
+def test_cli_replays_a_recorded_attempt_and_keeps_both_corpora(tmp_path):
+    out = tmp_path / "out"
+    command = ["build", "--spec", str(SMALL), "--seed", "7001", "--out", str(out),
+               "--base", "s0-m365/t00005", "--operator", "m365.mail_forwarding_rule/redirect", "--keep-corpus"]
+    assert adversarial.main(command) == 0
+    report = json.loads((out / "adversarial.json").read_text())
+    assert report["base"]["totals"]["found"] == 1
+    assert report["by_provider"]["m365"]["applied"] == 1
+    assert report["by_provider"]["m365"]["found"] == 1
+    assert report["by_provider"]["gws"]["applied"] == 0
+    assert (out / "adversarial.md").is_file()
+    assert (out / "evasions.jsonl").read_text() == ""
+    assert (out / "corpora/mutated/s0-m365/SHA256SUMS").is_file()
+
+
+def test_cli_malformed_input_returns_error(tmp_path, capsys):
+    spec = tmp_path / "bad.json"
+    spec.write_text('{"specs": []}')
+    assert adversarial.main(["build", "--spec", str(spec), "--seed", "7", "--out", str(tmp_path / "out")]) == 2
+    assert "'specs' must be a non-empty list" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()

@@ -34,6 +34,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -374,7 +375,11 @@ def catalogue_unchecked() -> dict[str, list[str]]:
     }
 
 
-def prove(corpora: list[Path], work: Path, limit: int | None) -> dict[str, Any]:
+def prove(
+    corpora: list[Path], work: Path, limit: int | None, *,
+    observe: Callable[[dict[str, Any], dict[str, dict[str, Any]]], None] | None = None,
+) -> dict[str, Any]:
+    """Score a corpus and optionally expose each scored row before report truncation."""
     catalogue, unchecked = catalogue_rules(), catalogue_unchecked()
     rows: list[dict[str, Any]] = []
     started = time.monotonic()
@@ -392,7 +397,10 @@ def prove(corpora: list[Path], work: Path, limit: int | None) -> dict[str, Any]:
                     run, rc = None, None
                 finally:
                     shutil.rmtree(runs, ignore_errors=True)
-                rows.append(score_tenant(f"{corpus.name}/{tenant.name}", meta, labels, run, rc, catalogue, unchecked))
+                row = score_tenant(f"{corpus.name}/{tenant.name}", meta, labels, run, rc, catalogue, unchecked)
+                rows.append(row)
+                if observe is not None:
+                    observe(row, _signal_statuses(run["block"], meta["provider"]) if run is not None else {})
     finally:
         logging.disable(logging.NOTSET)
     seconds = round(time.monotonic() - started, 1)
