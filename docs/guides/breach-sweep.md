@@ -58,8 +58,14 @@ A run that never collected any breach evidence carries no block.
 
 - **Inbox rules** are read through Microsoft Graph as rule metadata only. Rules hidden through MAPI are not visible to
   Graph, so a clear mail signal cannot rule them out.
+  An enabled rule that deletes or hides mail has an obscure name when it contains no visible letter or number.
+  The check ignores Hangul fillers, Braille blank, whitespace, format characters and combining marks.
+  Punctuation-only and emoji-only names also qualify.
 - **Security-sender suppression** in Gmail filters and Exchange inbox rules requires a positive sender condition
   matching a known security sender. Gmail domain and partial sender terms match against the candidate addresses.
+  Gmail sender alternatives can use `OR`, `|` or braces. Parentheses can group a sender or its alternatives,
+  including after `from:` in a query. If the sender expression cannot be read, the filter leaves a
+  `gmail_security_filter_unreadable` gap.
   The checks use only sender criteria and the rule action. Keyword-only and catch-all rules or filters without a
   positive sender condition are outside this check, including filters with only sender exclusions.
 - **Exchange forwarding** (mailbox `ForwardingSmtpAddress` or `ForwardingAddress`, and transport rules that redirect,
@@ -130,3 +136,24 @@ proof as a gap mismatch. The scorer also checks the severity and affected object
 For example, a recent edit to a Conditional Access policy with an old exclusion must still produce the medium
 finding. The earlier "236/236" figure (236 of 236 planted signals found, 109 gap reads reading partial or not assessed)
 is a historical result from a scorer that accepted a missing gap row.
+
+## Robustness rounds
+
+`scripts/breach-adversarial.py` mutates the synthetic corpus the way an attacker or an odd tenant would (renamed and
+re-cased values, invisible and blank-rendering characters, reordered and grouped mail filters, extra benign noise) and
+replays every variant through the same rules. A planted case that reads `clear` or `not_assessed` after a mutation is
+an evasion; a benign variant that produces a finding is a false alarm. A round uses a fixed seed, so it reproduces.
+
+```sh
+python scripts/breach-adversarial.py build --spec scripts/synth_tenants/specs/breach-full.json \
+  --seed 7001 --max-per-tenant 6 --out outputs/breach-round
+```
+
+Results at seed 7001, at most six variants per tenant (6 December 2026):
+
+- Before the wave-2 hardening, the round found 21 Microsoft 365 plants and 6 Google Workspace plants that read clear,
+  and 21 Google Workspace plants that read not assessed.
+- After it: Microsoft 365 found 675 of 675 targeted plants across 449 effective variants; Google Workspace found 333
+  of 333 across 378. Both had 0 clear evasions, 0 unassessed evasions, 0 broken labels and 0 benign false alarms.
+  56 benign Microsoft 365 variants read partial or not assessed (Conditional Access and cross-tenant sync coverage),
+  never clear.

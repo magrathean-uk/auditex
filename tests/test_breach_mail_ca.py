@@ -48,6 +48,28 @@ def test_obscure_name_needs_hiding_and_an_unreadable_name() -> None:
     assert mail.OBSCURE_NAME not in _ids(_mail_snapshot(_rule(display_name="..")))
 
 
+@pytest.mark.parametrize(("name", "expected"), [
+    ("\u3164", {"breach.inbox_rule_obscure_name"}),
+    ("\uffa0", {"breach.inbox_rule_obscure_name"}),
+    ("\u115f", {"breach.inbox_rule_obscure_name"}),
+    ("\u1160", {"breach.inbox_rule_obscure_name"}),
+    ("\U00013441", {"breach.inbox_rule_obscure_name"}),
+    ("\U00013442", {"breach.inbox_rule_obscure_name"}),
+    ("\u2800", {"breach.inbox_rule_obscure_name"}),
+    ("\u034f", {"breach.inbox_rule_obscure_name"}),
+    ("\u180e", {"breach.inbox_rule_obscure_name"}),
+    ("\u2028\u00a0", {"breach.inbox_rule_obscure_name"}),
+    ("\u0301", {"breach.inbox_rule_obscure_name"}),
+    ("\u200b", {"breach.inbox_rule_obscure_name"}),
+    (".", {"breach.inbox_rule_obscure_name"}),
+    ("📬", {"breach.inbox_rule_obscure_name"}),
+    ("뉴스레터", set()),
+    ("\u3164뉴스레터", set()),
+])
+def test_obscure_name_uses_visible_letters_and_numbers(name, expected) -> None:
+    assert _ids(_mail_snapshot(_rule(display_name=name, delete_action=True))) == expected
+
+
 def test_unknown_hide_state_is_not_assessed_never_clear() -> None:
     snapshot = _mail_snapshot(_rule(forwards_externally=True, hide_from_user_state="unknown", display_name=""))
     assert _ids(snapshot) == set()

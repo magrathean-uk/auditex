@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 from typing import Any
 
 from azure_tenant_audit.collection_gaps import section_was_cut
@@ -47,21 +48,83 @@ def filter_domains(directory: Any, workspace_domain: str | None) -> tuple[set[st
 
 # https://support.google.com/mail/answer/7190
 _FROM_OPERATOR = re.compile(r'^(-?)from:(.*)$', re.IGNORECASE)
-_QUERY_TOKEN = re.compile(r'(?:[^\s"{}()]+|"[^"]*")+|[{}()]')
+_SEARCH_TOKEN = re.compile(r'(?:[^\s"{}()|\\]+|"[^"\\]*")+|[{}()|]')
 _SENDER_FRAGMENT = re.compile(r"[\w.+%@'-]+(?: [\w.+%@'-]+)*")
+_QUOTED_DISPLAY_ADDRESS = re.compile(r'"[^"]*"\s*(<[^<>]+>)')
+_GROUP_END = {"{": "}", "(": ")"}
+_ALTERNATIVE = frozenset({"OR", "|"})
+_NON_SENDER_OPERATORS = frozenset({
+    "to", "cc", "bcc", "subject", "after", "before", "older", "newer", "older_than", "newer_than",
+    "label", "category", "has", "list", "filename", "in", "is", "deliveredto", "size", "larger",
+    "smaller", "rfc822msgid", "header",
+})
 
 
-def _sender_constraint(value: Any) -> str | None:
+def _search_tokens(value: Any) -> list[str]:
+    if not isinstance(value, str) or value.count('"') % 2 or "\\" in value:
+        return []
+    return _SEARCH_TOKEN.findall(value)
+
+
+def _sender_constraint(value: str) -> str | None:
+    value = value.strip()
+    if display_address := _QUOTED_DISPLAY_ADDRESS.fullmatch(value):
+        value = display_address[1]
+    elif value.startswith('"') and value.endswith('"'):
+        value = value[1:-1]
+    if value.startswith(("-", "+")) or any(char in value for char in ':{}()|"') or any(
+        word.upper() in {"AND", "AROUND", "NOT", "OR"} or word.startswith(("-", "+"))
+        for word in value.split()
+    ):
+        return None
     address = rule_sender_address(value)
     if address is not None:
         return address
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if len(text) <= 254 and text.count("@") <= 1 and _SENDER_FRAGMENT.fullmatch(text) and any(
-            char.isalnum() for char in text
-        ):
-            return text
+    text = value.lower()
+    if len(text) <= 254 and text.count("@") <= 1 and _SENDER_FRAGMENT.fullmatch(text) and any(
+        char.isalnum() for char in text
+    ):
+        return text
     return None
+
+
+def _sender_options(
+    tokens: list[str], *, query_terms: bool = False, allow_phrase: bool = False,
+) -> set[str] | None:
+    """Read one sender or a union of senders. Braces also separate alternatives by whitespace."""
+    if not tokens:
+        return None
+    opener = tokens[0]
+    if opener in _GROUP_END:
+        if tokens[-1] != _GROUP_END[opener]:
+            return None
+        tokens = tokens[1:-1]
+        allow_phrase = False
+
+    separators = [index for index, token in enumerate(tokens) if token.upper() in _ALTERNATIVE]
+    if opener == "{":
+        if any(index == 0 or index == len(tokens) - 1 or tokens[index - 1].upper() in _ALTERNATIVE
+               for index in separators):
+            return None
+        parts = [[token] for token in tokens if token.upper() not in _ALTERNATIVE]
+    else:
+        boundaries = [-1, *separators, len(tokens)]
+        parts = [tokens[left + 1:right] for left, right in pairwise(boundaries)]
+
+    options = set()
+    for part in parts:
+        if not part or (len(part) != 1 and not allow_phrase):
+            return None
+        value = " ".join(part)
+        if query_terms and (match := _FROM_OPERATOR.fullmatch(value)):
+            if match[1]:
+                return None
+            value = match[2]
+        constraint = _sender_constraint(value)
+        if constraint is None:
+            return None
+        options.add(constraint)
+    return options or None
 
 
 def _matches_sender(candidate: str, constraint: str) -> bool:
@@ -75,30 +138,65 @@ def _matches_sender(candidate: str, constraint: str) -> bool:
 
 def _query_senders(query: Any) -> tuple[list[set[str]], set[str]] | None:
     """Each positive group is required, with alternatives within a group. Unreadable syntax stays unknown."""
-    if not isinstance(query, str) or not query.strip() or query.count('"') % 2:
+    tokens = _search_tokens(query)
+    if not tokens:
         return None
-    tokens = _QUERY_TOKEN.findall(query)
-    from_terms = [_FROM_OPERATOR.fullmatch(token) for token in tokens if token.lower().lstrip("-").startswith("from:")]
-    if not from_terms:
-        return [], set()
-    positives, negatives = set(), set()
-    for match in from_terms:
-        if match is None:
+
+    first_term = tokens[1] if tokens[0] in _GROUP_END and len(tokens) > 1 else tokens[0]
+    if first_term.lower().startswith("from:"):
+        options = _sender_options(tokens, query_terms=True)
+        if options is not None:
+            return [options], set()
+
+    positives: list[set[str]] = []
+    negatives: set[str] = set()
+    expect_term = True
+    has_alternatives = False
+    terms = iter(tokens)
+    for token in terms:
+        if token.upper() in _ALTERNATIVE | {"AND"}:
+            if expect_term:
+                return None
+            expect_term = True
+            has_alternatives |= token.upper() in _ALTERNATIVE
+            continue
+        expect_term = False
+        operator, colon, value = token.lstrip("-").partition(":")
+        # A quoted query phrase may contain a colon without being a search operator.
+        if token.removeprefix("-").startswith('"') and token.endswith('"'):
+            continue
+        if token.startswith("--") or (colon and operator.lower() not in _NON_SENDER_OPERATORS | {"from"}):
             return None
-        constraint = _sender_constraint(match[2].removeprefix('"').removesuffix('"'))
-        if constraint is None:
+        if colon and not value:
+            opener = next(terms, "")
+            if opener not in _GROUP_END:
+                return None
+            group = [opener]
+            for part in terms:
+                group.append(part)
+                if part == _GROUP_END[opener]:
+                    break
+            if group[-1] != _GROUP_END[opener] or len(group) < 3 or any(part in "{}()" for part in group[1:-1]):
+                return None
+            # A term inside another operator's group can affect sender matching.
+            if operator.lower() != "from" and any(":" in part for part in group[1:-1]):
+                return None
+        else:
+            group = [value]
+
+        if match := _FROM_OPERATOR.fullmatch(token):
+            options = _sender_options(group)
+            if options is None:
+                return None
+            if match[1]:
+                negatives.update(options)
+            else:
+                positives.append(options)
+        elif token in "{}()" or token.upper() in {"NOT", "AROUND"}:
             return None
-        (negatives if match[1] else positives).add(constraint)
-    grouped = tokens[0] == "{" and tokens[-1] == "}" and len(tokens) == len(from_terms) + 2
-    alternates = len(tokens) == len(from_terms) * 2 - 1 and all(
-        token.upper() == "OR" if index % 2 else _FROM_OPERATOR.fullmatch(token)
-        for index, token in enumerate(tokens)
-    )
-    if not negatives and (grouped or alternates):
-        return [positives], set()
-    if any(token in "{}()" or token.upper() == "OR" for token in tokens):
+    if expect_term or (has_alternatives and (positives or negatives)):
         return None
-    return [{constraint} for constraint in positives], negatives
+    return positives, negatives
 
 
 def _from_security_sender(
@@ -106,17 +204,20 @@ def _from_security_sender(
 ) -> bool | None:
     if not isinstance(criteria, dict):
         return None
-    sender = _sender_constraint(criteria.get("from"))
-    if "from" in criteria and sender is None:
-        return None
-    included, excluded = ([{sender}] if sender else []), set()
+    included: list[set[str]] = []
+    excluded: set[str] = set()
+    if "from" in criteria:
+        senders = _sender_options(_search_tokens(criteria["from"]), allow_phrase=True)
+        if senders is None:
+            return None
+        included.append(senders)
     if "query" in criteria:
         parsed = _query_senders(criteria["query"])
         if parsed is None:
             return None
         positive, excluded = parsed
         included.extend(positive)
-    elif not sender and not query_read:
+    elif not included and not query_read:
         return None  # this older read may have discarded its entire Gmail query
     if "negatedQuery" in criteria:
         parsed = _query_senders(criteria["negatedQuery"])
@@ -150,7 +251,8 @@ def minimise_gmail_filter_senders(
         if isinstance(criteria, dict):
             kept = strip_text_fields(criteria, GMAIL_FILTER_TEXT_FIELDS, keep_presence=False)
             # Preserve the existing address evidence and discard free-form sender fragments.
-            if rule_sender_address(kept.get("from")) is None:
+            sender = kept.get("from")
+            if not isinstance(sender, str) or _sender_constraint(sender) is None or rule_sender_address(sender) is None:
                 kept.pop("from", None)
             row["criteria"] = kept
         elif "criteria" in row:

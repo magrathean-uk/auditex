@@ -72,7 +72,7 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
     assert {signal: row["planted"] for signal, row in report["signals"].items()} == {
         "m365.app_credential": 3,
         "m365.consent_grant": 3,
-        "m365.mail_forwarding_rule": 1,
+        "m365.mail_forwarding_rule": 6,
         "m365.domain_federation": 1,
         "m365.ca_exclusion": 3,
         "m365.partner_relationship": 1,
@@ -84,7 +84,7 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
         "gws.gmail_forwarding_filter": 1,
         "gws.super_admin": 1,
         "gws.token_authorize_spread": 1,
-        "gws.filter_trashes_security_sender": 1,
+        "gws.filter_trashes_security_sender": 8,
     }
     assert all(row["missed"] == 0 and row["found_rate"] == 1.0 for row in report["signals"].values())
     assert report["gaps"]["m365.partner_relationship"] == {"not_assessed": 2}

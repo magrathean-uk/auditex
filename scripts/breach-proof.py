@@ -34,6 +34,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -212,7 +213,7 @@ def score_tenant(name: str, meta: dict[str, Any], labels: dict[str, Any], run: d
         signal = plant["signal"]
         severity = plant.get("expected_severity") or plant.get("severity")
         rules = set(plant.get("rule_ids", []))
-        if not severity:
+        if not rules and not severity:
             rules.update(catalogue.get(signal, []))
         cited = [f for f in run["findings"] if f["rule_id"] in rules and _cites(f, plant["object_ids"])]
         matched = [f for f in cited if not severity or f.get("severity") == severity]
@@ -374,7 +375,11 @@ def catalogue_unchecked() -> dict[str, list[str]]:
     }
 
 
-def prove(corpora: list[Path], work: Path, limit: int | None) -> dict[str, Any]:
+def prove(
+    corpora: list[Path], work: Path, limit: int | None, *,
+    observe: Callable[[dict[str, Any], dict[str, dict[str, Any]], Path | None], None] | None = None,
+) -> dict[str, Any]:
+    """Score a corpus and optionally expose each row and bundle before cleanup."""
     catalogue, unchecked = catalogue_rules(), catalogue_unchecked()
     rows: list[dict[str, Any]] = []
     started = time.monotonic()
@@ -384,15 +389,20 @@ def prove(corpora: list[Path], work: Path, limit: int | None) -> dict[str, Any]:
             for tenant in tenant_dirs(corpus)[:limit]:
                 meta, labels = _read(tenant / "meta.json"), _read(tenant / "labels.json")
                 runs = work / "runs"
+                run_dir = None
                 run: dict[str, Any] | None
                 try:
-                    run_dir, rc = replay(tenant, meta, runs)
-                    run = load_run(run_dir)
-                except Exception:  # noqa: BLE001 - one broken tenant must not stop the proof; it is reported as a failure
-                    run, rc = None, None
+                    try:
+                        run_dir, rc = replay(tenant, meta, runs)
+                        run = load_run(run_dir)
+                    except Exception:  # noqa: BLE001 - one broken tenant must not stop the proof
+                        run, rc, run_dir = None, None, None
+                    row = score_tenant(f"{corpus.name}/{tenant.name}", meta, labels, run, rc, catalogue, unchecked)
+                    rows.append(row)
+                    if observe is not None:
+                        observe(row, _signal_statuses(run["block"], meta["provider"]) if run is not None else {}, run_dir)
                 finally:
                     shutil.rmtree(runs, ignore_errors=True)
-                rows.append(score_tenant(f"{corpus.name}/{tenant.name}", meta, labels, run, rc, catalogue, unchecked))
     finally:
         logging.disable(logging.NOTSET)
     seconds = round(time.monotonic() - started, 1)

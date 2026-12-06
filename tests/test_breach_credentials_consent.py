@@ -157,6 +157,14 @@ def test_unverified_high_scope_consent_is_raised_once_with_its_scopes() -> None:
     assert found[0]["id"] == "breach:unverified_app_high_scope_consent:g1"
 
 
+def test_unverified_high_scope_consent_matches_scope_names_case_insensitively() -> None:
+    found = _run(consent.unverified_app_high_scope_consent, _consent_snapshot(
+        scope="mail.send EWS.ACCESSASUSER.ALL offline_access",
+    ))
+    assert [row["id"] for row in found] == ["breach:unverified_app_high_scope_consent:g1"]
+    assert found[0]["returned_value"]["high_risk_scopes"] == ["EWS.ACCESSASUSER.ALL", "mail.send"]
+
+
 def test_consent_rule_is_quiet_for_every_benign_look_alike() -> None:
     quiet = [
         _consent_snapshot(verified="verified"),

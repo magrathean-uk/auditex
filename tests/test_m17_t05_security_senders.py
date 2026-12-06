@@ -133,7 +133,7 @@ def test_exchange_rule_pagination_supplies_a_complete_mailbox_or_a_gap(outcome):
     ({"query": "from:google.com from:no-reply"}, True),
     ({"from": "google.com", "query": "from:no-reply"}, True),
     ({"query": "from:google.com -from:@accounts.google.com"}, False),
-    ({"query": "from:(accounts.google.com OR linkedin.com)"}, None),
+    ({"query": "from:(accounts.google.com OR linkedin.com)"}, True),
     ({"query": "from: from:google.com"}, None),
     ({"query": "--from:google.com"}, None),
 ])
@@ -142,6 +142,58 @@ def test_gmail_classifies_partial_sender_constraints_in_memory(criteria, expecte
     [row] = minimise_gmail_filter_senders(mailbox, {"acme.example"}, True, query_read=True)["filters"]
     assert row["from_security_sender"] is expected
     assert row["criteria"] == {}
+
+
+@pytest.mark.parametrize(("criteria", "expected"), [
+    ({"from": "security@acme.example OR alerts"}, True),
+    ({"from": "news@acme.example|security@acme.example"}, True),
+    ({"from": "{news@acme.example security@acme.example}"}, True),
+    ({"from": "(news@acme.example OR security@acme.example)"}, True),
+    ({"query": "from:(security@acme.example)"}, True),
+    ({"query": "from:(security@acme.example) AND -from:news@acme.example"}, True),
+    ({"query": "from:(security@acme.example) -from:security@acme.example"}, False),
+    ({"query": "subject:news OR subject:billing"}, False),
+    ({"query": "subject:(newsletter OR digest)"}, False),
+    ({"query": "to:(hr OR payroll)"}, False),
+    ({"query": "subject:{noreply billing}"}, False),
+    ({"query": "from:security@acme.example OR alerts"}, True),
+    ({"query": "from:{news@acme.example security@acme.example}"}, True),
+    ({"from": "news@acme.example OR billing@acme.example"}, False),
+    ({"from": "security@acme.example OR helpdesk@acme.example", "query": "-from:security@acme.example"}, True),
+    ({"from": "security@acme.example OR billing@acme.example", "query": "-from:security@acme.example"}, False),
+    ({"from": "Security Team <security@acme.example>"}, True),
+    ({"from": '"Security AND Alerts" <security@acme.example>'}, True),
+    ({"from": "SECURITY@ACME.EXAMPLE"}, True),
+    ({"from": "{security@acme.example alerts"}, None),
+    ({"from": "security@acme.example OR"}, None),
+    ({"from": "security@acme.example AND alerts"}, None),
+    ({"from": "-security@acme.example"}, None),
+    ({"from": "security@acme.example OR subject:weekly"}, None),
+    ({"query": "from:(security@acme.example"}, None),
+    ({"query": "from:security@acme.example OR subject:weekly"}, None),
+    ({"query": "from:security@acme.example unknown:weekly"}, None),
+    ({"query": "from:security@acme.example AND"}, None),
+    ({"query": "subject:(alert from:security@acme.example)"}, None),
+    ({"query": "subject:{alert from:security@acme.example}"}, None),
+    ({"query": "to:(me from:security@acme.example)"}, None),
+    ({"from": None}, None),
+    ({"query": []}, None),
+])
+def test_gmail_classifies_sender_alternatives_and_leaves_ambiguous_syntax_unreadable(criteria, expected):
+    mailbox = {"user_email": "u@acme.example", "filters": [
+        {"id": "f1", "criteria": criteria, "action": {"addLabelIds": ["TRASH"]}},
+    ]}
+    minimised = minimise_gmail_filter_senders(mailbox, {"acme.example"}, True, query_read=True)
+    [row] = minimised["filters"]
+    assert row["from_security_sender"] is expected
+    assert "query" not in row["criteria"]
+    if isinstance(sender := criteria.get("from"), str) and " OR " in sender:
+        assert "from" not in row["criteria"]
+    if expected is None:
+        snapshot = {"google_mailbox_settings": {"records": [minimised]}}
+        assert gmail_security_sender_coverage(snapshot, now=NOW, window_days=30) == (
+            {"google.breach_filter_trashes_security_sender": "gmail_security_filter_unreadable"}, {},
+        )
 
 
 def test_gmail_offline_filter_detection_minimises_query_and_handles_actions(tmp_path):

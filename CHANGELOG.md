@@ -7,6 +7,20 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/breach-adversarial.py` robustness rounds over the synthetic breach corpus; results in the breach sweep
+  guide.
+
+### Fixed
+
+- Breach sweep: Exchange inbox rules named only with blank-rendering characters (Hangul fillers, Egyptian hieroglyph
+  blanks) now count as hidden-name rules.
+- Breach sweep: Gmail filters that list the security sender among alternatives (`OR`, `|`, braces or a bracketed
+  `from:` group) are now matched; a `from:` term nested inside another operator group reads not assessed instead of
+  clear.
+- Breach sweep: high-risk application consent scopes are compared case-insensitively.
+
 ## [2.5.0] - 2026-12-05
 
 ### Added

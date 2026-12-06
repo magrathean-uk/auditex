@@ -161,9 +161,9 @@ def _federation_trap(t: Tenant, name: str, build: Callable[[Tenant], tuple[str, 
 
 def trap_rule_deletes_newsletters(t: Tenant) -> None:
     user = t.rng.choice(t.regular_users())
-    rule = message_rule(t, user, "Old newsletters", delete=True, conditions={"senderContains": ["news@mailer.example"]})
+    rule = message_rule(t, user, "오래된 뉴스레터", delete=True, conditions={"senderContains": ["news@mailer.example"]})
     _trap(t, "rule_deletes_newsletters", "m365.inbox_rule_deletes_security_sender",
-          ["breach.inbox_rule_deletes_security_sender"], [rule["rule_id"]])
+          ["breach.inbox_rule_deletes_security_sender", "breach.inbox_rule_obscure_name"], [rule["rule_id"]])
 
 
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
