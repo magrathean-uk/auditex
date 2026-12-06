@@ -910,9 +910,15 @@ def _extract_conditional_access_reference(
     indices: dict[str, dict[str, dict[str, Any]]],
 ) -> dict[str, Any]:
     if resolved_target:
-        target_name = resolved_target.get("displayName") or resolved_target.get("name")
-        if not target_name:
-            target_name = resolved_target.get("appId") or resolved_target.get("id")
+        # The first candidate that is a non-empty string: a name of any other shape cannot key the relationship.
+        target_name = next(
+            (
+                value
+                for value in (resolved_target.get(key) for key in ("displayName", "name", "appId", "id"))
+                if isinstance(value, str) and value
+            ),
+            None,
+        )
         status = "resolved"
     else:
         target_name = None

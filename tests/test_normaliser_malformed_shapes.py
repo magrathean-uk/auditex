@@ -122,3 +122,36 @@ def test_azure_service_principal_with_a_non_string_app_id_is_not_indexed_by_app_
     }
     assert relationships["app-3"]["resolution"] == "resolved" and relationships["app-3"]["target_name"] == "Good"
     assert relationships["app-missing"]["resolution"] == "unresolved"
+
+
+# ---- Azure: a referenced object whose displayName is not a string (normalize.py relationship dedupe) -----------
+
+
+def test_azure_relationship_to_an_object_with_a_list_display_name_names_it_by_id() -> None:
+    identity = {
+        "users": {"value": [{"id": "user-1", "displayName": ["Alice"], "userPrincipalName": "alice@example.com"}]},
+        "groups": {"value": [{"id": "group-1", "displayName": {"en": "Team"}}]},
+    }
+    conditional_access = {
+        "conditionalAccessPolicies": {
+            "value": [
+                {
+                    "id": "ca-1",
+                    "displayName": "Users",
+                    "state": "enabled",
+                    "conditions": {"users": {"includeUsers": ["user-1"], "includeGroups": ["group-1"]}},
+                    "grantControls": {"operator": "OR", "builtInControls": ["mfa"]},
+                }
+            ]
+        }
+    }
+
+    snapshot = _azure(identity, conditional_access=conditional_access)
+
+    relationships = {
+        record["target_id"]: record
+        for record in snapshot["relationships"]["records"]
+        if record["kind"] == "relationship"
+    }
+    assert relationships["user-1"]["target_name"] == "user-1" and relationships["user-1"]["resolution"] == "resolved"
+    assert relationships["group-1"]["target_name"] == "group-1" and relationships["group-1"]["resolution"] == "resolved"
