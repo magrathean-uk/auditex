@@ -41,6 +41,11 @@ def high_scopes() -> frozenset[str]:
     return frozenset(names | EXTRA_HIGH_SCOPES)
 
 
+@lru_cache(maxsize=1)
+def _folded_high_scopes() -> frozenset[str]:
+    return frozenset(name.casefold() for name in high_scopes())
+
+
 def _records(snapshot: dict[str, Any], section: str) -> list[dict[str, Any]]:
     rows = (snapshot.get(section) or {}).get("records") or []
     return [row for row in rows if isinstance(row, dict)]
@@ -94,11 +99,12 @@ def _judge(snapshot: dict[str, Any]) -> tuple[list[tuple[dict[str, Any], dict[st
     own = _own_tenants(snapshot, owners)
     trusted = own | _microsoft_tenants()
     clients = {str(record["id"]): record for record in _records(snapshot, "service_principals") if record.get("id")}
-    risky = high_scopes()
+    risky = _folded_high_scopes()
     hits: list[tuple[dict[str, Any], dict[str, Any], str, list[str]]] = []
     unknown: list[str] = []
     for grant in _delegated_grants(snapshot):
-        scopes = sorted({token for token in str(grant.get("scope") or "").split() if token} & risky)
+        scope = grant.get("scope")
+        scopes = sorted({token for token in scope.split() if token.casefold() in risky}) if isinstance(scope, str) else []
         if not scopes:
             continue
         client_id = str(grant.get("service_principal_id") or "")
@@ -186,7 +192,7 @@ def consent_granted_recent(snapshot: dict[str, Any], *, now: datetime, window_da
     changes, _ = _recent_consents(snapshot, now, window_days)
     if not changes:
         return []
-    risky = {name.casefold() for name in high_scopes()}
+    risky = _folded_high_scopes()
     findings = {}
     for event, grant in changes:
         principal_id = grant["service_principal_id"]

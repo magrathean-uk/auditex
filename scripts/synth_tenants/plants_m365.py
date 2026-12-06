@@ -94,7 +94,9 @@ def plant_consent_grant(t: Tenant) -> None:
     ref = add_app(t, name, owner=new_guid(t.rng), verified_publisher=t.rng.choice(
         # Graph returns the object with null members for an unverified publisher; an absent key is an unread state.
         ({}, {"displayName": None, "verifiedPublisherId": None, "addedDateTime": None})))
-    scopes = ["openid", "profile", "offline_access", "User.Read", *t.rng.sample(HIGH_RISK_DELEGATED, 2)]
+    # Exercise matching when the saved delegated permission names use lower case.
+    high_scopes = [scope.lower() for scope in t.rng.sample(HIGH_RISK_DELEGATED, 2)]
+    scopes = ["openid", "profile", "offline_access", "User.Read", *high_scopes]
     grant_id = f"grant-{ref.sp_id[:8]}"
     grant = {"id": grant_id, "clientId": ref.sp_id, "resourceId": t.graph_sp_id, "consentType": "AllPrincipals", "scope": " ".join(scopes)}
     if t.rng.random() < 0.5:
@@ -113,7 +115,12 @@ def plant_mail_forwarding_rule(t: Tenant) -> None:
         _plant(t, signal, "forward_and_hide", ["breach.inbox_rule_forward_and_hide"], [rule["rule_id"], user["id"]])
     else:
         rule = message_rule(t, user, t.rng.choice(OBSCURE_NAMES), delete=True, conditions={"subjectContains": ["invoice", "payment"]})
-        _plant(t, signal, "obscure_name", ["breach.inbox_rule_obscure_name"], [rule["rule_id"], user["id"]])
+        _plant(t, signal, "obscure_name", ["breach.inbox_rule_obscure_name"], [rule["rule_id"]])
+
+    # Hangul fillers and Braille blank. Each label cites the specific rule, even on a shared mailbox.
+    for name in ("\u3164", "\uffa0", "\u115f", "\u1160", "\u2800"):
+        rule = message_rule(t, user, name, delete=True, conditions={"subjectContains": ["invoice", "payment"]})
+        _plant(t, signal, "obscure_name", ["breach.inbox_rule_obscure_name"], [rule["rule_id"]])
 
 
 def plant_domain_federation(t: Tenant) -> None:

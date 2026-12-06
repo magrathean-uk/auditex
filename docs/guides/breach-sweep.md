@@ -58,8 +58,14 @@ A run that never collected any breach evidence carries no block.
 
 - **Inbox rules** are read through Microsoft Graph as rule metadata only. Rules hidden through MAPI are not visible to
   Graph, so a clear mail signal cannot rule them out.
+  An enabled rule that deletes or hides mail has an obscure name when it contains no visible letter or number.
+  The check ignores Hangul fillers, Braille blank, whitespace, format characters and combining marks.
+  Punctuation-only and emoji-only names also qualify.
 - **Security-sender suppression** in Gmail filters and Exchange inbox rules requires a positive sender condition
   matching a known security sender. Gmail domain and partial sender terms match against the candidate addresses.
+  Gmail sender alternatives can use `OR`, `|` or braces. Parentheses can group a sender or its alternatives,
+  including after `from:` in a query. If the sender expression cannot be read, the filter leaves a
+  `gmail_security_filter_unreadable` gap.
   The checks use only sender criteria and the rule action. Keyword-only and catch-all rules or filters without a
   positive sender condition are outside this check, including filters with only sender exclusions.
 - **Exchange forwarding** (mailbox `ForwardingSmtpAddress` or `ForwardingAddress`, and transport rules that redirect,

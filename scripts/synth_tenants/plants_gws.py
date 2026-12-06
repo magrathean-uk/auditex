@@ -136,15 +136,31 @@ def plant_token_authorize_spread(t: Tenant) -> None:
     _plant(t, "gws.token_authorize_spread", "five_distinct_users", ["google.breach_token_authorize_spread"], [client])
 
 
-def plant_security_sender_filter(t: Tenant) -> None:
-    mailbox = t.mailboxes[0]
+def add_trash_filter(t: Tenant, criteria: dict[str, str]) -> str:
     filter_id = t.tok.slot(f"filter-{t.tok.tag()}", "system", "mailboxSettings.filters.id")
-    mailbox["filters"].append({
-        "id": filter_id, "criteria": {"query": f"from:security@{t.domain}"},
+    t.mailboxes[0]["filters"].append({
+        "id": filter_id, "criteria": criteria,
         "action": {"addLabelIds": ["TRASH"]},
     })
-    _plant(t, "gws.filter_trashes_security_sender", "trashes_security_mail",
-           ["google.breach_filter_trashes_security_sender"], [filter_id])
+    return filter_id
+
+
+def plant_security_sender_filter(t: Tenant) -> None:
+    sender = f"security@{t.domain}"
+    ordinary = f"news@{t.domain}"
+    for criteria in (
+        {"query": f"from:{sender}"},
+        {"from": f"{sender} OR alerts"},
+        {"from": f"{ordinary}|{sender}"},
+        {"from": f"{{{ordinary} {sender}}}"},
+        {"from": f"({ordinary} OR {sender})"},
+        {"query": f"from:({sender})"},
+        {"query": f"from:{sender} OR alerts"},
+        {"query": f"from:{{{ordinary} {sender}}}"},
+    ):
+        filter_id = add_trash_filter(t, criteria)
+        _plant(t, "gws.filter_trashes_security_sender", "trashes_security_mail",
+               ["google.breach_filter_trashes_security_sender"], [filter_id])
 
 
 PLANTS: dict[str, Callable[[Tenant], None]] = {
