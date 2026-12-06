@@ -48,6 +48,7 @@ VENDOR = "no-reply@accounts.google.com"
 # The fixture operators start with a single sender. The oracle also reads
 # alternate sender expressions and negative sender constraints.
 FROM_TERM = re.compile(r'\s*from:(?:"([^"\s]+)"|([^"\s]+))\s*', re.IGNORECASE)
+SINGLE_SENDER = re.compile(r"[\w.+%'-]+@[\w.-]+")
 QUERY_CLAUSE = re.compile(
     r'"[^"]*"|(?<![\w:"-])(?P<negative>-?)from:(?P<sender>\([^()]*\)|\{[^{}]*\}|"[^"]*"|[^\s{}()|]+)',
     re.IGNORECASE,
@@ -364,10 +365,13 @@ def _sender_form(field, template):
                 if entry.get("id") not in ids:
                     continue
                 criteria = entry["criteria"]
-                sender = criteria.get("from")
-                if not sender and (match := FROM_TERM.fullmatch(criteria.get("query", ""))):
+                if "from" in criteria and "query" in criteria:
+                    continue
+                sender = criteria.get("from", "")
+                query = criteria.get("query", "")
+                if not sender and isinstance(query, str) and (match := FROM_TERM.fullmatch(query)):
                     sender = match[1] or match[2]
-                if sender:
+                if isinstance(sender, str) and SINGLE_SENDER.fullmatch(sender):
                     criteria.pop("from", None)
                     criteria.pop("query", None)
                     criteria[field] = template.format(sender=sender)

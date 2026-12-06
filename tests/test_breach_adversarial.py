@@ -37,6 +37,23 @@ def small_corpora(tmp_path_factory):
     return adversarial.PROOF.generate_corpora(SMALL, tmp_path_factory.mktemp("base"))
 
 
+def _forwarding_plants(labels):
+    return [plant for plant in labels["plants"]
+            if plant["signal"] == "m365.mail_forwarding_rule" and plant["kind"] == "forward_and_hide"]
+
+
+@pytest.fixture(scope="module")
+def forwarding_tenant(small_corpora):
+    tenant, = [path.parent for path in small_corpora[0].glob("*/labels.json")
+               if _forwarding_plants(json.loads(path.read_text()))]
+    return tenant
+
+
+@pytest.fixture
+def forwarding_base(forwarding_tenant):
+    return f"{forwarding_tenant.parent.name}/{forwarding_tenant.name}"
+
+
 def _files(corpus):
     return sorted(path.relative_to(corpus) for path in corpus.rglob("*") if path.is_file())
 
@@ -74,10 +91,7 @@ def test_small_spec_covers_the_operator_registry_and_assessed_catalogue(small_co
     ops = adversarial._operators(None)
     attempts = [attempt for corpus in small_corpora
                 for attempt in mutate_corpus(corpus, tmp_path / corpus.name, 7001, ops, len(ops))]
-    # The small fixture seed only plants forward-and-hide inbox rules.
-    assert {attempt.operator for attempt in attempts if not attempt.label_broken} == {
-        op.id for op in ops if not op.id.startswith("m365.mail_forwarding_rule/name-")
-    }
+    assert {attempt.operator for attempt in attempts if not attempt.label_broken} == {op.id for op in ops}
     signals = {
         "m365.app_credential",
         "m365.consent_grant",
@@ -206,7 +220,7 @@ def test_oracle_checks_the_backdoor_and_rejects_a_broken_plant(signal, kind, ids
     assert not still_malicious(changed, label, now=NOW)
 
 
-@pytest.mark.parametrize("name", ["\u3164", "\uffa0", "\u115f", "\u2800", "\u200b", "\ufeff", " .★ "])
+@pytest.mark.parametrize("name", ["\u3164", "\uffa0", "\u115f", "\u1160", "\u2800", "\u200b", "\ufeff", " .★ "])
 def test_oracle_accepts_visually_obscure_names(name):
     sample = _rule({"delete": True})
     sample["mailbox_forwarding"]["messageRules"]["value"][0]["display_name"] = name
@@ -232,6 +246,33 @@ def test_obscure_name_operators_change_only_the_obscure_plant(operator, name):
     assert changed["mailbox_forwarding"]["messageRules"]["value"][0]["display_name"] == name
     assert still_malicious(changed, label, now=NOW)
     assert op.apply(sample, {"plants": [{**label, "kind": "forward_and_hide"}]}, random.Random(1)) is None
+
+
+def test_rule_name_format_keeps_a_blank_name_blank():
+    op, = [op for op in adversarial._operators(None) if op.id == "m365.mail_forwarding_rule/rule-name-format"]
+    sample = _rule({"delete": True})
+    sample["mailbox_forwarding"]["messageRules"]["value"][0]["display_name"] = "\u3164"
+    label = {"signal": "m365.mail_forwarding_rule", "kind": "obscure_name", "object_ids": ["rule-1"]}
+    changed = op.apply(sample, {"plants": [label]}, random.Random(1))
+    assert changed["mailbox_forwarding"]["messageRules"]["value"][0]["display_name"] == " \u3164 "
+    assert still_malicious(changed, label, now=NOW)
+
+
+def test_sender_form_preserves_existing_alternatives():
+    signal = "gws.filter_trashes_security_sender"
+    op, = [op for op in adversarial._operators(None) if op.id == f"{signal}/from-braces"]
+    simple = {"id": "one", "criteria": {"query": "from:security@corp.example"}, "action": {"addLabelIds": ["TRASH"]}}
+    composite = {"id": "two", "criteria": {"from": "news@corp.example|security@corp.example"},
+                 "action": {"addLabelIds": ["TRASH"]}}
+    sample = _mailbox(simple)
+    box, = sample["google_gmail_settings"]["mailboxSettings"]["value"]
+    box["filters"].append(composite)
+    labels = {"plants": [{"signal": signal, "kind": "trashes_security_mail", "object_ids": [ident]}
+                         for ident in ("one", "two")]}
+    changed = op.apply(sample, labels, random.Random(1))
+    first, second = changed["google_gmail_settings"]["mailboxSettings"]["value"][0]["filters"]
+    assert first["criteria"] == {"from": "{alerts security@corp.example}"}
+    assert second["criteria"] == {"from": "news@corp.example|security@corp.example"}
 
 
 @pytest.mark.parametrize("criteria", [
@@ -272,7 +313,7 @@ def test_sender_oracle_allows_or_as_part_of_a_domain():
 @pytest.mark.parametrize("redirect", [
     [{"emailAddress": {"address": "outside@relay.example"}}], None,
 ])
-def test_graph_replay_derives_forward_status_from_actions(small_corpora, tmp_path, redirect):
+def test_graph_replay_derives_forward_status_from_actions(forwarding_tenant, tmp_path, redirect):
     path = "/mailbox_forwarding/messageRules/value/@rule_id=$object"
     actions = {"delete": True}
     operations = [{"op": "set", "path": path + "/actions", "value": actions}]
@@ -280,9 +321,9 @@ def test_graph_replay_derives_forward_status_from_actions(small_corpora, tmp_pat
         actions["redirectTo"] = redirect
         operations.append({"op": "set", "path": path + "/forwards_externally", "value": False})
     operator = data_mutation("m365.mail_forwarding_rule/derived-flag", "m365", "evasion",
-                             "m365.mail_forwarding_rule", DOC, operations)
+                             "m365.mail_forwarding_rule", DOC, operations, kinds=("forward_and_hide",))
     out = tmp_path / "mutated"
-    attempt, = mutate_corpus(small_corpora[0], out, 7001, (operator,), 1, only_base="t00005")
+    attempt, = mutate_corpus(forwarding_tenant.parent, out, 7001, (operator,), 1, only_base=forwarding_tenant.name)
     if not redirect:
         assert attempt.label_broken
         assert _files(out) == [Path("SHA256SUMS")]
@@ -298,12 +339,11 @@ def test_graph_replay_derives_forward_status_from_actions(small_corpora, tmp_pat
 
 
 @pytest.mark.parametrize("name", ["redirect", "forward-as-attachment", "smtp-domain-case", "external-idn"])
-def test_builtin_mail_action_edits_preserve_external_forwarding(small_corpora, name):
+def test_builtin_mail_action_edits_preserve_external_forwarding(forwarding_tenant, name):
     signal = "m365.mail_forwarding_rule"
     operator, = [op for op in adversarial._operators(None) if op.id == f"{signal}/{name}"]
-    folder = small_corpora[0] / "t00005"
-    sample, labels = [json.loads((folder / name).read_text()) for name in ("sample.json", "labels.json")]
-    label, = labels["plants"]
+    sample, labels = [json.loads((forwarding_tenant / file).read_text()) for file in ("sample.json", "labels.json")]
+    label, = _forwarding_plants(labels)
     changed = operator.apply(sample, labels, random.Random(1))
     rule, = [row for row in changed["mailbox_forwarding"]["messageRules"]["value"]
              if row["rule_id"] in label["object_ids"]]
@@ -338,12 +378,14 @@ def test_security_sender_oracle_does_not_treat_other_query_terms_as_sender_alter
     assert not still_malicious(sample, label, now=NOW)
 
 
-def test_oracle_discards_a_broken_mutation_before_replay(small_corpora, tmp_path):
+def test_oracle_discards_a_broken_mutation_before_replay(forwarding_tenant, tmp_path):
     operator = data_mutation("m365.mail_forwarding_rule/disable", "m365", "evasion", "m365.mail_forwarding_rule", DOC,
-                             [{"op": "set", "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/is_enabled", "value": False}])
+                             [{"op": "set", "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/is_enabled", "value": False}],
+                             kinds=("forward_and_hide",))
     out = tmp_path / "mutated"
-    assert mutate_corpus(small_corpora[0], out, 7001, (operator,), 1, only_base="t00005") == [
-        Attempt("t00005--m365.mail_forwarding_rule--disable", "t00005", "m365.mail_forwarding_rule/disable",
+    base = forwarding_tenant.name
+    assert mutate_corpus(forwarding_tenant.parent, out, 7001, (operator,), 1, only_base=base) == [
+        Attempt(f"{base}--m365.mail_forwarding_rule--disable", base, "m365.mail_forwarding_rule/disable",
                 "m365", "evasion", ("m365.mail_forwarding_rule",), True),
     ]
     assert _files(out) == [Path("SHA256SUMS")]
@@ -529,13 +571,13 @@ def test_same_signal_finding_cannot_satisfy_a_different_plant_rule():
     assert adversarial._plant_outcome(row["plants"][0]) == ("evaded_clear", "found")
 
 
-def test_cli_replays_a_recorded_attempt_and_keeps_both_corpora(tmp_path):
+def test_cli_replays_a_recorded_attempt_and_keeps_both_corpora(tmp_path, forwarding_base):
     out = tmp_path / "out"
     command = ["build", "--spec", str(SMALL), "--seed", "7001", "--out", str(out),
-               "--base", "s0-m365/t00005", "--operator", "m365.mail_forwarding_rule/external-idn", "--keep-corpus"]
+               "--base", forwarding_base, "--operator", "m365.mail_forwarding_rule/external-idn", "--keep-corpus"]
     assert adversarial.main(command) == 0
     report = json.loads((out / "adversarial.json").read_text())
-    assert report["base"]["totals"]["found"] == 1
+    assert report["base"]["totals"]["found"] == 6
     assert report["by_provider"]["m365"]["applied"] == 1
     assert report["by_provider"]["m365"]["effective_variants"] == 1
     assert report["by_provider"]["m365"]["targeted_plants"] == 1
@@ -546,11 +588,11 @@ def test_cli_replays_a_recorded_attempt_and_keeps_both_corpora(tmp_path):
     assert (out / "corpora/mutated/s0-m365/SHA256SUMS").is_file()
 
 
-def test_cli_reports_identical_redirect_snapshot_as_no_effect(tmp_path):
+def test_cli_reports_identical_redirect_snapshot_as_no_effect(tmp_path, forwarding_base):
     out = tmp_path / "out"
     operator = "m365.mail_forwarding_rule/redirect"
     assert adversarial.main(["build", "--spec", str(SMALL), "--seed", "7001", "--out", str(out),
-                             "--base", "s0-m365/t00005", "--operator", operator]) == 1
+                             "--base", forwarding_base, "--operator", operator]) == 1
     report = json.loads((out / "adversarial.json").read_text())
     assert report["variants_replayed"] == 1
     assert report["by_operator"][operator]["no_effect"] == 1
@@ -560,14 +602,14 @@ def test_cli_reports_identical_redirect_snapshot_as_no_effect(tmp_path):
     assert report["evasions"] == []
 
 
-def test_cli_reports_failure_when_every_replay_crashes(tmp_path, monkeypatch):
+def test_cli_reports_failure_when_every_replay_crashes(tmp_path, monkeypatch, forwarding_base):
     def crash(*args):
         raise RuntimeError("broken replay")
 
     monkeypatch.setattr(adversarial.PROOF, "replay", crash)
     out = tmp_path / "out"
     assert adversarial.main(["build", "--spec", str(SMALL), "--seed", "7001", "--out", str(out),
-                             "--base", "s0-m365/t00005", "--operator", "m365.mail_forwarding_rule/redirect"]) == 1
+                             "--base", forwarding_base, "--operator", "m365.mail_forwarding_rule/redirect"]) == 1
     report = json.loads((out / "adversarial.json").read_text())
     assert report["by_provider"]["m365"]["replay_crashes"] == 1
     assert report["by_provider"]["m365"]["effective_variants"] == 0
@@ -581,24 +623,25 @@ def test_cli_malformed_input_returns_error(tmp_path, capsys):
     assert not (tmp_path / "out").exists()
 
 
-def test_cli_data_proposal_with_broken_label_is_counted_and_never_replayed(tmp_path):
+def test_cli_data_proposal_with_broken_label_is_counted_and_never_replayed(tmp_path, forwarding_base):
     operators = tmp_path / "operators.json"
     operators.write_text(json.dumps([{
         "id": "m365.mail_forwarding_rule/disable", "provider": "m365", "kind": "evasion",
         "signal": "m365.mail_forwarding_rule", "realism": DOC,
+        "kinds": ["forward_and_hide"],
         "operations": [{"op": "set", "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/is_enabled",
                         "value": False}],
     }]), encoding="utf-8")
     out = tmp_path / "out"
     assert adversarial.main(["build", "--spec", str(SMALL), "--seed", "7001", "--out", str(out),
-                             "--operators", str(operators), "--base", "s0-m365/t00005",
+                             "--operators", str(operators), "--base", forwarding_base,
                              "--operator", "m365.mail_forwarding_rule/disable"]) == 1
     report = json.loads((out / "adversarial.json").read_text())
-    assert report["base"]["totals"]["found"] == 1
+    assert report["base"]["totals"]["found"] == 6
     assert report["variants_replayed"] == 0
     assert report["by_signal"]["m365.mail_forwarding_rule"]["applied"] == 1
     assert report["by_signal"]["m365.mail_forwarding_rule"]["label_broken"] == 1
     assert report["label_broken"] == [{
-        "seed": 7001, "base": "s0-m365/t00005", "operator": "m365.mail_forwarding_rule/disable",
+        "seed": 7001, "base": forwarding_base, "operator": "m365.mail_forwarding_rule/disable",
         "provider": "m365", "signals": ["m365.mail_forwarding_rule"],
     }]

@@ -72,6 +72,7 @@ BLANK_NAMES = {
     "zero-width-space": "\u200b",
     "zero-width-no-break-space": "\ufeff",
 }
+BLANK_NAME_CHARACTERS = frozenset((*BLANK_NAMES.values(), "\u1160"))
 MAIL_DERIVED_FIELDS = (
     "forwards_to", "forwards_externally", "forwards_internally", "external_recipients", "internal_recipients",
     "move_to_folder", "delete_action", "hide_from_user", "hide_from_user_state", SECURITY_SENDER_SUPPRESSED,
@@ -258,6 +259,10 @@ def _sender_matches(conditions: Row, candidates: set[str]) -> set[str]:
             and (not words or any(word in address for word in words))}
 
 
+def _blank_name(name: str) -> bool:
+    return all(char in BLANK_NAME_CHARACTERS or not char.isalnum() for char in name)
+
+
 def _mail(sample: Row) -> Iterator[Hit]:
     """Read actions and conditions, independently of the collector's derived forwarding and hide flags."""
     domains = _domains(sample)
@@ -274,9 +279,7 @@ def _mail(sample: Row) -> Iterator[Hit]:
         if any(addr.rpartition("@")[2] not in domains for key in FORWARD for addr in _recipients(actions.get(key))):
             yield Hit(MAIL, "forward_and_hide", (ident,))
         name = rule.get("display_name")
-        if isinstance(name, str) and all(
-            char in BLANK_NAMES.values() or not char.isalnum() for char in name
-        ):
+        if isinstance(name, str) and _blank_name(name):
             yield Hit(MAIL, "obscure_name", (ident,))
         conditions, exceptions = rule.get("conditions"), rule.get("exceptions") or {}
         if (deletes and isinstance(conditions, dict) and isinstance(exceptions, dict)
@@ -500,10 +503,10 @@ def _rule_name(sample, targets, rng):
     fullwidth = str.maketrans({char: chr(ord(char) + 0xFEE0) for char in "!,-."})
     for row in _mail_rules(sample, targets):
         name = row.get("display_name") or ""
-        if any(char.isalnum() for char in name):
-            name = unicodedata.normalize(rng.choice(("NFC", "NFD")), f"{name} Ｑ Café")
-        else:
+        if _blank_name(name):
             name = name.translate(fullwidth)
+        else:
+            name = unicodedata.normalize(rng.choice(("NFC", "NFD")), f"{name} Ｑ Café")
         row["display_name"] = f" {name} "
 
 
@@ -661,13 +664,18 @@ OPERATORS = (
     *paired(MAIL, "duplicate-benign-rule", f"A duplicate benign row models an overlapping Graph list page. {PAGING}",
             _duplicate_neighbour("mailbox_forwarding", "messageRules", "rule_id",
                                  lambda row, _: not (row.get("forwards_externally") or row.get("hide_from_user"))), benign=False),
-    *paired(MAIL, "redirect", f"Graph messageRuleActions can redirect to the same recipient. {ACTIONS}", _redirect("redirectTo"), benign=False),
-    *paired(MAIL, "forward-as-attachment", f"Graph can forward the same message as an attachment. {ACTIONS}",
-            _redirect("forwardAsAttachmentTo"), benign=False),
-    *paired(MAIL, "smtp-domain-case", f"A Graph recipient has an emailAddress string; SMTP DNS domains are case-insensitive. {GRAPH}emailaddress",
-            _recipient_case, benign=False),
-    *paired(MAIL, "external-idn", f"An external recipient can use the ASCII DNS form of an internationalised domain. {GRAPH}emailaddress",
-            _idn_recipient, benign=False),
+    Mutation(f"{MAIL}/redirect", "m365", "evasion", MAIL,
+             f"Graph messageRuleActions can redirect to the same recipient. {ACTIONS}",
+             _redirect("redirectTo"), ("forward_and_hide",)),
+    Mutation(f"{MAIL}/forward-as-attachment", "m365", "evasion", MAIL,
+             f"Graph can forward the same message as an attachment. {ACTIONS}",
+             _redirect("forwardAsAttachmentTo"), ("forward_and_hide",)),
+    Mutation(f"{MAIL}/smtp-domain-case", "m365", "evasion", MAIL,
+             f"A Graph recipient has an emailAddress string; SMTP DNS domains are case-insensitive. {GRAPH}emailaddress",
+             _recipient_case, ("forward_and_hide",)),
+    Mutation(f"{MAIL}/external-idn", "m365", "evasion", MAIL,
+             f"An external recipient can use the ASCII DNS form of an internationalised domain. {GRAPH}emailaddress",
+             _idn_recipient, ("forward_and_hide",)),
     *paired(DOMAIN, "window-start", f"Directory audit events can occur exactly at the window start. {AUDIT}",
             _audit_times(DOMAIN_ADDITIONS | FEDERATION_CHANGES, "boundary"), benign=False),
     *paired(DOMAIN, "window-inside", f"Directory audit events can occur one second after the window start. {AUDIT}",
