@@ -10,12 +10,19 @@ from datetime import UTC, datetime
 from typing import Any
 
 from auditex.google_workspace.normalize import build_google_normalized_snapshot
+from azure_tenant_audit.normalize import build_normalized_snapshot
 
 AS_OF = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 def _google(payloads: dict[str, Any]) -> dict[str, Any]:
     return build_google_normalized_snapshot(tenant_name="acme", run_id="run-1", collector_payloads=payloads, as_of=AS_OF)
+
+
+def _azure(identity: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return build_normalized_snapshot(
+        tenant_name="acme", run_id="run-1", collector_payloads={"identity": identity, **extra},
+    )
 
 
 # ---- Google: Reports activity with an events value that is not a list (google normalize.py event_names) -------
@@ -77,3 +84,41 @@ def test_google_two_step_list_with_a_policy_that_has_no_query_gives_no_record_an
 
     assert "google_two_step_policies" not in snapshot
     assert snapshot["snapshot"]["two_step_policy_status"] == "unknown"
+
+
+# ---- Azure: servicePrincipals with an appId that is not a string (normalize.py _build_conditional_access_graph) -
+
+
+def test_azure_service_principal_with_a_non_string_app_id_is_not_indexed_by_app_id() -> None:
+    identity = {
+        "servicePrincipals": {
+            "value": [
+                {"id": "sp-1", "displayName": "Bad", "appId": {"id": "x"}},
+                {"id": "sp-2", "displayName": "Worse", "appId": ["x"]},
+                {"id": "sp-3", "displayName": "Good", "appId": "app-3"},
+            ]
+        }
+    }
+    conditional_access = {
+        "conditionalAccessPolicies": {
+            "value": [
+                {
+                    "id": "ca-1",
+                    "displayName": "Apps",
+                    "state": "enabled",
+                    "conditions": {"applications": {"includeApplications": ["app-3", "app-missing"]}},
+                    "grantControls": {"operator": "OR", "builtInControls": ["mfa"]},
+                }
+            ]
+        }
+    }
+
+    snapshot = _azure(identity, conditional_access=conditional_access)
+
+    relationships = {
+        record["target_id"]: record
+        for record in snapshot["relationships"]["records"]
+        if record["kind"] == "relationship"
+    }
+    assert relationships["app-3"]["resolution"] == "resolved" and relationships["app-3"]["target_name"] == "Good"
+    assert relationships["app-missing"]["resolution"] == "unresolved"

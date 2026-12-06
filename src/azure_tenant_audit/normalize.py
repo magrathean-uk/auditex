@@ -1005,7 +1005,9 @@ def _build_conditional_access_graph(
         "named_location": _build_index(named_locations),
         "auth_strength": _build_index(auth_strengths),
         "auth_context": _build_index(auth_contexts),
-        "service_principal_app_id": {item.get("appId"): item for item in service_principals if item.get("appId")},
+        "service_principal_app_id": {
+            item["appId"]: item for item in service_principals if isinstance(item.get("appId"), str) and item["appId"]
+        },
     }
 
     mfa_stats = _normalize_mfa_registration(values(auth_methods_payload, "userRegistrationDetails"))
