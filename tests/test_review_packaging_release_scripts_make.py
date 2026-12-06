@@ -317,5 +317,8 @@ def test_make_engine_targets_set_pythonpath_to_this_checkouts_src(target):
     done = _make("-pRrn", target, f"PYTHON={sys.executable}", env=env, timeout=120)
     # GNU make 4 prints "target: PYTHONPATH := value"; make 3.81 prints the value in the target's block.
     expected = str(ROOT / "src")
-    block = next((b for b in done.stdout.split("\n\n") if f"\n{target}:" in f"\n{b}"), "")
-    assert f"{target}: PYTHONPATH := {expected}\n" in done.stdout or f"# PYTHONPATH := {expected}\n" in block, target
+    # release-check runs sub-makes, which also print databases under -n, so check every block for the target.
+    blocks = [b for b in done.stdout.split("\n\n") if f"\n{target}:" in f"\n{b}"]
+    assert f"{target}: PYTHONPATH := {expected}\n" in done.stdout or any(
+        f"# PYTHONPATH := {expected}\n" in b for b in blocks
+    ), target
