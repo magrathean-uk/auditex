@@ -131,3 +131,26 @@ def test_guards_flag_network_and_outside_writes(tmp_path: Path) -> None:
         common.acknowledge()
     assert not outside.exists()
     outside.write_text("guards are off again", encoding="utf-8")
+
+
+def test_stats_mark_the_end_of_startup_before_the_first_input(tmp_path: Path) -> None:
+    """stats.json exists as soon as the harness is imported and set up (execs 0, startup time), so a run killed while
+    instrumenting is told apart from one that never started; the summary keeps the startup time."""
+    import json
+
+    from fuzz import run
+
+    crashes = tmp_path / "crashes"
+    code = run.main(["cli_redaction", "--seconds", "1", "--engine", "fallback", "--corpus", str(tmp_path / "corpus"),
+                     "--crashes", str(crashes)])
+    assert code == 0
+    summary = json.loads((crashes / "summary.json").read_text(encoding="utf-8"))
+    assert summary["execs"] > 0
+    assert summary["phase"] == "done"
+    assert 0 <= summary["startup_seconds"] < 120
+
+    runner = run.Runner(importlib.import_module("fuzz.targets.cli_redaction"), crashes, False, tmp_path / "s.json",
+                        "fallback", set())
+    runner.started_fuzzing(3.25)
+    early = json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))
+    assert (early["execs"], early["phase"], early["startup_seconds"]) == (0, "fuzzing", 3.2)

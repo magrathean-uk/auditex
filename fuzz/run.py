@@ -99,6 +99,8 @@ class Runner:
         self.started = time.monotonic()
         self._flushed = 0.0
         self.coverage: Any = None
+        self.phase = "starting"
+        self.startup_seconds: float | None = None
 
     def _signature(self, exc: BaseException) -> str:
         """`ExceptionType|path-under-src:line` of the last product frame (an oracle failure names its own signature)."""
@@ -150,7 +152,14 @@ class Runner:
             "new_crashes": len([s for s in self.signatures if s not in self.known]),
             "signatures": sorted(self.signatures), "crash_files": sorted(self.signatures.values()),
             "line_coverage": len(self.coverage.lines) if self.coverage else None,
+            "phase": self.phase, "startup_seconds": self.startup_seconds,
         }
+
+    def started_fuzzing(self, startup_seconds: float) -> None:
+        """Import, instrumentation and setup are over: write stats now (execs 0), before the engine's first input."""
+        self.phase, self.startup_seconds = "fuzzing", round(startup_seconds, 1)
+        self.started = time.monotonic()
+        self.flush(force=True)
 
     def flush(self, force: bool = False) -> None:
         now = time.monotonic()
@@ -251,6 +260,7 @@ def run_fallback(runner: Runner, corpus: Path, seconds: int, timeout: int, seed:
 
 
 def run_child(args: argparse.Namespace, extra: list[str]) -> int:
+    began = time.monotonic()
     from fuzz import common
 
     common.bootstrap()
@@ -276,6 +286,7 @@ def run_child(args: argparse.Namespace, extra: list[str]) -> int:
             (corpus / name).write_bytes(data)
     module.setup()
     runner = Runner(module, crashes, args.stop_on_crash, crashes / "stats.json", engine, load_known())
+    runner.started_fuzzing(time.monotonic() - began)   # Atheris instrumentation alone is seconds of CPU per process
     print(f"engine: {engine}; target: {args.target}; seconds: {args.seconds}; corpus: {corpus.name}", file=sys.stderr, flush=True)
     if use_atheris:
         import atheris
@@ -284,6 +295,7 @@ def run_child(args: argparse.Namespace, extra: list[str]) -> int:
                      f"-timeout={timeout}", f"-seed={args.seed}", "-rss_limit_mb=0", "-print_final_stats=1", *extra]
         atheris.Setup(libfuzzer, runner.call)
         atheris.Fuzz()
+        runner.phase = "done"
         runner.flush(force=True)
     else:
         if sys.version_info >= (3, 12):
@@ -291,6 +303,7 @@ def run_child(args: argparse.Namespace, extra: list[str]) -> int:
         if extra:
             print("note: arguments after -- are for Atheris and are ignored by the fallback engine", file=sys.stderr)
         run_fallback(runner, corpus, args.seconds, timeout, args.seed)
+        runner.phase = "done"
         runner.flush(force=True)
     return 0
 

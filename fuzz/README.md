@@ -64,4 +64,5 @@ use Atheris wherever it installs.
   sample itself; any other input picks a seed document and drives structure-aware edits.
 - Default output: `fuzz/out/corpus/<target>/` and `fuzz/out/crashes/<target>/` (git-ignored). In the crash directory:
   `crash-<site>-<input>` is the input, `crash-....txt` its traceback, plus `run.log`, `stats.json`, `summary.json`. One file per distinct
-  `ExceptionType|path:line`. Keep crash inputs out of the repo.
+  `ExceptionType|path:line`. Keep crash inputs out of the repo. `stats.json` appears once import, instrumentation and `setup()`
+  are done (`phase` `fuzzing`, `startup_seconds`), before the first input, and ends with `phase` `done`.
