@@ -52,7 +52,7 @@ QUERY_CLAUSE = re.compile(
     r'"[^"]*"|(?<![\w:"-])(?P<negative>-?)from:(?P<sender>\([^()]*\)|\{[^{}]*\}|"[^"]*"|[^\s{}()|]+)',
     re.IGNORECASE,
 )
-ALTERNATIVE = re.compile(r'\s*(?:\||\bOR\b)\s*', re.IGNORECASE)
+ALTERNATIVE = re.compile(r'\s*\|\s*|\s+OR\s+', re.IGNORECASE)
 SENDER_TEXT = re.compile(r"[\w.+%@'-]+(?: [\w.+%@'-]+)*")
 
 
@@ -209,9 +209,8 @@ def _matches_security_sender(criteria, candidates: set[str]) -> bool | None:
                 previous = clause
         if len(clauses) == 1 and positive:
             tail = query[clauses[0].end():]
-            if re.match(r'\s*(?:OR\b|\|)', tail, re.IGNORECASE):
-                alternative = ALTERNATIVE.split(tail, maxsplit=1)[1]
-                positive[0].update(_sender_options(alternative))
+            if separator := ALTERNATIVE.match(tail):
+                positive[0].update(_sender_options(tail[separator.end():]))
         required.extend(positive)
     if not required:
         return False

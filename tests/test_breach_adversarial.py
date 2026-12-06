@@ -261,6 +261,14 @@ def test_oracle_accepts_recent_group_exclusion():
                                     "object_ids": ["policy-1"], "severity": "high"}, now=NOW)
 
 
+def test_sender_oracle_allows_or_as_part_of_a_domain():
+    sample = _mailbox({"id": "filter-1", "criteria": {"from": "security@or.example OR alerts"},
+                       "action": {"addLabelIds": ["TRASH"]}})
+    sample["google_directory"]["domains"]["value"] = [{"domainName": "or.example", "verified": True}]
+    assert still_malicious(sample, {"signal": "gws.filter_trashes_security_sender", "kind": "trashes_security_mail",
+                                    "object_ids": ["filter-1"]}, now=NOW)
+
+
 @pytest.mark.parametrize("redirect", [
     [{"emailAddress": {"address": "outside@relay.example"}}], None,
 ])
