@@ -1,0 +1,8 @@
+[
+  {
+    "id": "PYSEC-2026-2447",
+    "package": "diskcache",
+    "reason": "diskcache 5.6.3 arrives only through llama-cpp-python in the optional local-answer extra; no fixed version exists. Auditex never imports diskcache or uses llama-cpp's disk cache (LlamaDiskCache), so the unsafe cache deserialisation is never reached. Drop this entry when a fixed diskcache ships or llama-cpp-python stops depending on it.",
+    "decision": "DEC-225"
+  }
+]
