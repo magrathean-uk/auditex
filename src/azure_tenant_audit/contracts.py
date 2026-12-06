@@ -372,7 +372,7 @@ def _validate_record_key_uniqueness(run_dir: Path, issues: list[dict[str, Any]])
 
 def known_finding_collectors() -> frozenset[str] | None:
     """The collector names a finding may carry (the registry, Google Workspace and the non-collector provenance names),
-    or ``None`` when the registry cannot be loaded. The offline replays refuse a sample key outside this set, so a
+    or ``None`` when the registry cannot be loaded. The offline replays ignore a sample key outside this set, so a
     bundle never carries a finding the validation below would reject."""
     try:  # lazy import: contracts.py is imported earlier in the boot order
         from .collectors import REGISTRY as _REGISTRY

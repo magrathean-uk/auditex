@@ -30,7 +30,7 @@ from azure_tenant_audit.offline_replay import (
     replay_collector_status,
     replay_coverage_rows,
     replay_source,
-    sample_collector_refusal,
+    replayed_sample_keys,
 )
 from azure_tenant_audit.output import AuditWriter, validate_bundle_name
 from azure_tenant_audit.provider_runtime import (
@@ -925,10 +925,6 @@ def run_google_offline(
     if not isinstance(sample, dict):
         LOG.error("Google sample bundle must be a JSON object.")
         return 2
-    refusal = sample_collector_refusal(sample, _OFFLINE_SAMPLE_METADATA_KEYS)
-    if refusal:
-        LOG.error("%s", refusal)
-        return 2
     # Resolver diagnostics in the sample are untrusted (a full resolver URL may carry user info, a path token or a
     # query): every copy below (raw payloads, coverage, diagnostics, normalised records) sees only the safe form.
     sample = sanitise_resolver_fields(sample)
@@ -983,7 +979,8 @@ def run_google_offline(
     )
     # ``null``, a list or an empty object under a collector's name is a collector that delivered nothing, not one that is
     # absent from the sample: it stays in the run, with every section it should have carried recorded as absent.
-    sample_collectors = {key: value for key, value in sample.items() if key not in _OFFLINE_SAMPLE_METADATA_KEYS}
+    # A top-level key that names no collector is ignored: no row, no raw file, no finding.
+    sample_collectors = {key: sample[key] for key in replayed_sample_keys(sample, _OFFLINE_SAMPLE_METADATA_KEYS)}
     collector_payloads = {name: value for name, value in sample_collectors.items() if isinstance(value, dict)}
     result_rows: list[dict[str, Any]] = []
     # A sample section that carries an error or a cut-list marker replays as the failed or partial read it was,
