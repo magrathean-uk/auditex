@@ -502,6 +502,25 @@ def test_effective_variant_scores_only_the_selected_signal_and_kind(tmp_path):
     assert round_.co_plants["m365"]["found"] == 2
 
 
+def test_same_signal_finding_cannot_satisfy_a_different_plant_rule():
+    signal = "m365.consent_grant"
+    recent = "breach.consent_granted_recent"
+    unverified = "breach.unverified_app_high_scope_consent"
+    labels = {
+        "breach_rule_ids": [recent, unverified],
+        "plants": [{"signal": signal, "kind": "unverified_high_scope", "rule_ids": [unverified], "object_ids": ["sp-1"]}],
+    }
+    run = {
+        "valid": True,
+        "findings": [{"rule_id": recent, "object_id": "sp-1"}],
+        "block": {"signals": [{"id": signal, "provider": "m365", "wave": 1, "status": "found"}]},
+    }
+    row = adversarial.PROOF.score_tenant("variant", {"provider": "m365", "variant": "planted"},
+                                        labels, run, 0, {signal: [recent, unverified]})
+    assert row["plants"][0]["miss"] == ["no_finding_cites_the_planted_object"]
+    assert adversarial._plant_outcome(row["plants"][0]) == ("evaded_clear", "found")
+
+
 def test_cli_replays_a_recorded_attempt_and_keeps_both_corpora(tmp_path):
     out = tmp_path / "out"
     command = ["build", "--spec", str(SMALL), "--seed", "7001", "--out", str(out),

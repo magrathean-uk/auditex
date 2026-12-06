@@ -213,7 +213,7 @@ def score_tenant(name: str, meta: dict[str, Any], labels: dict[str, Any], run: d
         signal = plant["signal"]
         severity = plant.get("expected_severity") or plant.get("severity")
         rules = set(plant.get("rule_ids", []))
-        if not severity:
+        if not rules and not severity:
             rules.update(catalogue.get(signal, []))
         cited = [f for f in run["findings"] if f["rule_id"] in rules and _cites(f, plant["object_ids"])]
         matched = [f for f in cited if not severity or f.get("severity") == severity]
