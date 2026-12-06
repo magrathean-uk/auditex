@@ -11,6 +11,7 @@ from typing import Any
 
 from auditex.google_workspace.normalize import build_google_normalized_snapshot
 from azure_tenant_audit import break_glass
+from azure_tenant_audit.effective_admins import _user_view
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
 AS_OF = datetime(2026, 12, 1, tzinfo=UTC)
@@ -189,3 +190,28 @@ def test_break_glass_role_definitions_that_all_have_ids_keep_roles_known() -> No
 
     assert accounts.roles_unknown is False
     assert accounts.global_admin_role_ids == {GLOBAL_ADMIN}
+
+
+# ---- Azure: effective administrator whose enabled value is not hashable (effective_admins.py _user_view) -------
+
+
+def test_user_view_reads_a_wrong_typed_enabled_value_as_unknown() -> None:
+    assert _user_view([{"user_type": "Member", "enabled": [True]}]) == ("Member", None)
+    assert _user_view([{"user_type": "Member", "enabled": {"value": True}}]) == ("Member", None)
+    assert _user_view([{"user_type": "Member", "enabled": "false"}]) == ("Member", None)
+    assert _user_view([{"user_type": "Member", "enabled": True}, {"user_type": "Member", "enabled": [True]}]) == ("Member", None)
+    assert _user_view([{"user_type": "Member", "enabled": True}]) == ("Member", True)
+    assert _user_view([{"user_type": "Guest", "enabled": False}]) == ("Guest", False)
+
+
+def test_effective_admin_with_a_list_account_enabled_reads_enabled_as_unknown() -> None:
+    identity = {
+        "users": {"value": [{"id": "u-1", "displayName": "U1", "userPrincipalName": "u1@example.com", "accountEnabled": [True]}]},
+        "roleDefinitions": {"value": [{"id": GLOBAL_ADMIN, "displayName": "Global Administrator"}]},
+        "roleAssignments": {"value": [{"id": "ra-1", "principalId": "u-1", "roleDefinitionId": GLOBAL_ADMIN}]},
+    }
+
+    snapshot = _azure(identity)
+
+    (row,) = [r for r in snapshot["effective_admin_set"]["records"] if r["kind"] == "effective_admin"]
+    assert row["principal_id"] == "u-1" and "enabled" not in row
