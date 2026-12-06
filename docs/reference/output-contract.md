@@ -1,6 +1,6 @@
 # Auditex Output Contract
 
-Contract version: `2026-11-11` (1.5.0). It keeps everything `2026-10-22` made traceable and adds, additively, the items listed under "Contract history", and it removes the text-derived Google Workspace fields listed there. Consumers that ignore unknown keys are unaffected by the additions; a consumer that read a removed field must stop. `REFS_MUST_RESOLVE_SINCE` stays `2026-10-22`, so the legacy-bundle cut-off does not move.
+Contract version: `2026-12-05` (2.5.0). It adds the evidence and report fields listed under "Contract history" to `2026-11-11`. Earlier bundles remain readable. `REFS_MUST_RESOLVE_SINCE` stays `2026-10-22`, so the legacy-bundle cut-off does not move.
 
 ## Local sensitive-user operator input (additive)
 
@@ -377,6 +377,8 @@ place, and `verify-pack` reports it as `unexpected_file`. `CONTRACT_VERSION` is 
 changes.
 
 ## Contract history
+
+Version `2026-12-05` (2.5.0) adds breach-sweep evidence for federation configuration, inbound partner synchronisation, directory audit changes, Google OAuth authorisation spread and security-mail rules. The report pack adds optional `context_rows`. See the breach sweep sections below for the evidence shapes.
 
 The optional `operator_inputs.sensitive_users`, `operator_inputs.partner_domains`
 and `redacted_artifacts` manifest keys and the private-input integrity exclusions
