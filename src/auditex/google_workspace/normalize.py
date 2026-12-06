@@ -1561,8 +1561,15 @@ def build_google_normalized_snapshot(
         if item.get("calendarId")
     ]
     activity_records: list[dict[str, Any]] = []
-    for source, payload in collector_payloads.get("google_reports", {}).items():
+    reports = collector_payloads.get("google_reports")
+    for source, payload in reports.items() if isinstance(reports, dict) else ():
         for item in _values({"items": payload}, "items"):
+            # An events value that is not a list cannot be read: the activity is skipped, never read as an activity
+            # with no events (M18-T03a). Entries of a list that are not objects are dropped.
+            raw_events = item.get("events")
+            if raw_events is not None and not isinstance(raw_events, list):
+                continue
+            events = [event for event in raw_events or [] if isinstance(event, dict)]
             # Only an Activity.id of its discovery shape (valid_activity_id: a decimal int64 uniqueQualifier among
             # them) names the record by its uniqueQualifier, as before. Any other id, withheld or not, is never copied
             # into a record key: it can hold a customer id (LIVE-FIX-6 B2a, LIVE-FIX-7 B2a). The record is then keyed
@@ -1576,12 +1583,8 @@ def build_google_normalized_snapshot(
                     else f"{source}:{len(activity_records)}",
                     application=source.replace("Activities", ""),
                     actor_email=(item.get("actor") or {}).get("email") if isinstance(item.get("actor"), dict) else None,
-                    event_names=[
-                        str(event.get("name"))
-                        for event in item.get("events") or []
-                        if isinstance(event, dict) and event.get("name")
-                    ],
-                    events=item.get("events") or [],
+                    event_names=[str(event.get("name")) for event in events if event.get("name")],
+                    events=events,
                 )
             )
 
