@@ -47,3 +47,33 @@ def test_google_reports_that_are_not_a_mapping_read_as_no_activity() -> None:
     snapshot = _google({"google_reports": [{"events": []}]})
 
     assert "google_activity_events" not in snapshot
+
+
+# ---- Google: a policy of an unrecognised setting in the 2-step list (normalize.py _two_step_records) ------------
+
+
+def test_google_two_step_list_with_an_unrecognised_policy_gives_no_record_and_unknown_status() -> None:
+    payloads = {"google_policies": {"twoStepVerificationPolicies": {"value": [{"setting": {"type": "unrecognised"}}]}}}
+
+    snapshot = _google(payloads)
+
+    assert "google_two_step_policies" not in snapshot
+    assert snapshot["snapshot"]["two_step_policy_status"] == "unknown"
+
+
+def test_google_two_step_list_with_a_policy_that_has_no_query_gives_no_record_and_unknown_status() -> None:
+    payloads = {
+        "google_policies": {
+            "twoStepVerificationPolicies": {
+                "value": [
+                    {"setting": {"type": "unrecognised"}, "policyQuery": {"orgUnit": "orgUnits/root"}},
+                    {"type": "ADMIN", "setting": {"type": "settings/security.two_step_verification_enforcement", "value": {}}},
+                ]
+            }
+        }
+    }
+
+    snapshot = _google(payloads)
+
+    assert "google_two_step_policies" not in snapshot
+    assert snapshot["snapshot"]["two_step_policy_status"] == "unknown"

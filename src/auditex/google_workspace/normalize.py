@@ -969,7 +969,7 @@ def _two_step_policy_status(
     section = payload["twoStepVerificationPolicies"]
     if not isinstance(section.get("value"), list) or not section["value"]:
         return "unknown"
-    if any(not policy_row_readable(item) for item in section["value"]):
+    if any(not policy_row_readable(item) or policy_is_unrecognised(item) for item in section["value"]):
         return "unknown"
     if widened_complete is False or (widened_complete is not None and two_step_subset_differs(payload)):
         return "unknown"
@@ -1004,7 +1004,8 @@ def _two_step_records(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     section = (payload or {}).get("twoStepVerificationPolicies")
     values = section.get("value") if isinstance(section, dict) else None
     for item in minimise_policy_settings(values) if isinstance(values, list) else []:
-        if not policy_row_readable(item):
+        # An unrecognised setting keeps no query once minimised: it is no 2-step verification policy to record.
+        if not policy_row_readable(item) or policy_is_unrecognised(item) or not isinstance(item.get("policyQuery"), dict):
             continue
         setting, query = item["setting"], item["policyQuery"]
         setting_type = setting["type"].removeprefix(_POLICY_PREFIX)
