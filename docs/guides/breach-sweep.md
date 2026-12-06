@@ -157,3 +157,20 @@ Results at seed 7001, at most six variants per tenant (6 December 2026):
   of 333 across 378. Both had 0 clear evasions, 0 unassessed evasions, 0 broken labels and 0 benign false alarms.
   56 benign Microsoft 365 variants read partial or not assessed (Conditional Access and cross-tenant sync coverage),
   never clear.
+
+Round S2 (6 December 2026) replayed operators proposed by two open-weight models (Mistral and Qwen) at seed 7002,
+breach-full spec, at most six variants per tenant. Proposals that raised a proposal error on any base tenant
+(ambiguous selector, missing field, bad list index) were dropped first: Mistral 514 of 706 replayable, Qwen 372 of 623.
+
+- Mistral: Microsoft 365 found 348 of 373 targeted plants across 605 effective variants (8 unassessed evasions,
+  17 found at a lower severity); Google Workspace found 243 of 252 across 357 (9 clear evasions). 0 false alarms.
+- Qwen: Microsoft 365 found 247 of 267 across 308 (20 clear evasions); Google Workspace found 152 of 163 across 220
+  (11 unassessed evasions). 0 false alarms.
+- Triage found no clear evasion in a shape the APIs return: each depends on a value Microsoft Graph or the Google
+  Admin SDK does not produce (a lower-case `z` time suffix, a grant block with no controls, a duplicated event
+  parameter, a partner row whose tenant id disagrees with its key). A federation issuer URI with a doubled scheme
+  reads not assessed; whether Entra accepts such an issuer is not documented. One finding for the rules: a Google
+  super admin whose `creationTime` cannot be parsed reads clear instead of not assessed.
+
+The 346 proposals that changed at least one variant are kept in `scripts/synth_tenants/proposals_s2.json`; replay
+them with `--operators scripts/synth_tenants/proposals_s2.json` on the breach-full spec.

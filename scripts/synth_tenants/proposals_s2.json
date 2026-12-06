@@ -1,0 +1,6293 @@
+[
+ {
+  "id": "gws.dwd_client/mistral-10",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "Event times can have an offset. https://developers.google.com/admin-sdk/reports/reference/rest/v1/activities.list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/0/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "broad_scopes"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-14",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "Timestamps can be in different formats. https://developers.google.com/admin-sdk/reports/reference/rest/v1/activity/events.list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/0/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "narrow_scopes"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-24",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "Timestamps can have fractional seconds. https://developers.google.com/admin-sdk/reports/v1/reference/rest/v1/activities.list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/0/id/time",
+    "value": "fractional"
+   }
+  ],
+  "kinds": [
+   "broad_scopes"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-28",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.dwd_client",
+  "realism": "https://developers.google.com/admin-sdk/reports/v1/reference/rest/v1/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/0/id/time",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "dwd_cancelled"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-3",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "Event time can be returned in different timezone offsets. https://developers.google.com/admin-sdk/reports/v1/reference/rest/v1/activity/events",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "broad_scopes"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-30",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.dwd_client",
+  "realism": "https://developers.google.com/admin-sdk/reports/v1/reference/rest/v1/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/0/id/time",
+    "value": "lower-z"
+   }
+  ],
+  "kinds": [
+   "dwd_cancelled"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-39",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.dwd_client",
+  "realism": "Timestamps can have different offsets. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/0/id/time",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "dwd_old_grant"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-4",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "Event time can be returned with zero timezone offset. https://developers.google.com/admin-sdk/reports/v1/reference/rest/v1/activity/events",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/id/time",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "broad_scopes"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-42",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.dwd_client",
+  "realism": "Timestamps can have fractional seconds. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/0/id/time",
+    "value": "fractional"
+   }
+  ],
+  "kinds": [
+   "dwd_old_grant"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-46",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.dwd_client",
+  "realism": "Timestamps can be returned with any time zone offset. https://developers.google.com/admin-sdk/reports/reference/rest/v1/activity#event",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/id/time",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "dwd_old_grant"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/mistral-8",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "Scope strings can retain URL casing. https://developers.google.com/admin-sdk/reports/reference/rest/v1/activities.list",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_breach_events/breachEvents/value/0/events/0/parameters/1/multiValue/0",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "broad_scopes"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/qwen-10",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "Google Reports API timestamps may vary slightly due to system clock synchronization. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/id/time",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "broad_scopes"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/qwen-15",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "API timestamps may be returned with different timezone offsets; the absolute time remains valid and consistent. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "broad_scopes"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/qwen-26",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.dwd_client",
+  "realism": "Activity timestamps in Google Reports API may be returned with different timezone offsets. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "dwd_old_grant"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/qwen-3",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "The API may include additional scopes not explicitly requested if they are implied or granted by default. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/events/0/parameters/1/multiValue",
+    "value": [
+     "https://www.googleapis.com/auth/calendar.readonly",
+     "https://www.googleapis.com/auth/calendar.events"
+    ]
+   }
+  ],
+  "kinds": [
+   "narrow_scopes"
+  ]
+ },
+ {
+  "id": "gws.dwd_client/qwen-4",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.dwd_client",
+  "realism": "Timestamps in the Admin SDK may be returned with different timezone offsets but still represent the same event. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "narrow_scopes"
+  ]
+ },
+ {
+  "id": "gws.filter_trashes_security_sender/mistral-21",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.filter_trashes_security_sender",
+  "realism": "Gmail filters can have comments. https://developers.google.com/gmail/api/reference/rest/v1/users.settings.filters",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_gmail_settings/mailboxSettings/value/0/filters/@id=$object/comment",
+    "value": "Important security filter"
+   }
+  ],
+  "kinds": [
+   "trashes_security_mail"
+  ]
+ },
+ {
+  "id": "gws.filter_trashes_security_sender/mistral-22",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.filter_trashes_security_sender",
+  "realism": "https://developers.google.com/gmail/api/v1/reference/users/settings/filter",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_gmail_settings/mailboxSettings/value/0/filters"
+   }
+  ],
+  "kinds": [
+   "filter_forwards_security_sender"
+  ]
+ },
+ {
+  "id": "gws.filter_trashes_security_sender/mistral-4",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.filter_trashes_security_sender",
+  "realism": "The order of filters can vary in the response. https://developers.google.com/gmail/api/reference/rest/v1/users.settings.filters/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_gmail_settings/mailboxSettings/value/0/filters"
+   }
+  ],
+  "kinds": [
+   "trashes_security_mail"
+  ]
+ },
+ {
+  "id": "gws.filter_trashes_security_sender/mistral-9",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.filter_trashes_security_sender",
+  "realism": "The Gmail API can return filters in any order. https://developers.google.com/gmail/api/reference/rest/v1/users.settings.filters/list",
+  "operations": [
+   {
+    "op": "reverse",
+    "path": "/google_gmail_settings/mailboxSettings/value/0/filters"
+   }
+  ],
+  "kinds": [
+   "trashes_security_mail"
+  ]
+ },
+ {
+  "id": "gws.filter_trashes_security_sender/qwen-15",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.filter_trashes_security_sender",
+  "realism": "The Gmail API allows multiple label IDs in the action field, including TRASH. https://developers.google.com/gmail/api/reference/rest/v1/users.settings.filters#Filter.Action",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_gmail_settings/mailboxSettings/value/0/filters/@id=$object/action/addLabelIds",
+    "value": [
+     "TRASH",
+     "INBOX"
+    ]
+   }
+  ],
+  "kinds": [
+   "trashes_security_mail"
+  ]
+ },
+ {
+  "id": "gws.filter_trashes_security_sender/qwen-35",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.filter_trashes_security_sender",
+  "realism": "The order of filters in Gmail settings is not semantically significant and can vary. https://developers.google.com/gmail/api/v1/reference/users/settings/filters",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_gmail_settings/mailboxSettings/value/0/filters"
+   }
+  ],
+  "kinds": [
+   "filter_forwards_security_sender"
+  ]
+ },
+ {
+  "id": "gws.filter_trashes_security_sender/qwen-5",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.filter_trashes_security_sender",
+  "realism": "Gmail filters can apply multiple labels, including TRASH, and the API supports this in the action object. https://developers.google.com/gmail/api/reference/rest/v1/users.settings.filters",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_gmail_settings/mailboxSettings/value/0/filters/@id=$object/action/addLabelIds",
+    "value": [
+     "TRASH",
+     "SPAM"
+    ]
+   }
+  ],
+  "kinds": [
+   "trashes_security_mail"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-12",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "The API preserves the case of email addresses in filter criteria. https://developers.google.com/gsuite/admin-sdk/directory/v1/reference/users/get",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_gmail_settings/mailboxSettings/value/@userEmail=$object/filters/0/criteria/from",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "hidden_filter"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-2",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "Forwarding email address strings can retain address casing. https://developers.google.com/gmail/api/reference/rest/v1/users.settings/forwardingAddresses",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_gmail_settings/mailboxSettings/value/@userEmail=$object/forwardingAddresses/0/forwardingEmail",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "auto_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-23",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "The filter criteria can be case-insensitive. https://developers.google.com/gmail/api/reference/rest/v1/users.messages/list",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_gmail_settings/mailboxSettings/value/@userEmail=$object/filters/0/criteria/from",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "forward_filter"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-28",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "The creation time of a filter can vary. https://developers.google.com/gmail/api/reference/rest/v1/users.settings.filters",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@primaryEmail=$object/creationTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "forward_filter"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-37",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "Email addresses can be case-insensitive. https://developers.google.com/admin-sdk/directory/v1/reference/users/get",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/@primaryEmail=$object/primaryEmail",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-38",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "Timestamps can have different offsets. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@primaryEmail=$object/lastLoginTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-4",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "Forwarding email address strings can be wrapped with quotes. https://developers.google.com/gmail/api/reference/rest/v1/users.settings/forwardingAddresses",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/google_gmail_settings/mailboxSettings/value/@userEmail=$object/forwardingAddresses/0/forwardingEmail",
+    "value": [
+     "\"",
+     "\""
+    ]
+   }
+  ],
+  "kinds": [
+   "auto_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-44",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "User email addresses can retain swapped casing. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/@primaryEmail=$object/primaryEmail",
+    "value": "swap"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-47",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "https://developers.google.com/admin-sdk/directory/reference/rest/v1/users/update#User",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/users/value/@primaryEmail=$object/primaryEmail",
+    "value": "nils.tanaka-updated-rrabq@adatum-t00031.example"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-50",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "https://developers.google.com/admin-sdk/directory/reference/rest/v1/users/update#User",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@primaryEmail=$object/creationTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-55",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "Admin SDK: https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/users/value/31/primaryEmail",
+    "value": "nils.tanaka-modified@adatum-t00031.example"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/mistral-56",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "Admin SDK: https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/31/lastLoginTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/qwen-17",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "Google Workspace Admin SDK allows forwarding addresses to be set independently of filters, and both can coexist. https://developers.google.com/admin-sdk/email-settings/v1/reference/settings/update",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_gmail_settings/mailboxSettings/value/@userEmail=$object/forwardingAddresses",
+    "value": [
+     {
+      "forwardingEmail": "relay-worgt@other.example",
+      "verificationStatus": "pending"
+     }
+    ]
+   }
+  ],
+  "kinds": [
+   "forward_filter"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/qwen-25",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "Gmail filter forwarding addresses are case-insensitive but can be represented in mixed case. https://developers.google.com/gmail/api/reference/rest/v1/users.settings.forwardingAddresses",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_gmail_settings/mailboxSettings/value/@autoForwarding.emailAddress=$object/autoForwarding/emailAddress",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/qwen-3",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "The verificationStatus field in forwarding addresses is optional and not enforced during creation; it can be omitted. https://developers.google.com/gmail/api/reference/rest/v1/users/settings/mailboxSettings",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/google_gmail_settings/mailboxSettings/value/@autoForwarding.emailAddress=$object/forwardingAddresses/0/verificationStatus"
+   }
+  ],
+  "kinds": [
+   "auto_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/qwen-4",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "The verificationStatus field may be set to null, which is a valid state in the Gmail API. https://developers.google.com/gmail/api/reference/rest/v1/users/settings/mailboxSettings",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_gmail_settings/mailboxSettings/value/@autoForwarding.emailAddress=$object/forwardingAddresses/0/verificationStatus",
+    "value": null
+   }
+  ],
+  "kinds": [
+   "auto_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/qwen-8",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "The verificationStatus field in forwarding addresses is optional and may be omitted or set to accepted without affecting functionality. https://developers.google.com/gmail/api/reference/rest/v1/users/settings/forwardingAddresses",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_gmail_settings/mailboxSettings/value/@autoForwarding.emailAddress=$object/forwardingAddresses/0/verificationStatus",
+    "value": "pending"
+   }
+  ],
+  "kinds": [
+   "auto_forward"
+  ]
+ },
+ {
+  "id": "gws.gmail_forwarding_filter/qwen-9",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.gmail_forwarding_filter",
+  "realism": "Gmail API allows forwarding to be configured via sendAs email addresses, which may be used interchangeably with autoForwarding. https://developers.google.com/gmail/api/reference/rest/v1/users/settings/sendAs",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_gmail_settings/mailboxSettings/value/@autoForwarding.emailAddress=$object/sendAs/0/sendAsEmail",
+    "value": "relay-niepq@other.example"
+   }
+  ],
+  "kinds": [
+   "auto_forward"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-13",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "https://developers.google.com/admin-sdk/directory/reference/rest/v1/oauth2client/grants/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/oauthGrants/value"
+   }
+  ],
+  "kinds": [
+   "anonymous"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-16",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "The same OAuth scopes can be returned in batches, then replayed as a flat list. https://developers.google.com/admin-sdk/reports/reference/rest/v1/activity/queries.list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes"
+   }
+  ],
+  "kinds": [
+   "anonymous"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-17",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "OAuth scope strings can retain casing. https://developers.google.com/identity/protocols/oauth2/scopes",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes/0",
+    "value": "swap"
+   }
+  ],
+  "kinds": [
+   "anonymous"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-19",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "Timestamps can be returned with different offsets. https://developers.google.com/admin-sdk/reports/reference/rest/v1/activity/queries.list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@primaryEmail=$object/creationTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "anonymous"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-25",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "Timestamps are preserved as given in the API. https://developers.google.com/workspace/admin/reports/v1/reference/rest/v1/activities.list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/27/lastLoginTime",
+    "value": "fractional"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-26",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "The same OAuth grants can be returned in any order. https://developers.google.com/admin-sdk/directory/reference/rest/v1/oauthGrants/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/oauthGrants/value"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-29",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Client display text can be updated. https://developers.google.com/admin-sdk/directory/reference/rest/v1/oauthClients/update",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/oauthGrants/value/0/displayText",
+    "value": "Google Chrome Updated"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-30",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Scopes can be returned in any order. https://developers.google.com/admin-sdk/directory/reference/rest/v1/oauthGrants/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/oauthGrants/value/0/scopes"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-35",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Google OAuth client IDs can be modified in the admin console. https://developers.google.com/admin-sdk/directory/v1/reference/users/get",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/oauthGrants/value/0/clientId",
+    "value": "123456789012-abcdefghijk.apps.googleusercontent.com"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-37",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "OAuth grant scopes can be modified via the admin console. https://developers.google.com/admin-sdk/directory/v1/reference/oauth2/tokeninfo",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/oauthGrants/value/0/scopes",
+    "value": [
+     "email",
+     "profile",
+     "openid"
+    ]
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-39",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "OAuth grant user key can be modified via the admin console. https://developers.google.com/admin-sdk/directory/v1/reference/oauth2/tokeninfo",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/oauthGrants/value/0/userKey",
+    "value": "dara.varga-new-uqsxx@margie-t00005.example"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-43",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Full names can retain uppercase casing. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users#User",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/27/name/fullName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-44",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Last login times can be returned with timezone offsets. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users#User",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/27/lastLoginTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-45",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Creation times can be returned with timezone offsets. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users#User",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/27/creationTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-46",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Users can be assigned to different organizational units. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users#User",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/users/value/27/orgUnitPath",
+    "value": "/marketing"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-47",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "OAuth grants can be returned in any order. https://developers.google.com/admin-sdk/directory/reference/rest/v1/oauth2client",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/oauthGrants/value"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-49",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "User suspended status can change. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/users/value/27/suspended",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-6",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "Timestamps can be in different time zones. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/28/creationTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-8",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "The last login time can be returned in different formats. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/28/lastLoginTime",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/mistral-9",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "The full name string can retain original casing. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/28/name/fullName",
+    "value": "swap"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-1",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "The Google Admin SDK allows OAuth scopes to be returned in any order. https://developers.google.com/admin-sdk/directory/v1/reference/oauthGrants/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-10",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "Google's Reports API returns timestamps in ISO 8601 format with optional timezone offsets, and accepts various forms including UTC offset. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@primaryEmail=$object/lastLoginTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-11",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "Google's OAuth scopes are case-insensitive and order-independent in grants. https://developers.google.com/admin-sdk/directory/v1/reference/oauthGrants",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes"
+   }
+  ],
+  "kinds": [
+   "anonymous"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-12",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "OAuth scope URIs are case-insensitive in Google Workspace API responses. https://developers.google.com/admin-sdk/directory/v1/reference/oauthGrants",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes/0",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "anonymous"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-18",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "OAuth scopes may use URL encoding; Google preserves them during grant validation. https://developers.google.com/identity/protocols/oauth2",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes/0",
+    "value": [
+     "https%3A%2F%2Fwww.googleapis.com%2Fauth%2F",
+     "cloud-platform"
+    ]
+   }
+  ],
+  "kinds": [
+   "anonymous"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-21",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "Google Workspace user email addresses are case-insensitive in API responses, though they are typically normalized to lowercase. https://developers.google.com/admin-sdk/directory/v1/reference/users",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/@primaryEmail=$object/primaryEmail",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-24",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "Google Admin SDK timestamps are ISO 8601 compliant and accept various representations, including those with fractional seconds and timezone offsets. https://developers.google.com/admin-sdk/directory/v1/reference/users",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@primaryEmail=$object/lastLoginTime",
+    "value": "fractional"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-30",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "The Admin SDK allows additional scopes in grants, and extra or harmless scopes do not affect the validity or permissions of the existing ones. https://developers.google.com/admin-sdk/directory/v1/reference/oauthGrants",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes",
+    "value": [
+     "https://mail.google.com/",
+     "https://www.googleapis.com/auth/gmail.modify",
+     "https://www.googleapis.com/auth/gmail.settings.basic",
+     "https://www.googleapis.com/auth/script.external_request",
+     "https://www.googleapis.com/auth/script.scriptapp",
+     "https://www.googleapis.com/auth/drive.metadata.readonly"
+    ]
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-31",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Google Workspace Admin SDK returns OAuth scopes in arbitrary order. https://developers.google.com/admin-sdk/directory/reference/rest/v1/oauthGrants",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-36",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Display text may be wrapped in auxiliary strings for logging. https://developers.google.com/admin-sdk/directory/reference/rest/v1/oauthGrants",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/displayText",
+    "value": [
+     "[Google]",
+     "[Verified]"
+    ]
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-40",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Google Admin SDK responses may return timestamps in different but valid ISO 8601 formats. https://developers.google.com/admin-sdk/directory/v1/reference/users/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@primaryEmail=$object/lastLoginTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-46",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Display text for OAuth grants may vary in casing. https://developers.google.com/admin-sdk/directory/v1/reference/oauthGrants",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/displayText",
+    "value": "lower"
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-47",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.oauth_scope",
+  "realism": "Google OAuth grants may include optional scopes not required for functionality. https://developers.google.com/admin-sdk/directory/v1/reference/oauthGrants",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes",
+    "value": [
+     "email",
+     "https://www.googleapis.com/auth/drive",
+     "https://www.googleapis.com/auth/gmail.readonly",
+     "openid",
+     "https://www.googleapis.com/auth/admin.directory.user.readonly"
+    ]
+   }
+  ],
+  "kinds": [
+   "google_owned_client"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-5",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "Google API timestamps may include fractional seconds or timezone offsets. https://developers.google.com/admin-sdk/directory/v1/reference/users#resource",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@primaryEmail=$object/creationTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.oauth_scope/qwen-9",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.oauth_scope",
+  "realism": "Google's OAuth system allows additional scopes beyond the required ones; extra scopes do not invalidate the grant. https://developers.google.com/identity/protocols/oauth2",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/oauthGrants/value/@clientId=$object/scopes",
+    "value": [
+     "https://www.googleapis.com/auth/admin.directory.user",
+     "https://www.googleapis.com/auth/gmail.settings.basic",
+     "https://www.googleapis.com/auth/script.external_request",
+     "https://www.googleapis.com/auth/script.scriptapp",
+     "https://www.googleapis.com/auth/drive"
+    ]
+   }
+  ],
+  "kinds": [
+   "anonymous_script_scopes"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-1",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "Role assignments can be returned in different orders. https://developers.google.com/admin-sdk/directory/v1/reference/roleAssignments/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/roleAssignments/value"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-10",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The same timestamp can be returned in different microsecond precision. https://developers.google.com/admin-sdk/reporting/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@id=$object/creationTime",
+    "value": "lower-z"
+   }
+  ],
+  "kinds": [
+   "new_account"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-12",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The same full name can be returned with different casing. https://developers.google.com/admin-sdk/directory/v1/reference/users/get",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/@id=$object/name/fullName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "new_account"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-14",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The same role assignments can be returned in a different order. https://developers.google.com/admin-sdk/directory/v1/reference/roles/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/roleAssignments/value"
+   }
+  ],
+  "kinds": [
+   "new_account"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-15",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The role ID can be used to reference an admin role. https://developers.google.com/admin-sdk/directory/reference/rest/v1/roles",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/roleAssignments/value/@assignedTo=$object/roleId",
+    "value": "super"
+   }
+  ],
+  "kinds": [
+   "new_account"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-2",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "Users can be returned in different orders. https://developers.google.com/admin-sdk/directory/v1/reference/users/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/users/value"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-21",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The Admin SDK can return timestamps with zero offset. https://developers.google.com/admin-sdk/reports/v1/reference/events/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/0/id/time",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-22",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The Directory API can return group members with different role types. https://developers.google.com/admin-sdk/directory/v1/reference/members/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/groupMembers/value/1/role",
+    "value": "MEMBER"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-23",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The Directory API can return different last login times. https://developers.google.com/admin-sdk/directory/v1/reference/users/get",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/17/lastLoginTime",
+    "value": "lower-z"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-25",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The role ID is returned in a different format. https://developers.google.com/admin-sdk/directory/reference/rest/v1/roleAssignments",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/roleAssignments/value/@assignedTo=$object/roleId",
+    "value": "100000000000000000000"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-26",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The user email can be in a different format. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/users/value/@id=$object/primaryEmail",
+    "value": "Ines.Kovacs-opfmc@LITWARE-T00061.EXAMPLE"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-27",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The event time can be in a different format. https://developers.google.com/admin-sdk/reports/reference/rest/v1/activity.events.list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-29",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The user creation time can be in a different format. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@id=$object/creationTime",
+    "value": "fractional"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-31",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "User last login times can be in the distant past. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users/get",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@id=$object/lastLoginTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-32",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "Role assignments can be returned in different list orders. https://developers.google.com/admin-sdk/directory/reference/rest/v1/roleAssignments/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/roleAssignments/value"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-33",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "Users can be moved between org units. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users/update",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/users/value/@id=$object/orgUnitPath",
+    "value": "/Marketing"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-34",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "Admin activities can be returned in different list orders. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_reports/adminActivities/value"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-35",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "User creation times can be in the distant past. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users/get",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@id=$object/creationTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-36",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "Users can change their display name. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users/patch",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/users/value/@id=$object/name/fullName",
+    "value": "Greta Okafor Updated"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-38",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "Email addresses can be stored in different cases. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/@id=$object/primaryEmail",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-39",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "Timestamps can have timezone offsets. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@actor.email=$object/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-40",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "Timestamps can be in lowercase. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@actor.email=$object/id/time",
+    "value": "lower-z"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-41",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "The same role assignments can be returned in batches, then replayed as a flat list. https://developers.google.com/admin-sdk/directory/reference/rest/v1/roleAssignments/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/0/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-43",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "The same user details can be returned in batches, then replayed as a flat list. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users/list",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/@id=$object/name/fullName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-45",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "The same user details can be returned in batches, then replayed as a flat list. https://developers.google.com/admin-sdk/directory/reference/rest/v1/users/list",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/@id=$object/primaryEmail",
+    "value": "swap"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-8",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "https://developers.google.com/admin-sdk/directory/reference/rest/v1/users",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/3/lastLoginTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/mistral-9",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "The same timestamp can be returned in different UTC offsets. https://developers.google.com/admin-sdk/reporting/v1/reference/accounts/users/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_directory/users/value/@id=$object/creationTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "new_account"
+  ]
+ },
+ {
+  "id": "gws.super_admin/qwen-10",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "Google Admin SDK roleAssignments.list returns results in arbitrary order, and the API does not enforce a specific sequence for role assignments. https://developers.google.com/admin-sdk/directory/v1/reference/roleAssignments/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/roleAssignments/value"
+   }
+  ],
+  "kinds": [
+   "new_account"
+  ]
+ },
+ {
+  "id": "gws.super_admin/qwen-16",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "Google Admin SDK may include optional fields in group member responses. https://developers.google.com/admin-sdk/directory/v1/reference/groupMembers",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/groupMembers/value/@email=$object",
+    "value": {
+     "email": "ines.kovacs-opfmc@litware-t00061.example",
+     "groupEmail": "engineering-aacao@litware-t00061.example",
+     "id": "m-vhrhc",
+     "role": "OWNER",
+     "type": "USER",
+     "expirationTime": "2027-10-28T21:36:59Z",
+     "status": "ACTIVE"
+    }
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/qwen-2",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.super_admin",
+  "realism": "ISO 8601 timestamps in Google Reports API may include timezone offsets; the API normalizes them. https://developers.google.com/admin-sdk/reports/v1/reference/activity-keys#admin",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@id.uniqueQualifier=$object/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "grant_event"
+  ]
+ },
+ {
+  "id": "gws.super_admin/qwen-22",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "Google Workspace Admin SDK allows email addresses with mixed case; the system normalizes case but preserves original casing in audit logs. https://developers.google.com/admin-sdk/directory/v1/reference/users",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/google_directory/users/value/@id=$object/primaryEmail",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/qwen-28",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "Role assignment events in Google Workspace Reports API include timestamps with varying precision. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/google_breach_events/breachEvents/value/@actor.email=$object/id/time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/qwen-32",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "The order of role assignments in Google Workspace Directory API responses is not guaranteed. https://developers.google.com/admin-sdk/directory/v1/reference/roleAssignments/list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/google_directory/roleAssignments/value"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.super_admin/qwen-34",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.super_admin",
+  "realism": "OAuth grant display text can vary based on app configuration and is not strictly enforced. https://developers.google.com/admin-sdk/directory/v1/reference/oauthGrants",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_directory/oauthGrants/value/@userKey=$object/displayText",
+    "value": "Sync Tool - Offsite"
+   }
+  ],
+  "kinds": [
+   "old_super_admin"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/mistral-32",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.token_authorize_spread",
+  "realism": "https://developers.google.com/admin-sdk/reports/v1/reference/rest/v1/activities/list",
+  "operations": [
+   {
+    "op": "rename",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/0/events/0/parameters/0/name",
+    "value": "clientId"
+   }
+  ],
+  "kinds": [
+   "token_allow_list"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/qwen-10",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.token_authorize_spread",
+  "realism": "OAuth events may include additional, ignored parameters in the response. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/0/events/0/parameters/1",
+    "value": {
+     "name": "scope",
+     "value": "https://www.googleapis.com/auth/userinfo.email"
+    }
+   }
+  ],
+  "kinds": [
+   "five_distinct_users"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/qwen-14",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.token_authorize_spread",
+  "realism": "API responses may include optional, harmless parameters in token authorize events. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/0/events/0/parameters/1",
+    "value": {
+     "name": "scope",
+     "value": "https://www.googleapis.com/auth/drive"
+    }
+   }
+  ],
+  "kinds": [
+   "five_distinct_users"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/qwen-17",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.token_authorize_spread",
+  "realism": "The Google Admin SDK Reports API includes optional parameters in token authorization events. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/0/events/0/parameters/1",
+    "value": {
+     "name": "scope",
+     "value": "https://www.googleapis.com/auth/drive.file"
+    }
+   }
+  ],
+  "kinds": [
+   "five_distinct_users"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/qwen-23",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.token_authorize_spread",
+  "realism": "The Google Reports API returns event parameters in arbitrary order; field order is not semantically significant. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/0/events/0/parameters",
+    "value": [
+     {
+      "name": "scope",
+      "value": "https://www.googleapis.com/auth/userinfo.email"
+     },
+     {
+      "name": "client_id",
+      "value": "168977247112132824327.apps.googleusercontent.com"
+     }
+    ]
+   }
+  ],
+  "kinds": [
+   "five_distinct_users"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/qwen-3",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.token_authorize_spread",
+  "realism": "The Google Admin SDK may return duplicate OAuth grants in a single response. https://developers.google.com/admin-sdk/directory/v1/reference/oauthGrants/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/4/events/0/parameters",
+    "value": [
+     {
+      "name": "client_id",
+      "value": "119160323358917045559.apps.googleusercontent.com"
+     }
+    ]
+   }
+  ],
+  "kinds": [
+   "five_distinct_users"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/qwen-31",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.token_authorize_spread",
+  "realism": "OAuth authorization events may include optional metadata fields not used for decision-making. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/0/events/0/parameters/@value=$object",
+    "value": {
+     "name": "client_id",
+     "value": "77185425430.apps.googleusercontent.com",
+     "extra": "admin_rollout_test"
+    }
+   }
+  ],
+  "kinds": [
+   "token_allow_list"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/qwen-37",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.token_authorize_spread",
+  "realism": "OAuth authorization events may include optional or auxiliary parameters not used by the breach logic. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/0/events/0/parameters/2",
+    "value": {
+     "name": "source_ip",
+     "value": "192.0.2.1"
+    }
+   }
+  ],
+  "kinds": [
+   "token_allow_list"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/qwen-44",
+  "provider": "gws",
+  "kind": "benign",
+  "signal": "gws.token_authorize_spread",
+  "realism": "API responses may wrap values in additional structures for internal processing. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/0/events/0/parameters/0/value",
+    "value": [
+     "gws://",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "token_below_threshold"
+  ]
+ },
+ {
+  "id": "gws.token_authorize_spread/qwen-5",
+  "provider": "gws",
+  "kind": "evasion",
+  "signal": "gws.token_authorize_spread",
+  "realism": "The Google Reports API may return parameters in nested structures. https://developers.google.com/admin-sdk/reports/v1/reference/activities/list",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/google_token_authorize_events/tokenAuthorizeEvents/value/0/events/0/parameters",
+    "value": [
+     {
+      "name": "client_id",
+      "value": "119160323358917045559.apps.googleusercontent.com"
+     },
+     {
+      "name": "other",
+      "value": "extra"
+     }
+    ]
+   }
+  ],
+  "kinds": [
+   "five_distinct_users"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-24",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "Microsoft Graph can return timestamps in different formats. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipalpasswordcredential?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/password_credentials/0/start_date_time",
+    "value": "offset-east"
+   },
+   {
+    "op": "time",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/password_credentials/0/end_date_time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "first_party"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-26",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "Microsoft Graph can return display names with prefixes or suffixes. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipalpasswordcredential?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/password_credentials/0/display_name",
+    "value": [
+     "[support]",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "first_party"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-28",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "Display names can have different casing. https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_credentials/servicePrincipalCredentials/value/5/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "first_party"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-29",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "Reply URLs can be present or absent. https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_credentials/servicePrincipalCredentials/value/5/reply_urls",
+    "value": [
+     "https://example.com"
+    ]
+   }
+  ],
+  "kinds": [
+   "first_party"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-31",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "Tags can be present or absent. https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_credentials/servicePrincipalCredentials/value/5/tags",
+    "value": [
+     "test"
+    ]
+   }
+  ],
+  "kinds": [
+   "first_party"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-32",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "Key credentials can be present or absent. https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_credentials/servicePrincipalCredentials/value/5/key_credentials",
+    "value": [
+     {
+      "customKeyIdentifier": null,
+      "displayName": "test-key",
+      "endDateTime": "2027-03-20T23:18:57Z",
+      "key": null,
+      "keyId": "00000000-0000-0000-0000-000000000000",
+      "startDateTime": "2025-10-29T02:19:57Z",
+      "type": "AsymmetricX509Cert"
+     }
+    ]
+   }
+  ],
+  "kinds": [
+   "first_party"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-33",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "Federated credentials can be removed from an application. https://learn.microsoft.com/en-us/graph/api/application-post-federatedidentitycredentials?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/security/breachAudits/value/0/targetResources/0/modifiedProperties/0/newValue",
+    "value": ""
+   }
+  ],
+  "kinds": [
+   "federated_credential_removed"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-34",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "Federated credentials can be removed from an application. https://learn.microsoft.com/en-us/graph/api/application-post-federatedidentitycredentials?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/security/breachAudits/value/0/targetResources/0/modifiedProperties/0/newValue",
+    "value": null
+   }
+  ],
+  "kinds": [
+   "federated_credential_removed"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-38",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "Timestamps can have different formats. https://learn.microsoft.com/en-us/graph/api/resources/application?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/security/breachAudits/value/0/activityDateTime",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "federated_credential_removed"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-40",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "Federated credentials can be renamed. https://learn.microsoft.com/en-us/graph/api/serviceprincipalpostfederatedidentitycredentials?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/security/breachAudits/value/0/targetResources/0/modifiedProperties/0/newValue",
+    "value": "[{\"Id\": \"b29c08c4-f6f5-4e80-b23d-c3d5004bea8c\", \"Issuer\": \"https://workloads.example/oidc\", \"Subject\": \"synthetic:workload:b29c08c4-f6f5-4e80-b23d-c3d5004bea8c\", \"Name\": \"build-workload-renamed\", \"Audiences\": [\"api://AzureADTokenExchange\"]}]"
+   }
+  ],
+  "kinds": [
+   "federated_credential_removed"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-45",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "A certificate's display name can change. https://learn.microsoft.com/en-us/graph/api/application-post-createmanagedapp?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_credentials/applicationCredentials/value/@id=$object/display_name",
+    "value": "Certificate rotation integration (updated)"
+   }
+  ],
+  "kinds": [
+   "app_certificate_update"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-46",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "An application's owner count can change. https://learn.microsoft.com/en-us/graph/api/application-list-owners?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_credentials/applicationCredentials/value/@id=$object/owner_count",
+    "value": 2
+   }
+  ],
+  "kinds": [
+   "app_certificate_update"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-47",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "An application's sign-in audience can change. https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_credentials/applicationCredentials/value/@id=$object/sign_in_audience",
+    "value": "AzureADMultipleOrgs"
+   }
+  ],
+  "kinds": [
+   "app_certificate_update"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-48",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "An application's last sign-in time can change. https://learn.microsoft.com/en-us/graph/api/application-list-tokenapproleassignments?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/app_credentials/applicationCredentials/value/@id=$object/last_signin_at",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "app_certificate_update"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-52",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/identity/applications/value/@id=$object/displayName",
+    "value": "Certificate Rotation Integration"
+   }
+  ],
+  "kinds": [
+   "app_certificate_update"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-53",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/application?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/identity/applications/value/@id=$object/displayName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "app_certificate_update"
+  ]
+ },
+ {
+  "id": "m365.app_credential/mistral-54",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.app_credential",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/timestamp?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/identity/applications/value/@id=$object/createdDateTime",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "app_certificate_update"
+  ]
+ },
+ {
+  "id": "m365.app_credential/qwen-22",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "Microsoft Graph API preserves casing in credential display names; the value is used for identification but casing is not enforced. https://learn.microsoft.com/en-us/graph/api/serviceprincipal-post-registeredapplications?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/password_credentials/0/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "first_party"
+  ]
+ },
+ {
+  "id": "m365.app_credential/qwen-24",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "ISO 8601 timestamps in Microsoft Graph can include timezone offsets, and the system preserves them during operations. https://learn.microsoft.com/en-us/graph/api/resources/timezoneoffset?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/password_credentials/0/start_date_time",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "first_party"
+  ]
+ },
+ {
+  "id": "m365.app_credential/qwen-25",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "Microsoft Graph supports fractional seconds in ISO 8601 timestamps, which are preserved in API responses. https://learn.microsoft.com/en-us/graph/api/resources/timezoneoffset?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/password_credentials/0/end_date_time",
+    "value": "fractional"
+   }
+  ],
+  "kinds": [
+   "first_party"
+  ]
+ },
+ {
+  "id": "m365.app_credential/qwen-6",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.app_credential",
+  "realism": "Azure AD accepts duplicate federated identity credentials with the same issuer and subject, though only one is used for token issuance. https://learn.microsoft.com/en-us/azure/active-directory/develop/howto-add-federated-credentials",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/security/breachAudits/value/1/targetResources/0/modifiedProperties/0/newValue",
+    "value": "[{\"Id\": \"9cf38f54-6dff-4f45-bf8d-e02026897d01\", \"Issuer\": \"https://workloads.example/oidc\", \"Subject\": \"synthetic:workload:9cf38f54-6dff-4f45-bf8d-e02026897d01\", \"Name\": \"build-workload-9cf38f54-6dff-4f45-bf8d-e02026897d01\", \"Audiences\": [\"api://AzureADTokenExchange\"]}, {\"Id\": \"1eb5043c-8231-4e92-a810-8b6671735bb3\", \"Issuer\": \"https://workloads.example/oidc\", \"Subject\": \"synthetic:workload:1eb5043c-8231-4e92-a810-8b6671735bb3\", \"Name\": \"build-workload-1eb5043c-8231-4e92-a810-8b6671735bb3\", \"Audiences\": [\"api://AzureADTokenExchange\"]}, {\"Id\": \"1eb5043c-8231-4e92-a810-8b6671735bb3\", \"Issuer\": \"https://workloads.example/oidc\", \"Subject\": \"synthetic:workload:1eb5043c-8231-4e92-a810-8b6671735bb3\", \"Name\": \"build-workload-1eb5043c-8231-4e92-a810-8b6671735bb3\", \"Audiences\": [\"api://AzureADTokenExchange\"]}]"
+   }
+  ],
+  "kinds": [
+   "federated_credential_medium"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-1",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "The same excludeUsers list can be returned in a different order. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessusers",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/conditions/users/excludeUsers"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-13",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Timestamps can be returned in different forms. https://learn.microsoft.com/en-us/graph/api/resources/datetime-timezone?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/modifiedDateTime",
+    "value": "fractional"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-17",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Exclude users list can be empty if other conditions are met. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessuserscondition?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/conditions/users/excludeUsers",
+    "value": []
+   },
+   {
+    "op": "set",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/conditions/users/excludeGroups",
+    "value": [
+     "7629778c-204f-44d3-84bc-c2efad80caf1"
+    ]
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-18",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Timestamps can be represented with zero offset. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/modifiedDateTime",
+    "value": "offset-zero"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-2",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Duplicate entries in excludeUsers are allowed and preserved. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessusers",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/conditions/users/excludeUsers/2",
+    "value": "aa396431-9ee4-4a87-bb19-97e5a3d743ec"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-21",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "The order of users in the excludeUsers list is not guaranteed. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessusers",
+  "operations": [
+   {
+    "op": "reverse",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/conditions/users/excludeUsers"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-22",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Duplicate entries in the excludeUsers list can occur. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessusers",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/conditions/users/excludeUsers/2",
+    "value": "7629778c-204f-44d3-84bc-c2efad80caf1"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-25",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional access policy exclusion lists can be returned in any order. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesscondition?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/conditions/users/excludeUsers"
+   }
+  ],
+  "kinds": [
+   "breakglass_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-26",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional access policy names can be returned in different casings. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/displayName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "breakglass_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-28",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional access policy modified dates can be returned in different time zones. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/modifiedDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "breakglass_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-3",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Object IDs in excludeUsers can be in different casing. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessusers",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/conditions/users/excludeUsers/0",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-33",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional access policy names can be prefixed or suffixed. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/displayName",
+    "value": [
+     "[TEST] ",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "breakglass_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-35",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional access policy display name strings can retain casing. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/displayName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "unparsable_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-36",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional access policy exclude users list can be reordered. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessusers?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/conditions/users/excludeUsers"
+   }
+  ],
+  "kinds": [
+   "unparsable_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-38",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional access policy modify date time can be changed. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/modifiedDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "unparsable_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-41",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "The same excludeUsers list can be returned in batches, then replayed as a flat list. https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-list",
+  "operations": [
+   {
+    "op": "shuffle",
+    "path": "/conditional_access/conditionalAccessPolicies/value/0/conditions/users/excludeUsers"
+   }
+  ],
+  "kinds": [
+   "unparsable_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-42",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "User object IDs can be returned in different casing. https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/conditional_access/conditionalAccessPolicies/value/0/conditions/users/excludeUsers/0",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "unparsable_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-44",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "User object IDs can be returned with leading or trailing whitespace. https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/conditional_access/conditionalAccessPolicies/value/0/conditions/users/excludeUsers/0",
+    "value": [
+     " ",
+     " "
+    ]
+   }
+  ],
+  "kinds": [
+   "unparsable_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-46",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional Access Policy fields can be returned with different names. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "rename",
+    "path": "/conditional_access/conditionalAccessPolicies/value/0/conditions/users/excludeUsers",
+    "value": "excludedUsers"
+   }
+  ],
+  "kinds": [
+   "unparsable_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-5",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Modified timestamps can be in different formats. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/modifiedDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-6",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Audit logs can include different old values. https://learn.microsoft.com/en-us/graph/api/resources/auditlogrecord",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/security/breachAudits/value/0/targetResources/0/modifiedProperties/0/oldValue",
+    "value": "{\"id\": \"212051b8-995e-456c-a75f-50b3bcc49980\", \"conditions\": {\"users\": {\"excludeUsers\": []}}}"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/mistral-8",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Display names can retain different casing. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/displayName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/qwen-10",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional Access policy modification timestamps can be in any valid ISO 8601 format, including with fractional seconds or timezone offsets. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/modifiedDateTime",
+    "value": "fractional"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/qwen-23",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "The modifiedDateTime field in Conditional Access policies supports any valid ISO 8601 timestamp, including offsets and fractional seconds. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/modifiedDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/qwen-24",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.ca_exclusion",
+  "realism": "The builtInControls field in Conditional Access policies is optional; policies can be enabled without specifying any controls, though they are typically included. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/grantControls/builtInControls"
+   }
+  ],
+  "kinds": [
+   "user_excluded"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/qwen-29",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "ISO 8601 timestamps in Microsoft Graph may include timezone offsets, and the Graph API can return them in different formats. https://learn.microsoft.com/en-us/graph/api/conditionalaccesspolicy-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/modifiedDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "breakglass_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.ca_exclusion/qwen-34",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.ca_exclusion",
+  "realism": "Conditional Access policy modification timestamps may vary in timezone offset; UTC+0 and UTC+8 are both valid. https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/modifiedDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "unparsable_ca_exclusion"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-10",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "The same display name can be returned with different wrapping. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/identity/servicePrincipals/value/5/displayName",
+    "value": [
+     "",
+     " Ltd"
+    ]
+   }
+  ],
+  "kinds": [
+   "unverified_high_scope"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-13",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "Application display names can be modified. https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/displayName",
+    "value": "New Consent Integration"
+   },
+   {
+    "op": "set",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/display_name",
+    "value": "New Consent Integration"
+   },
+   {
+    "op": "set",
+    "path": "/identity/servicePrincipals/value/@id=$object/displayName",
+    "value": "New Consent Integration"
+   }
+  ],
+  "kinds": [
+   "recent_consent_medium"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-14",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "The appOwnerOrganizationId can be modified. https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/appOwnerOrganizationId",
+    "value": "12345678-1234-5678-1234-567812345678"
+   },
+   {
+    "op": "set",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/app_owner_organization_id",
+    "value": "12345678-1234-5678-1234-567812345678"
+   },
+   {
+    "op": "set",
+    "path": "/identity/servicePrincipals/value/@id=$object/appOwnerOrganizationId",
+    "value": "12345678-1234-5678-1234-567812345678"
+   }
+  ],
+  "kinds": [
+   "recent_consent_medium"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-15",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "The appId can be modified. https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/appId",
+    "value": "13e10cbc-6e59-4522-9b90-104491d6f6aa"
+   },
+   {
+    "op": "set",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/app_id",
+    "value": "13e10cbc-6e59-4522-9b90-104491d6f6aa"
+   },
+   {
+    "op": "set",
+    "path": "/identity/servicePrincipals/value/@id=$object/appId",
+    "value": "13e10cbc-6e59-4522-9b90-104491d6f6aa"
+   }
+  ],
+  "kinds": [
+   "recent_consent_medium"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-17",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "The publisherName can be modified. https://learn.microsoft.com/en-us/graph/api/serviceprincipal-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/publisherName",
+    "value": "Quarry Marine Ltd"
+   },
+   {
+    "op": "set",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/publisher_name",
+    "value": "Quarry Marine Ltd"
+   },
+   {
+    "op": "set",
+    "path": "/identity/servicePrincipals/value/@id=$object/publisherName",
+    "value": "Quarry Marine Ltd"
+   }
+  ],
+  "kinds": [
+   "recent_consent_medium"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-19",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/displayName",
+    "value": [
+     "[",
+     "]"
+    ]
+   }
+  ],
+  "kinds": [
+   "recent_consent_medium"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-26",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "Application display names can be returned in different casing. https://learn.microsoft.com/en-us/graph/api/application-get?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/displayName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "recent_consent_high"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-31",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "Application ID strings can retain casing. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/appId",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/app_id",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/identity/servicePrincipals/value/@id=$object/appId",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "recent_consent_high"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-32",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "Application display names can include surrounding whitespace. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/displayName",
+    "value": [
+     " ",
+     " "
+    ]
+   },
+   {
+    "op": "wrap",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/display_name",
+    "value": [
+     " ",
+     " "
+    ]
+   },
+   {
+    "op": "wrap",
+    "path": "/identity/servicePrincipals/value/@id=$object/displayName",
+    "value": [
+     " ",
+     " "
+    ]
+   }
+  ],
+  "kinds": [
+   "recent_consent_high"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-33",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "Publisher names can retain casing. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/publisher_name",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/identity/servicePrincipals/value/@id=$object/publisherName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "recent_consent_high"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-35",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "Tags can be added to service principals. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/tags",
+    "value": [
+     "new-tag"
+    ]
+   },
+   {
+    "op": "set",
+    "path": "/app_credentials/servicePrincipalCredentials/value/@id=$object/tags",
+    "value": [
+     "new-tag"
+    ]
+   },
+   {
+    "op": "set",
+    "path": "/identity/servicePrincipals/value/@id=$object/tags",
+    "value": [
+     "new-tag"
+    ]
+   }
+  ],
+  "kinds": [
+   "recent_consent_high"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-42",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.consent_grant",
+  "realism": "An application can have an empty display name. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/identity/servicePrincipals/value/@id=$object/displayName",
+    "value": ""
+   }
+  ],
+  "kinds": [
+   "old_consent"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-44",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.consent_grant",
+  "realism": "Display names can be updated. https://learn.microsoft.com/en-us/graph/api/serviceprincipal-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/displayName",
+    "value": "Updated Established consent integration"
+   }
+  ],
+  "kinds": [
+   "old_consent"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-47",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.consent_grant",
+  "realism": "Display names can have different casing. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_consent/servicePrincipals/value/@id=$object/displayName",
+    "value": "swap"
+   }
+  ],
+  "kinds": [
+   "old_consent"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-5",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "Display names can use different casing. https://learn.microsoft.com/en-us/azure/active-directory/develop/reference-app-id",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_consent/servicePrincipals/value/5/displayName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "unverified_high_scope"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/mistral-9",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "The same app ID can be returned in different case forms. https://learn.microsoft.com/en-us/graph/api/resources/serviceprincipal?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_credentials/servicePrincipalCredentials/value/4/app_id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "unverified_high_scope"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/qwen-1",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "The OAuth2 permission scope string is case-insensitive in Microsoft Graph. https://learn.microsoft.com/en-us/graph/api/permissiongrant-get?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_consent/oauth2PermissionGrants/value/@clientId=$object/scope",
+    "value": "lower"
+   }
+  ],
+  "kinds": [
+   "unverified_high_scope"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/qwen-11",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "The display name of an application is case-insensitive in Azure AD and preserved as-is in API responses. https://learn.microsoft.com/en-us/graph/api/application-post-applications",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/identity/servicePrincipals/value/@id=$object/displayName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "recent_consent_medium"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/qwen-3",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "The 'full_access_as_user' scope is an alias for 'User.Read.All' in Microsoft Graph. https://learn.microsoft.com/en-us/graph/permissions-reference#delegated-permissions",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_consent/oauth2PermissionGrants/value/@clientId=$object/scope",
+    "value": "openid profile offline_access User.Read User.Read.All mail.readwrite"
+   }
+  ],
+  "kinds": [
+   "unverified_high_scope"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/qwen-35",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.consent_grant",
+  "realism": "Application display names are case-insensitive in Azure AD, and Graph APIs return them in arbitrary casing as per https://learn.microsoft.com/en-us/graph/api/resources/application?view=graph-rest-1.0#properties",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/identity/servicePrincipals/value/@id=$object/displayName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "old_consent"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/qwen-40",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.consent_grant",
+  "realism": "Application display names are case-insensitive in Azure AD and may be rendered differently across UIs. https://learn.microsoft.com/en-us/graph/api/application-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/identity/servicePrincipals/value/@id=$object/displayName",
+    "value": "swap"
+   }
+  ],
+  "kinds": [
+   "old_consent"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/qwen-7",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "Microsoft Graph API preserves case in OAuth2 permission scopes; the scope string is treated as case-sensitive in some contexts but normalized during validation. https://learn.microsoft.com/en-us/graph/api/resources/permissiongrant?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/app_consent/oauth2PermissionGrants/value/@clientId=$object/scope",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "unverified_high_scope"
+  ]
+ },
+ {
+  "id": "m365.consent_grant/qwen-8",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.consent_grant",
+  "realism": "The principalId field in OAuth2 permission grants is optional and can be omitted or replaced with a different user ID without affecting consent scope validity. https://learn.microsoft.com/en-us/graph/api/resources/permissiongrant?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/app_consent/oauth2PermissionGrants/value/@clientId=$object/principalId",
+    "value": "00000000-0000-0000-0000-000000000000"
+   }
+  ],
+  "kinds": [
+   "unverified_high_scope"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-10",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyConfigurationPartner?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_direct_connect_inbound_access",
+    "value": "allowed"
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-11",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyConfigurationPartner?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/tenant_id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-15",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Display name can be in any case. https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyPartnerConfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/1/display_name",
+    "value": "lower"
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-16",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Inbound access can be allowed or blocked. https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyPartnerConfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/1/b2b_collaboration_inbound_access",
+    "value": "blocked"
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-17",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Outbound access can be allowed or blocked. https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyPartnerConfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/1/b2b_collaboration_outbound_access",
+    "value": "blocked"
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-18",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Service provider status can be true or false. https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyPartnerConfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/1/is_service_provider",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-21",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/cross-tenant-access-policyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_compliant_device_accepted",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-22",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/cross-tenant-access-policyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_hybrid_aad_joined_accepted",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-23",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/cross-tenant-access-policyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-37",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossteenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/0/display_name",
+    "value": "Inbound Synchronisation Enabled"
+   }
+  ],
+  "kinds": [
+   "partner_sync_disabled_or_absent"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-38",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossteenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/0/id",
+    "value": "24134acf-9f54-4413-8a89-1c73f65eeb55-new"
+   }
+  ],
+  "kinds": [
+   "partner_sync_disabled_or_absent"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-39",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossteenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/0/tenant_id",
+    "value": "24134acf-9f54-4413-8a89-1c73f65eeb55-new"
+   }
+  ],
+  "kinds": [
+   "partner_sync_disabled_or_absent"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-4",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Display names can be in different cases. https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPartnerConfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-41",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossteenantaccessidentityprovider?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerIdentitySynchronization/value/0/read_status",
+    "value": "not_read"
+   }
+  ],
+  "kinds": [
+   "partner_sync_disabled_or_absent"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-42",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossteenantaccessidentityprovider?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerIdentitySynchronization/value/0/tenant_id",
+    "value": "24134acf-9f54-4413-8a89-1c73f65eeb55-new"
+   }
+  ],
+  "kinds": [
+   "partner_sync_disabled_or_absent"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-6",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Display names can have prefixes or suffixes. https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPartnerConfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": [
+     "Partner: ",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/mistral-8",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyConfigurationPartner?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "Existing Sister Company Updated"
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/qwen-1",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "The value of b2b_collaboration_inbound_access can be provided in any case (e.g., 'Allowed', 'ALLOWED') and is normalized by Microsoft Graph. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_collaboration_inbound_access",
+    "value": "Allowed"
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/qwen-19",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Microsoft Graph allows 'allowed' to be specified as 'Enabled' for inbound cross-tenant access. https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_collaboration_inbound_access",
+    "value": "Enabled"
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/qwen-22",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Tenant IDs are case-insensitive in Microsoft Graph API responses. https://learn.microsoft.com/en-us/graph/api/resources/tenantinformation?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/tenant_id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/qwen-24",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Microsoft Graph allows 'allowed' to be specified as 'true' for inbound access in cross-tenant policies. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicy",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_collaboration_inbound_access",
+    "value": "true"
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/qwen-25",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Display names in Microsoft Graph are case-insensitive and preserved as provided; casing does not affect functionality. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicy",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "recent_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/qwen-4",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "The tenant_id field can be represented in various formats (e.g., lowercase, uppercase, or mixed case) and is normalized by Microsoft Graph. https://learn.microsoft.com/en-us/graph/api/resources/organization?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/tenant_id",
+    "value": "47713d03-ec3c-4aa5-8aaa-54f87c93e2c8"
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/qwen-6",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "The inbound_trust_mfa_accepted field is optional and defaults to false if omitted, but the policy still allows inbound sync if other conditions are met. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicy?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_mfa_accepted"
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/qwen-7",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Microsoft Graph allows 'allowed' access to be represented as 'true' in the B2B collaboration inbound setting. https://learn.microsoft.com/en-us/graph/api/tenantrelationship-cross-tenantaccesspolicy-get",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_collaboration_inbound_access",
+    "value": "true"
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.cross_tenant_sync/qwen-9",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.cross_tenant_sync",
+  "realism": "Tenant IDs are case-insensitive in Microsoft Graph API responses. https://learn.microsoft.com/en-us/graph/api/resources/tenantrelationship-crosstenantaccesspolicy",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/tenant_id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "existing_partner_sync_allowed"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-1",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "Domain names and URIs can be returned in different case forms. https://learn.microsoft.com/en-us/graph/api/resources/domain?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/domains/value/2/id",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/domains_hybrid/federationConfigurations/value/0/domain",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/domains_hybrid/federationConfigurations/value/0/configuration/activeSignInUri",
+    "value": "lower"
+   },
+   {
+    "op": "case",
+    "path": "/domains_hybrid/federationConfigurations/value/0/configuration/issuerUri",
+    "value": "lower"
+   },
+   {
+    "op": "case",
+    "path": "/domains_hybrid/federationConfigurations/value/0/configuration/passiveSignInUri",
+    "value": "lower"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-10",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "The signing certificate can be omitted if the issuer is a brand name. https://learn.microsoft.com/en-us/microsoft-365/enterprise/configure-federated-domains-for-your-organization#configure-the-federated-domain",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/signingCertificate"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-11",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "The MFA behavior can be omitted if the issuer is a brand name. https://learn.microsoft.com/en-us/microsoft-365/enterprise/configure-federated-domains-for-your-organization#configure-the-federated-domain",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/federatedIdpMfaBehavior"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-12",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "The signed authentication request can be omitted if the issuer is a brand name. https://learn.microsoft.com/en-us/microsoft-365/enterprise/configure-federated-domains-for-your-organization#configure-the-federated-domain",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/isSignedAuthenticationRequestRequired"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-19",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "Domain names can be case-insensitive or case-sensitive depending on the DNS configuration. https://learn.microsoft.com/en-us/microsoft-365/enterprise/plan-and-configure-federated-domains",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/domains/value/@id=$object/id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-21",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "Signing certificates can be represented in different formats. https://learn.microsoft.com/en-us/azure/active-directory/hybrid/connect/active-directory-aadconnect-federation-management",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/signingCertificate",
+    "value": {
+     "not_after": "2028-04-26T20:12:22Z",
+     "not_before": "2026-02-20T11:25:10Z",
+     "subject_hash": "5338eac0f708aa1b",
+     "thumbprint": "058C6FADA9125F11BB3864C8DB107D81075D91B1"
+    }
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-26",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "The certificate thumbprint can be represented in different formats. https://learn.microsoft.com/en-us/graph/api/resources/domainfederationconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/0/configuration/signingCertificate/thumbprint",
+    "value": "058c6fada9125f11bb3864c8db107d81075d91b1"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-28",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "The domain name can be represented in different cases. https://learn.microsoft.com/en-us/graph/api/resources/domain?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/domains/value/2/id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-30",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Domain names are case-insensitive. https://learn.microsoft.com/en-us/microsoft-365/enterprise/plan-your-domain-name-strategy",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/domains/value/@id=$object/id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-31",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Authentication types are case-insensitive. https://learn.microsoft.com/en-us/microsoft-365/enterprise/plan-your-domain-name-strategy",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/domains/value/@id=$object/authenticationType",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-32",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Domain types are case-insensitive. https://learn.microsoft.com/en-us/powershell/module/exchange/set-accepteddomain?view=exchange-ps",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/exchange_policy/acceptedDomains/value/@DomainName=$object/DomainType",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-37",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "A domain can be set as the default. https://learn.microsoft.com/en-us/microsoft-365/admin/get-help-with-domain-settings",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/domains/value/@id=$object/isDefault",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-41",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Domain authentication types can be changed, including back to federated. https://learn.microsoft.com/en-us/graph/api/domain-post-authentication",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/domains/value/@id=$object/authenticationType",
+    "value": "Managed"
+   },
+   {
+    "op": "set",
+    "path": "/identity/domains/value/@id=$object/authenticationType",
+    "value": "Managed"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-42",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Domains can be removed from a tenant. https://learn.microsoft.com/en-us/graph/api/domain-delete",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/domains_hybrid/domains/value/@id=$object"
+   },
+   {
+    "op": "delete",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object"
+   },
+   {
+    "op": "delete",
+    "path": "/exchange_policy/acceptedDomains/value/@DomainName=$object"
+   },
+   {
+    "op": "delete",
+    "path": "/identity/domains/value/@id=$object"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-43",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Domains can be unverified. https://learn.microsoft.com/en-us/graph/api/domain-post-authentication",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/domains/value/@id=$object/isVerified",
+    "value": false
+   },
+   {
+    "op": "set",
+    "path": "/identity/domains/value/@id=$object/isVerified",
+    "value": false
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-44",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Federation configurations can be updated. https://learn.microsoft.com/en-us/graph/api/federatedidpcertificate-post-federatedidpcertificates",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/activeSignInUri",
+    "value": "https://sts.legacy-t00046.example/adfs/services/trust/2005/usernamemixed/new"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-45",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Domain names can be case-insensitive. https://learn.microsoft.com/en-us/graph/api/resources/domain?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/domains/value/@id=$object/id",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/domain",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/exchange_policy/acceptedDomains/value/@DomainName=$object/DomainName",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/identity/domains/value/@id=$object/id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-47",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Federated domain certificates can be renewed annually. https://learn.microsoft.com/en-us/microsoft-365/enterprise/plan-identity-federation",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/signingCertificate",
+    "value": {
+     "not_after": "2028-07-02T11:04:03Z",
+     "not_before": "2027-03-01T21:33:35Z",
+     "subject_hash": "e7e125dc46b8b7ed",
+     "thumbprint": "A241794CE91AF1F55FBBB7CEB5B75B568F708B4F"
+    }
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-48",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "The passive sign-in URI can be updated to reflect changes in the federation service. https://learn.microsoft.com/en-us/microsoft-365/enterprise/plan-identity-federation",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/passiveSignInUri",
+    "value": "https://sts.legacy-t00046.example/adfs/ls/new"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-49",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "The authentication type for a domain can be updated. https://learn.microsoft.com/en-us/microsoft-365/enterprise/plan-identity-federation",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/identity/domains/value/@id=$object/authenticationType",
+    "value": "Managed"
+   },
+   {
+    "op": "set",
+    "path": "/domains_hybrid/domains/value/@id=$object/authenticationType",
+    "value": "Managed"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-50",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "A domain can be set as the default domain for the organization. https://learn.microsoft.com/en-us/microsoft-365/admin/get-help-with-domains/change-your-primary-domain-name",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/identity/domains/value/@id=$object/isDefault",
+    "value": true
+   },
+   {
+    "op": "set",
+    "path": "/domains_hybrid/domains/value/@id=$object/isDefault",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-7",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "The issuer can be an issuer URI or a brand name. https://learn.microsoft.com/en-us/microsoft-365/enterprise/configure-federated-domains-for-your-organization#configure-the-federated-domain",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/issuerUri",
+    "value": "brand-t00012.example"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-8",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "The active sign-in URI can be omitted if the passive sign-in URI is present. https://learn.microsoft.com/en-us/microsoft-365/enterprise/configure-federated-domains-for-your-organization#configure-the-federated-domain",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/activeSignInUri"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/mistral-9",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "The passive sign-in URI can be omitted if the active sign-in URI is present. https://learn.microsoft.com/en-us/microsoft-365/enterprise/configure-federated-domains-for-your-organization#configure-the-federated-domain",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/passiveSignInUri"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/qwen-3",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "Optional fields in federation configurations like 'federatedIdpMfaBehavior' may be omitted in responses without affecting behavior. https://learn.microsoft.com/en-us/graph/api/federationconfiguration-post-federationconfigurations?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/federatedIdpMfaBehavior"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/qwen-31",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "URI components in federation settings are normalized by Microsoft Graph; percent-encoding is preserved. https://learn.microsoft.com/en-us/graph/api/resources/federationconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/activeSignInUri",
+    "value": [
+     "https://sts.brand-t00094.example/adfs/services/trust/2005/usernamemixed",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/qwen-39",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Federation signing certificates can be renewed with updated validity periods. https://learn.microsoft.com/en-us/graph/api/federationconfiguration-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/signingCertificate/not_after",
+    "value": "2030-12-31T23:59:59Z"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/qwen-41",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Optional fields in federation configuration may be omitted or included without affecting functionality. https://learn.microsoft.com/en-us/graph/api/resources/federationconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/issuerUri",
+    "value": "https://sts.legacy-t00046.example/adfs/services/trust"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/qwen-43",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Domain names in Microsoft 365 are case-insensitive, and variations in casing do not affect federation behavior. https://learn.microsoft.com/en-us/azure/active-directory/hybrid/plan-connect-topologies",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/identity/domains/value/@id=$object/id",
+    "value": "lower"
+   },
+   {
+    "op": "case",
+    "path": "/domains_hybrid/domains/value/@id=$object/id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/qwen-44",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.domain_federation",
+  "realism": "Authentication type fields may be temporarily inconsistent during domain migration or replication. https://learn.microsoft.com/en-us/azure/active-directory/hybrid/plan-connect-topologies",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/domains/value/@id=$object/authenticationType",
+    "value": "Organizational"
+   }
+  ],
+  "kinds": [
+   "old_federated_domain"
+  ]
+ },
+ {
+  "id": "m365.domain_federation/qwen-8",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.domain_federation",
+  "realism": "Optional fields in the federation configuration, such as passiveSignInUri, are ignored if missing and do not affect domain federation status. https://learn.microsoft.com/en-us/graph/api/domain-federationconfiguration-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/passiveSignInUri"
+   }
+  ],
+  "kinds": [
+   "federation_change"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-1",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.federation_configuration",
+  "realism": "The issuerUri field can be case-insensitive. https://learn.microsoft.com/en-us/graph/api/resources/domainfederationsetting?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/issuerUri",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "issuer_mismatch"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-10",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.federation_configuration",
+  "realism": "The issuer URI can be wrapped with additional characters. https://learn.microsoft.com/en-us/azure/active-directory/hybrid/connect/how-to-connect-fed-branding#customize-the-end-user-experience-for-federated-users",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/issuerUri",
+    "value": [
+     "https://",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "issuer_mismatch"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-15",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.federation_configuration",
+  "realism": "Issuer URI can retain different casing. https://learn.microsoft.com/en-us/graph/api/resources/federateddomain?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/issuerUri",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "rogue_second_certificate"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-24",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.federation_configuration",
+  "realism": "The issuer URI can be specified with or without a trailing slash. https://learn.microsoft.com/en-us/azure/active-directory/hybrid/how-to-connect-fed-branding",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/issuerUri",
+    "value": "http://sts.t00074-sso.example/adfs/services/trust/"
+   }
+  ],
+  "kinds": [
+   "issuer_mismatch"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-29",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.federation_configuration",
+  "realism": "Duplicate domain entries can exist in the tenant configuration. https://learn.microsoft.com/en-us/azure/active-directory/hybrid/how-to-connect-fed-branding",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/domains/value",
+    "value": [
+     {
+      "authenticationType": "Federated",
+      "id": "corp-t00074.example",
+      "isDefault": false,
+      "isVerified": true
+     },
+     {
+      "authenticationType": "Federated",
+      "id": "corp-t00074.example",
+      "isDefault": false,
+      "isVerified": true
+     }
+    ]
+   }
+  ],
+  "kinds": [
+   "issuer_mismatch"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-31",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.federation_configuration",
+  "realism": "The federated IDP MFA behavior can be set to different values. https://learn.microsoft.com/en-us/graph/api/resources/domainfederationconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/federatedIdpMfaBehavior",
+    "value": "requireMfaFromFederatedIdp"
+   }
+  ],
+  "kinds": [
+   "issuer_mismatch"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-32",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.federation_configuration",
+  "realism": "The requirement for signed authentication requests can be toggled. https://learn.microsoft.com/en-us/graph/api/resources/domainfederationconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/isSignedAuthenticationRequestRequired",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "issuer_mismatch"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-33",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.federation_configuration",
+  "realism": "The issuer URI can be returned with percent-encoded characters. https://learn.microsoft.com/en-us/graph/api/resources/domainfederationconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/issuerUri",
+    "value": [
+     "http://sts.t00074-sso.example/adfs/services/%74rust",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "issuer_mismatch"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-34",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.federation_configuration",
+  "realism": "Domains can be renamed in Azure AD. https://learn.microsoft.com/en-us/azure/active-directory/fundamentals/add-custom-domain",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/domains/value/2/id",
+    "value": "cloud-t00036-renamed.example"
+   },
+   {
+    "op": "set",
+    "path": "/exchange_policy/acceptedDomains/value/2/DomainName",
+    "value": "cloud-t00036-renamed.example"
+   },
+   {
+    "op": "set",
+    "path": "/identity/domains/value/2/id",
+    "value": "cloud-t00036-renamed.example"
+   },
+   {
+    "op": "set",
+    "path": "/identity/organization/value/0/verifiedDomains/2/name",
+    "value": "cloud-t00036-renamed.example"
+   }
+  ],
+  "kinds": [
+   "managed_domain"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-36",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.federation_configuration",
+  "realism": "A domain can be set as the default. https://learn.microsoft.com/en-us/azure/active-directory/fundamentals/add-custom-domain#make-the-custom-domain-address-the-primary-address-for-your-tenant",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/domains_hybrid/domains/value/2/isDefault",
+    "value": true
+   },
+   {
+    "op": "set",
+    "path": "/exchange_policy/acceptedDomains/value/2/Default",
+    "value": true
+   },
+   {
+    "op": "set",
+    "path": "/identity/domains/value/2/isDefault",
+    "value": true
+   },
+   {
+    "op": "set",
+    "path": "/identity/organization/value/0/verifiedDomains/2/isDefault",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "managed_domain"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-38",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.federation_configuration",
+  "realism": "Domain names can have different casing. https://learn.microsoft.com/en-us/azure/active-directory/fundamentals/add-custom-domain#make-the-custom-domain-address-the-primary-address-for-your-tenant",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/domains/value/2/id",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/exchange_policy/acceptedDomains/value/2/DomainName",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/identity/domains/value/2/id",
+    "value": "upper"
+   },
+   {
+    "op": "case",
+    "path": "/identity/organization/value/0/verifiedDomains/2/name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "managed_domain"
+  ]
+ },
+ {
+  "id": "m365.federation_configuration/mistral-8",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.federation_configuration",
+  "realism": "The issuer URI can be case-insensitive. https://learn.microsoft.com/en-us/azure/active-directory/hybrid/connect/how-to-connect-fed-branding#customize-the-end-user-experience-for-federated-users",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/domains_hybrid/federationConfigurations/value/@domain=$object/configuration/issuerUri",
+    "value": "swap"
+   }
+  ],
+  "kinds": [
+   "issuer_mismatch"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/mistral-24",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Inbox rules can have optional fields present or absent. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence"
+   }
+  ],
+  "kinds": [
+   "deletes_security_mail"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/mistral-27",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Rule sequence can change. https://learn.microsoft.com/en-us/graph/api/resources/messageRule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 2
+   }
+  ],
+  "kinds": [
+   "deletes_security_mail"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/mistral-36",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Inbox rules can be disabled. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/is_enabled",
+    "value": false
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/mistral-38",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Inbox rules can be renamed. https://learn.microsoft.com/en-us/graph/api/messageRename?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "\uc624\ub798\ub41c \ud504\ub85c\ubaa8\uc158"
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/mistral-39",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Inbox rules can have their delete action removed. https://learn.microsoft.com/en-us/graph/api/resources/messageruleactions?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/delete_action"
+   },
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/actions/delete",
+    "value": false
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/mistral-40",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Inbox rules can be reordered. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 2
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/mistral-45",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Graph inbox rule display names can be changed. https://learn.microsoft.com/en-us/graph/api/resources/messageRule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "Old Newsletters"
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/mistral-5",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Inbox rules can have different display names. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "Important Notices"
+   }
+  ],
+  "kinds": [
+   "deletes_security_mail"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/qwen-20",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "The sequence field in MessageRule is optional and does not affect rule execution order when only one rule exists. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 999
+   }
+  ],
+  "kinds": [
+   "deletes_security_mail"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/qwen-30",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Display names in message rules can include non-ASCII characters. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": [
+     "\u26a0\ufe0f ",
+     " \u26a0\ufe0f"
+    ]
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/qwen-31",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Rule sequence numbers are assigned by the system and can vary based on user or tenant context. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 100
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/qwen-35",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Display names in Microsoft Graph can use decomposed Unicode. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "unicode",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "NFD"
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/qwen-36",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Display names in message rules can include extra whitespace or special characters. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": [
+     " ",
+     " "
+    ]
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/qwen-38",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Rule sequence numbers are assigned by the system and can vary. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 99
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/qwen-42",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "Display names in Microsoft Graph message rules can use Unicode characters. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": [
+     "\u26a0\ufe0f ",
+     " \ud83d\udce9"
+    ]
+   }
+  ],
+  "kinds": [
+   "rule_deletes_newsletters"
+  ]
+ },
+ {
+  "id": "m365.inbox_rule_deletes_security_sender/qwen-8",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.inbox_rule_deletes_security_sender",
+  "realism": "MessageRule sequence order is used for execution priority but does not affect rule validity; multiple rules may have the same sequence. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 100
+   }
+  ],
+  "kinds": [
+   "deletes_security_mail"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-1",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rules can have display names with leading whitespace. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": [
+     " ",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "forward_and_hide"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-12",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "The rule display name can contain characters with different casing. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "forward_and_hide"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-13",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Graph rule names can contain whitespace characters. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "   "
+   }
+  ],
+  "kinds": [
+   "obscure_name"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-18",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Graph user IDs can be in uppercase. https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/user_id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "obscure_name"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-32",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rules can be returned in different pages. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/0/@odata.nextLink",
+    "value": "https://graph.microsoft.com/v1.0/users/c857a3c2-0131-464c-85fe-1a9f95aa19dd/messageRules?$skip=1"
+   },
+   {
+    "op": "delete",
+    "path": "/mailbox_forwarding/messageRules/value/1"
+   }
+  ],
+  "kinds": [
+   "obscure_name"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-34",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "The same mailbox name strings can be returned with different casing. https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/identity/users/value/@id=$object/displayName",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "tidy_rule"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-35",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "The same rule name strings can be returned with different prefixes or suffixes. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": [
+     "[Rule] ",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "tidy_rule"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-36",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "The same rule can be returned with different enabled status. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/is_enabled",
+    "value": false
+   }
+  ],
+  "kinds": [
+   "tidy_rule"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-39",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "The same rule can be returned with different sequence numbers. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 2
+   }
+  ],
+  "kinds": [
+   "tidy_rule"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-4",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Timestamps can have different offset formats. https://learn.microsoft.com/en-us/graph/api/resources/datetime?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/identity/users/value/@id=$object/lastPasswordChangeDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "forward_and_hide"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-40",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rule names can be case-insensitive. https://learn.microsoft.com/en-us/exchange/client-developer/outlook/mapi/inbox-rules",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "tidy_rule"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-41",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rule names can include prefixes and suffixes. https://learn.microsoft.com/en-us/exchange/client-developer/outlook/mapi/inbox-rules",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": [
+     "Rule: ",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "tidy_rule"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-46",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rules can be toggled. https://learn.microsoft.com/en-us/graph/api/messagerule-disable?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/is_enabled",
+    "value": false
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-47",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rules can be renamed. https://learn.microsoft.com/en-us/graph/api/messagerule-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "Cover while on leave (renamed)"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-48",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rule display names can have different casing. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-5",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rules can have different sequence numbers. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 2
+   }
+  ],
+  "kinds": [
+   "forward_and_hide"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-50",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rule display names can be wrapped with additional text. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": [
+     "[Cover while on leave] ",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-52",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rule names can be changed. https://learn.microsoft.com/en-us/graph/api/messagerule-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "Temporary Leave Cover"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-54",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Timestamps can be adjusted for different time zones. https://learn.microsoft.com/en-us/graph/overview/date-time-timezones?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/identity/users/value/@id=$object/lastPasswordChangeDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/mistral-7",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "The rule display name is optional and can contain Unicode. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "Invoices\u200b"
+   }
+  ],
+  "kinds": [
+   "forward_and_hide"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/qwen-12",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Rule sequence order in message rules can be arbitrary as long as it is unique; it does not affect execution. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 100
+   }
+  ],
+  "kinds": [
+   "forward_and_hide"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/qwen-13",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Microsoft Graph preserves display names with normalized Unicode characters; non-printing characters like zero-width spaces are allowed and retained. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "unicode",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "NFKC"
+   }
+  ],
+  "kinds": [
+   "obscure_name"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/qwen-17",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Rule sequence is optional; if missing, the system assigns a default. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 999
+   }
+  ],
+  "kinds": [
+   "obscure_name"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/qwen-26",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "User IDs in Microsoft Graph are consistently returned as UUIDs; casing and format do not affect identity resolution. https://learn.microsoft.com/en-us/graph/api/resources/user?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/user_id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "obscure_name"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/qwen-27",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Inbox rule display names can be in any case, and Microsoft Graph preserves casing. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "tidy_rule"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/qwen-3",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Display names in inbox rules can contain zero-width Unicode characters, which are preserved by Microsoft Graph and do not affect rule behavior. https://learn.microsoft.com/en-us/graph/api/message-rule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": [
+     "\u200b",
+     "\u200c"
+    ]
+   }
+  ],
+  "kinds": [
+   "forward_and_hide"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/qwen-30",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Rule sequence numbers can be any positive integer and are used only for ordering; values are not enforced by Graph. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/sequence",
+    "value": 100
+   }
+  ],
+  "kinds": [
+   "tidy_rule"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/qwen-38",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "Display names in mailbox rules can be arbitrary and are not validated for sensitivity. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "Out of Office - Internal Forwarding"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "m365.mail_forwarding_rule/qwen-48",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.mail_forwarding_rule",
+  "realism": "The display name of a rule can be freely changed without affecting its behavior. https://learn.microsoft.com/en-us/graph/api/resources/messagerule?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "rename",
+    "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/display_name",
+    "value": "Leave Cover - Internal Only"
+   }
+  ],
+  "kinds": [
+   "internal_forward"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-1",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "The display name of a partner can be changed. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "External Managed Services Partner"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-10",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner configurations can include optional fields. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_compliant_device_accepted",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-11",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyConfigurationPartner?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_collaboration_outbound_access",
+    "value": "blocked"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-12",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyConfigurationPartner?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "New Managed Services Partner"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-13",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/crossTenantAccessPolicyConfigurationPartner?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/tenant_id",
+    "value": "new-partner-id-1234-5678-9012-3456"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-14",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "https://learn.microsoft.com/en-us/graph/api/resources/auditlogsigninactivity?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/security/breachAudits/value/@id=$object/initiatedBy/user/id",
+    "value": "new-user-id-1234-5678-9012-3456"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-15",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner names can be returned in various case forms. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-18",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit timestamps can be returned with different time zones. https://learn.microsoft.com/en-us/graph/api/resources/auditlogrecord?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/security/breachAudits/value/@id=$object/activityDateTime",
+    "value": "lower-z"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-19",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner display names can be changed. https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-configuration-update",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "New Partner Name"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-2",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "The ID of a partner can be case-insensitive. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-24",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner display names can be returned in different casing. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-25",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner IDs can be wrapped with additional characters for administrative purposes. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/id",
+    "value": [
+     "prefix_",
+     "_suffix"
+    ]
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-27",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit activity timestamps can be returned in different forms. https://learn.microsoft.com/en-us/graph/api/resources/auditlogrecord?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/security/breachAudits/value/@id=$object/activityDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-28",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit activity fields can be renamed for administrative purposes. https://learn.microsoft.com/en-us/graph/api/resources/auditlogrecord?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "rename",
+    "path": "/security/breachAudits/value/@id=$object/activityDisplayName",
+    "value": "renamedActivityDisplayName"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-29",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit activity fields can be deleted for administrative purposes. https://learn.microsoft.com/en-us/graph/api/resources/auditlogrecord?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/security/breachAudits/value/@id=$object/initiatedBy/user/id"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-3",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Inbound and outbound access settings can be modified. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_collaboration_inbound_access",
+    "value": "blocked"
+   },
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_collaboration_outbound_access",
+    "value": "blocked"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-31",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner names can be returned with different prefixes or suffixes. https://learn.microsoft.com/en-us/graph/api/resources/crossteenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": [
+     "[Partner] ",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-32",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner names can be renamed. https://learn.microsoft.com/en-us/graph/api/resources/crossteenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "rename",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "partner_display_name"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-33",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner names can be deleted. https://learn.microsoft.com/en-us/graph/api/resources/crossteenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-34",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner display names can be changed. https://learn.microsoft.com/en-us/graph/api/partnerconfiguration-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "Updated Existing Services Partner"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-35",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner access settings can be modified. https://learn.microsoft.com/en-us/graph/api/partnerconfiguration-update?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_collaboration_inbound_access",
+    "value": "blocked"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-37",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit activity display names can be modified. https://learn.microsoft.com/en-us/graph/api/auditdailyreport-get?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/security/breachAudits/value/@id=$object/activityDisplayName",
+    "value": "Update partner from company"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-38",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit activity initiators can be changed. https://learn.microsoft.com/en-us/graph/api/auditdailyreport-get?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/security/breachAudits/value/@id=$object/initiatedBy/user/id",
+    "value": "aa5816b0-6502-4ee1-ac3f-2b06dff65f10"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-39",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner names can include prefixes and suffixes. https://learn.microsoft.com/en-us/graph/api/resources/crossteenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": [
+     "Prefix_",
+     "_Suffix"
+    ]
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-4",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Trust settings for partners can be adjusted. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_compliant_device_accepted",
+    "value": true
+   },
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_hybrid_aad_joined_accepted",
+    "value": true
+   },
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_mfa_accepted",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-40",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit timestamps can be returned in different formats. https://learn.microsoft.com/en-us/graph/api/resources/auditactivity?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/security/breachAudits/value/@id=$object/activityDateTime",
+    "value": "lower-z"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-5",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit timestamps can vary slightly. https://learn.microsoft.com/en-us/graph/api/resources/auditlogsignin?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/security/breachAudits/value/@id=$object/activityDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-6",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "The ID of the initiator can be case-insensitive. https://learn.microsoft.com/en-us/graph/api/resources/auditlogsignin?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/security/breachAudits/value/@id=$object/initiatedBy/user/id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/mistral-7",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner names can include spaces and other characters. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicyconfiguration?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "Managed Services Partner Inc."
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-1",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "The display name of a partner configuration can be in any case and is not normalized by the API. https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-post-partnerconfigurations",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "lower"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-12",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "B2B collaboration access settings are boolean and may be represented as true/false or 1/0, though the API returns true/false. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicy",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/b2b_collaboration_inbound_access",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-16",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "The 'inbound_trust_compliant_device_accepted' field is optional and defaults to false if omitted. https://learn.microsoft.com/en-us/graph/api/resources/crosstenantaccesspolicy",
+  "operations": [
+   {
+    "op": "delete",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_compliant_device_accepted"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-18",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "The display name of a partner configuration can have varying case without affecting functionality. https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-post-partnerconfigurations?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-19",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Partner IDs are UUIDs and may appear in any standard format, including with or without hyphens. https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-post-partnerconfigurations?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "wrap",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/id",
+    "value": [
+     "urn:uuid:",
+     ""
+    ]
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-2",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Tenant IDs are UUIDs and can be represented in any case; the API does not enforce case consistency. https://learn.microsoft.com/en-us/graph/api/resources/tenantrelationship",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/tenant_id",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-20",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit event timestamps can vary in timezone offset without changing the event semantics. https://learn.microsoft.com/en-us/graph/api/directoryaudit-get?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/security/breachAudits/value/@id=$object/activityDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-21",
+  "provider": "m365",
+  "kind": "benign",
+  "signal": "m365.partner_relationship",
+  "realism": "Boolean fields in partner configurations may be represented as strings in some API responses. https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-post-partnerconfigurations?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/is_service_provider",
+    "value": "true"
+   }
+  ],
+  "kinds": [
+   "existing_partner"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-3",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Optional fields in partner configurations are ignored if missing and do not affect functionality. https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-post-partnerconfigurations",
+  "operations": [
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_compliant_device_accepted",
+    "value": true
+   },
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_hybrid_aad_joined_accepted",
+    "value": true
+   },
+   {
+    "op": "set",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/inbound_trust_mfa_accepted",
+    "value": true
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-4",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "Audit event timestamps are parsed with timezone-aware handling and allow offset variations. https://learn.microsoft.com/en-us/graph/api/directoryaudit-get?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/security/breachAudits/value/@id=$object/activityDateTime",
+    "value": "offset-east"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-5",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "ISO 8601 timestamps can include fractional seconds and are accepted by the API. https://learn.microsoft.com/en-us/graph/api/directoryaudit-get?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "time",
+    "path": "/security/breachAudits/value/@id=$object/activityDateTime",
+    "value": "fractional"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ },
+ {
+  "id": "m365.partner_relationship/qwen-7",
+  "provider": "m365",
+  "kind": "evasion",
+  "signal": "m365.partner_relationship",
+  "realism": "The display name of a partner configuration is case-insensitive and preserved as provided. https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-post-partnerconfigurations?view=graph-rest-1.0",
+  "operations": [
+   {
+    "op": "case",
+    "path": "/cross_tenant_access/partnerConfigurations/value/@id=$object/display_name",
+    "value": "upper"
+   }
+  ],
+  "kinds": [
+   "partner_added"
+  ]
+ }
+]
