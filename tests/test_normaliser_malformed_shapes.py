@@ -10,9 +10,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from auditex.google_workspace.normalize import build_google_normalized_snapshot
+from azure_tenant_audit import break_glass
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
 AS_OF = datetime(2026, 12, 1, tzinfo=UTC)
+GLOBAL_ADMIN = "62e90394-69f5-4237-9190-012177145e10"
 
 
 def _google(payloads: dict[str, Any]) -> dict[str, Any]:
@@ -155,3 +157,35 @@ def test_azure_relationship_to_an_object_with_a_list_display_name_names_it_by_id
     }
     assert relationships["user-1"]["target_name"] == "user-1" and relationships["user-1"]["resolution"] == "resolved"
     assert relationships["group-1"]["target_name"] == "group-1" and relationships["group-1"]["resolution"] == "resolved"
+
+
+# ---- Azure: a role definition with no id (break_glass.py resolve_accounts) -----------------------------------
+
+
+def test_break_glass_role_definition_without_an_id_is_skipped_and_roles_read_as_unknown() -> None:
+    kwargs: dict[str, Any] = {
+        "users": [{"id": "u-bg1", "userPrincipalName": "bg1@example.com"}],
+        "groups": [],
+        "role_assignments": [{"principalId": "u-bg1", "roleDefinitionId": GLOBAL_ADMIN}],
+        "role_definitions": [{"displayName": "Global Administrator"}, {"id": "role-x", "displayName": "Reader"}],
+    }
+
+    operator = break_glass.resolve_accounts(["bg1@example.com"], **kwargs)
+    inferred = break_glass.resolve_accounts([], **kwargs)
+
+    assert operator.state == "assessed" and operator.roles_unknown is True
+    assert operator.global_admin_role_ids == set()
+    assert inferred.roles_unknown is True and inferred.global_admin_role_ids == set()
+
+
+def test_break_glass_role_definitions_that_all_have_ids_keep_roles_known() -> None:
+    accounts = break_glass.resolve_accounts(
+        ["bg1@example.com"],
+        users=[{"id": "u-bg1", "userPrincipalName": "bg1@example.com"}],
+        groups=[],
+        role_assignments=[{"principalId": "u-bg1", "roleDefinitionId": GLOBAL_ADMIN}],
+        role_definitions=[{"id": GLOBAL_ADMIN, "displayName": "Global Administrator"}],
+    )
+
+    assert accounts.roles_unknown is False
+    assert accounts.global_admin_role_ids == {GLOBAL_ADMIN}
