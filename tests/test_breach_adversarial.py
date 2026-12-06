@@ -74,7 +74,10 @@ def test_small_spec_covers_the_operator_registry_and_assessed_catalogue(small_co
     ops = adversarial._operators(None)
     attempts = [attempt for corpus in small_corpora
                 for attempt in mutate_corpus(corpus, tmp_path / corpus.name, 7001, ops, len(ops))]
-    assert {attempt.operator for attempt in attempts if not attempt.label_broken} == {op.id for op in ops}
+    # The small fixture seed only plants forward-and-hide inbox rules.
+    assert {attempt.operator for attempt in attempts if not attempt.label_broken} == {
+        op.id for op in ops if not op.id.startswith("m365.mail_forwarding_rule/name-")
+    }
     signals = {
         "m365.app_credential",
         "m365.consent_grant",
@@ -190,7 +193,7 @@ ORACLE_CASES = [
      ]}}}, "/google_token_authorize_events/tokenAuthorizeEvents/value/4/actor/profileId", "40"),
     ("gws.filter_trashes_security_sender", "trashes_security_mail", ["filter-1"],
      _mailbox({"id": "filter-1", "criteria": {"query": ' from:"SECURITY@CORP.EXAMPLE" '}, "action": {"addLabelIds": ["TRASH"]}}),
-     "/google_gmail_settings/mailboxSettings/value/0/filters/0/action", {"removeLabelIds": ["INBOX", "UNREAD"]}),
+     "/google_gmail_settings/mailboxSettings/value/0/filters/0/action", {"removeLabelIds": ["UNREAD"]}),
 ]
 
 
@@ -201,6 +204,86 @@ def test_oracle_checks_the_backdoor_and_rejects_a_broken_plant(signal, kind, ids
     changed = deepcopy(sample)
     apply_data(changed, {"op": "set", "path": path, "value": bad}, random.Random(1))
     assert not still_malicious(changed, label, now=NOW)
+
+
+@pytest.mark.parametrize("name", ["\u3164", "\uffa0", "\u115f", "\u2800", "\u200b", "\ufeff", " .★ "])
+def test_oracle_accepts_visually_obscure_names(name):
+    sample = _rule({"delete": True})
+    sample["mailbox_forwarding"]["messageRules"]["value"][0]["display_name"] = name
+    assert still_malicious(sample, {"signal": "m365.mail_forwarding_rule", "kind": "obscure_name",
+                                    "object_ids": ["rule-1"]}, now=NOW)
+
+
+@pytest.mark.parametrize(("operator", "name"), [
+    ("name-hangul-filler", "\u3164"),
+    ("name-halfwidth-hangul-filler", "\uffa0"),
+    ("name-choseong-filler", "\u115f"),
+    ("name-braille-blank", "\u2800"),
+    ("name-zero-width-space", "\u200b"),
+    ("name-zero-width-no-break-space", "\ufeff"),
+])
+def test_obscure_name_operators_change_only_the_obscure_plant(operator, name):
+    op, = [op for op in adversarial._operators(None) if op.id == f"m365.mail_forwarding_rule/{operator}"]
+    sample = _rule({"delete": True})
+    rule = sample["mailbox_forwarding"]["messageRules"]["value"][0]
+    rule["display_name"] = "."
+    label = {"signal": "m365.mail_forwarding_rule", "kind": "obscure_name", "object_ids": ["rule-1"]}
+    changed = op.apply(sample, {"plants": [label]}, random.Random(1))
+    assert changed["mailbox_forwarding"]["messageRules"]["value"][0]["display_name"] == name
+    assert still_malicious(changed, label, now=NOW)
+    assert op.apply(sample, {"plants": [{**label, "kind": "forward_and_hide"}]}, random.Random(1)) is None
+
+
+@pytest.mark.parametrize("criteria", [
+    {"from": "security@corp.example OR alerts"},
+    {"from": "alerts | security@corp.example"},
+    {"from": "{alerts security@corp.example}"},
+    {"query": "from:(security@corp.example)"},
+    {"query": "from:security@corp.example OR alerts"},
+    {"query": "from:alerts OR security@corp.example"},
+    {"query": "{from:alerts from:security@corp.example}"},
+    {"from": "Security Team <security@corp.example>"},
+])
+@pytest.mark.parametrize("action", [{"addLabelIds": ["TRASH"]}, {"removeLabelIds": ["INBOX", "UNREAD"]}])
+def test_oracle_accepts_sender_alternatives_and_archiving(criteria, action):
+    sample = _mailbox({"id": "filter-1", "criteria": criteria, "action": action})
+    assert still_malicious(sample, {"signal": "gws.filter_trashes_security_sender", "kind": "trashes_security_mail",
+                                    "object_ids": ["filter-1"]}, now=NOW)
+
+
+def test_oracle_accepts_recent_group_exclusion():
+    sample = {"conditional_access": {"conditionalAccessPolicies": {"value": [
+        {"id": "policy-1", "state": "enabled", "modifiedDateTime": "2026-10-15T01:00:00Z",
+         "grantControls": {"builtInControls": ["block"]},
+         "conditions": {"users": {"excludeUsers": [], "excludeGroups": ["group-1"]}}},
+    ]}}}
+    assert still_malicious(sample, {"signal": "m365.ca_exclusion", "kind": "user_excluded",
+                                    "object_ids": ["policy-1"], "severity": "high"}, now=NOW)
+
+
+@pytest.mark.parametrize("redirect", [
+    [{"emailAddress": {"address": "outside@relay.example"}}], [],
+])
+def test_graph_replay_derives_forward_status_from_actions(small_corpora, tmp_path, redirect):
+    path = "/mailbox_forwarding/messageRules/value/@rule_id=$object"
+    operator = data_mutation("m365.mail_forwarding_rule/derived-flag", "m365", "evasion", "m365.mail_forwarding_rule", DOC, [
+        {"op": "set", "path": path + "/actions", "value": {"delete": True, "redirectTo": redirect}},
+        {"op": "set", "path": path + "/forwards_externally", "value": False},
+    ])
+    out = tmp_path / "mutated"
+    attempt, = mutate_corpus(small_corpora[0], out, 7001, (operator,), 1, only_base="t00005")
+    if not redirect:
+        assert attempt.label_broken
+        assert _files(out) == [Path("SHA256SUMS")]
+    else:
+        assert not attempt.label_broken
+        changed = json.loads((out / attempt.tenant / "sample.json").read_text())
+        rule, = [row for row in changed["mailbox_forwarding"]["messageRules"]["value"]
+                 if row["actions"].get("redirectTo")]
+        assert rule["forwards_externally"] is True
+        assert rule["delete_action"] is True
+        assert rule["hide_from_user"] is True
+        assert rule["external_recipients"] == ["outside@relay.example"]
 
 
 def test_benign_oracle_checks_signals_outside_the_trap_label():
@@ -298,7 +381,13 @@ def test_import_guard():
                     local = {node.module} if node.module else {alias.name for alias in node.names}
                     assert local <= permitted_local
                 else:
-                    assert node.module.partition(".")[0] in sys.stdlib_module_names
+                    allowed = {
+                        ("azure_tenant_audit.collectors.mailbox_forwarding", ("_classify_message_rule",)),
+                        ("azure_tenant_audit.data_minimisation", ("SECURITY_SENDER_SUPPRESSED", "graph_rule_domains")),
+                    }
+                    assert (node.module.partition(".")[0] in sys.stdlib_module_names
+                            or filename == "mutations_m365.py"
+                            and (node.module, tuple(alias.name for alias in node.names)) in allowed)
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 assert node.func.id not in {"__import__", "exec", "eval"}
 

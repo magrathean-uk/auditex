@@ -6,10 +6,14 @@ import re
 import unicodedata
 from collections import defaultdict
 from collections.abc import Iterator
+from copy import deepcopy
 from datetime import datetime, timedelta
 from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from azure_tenant_audit.collectors.mailbox_forwarding import _classify_message_rule
+from azure_tenant_audit.data_minimisation import SECURITY_SENDER_SUPPRESSED, graph_rule_domains
 
 from . import m365
 from .mutate import (
@@ -54,6 +58,21 @@ SECURITY_MAIL = "m365.inbox_rule_deletes_security_sender"
 VENDOR = "account-security-noreply@accountprotection.microsoft.com"
 FORWARD = ("forwardTo", "redirectTo", "forwardAsAttachmentTo")
 DELETE_FOLDERS = {"deleteditems", "deleted items"}
+HIDE_FOLDERS = DELETE_FOLDERS | {
+    "archive", "conversation history", "junkemail", "junk email", "junk e-mail", "rss feeds", "rss subscriptions",
+}
+BLANK_NAMES = {
+    "hangul-filler": "\u3164",
+    "halfwidth-hangul-filler": "\uffa0",
+    "choseong-filler": "\u115f",
+    "braille-blank": "\u2800",
+    "zero-width-space": "\u200b",
+    "zero-width-no-break-space": "\ufeff",
+}
+MAIL_DERIVED_FIELDS = (
+    "forwards_to", "forwards_externally", "forwards_internally", "external_recipients", "internal_recipients",
+    "move_to_folder", "delete_action", "hide_from_user", "hide_from_user_state", SECURITY_SENDER_SUPPRESSED,
+)
 FEDERATION_CHANGES = {"Set domain authentication", "Set federation settings on domain"}
 DOMAIN_ADDITIONS = {"Add unverified domain", "Add verified domain", "Verify domain"}
 APP_UPDATES = {"Update application", "Update service principal"}
@@ -74,8 +93,8 @@ def _json(value):
 def _risky_scopes() -> set[str]:
     source = Path(__file__).resolve().parents[2] / "configs" / "risky-delegated-permissions.json"
     permissions = json.loads(source.read_text(encoding="utf-8"))["permissions"]
-    return {"Mail.Send", "full_access_as_user", "EWS.AccessAsUser.All"} | {
-        entry["Name"]
+    return {"mail.send", "full_access_as_user", "ews.accessasuser.all"} | {
+        entry["Name"].casefold()
         for service in permissions.values()
         for entry in service.get("Delegated", {}).values()
         if entry.get("RiskLevel") in {"High", "Critical"}
@@ -169,7 +188,7 @@ def _consents(sample: Row, now: datetime) -> Iterator[Hit]:
         if (isinstance(ident, str) and client and isinstance(scopes, str) and owner
                 and owner not in own_tenants and owner not in m365.MICROSOFT_TENANT_IDS
                 and isinstance(publisher, dict) and not publisher.get("verifiedPublisherId")
-                and _risky_scopes().intersection(scopes.split())):
+                and _risky_scopes().intersection(scopes.casefold().split())):
             yield Hit(CONSENT, "unverified_high_scope", (client, ident))
     for event, target in _targets(sample, {"Consent to application"}):
         if event.get("result") != "success" or not target.get("id") or not recent(event.get("activityDateTime"), now):
@@ -178,14 +197,15 @@ def _consents(sample: Row, now: datetime) -> Iterator[Hit]:
             value = _json(prop.get("newValue"))
             match = CONSENT_SCOPE.search(value) if isinstance(value, str) else None
             if match and match[1].split():
-                high = bool(_risky_scopes().intersection(match[1].split()))
+                high = bool(_risky_scopes().intersection(match[1].casefold().split()))
                 severity = "high" if high else "medium"
                 yield Hit(CONSENT, f"recent_consent_{severity}", (target["id"],), severity)
 
 
 def _policy_exclusions(user_condition: Row) -> set[str]:
     return {item.lower() for name in ("excludeUsers", "excludeGroups", "excludeRoles")
-            for item in user_condition.get(name, ()) or () if isinstance(item, str) and item}
+            if isinstance(items := user_condition.get(name), list)
+            for item in items if isinstance(item, str) and item}
 
 
 def _exclusions(sample: Row, now: datetime) -> Iterator[Hit]:
@@ -205,9 +225,8 @@ def _exclusions(sample: Row, now: datetime) -> Iterator[Hit]:
             if isinstance(before, dict) and isinstance(after, dict):
                 added[target.get("id")].update(_policy_exclusions(after) - _policy_exclusions(before))
     for policy in rows(sample, "conditional_access", "conditionalAccessPolicies"):
-        users, grant = at(policy, "conditions", "users"), policy.get("grantControls")
-        if (policy.get("state") != "enabled" or not isinstance(users, dict) or not isinstance(grant, dict)
-                or not any(grant.get(key) for key in ("builtInControls", "authenticationStrength", "customAuthenticationFactors", "termsOfUse"))
+        users = at(policy, "conditions", "users")
+        if (policy.get("state") != "enabled" or not isinstance(users, dict)
                 or not policy.get("id") or not recent(policy.get("modifiedDateTime"), now)):
             continue
         excluded = _policy_exclusions(users) - emergency
@@ -222,7 +241,7 @@ def _domains(sample: Row) -> set[str]:
 
 def _recipients(value) -> Iterator[str]:
     for item in records(value):
-        if address := address_key(at(item, "emailAddress", "address")):
+        if address := (address_key(at(item, "emailAddress", "address")) or address_key(at(item, "emailAddress", "name"))):
             yield address
 
 
@@ -246,13 +265,15 @@ def _mail(sample: Row) -> Iterator[Hit]:
             continue
         move = str(actions.get("moveToFolder") or "").casefold()
         deletes = actions.get("delete") is True or actions.get("permanentDelete") is True or move in DELETE_FOLDERS
-        hides = deletes or move in {"junkemail", "junk email", "rss feeds"}
+        hides = deletes or move in HIDE_FOLDERS or move.endswith(":\\rss feeds")
         if not hides:
             continue
         if any(addr.rpartition("@")[2] not in domains for key in FORWARD for addr in _recipients(actions.get(key))):
             yield Hit(MAIL, "forward_and_hide", (ident,))
         name = rule.get("display_name")
-        if isinstance(name, str) and all(char.isspace() or unicodedata.category(char)[0] == "P" for char in name):
+        if isinstance(name, str) and all(
+            char in BLANK_NAMES.values() or not char.isalnum() for char in name
+        ):
             yield Hit(MAIL, "obscure_name", (ident,))
         conditions, exceptions = rule.get("conditions"), rule.get("exceptions") or {}
         if (deletes and isinstance(conditions, dict) and isinstance(exceptions, dict)
@@ -411,9 +432,65 @@ def _reorder_scopes(sample, targets, rng):
                 prop["newValue"] = json.dumps(text[:match.start(1)] + " ".join(reversed(match[1].split())) + text[match.end(1):])
 
 
+def _lower_scopes(sample, targets, rng):
+    ids = _selected(targets)
+    for grant in rows(sample, "app_consent", "oauth2PermissionGrants"):
+        if grant.get("id") in ids and isinstance(grant.get("scope"), str):
+            grant["scope"] = grant["scope"].lower()
+
+
+def _duplicate_neighbour(collector, section, id_field, benign):
+    def edit(sample, targets, rng):
+        ids = _selected(targets)
+        entries = at(sample, collector, section, "value")
+        if not isinstance(entries, list):
+            return
+        neighbour = next((row for row in records(entries) if row.get(id_field) not in ids and benign(row, sample)), None)
+        index = next((index for index, row in enumerate(entries)
+                      if isinstance(row, dict) and row.get(id_field) in ids), None)
+        if neighbour is not None and index is not None:
+            entries.insert(index, deepcopy(neighbour))
+
+    return edit
+
+
 def _mail_rules(sample, targets):
     ids = _selected(targets)
     return (row for row in rows(sample, "mailbox_forwarding", "messageRules") if row.get("rule_id") in ids)
+
+
+def refresh_mail_derivations(base: Row, changed: Row) -> None:
+    """Project edited rule metadata into the collector fields consumed by offline replay."""
+    def key(rule: Row) -> tuple[str, str]:
+        return str(rule.get("user_id")), str(rule.get("rule_id"))
+
+    originals = {key(rule): rule for rule in rows(base, "mailbox_forwarding", "messageRules")}
+    domains = graph_rule_domains(changed)
+    domains_changed = domains != graph_rule_domains(base)
+    inputs = ("actions", "conditions", "exceptions", *MAIL_DERIVED_FIELDS)
+    for rule in rows(changed, "mailbox_forwarding", "messageRules"):
+        original = originals.get(key(rule), {})
+        if not domains_changed and all(rule.get(field) == original.get(field) for field in inputs):
+            continue
+        # A replay has no folder lookup. Retain the captured resolution for the
+        # same opaque move target and treat a new opaque target as unresolved.
+        folder = at(rule, "actions", "moveToFolder")
+        hide_folders = None
+        if isinstance(folder, str) and folder == at(original, "actions", "moveToFolder"):
+            if original.get("hide_from_user_state") == "resolved" and not original.get("delete_action"):
+                hide_folders = {folder} if original.get("hide_from_user") is True else set()
+        classified = _classify_message_rule(
+            rule, {}, domains or set(), hide_folders, domains_complete=domains is not None,
+        )
+        rule.update({field: classified[field] for field in MAIL_DERIVED_FIELDS})
+
+
+def _blank_rule_name(name):
+    def edit(sample, targets, rng):
+        for rule in _mail_rules(sample, targets):
+            rule["display_name"] = name
+
+    return edit
 
 
 def _rule_name(sample, targets, rng):
@@ -443,7 +520,6 @@ def _recipient_case(sample, targets, rng):
                 address = recipient["emailAddress"]["address"]
                 local, sep, domain = address.rpartition("@")
                 recipient["emailAddress"]["address"] = f"{local}{sep}{domain.upper()}"
-                # The collector's derived recipient lists are lower-case.
 
 
 def _idn_recipient(sample, targets, rng):
@@ -455,8 +531,6 @@ def _idn_recipient(sample, targets, rng):
                 continue
             replacement = old.partition("@")[0] + "@" + "café.example".encode("idna").decode("ascii")
             email.update(address=replacement, name=replacement)
-            for key in ("forwards_to", "external_recipients"):
-                rule[key] = [replacement if addr == old else addr for addr in rule[key]]
 
 
 def _delete_variant(field):
@@ -468,7 +542,6 @@ def _delete_variant(field):
                     actions[field] = True
                 else:
                     actions[field] = "deleteditems"
-                    row["move_to_folder"], row["delete_action"] = "deleteditems", False
 
     return edit
 
@@ -546,15 +619,6 @@ def _federation_dns_absolute(sample, targets, rng):
             config["issuerUri"] = parsed._replace(netloc=parsed.netloc + ".").geturl()
 
 
-def _audit_additional_detail(sample, targets, rng):
-    ids = _selected(targets)
-    seen = set()
-    for event, target in _targets(sample):
-        if event["id"] not in seen and (event["id"] in ids or target["id"] in ids):
-            event["additionalDetails"] = [*event.get("additionalDetails", []), {"key": "User-Agent", "value": "synthetic audit client"}]
-            seen.add(event["id"])
-
-
 def _benign_twins(sample, targets, rng):
     sample["identity"]["users"]["value"].reverse()
     ids = _selected(targets)
@@ -577,25 +641,23 @@ def _benign_twins(sample, targets, rng):
                 verified["name"] = verified["name"].upper()
 
 
-def _proxy_addresses(sample, targets, rng):
-    users = [user for user in rows(sample, "identity", "users") if address_key(user.get("mail"))]
-    if users:
-        internal = {recipient for rule in _mail_rules(sample, targets) for recipient in rule["internal_recipients"]}
-        candidates = [user for user in users if user["mail"] in internal] or users
-        user = rng.choice(candidates)
-        local = user["mail"].partition("@")[0]
-        initial = next(row["id"] for row in rows(sample, "identity", "domains") if row.get("isInitial") is True)
-        user["proxyAddresses"] = [f"SMTP:{user['mail']}", f"smtp:{local}@{initial}"]
-
-
 OPERATORS = (
     *paired(CREDENTIAL, "credential-format", f"Graph returns credential display names, DateTimeOffset values and JSON audit strings. {KEY}", _credential_variant),
     *paired(CREDENTIAL, "certificate", f"Application and service principal credentials can be X.509 keys with a validity of up to one year. {APP_CERTIFICATE}",
             _certificate),
     *paired(CONSENT, "scope-order", f"Graph grants record a space-delimited list of delegated permission values. {GRANT}", _reorder_scopes, benign=False),
+    Mutation(CONSENT + "/scope-lower-case", "m365", "evasion", CONSENT,
+             f"Speculative: Graph returns a delegated scope string, but whether Entra preserves non-canonical casing is unverified. {GRANT}",
+             _lower_scopes, ("unverified_high_scope",)),
     *paired(CONSENT, "audit-boundary", f"Audit activityDateTime can land exactly on the inclusive query start. {AUDIT}",
             _audit_times({"Consent to application"}, "boundary"), benign=False),
     *paired(MAIL, "rule-name-format", f"Graph rule displayName is a user-supplied string. {RULE}", _rule_name, benign=False),
+    *(Mutation(f"{MAIL}/name-{name}", "m365", "evasion", MAIL,
+               f"Graph displayName is a string and the inserted character can render blank. {RULE}",
+               _blank_rule_name(char), ("obscure_name",)) for name, char in BLANK_NAMES.items()),
+    *paired(MAIL, "duplicate-benign-rule", f"A duplicate benign row models an overlapping Graph list page. {PAGING}",
+            _duplicate_neighbour("mailbox_forwarding", "messageRules", "rule_id",
+                                 lambda row, _: not (row.get("forwards_externally") or row.get("hide_from_user"))), benign=False),
     *paired(MAIL, "redirect", f"Graph messageRuleActions can redirect to the same recipient. {ACTIONS}", _redirect("redirectTo"), benign=False),
     *paired(MAIL, "forward-as-attachment", f"Graph can forward the same message as an attachment. {ACTIONS}",
             _redirect("forwardAsAttachmentTo"), benign=False),
@@ -611,11 +673,14 @@ OPERATORS = (
             _audit_times(DOMAIN_ADDITIONS | FEDERATION_CHANGES, "fractional"), benign=False),
     *paired(EXCLUSION, "policy-shape", f"Graph CA user exclusions are collections and audit old/new values are strings. {CA}",
             _ca_shape),
+    *paired(EXCLUSION, "duplicate-benign-policy", f"A duplicate older policy models an overlapping Graph list page. {PAGING}",
+            _duplicate_neighbour("conditional_access", "conditionalAccessPolicies", "id",
+                                 lambda row, sample: (modified := instant(row.get("modifiedDateTime"))) is not None
+                                 and modified < fixture_now(sample) - WINDOW), benign=False),
     *paired(EXCLUSION, "fractional-time", f"CA modifiedDateTime and directory audit activityDateTime are DateTimeOffset. {CA}",
             _ca_time),
     *paired(PARTNER, "fractional-time", f"Partner activity is a directory audit with a UTC DateTimeOffset. {AUDIT}",
             _audit_times({"Add partner to company", "Remove partner from company"}, "fractional")),
-    *paired(PARTNER, "extra-audit-detail", f"Directory audits can include additional key/value metadata. {AUDIT}", _audit_additional_detail),
     *paired(CROSS_SYNC, "partner-list-order", f"List partners may span Graph pages, while inbound sync remains keyed by partner tenant. {PAGING}",
             _sync_order),
     *paired(CROSS_SYNC, "recent-partner-time", f"Cross-tenant partner additions have a directory audit timestamp. {AUDIT}",
@@ -628,19 +693,13 @@ OPERATORS = (
             "https://learn.microsoft.com/en-us/windows-server/networking/dns/queries-lookups", _federation_dns_absolute),
     *paired(SECURITY_MAIL, "permanent-delete", f"Permanent delete suppresses the same incoming mail without retaining a Deleted Items copy. {ACTIONS}",
             _delete_variant("permanentDelete")),
-    *paired(SECURITY_MAIL, "move-deleted-items", f"Graph mail folder APIs support the locale-independent deleteditems name; moveToFolder targets that folder. {GRAPH}mailfolder",
+    *paired(SECURITY_MAIL, "move-deleted-items", f"Synthetic folder alias: Graph folder reads support deleteditems, while moveToFolder normally returns an ID. {GRAPH}mailfolder",
             _delete_variant("moveToFolder")),
     *paired(SECURITY_MAIL, "exact-sender", f"Graph accepts an explicit From recipient instead of a full sender text condition. {PREDICATES}", _exact_sender),
     *paired(SECURITY_MAIL, "sender-case", f"Graph recipient and sender condition strings can retain address casing. {PREDICATES}",
             _security_sender_case),
     data_mutation("m365.any/rule-page-order", "m365", "evasion", None, f"Graph lists can arrive across pages; replay consumes the flattened rows. {PAGING}",
                   [{"op": "shuffle", "path": "/mailbox_forwarding/messageRules/value"}]),
-    data_mutation("m365.ca_exclusion/odata-type", "m365", "evasion", EXCLUSION,
-                  f"Graph policy responses may include the OData type annotation. {CA}",
-                  [{"op": "set", "path": "/conditional_access/conditionalAccessPolicies/value/@id=$object/@odata.type",
-                    "value": "#microsoft.graph.conditionalAccessPolicy"}]),
-    Mutation("m365.any/benign-smtp-proxies", "m365", "benign", None,
-             f"Graph proxyAddresses uses SMTP for the primary address and smtp for aliases. {GRAPH}user", _proxy_addresses),
     Mutation("m365.any/benign-twins", "m365", "benign", None, f"Graph collections are paged and their resources carry optional text fields. {PAGING}",
              _benign_twins),
 )
