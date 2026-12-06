@@ -64,6 +64,42 @@ def gws_documents() -> tuple[dict[str, Any], ...]:
     return tuple(synthetic + [_example(EXAMPLES / "google_workspace_sample.json")])
 
 
+@cache
+def assessment_documents() -> tuple[Any, ...]:
+    """Maester, ScubaGear and Monkey365 export shapes (as the importer's own tests build them), then the ScubaGear
+    fixtures under tests/fixtures: ScubaResults, provider exports and a test-results list."""
+    tenant = "0b8c3f6e-5a4d-4b7e-9d21-6c1f2a3b4c5d"
+    stamp = "2026-11-11T09:30:00Z"
+    maester = {
+        "TenantId": tenant, "CurrentVersion": "2.3.0", "ExecutedAt": stamp,
+        "MgContext": {"TenantId": tenant, "Account": "operator@example.com", "AccessToken": "synthetic-not-a-token"},
+        "Tests": [{"Id": f"CISA.MS.AAD.3.{n + 1}", "Title": "Require strong authentication", "Result": result,
+                   "Severity": "High", "ResultDetail": {"RelatedObjects": [{"Id": "principal-1", "DisplayName": "Example"}]}}
+                  for n, result in enumerate(("Passed", "Failed", "Error"))],
+    }
+    scuba = {
+        "MetaData": {"TenantId": tenant, "Tool": "ScubaGear", "ToolVersion": "1.8.0", "TimestampZulu": stamp},
+        "Results": {"AAD/identity~checks": [{"GroupName": "Authentication", "Controls": [
+            {"Control ID": f"MS.AAD.3.{n + 1}v1", "Requirement": "Require MFA.<div>badge text</div>", "Result": result,
+             "Criticality": "Shall", "Details": "synthetic detail"}
+            for n, result in enumerate(("Pass", "Fail", "N/A", "Warning"))]}]},
+        "Raw": {"note": "synthetic"},
+    }
+    monkey = {
+        "metadata": {"product": {"name": "Monkey365", "version": "1.0.0"}, "version": "1.1.0"},
+        "findingInfo": {"id": "Monkey365-synthetic-check-1", "title": "Review privileged access"},
+        "cloud": {"provider": "Microsoft365", "organization": {"id": tenant, "name": "Customer"},
+                  "account": {"id": tenant, "name": "Customer"}},
+        "time": stamp, "statusCode": "pass", "status": "New", "severity": "High",
+        "resources": {"id": "principal-1", "data": {"note": "synthetic"}},
+    }
+    fixtures = common.REPO_ROOT / "tests" / "fixtures"
+    names = ("scubagear-export/mocktenant-scubaresults.json", "scubagear-export/mocktenant-provider-export.json",
+             "scubagear-export/mocktenant-testresults.json", "scuba-parity/scubagear-results.json")
+    return (maester, scuba, monkey, [monkey, {**monkey, "statusCode": "fail"}]) + tuple(
+        json.loads((fixtures / name).read_text(encoding="utf-8")) for name in names)
+
+
 def all_documents() -> tuple[dict[str, Any], ...]:
     return m365_documents() + gws_documents()
 
@@ -87,6 +123,10 @@ def seeds_for(target: str) -> list[tuple[str, bytes]]:
     elif target == "offline_replay":
         documents = m365_documents()[:2] + m365_documents()[6:8] + gws_documents()[:2] + gws_documents()[-1:]
     elif target == "bundle_verify":
+        documents = ()
+    elif target == "assessment_import":
+        documents = assessment_documents()
+    elif target in ("report_render", "mcp_inputs", "cli_redaction"):
         documents = ()
     else:
         raise SystemExit(f"unknown target: {target}")

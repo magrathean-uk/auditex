@@ -36,7 +36,7 @@ lint:
 
 # Local fuzz harnesses (fuzz/README.md): each target for 30 s, Atheris when installed, else the fallback engine.
 # A crash not listed in fuzz/known-crashes.txt fails the target. Output goes to fuzz/out/smoke (git-ignored).
-FUZZ_SMOKE_TARGETS = graph_normalise google_normalise offline_replay bundle_verify
+FUZZ_SMOKE_TARGETS = graph_normalise google_normalise offline_replay bundle_verify assessment_import report_render mcp_inputs cli_redaction
 
 .PHONY: fuzz-smoke
 fuzz-smoke:

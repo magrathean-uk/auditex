@@ -9,3 +9,5 @@ TypeError|azure_tenant_audit/normalize.py:1237          # _build_conditional_acc
 TypeError|azure_tenant_audit/effective_admins.py:379    # _user_view: user rows that are not mappings
 OracleFailure|validation:unknown_finding_collector      # sample with an extra top-level collector key writes a bundle that fails its own validation
 TypeError|azure_tenant_audit/normalize.py:1008    # _build_conditional_access_graph: service principal rows that are not mappings (appId unhashable)
+OracleFailure|csv:formula-prefix    # report_render (M18-T01b): a finding text starting with = + - @ or TAB is written to a csv cell unprefixed (spreadsheet formula injection)
+ValueError|auditex/command_runner.py:337    # cli_redaction (M18-T01b): run_cli_command resolves the --out / --run-dir value with Path.resolve; a NUL in it raises (an OS argv cannot carry one, MCP refuses NUL first)

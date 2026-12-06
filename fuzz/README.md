@@ -27,6 +27,15 @@ output line is `FUZZ-SUMMARY {json}` (engine, execs, execs per second, coverage,
 | `google_normalise` | `auditex.google_workspace.normalize.build_google_normalized_snapshot` | none |
 | `offline_replay` | `azure_tenant_audit.cli.main(["--offline", "--sample", ...])` and `auditex.cli.main(["google", "run", "--offline", ...])`, in-process on a temp dir | none; exit code 0, 1 or 2 |
 | `bundle_verify` | `azure_tenant_audit.bundle_integrity.verify_bundle_hashes` and the `auditex.run_bundle.RunBundle` readers (incl. `recomputed_validation` = `contracts.build_validation_report`) on a mutated copy of a replayed bundle | `UnsafeRunFileError` |
+| `assessment_import` | `auditex.external_assessments.import_assessment` (ScubaGear, Maester, Monkey365) and `validate_assessment`; `auditex.scubagear_export.load_export`, `load_results`, `assess_export_in_memory`; `auditex.rule_assessment.assess_scubagear_export` | `ValueError`, `UnsafeRunFileError` |
+| `report_render` | `auditex.reporting.render_report` and `preview_report` (json, md, csv, html, sarif, oscal; shareable and customer-pack profiles; the `auditex.exporters` built-ins call the same) over a mutated copy of a replayed M365 or Google bundle | `ValueError`, `UnsafeRunFileError`, `RedactionError` |
+| `mcp_inputs` | every tool of `auditex.mcp_registry.served_handlers(mcp_server.tool_handlers(), include_active=True)` (confinement in `mcp_paths`, result shaping, references), in-process on a temp `AUDITEX_MCP_ROOT`; `run_cli_command` is a recorder | `ValueError` (incl. `McpPathError`), `McpToolError`, `UnsafeRunFileError`, `RedactionError`, not-found file errors |
+| `cli_redaction` | `secret_hygiene.redact_argv` and `redact_command_string`, `auth_runtime.scrub_command_line`, `command_runner.redact_command` and `run_cli_command`, `google_workspace.run.scrub_google_command_line`, `response._scrub_command_line`, and the CLI argument parsers' error text | none |
+
+The four newer targets add oracles. `assessment_import`: an accepted import passes strict `validate_assessment`, repeats exactly, carries the input's SHA-256 and every evidence pointer resolves in the input.
+`report_render`: no planted HTML tag or attribute breakout unescaped in html, no cell with a planted formula prefix in csv, the run root path never in shareable or customer-pack output, valid JSON from json, sarif and oscal.
+`mcp_inputs`: no read of the decoy directory beside the root (checked by inode, also for directory-relative opens), no change to it, no recorded command naming a path outside the root, no sandbox path in a result or error text, JSON-serialisable results.
+`cli_redaction`: a unique canary carried by any flag of a redactor's inventory (written in the harness, not read from the product) appears nowhere in the redacted argv, the redacted command string, a `run_cli_command` result or a parser's output.
 
 A crash is: an uncaught exception outside the expected set, a hang (`--timeout`), a result that is not JSON-serialisable,
 a bundle the replay writes that fails its own `validation.json` or hash check, a changed manifest-listed file that still

@@ -25,6 +25,10 @@ SMOKE = {
     "google_normalise": ("seed-000.json", "edit-001.bin", "edit-003.bin"),
     "offline_replay": ("seed-002.json", "edit-002.bin"),
     "bundle_verify": ("edit-000.bin", "edit-002.bin"),
+    "assessment_import": ("seed-000.json", "seed-001.json", "seed-002.json", "seed-003.json", "seed-004.json", "edit-001.bin"),
+    "report_render": ("edit-000.bin", "edit-002.bin"),
+    "mcp_inputs": ("edit-000.bin", "edit-001.bin", "edit-002.bin"),
+    "cli_redaction": ("edit-000.bin", "edit-001.bin", "edit-002.bin", "edit-003.bin"),
 }
 
 
@@ -58,6 +62,60 @@ def test_seed_corpus_is_deterministic() -> None:
     assert first == second
     assert len(first["graph_normalise"]) == 11 + 8
     assert len(first["google_normalise"]) == 7 + 8
+
+
+def test_report_render_oracles_flag_unescaped_and_leaking_output(tmp_path: Path) -> None:
+    from fuzz.targets import report_render
+
+    run = tmp_path / "run"
+    report_render._check("html", "<p>&lt;fzmark&gt;x&lt;/fzmark&gt;</p>", run, "shareable")
+    report_render._check("csv", "id,title\nf1,'=FZCMD()\n", run, "shareable")
+    for format_name, content, signature in (
+        ("html", "<p><fzmark>x</fzmark></p>", "html:unescaped-html"),
+        ("html", f"<p>{run}</p>", "html:run-root-leak"),
+        ("csv", "id,title\nf1,=FZCMD()\n", "csv:formula-prefix"),
+        ("sarif", "{\"a\": NaN}", "sarif:bare-constant"),
+    ):
+        with pytest.raises(report_render.OracleFailure) as raised:
+            report_render._check(format_name, content, run, "shareable")
+        assert raised.value.signature == signature
+
+
+def test_cli_redaction_oracle_sees_a_secret_that_survives() -> None:
+    from fuzz.targets import cli_redaction
+
+    cli_redaction._leak(["--token", "***redacted***"], ["FZxx1"], "demo")
+    with pytest.raises(cli_redaction.OracleFailure) as raised:
+        cli_redaction._leak(["--unlisted-flag", "FZxx1"], ["FZxx1"], "demo")
+    assert raised.value.signature == "demo:leak"
+    prov = cli_redaction.common.Provider(bytes(range(64)))
+    argv, canaries = cli_redaction.build_argv(prov, cli_redaction.REDACTORS["generic"][0], "te")
+    assert canaries and all(any(canary in item for item in argv) for canary in canaries)
+
+
+def test_mcp_read_boundary_flags_a_decoy_read(tmp_path: Path) -> None:
+    from fuzz import common
+    from fuzz.targets import mcp_inputs
+
+    mcp_inputs.setup()
+    with common.sandbox() as root:
+        decoy = root / "outside"
+        decoy.mkdir()
+        secret = decoy / "secret.json"
+        secret.write_text("{}", encoding="utf-8")
+        mcp_inputs._decoy_ids.add((secret.stat().st_dev, secret.stat().st_ino))
+        try:
+            with pytest.raises(common.SandboxViolation, match="read boundary"):
+                secret.read_text(encoding="utf-8")
+            directory = mcp_inputs.os.open(decoy, mcp_inputs.os.O_RDONLY | mcp_inputs.os.O_DIRECTORY)
+            try:
+                with pytest.raises(common.SandboxViolation, match="read boundary"):
+                    mcp_inputs.os.open("secret.json", mcp_inputs.os.O_RDONLY, dir_fd=directory)
+            finally:
+                mcp_inputs.os.close(directory)
+        finally:
+            mcp_inputs._decoy_ids.clear()
+            common.acknowledge()
 
 
 def test_guards_flag_network_and_outside_writes(tmp_path: Path) -> None:
