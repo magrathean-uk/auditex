@@ -121,8 +121,8 @@ def _hits(sample: Row, provider: str, now: datetime) -> set[Hit]:
 
 
 def _matched(hits: set[Hit], label: Row) -> bool:
-    return any(hit.cites(label) and hit.kind == label["kind"]
-               and (not label.get("severity") or hit.severity == label["severity"]) for hit in hits)
+    # Severity is a replay outcome. A changed severity can leave the signal intact.
+    return any(hit.cites(label) and hit.kind == label["kind"] for hit in hits)
 
 
 def still_malicious(sample: Row, plant_label: Row, *, now: datetime | None = None) -> bool:
@@ -183,6 +183,10 @@ class Mutation:
             return None
         changed = deepcopy(sample)
         self.edit(changed, deepcopy(targets), rng)
+        if self.provider == "m365":
+            from .mutations_m365 import refresh_mail_derivations
+
+            refresh_mail_derivations(sample, changed)
         return changed if changed != sample else None
 
 
