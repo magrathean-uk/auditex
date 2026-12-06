@@ -81,6 +81,7 @@ from .offline_replay import (
     replay_collector_status,
     replay_coverage_rows,
     replay_source,
+    sample_collector_refusal,
 )
 from .output import AuditWriter
 from .partner_domains import PartnerDomains, PartnerDomainsError, load_partner_domains
@@ -385,6 +386,10 @@ def run_offline(
         sample = json.loads(sample_bytes.decode("utf-8"))
     except (ValueError, OSError):
         LOG.error("Unable to load sample bundle.")
+        return 2
+    refusal = sample_collector_refusal(sample, _OFFLINE_SAMPLE_METADATA_KEYS)
+    if refusal:
+        LOG.error("%s", refusal)
         return 2
     writer = AuditWriter(out, tenant_name=tenant_name, run_name=run_name)
     # The replayed tenant text enters the run here: each lone UTF-16 surrogate becomes U+FFFD, counted for the summary.

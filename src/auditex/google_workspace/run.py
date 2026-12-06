@@ -30,6 +30,7 @@ from azure_tenant_audit.offline_replay import (
     replay_collector_status,
     replay_coverage_rows,
     replay_source,
+    sample_collector_refusal,
 )
 from azure_tenant_audit.output import AuditWriter, validate_bundle_name
 from azure_tenant_audit.provider_runtime import (
@@ -923,6 +924,10 @@ def run_google_offline(
         return 2
     if not isinstance(sample, dict):
         LOG.error("Google sample bundle must be a JSON object.")
+        return 2
+    refusal = sample_collector_refusal(sample, _OFFLINE_SAMPLE_METADATA_KEYS)
+    if refusal:
+        LOG.error("%s", refusal)
         return 2
     # Resolver diagnostics in the sample are untrusted (a full resolver URL may carry user info, a path token or a
     # query): every copy below (raw payloads, coverage, diagnostics, normalised records) sees only the safe form.

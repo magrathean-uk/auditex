@@ -24,7 +24,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Collection, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -101,6 +102,35 @@ def _collector_sections() -> dict[str, tuple[str, ...]]:
 def planned_sections(collector: str) -> tuple[str, ...]:
     """The sections a Microsoft 365 collector's live run records (empty for a collector the definitions do not know)."""
     return _collector_sections().get(collector, ())
+
+
+_PLAIN_SAMPLE_KEY = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def sample_collector_refusal(sample: Any, metadata_keys: Collection[str]) -> str | None:
+    """Why a sample is refused before any bundle is written, or ``None``: a top-level key that names no collector.
+
+    Such a key was replayed as a collector of its own, and a failed section under it became a finding of a collector
+    the contract does not know, so the bundle failed its own validation (M18-T03a). A key that is a plain collector-style
+    name is listed (five at most); any other is only counted, so a customer id or path in a key never reaches the log.
+    """
+    if not isinstance(sample, Mapping):
+        return None
+    from .contracts import known_finding_collectors
+
+    known = known_finding_collectors()
+    if known is None:
+        return None
+    unknown = [key for key in sample if key not in metadata_keys and key not in known]
+    if not unknown:
+        return None
+    listed = sorted(key for key in unknown if isinstance(key, str) and _PLAIN_SAMPLE_KEY.fullmatch(key))[:5]
+    other = len(unknown) - len(listed)
+    names = [*listed, *([f"{other} other"] if other else [])]
+    return (
+        f"Sample refused: {len(unknown)} top-level key(s) name no collector: {', '.join(names)}. "
+        "Nothing was written; remove them and run again."
+    )
 
 
 def replay_source(sample_path: str | Path, *, data: bytes | None = None) -> dict[str, Any]:
