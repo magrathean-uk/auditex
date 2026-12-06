@@ -76,6 +76,7 @@ SCRIPT_BUILDERS = [
     ("generate-rule-packs.py", "main"),
     ("generate-report-tokens.py", "main"),
     ("scuba-parity.py", "main"),
+    ("breach-adversarial.py", "build_parser"),
     ("breach-proof.py", "build_parser"),
     ("synth-tenants.py", "build_parser"),
     ("scuba-parity-sweep.py", "build_parser"),
