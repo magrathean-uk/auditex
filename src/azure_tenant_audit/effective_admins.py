@@ -376,7 +376,9 @@ def _user_view(user_rows: Sequence[Mapping[str, Any]]) -> tuple[str, Any]:
     """
     types = [_text(row.get("user_type")) for row in user_rows]
     guest = next((value for value in types if value.lower() == "guest"), None)
-    enabled = {row.get("enabled") for row in user_rows}
+    values = [row.get("enabled") for row in user_rows]
+    # A value that is neither a Boolean nor absent (a list, a mapping, a string) is unknown, never a state.
+    enabled = {None} if any(value is not None and not isinstance(value, bool) for value in values) else set(values)
     return guest or next((value for value in types if value), ""), (
         next(iter(enabled)) if len(enabled) == 1 else None
     )

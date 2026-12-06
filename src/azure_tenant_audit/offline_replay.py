@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -101,6 +101,24 @@ def _collector_sections() -> dict[str, tuple[str, ...]]:
 def planned_sections(collector: str) -> tuple[str, ...]:
     """The sections a Microsoft 365 collector's live run records (empty for a collector the definitions do not know)."""
     return _collector_sections().get(collector, ())
+
+
+def replayed_sample_keys(sample: Mapping[str, Any], metadata_keys: Collection[str]) -> list[str]:
+    """The top-level sample keys a replay treats as collectors, in sample order.
+
+    A key that names no collector (neither provider's, nor a name the bundle validation accepts) is ignored for
+    collection and findings: a failed section under it would otherwise become a finding of a collector the contract
+    does not know, and the bundle would fail its own validation (M18-T03a). The key stays in the ``raw/sample_input.json``
+    copy, which is minimised and sanitised as before. A metadata key is never a collector.
+    """
+    from .contracts import known_finding_collectors
+
+    known = known_finding_collectors()
+    return [
+        key
+        for key in sample
+        if key not in metadata_keys and (known is None or (isinstance(key, str) and key in known))
+    ]
 
 
 def replay_source(sample_path: str | Path, *, data: bytes | None = None) -> dict[str, Any]:
