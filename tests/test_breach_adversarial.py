@@ -648,3 +648,18 @@ def test_cli_data_proposal_with_broken_label_is_counted_and_never_replayed(tmp_p
         "seed": 7001, "base": forwarding_base, "operator": "m365.mail_forwarding_rule/disable",
         "provider": "m365", "signals": ["m365.mail_forwarding_rule"],
     }]
+
+
+PROPOSALS_S2 = SCRIPTS / "synth_tenants" / "proposals_s2.json"
+
+
+def test_open_model_round_s2_proposals_load():
+    # Effective proposals from the round-S2 open-model replay on breach-full.json at seed 7002
+    # (docs/guides/breach-sweep.md). Their selectors fit that corpus, so they are not replayed on the small one.
+    ops = adversarial._operators(PROPOSALS_S2)
+    assert len(ops) == 346
+    assert sum(op.provider == "m365" for op in ops) == 226
+    assert sum(op.provider == "gws" for op in ops) == 120
+    assert sum(op.kind == "benign" for op in ops) == 151
+    assert len({op.id for op in ops}) == 346
+    assert all(op.signal in adversarial.PROOF.catalogue_rules() for op in ops if op.signal)

@@ -88,7 +88,8 @@
         "single:gws.token_authorize_spread",
         "single:gws.filter_trashes_security_sender",
         "gap:gws.token_authorize_spread",
-        "gap:gws.filter_trashes_security_sender"
+        "gap:gws.filter_trashes_security_sender",
+        "trap:unreadable_admin_creation_time"
       ]
     }
   ]

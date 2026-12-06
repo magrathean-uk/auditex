@@ -193,6 +193,62 @@ def test_super_admin_recent_by_creation_or_grant_but_not_a_long_standing_admin(t
     assert "google.breach_super_admin_recent:u3" in {row["id"] for row in rows}
 
 
+def _admin(uid, created, email=None, **extra):
+    row = {"id": uid, "primaryEmail": email or f"{uid}@example.com", "isAdmin": True, **extra}
+    if created is not _ABSENT:
+        row["creationTime"] = created
+    return row
+
+
+_ABSENT = object()
+
+
+@pytest.mark.parametrize("created", ["garbage", 12345, "2026-13-45T00:00:00Z", "", None, _ABSENT])
+def test_a_super_admin_with_an_unreadable_creation_time_and_no_grant_reads_not_assessed(tmp_path, created) -> None:
+    users = [_admin("u1", created), _admin("u2", "2020-01-01T00:00:00.000Z")]
+    run_dir, rows = _findings(tmp_path, _sample([], users=users))
+    assert rows == []
+    row = _sweep_row(run_dir, "gws.super_admin")
+    assert (row["status"], row["reason"]) == ("not_assessed", "creation_time_unreadable")
+
+
+def test_a_readable_old_creation_time_with_no_grant_still_reads_clear(tmp_path) -> None:
+    users = [_admin("u1", "2020-01-01T00:00:00.000Z"), _admin("u2", "2026-10-01T00:00:00Z")]
+    run_dir, rows = _findings(tmp_path, _sample([], users=users))
+    assert rows == []
+    assert _sweep_row(run_dir, "gws.super_admin")["status"] == "clear"
+
+
+def test_a_super_admin_with_a_grant_in_the_window_is_a_finding_even_when_creation_time_is_unreadable(tmp_path) -> None:
+    users = [_admin("u1", "garbage", email="granted@example.com")]
+    events = [_activity("GRANT_ADMIN_PRIVILEGE", ("USER_EMAIL", "granted@example.com"), time="2026-11-27T09:00:00Z")]
+    run_dir, rows = _findings(tmp_path, _sample(events, users=users))
+    assert [row["id"] for row in rows] == ["google.breach_super_admin_recent:u1"]
+    assert rows[0]["returned_value"]["reasons"] == ["super_admin_granted"]
+    assert _sweep_row(run_dir, "gws.super_admin")["status"] == "found"
+
+
+@pytest.mark.parametrize("created", ["2026-11-25T08:00:00.000z", "2026-11-25T08:00:00z"])
+def test_a_lower_case_z_creation_time_in_the_window_is_a_finding(tmp_path, created) -> None:
+    run_dir, rows = _findings(tmp_path, _sample([], users=[_admin("u1", created)]))
+    assert [row["id"] for row in rows] == ["google.breach_super_admin_recent:u1"]
+    assert rows[0]["returned_value"]["reasons"] == ["account_created"]
+    assert _sweep_row(run_dir, "gws.super_admin")["status"] == "found"
+
+
+def test_a_delegation_grant_with_a_lower_case_z_event_time_is_a_finding(tmp_path) -> None:
+    # The collector accepts a lower-case "z" (RFC 3339), so the rule must read it too, not drop the grant as unreadable.
+    _, rows = _findings(tmp_path, _sample([_authorise("111", [MAIL], time="2026-11-20T10:00:00.000z")]))
+    assert [row["id"] for row in rows] == ["google.breach_dwd_client_authorized:111"]
+
+
+def test_a_non_admin_with_an_unreadable_creation_time_is_not_judged(tmp_path) -> None:
+    users = [_admin("u1", "2020-01-01T00:00:00.000Z"),
+             {"id": "u2", "primaryEmail": "user@example.com", "isAdmin": False, "creationTime": "garbage"}]
+    run_dir, rows = _findings(tmp_path, _sample([], users=users))
+    assert rows == [] and _sweep_row(run_dir, "gws.super_admin")["status"] == "clear"
+
+
 def test_the_rules_are_registered_for_gws_and_listed_in_the_catalogue() -> None:
     listed = {rule for signal in breach.catalogue("gws") for rule in signal["rule_ids"]}
     assert listed == {"google.breach_dwd_client_authorized", "google.breach_unverified_app_broad_scope",

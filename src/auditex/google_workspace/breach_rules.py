@@ -51,8 +51,10 @@ def _records(snapshot: dict[str, Any], section: str) -> list[dict[str, Any]]:
 def _parse_time(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
+    # RFC 3339 allows a lower-case "t" and "z"; Google emits upper-case, so only the suffix is normalised.
+    text = value[:-1] + "+00:00" if value[-1] in "Zz" else value
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
@@ -206,10 +208,8 @@ def _super_admin_grant(event: dict[str, Any]) -> bool:
     return event.get("event") == "ASSIGN_ROLE" and str(event.get("role_name") or "").strip().lower() in _SUPER_ADMIN_ROLE_NAMES
 
 
-def super_admin_recent(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
-    """A current super admin whose account is new, or who was granted super admin, within the window."""
-    from . import findings as gws
-
+def _super_admins(snapshot: dict[str, Any], now: datetime, window_days: int) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
+    """Each current super admin with the in-window super admin grant events for the same address."""
     admins = [user for user in _records(snapshot, "google_users") if user.get("is_admin") is True]
     by_email = {str(user["primary_email"]).lower(): user for user in admins if user.get("primary_email")}
     grants: dict[str, list[dict[str, Any]]] = {}
@@ -217,11 +217,21 @@ def super_admin_recent(snapshot: dict[str, Any], *, now: datetime, window_days: 
         email = str(event.get("user_email") or "").lower()
         if email in by_email and _super_admin_grant(event) and _within(event.get("event_time"), now, window_days):
             grants.setdefault(email, []).append(event)
+    return [(user, grants.get(str(user.get("primary_email") or "").lower(), [])) for user in admins]
+
+
+def super_admin_recent(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    """A current super admin whose account is new, or who was granted super admin, within the window.
+
+    An admin whose ``creation_time`` cannot be read and who has no in-window grant is not judged here; the coverage
+    check below reports the signal as not assessed (``creation_time_unreadable``), never clear.
+    """
+    from . import findings as gws
+
     out: list[dict[str, Any]] = []
-    for user in admins:
+    for user, events in _super_admins(snapshot, now, window_days):
         email = str(user.get("primary_email") or "").lower()
         created = _within(user.get("creation_time"), now, window_days)
-        events = grants.get(email, [])
         if not (created or events):
             continue
         reasons = (["account_created"] if created else []) + (["super_admin_granted"] if events else [])
@@ -249,6 +259,25 @@ def super_admin_recent(snapshot: dict[str, Any], *, now: datetime, window_days: 
             extra_refs=[("google_breach_events", "google_breach_events", event) for event in events[:2]],
         ))
     return out
+
+
+SUPER_ADMIN_RULE = "google.breach_super_admin_recent"
+
+
+def super_admin_coverage(
+    snapshot: dict[str, Any], *, now: datetime, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Not assessed when a current super admin has no in-window grant and no readable creation time: whether the
+    account is new cannot be told. The collector always asks Google for ``creationTime``, so an absent, empty or
+    non-time value is a read that failed, not an account with no age."""
+    unreadable = any(
+        not events and _parse_time(user.get("creation_time")) is None
+        for user, events in _super_admins(snapshot, now, window_days)
+    )
+    return ({SUPER_ADMIN_RULE: "creation_time_unreadable"} if unreadable else {}), {}
+
+
+register_coverage(super_admin_coverage, provider="gws")
 
 
 def _token_read(

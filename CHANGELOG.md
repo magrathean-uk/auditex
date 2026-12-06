@@ -20,6 +20,8 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
   `from:` group) are now matched; a `from:` term nested inside another operator group reads not assessed instead of
   clear.
 - Breach sweep: high-risk application consent scopes are compared case-insensitively.
+- Breach sweep: a Google super admin whose `creationTime` is missing or unreadable (and who has no in-window grant)
+  now reads not assessed instead of clear; a lower-case `z` time suffix is accepted.
 
 ## [2.5.0] - 2026-12-05
 
