@@ -58,6 +58,15 @@ def trap_old_super_admin(t: Tenant) -> None:
           [admin["id"], admin["primaryEmail"], event["id"]["uniqueQualifier"]])
 
 
+def trap_unreadable_admin_creation_time(t: Tenant) -> None:
+    """A super admin whose directory ``creationTime`` cannot be read and who has no grant event: whether the account is
+    new cannot be told, so the signal must read not assessed (``creation_time_unreadable``), never clear."""
+    admin = t.super_admins()[0]
+    admin["creationTime"] = "not-a-time"
+    _trap(t, "unreadable_admin_creation_time", "gws.super_admin", ["google.breach_super_admin_recent"],
+          [admin["id"], admin["primaryEmail"]], status="not_assessed")
+
+
 def trap_internal_forward(t: Tenant) -> None:
     """Forwarding and a filter that stay inside the primary domain: an assistant's mailbox, not an exfiltration path."""
     user = t.rng.choice(t.regular_users())["primaryEmail"]
@@ -114,6 +123,7 @@ def trap_filter_forwards_security_sender(t: Tenant) -> None:
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
     "google_owned_client": trap_google_owned_client,
     "old_super_admin": trap_old_super_admin,
+    "unreadable_admin_creation_time": trap_unreadable_admin_creation_time,
     "internal_forward": trap_internal_forward,
     "dwd_cancelled": trap_dwd_cancelled,
     "dwd_old_grant": trap_dwd_old_grant,

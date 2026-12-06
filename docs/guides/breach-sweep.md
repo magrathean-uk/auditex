@@ -169,8 +169,11 @@ breach-full spec, at most six variants per tenant. Proposals that raised a propo
 - Triage found no clear evasion in a shape the APIs return: each depends on a value Microsoft Graph or the Google
   Admin SDK does not produce (a lower-case `z` time suffix, a grant block with no controls, a duplicated event
   parameter, a partner row whose tenant id disagrees with its key). A federation issuer URI with a doubled scheme
-  reads not assessed; whether Entra accepts such an issuer is not documented. One finding for the rules: a Google
-  super admin whose `creationTime` cannot be parsed reads clear instead of not assessed.
+  reads not assessed; whether Entra accepts such an issuer is not documented. That finding is fixed: a Google
+  super admin whose `creationTime` is missing or cannot be parsed, with no grant event in the window, now reads
+  not assessed (`creation_time_unreadable`) instead of clear, a lower-case `z` suffix is read as UTC, and the
+  breach-full corpus has a trap for it (`unreadable_admin_creation_time`, appended to the Google Workspace variants,
+  so the variant cycle, and the base tenants behind the S2 reproduction indexes, shift).
 
 The 346 proposals that changed at least one variant are kept in `scripts/synth_tenants/proposals_s2.json`; replay
 them with `--operators scripts/synth_tenants/proposals_s2.json` on the breach-full spec.
