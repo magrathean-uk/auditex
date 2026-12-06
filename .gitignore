@@ -26,3 +26,6 @@ tenant-bootstrap/.secrets/
 
 # Plan Creator state stays local (owner, 22 Nov 2026)
 .plan/
+
+# Fuzz corpus, crashes and logs (fuzz/README.md)
+fuzz/out/

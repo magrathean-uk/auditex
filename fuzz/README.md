@@ -1,0 +1,58 @@
+# Local fuzz harnesses
+
+Coverage-guided fuzzing of the offline paths of Auditex with synthetic inputs only. This tree is not shipped: it is in
+neither `pyproject.toml` `[tool.setuptools.data-files]` nor `shipped_content.py`. Design, oracles and triage: `docs/development/fuzzing.md`.
+
+## Run one target
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -e ".[test,google,mcp]"
+.venv/bin/pip install -r fuzz/requirements.txt          # optional: Atheris, see Engine
+.venv/bin/python fuzz/run.py graph_normalise --seconds 120
+.venv/bin/python fuzz/run.py offline_replay --seconds 300 --corpus work/corpus --crashes work/crashes -- -jobs=1
+make fuzz-smoke                                          # every target for 30 s
+```
+
+CLI (the one the Isambard kit calls): `python fuzz/run.py <target> [--seconds N] [--corpus DIR] [--crashes DIR] [-- atheris args]`.
+Other flags: `--engine auto|atheris|fallback`, `--timeout S` (per input; a hang is a crash), `--seed N`, `--stop-on-crash`, `--strict`.
+Arguments after `--` go to libFuzzer. Exit code 0 clean, 77 a new crash was recorded, 2 usage or setup failure. The last
+output line is `FUZZ-SUMMARY {json}` (engine, execs, execs per second, coverage, crashes); the same JSON is in
+`<crashes>/summary.json`. Run on Linux for anything long; set `AUDITEX_FUZZ_TMP` (for example `/dev/shm`) to move the per-input sandbox.
+
+## Targets
+
+| Target | Entry point | Expected exceptions |
+|---|---|---|
+| `graph_normalise` | `azure_tenant_audit.normalize.build_normalized_snapshot` and `build_normalization_diagnostics` | `EndpointEvidenceError` |
+| `google_normalise` | `auditex.google_workspace.normalize.build_google_normalized_snapshot` | none |
+| `offline_replay` | `azure_tenant_audit.cli.main(["--offline", "--sample", ...])` and `auditex.cli.main(["google", "run", "--offline", ...])`, in-process on a temp dir | none; exit code 0, 1 or 2 |
+| `bundle_verify` | `azure_tenant_audit.bundle_integrity.verify_bundle_hashes` and the `auditex.run_bundle.RunBundle` readers (incl. `recomputed_validation` = `contracts.build_validation_report`) on a mutated copy of a replayed bundle | `UnsafeRunFileError` |
+
+A crash is: an uncaught exception outside the expected set, a hang (`--timeout`), a result that is not JSON-serialisable,
+a bundle the replay writes that fails its own `validation.json` or hash check, a changed manifest-listed file that still
+verifies, or any network, subprocess or out-of-sandbox write attempt (an audit hook, armed only while a harness runs).
+
+## Engine
+
+Atheris 3.0.0 (libFuzzer with Python coverage over `src/`), pinned in `fuzz/requirements.txt`, not in the main install.
+- Verified: Linux x86_64, CPython 3.12 (wheel). 3.0.0 has x86_64 manylinux wheels for CPython 3.11 to 3.13 and a source
+  distribution.
+- Linux aarch64: PyPI has no aarch64 wheel for any Atheris release, so it builds from the 3.0.0 source distribution and needs
+  clang with libFuzzer. Not tried yet (no aarch64 host in this slice); `--engine auto` falls back if the install fails.
+- 3.1.0 is not pinned: x86_64 wheels for CPython 3.12 to 3.14 only and no source distribution.
+- macOS and CPython 3.14 or later (3.15 on the Mac): no usable wheel. The **fallback engine** runs there.
+
+Fallback engine (same harnesses, same crash recording): random byte mutation of the corpus, corpus growth on new line
+coverage (`sys.monitoring`, CPython 3.12 and later), SIGALRM time limit on POSIX. It reaches fewer paths than libFuzzer, so
+use Atheris wherever it installs.
+
+## Layout
+
+- `fuzz/run.py` engine CLI; `common.py` sandbox guards, byte provider, JSON mutation; `seeds.py` seed builder;
+  `targets/<name>.py` one harness each (`NAME`, `EXPECTED`, `setup()`, `TestOneInput(data)`); `known-crashes.txt` triaged signatures.
+- Seeds (`python fuzz/seeds.py --out DIR [target...]`, also automatic when the corpus is empty): synthetic tenants from
+  `scripts/synth_tenants` plus `examples/` samples as `seed-NNN.json`, and short `edit-NNN.bin` streams. Input starting with `{` is the
+  sample itself; any other input picks a seed document and drives structure-aware edits.
+- Default output: `fuzz/out/corpus/<target>/` and `fuzz/out/crashes/<target>/` (git-ignored). In the crash directory:
+  `crash-<site>-<input>` is the input, `crash-....txt` its traceback, plus `run.log`, `stats.json`, `summary.json`. One file per distinct
+  `ExceptionType|path:line`. Keep crash inputs out of the repo.

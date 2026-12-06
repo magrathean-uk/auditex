@@ -34,6 +34,17 @@ lint:
 	@found="$$("$(RUFF)" --version 2>/dev/null)"; test "$$found" = "ruff $(RUFF_VERSION)" || { echo "make lint: Ruff $(RUFF_VERSION) is required, $(RUFF) reports '$$found'; install the dev extra (.venv/bin/python -m pip install -e '.[dev]')" >&2; exit 2; }
 	"$(RUFF)" check .
 
+# Local fuzz harnesses (fuzz/README.md): each target for 30 s, Atheris when installed, else the fallback engine.
+# A crash not listed in fuzz/known-crashes.txt fails the target. Output goes to fuzz/out/smoke (git-ignored).
+FUZZ_SMOKE_TARGETS = graph_normalise google_normalise offline_replay bundle_verify
+
+.PHONY: fuzz-smoke
+fuzz-smoke:
+	rm -rf fuzz/out/smoke
+	status=0; for target in $(FUZZ_SMOKE_TARGETS); do \
+		$(PYTHON) fuzz/run.py $$target --seconds 30 --corpus fuzz/out/smoke/corpus/$$target --crashes fuzz/out/smoke/crashes/$$target || status=1; \
+	done; exit $$status
+
 .PHONY: sample
 sample: source-roots
 	$(PYTHON) -m azure_tenant_audit --offline --tenant-name sample --sample examples/sample_audit_bundle/sample_result.json
