@@ -1,0 +1,11 @@
+# Crash signatures already triaged from the first 2-minute runs (M18-T01a, 6 Dec 2026), one per line:
+#   ExceptionType|path-under-src:line   or   OracleFailure|<oracle signature>
+# They are still recorded (crash file plus traceback) but do not make `run.py` exit 77 unless `--strict` is given.
+# Do not fix product code from here. A signature goes stale when its line moves, which re-opens it: re-triage then.
+TypeError|auditex/google_workspace/normalize.py:1579    # event_names=[...]: a non-iterable where a list of event names is expected
+KeyError|auditex/google_workspace/normalize.py:1009     # _two_step_records: policy item without policyQuery
+KeyError|azure_tenant_audit/break_glass.py:252          # resolve_accounts: role definition without id
+TypeError|azure_tenant_audit/normalize.py:1237          # _build_conditional_access_graph: unhashable list in a relationship record
+TypeError|azure_tenant_audit/effective_admins.py:379    # _user_view: user rows that are not mappings
+OracleFailure|validation:unknown_finding_collector      # sample with an extra top-level collector key writes a bundle that fails its own validation
+TypeError|azure_tenant_audit/normalize.py:1008    # _build_conditional_access_graph: service principal rows that are not mappings (appId unhashable)

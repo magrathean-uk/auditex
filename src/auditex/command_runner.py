@@ -302,6 +302,17 @@ def run_cli_command(
     command whose writer reported exactly one run folder names it as ``run_dir``, whatever its exit status; a
     command that made none names none.
     """
+    if any("\0" in value for value in (*command, cwd or "")):
+        # An OS argv or working directory cannot carry NUL (an MCP tool refuses it earlier); refuse before any value is
+        # resolved as a path, and echo the command with the byte named so nothing unprintable travels on.
+        return {
+            "command": redact_command([value.replace("\0", "<NUL>") for value in command]),
+            "returncode": None,
+            "stdout": "",
+            "stderr": "",
+            "error_class": "invalid_argument",
+            "error": "an argument or the working directory holds a NUL byte; the command was not run",
+        }
     if timeout_seconds is None:
         timeout_seconds = command_timeout_seconds()
     if scrub_operator_inputs:
