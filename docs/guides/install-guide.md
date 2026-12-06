@@ -166,7 +166,7 @@ pipx downloads Auditex and its libraries into a private environment. It ends wit
 numbers will differ):
 
 ```text
-  installed package auditex 2.4.0, installed using Python 3.12.3
+  installed package auditex 2.5.0, installed using Python 3.12.3
   These apps are now available
     - auditex
     - auditex-mcp
@@ -194,7 +194,7 @@ auditex --version
 You should see the version you installed, for example:
 
 ```text
-auditex 2.4.0
+auditex 2.5.0
 ```
 
 ## Step 6: check the installation

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.machinery
 import json
 import shutil
 import sys
@@ -181,7 +182,7 @@ def test_root_cli_can_show_lab_response_when_enabled(monkeypatch: pytest.MonkeyP
 def test_contract_schema_manifest_lists_shipped_schemas() -> None:
     manifest = contract_schema_manifest("schemas")
 
-    assert manifest["contract_version"] == "2026-11-11"
+    assert manifest["contract_version"] == "2026-12-05"
     assert "run_manifest.schema.json" in manifest["schemas"]
     assert "validation.schema.json" in manifest["schemas"]
 
@@ -205,8 +206,13 @@ def test_mcp_main_uses_current_fastmcp_tool_decorator(monkeypatch: pytest.Monkey
             assert transport == "stdio"
 
     fake_module = types.ModuleType("mcp.server.fastmcp")
+    fake_module.__spec__ = importlib.machinery.ModuleSpec("mcp.server.fastmcp", loader=None, is_package=True)
+    fake_module.__path__ = []
     fake_module.FastMCP = _FakeFastMCP
+    fake_exceptions = types.ModuleType("mcp.server.fastmcp.exceptions")
+    fake_exceptions.ToolError = type("ToolError", (Exception,), {})
     monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", fake_module)
+    monkeypatch.setitem(sys.modules, "mcp.server.fastmcp.exceptions", fake_exceptions)
 
     monkeypatch.setattr(sys, "argv", ["auditex-mcp"])
     assert mcp_main() == 0
@@ -278,7 +284,7 @@ def test_list_profiles_helper_returns_citations() -> None:
 def test_contract_schema_inventory_returns_citations() -> None:
     result = contract_schema_inventory("schemas")
 
-    assert result["contract_version"] == "2026-11-11"
+    assert result["contract_version"] == "2026-12-05"
     assert any(row["artifact_path"] == "src/azure_tenant_audit/contracts.py" for row in result["citations"])
     assert any(row["artifact_path"] == "schemas" for row in result["citations"])
     assert result["evidence_missing"] == []

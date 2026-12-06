@@ -7,6 +7,8 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-05
+
 ### Added
 
 - Probe and doctor report the local ExchangeOnlineManagement and PowerShell versions with Microsoft's upgrade readiness
@@ -2278,7 +2280,10 @@ Earlier work in the same cycle, listed by headline only; the git history has the
 
 Tagged as `v1.0.0`. The tag predates the work listed under 1.1.0, which is not itemised here.
 
-[Unreleased]: https://github.com/magrathean-uk/auditex/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/magrathean-uk/auditex/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/magrathean-uk/auditex/compare/v2.4.0...v2.5.0
+[2.4.0]: https://github.com/magrathean-uk/auditex/compare/v2.3.0...v2.4.0
+[2.3.0]: https://github.com/magrathean-uk/auditex/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/magrathean-uk/auditex/compare/v2.1.3...v2.2.0
 [2.1.3]: https://github.com/magrathean-uk/auditex/compare/v2.1.2...v2.1.3
 [2.1.2]: https://github.com/magrathean-uk/auditex/compare/v2.1.1...v2.1.2
