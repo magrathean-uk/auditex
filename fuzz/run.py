@@ -13,6 +13,7 @@ output and is also written to `<crashes>/summary.json`.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import importlib
 import json
@@ -259,6 +260,16 @@ def run_fallback(runner: Runner, corpus: Path, seconds: int, timeout: int, seed:
 # ------------------------------------------------------------------------------------------------------------ child
 
 
+def preload_modules(target: str) -> tuple[str, ...]:
+    """The harness's PRELOAD names (a literal tuple, read without importing the harness): modules imported plainly before
+    Atheris instruments the rest, so a heavy import the target only passes through costs no instrumentation."""
+    tree = ast.parse((HERE / "targets" / f"{target}.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PRELOAD" for t in node.targets):
+            return tuple(ast.literal_eval(node.value))
+    return ()
+
+
 def run_child(args: argparse.Namespace, extra: list[str]) -> int:
     began = time.monotonic()
     from fuzz import common
@@ -270,6 +281,8 @@ def run_child(args: argparse.Namespace, extra: list[str]) -> int:
     if use_atheris:
         import atheris
 
+        for name in preload_modules(args.target):
+            importlib.import_module(name)
         with atheris.instrument_imports(include=["azure_tenant_audit", "auditex"]):
             module = importlib.import_module(f"fuzz.targets.{args.target}")
     else:

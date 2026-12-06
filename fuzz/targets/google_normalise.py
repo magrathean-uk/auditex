@@ -20,6 +20,10 @@ from auditex.google_workspace.normalize import build_google_normalized_snapshot 
 from fuzz import seeds  # noqa: E402
 
 NAME = "google_normalise"
+# auditex/__init__ imports the whole M365 engine (azure_tenant_audit.cli and everything under it). Imported plainly before
+# instrumentation, so Atheris instruments only the Google code: 36-53 s of start-up per worker otherwise, and on a full
+# GH200 node no worker had finished it after 331 s (smokes 9118943 and 9122440).
+PRELOAD = ("azure_tenant_audit",)
 EXPECTED: tuple[type[BaseException], ...] = ()
 _AS_OF = datetime.fromisoformat(common.AS_OF).replace(tzinfo=UTC)
 _bases: tuple[dict, ...] = ()
