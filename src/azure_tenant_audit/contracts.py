@@ -370,21 +370,31 @@ def _validate_record_key_uniqueness(run_dir: Path, issues: list[dict[str, Any]])
             )
 
 
+def known_finding_collectors() -> frozenset[str] | None:
+    """The collector names a finding may carry (the registry, Google Workspace and the non-collector provenance names),
+    or ``None`` when the registry cannot be loaded. The offline replays ignore a sample key outside this set, so a
+    bundle never carries a finding the validation below would reject."""
+    try:  # lazy import: contracts.py is imported earlier in the boot order
+        from .collectors import REGISTRY as _REGISTRY
+    except Exception:  # noqa: BLE001 — never let import failure crash validation
+        return None
+    known = set(_REGISTRY.keys()) | set(_KNOWN_NON_COLLECTOR_PROVENANCE)
+    try:
+        known.update(provider_collectors("google_workspace"))
+    except Exception:  # noqa: BLE001
+        pass
+    return frozenset(known)
+
+
 def _validate_finding_collectors(
     findings: list[dict[str, Any]], issues: list[dict[str, Any]]
 ) -> None:
     """Every finding's ``collector`` field must reference a known collector
     from the registry; otherwise SARIF / OSCAL exporters and notify sinks
     cannot resolve provenance."""
-    try:  # lazy import: contracts.py is imported earlier in the boot order
-        from .collectors import REGISTRY as _REGISTRY
-    except Exception:  # noqa: BLE001 — never let import failure crash validation
+    known = known_finding_collectors()
+    if known is None:
         return
-    known = set(_REGISTRY.keys()) | set(_KNOWN_NON_COLLECTOR_PROVENANCE)
-    try:
-        known.update(provider_collectors("google_workspace"))
-    except Exception:  # noqa: BLE001
-        pass
     for finding in findings:
         collector = finding.get("collector")
         if not isinstance(collector, str) or not collector.strip():

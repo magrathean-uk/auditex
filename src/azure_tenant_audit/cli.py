@@ -81,6 +81,7 @@ from .offline_replay import (
     replay_collector_status,
     replay_coverage_rows,
     replay_source,
+    replayed_sample_keys,
 )
 from .output import AuditWriter
 from .partner_domains import PartnerDomains, PartnerDomainsError, load_partner_domains
@@ -451,9 +452,9 @@ def run_offline(
         sample_copy["_fixture_provenance"] = fixture_provenance_for_bundle(sample_copy["_fixture_provenance"])
     write_private_text(writer.raw_dir / "sample_input.json", json.dumps(minimise_user_text(sample_copy), indent=2))
     writer.record_artifact(writer.raw_dir / "sample_input.json")
-    for key, value in sample.items():
-        if key in _OFFLINE_SAMPLE_METADATA_KEYS:
-            continue
+    # A key that names no collector stays in the sample copy above but is not replayed (no row, no finding).
+    for key in replayed_sample_keys(sample, _OFFLINE_SAMPLE_METADATA_KEYS):
+        value = sample[key]
         if isinstance(value, dict):
             collector_payloads[str(key)] = value
         replayed = [

@@ -248,8 +248,13 @@ def resolve_accounts(
                 by_display_name.setdefault(str(row["displayName"]).lower(), []).append((kind, row))
 
     role_by_id = {str(role.get("id")): role for role in role_definitions if role.get("id")}
+    # A role definition with no id cannot be matched to an assignment, and it might be Global Administrator: it is
+    # skipped and the roles of every account read as unknown (never as a clean, complete list).
+    role_definitions_malformed = any(not role.get("id") for role in role_definitions)
     global_admin_role_ids = {
-        str(role["id"]).lower() for role in role_definitions if str(role.get("displayName") or "").lower() == _GLOBAL_ADMINISTRATOR
+        str(role["id"]).lower()
+        for role in role_definitions
+        if role.get("id") and str(role.get("displayName") or "").lower() == _GLOBAL_ADMINISTRATOR
     }
     group_members: dict[str, set[str]] = {}
     for edge in membership_edges:
@@ -335,6 +340,7 @@ def resolve_accounts(
                 unresolved.append(entry)
                 unresolved_detail.append({"entry": entry, "reason": "not_found"})
         held, unknown = role_view(label_of)
+        unknown = unknown or role_definitions_malformed
         return BreakGlassAccounts(
             source=SOURCE_OPERATOR,
             state=STATE_ASSESSED if label_of else STATE_UNRESOLVED,
@@ -370,6 +376,7 @@ def resolve_accounts(
             user = user_by_key.get(identifier)
             label_of.setdefault(identifier, str((user or {}).get("userPrincipalName") or principal))
     held, unknown = role_view(label_of)
+    unknown = unknown or role_definitions_malformed
     return BreakGlassAccounts(
         source=SOURCE_INFERRED if label_of else SOURCE_NONE,
         state=STATE_ASSESSED if label_of else STATE_NO_ACCOUNTS,
