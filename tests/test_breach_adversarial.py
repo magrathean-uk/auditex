@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib
 import json
 import random
@@ -55,6 +56,11 @@ def test_seed_reproduces_every_mutated_byte_and_manifest(small_corpora, tmp_path
         assert Path("SHA256SUMS") in paths
         for path in paths:
             assert (first / path).read_bytes() == (second / path).read_bytes()
+        manifest = (first / "SHA256SUMS").read_text(encoding="ascii").splitlines()
+        assert manifest == [
+            f"{hashlib.sha256((first / path).read_bytes()).hexdigest()}  {path.as_posix()}"
+            for path in paths if path != Path("SHA256SUMS")
+        ]
         changed = next(attempt for attempt in a if not attempt.label_broken)
         result = first / changed.tenant
         base = corpus / changed.base
@@ -339,3 +345,26 @@ def test_cli_malformed_input_returns_error(tmp_path, capsys):
     assert adversarial.main(["build", "--spec", str(spec), "--seed", "7", "--out", str(tmp_path / "out")]) == 2
     assert "'specs' must be a non-empty list" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def test_cli_data_proposal_with_broken_label_is_counted_and_never_replayed(tmp_path):
+    operators = tmp_path / "operators.json"
+    operators.write_text(json.dumps([{
+        "id": "m365.mail_forwarding_rule/disable", "provider": "m365", "kind": "evasion",
+        "signal": "m365.mail_forwarding_rule", "realism": DOC,
+        "operations": [{"op": "set", "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/is_enabled",
+                        "value": False}],
+    }]), encoding="utf-8")
+    out = tmp_path / "out"
+    assert adversarial.main(["build", "--spec", str(SMALL), "--seed", "7001", "--out", str(out),
+                             "--operators", str(operators), "--base", "s0-m365/t00005",
+                             "--operator", "m365.mail_forwarding_rule/disable"]) == 0
+    report = json.loads((out / "adversarial.json").read_text())
+    assert report["base"]["totals"]["found"] == 1
+    assert report["mutated_proof_totals"]["tenants"] == 0
+    assert report["by_signal"]["m365.mail_forwarding_rule"]["applied"] == 1
+    assert report["by_signal"]["m365.mail_forwarding_rule"]["label_broken"] == 1
+    assert report["label_broken"] == [{
+        "seed": 7001, "base": "s0-m365/t00005", "operator": "m365.mail_forwarding_rule/disable",
+        "provider": "m365", "signals": ["m365.mail_forwarding_rule"],
+    }]
