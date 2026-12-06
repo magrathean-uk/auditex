@@ -21,9 +21,12 @@ from contextlib import nullcontext
 from importlib import import_module
 from pathlib import Path
 
-from synth_tenants import mutations_gws, mutations_m365
-from synth_tenants.core import dumps, write_corpus
-from synth_tenants.mutate import (
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from synth_tenants import mutations_gws, mutations_m365  # noqa: E402
+from synth_tenants.core import dumps, write_corpus  # noqa: E402
+from synth_tenants.mutate import (  # noqa: E402
     Attempt,
     Mutation,
     MutationError,
@@ -31,6 +34,8 @@ from synth_tenants.mutate import (
     data_mutation,
     mutate_corpus,
 )
+
+from azure_tenant_audit.argument_parser import build_argument_parser  # noqa: E402
 
 PROOF = import_module("breach-proof")
 DEFAULT_CAP = 4
@@ -42,7 +47,7 @@ COUNTS = (
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="breach-adversarial", description=__doc__, allow_abbrev=False)
+    parser = build_argument_parser(prog="breach-adversarial", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     build = commands.add_parser("build", allow_abbrev=False)
     build.add_argument("--spec", type=Path, required=True)

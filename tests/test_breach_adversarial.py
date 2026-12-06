@@ -473,10 +473,13 @@ def test_import_guard():
 
 @pytest.mark.parametrize("abbreviated", ["--spe", "--see", "--ou", "--max-per-ten", "--oper"])
 def test_cli_refuses_abbreviations(abbreviated, capsys):
+    value = "unexpected-argument-value"
     with pytest.raises(SystemExit) as error:
-        adversarial.build_parser().parse_args(["build", "--spec", "spec.json", "--seed", "3", "--out", "out", abbreviated, "x"])
+        adversarial.build_parser().parse_args(["build", "--spec", "spec.json", "--seed", "3", "--out", "out", abbreviated, value])
     assert error.value.code == 2
-    assert f"unrecognized arguments: {abbreviated}" in capsys.readouterr().err
+    stderr = capsys.readouterr().err
+    assert stderr.endswith("error: invalid arguments\n")
+    assert value not in stderr
 
 
 @pytest.mark.parametrize(("miss", "outcome"), [
