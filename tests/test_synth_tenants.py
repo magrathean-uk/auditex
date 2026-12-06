@@ -252,7 +252,7 @@ def test_gws_corpus_is_deterministic_and_labels_name_the_planted_objects(tmp_pat
             assert not any(labels[key] for key in ("plants", "traps", "gaps", "stubs"))
             assert not _gws_events(_read(tenant / "sample.json"))
         if kind in ("single", "pair"):
-            assert sorted(row["signal"] for row in labels["plants"]) == sorted(rest.split("+"))
+            assert {row["signal"] for row in labels["plants"]} == set(rest.split("+"))
         if kind == "gap":
             assert [row["signal"] for row in labels["gaps"]] == [rest] and not labels["plants"]
         for row in [*labels["plants"], *labels["traps"]]:

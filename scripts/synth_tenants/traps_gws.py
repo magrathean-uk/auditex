@@ -24,6 +24,7 @@ from .plants_gws import (
     MAPPED_RULE_IDS,
     NARROW_SCOPES,
     add_token_authorisations,
+    add_trash_filter,
     dwd_client_id,
 )
 
@@ -32,8 +33,13 @@ from .plants_gws import (
 GOOGLE_OWNED_CLIENT_ID = "77185425430.apps.googleusercontent.com"
 
 
-def _trap(t: Tenant, name: str, signal: str, rule_ids: list[str], object_ids: list[str]) -> None:
-    t.labels.traps.append({"trap": name, "signal": signal, "rule_ids": rule_ids, "object_ids": sorted(object_ids)})
+def _trap(
+    t: Tenant, name: str, signal: str, rule_ids: list[str], object_ids: list[str], *, status: str | None = None,
+) -> None:
+    label = {"trap": name, "signal": signal, "rule_ids": rule_ids, "object_ids": sorted(object_ids)}
+    if status is not None:
+        label["status"] = status
+    t.labels.traps.append(label)
 
 
 def trap_google_owned_client(t: Tenant) -> None:
@@ -100,8 +106,9 @@ def trap_filter_forwards_security_sender(t: Tenant) -> None:
         "id": filter_id, "criteria": {"query": "from:no-reply@accounts.google.com"},
         "action": {"forward": f"it@{t.domain}"},
     })
+    ordinary_filter = add_trash_filter(t, {"from": f"news@{t.domain} OR billing@{t.domain}"})
     _trap(t, "filter_forwards_security_sender", "gws.filter_trashes_security_sender",
-          ["google.breach_filter_trashes_security_sender"], [filter_id])
+          ["google.breach_filter_trashes_security_sender"], [filter_id, ordinary_filter], status="clear")
 
 
 TRAPS: dict[str, Callable[[Tenant], Any]] = {
