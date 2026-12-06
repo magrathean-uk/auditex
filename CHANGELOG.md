@@ -14,6 +14,9 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ### Fixed
 
+- CSV reports no longer carry spreadsheet formulas: a finding or evidence text that starts with `=`, `+`, `-`, `@`,
+  a tab or a carriage return gets a leading single quote in every CSV cell, closing notice rows included; numbers the
+  code writes stay numeric.
 - Breach sweep: Exchange inbox rules named only with blank-rendering characters (Hangul fillers, Egyptian hieroglyph
   blanks) now count as hidden-name rules.
 - Breach sweep: Gmail filters that list the security sender among alternatives (`OR`, `|`, braces or a bracketed

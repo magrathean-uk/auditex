@@ -4214,10 +4214,30 @@ def _render_csv(selected_sections: dict[str, Any]) -> str:
     writer = csv.DictWriter(buffer, fieldnames=list(_CSV_COLUMNS), extrasaction="ignore")
     writer.writeheader()
     for row in rows:
-        writer.writerow({column: _csv_value(row.get(column, "")) for column in _CSV_COLUMNS})
+        writer.writerow({column: csv_safe_cell(row.get(column, "")) for column in _CSV_COLUMNS})
     if from_action_plan and rows:
-        csv.writer(buffer).writerow(["row_source", CSV_ACTION_PLAN_NOTICE, *([""] * (len(_CSV_COLUMNS) - 2))])
+        csv.writer(buffer).writerow(
+            ["row_source", csv_safe_cell(CSV_ACTION_PLAN_NOTICE), *([""] * (len(_CSV_COLUMNS) - 2))]
+        )
     return buffer.getvalue()
+
+
+# A spreadsheet reads a text cell that starts with one of these as a formula (OWASP CSV injection); tab and carriage
+# return are on the list for the same reason, though `display_text` already writes them as visible `<U+0009>` and
+# `<U+000D>`.
+_CSV_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_safe_cell(value: Any) -> str:
+    """The text of one CSV cell, with a single quote in front of any text that starts a spreadsheet formula.
+
+    Every CSV writer in the product goes through this helper. A number the code writes itself (an `int` or `float`,
+    never text that merely looks like one) stays numeric, so `-5` stays `-5`.
+    """
+    text = _csv_value(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return text
+    return "'" + text if text.startswith(_CSV_FORMULA_LEADS) else text
 
 
 def _csv_value(value: Any) -> str:
@@ -5257,7 +5277,7 @@ def _with_temporary_key_notice(content: str, format_name: str, context: Redactio
         return content[:cut] + paragraph + content[cut:] if cut != -1 else content + paragraph
     if format_name == "csv":
         buffer = StringIO()
-        csv.writer(buffer).writerow(["pseudonym_notice", note, *([""] * (len(_CSV_COLUMNS) - 2))])
+        csv.writer(buffer).writerow(["pseudonym_notice", csv_safe_cell(note), *([""] * (len(_CSV_COLUMNS) - 2))])
         return content + buffer.getvalue()
     document = json.loads(content)
     if format_name == "sarif":
