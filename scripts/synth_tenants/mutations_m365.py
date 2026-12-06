@@ -13,7 +13,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from azure_tenant_audit.collectors.mailbox_forwarding import _classify_message_rule
-from azure_tenant_audit.data_minimisation import SECURITY_SENDER_SUPPRESSED, graph_rule_domains
+from azure_tenant_audit.data_minimisation import (
+    SECURITY_SENDER_SUPPRESSED,
+    graph_rule_domains,
+)
 
 from . import m365
 from .mutate import (

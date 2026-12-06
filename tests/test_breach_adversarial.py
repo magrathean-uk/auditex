@@ -289,6 +289,21 @@ def test_graph_replay_derives_forward_status_from_actions(small_corpora, tmp_pat
         assert rule["external_recipients"] == ["outside@relay.example"]
 
 
+@pytest.mark.parametrize("name", ["redirect", "forward-as-attachment", "smtp-domain-case", "external-idn"])
+def test_builtin_mail_action_edits_preserve_external_forwarding(small_corpora, name):
+    signal = "m365.mail_forwarding_rule"
+    operator, = [op for op in adversarial._operators(None) if op.id == f"{signal}/{name}"]
+    folder = small_corpora[0] / "t00005"
+    sample, labels = [json.loads((folder / name).read_text()) for name in ("sample.json", "labels.json")]
+    label, = labels["plants"]
+    changed = operator.apply(sample, labels, random.Random(1))
+    rule, = [row for row in changed["mailbox_forwarding"]["messageRules"]["value"]
+             if row["rule_id"] in label["object_ids"]]
+    assert rule["forwards_externally"] is True
+    assert rule["delete_action"] is True
+    assert rule["hide_from_user"] is True
+
+
 def test_benign_oracle_checks_signals_outside_the_trap_label():
     sample = _mailbox({"id": "filter-1", "criteria": {"from": "security@corp.example"}, "action": {"forward": "it@corp.example"}})
     sample["_fixture_provenance"] = {"provider": "google_workspace"}
@@ -299,9 +314,20 @@ def test_benign_oracle_checks_signals_outside_the_trap_label():
 
 
 def test_benign_oracle_refuses_a_destructive_filter_it_cannot_read():
-    sample = _mailbox({"id": "filter-1", "criteria": {"query": "{from:security from:it}"}, "action": {"addLabelIds": ["TRASH"]}})
+    sample = _mailbox({"id": "filter-1", "criteria": {"query": "from:("}, "action": {"addLabelIds": ["TRASH"]}})
     sample["_fixture_provenance"] = {"provider": "google_workspace"}
     assert not still_benign(sample, {"plants": [], "traps": []}, now=NOW)
+
+
+@pytest.mark.parametrize("query", [
+    'subject:"literal from:security@corp.example"',
+    "from:security@corp.example -from:security@corp.example",
+    "from:security@corp.example from:alerts@corp.example (subject:a OR subject:b)",
+])
+def test_security_sender_oracle_does_not_treat_other_query_terms_as_sender_alternatives(query):
+    sample = _mailbox({"id": "filter-1", "criteria": {"query": query}, "action": {"addLabelIds": ["TRASH"]}})
+    label = {"signal": "gws.filter_trashes_security_sender", "kind": "trashes_security_mail", "object_ids": ["filter-1"]}
+    assert not still_malicious(sample, label, now=NOW)
 
 
 def test_oracle_discards_a_broken_mutation_before_replay(small_corpora, tmp_path):

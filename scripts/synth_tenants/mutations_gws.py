@@ -48,7 +48,10 @@ VENDOR = "no-reply@accounts.google.com"
 # The fixture operators start with a single sender. The oracle also reads
 # alternate sender expressions and negative sender constraints.
 FROM_TERM = re.compile(r'\s*from:(?:"([^"\s]+)"|([^"\s]+))\s*', re.IGNORECASE)
-FROM_CLAUSE = re.compile(r'(?<![\w:"-])(-?)from:(\([^()]*\)|\{[^{}]*\}|"[^"]*"|[^\s{}()|]+)', re.IGNORECASE)
+QUERY_CLAUSE = re.compile(
+    r'"[^"]*"|(?<![\w:"-])(?P<negative>-?)from:(?P<sender>\([^()]*\)|\{[^{}]*\}|"[^"]*"|[^\s{}()|]+)',
+    re.IGNORECASE,
+)
 ALTERNATIVE = re.compile(r'\s*(?:\||\bOR\b)\s*', re.IGNORECASE)
 SENDER_TEXT = re.compile(r"[\w.+%@'-]+(?: [\w.+%@'-]+)*")
 
@@ -158,7 +161,7 @@ def _sender_options(expression: str) -> set[str]:
     for part in alternatives:
         term = part.strip().strip('"').casefold()
         if display := re.fullmatch(r'[^<>]*<([^<>]+)>', term):
-            term = display[1]
+            term = display[1].strip()
         if not SENDER_TEXT.fullmatch(term) or term.count("@") > 1:
             return set()
         senders.add(address_key(term) or term)
@@ -184,29 +187,34 @@ def _matches_security_sender(criteria, candidates: set[str]) -> bool | None:
         query = criteria[field]
         if not isinstance(query, str) or not query.strip() or query.count('"') % 2:
             return None
-        clauses = list(FROM_CLAUSE.finditer(query))
-        if re.search(r'\bfrom:', FROM_CLAUSE.sub("", query), re.IGNORECASE):
+        clauses = [match for match in QUERY_CLAUSE.finditer(query) if match["sender"] is not None]
+        if re.search(r'\bfrom:', QUERY_CLAUSE.sub("", query), re.IGNORECASE):
             return None
-        positive = []
+        positive: list[set[str]] = []
+        previous = None
+        braces = query.strip().startswith("{") and query.strip().endswith("}")
         for clause in clauses:
-            terms = _sender_options(clause[2])
+            terms = _sender_options(clause["sender"])
             if not terms:
                 return None
-            if clause[1] or field == "negatedQuery":
+            if clause["negative"] or field == "negatedQuery":
                 excluded.update(terms)
+                previous = None
             else:
-                positive.append(terms)
+                between = query[previous.end():clause.start()].strip() if previous else ""
+                if previous and (between.upper() in {"OR", "|"} or (braces and not between)):
+                    positive[-1].update(terms)
+                else:
+                    positive.append(terms)
+                previous = clause
         if len(clauses) == 1 and positive:
             tail = query[clauses[0].end():]
             if re.match(r'\s*(?:OR\b|\|)', tail, re.IGNORECASE):
                 alternative = ALTERNATIVE.split(tail, maxsplit=1)[1]
                 positive[0].update(_sender_options(alternative))
-        if positive and (query.strip().startswith("{") or ALTERNATIVE.search(query)):
-            required.append(set().union(*positive))
-        else:
-            required.extend(positive)
+        required.extend(positive)
     if not required:
-        return None
+        return False
     return any(all(_matches_sender(candidate, terms) for terms in required)
                and not _matches_sender(candidate, excluded) for candidate in candidates)
 
