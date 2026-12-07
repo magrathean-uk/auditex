@@ -166,3 +166,39 @@ def test_google_target_imports_the_m365_engine_before_instrumentation() -> None:
     assert run.preload_modules("cli_redaction") == ()
     for name in run.preload_modules("google_normalise"):
         importlib.import_module(name)
+
+
+def test_mcp_error_oracle_reads_the_text_the_client_receives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """M18-T03c: an error naming a file inside the MCP root reaches the client root-relative, so it is no leak."""
+    pytest.importorskip("mcp")
+    from fuzz.targets import mcp_inputs
+
+    mcp = tmp_path / "mcp"
+    mcp.mkdir()
+    monkeypatch.setenv(mcp_inputs.MCP_ROOT_ENV, str(mcp))
+    error = ValueError(f"Assessment artifact must be a JSON object: {mcp}/runs/a/findings/findings.json")
+    text = mcp_inputs.client_text("auditex_compare_external_assessments", error)
+    assert text.endswith("runs/a/findings/findings.json") and str(tmp_path) not in text
+    mcp_inputs._check_text(text, tmp_path, "tool:error")
+    with pytest.raises(mcp_inputs.OracleFailure):
+        mcp_inputs._check_text(str(error), tmp_path, "tool:error")
+
+
+def test_offline_replay_oracle_accepts_the_mixed_tenant_refusal_only(tmp_path: Path) -> None:
+    """M18-T03c: a sample mixing two tenants' evidence is refused by validation (tenant_identity_conflict) by design."""
+    import json
+
+    from fuzz.targets import offline_replay
+
+    run = tmp_path / "run"
+    run.mkdir()
+    issue = {"code": "tenant_identity_conflict", "severity": "error", "path": "run-manifest.json"}
+    (run / "validation.json").write_text(json.dumps({"valid": False, "issues": [issue]}), encoding="utf-8")
+    offline_replay.check_bundle(run, exit_code=1)
+    with pytest.raises(offline_replay.OracleFailure):
+        offline_replay.check_bundle(run, exit_code=0)
+    other = {"code": "unsafe_contract_artifact", "severity": "error", "path": "ai_context.json"}
+    (run / "validation.json").write_text(json.dumps({"valid": False, "issues": [issue, other]}), encoding="utf-8")
+    with pytest.raises(offline_replay.OracleFailure) as raised:
+        offline_replay.check_bundle(run, exit_code=1)
+    assert raised.value.signature == "validation:tenant_identity_conflict,unsafe_contract_artifact"

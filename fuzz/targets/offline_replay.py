@@ -5,7 +5,8 @@ Entry points: `azure_tenant_audit.cli.main(["--offline", "--sample", ...])` for 
 file inside the sandbox; the run bundle lands in the same sandbox.
 
 Expected outcome: exit code 0 or 1 (a bundle) or 2 (the sample was refused, nothing written). A bundle must carry
-`validation.json` with `valid: true` and pass `verify_bundle_hashes`. Any other exit code, an uncaught exception, a
+`validation.json` with `valid: true` and pass `verify_bundle_hashes`; the one exception is a run that exits 1 with only
+`REFUSAL_CODES` issues (a sample mixing two tenants' evidence). Any other exit code, an uncaught exception, a
 bundle that fails its own validation or hash check, a hang, a write outside the sandbox or a network attempt is a crash.
 """
 from __future__ import annotations
@@ -86,7 +87,12 @@ def replay(sample: dict[str, Any], sample_path: Path, out: Path) -> int:
     return code if isinstance(code, int) else (0 if code is None else 1)
 
 
-def check_bundle(run: Path) -> None:
+# Validation issues that are the product refusing the sample by design, not a broken bundle: a sample mixing two
+# tenants' evidence (a spliced seed) is marked invalid and the run exits 1 (M18-T03c).
+REFUSAL_CODES = frozenset({"tenant_identity_conflict"})
+
+
+def check_bundle(run: Path, exit_code: int = 0) -> None:
     validation = run / "validation.json"
     if not validation.is_file():
         raise OracleFailure("replay exited 0 or 1 without validation.json", "no-validation-json")
@@ -94,6 +100,8 @@ def check_bundle(run: Path) -> None:
     if recorded.get("valid") is not True:
         issues = recorded.get("issues")
         codes = sorted({str(row.get("code")) for row in issues if isinstance(row, dict)}) if isinstance(issues, list) else []
+        if exit_code == 1 and codes and set(codes) <= REFUSAL_CODES:
+            return
         raise OracleFailure(f"bundle fails its own validation: {json.dumps(issues)[:600]}",
                             "validation:" + ",".join(codes))
     integrity = verify_bundle_hashes(run)
@@ -123,6 +131,6 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 - the name Atheris and libF
         code = replay(sample, sample_path, out)
         run = out / f"{TENANT}-{RUN_NAME}"
         if code in (0, 1):
-            check_bundle(run)
+            check_bundle(run, code)
         elif code != 2:
             raise OracleFailure(f"unexpected exit code {code}", f"exit-code:{code}")
