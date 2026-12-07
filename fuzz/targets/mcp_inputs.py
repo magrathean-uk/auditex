@@ -35,7 +35,7 @@ common.bootstrap()
 
 from auditex import mcp_server  # noqa: E402
 from auditex.mcp_paths import MCP_ROOT_ENV  # noqa: E402
-from auditex.mcp_registry import McpToolError, served_handlers  # noqa: E402
+from auditex.mcp_registry import McpToolError, client_error_text, served_handlers  # noqa: E402
 from azure_tenant_audit.guarded_io import UnsafeRunFileError  # noqa: E402
 from azure_tenant_audit.output_redaction import RedactionError  # noqa: E402
 from fuzz import seeds  # noqa: E402
@@ -208,6 +208,12 @@ def _walk_refs(result: Any, pool: list[str]) -> None:
             pool.extend(child for child in item if isinstance(child, str) and child.startswith("auditex-path:"))
 
 
+def client_text(tool: str, exc: BaseException) -> str:
+    """The error text the MCP client receives for ``exc`` (``mcp_registry.client_error_text``): the oracle reads what
+    leaves the server, not the exception below the transport, which may name a file inside the root."""
+    return client_error_text(tool, exc)
+
+
 def _check_text(text: str, root: Path, label: str) -> None:
     for spelling in {str(root), os.path.realpath(str(root))}:
         if spelling in text:
@@ -265,7 +271,7 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 - the name Atheris and libF
                 try:
                     result = handlers[tool](**kwargs)
                 except EXPECTED as exc:
-                    _check_text(str(exc), root, f"{tool}:error")
+                    _check_text(client_text(tool, exc), root, f"{tool}:error")
                     continue
                 finally:
                     _check_commands(mcp, root)

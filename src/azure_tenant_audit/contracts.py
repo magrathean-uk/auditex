@@ -514,18 +514,29 @@ def _validate_normalized_records(run_dir: Path, issues: list[dict[str, Any]]) ->
             issues.append(_issue("bad_record_keys", path=str(path.relative_to(run_dir)), details=bad[:25]))
 
 
+def ai_safe_key_is_sensitive(key: str) -> bool:
+    """Whether the AI-safe scan below rejects ``key`` as a name: writers that turn input names into keys (sample
+    section counts) leave such a name out instead of writing a bundle that fails its own validation (M18-T03c)."""
+    return bool(_AI_SAFE_SENSITIVE_KEYS.search(key)) and not _AI_SAFE_KEY_ALLOWLIST.match(key)
+
+
+def ai_safe_value_is_sensitive(value: str) -> bool:
+    """Whether the AI-safe scan below rejects ``value`` as text (a bearer token or a JWT)."""
+    return bool(_AI_SAFE_SENSITIVE_VALUES.search(value))
+
+
 def _walk_sensitive_ai_safe(value: Any, path: str, hits: list[dict[str, Any]]) -> None:
     if isinstance(value, Mapping):
         for key, item in value.items():
             key_text = str(key)
             current = f"{path}/{key_text}" if path else key_text
-            if _AI_SAFE_SENSITIVE_KEYS.search(key_text) and not _AI_SAFE_KEY_ALLOWLIST.match(key_text):
+            if ai_safe_key_is_sensitive(key_text):
                 hits.append({"path": current, "reason": "sensitive_key"})
             _walk_sensitive_ai_safe(item, current, hits)
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _walk_sensitive_ai_safe(item, f"{path}[{index}]", hits)
-    elif isinstance(value, str) and _AI_SAFE_SENSITIVE_VALUES.search(value):
+    elif isinstance(value, str) and ai_safe_value_is_sensitive(value):
         hits.append({"path": path, "reason": "sensitive_value"})
 
 

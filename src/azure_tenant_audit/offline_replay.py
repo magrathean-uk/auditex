@@ -61,8 +61,29 @@ DNS_RESOLVER_ERROR_CLASS = "dns_resolver_error"
 _COLLECTOR_DEFINITIONS_PATH = Path("configs/collector-definitions.json")
 
 
+_DROPPED = object()
+
+
+def _ai_safe_provenance(value: Any) -> Any:
+    """``value`` without the keys and text the AI-safe scan rejects, at any depth: provenance is free-form sample
+    metadata, copied into run-manifest.json and the report pack, which that scan checks (M18-T03c)."""
+    from .contracts import ai_safe_key_is_sensitive, ai_safe_value_is_sensitive
+
+    if isinstance(value, dict):
+        kept = {key: _ai_safe_provenance(item) for key, item in value.items() if not ai_safe_key_is_sensitive(str(key))}
+        return {key: item for key, item in kept.items() if item is not _DROPPED}
+    if isinstance(value, list):
+        return [item for item in map(_ai_safe_provenance, value) if item is not _DROPPED]
+    if isinstance(value, str) and ai_safe_value_is_sensitive(value):
+        return _DROPPED
+    return value
+
+
 def fixture_provenance_for_bundle(provenance: Any) -> Any:
-    """Record only the names of the lab run and its seed manifests in offline provenance."""
+    """Record only the names of the lab run and its seed manifests in offline provenance, and nothing the AI-safe scan
+    rejects."""
+    if isinstance(provenance, dict):
+        provenance = _ai_safe_provenance(provenance)
     if not isinstance(provenance, dict) or not isinstance(provenance.get("bootstrap_seed"), dict):
         return provenance
 

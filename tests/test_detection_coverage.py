@@ -113,6 +113,20 @@ def test_risk_based_conditional_access_requires_enabled_risk_condition() -> None
     assert truncated["risk_based_conditional_access"]["status"] == "unknown"
 
 
+def test_risk_based_conditional_access_with_unreadable_risk_levels_is_unknown_not_off() -> None:
+    """M18-T03c: a risk level list that is a number, or holds lists, raised TypeError; it is unreadable, never off."""
+    risk_policy = {"displayName": "Block high sign-in risk", "state": "enabled",
+                   "conditions": {"signInRiskLevels": ["high"], "userRiskLevels": []}}
+    for sign_in, user in ((7, []), ([[]], []), ([], [[["high"]]]), ([], {"high": True})):
+        unreadable = {"displayName": "Risk", "state": "enabled",
+                      "conditions": {"signInRiskLevels": sign_in, "userRiskLevels": user}}
+
+        row = _signals(_ca([unreadable]))["risk_based_conditional_access"]
+        assert (row["status"], row["reason"]) == ("unknown", "policy_risk_levels_unreadable"), (sign_in, user)
+        # A readable risk policy beside it is still read as on.
+        assert _signals(_ca([unreadable, risk_policy]))["risk_based_conditional_access"]["status"] == "on"
+
+
 def test_signin_logs_license_blocker_is_off_but_permission_blocker_is_unknown() -> None:
     license_diag = [{"collector": "security", "item": "signIns", "error_class": "license_required"}]
     permission_diag = [{"collector": "security", "item": "signIns", "error_class": "insufficient_permissions"}]

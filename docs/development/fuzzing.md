@@ -16,7 +16,9 @@ How to run a target: `fuzz/README.md`.
 
 1. An exception outside the harness's documented set (`EXPECTED` in each target file).
 2. A hang: `--timeout` (libFuzzer's timeout under Atheris, SIGALRM in the fallback engine).
-3. A bundle the replay writes that has `valid: false` in `validation.json` or fails `verify_bundle_hashes`.
+3. A bundle the replay writes that has `valid: false` in `validation.json` or fails `verify_bundle_hashes`. The one exception
+   is the product's refusal of a sample mixing two tenants' evidence: exit 1 with only `tenant_identity_conflict` issues
+   (`REFUSAL_CODES` in `offline_replay.py`). An MCP tool error is checked as the client receives it (`client_error_text`).
 4. A tampered file that the manifest lists and that still verifies (only when `bundle-hashes.json` and `run-manifest.json` are untouched).
 5. Any network call, subprocess, or write outside the per-input sandbox. An audit hook checks `open` for writing, the
    mutating `os` and `shutil` events, `sqlite3.connect`, sockets and process creation; the HTTP client entry points are also

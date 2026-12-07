@@ -13,6 +13,22 @@ from .shipped_content import SHIPPED_CONTENT_AREAS, shipped_directories
 RESOURCE_ROOT_ENV = "AUDITEX_RESOURCE_ROOT"
 
 
+def path_exists(path: Path) -> bool:
+    """``Path.exists`` that reads a name the file system refuses to look up (over NAME_MAX, a NUL) as absent: on
+    CPython 3.11 to 3.13 ``exists`` raises ``OSError`` (ENAMETOOLONG) for it (M18-T03c)."""
+    try:
+        return path.exists()
+    except (OSError, ValueError):
+        return False
+
+
+def _is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False
+
+
 @dataclass(frozen=True)
 class ResourceAdapter:
     name: str
@@ -20,13 +36,13 @@ class ResourceAdapter:
 
     def resolve(self, path: str | Path) -> Path | None:
         candidate = self.root / Path(path)
-        if candidate.exists():
+        if path_exists(candidate):
             return candidate
         return None
 
     def list_files(self, directory: str | Path, pattern: str = "*") -> list[Path]:
         root = self.resolve(directory)
-        if root is None or not root.is_dir():
+        if root is None or not _is_dir(root):
             return []
         return sorted(path for path in root.glob(pattern) if path.is_file())
 
@@ -105,7 +121,7 @@ def resolve_resource_path(path: str | Path) -> Path:
     # shaped like shipped content never does, so a wheel missing a shipped file cannot pick up a same-named file,
     # and neither does a shipped directory or a parent of one, so a wheel missing a whole directory cannot list one.
     in_cwd = Path.cwd() / target
-    if not _matches_shipped_pattern(target) and not _is_shipped_directory(target) and in_cwd.exists():
+    if not _matches_shipped_pattern(target) and not _is_shipped_directory(target) and path_exists(in_cwd):
         return in_cwd
     return _repo_root() / target
 
@@ -202,7 +218,7 @@ def list_resource_files(directory: str | Path, pattern: str = "*") -> list[Path]
         if files:
             return files
     root = resolve_resource_path(directory)
-    if root.exists() and root.is_dir():
+    if _is_dir(root):
         return sorted(path for path in root.glob(pattern) if path.is_file())
     return []
 
