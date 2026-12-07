@@ -28,7 +28,7 @@ from azure_tenant_audit.output_redaction import (
     snapshot_run,
 )
 from azure_tenant_audit.profiles import PROFILES
-from azure_tenant_audit.resources import resolve_resource_path
+from azure_tenant_audit.resources import path_exists, resolve_resource_path
 from azure_tenant_audit.response import response_actions
 from azure_tenant_audit.scope_catalog import (
     build_google_scope_catalog,
@@ -149,10 +149,10 @@ def list_collectors(config_path: str = "configs/collector-definitions.json", pro
 
     label = _mcp_path_label(config_path)
     path = Path(config_path)
-    if not path.exists():
+    if not path_exists(path):
         # R024: the default names a shipped resource; an installed server or another working directory finds it there.
         path = resolve_resource_path(config_path)
-    if not path.exists():
+    if not path_exists(path):
         return _with_static_citations(
             {"error": "collector definitions file not found", "path": label},
             [{"artifact_path": label, "reason": "Collector definition source requested by this MCP helper."}],
@@ -301,12 +301,13 @@ def contract_schema_inventory(schema_dir: str = "schemas") -> dict[str, Any]:
     label = _mcp_path_label(schema_dir)
     payload["schema_dir"] = label
     path = Path(schema_dir)
-    resolved = path if path.exists() else resolve_resource_path(schema_dir)
+    # A name the file system refuses to look up (over NAME_MAX) reads as absent, never raises (M18-T03c).
+    resolved = path if path_exists(path) else resolve_resource_path(schema_dir)
     citations = [
         {"artifact_path": "src/azure_tenant_audit/contracts.py", "reason": "Contract schema manifest builder and bundle validation rules."},
         {"artifact_path": label, "reason": "Shipped schema directory requested by this MCP helper."},
     ]
-    evidence_missing = [] if resolved.exists() else [label]
+    evidence_missing = [] if path_exists(resolved) else [label]
     return _with_static_citations(payload, citations, evidence_missing=evidence_missing)
 
 

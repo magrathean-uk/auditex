@@ -13,7 +13,7 @@ from .shipped_content import SHIPPED_CONTENT_AREAS, shipped_directories
 RESOURCE_ROOT_ENV = "AUDITEX_RESOURCE_ROOT"
 
 
-def _exists(path: Path) -> bool:
+def path_exists(path: Path) -> bool:
     """``Path.exists`` that reads a name the file system refuses to look up (over NAME_MAX, a NUL) as absent: on
     CPython 3.11 to 3.13 ``exists`` raises ``OSError`` (ENAMETOOLONG) for it (M18-T03c)."""
     try:
@@ -36,7 +36,7 @@ class ResourceAdapter:
 
     def resolve(self, path: str | Path) -> Path | None:
         candidate = self.root / Path(path)
-        if _exists(candidate):
+        if path_exists(candidate):
             return candidate
         return None
 
@@ -121,7 +121,7 @@ def resolve_resource_path(path: str | Path) -> Path:
     # shaped like shipped content never does, so a wheel missing a shipped file cannot pick up a same-named file,
     # and neither does a shipped directory or a parent of one, so a wheel missing a whole directory cannot list one.
     in_cwd = Path.cwd() / target
-    if not _matches_shipped_pattern(target) and not _is_shipped_directory(target) and _exists(in_cwd):
+    if not _matches_shipped_pattern(target) and not _is_shipped_directory(target) and path_exists(in_cwd):
         return in_cwd
     return _repo_root() / target
 
