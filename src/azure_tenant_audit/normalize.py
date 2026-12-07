@@ -35,6 +35,7 @@ from .collection_gaps import (
 )
 from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
 from .conditional_access_audit import is_ca_update
+from .contracts import ai_safe_key_is_sensitive
 from .data_minimisation import (
     SECURITY_SENDER_SUPPRESSED,
     graph_rule_domains,
@@ -597,8 +598,10 @@ def _ordered_value(value: Any) -> Any:
 
 
 def _canonical_count_key(name: str) -> str:
-    text = re.sub(r"(?<!^)(?=[A-Z])", "_", str(name or "")).replace("-", "_").lower()
-    return text.strip("_")
+    """The count key for a section name, or ``""`` (not counted) when the AI-safe scan would reject it as a name: a
+    sample can carry any section name, and the counts are written to the AI-safe summaries (M18-T03c)."""
+    text = re.sub(r"(?<!^)(?=[A-Z])", "_", str(name or "")).replace("-", "_").lower().strip("_")
+    return "" if ai_safe_key_is_sensitive(text) else text
 
 
 def _collector_count_summaries(
