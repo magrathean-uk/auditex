@@ -131,3 +131,38 @@ def test_guards_flag_network_and_outside_writes(tmp_path: Path) -> None:
         common.acknowledge()
     assert not outside.exists()
     outside.write_text("guards are off again", encoding="utf-8")
+
+
+def test_stats_mark_the_end_of_startup_before_the_first_input(tmp_path: Path) -> None:
+    """stats.json exists as soon as the harness is imported and set up (execs 0, startup time), so a run killed while
+    instrumenting is told apart from one that never started; the summary keeps the startup time."""
+    import json
+
+    from fuzz import run
+
+    crashes = tmp_path / "crashes"
+    code = run.main(["cli_redaction", "--seconds", "1", "--engine", "fallback", "--corpus", str(tmp_path / "corpus"),
+                     "--crashes", str(crashes)])
+    assert code == 0
+    summary = json.loads((crashes / "summary.json").read_text(encoding="utf-8"))
+    assert summary["execs"] > 0
+    assert summary["phase"] == "done"
+    assert 0 <= summary["startup_seconds"] < 120
+
+    runner = run.Runner(importlib.import_module("fuzz.targets.cli_redaction"), crashes, False, tmp_path / "s.json",
+                        "fallback", set())
+    runner.started_fuzzing(3.25)
+    early = json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))
+    assert (early["execs"], early["phase"], early["startup_seconds"]) == (0, "fuzzing", 3.2)
+
+
+def test_google_target_imports_the_m365_engine_before_instrumentation() -> None:
+    """auditex/__init__ pulls in the whole M365 engine; instrumenting all of it cost google_normalise 36-53 s of CPU per
+    worker (Atheris inserts with list.index, quadratic per code object), and on a full GH200 node no worker finished
+    start-up in 331 s. The harness names the engine as a plain preload, so only the Google code is instrumented."""
+    from fuzz import run
+
+    assert run.preload_modules("google_normalise") == ("azure_tenant_audit",)
+    assert run.preload_modules("cli_redaction") == ()
+    for name in run.preload_modules("google_normalise"):
+        importlib.import_module(name)
