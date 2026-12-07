@@ -109,6 +109,19 @@ def _partial_workload_notice(collectors: Collection[str]) -> str | None:
     return f"Partial: {', '.join(names)} did not finish; run status partial, exit 0; see diagnostics"
 
 
+def _contract_exit_code(finalized: Any, exit_code: int) -> int:
+    """1 when the bundle failed its own contract validation: it is not a usable audit (a customer pack refuses it),
+    so the run is never reported as a success whatever the collectors said (as the Google Workspace run does,
+    M18-T03c). Only the fixed issue codes are logged."""
+    validation = finalized.get("validation") if isinstance(finalized, dict) else None
+    if isinstance(validation, dict) and validation.get("valid") is True:
+        return exit_code
+    issues = (validation or {}).get("issues") if isinstance(validation, dict) else None
+    codes = sorted({str(item.get("code")) for item in issues or [] if isinstance(item, dict)})
+    LOG.error("The run bundle failed its contract validation (%s); see validation.json.", ", ".join(codes) or "unknown")
+    return 1
+
+
 def _merged_fixture_provenance(
     sample_fixture_provenance: dict[str, Any] | None,
     fixture_provenance_override: dict[str, Any] | None,
@@ -554,7 +567,7 @@ def run_offline(
     partial_notice = _partial_workload_notice([row.get("collector") for row in diagnostics]) if not exit_code else None
     if partial_notice:
         writer.summary["partial_workload_notice"] = partial_notice
-    write_provider_bundle(
+    finalized = write_provider_bundle(
         writer=writer,
         plan=ProviderFinalizePlan(
             tenant_name=tenant_name,
@@ -593,7 +606,7 @@ def run_offline(
     LOG.info("Offline sample written to %s", writer.run_dir)
     if partial_notice:
         print(partial_notice, file=sys.stderr)
-    return exit_code
+    return _contract_exit_code(finalized, exit_code)
 
 
 # A collector the preflight probe skipped as known blocked is not a collector that finished: it is recorded
@@ -1272,7 +1285,7 @@ def run_live(
         "Live run completed",
         {"failures": failures, "collectors": len(result_rows), "coverage_rows": len(coverage_rows)},
     )
-    write_provider_bundle(
+    finalized = write_provider_bundle(
         writer=writer,
         plan=ProviderFinalizePlan(
             tenant_name=run_cfg.tenant_name,
@@ -1319,7 +1332,7 @@ def run_live(
     LOG.info("Completed in %.2fs. Output in %s", duration, writer.run_dir)
     if partial_notice:
         print(partial_notice, file=sys.stderr)
-    return exit_code
+    return _contract_exit_code(finalized, exit_code)
 
 
 @guarded_cli
