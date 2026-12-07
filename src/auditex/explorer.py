@@ -166,6 +166,7 @@ _DETECTION_DETAILS = {
     "empty_output": "the collector returned no usable value",
     "property_missing": "the setting was missing from the response",
     "policy_sample_truncated": "the policy sample was truncated",
+    "policy_risk_levels_unreadable": "a policy's risk levels could not be read",
 }
 _EXCHANGE_COLLECTORS = {"exchange", "exchange_policy", "mailbox_forwarding"}
 _LICENCE_PRODUCTS = {

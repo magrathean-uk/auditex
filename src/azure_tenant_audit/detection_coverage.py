@@ -175,17 +175,25 @@ def _risk_based_ca(payloads: dict[str, Any], diagnostics: list[dict[str, Any]]) 
     if state != "collected":
         return (*_unknown(state), None)
     matches = []
+    unreadable = False
     for policy in _rows(section):
         if str(policy.get("state") or "") != "enabled":
             continue
         conditions = policy.get("conditions") if isinstance(policy.get("conditions"), dict) else {}
         # https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessconditionset?view=graph-rest-1.0
-        sign_in = [lvl for lvl in conditions.get("signInRiskLevels") or [] if lvl not in {"none", "hidden"}]
-        user = [lvl for lvl in conditions.get("userRiskLevels") or [] if lvl not in {"none", "hidden"}]
-        if sign_in or user:
+        levels = [conditions.get("signInRiskLevels") or [], conditions.get("userRiskLevels") or []]
+        # A risk level list that is not a list of strings cannot be read (M18-T03c): with no readable risk policy
+        # beside it the signal is unknown, never off.
+        if any(not isinstance(value, list) or not all(isinstance(lvl, str) for lvl in value) for value in levels):
+            unreadable = True
+        risky = [lvl for value in levels if isinstance(value, list) for lvl in value
+                 if isinstance(lvl, str) and lvl not in {"none", "hidden"}]
+        if risky:
             matches.append(str(policy.get("displayName") or policy.get("id") or "policy"))
     if matches:
         return "on", "enabled_risk_policies", {"policy_count": len(matches), "policies": sorted(matches)[:10]}
+    if unreadable:
+        return "unknown", "policy_risk_levels_unreadable", None
     if section.get("sample_truncated"):
         return "unknown", "policy_sample_truncated", None
     return "off", "no_enabled_risk_policies", {"policy_count": 0}
