@@ -520,6 +520,11 @@ def ai_safe_key_is_sensitive(key: str) -> bool:
     return bool(_AI_SAFE_SENSITIVE_KEYS.search(key)) and not _AI_SAFE_KEY_ALLOWLIST.match(key)
 
 
+def ai_safe_value_is_sensitive(value: str) -> bool:
+    """Whether the AI-safe scan below rejects ``value`` as text (a bearer token or a JWT)."""
+    return bool(_AI_SAFE_SENSITIVE_VALUES.search(value))
+
+
 def _walk_sensitive_ai_safe(value: Any, path: str, hits: list[dict[str, Any]]) -> None:
     if isinstance(value, Mapping):
         for key, item in value.items():
@@ -531,7 +536,7 @@ def _walk_sensitive_ai_safe(value: Any, path: str, hits: list[dict[str, Any]]) -
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _walk_sensitive_ai_safe(item, f"{path}[{index}]", hits)
-    elif isinstance(value, str) and _AI_SAFE_SENSITIVE_VALUES.search(value):
+    elif isinstance(value, str) and ai_safe_value_is_sensitive(value):
         hits.append({"path": path, "reason": "sensitive_value"})
 
 
