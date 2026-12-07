@@ -1975,6 +1975,26 @@ def _dns_presence(item: dict[str, Any], section: str) -> bool | None:
     return bool((item.get(section) or {}).get("present"))
 
 
+_DNS_RECORD_SECTIONS = ("spf", "dmarc", "dkim", "mta_sts", "tls_rpt", "bimi")
+DNS_EVIDENCE_UNREADABLE = "unreadable_dns_evidence"
+
+
+def _readable_dns_posture(item: dict[str, Any]) -> dict[str, Any]:
+    """The domain posture item as read: a record section (or the MTA-STS policy) that is present but not an object
+    cannot be read, so the domain is read as a resolver failure (``unreadable_dns_evidence``) with its sections
+    dropped. Nothing it published is then known: no record is called missing and its rules are not assessed
+    (M18-T03c)."""
+    mta_sts = item.get("mta_sts")
+    unreadable = any(item.get(name) is not None and not isinstance(item.get(name), dict) for name in _DNS_RECORD_SECTIONS)
+    unreadable = unreadable or (
+        isinstance(mta_sts, dict) and mta_sts.get("policy") is not None and not isinstance(mta_sts.get("policy"), dict)
+    )
+    if not unreadable:
+        return item
+    kept = {key: value for key, value in item.items() if key not in _DNS_RECORD_SECTIONS}
+    return {**kept, "resolver_error": item.get("resolver_error") or DNS_EVIDENCE_UNREADABLE}
+
+
 def _dmarc_present(item: dict[str, Any]) -> bool | None:
     """Whether DMARC is published: only a real boolean ``present`` counts, so a string, ``null`` or missing flag in a
     DMARC section is unreadable (``None``), never coerced. No section at all, or an unanswered resolver, is as for the
@@ -3122,7 +3142,7 @@ def build_normalized_snapshot(
             bimi_present=_dns_presence(item, "bimi"),
             bimi_logo_https=(item.get("bimi") or {}).get("logo_url_is_https"),
         )
-        for item in _values(collector_payloads.get("dns_posture", {}), "domainPosture")
+        for item in map(_readable_dns_posture, _values(collector_payloads.get("dns_posture", {}), "domainPosture"))
         if item.get("domain")
     ]
     public_footprint_objects = [

@@ -215,3 +215,47 @@ def test_effective_admin_with_a_list_account_enabled_reads_enabled_as_unknown() 
 
     (row,) = [r for r in snapshot["effective_admin_set"]["records"] if r["kind"] == "effective_admin"]
     assert row["principal_id"] == "u-1" and "enabled" not in row
+
+
+# ---- Azure: DNS posture record whose record section is not an object (normalize.py _dns_presence, M18-T03c) ----
+
+
+def _dns_record(snapshot: dict[str, Any]) -> dict[str, Any]:
+    (record,) = snapshot["dns_posture_objects"]["records"]
+    return record
+
+
+def test_dns_posture_section_that_is_not_an_object_reads_the_domain_as_unreadable() -> None:
+    from azure_tenant_audit.findings import build_findings
+
+    for section, value in (("spf", [{"present": True}]), ("dmarc", 7), ("dkim", "selector1"), ("mta_sts", [True]),
+                           ("bimi", [{"present": False}]), ("tls_rpt", ["v=TLSRPTv1"])):
+        posture = {"domain": "contoso.com", "managed_by_microsoft": False, "spf": {"present": False}, section: value}
+        snapshot = _azure({}, dns_posture={"domainPosture": {"value": [posture]}})
+
+        record = _dns_record(snapshot)
+        assert record["resolver_error"] == "unreadable_dns_evidence", section
+        assert record.get("spf_present") is None and record.get("dmarc_present") is None
+        assert record.get("bimi_present") is None and record.get("mta_sts_dns_present") is None
+        # Nothing the domain published is known, so no record is called missing.
+        assert not [item for item in build_findings([], normalized_snapshot=snapshot) if str(item.get("id", "")).startswith("dns_posture:")]
+
+
+def test_dns_posture_mta_sts_policy_that_is_not_an_object_reads_the_domain_as_unreadable() -> None:
+    posture = {"domain": "contoso.com", "spf": {"present": True}, "mta_sts": {"dns_present": True, "policy": "enforce"}}
+
+    record = _dns_record(_azure({}, dns_posture={"domainPosture": {"value": [posture]}}))
+
+    assert record["resolver_error"] == "unreadable_dns_evidence"
+    assert record.get("mta_sts_policy_mode") is None
+
+
+def test_dns_posture_with_object_or_absent_sections_keeps_its_reading() -> None:
+    posture = {"domain": "contoso.com", "spf": {"present": True, "all_qualifier": "-"}, "dmarc": None,
+               "mta_sts": {"dns_present": True, "policy": {"mode": "enforce"}}}
+
+    record = _dns_record(_azure({}, dns_posture={"domainPosture": {"value": [posture]}}))
+
+    assert record.get("resolver_error") is None
+    assert record["spf_present"] is True and record["spf_all_qualifier"] == "-"
+    assert record["mta_sts_policy_mode"] == "enforce"
