@@ -345,7 +345,11 @@ def _licence_fields(
     for item in assigned:
         sku_id = _key(item.get("skuId"))
         sku = skus.get(sku_id)
-        disabled = {_key(plan) for plan in item.get("disabledPlans") or [] if plan}
+        raw_disabled = item.get("disabledPlans")
+        if raw_disabled is not None and not isinstance(raw_disabled, list):
+            # Which plans are off cannot be read (M18-T03c), so neither can the licence.
+            return {"licence_state": STATE_UNKNOWN, "licence_reason": "disabled_plans_unreadable"}
+        disabled = {_key(plan) for plan in raw_disabled or [] if plan}
         classified = _licence_class(sku, disabled)
         if classified is None:
             return {"licence_state": STATE_UNKNOWN, "licence_reason": "sku_not_classifiable"}

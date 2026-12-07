@@ -259,3 +259,22 @@ def test_dns_posture_with_object_or_absent_sections_keeps_its_reading() -> None:
     assert record.get("resolver_error") is None
     assert record["spf_present"] is True and record["spf_all_qualifier"] == "-"
     assert record["mta_sts_policy_mode"] == "enforce"
+
+
+# ---- Azure: assigned licence whose disabledPlans is not a list (effective_admins.py _licence_fields, M18-T03c) -----
+
+
+def test_licence_with_a_non_list_disabled_plans_value_reads_as_unknown() -> None:
+    from azure_tenant_audit.effective_admins import _licence_fields
+
+    sku = {"skuId": "sku-1", "skuPartNumber": "O365_BUSINESS_PREMIUM",
+           "servicePlans": [{"servicePlanId": "plan-1", "servicePlanName": "EXCHANGE_S_STANDARD"}]}
+    for disabled in (9223372036854775808, "plan-1", {"plan-1": True}):
+        licensed = {"u-1": {"assignedLicenses": [{"skuId": "sku-1", "disabledPlans": disabled}]}}
+
+        fields = _licence_fields("u-1", skus={"sku-1": sku}, licensed=licensed, evidence_reasons=[])
+
+        assert fields == {"licence_state": "unknown", "licence_reason": "disabled_plans_unreadable"}, disabled
+
+    readable = {"u-1": {"assignedLicenses": [{"skuId": "sku-1", "disabledPlans": None}]}}
+    assert _licence_fields("u-1", skus={"sku-1": sku}, licensed=readable, evidence_reasons=[])["licence_state"] == "known"
