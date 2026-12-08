@@ -118,3 +118,31 @@ def test_google_findings_from_a_repeated_row_have_unique_ids() -> None:
     ids = [row["id"] for row in findings]
     assert len(ids) == len(set(ids))
     assert ids.count("google.gmail_external_forwarding_address_ready:admin@example.com:ready@other.test") == 1
+
+
+# ---- DNS posture: a DMARC policy that is an object (unsafe_contract_artifact in the replayed report pack) --------
+
+
+def test_dmarc_policy_that_is_not_a_scalar_is_unreadable_and_not_copied_into_evidence() -> None:
+    import json
+
+    planted = {"applicationCredentials": {"value": [{"id": "app-1", "password_credentials": []}]}}
+    payloads = {"dns_posture": {"domainPosture": {"value": [
+        {"domain": "example.com", "spf": {"present": True, "all_qualifier": {"secret": 1}},
+         "dmarc": {"present": True, "policy": planted, "subdomain_policy": ["reject"], "pct": 100}},
+        {"domain": "example.org", "spf": {"present": True, "all_qualifier": "-all"},
+         "dmarc": {"present": True, "policy": "none", "pct": 100}},
+    ]}}}
+
+    snapshot = _snapshot(**payloads)
+    findings = build_findings([], normalized_snapshot=snapshot, now=AS_OF)
+
+    records = {row["domain"]: row for row in snapshot["dns_posture_objects"]["records"]}
+    assert records["example.com"].get("dmarc_policy") is None
+    assert records["example.com"].get("dmarc_subdomain_policy") is None
+    assert records["example.com"].get("spf_all_qualifier") is None
+    assert records["example.org"]["dmarc_policy"] == "none"
+    assert "applicationCredentials" not in json.dumps(findings)
+    rules = {(row["rule_id"], row["affected_objects"][0]) for row in findings}
+    assert ("dns_posture.dmarc_monitor_only", "example.org") in rules
+    assert ("dns_posture.dmarc_monitor_only", "example.com") not in rules

@@ -558,6 +558,12 @@ def _cross_tenant_sync_records(payload: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _scalar_or_none(value: Any) -> Any:
+    """A single DNS tag value as read: an object or a list where a tag value belongs cannot be read (``None``), and
+    is never copied into a record whose findings carry it as evidence (M18-T03d)."""
+    return value if value is None or isinstance(value, (str, int, float, bool)) else None
+
+
 def _list_or_empty(value: Any) -> list[Any]:
     """A list field as read: anything but a list (a number, a string, an object) holds no rows (M18-T03d)."""
     return value if isinstance(value, list) else []
@@ -3123,15 +3129,15 @@ def build_normalized_snapshot(
             is_default=item.get("isDefault"),
             resolver_error=item.get("resolver_error"),
             spf_present=_dns_presence(item, "spf"),
-            spf_all_qualifier=(item.get("spf") or {}).get("all_qualifier"),
+            spf_all_qualifier=_scalar_or_none((item.get("spf") or {}).get("all_qualifier")),
             spf_mechanisms=(item.get("spf") or {}).get("mechanisms"),
             spf_multiple_records=bool((item.get("spf") or {}).get("multiple_records")),
             dmarc_present=_dmarc_present(item),
             dmarc_multiple_records=bool((item.get("dmarc") or {}).get("multiple_records")) or None,
-            dmarc_record_count=(item.get("dmarc") or {}).get("record_count"),
-            dmarc_policy=(item.get("dmarc") or {}).get("policy"),
-            dmarc_subdomain_policy=(item.get("dmarc") or {}).get("subdomain_policy"),
-            dmarc_pct=(item.get("dmarc") or {}).get("pct"),
+            dmarc_record_count=_scalar_or_none((item.get("dmarc") or {}).get("record_count")),
+            dmarc_policy=_scalar_or_none((item.get("dmarc") or {}).get("policy")),
+            dmarc_subdomain_policy=_scalar_or_none((item.get("dmarc") or {}).get("subdomain_policy")),
+            dmarc_pct=_scalar_or_none((item.get("dmarc") or {}).get("pct")),
             dmarc_pct_partial=bool((item.get("dmarc") or {}).get("pct_partial")),
             dmarc_aggregate_addresses=(item.get("dmarc") or {}).get("aggregate_addresses"),
             dmarc_aggregate_invalid=(item.get("dmarc") or {}).get("aggregate_addresses_invalid") or [],
