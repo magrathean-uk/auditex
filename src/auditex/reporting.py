@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import html
 import json
+import math
 import os
 import re
 import unicodedata
@@ -424,8 +425,20 @@ def _dedupe_citations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return dedupe_citations(rows)
 
 
+def _finite(value: Any) -> Any:
+    """``value`` with every NaN or infinite float as ``None``: such a number read from a tampered bundle is unknown, and
+    JSON, SARIF and OSCAL output stays strict JSON (M18-T03d)."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return value
+
+
 def _json(value: Any) -> str:
-    return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False, default=str)
+    return json.dumps(_finite(value), indent=2, sort_keys=True, ensure_ascii=False, default=str, allow_nan=False)
 
 
 def _relative_source(path: Path, run_path: Path) -> str:

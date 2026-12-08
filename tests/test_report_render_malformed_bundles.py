@@ -66,3 +66,21 @@ def test_oscal_renders_a_finding_whose_evidence_refs_are_not_a_list(templates, t
 
     content = preview_report(run_dir=str(run), format_name="oscal", profile="shareable")["content"]
     assert _strict(content)
+
+
+# ---- reporting.py _json: a number in the bundle that is Infinity or NaN ------------------------------------------
+
+
+@pytest.mark.parametrize("profile", ["shareable", "customer_pack"])
+@pytest.mark.parametrize("number", [float("inf"), float("-inf"), float("nan")])
+def test_json_report_writes_a_non_finite_bundle_number_as_null(templates, tmp_path: Path, profile: str, number: float) -> None:
+    run = _copy(templates, "gws", tmp_path)
+
+    def plant(pack: dict[str, Any]) -> None:
+        pack["breach_sweep"]["signals"][0]["finding_count"] = number
+
+    _edit(run / "reports" / "report-pack.json", plant)
+
+    content = preview_report(run_dir=str(run), format_name="json", profile=profile)["content"]
+    assert "Infinity" not in content and "NaN" not in content
+    _strict(content)
