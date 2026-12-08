@@ -77,6 +77,14 @@ def _present(path: Path) -> bool:
         return False
 
 
+def _item_count(value: Any) -> int:
+    """A summary.json collector item count; one that is not a finite number reads as 0, like a missing one."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _mapping(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
 
@@ -473,7 +481,7 @@ class RunBundle:
                 {
                     "name": str(row.get("name") or ""),
                     "status": row.get("status"),
-                    "item_count": int(row.get("item_count") or 0),
+                    "item_count": _item_count(row.get("item_count")),
                     "message": row.get("message"),
                 }
             )

@@ -161,3 +161,52 @@ def test_bundle_reader_refuses_a_manifest_path_over_name_max(run: Path) -> None:
 
     with pytest.raises(UnsafeRunFileError):
         RunBundle(run).action_plan()
+
+
+# ---- M18-T03e (Isambard campaign seg0) ---------------------------------------------------------------------------
+# evidence_db.py load_run_index_summary: a section_stats row whose item_count is not an integer. The schema says
+# INTEGER NOT NULL, so such a row can only come from a tampered index; the index reads as untrusted.
+
+
+def _replace_section_stats(run: Path, rows: list[tuple[str, Any, str]]) -> None:
+    import sqlite3
+
+    conn = sqlite3.connect(run / "index" / "evidence.sqlite")
+    try:
+        conn.execute("DROP TABLE section_stats")
+        conn.execute("CREATE TABLE section_stats (section_name TEXT PRIMARY KEY, item_count, source_path TEXT)")
+        conn.executemany("INSERT INTO section_stats VALUES (?, ?, ?)", rows)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("count", [None, "many", 1.5e308 * 10])
+def test_index_section_count_that_is_not_an_integer_reads_as_untrusted(run: Path, count: Any) -> None:
+    _replace_section_stats(run, [("users", 3, "raw/users.json"), ("groups", count, "raw/groups.json")])
+
+    assert load_run_index_summary(run) == {}
+    metadata = RunBundle(run).metadata()
+    assert metadata["run_id"]  # falls back to the manifest
+    assert isinstance(metadata["item_count"], int)
+
+
+# run_bundle.py _summary_section_stats: a summary.json collector row whose item_count is not a number.
+
+
+@pytest.mark.parametrize("count", [[1], {"n": 1}, "many", float("inf")])
+def test_summary_collector_count_that_is_not_a_number_reads_as_zero(run: Path, count: Any) -> None:
+    path = run / "summary.json"
+    summary = _load(path)
+    assert summary["collectors"], "the sample summary lists collectors"
+    summary["collectors"][0]["item_count"] = count
+    _dump(path, summary)
+    _replace_section_stats(run, [])  # the summary is the only section source left
+
+    bundle = RunBundle(run)
+    name = summary["collectors"][0]["name"]
+    assert name in bundle.collector_coverage()
+    metadata = bundle.metadata()
+    row = next(row for row in metadata["section_stats"] if row["name"] == name)
+    assert row["item_count"] == 0
+    assert isinstance(metadata["item_count"], int)
