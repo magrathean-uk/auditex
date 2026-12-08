@@ -12,6 +12,8 @@ from functools import cache, cached_property
 from typing import Any
 from urllib.parse import unquote
 
+from azure_tenant_audit.output_redaction import google_customer_id
+
 MY_CUSTOMER = "my_customer"
 WITHHELD = "<customer-id>"
 WITHHELD_ERROR_CLASS = "customer_id_withheld"
@@ -432,8 +434,12 @@ def withhold_request_customer_ids(text: str, details: Any = None) -> str:
 
 
 def legacy_google_customer_ids(manifest: Mapping[str, Any]) -> CustomerIds:
+    """The customer ids a legacy Google Workspace manifest recorded. Only values shaped like a customer id count: a
+    tampered ``tenant_id`` such as ``null`` or ``clear`` would otherwise be withheld wherever it appears as a word,
+    breaking JSON output and masking ordinary text (M18-T03d)."""
     if manifest.get("platform") == "google_workspace":
-        return CustomerIds(*(manifest.get(key) for key in ("customer_id", "tenant_id", "tenant_id_requested")))
+        keys = ("customer_id", "tenant_id", "tenant_id_requested")
+        return CustomerIds(*(google_customer_id(manifest.get(key)) for key in keys))
     return CustomerIds()
 
 

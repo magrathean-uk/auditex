@@ -84,3 +84,21 @@ def test_json_report_writes_a_non_finite_bundle_number_as_null(templates, tmp_pa
     content = preview_report(run_dir=str(run), format_name="json", profile=profile)["content"]
     assert "Infinity" not in content and "NaN" not in content
     _strict(content)
+
+
+# ---- reporting.py preview_report: a legacy Google tenant id that is a JSON literal -------------------------------
+
+
+@pytest.mark.parametrize("tenant_id", ["null", "true", "false", "0", "clear"])
+def test_legacy_tenant_id_that_is_no_customer_id_leaves_json_output_intact(templates, tmp_path: Path, tenant_id: str) -> None:
+    run = _copy(templates, "gws", tmp_path)
+
+    def plant(manifest: dict[str, Any]) -> None:
+        manifest["tenant_id"] = tenant_id
+
+    _edit(run / "run-manifest.json", plant)
+
+    for profile in ("local", "customer_pack"):
+        content = preview_report(run_dir=str(run), format_name="json", profile=profile)["content"]
+        assert "<customer-id>" not in content
+        _strict(content)
