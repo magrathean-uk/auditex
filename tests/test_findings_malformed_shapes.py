@@ -80,3 +80,17 @@ def test_attack_graph_labels_a_principal_with_a_non_string_name_by_its_id() -> N
     summary = analyze_attack_graph(_snapshot(identity=identity), now=AS_OF)["summary"]
 
     assert summary["tier0_principal_labels"] == ["bob@example.com", "u-1"]
+
+
+# ---- breach audit window: a retention longer than the calendar (breach/_build.py covered_audit_interval) --------
+
+
+def test_audit_retention_past_the_calendar_floors_at_the_window_start() -> None:
+    from azure_tenant_audit.breach._build import covered_audit_interval
+
+    window = {"window_start": "2026-11-01T00:00:00Z", "window_end": "2026-12-01T00:00:00Z"}
+    start, end = datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC)
+
+    for retention in (10**12, 10**6, 740_000):
+        assert covered_audit_interval({**window, "retention_days": retention}) == (start, end)
+    assert covered_audit_interval({**window, "retention_days": 7}) == (datetime(2026, 11, 24, tzinfo=UTC), end)

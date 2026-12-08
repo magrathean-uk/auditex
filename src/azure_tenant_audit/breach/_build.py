@@ -58,7 +58,11 @@ def covered_audit_interval(window: dict[str, Any]) -> tuple[datetime, datetime] 
     covered = parse_time(window.get("covered_start"))
     if covered is None and window.get("covered_start") is not None:
         return None
-    return max(covered or start, start, end - timedelta(days=audit_retention(window))), end
+    try:
+        retained_from = end - timedelta(days=audit_retention(window))
+    except OverflowError:  # a retention reaching before the calendar starts retains the whole window (M18-T03d)
+        retained_from = start
+    return max(covered or start, start, retained_from), end
 
 
 def audit_span_contains(start: datetime, end: datetime, *, rule_start: datetime, rule_end: datetime) -> bool:
