@@ -240,7 +240,8 @@ def reconcile_tenant_identity(
                 conflicts.append({"code": "unknown_identity_with_tenant_id", "source": path})
             elif recorded.get("status") == "unknown" and identity["status"] == "verified":
                 conflicts.append({"code": "identity_evidence_mismatch", "source": path})
-            elif recorded.get("status") not in {"verified", "unknown", "legacy_unverified", "provider_identifier"}:
+            # A tuple, not a set: a tampered status may be unhashable and is then an invalid status (M18-T03d).
+            elif recorded.get("status") not in ("verified", "unknown", "legacy_unverified", "provider_identifier"):
                 conflicts.append({"code": "invalid_identity_status", "source": path})
         if mirror is not None:
             for key in IDENTITY_FIELDS:
