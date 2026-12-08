@@ -93,7 +93,18 @@ def _unlicensed(sections: dict) -> dict:
 
 
 def _lane_b(tmp: Path, sections: dict) -> dict:
-    """Replay the sample view offline, assess the run and the export view, and return both per-policy verdicts."""
+    """Replay the sample view offline, assess the run and the export view, and return both per-policy verdicts.
+
+    Logging is silenced for the replay only: left disabled, it empties caplog for every later test on the worker."""
+    import logging
+
+    try:
+        return _lane_b_quiet(tmp, sections)
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+def _lane_b_quiet(tmp: Path, sections: dict) -> dict:
     import logging
 
     from auditex import scuba_projection as projection

@@ -19,6 +19,7 @@ Oracles: any other exception, a hang, a network or process attempt, a write outs
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import inspect
 import json
@@ -26,6 +27,7 @@ import os
 import shutil
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -113,6 +115,19 @@ def _watching_open(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | No
     return descriptor
 
 
+@contextlib.contextmanager
+def _as_harness() -> Iterator[None]:
+    """Commands go to the recorder and response features stay off; both are restored afterwards."""
+    runner, response = mcp_server.run_cli_command, os.environ.pop("AUDITEX_ENABLE_RESPONSE", None)
+    mcp_server.run_cli_command = _recorder  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        mcp_server.run_cli_command = runner  # type: ignore[assignment]
+        if response is not None:
+            os.environ["AUDITEX_ENABLE_RESPONSE"] = response
+
+
 def setup() -> None:
     """Build one template bundle (once), pick the served handlers and replace the command runner with a recorder."""
     global _hook_installed
@@ -133,9 +148,10 @@ def setup() -> None:
     if code not in (0, 1) or not run.is_dir():
         raise RuntimeError(f"template replay failed with exit code {code}")
     _templates.append(run)
-    mcp_server.run_cli_command = _recorder  # type: ignore[assignment]
-    os.environ.pop("AUDITEX_ENABLE_RESPONSE", None)
-    _ctx["handlers"] = served_handlers(mcp_server.tool_handlers(), include_active=True)
+    # The recorder and the response-feature switch apply only while an input runs (`_as_harness`), so a test process
+    # that also runs other MCP tests gets the real command runner back (M18-T03d).
+    with _as_harness():
+        _ctx["handlers"] = served_handlers(mcp_server.tool_handlers(), include_active=True)
     _ctx["signatures"] = {name: inspect.signature(handler) for name, handler in _ctx["handlers"].items()}
     _ctx["names"] = sorted(_ctx["handlers"])
     _ctx["documents"] = seeds.assessment_documents()[:3]
@@ -246,7 +262,7 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 - the name Atheris and libF
         setup()
     prov = common.Provider(data)
     handlers, signatures = _ctx["handlers"], _ctx["signatures"]
-    with common.sandbox() as root:
+    with common.sandbox() as root, _as_harness():
         mcp, outside = _arrange(root)
         before = _fingerprint(outside)
         saved = os.environ.get(MCP_ROOT_ENV)

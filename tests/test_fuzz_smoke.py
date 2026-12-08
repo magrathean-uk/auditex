@@ -6,6 +6,7 @@ Inputs are synthetic only; nothing is written outside a temporary sandbox and no
 from __future__ import annotations
 
 import importlib
+import os
 import socket
 import sys
 from pathlib import Path
@@ -202,3 +203,22 @@ def test_offline_replay_oracle_accepts_the_mixed_tenant_refusal_only(tmp_path: P
     with pytest.raises(offline_replay.OracleFailure) as raised:
         offline_replay.check_bundle(run, exit_code=1)
     assert raised.value.signature == "validation:tenant_identity_conflict,unsafe_contract_artifact"
+
+
+def test_mcp_harness_leaves_the_command_runner_and_environment_as_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """M18-T03d: the harness swapped mcp_server.run_cli_command for its recorder for the rest of the process, so MCP
+    tests later on the same xdist worker got recorder results (KeyError 'returncode'). It swaps it only per input."""
+    pytest.importorskip("mcp")
+    from auditex import mcp_server
+    from fuzz import seeds
+    from fuzz.targets import mcp_inputs
+
+    monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
+    real = mcp_server.run_cli_command
+    mcp_inputs.setup()
+    assert mcp_server.run_cli_command is real
+    rows = dict(seeds.seeds_for("mcp_inputs"))
+    for name in SMOKE["mcp_inputs"]:
+        mcp_inputs.TestOneInput(rows[name])
+    assert mcp_server.run_cli_command is real
+    assert os.environ.get("AUDITEX_ENABLE_RESPONSE") == "1"

@@ -558,6 +558,36 @@ def _cross_tenant_sync_records(payload: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _scalar_or_none(value: Any) -> Any:
+    """A single DNS tag value as read: an object or a list where a tag value belongs cannot be read (``None``), and
+    is never copied into a record whose findings carry it as evidence (M18-T03d)."""
+    return value if value is None or isinstance(value, (str, int, float, bool)) else None
+
+
+def _list_or_empty(value: Any) -> list[Any]:
+    """A list field as read: anything but a list (a number, a string, an object) holds no rows (M18-T03d)."""
+    return value if isinstance(value, list) else []
+
+
+_CREDENTIAL_ROW_FIELDS = ("key_id", "display_name", "start_date_time", "end_date_time", "type")
+_FEDERATED_ROW_FIELDS = ("id", "name", "issuer", "subject", "audiences")
+_REDIRECT_ROW_FIELDS = ("uri", "scheme", "host", "is_localhost", "is_wildcard")
+
+
+def _shaped_rows(value: Any, fields: tuple[str, ...]) -> list[dict[str, Any]]:
+    """App credential, federated and redirect rows in the app_credentials collector's shape: any other key a replayed
+    sample carries (a credentialId, a secretText) is dropped, because findings carry these rows as evidence and the
+    report pack must pass its own AI-safe check (M18-T03e). A row that is not an object holds nothing."""
+    rows = []
+    for row in _list_or_empty(value):
+        if isinstance(row, dict):
+            shaped = {field: row.get(field) for field in fields}
+            if "audiences" in shaped:
+                shaped["audiences"] = _list_or_empty(shaped["audiences"])
+            rows.append(shaped)
+    return rows
+
+
 def _count_or_zero(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
@@ -3063,16 +3093,19 @@ def build_normalized_snapshot(
             created_date_time=item.get("created_date_time"),
             sign_in_audience=item.get("sign_in_audience"),
             publisher_domain=item.get("publisher_domain"),
-            password_credentials=item.get("password_credentials") or [],
-            key_credentials=item.get("key_credentials") or [],
-            redirect_uris=item.get("redirect_uris") or [],
+            password_credentials=_shaped_rows(item.get("password_credentials"), _CREDENTIAL_ROW_FIELDS),
+            key_credentials=_shaped_rows(item.get("key_credentials"), _CREDENTIAL_ROW_FIELDS),
+            redirect_uris=_shaped_rows(item.get("redirect_uris"), _REDIRECT_ROW_FIELDS),
             owner_count=item.get("owner_count"),
-            federated_credentials=item.get("federated_credentials") or [],
-            # None from the collector means the read failed: keep that apart from none configured (R032).
+            federated_credentials=_shaped_rows(item.get("federated_credentials"), _FEDERATED_ROW_FIELDS),
+            # None from the collector means the read failed: keep that apart from none configured (R032). A value
+            # that is not a list cannot be read either (M18-T03d).
             federated_read_state=(
-                "unknown" if "federated_credentials" in item and item["federated_credentials"] is None else None
+                "unknown"
+                if "federated_credentials" in item and not isinstance(item["federated_credentials"], list)
+                else None
             ),
-            required_resource_access=item.get("required_resource_access") or [],
+            required_resource_access=_list_or_empty(item.get("required_resource_access")),
             # Populated from the beta /reports/servicePrincipalSignInActivities report
             # (AuditLog.Read.All). When that report is unavailable the collector sets
             # signin_data_available=False and the dormant-credential finding stays inert.
@@ -3095,10 +3128,10 @@ def build_normalized_snapshot(
             sign_in_audience=item.get("sign_in_audience"),
             account_enabled=item.get("account_enabled"),
             app_owner_organization_id=item.get("app_owner_organization_id"),
-            tags=item.get("tags") or [],
-            password_credentials=item.get("password_credentials") or [],
-            key_credentials=item.get("key_credentials") or [],
-            reply_urls=item.get("reply_urls") or [],
+            tags=_list_or_empty(item.get("tags")),
+            password_credentials=_shaped_rows(item.get("password_credentials"), _CREDENTIAL_ROW_FIELDS),
+            key_credentials=_shaped_rows(item.get("key_credentials"), _CREDENTIAL_ROW_FIELDS),
+            reply_urls=_shaped_rows(item.get("reply_urls"), _REDIRECT_ROW_FIELDS),
             owner_count=item.get("owner_count"),
         )
         for item in _values(collector_payloads.get("app_credentials", {}), "servicePrincipalCredentials")
@@ -3115,15 +3148,15 @@ def build_normalized_snapshot(
             is_default=item.get("isDefault"),
             resolver_error=item.get("resolver_error"),
             spf_present=_dns_presence(item, "spf"),
-            spf_all_qualifier=(item.get("spf") or {}).get("all_qualifier"),
+            spf_all_qualifier=_scalar_or_none((item.get("spf") or {}).get("all_qualifier")),
             spf_mechanisms=(item.get("spf") or {}).get("mechanisms"),
             spf_multiple_records=bool((item.get("spf") or {}).get("multiple_records")),
             dmarc_present=_dmarc_present(item),
             dmarc_multiple_records=bool((item.get("dmarc") or {}).get("multiple_records")) or None,
-            dmarc_record_count=(item.get("dmarc") or {}).get("record_count"),
-            dmarc_policy=(item.get("dmarc") or {}).get("policy"),
-            dmarc_subdomain_policy=(item.get("dmarc") or {}).get("subdomain_policy"),
-            dmarc_pct=(item.get("dmarc") or {}).get("pct"),
+            dmarc_record_count=_scalar_or_none((item.get("dmarc") or {}).get("record_count")),
+            dmarc_policy=_scalar_or_none((item.get("dmarc") or {}).get("policy")),
+            dmarc_subdomain_policy=_scalar_or_none((item.get("dmarc") or {}).get("subdomain_policy")),
+            dmarc_pct=_scalar_or_none((item.get("dmarc") or {}).get("pct")),
             dmarc_pct_partial=bool((item.get("dmarc") or {}).get("pct_partial")),
             dmarc_aggregate_addresses=(item.get("dmarc") or {}).get("aggregate_addresses"),
             dmarc_aggregate_invalid=(item.get("dmarc") or {}).get("aggregate_addresses_invalid") or [],

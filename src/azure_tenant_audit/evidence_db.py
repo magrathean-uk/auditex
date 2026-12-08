@@ -584,7 +584,12 @@ def load_run_index_summary(run_dir: str | Path) -> dict[str, Any]:
             meta, stats = inspect(conn)
     except UnsafeRunFileError:
         raise
-    except (OSError, sqlite3.DatabaseError):
+    except (OSError, sqlite3.DatabaseError, UnicodeDecodeError):
+        # UnicodeDecodeError: a corrupted schema makes SQLite's error text non-UTF-8, which CPython fails to decode
+        # instead of raising DatabaseError (M18-T03d).
+        return {}
+    if not all(type(row["item_count"]) is int for row in stats):
+        # The schema says INTEGER NOT NULL, so NULL, text or a real here means a tampered index (M18-T03e).
         return {}
 
     return {

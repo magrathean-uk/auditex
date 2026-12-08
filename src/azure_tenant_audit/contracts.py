@@ -13,7 +13,7 @@ from .collection_gaps import list_truncations, section_gap_records
 from .evidence_db import _FreshIndexProof, _verify_fresh_index, open_private_run_index
 from .evidence_refs import ARTIFACT_REASONS, EvidenceIndex
 from .provider_registry import provider_collectors
-from .resources import list_resource_files, resolve_resource_path
+from .resources import list_resource_files, path_exists, resolve_resource_path
 from .run_files import UnsafeRunFileError, read_run_file, unbounded_writer_reads
 from .tenant_identity import (
     IDENTITY_FIELDS,
@@ -599,7 +599,8 @@ def _validate_evidence_db(
         if not read_only and _fresh_index_proof is not None:
             raise UnsafeRunFileError("evidence index") from None
         issues.append(_issue("missing_required_artifact", path="index/evidence.sqlite"))
-    except (sqlite3.DatabaseError, OSError) as exc:
+    except (sqlite3.DatabaseError, OSError, UnicodeDecodeError) as exc:
+        # UnicodeDecodeError: CPython's decoding of a corrupted schema's non-UTF-8 error text (M18-T03d).
         issues.append(_issue("invalid_evidence_sqlite", path="index/evidence.sqlite", details=str(exc)))
     return metadata
 
@@ -638,7 +639,7 @@ def _validate_manifest_artifact_paths(run_dir: Path, issues: list[dict[str, Any]
         if not value:
             continue
         relative = str(value)
-        if not (run_dir / relative).exists():
+        if not path_exists(run_dir / relative):  # a name over NAME_MAX is missing, not OSError (M18-T03d)
             issues.append(_issue("missing_manifest_artifact", path=relative, details=field))
     return dict(manifest)
 
@@ -751,7 +752,8 @@ def _validate_audit_plan(run_dir: Path, manifest: Mapping[str, Any], issues: lis
     if missing:
         issues.append(_issue("missing_json_required_fields", path=str(relative), details=missing))
     gate = payload.get("quality_gate")
-    if not isinstance(gate, Mapping) or gate.get("status") not in {"complete", "partial", "unusable"}:
+    # A tuple, not a set: a tampered status may be unhashable (an object, a list) and is then simply invalid (M18-T03d).
+    if not isinstance(gate, Mapping) or gate.get("status") not in ("complete", "partial", "unusable"):
         issues.append(_issue("invalid_audit_plan_quality_gate", path=str(relative)))
 
 
@@ -795,7 +797,8 @@ def _validate_api_inventory(run_dir: Path, manifest: Mapping[str, Any], issues: 
                 severity="warning",
             )
         )
-    for index, call in enumerate(payload.get("observed_calls") or []):
+    observed_calls = payload.get("observed_calls")  # not a list: reported as invalid_api_inventory_shape above
+    for index, call in enumerate(observed_calls if isinstance(observed_calls, list) else []):
         if not isinstance(call, Mapping):
             issues.append(_issue("invalid_api_inventory_shape", path=str(relative), details={"observed_call_index": index}))
             continue
@@ -878,7 +881,11 @@ def _validate_report_pack(
         issues.append(_issue("invalid_report_proof_table", path=relative, details="proof_table_not_list"))
         return
 
-    findings = [dict(item) for item in payload.get("findings") or [] if isinstance(item, Mapping)]
+    findings_rows = payload.get("findings", [])
+    if not isinstance(findings_rows, list):  # M18-T03d: the proof table cannot be checked against a findings list
+        issues.append(_issue("invalid_report_pack_findings", path=relative, details="findings_not_list"))
+        findings_rows = []
+    findings = [dict(item) for item in findings_rows if isinstance(item, Mapping)]
     finding_ids = {str(item.get("id")) for item in findings if item.get("id")}
     covered_ids: set[str] = set()
     for row_index, row in enumerate(proof_table):
