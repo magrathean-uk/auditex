@@ -558,6 +558,11 @@ def _cross_tenant_sync_records(payload: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _list_or_empty(value: Any) -> list[Any]:
+    """A list field as read: anything but a list (a number, a string, an object) holds no rows (M18-T03d)."""
+    return value if isinstance(value, list) else []
+
+
 def _count_or_zero(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
@@ -3063,16 +3068,19 @@ def build_normalized_snapshot(
             created_date_time=item.get("created_date_time"),
             sign_in_audience=item.get("sign_in_audience"),
             publisher_domain=item.get("publisher_domain"),
-            password_credentials=item.get("password_credentials") or [],
-            key_credentials=item.get("key_credentials") or [],
-            redirect_uris=item.get("redirect_uris") or [],
+            password_credentials=_list_or_empty(item.get("password_credentials")),
+            key_credentials=_list_or_empty(item.get("key_credentials")),
+            redirect_uris=_list_or_empty(item.get("redirect_uris")),
             owner_count=item.get("owner_count"),
-            federated_credentials=item.get("federated_credentials") or [],
-            # None from the collector means the read failed: keep that apart from none configured (R032).
+            federated_credentials=_list_or_empty(item.get("federated_credentials")),
+            # None from the collector means the read failed: keep that apart from none configured (R032). A value
+            # that is not a list cannot be read either (M18-T03d).
             federated_read_state=(
-                "unknown" if "federated_credentials" in item and item["federated_credentials"] is None else None
+                "unknown"
+                if "federated_credentials" in item and not isinstance(item["federated_credentials"], list)
+                else None
             ),
-            required_resource_access=item.get("required_resource_access") or [],
+            required_resource_access=_list_or_empty(item.get("required_resource_access")),
             # Populated from the beta /reports/servicePrincipalSignInActivities report
             # (AuditLog.Read.All). When that report is unavailable the collector sets
             # signin_data_available=False and the dormant-credential finding stays inert.
@@ -3095,10 +3103,10 @@ def build_normalized_snapshot(
             sign_in_audience=item.get("sign_in_audience"),
             account_enabled=item.get("account_enabled"),
             app_owner_organization_id=item.get("app_owner_organization_id"),
-            tags=item.get("tags") or [],
-            password_credentials=item.get("password_credentials") or [],
-            key_credentials=item.get("key_credentials") or [],
-            reply_urls=item.get("reply_urls") or [],
+            tags=_list_or_empty(item.get("tags")),
+            password_credentials=_list_or_empty(item.get("password_credentials")),
+            key_credentials=_list_or_empty(item.get("key_credentials")),
+            reply_urls=_list_or_empty(item.get("reply_urls")),
             owner_count=item.get("owner_count"),
         )
         for item in _values(collector_payloads.get("app_credentials", {}), "servicePrincipalCredentials")
