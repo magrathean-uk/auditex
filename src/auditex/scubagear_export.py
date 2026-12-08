@@ -938,7 +938,9 @@ def build_baseline(rows: Any, raw: dict[str, Any], *, kind: str,
                         continue
                     label = control.get("Result")
                     status = verdict_map.get(label, "not_assessed") if isinstance(label, str) else "not_assessed"
-                    reason = {"Error": "error", "N/A": "manual"}.get(label, "other") if status == "not_assessed" else None
+                    reason = None
+                    if status == "not_assessed":  # a label that is not a string is unhashable: reason other (M18-T03d)
+                        reason = {"Error": "error", "N/A": "manual"}.get(label, "other") if isinstance(label, str) else "other"
                     if label == "Warning" and status == "not_assessed":
                         reason = "warning"
                     put(control.get("Control ID"), status, reason)
