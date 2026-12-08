@@ -124,6 +124,15 @@ def test_index_with_a_schema_error_that_is_not_utf8_reads_as_untrusted(run: Path
     assert RunBundle(run).metadata()["run_id"]  # falls back to the manifest
 
 
+def test_validation_reports_an_index_whose_schema_error_is_not_utf8_as_invalid(run: Path) -> None:
+    index = run / "index" / "evidence.sqlite"
+    data = index.read_bytes()
+    first = data.index(b"section_stats")
+    index.write_bytes(data[:first] + b"s\xe5ction_stats" + data[first + len(b"section_stats"):])
+
+    assert "invalid_evidence_sqlite" in _codes(run)
+
+
 # ---- contracts.py _validate_manifest_artifact_paths, run_bundle.py _present: a name over NAME_MAX ---------------
 # (CPython 3.11 to 3.13 raise ENAMETOOLONG from Path.exists; 3.14 and later read it as absent)
 

@@ -599,7 +599,8 @@ def _validate_evidence_db(
         if not read_only and _fresh_index_proof is not None:
             raise UnsafeRunFileError("evidence index") from None
         issues.append(_issue("missing_required_artifact", path="index/evidence.sqlite"))
-    except (sqlite3.DatabaseError, OSError) as exc:
+    except (sqlite3.DatabaseError, OSError, UnicodeDecodeError) as exc:
+        # UnicodeDecodeError: CPython's decoding of a corrupted schema's non-UTF-8 error text (M18-T03d).
         issues.append(_issue("invalid_evidence_sqlite", path="index/evidence.sqlite", details=str(exc)))
     return metadata
 
