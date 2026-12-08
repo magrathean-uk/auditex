@@ -13,7 +13,7 @@ from .collection_gaps import list_truncations, section_gap_records
 from .evidence_db import _FreshIndexProof, _verify_fresh_index, open_private_run_index
 from .evidence_refs import ARTIFACT_REASONS, EvidenceIndex
 from .provider_registry import provider_collectors
-from .resources import list_resource_files, resolve_resource_path
+from .resources import list_resource_files, path_exists, resolve_resource_path
 from .run_files import UnsafeRunFileError, read_run_file, unbounded_writer_reads
 from .tenant_identity import (
     IDENTITY_FIELDS,
@@ -638,7 +638,7 @@ def _validate_manifest_artifact_paths(run_dir: Path, issues: list[dict[str, Any]
         if not value:
             continue
         relative = str(value)
-        if not (run_dir / relative).exists():
+        if not path_exists(run_dir / relative):  # a name over NAME_MAX is missing, not OSError (M18-T03d)
             issues.append(_issue("missing_manifest_artifact", path=relative, details=field))
     return dict(manifest)
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from azure_tenant_audit.guarded_io import guarded_operation
+from azure_tenant_audit.resources import path_exists
 from azure_tenant_audit.run_files import (
     UnsafeRunFileError,
     open_run_file,
@@ -66,7 +67,14 @@ def _relative_to_run(run_dir: Path, path: Path) -> Path:
 
 
 def _present(path: Path) -> bool:
-    return path.exists() or path.is_symlink()
+    """Whether ``path`` (or a symlink there) exists; a name the file system refuses to look up (over NAME_MAX) is
+    absent, never ``OSError`` as CPython 3.11 to 3.13 raise from ``exists`` and ``is_symlink`` (M18-T03d)."""
+    if path_exists(path):
+        return True
+    try:
+        return path.is_symlink()
+    except (OSError, ValueError):
+        return False
 
 
 def _mapping(value: Any) -> dict[str, Any]:
