@@ -94,3 +94,27 @@ def test_audit_retention_past_the_calendar_floors_at_the_window_start() -> None:
     for retention in (10**12, 10**6, 740_000):
         assert covered_audit_interval({**window, "retention_days": retention}) == (start, end)
     assert covered_audit_interval({**window, "retention_days": 7}) == (datetime(2026, 11, 24, tzinfo=UTC), end)
+
+
+# ---- Google: a forwarding address listed twice (duplicate_finding_ids in the replayed bundle) --------------------
+
+
+def test_google_findings_from_a_repeated_row_have_unique_ids() -> None:
+    from auditex.google_workspace.findings import build_google_findings
+    from auditex.google_workspace.normalize import build_google_normalized_snapshot
+
+    ready = {"forwardingEmail": "ready@other.test", "verificationStatus": "accepted"}
+    mailbox = {"userEmail": "admin@example.com", "forwardingAddresses": [ready, dict(ready)]}
+    payloads = {
+        "google_directory": {"domains": {"value": [{"domainName": "example.com", "isPrimary": True, "verified": True}]}},
+        "google_gmail_settings": {"mailboxSettings": {"value": [mailbox, dict(mailbox)]}},
+    }
+    snapshot = build_google_normalized_snapshot(
+        tenant_name="example.com", run_id="run-1", collector_payloads=payloads, as_of=AS_OF,
+    )
+
+    findings = build_google_findings(snapshot, now=AS_OF)
+
+    ids = [row["id"] for row in findings]
+    assert len(ids) == len(set(ids))
+    assert ids.count("google.gmail_external_forwarding_address_ready:admin@example.com:ready@other.test") == 1

@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from azure_tenant_audit import breach
+from azure_tenant_audit.findings import _unique_finding_ids
 from azure_tenant_audit.google_policy_schema import policy_enforced_at
 
 from . import breach_rules  # noqa: F401  (registers the google.breach_* rules)
@@ -2467,4 +2468,6 @@ def build_google_findings(
             finding["subject_scoped"] = SUBJECT_SCOPE_ADMIN
             finding["evidence_scope"] = _ADMIN_SCOPE_NOTE
             finding["description"] = f"{finding.get('description') or ''} {_ADMIN_SCOPE_NOTE}".strip()
-    return findings
+    # A row repeated in the evidence (a forwarding address listed twice) gives the same id twice; the bundle would
+    # then fail its own duplicate_finding_ids check. Same rule as the Microsoft 365 findings (M18-T03d).
+    return _unique_finding_ids(findings)
