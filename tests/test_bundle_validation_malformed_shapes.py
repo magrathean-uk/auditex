@@ -16,6 +16,7 @@ import pytest
 from auditex.run_bundle import RunBundle
 from azure_tenant_audit.cli import run_offline
 from azure_tenant_audit.contracts import build_validation_report
+from azure_tenant_audit.evidence_db import load_run_index_summary
 
 SAMPLE = Path(__file__).resolve().parents[1] / "examples" / "sample_audit_bundle" / "sample_result.json"
 
@@ -106,3 +107,18 @@ def test_recorded_identity_status_that_is_not_text_is_a_conflict(run: Path, stat
 
     assert RunBundle(run).metadata()["tenant_identity"]["status"] == "conflict"
     assert "tenant_identity_conflict" in _codes(run)
+
+
+# ---- evidence_db.py load_run_index_summary: a schema whose error text is not UTF-8 -------------------------------
+# A corrupted table name makes SQLite report "malformed database schema (s\xe5ction_stats)"; CPython raises
+# UnicodeDecodeError decoding that message instead of sqlite3.DatabaseError.
+
+
+def test_index_with_a_schema_error_that_is_not_utf8_reads_as_untrusted(run: Path) -> None:
+    index = run / "index" / "evidence.sqlite"
+    data = index.read_bytes()
+    first = data.index(b"section_stats")
+    index.write_bytes(data[:first] + b"s\xe5ction_stats" + data[first + len(b"section_stats"):])
+
+    assert load_run_index_summary(run) == {}
+    assert RunBundle(run).metadata()["run_id"]  # falls back to the manifest
