@@ -257,6 +257,23 @@ def _healthy(value: Any, *, recursive: bool = True, metadata: bool = True) -> No
             _healthy(child, metadata=False)
 
 
+# The deepest whole-section shape in the pinned pack (v7) nests 8 containers. _shape encodes each level's child shapes as
+# JSON text inside the parent's, so escaping doubles the text per level: a deeper value matches no digest and is refused
+# before it is shaped, in linear time (a 30-deep list of a few bytes would otherwise take about 35 GB; M18-T03e).
+SHAPE_DEPTH_LIMIT = 10
+
+
+def _depth_within(value: Any, limit: int) -> bool:
+    stack = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (dict, list)):
+            if depth >= limit:
+                return False
+            stack.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
+    return True
+
+
 def _shape(value: Any) -> Any:
     if isinstance(value, dict) and value and all(k.startswith("User") and k[4:].isdigit() for k in value):
         return {"users": sorted({_json(_shape(v)) for v in value.values()})}
@@ -269,6 +286,7 @@ def _shape(value: Any) -> Any:
 
 def _seen_shape(section: str, value: Any) -> None:
     # Empty collections need both explicit completeness and an observed empty shape.
+    _require(_depth_within(value, SHAPE_DEPTH_LIMIT))
     _require(sha256(_json(_shape(value)).encode()).hexdigest() in PACK_SHAPE_DIGESTS.get(section, []))
     def validate(item: Any, path: str = "", field: str = "") -> None:
         if isinstance(item, dict):
