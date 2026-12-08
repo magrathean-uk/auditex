@@ -55,3 +55,28 @@ def test_app_credential_lists_that_are_not_lists_read_as_empty() -> None:
     rules = {(row.get("rule_id"), row.get("affected_objects", [None])[0]) for row in findings}
     assert not any(name in {"app-1", "a1"} and str(rule).startswith("app_credentials.") for rule, name in rules)
     assert any(rule == "app_credentials.secret_expired" for rule, _ in rules)
+
+
+# ---- attack graph: a principal name that is not a string (attack_graph.py tier0_principal_labels) ---------------
+
+GLOBAL_ADMIN = "62e90394-69f5-4237-9190-012177145e10"
+
+
+def test_attack_graph_labels_a_principal_with_a_non_string_name_by_its_id() -> None:
+    from azure_tenant_audit.attack_graph import analyze_attack_graph
+
+    identity = {
+        "users": {"value": [
+            {"id": "u-1", "displayName": "Ann", "userPrincipalName": {"value": [{"id": "x"}]}, "accountEnabled": True},
+            {"id": "u-2", "displayName": "Bob", "userPrincipalName": "bob@example.com", "accountEnabled": True},
+        ]},
+        "roleDefinitions": {"value": [{"id": GLOBAL_ADMIN, "displayName": "Global Administrator"}]},
+        "roleAssignments": {"value": [
+            {"id": "ra-1", "principalId": "u-1", "roleDefinitionId": GLOBAL_ADMIN, "directoryScopeId": "/"},
+            {"id": "ra-2", "principalId": "u-2", "roleDefinitionId": GLOBAL_ADMIN, "directoryScopeId": "/"},
+        ]},
+    }
+
+    summary = analyze_attack_graph(_snapshot(identity=identity), now=AS_OF)["summary"]
+
+    assert summary["tier0_principal_labels"] == ["bob@example.com", "u-1"]

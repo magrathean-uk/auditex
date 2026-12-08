@@ -172,6 +172,9 @@ class AttackGraph:
     _edge_keys: set[tuple[str, str, str, bool]] = field(default_factory=set)
 
     def add_node(self, node_id: str, node_type: str, label: str | None, **attrs: Any) -> str:
+        # A name read from evidence that is not a string (an object, a list) is no label: the node keeps its id, so
+        # labels stay sortable text (M18-T03d).
+        label = label if isinstance(label, str) else None
         node = self.nodes.get(node_id)
         if node is None:
             node = {"id": node_id, "type": node_type, "label": label or node_id.split(":", 1)[-1], "tier0": False}
