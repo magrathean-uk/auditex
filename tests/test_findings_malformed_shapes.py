@@ -146,3 +146,61 @@ def test_dmarc_policy_that_is_not_a_scalar_is_unreadable_and_not_copied_into_evi
     rules = {(row["rule_id"], row["affected_objects"][0]) for row in findings}
     assert ("dns_posture.dmarc_monitor_only", "example.org") in rules
     assert ("dns_posture.dmarc_monitor_only", "example.com") not in rules
+
+
+# ---- M18-T03e (Isambard campaign seg0): app credential rows carrying keys the collector never writes -------------
+# The multi-tenant and no-owner findings carry the whole application record as evidence, so an extra key inside a
+# credential or redirect row (federated credentialId, a password secretText) reached the report pack and the bundle
+# failed its own AI-safe check (validation:unsafe_contract_artifact). Rows keep only the collector's fields.
+
+
+def _sensitive_keys(value: Any, path: str = "") -> list[str]:
+    from azure_tenant_audit.contracts import ai_safe_key_is_sensitive
+
+    hits: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            here = f"{path}/{key}"
+            if ai_safe_key_is_sensitive(str(key)):
+                hits.append(here)
+            hits.extend(_sensitive_keys(item, here))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            hits.extend(_sensitive_keys(item, f"{path}[{index}]"))
+    return hits
+
+
+def test_app_credential_rows_keep_only_collector_fields_in_finding_evidence() -> None:
+    expired = {"key_id": "k2", "end_date_time": "2025-12-31T23:59:59Z", "secretText": "x", "credentialId": "c"}
+    payloads = {
+        "app_credentials": {
+            "applicationCredentials": {"value": [
+                {"id": "app-2", "app_id": "2", "display_name": "Legacy App", "owner_count": 0,
+                 "sign_in_audience": "AzureADMultipleOrgs",
+                 "federated_credentials": [{"credentialId": "cred-001", "name": "Test Federated"}, "loose"],
+                 "password_credentials": [expired], "key_credentials": [dict(expired, key_id="k3")],
+                 "redirect_uris": [{"scheme": "http", "uri": "http://app.example.com/cb", "clientSecret": "s"}]},
+            ]},
+            "servicePrincipalCredentials": {"value": [
+                {"id": "sp-2", "app_id": "2", "password_credentials": [expired],
+                 "reply_urls": [{"uri": "https://app.example.com/cb", "password": "p"}]},
+            ]},
+        }
+    }
+
+    snapshot = _snapshot(**payloads)
+    findings = build_findings([], normalized_snapshot=snapshot, now=AS_OF)
+
+    rule_ids = {finding["rule_id"] for finding in findings}
+    assert {"app_credentials.multi_tenant_audience", "app_credentials.no_owner",
+            "app_credentials.redirect_insecure"} <= rule_ids
+    assert any(rule.startswith("app_credentials.") and "expired" in rule for rule in rule_ids)
+    assert _sensitive_keys([finding.get("evidence") for finding in findings]) == []
+    app = snapshot["application_credential_objects"]["records"][0]
+    assert app["federated_credentials"] == [
+        {"id": None, "name": "Test Federated", "issuer": None, "subject": None, "audiences": []}
+    ]
+    assert app["password_credentials"][0]["key_id"] == "k2"
+    assert app["redirect_uris"][0]["uri"] == "http://app.example.com/cb"
+    sp = snapshot["service_principal_credential_objects"]["records"][0]
+    assert _sensitive_keys(sp) == []

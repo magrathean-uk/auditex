@@ -569,6 +569,25 @@ def _list_or_empty(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+_CREDENTIAL_ROW_FIELDS = ("key_id", "display_name", "start_date_time", "end_date_time", "type")
+_FEDERATED_ROW_FIELDS = ("id", "name", "issuer", "subject", "audiences")
+_REDIRECT_ROW_FIELDS = ("uri", "scheme", "host", "is_localhost", "is_wildcard")
+
+
+def _shaped_rows(value: Any, fields: tuple[str, ...]) -> list[dict[str, Any]]:
+    """App credential, federated and redirect rows in the app_credentials collector's shape: any other key a replayed
+    sample carries (a credentialId, a secretText) is dropped, because findings carry these rows as evidence and the
+    report pack must pass its own AI-safe check (M18-T03e). A row that is not an object holds nothing."""
+    rows = []
+    for row in _list_or_empty(value):
+        if isinstance(row, dict):
+            shaped = {field: row.get(field) for field in fields}
+            if "audiences" in shaped:
+                shaped["audiences"] = _list_or_empty(shaped["audiences"])
+            rows.append(shaped)
+    return rows
+
+
 def _count_or_zero(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
@@ -3074,11 +3093,11 @@ def build_normalized_snapshot(
             created_date_time=item.get("created_date_time"),
             sign_in_audience=item.get("sign_in_audience"),
             publisher_domain=item.get("publisher_domain"),
-            password_credentials=_list_or_empty(item.get("password_credentials")),
-            key_credentials=_list_or_empty(item.get("key_credentials")),
-            redirect_uris=_list_or_empty(item.get("redirect_uris")),
+            password_credentials=_shaped_rows(item.get("password_credentials"), _CREDENTIAL_ROW_FIELDS),
+            key_credentials=_shaped_rows(item.get("key_credentials"), _CREDENTIAL_ROW_FIELDS),
+            redirect_uris=_shaped_rows(item.get("redirect_uris"), _REDIRECT_ROW_FIELDS),
             owner_count=item.get("owner_count"),
-            federated_credentials=_list_or_empty(item.get("federated_credentials")),
+            federated_credentials=_shaped_rows(item.get("federated_credentials"), _FEDERATED_ROW_FIELDS),
             # None from the collector means the read failed: keep that apart from none configured (R032). A value
             # that is not a list cannot be read either (M18-T03d).
             federated_read_state=(
@@ -3110,9 +3129,9 @@ def build_normalized_snapshot(
             account_enabled=item.get("account_enabled"),
             app_owner_organization_id=item.get("app_owner_organization_id"),
             tags=_list_or_empty(item.get("tags")),
-            password_credentials=_list_or_empty(item.get("password_credentials")),
-            key_credentials=_list_or_empty(item.get("key_credentials")),
-            reply_urls=_list_or_empty(item.get("reply_urls")),
+            password_credentials=_shaped_rows(item.get("password_credentials"), _CREDENTIAL_ROW_FIELDS),
+            key_credentials=_shaped_rows(item.get("key_credentials"), _CREDENTIAL_ROW_FIELDS),
+            reply_urls=_shaped_rows(item.get("reply_urls"), _REDIRECT_ROW_FIELDS),
             owner_count=item.get("owner_count"),
         )
         for item in _values(collector_payloads.get("app_credentials", {}), "servicePrincipalCredentials")
