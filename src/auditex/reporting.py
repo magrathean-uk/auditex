@@ -5082,11 +5082,12 @@ def render_oscal(
                 control_props.append(
                     {"name": "framework-control", "class": _oscal_token(_text(framework)), "value": control}
                 )
+        evidence_refs = finding.get("evidence_refs")  # not a list (a number, an object): no evidence times (M18-T03d)
         evidence_times = sorted(
             stamp
             for stamp in (
                 _oscal_timestamp(ref.get("collected_at"))
-                for ref in (finding.get("evidence_refs") or [])
+                for ref in (evidence_refs if isinstance(evidence_refs, list) else [])
                 if isinstance(ref, Mapping)
             )
             if stamp
