@@ -102,3 +102,20 @@ def test_legacy_tenant_id_that_is_no_customer_id_leaves_json_output_intact(templ
         content = preview_report(run_dir=str(run), format_name="json", profile=profile)["content"]
         assert "<customer-id>" not in content
         _strict(content)
+
+
+# ---- M18-T03f (hostman campaign 2): breach/report.py render_markdown_lines, a breach sweep whose signals are a number
+
+
+@pytest.mark.parametrize("signals", [7, 2.5, True])
+def test_markdown_renders_a_breach_sweep_whose_signals_are_not_a_list(templates, tmp_path: Path, signals: Any) -> None:
+    run = _copy(templates, "m365", tmp_path)
+
+    def plant(pack: Any) -> None:
+        pack["breach_sweep"] = {"window_days": 30, "counts": {"found": 1}, "signals": signals}
+
+    _edit(run / "reports" / "report-pack.json", plant)
+
+    content = preview_report(run_dir=str(run), format_name="md", include_sections=["breach_sweep"],
+                             profile="shareable")["content"]
+    assert "## Breach sweep" not in content
