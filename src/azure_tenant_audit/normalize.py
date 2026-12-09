@@ -564,6 +564,16 @@ def _scalar_or_none(value: Any) -> Any:
     return value if value is None or isinstance(value, (str, int, float, bool)) else None
 
 
+def _first_scalar(*values: Any) -> Any:
+    """The first value that is set and a scalar: an object or a list where a name belongs is skipped (M18-T03f)."""
+    return next((value for value in values if value and _scalar_or_none(value) is not None), None)
+
+
+def _text_list(value: Any) -> list[str]:
+    """A recipient list as read: its non-empty text entries only; an object in or for the list is dropped (M18-T03f)."""
+    return [item for item in value if isinstance(item, str) and item] if isinstance(value, list) else []
+
+
 def _list_or_empty(value: Any) -> list[Any]:
     """A list field as read: anything but a list (a number, a string, an object) holds no rows (M18-T03d)."""
     return value if isinstance(value, list) else []
@@ -2550,8 +2560,12 @@ def build_normalized_snapshot(
         exchange_protection.SOURCE_DKIM,
     ):
         for item in _values(collector_payloads.get("exchange_policy", {}), source_name):
+            # The findings carry this record as evidence, so a field holding an object or a list where Exchange
+            # returns a scalar is read as unknown, never copied (M18-T03f).
+            scalar = _scalar_or_none
             object_id = str(
-                item.get("Identity") or item.get("Name") or item.get("Domain") or item.get("PrimarySmtpAddress") or source_name
+                _first_scalar(item.get("Identity"), item.get("Name"), item.get("Domain"), item.get("PrimarySmtpAddress"))
+                or source_name
             )
             exchange_policy_objects.append(
                 _record(
@@ -2559,42 +2573,42 @@ def build_normalized_snapshot(
                     f"exchange_policy.{source_name}",
                     object_id,
                     source_name=source_name,
-                    display_name=item.get("Name") or item.get("Identity") or item.get("DisplayName"),
+                    display_name=_first_scalar(item.get("Name"), item.get("Identity"), item.get("DisplayName")),
                     domain_name=exchange_protection.domain_text(item.get("DomainName") or item.get("Domain")),
-                    trusted_mail_outbound_enabled=item.get("TrustedMailOutboundEnabled"),
-                    auto_reply_enabled=item.get("AutoReplyEnabled"),
-                    auto_forward_enabled=item.get("AutoForwardEnabled"),
-                    primary_smtp_address=item.get("PrimarySmtpAddress"),
-                    forwarding_smtp_address=item.get("ForwardingSmtpAddress"),
-                    forwarding_address=item.get("ForwardingAddress"),
-                    deliver_to_mailbox_and_forward=item.get("DeliverToMailboxAndForward"),
+                    trusted_mail_outbound_enabled=scalar(item.get("TrustedMailOutboundEnabled")),
+                    auto_reply_enabled=scalar(item.get("AutoReplyEnabled")),
+                    auto_forward_enabled=scalar(item.get("AutoForwardEnabled")),
+                    primary_smtp_address=scalar(item.get("PrimarySmtpAddress")),
+                    forwarding_smtp_address=scalar(item.get("ForwardingSmtpAddress")),
+                    forwarding_address=scalar(item.get("ForwardingAddress")),
+                    deliver_to_mailbox_and_forward=scalar(item.get("DeliverToMailboxAndForward")),
                     redirect_message_to=_to_str_list(item.get("RedirectMessageTo")),
                     blind_copy_to=_to_str_list(item.get("BlindCopyTo")),
                     copy_to=_to_str_list(item.get("CopyTo")),
-                    state=item.get("State"),
-                    priority=item.get("Priority"),
-                    mode=item.get("Mode"),
-                    unified_audit_log_ingestion_enabled=item.get("UnifiedAuditLogIngestionEnabled"),
-                    audit_disabled=item.get("AuditDisabled"),
-                    audit_bypass_count=item.get("Count") if source_name == "mailboxAuditBypass" else None,
-                    disabled=item.get("Disabled"),
-                    severity=item.get("Severity"),
-                    category=item.get("Category"),
-                    is_system_rule=item.get("IsSystemRule"),
+                    state=scalar(item.get("State")),
+                    priority=scalar(item.get("Priority")),
+                    mode=scalar(item.get("Mode")),
+                    unified_audit_log_ingestion_enabled=scalar(item.get("UnifiedAuditLogIngestionEnabled")),
+                    audit_disabled=scalar(item.get("AuditDisabled")),
+                    audit_bypass_count=scalar(item.get("Count")) if source_name == "mailboxAuditBypass" else None,
+                    disabled=scalar(item.get("Disabled")),
+                    severity=scalar(item.get("Severity")),
+                    category=scalar(item.get("Category")),
+                    is_system_rule=scalar(item.get("IsSystemRule")),
                     **exchange_protection.protection_fields(source_name, item),
                 )
             )
     # Anti-phish policies keep identity/source metadata and the shape-validated TargetedUsersCoverage only, for local
     # inspection (the rule reads raw evidence). No row spread: the literal target list and every other field stay out.
     for item in _values(collector_payloads.get("exchange_policy", {}), "antiPhishPolicies"):
-        object_id = str(item.get("Identity") or item.get("Name") or "antiPhishPolicies")
+        object_id = str(_first_scalar(item.get("Identity"), item.get("Name")) or "antiPhishPolicies")
         exchange_policy_objects.append(
             _record(
                 "exchange_policy_object",
                 "exchange_policy.antiPhishPolicies",
                 object_id,
                 source_name="antiPhishPolicies",
-                display_name=item.get("Name") or item.get("Identity"),
+                display_name=_first_scalar(item.get("Name"), item.get("Identity")),
                 TargetedUsersCoverage=shaped_coverage(item),
             )
         )
@@ -3049,16 +3063,18 @@ def build_normalized_snapshot(
             f"{item.get('user_id')}:{item.get('rule_id')}",
             user_id=item.get("user_id"),
             rule_id=item.get("rule_id"),
-            user_principal_name=item.get("user_principal_name"),
-            user_mail=item.get("user_mail"),
-            display_name=item.get("display_name"),
-            is_enabled=item.get("is_enabled"),
-            sequence=item.get("sequence"),
+            # The forwarding findings carry this record as evidence: text and recipient fields keep text only, so
+            # an object planted in one is never copied (M18-T03f).
+            user_principal_name=_scalar_or_none(item.get("user_principal_name")),
+            user_mail=_scalar_or_none(item.get("user_mail")),
+            display_name=_scalar_or_none(item.get("display_name")),
+            is_enabled=_scalar_or_none(item.get("is_enabled")),
+            sequence=_scalar_or_none(item.get("sequence")),
             forwards_externally=bool(item.get("forwards_externally")),
             forwards_internally=bool(item.get("forwards_internally")),
-            external_recipients=item.get("external_recipients") or [],
-            internal_recipients=item.get("internal_recipients") or [],
-            move_to_folder=item.get("move_to_folder"),
+            external_recipients=_text_list(item.get("external_recipients")),
+            internal_recipients=_text_list(item.get("internal_recipients")),
+            move_to_folder=_scalar_or_none(item.get("move_to_folder")),
             delete_action=bool(item.get("delete_action")),
             # An unresolved move target is unknown, never false (R006): the field is left out and the state named.
             hide_from_user=None if item.get("hide_from_user_state") == "unknown" else bool(item.get("hide_from_user")),

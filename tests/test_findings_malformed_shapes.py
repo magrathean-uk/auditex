@@ -204,3 +204,51 @@ def test_app_credential_rows_keep_only_collector_fields_in_finding_evidence() ->
     assert app["redirect_uris"][0]["uri"] == "http://app.example.com/cb"
     sp = snapshot["service_principal_credential_objects"]["records"][0]
     assert _sensitive_keys(sp) == []
+
+
+# ---- M18-T03f (hostman campaign 2): mail-flow rows carrying an object where text or a recipient list belongs -----
+# The transport-rule and inbox-rule findings carry the whole normalised record as evidence, so an object planted as a
+# rule name or an internal recipient list reached the report pack with its keys and the bundle failed its own
+# AI-safe check. Text fields keep text only; recipient lists keep their text entries only.
+
+_PLANTED = {"applicationCredentials": {"value": [{"id": "app-1", "password_credentials": []}]},
+            "servicePrincipalCredentials": {"value": []}}
+
+
+def test_transport_rule_named_by_an_object_keeps_its_finding_without_the_object() -> None:
+    import json
+
+    payloads = {"exchange_policy": {
+        "acceptedDomains": {"value": [{"Name": "contoso.com", "DomainName": "contoso.com"}]},
+        "transportRules": {"value": [{"Name": _PLANTED, "Identity": ["rule"], "State": "Enabled", "Mode": "Enforce",
+                                      "RedirectMessageTo": ["finance@evil.example"]}]},
+    }}
+
+    findings = _findings(**payloads)
+
+    redirects = [row for row in findings if row["rule_id"] == "exchange.transport_external_redirect"]
+    assert len(redirects) == 1
+    assert _sensitive_keys([row.get("evidence") for row in findings]) == []
+    assert "applicationCredentials" not in json.dumps(findings)
+
+
+def test_inbox_rule_with_an_object_for_recipients_keeps_its_finding_without_the_object() -> None:
+    import json
+
+    payloads = {"mailbox_forwarding": {"messageRules": {"value": [
+        {"rule_id": "rule-1", "user_id": "u1", "user_principal_name": "alice@contoso.com", "display_name": _PLANTED,
+         "is_enabled": True, "forwards_externally": True, "forwards_internally": False,
+         "external_recipients": ["attacker@evil.example", _PLANTED], "internal_recipients": _PLANTED,
+         "hide_from_user": False, "delete_action": False},
+    ]}}}
+
+    snapshot = _snapshot(**payloads)
+    findings = build_findings([], normalized_snapshot=snapshot, now=AS_OF)
+
+    rule = snapshot["inbox_rule_objects"]["records"][0]
+    assert rule["external_recipients"] == ["attacker@evil.example"]
+    assert rule.get("internal_recipients") in (None, [])
+    assert rule.get("display_name") is None
+    assert any(row["rule_id"] == "mailbox_forwarding.external_inbox_rule" for row in findings)
+    assert _sensitive_keys([row.get("evidence") for row in findings]) == []
+    assert "applicationCredentials" not in json.dumps(findings)
