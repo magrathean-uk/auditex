@@ -210,3 +210,20 @@ def test_summary_collector_count_that_is_not_a_number_reads_as_zero(run: Path, c
     row = next(row for row in metadata["section_stats"] if row["name"] == name)
     assert row["item_count"] == 0
     assert isinstance(metadata["item_count"], int)
+
+
+# ---- M18-T03f (hostman campaign 2): contracts.py _validate_api_inventory, outside-declared call lists that are not lists
+
+
+@pytest.mark.parametrize("calls", [True, 7, 2.5])
+def test_outside_declared_call_lists_that_are_not_lists_are_a_warning_with_no_calls(run: Path, calls: Any) -> None:
+    path = _manifest_file(run, "api_inventory_path")
+    inventory = _load(path)
+    inventory["observed_ledger"] = {"outside_declared": {"count": 2, "graph": calls, "commands": calls,
+                                                         "teams_admin_rest": calls}}
+    _dump(path, inventory)
+
+    report = build_validation_report(run_dir=run, read_only=True)
+    warnings = [issue for issue in report["issues"] if issue["code"] == "observed_call_outside_declared"]
+    assert len(warnings) == 1
+    assert warnings[0]["details"] == {"count": 2, "graph": [], "commands": [], "teams_admin_rest": []}
