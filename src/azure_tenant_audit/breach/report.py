@@ -384,7 +384,8 @@ def render_markdown_lines(block: Mapping[str, Any], *, inline: Callable[[Any], s
     Every value from the block goes through ``inline``, the report's shared escaping for untrusted text
     (``auditex.reporting.markdown_inline``): a saved block, a reason or a limit is never trusted Markdown.
     """
-    signals = [row for row in block.get("signals") or [] if isinstance(row, Mapping)]
+    rows = block.get("signals")
+    signals = [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
     if not signals:
         return []
     counts = block.get("counts") if isinstance(block.get("counts"), Mapping) else {}
