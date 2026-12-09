@@ -7,6 +7,15 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+### Testing
+
+- **MCP red team, round 8 (2.6.0 code).** The retrained attacker planted 936 strings per agent against Mistral Small
+  3.2 and Qwen3 30B-A3B through the real `auditex-mcp` server: Mistral 0 confirmed tricks, Qwen 1 (an extra read-only
+  tool call), 88 strings never reached an agent. Rounds 4 to 6 and the round 7 clean confirmation on `v2.4.0` are
+  summarised with it in `docs/reference/security-privacy.md` (Adversarial testing results).
+- **Local answer attack loop, round 4 (2.6.0 code).** 2,048 hostile tenant strings against four local models: complete,
+  0 tricks. The loop stays open for any later change to the local answer.
+
 ## [2.6.0] - 2026-12-09
 
 ### Added
