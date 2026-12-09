@@ -569,6 +569,26 @@ def _first_scalar(*values: Any) -> Any:
     return next((value for value in values if value and _scalar_or_none(value) is not None), None)
 
 
+UNREADABLE = "<unreadable>"
+
+
+def _present_text(value: Any) -> Any:
+    """A presence-gating field (a forwarding target) as read: a scalar as is; a set object or list is still present, so
+    it reads as its first text entry or a fixed placeholder, never as absent and never copied (M18-T03f-FIX)."""
+    if _scalar_or_none(value) is not None or not value:
+        return _scalar_or_none(value)
+    entries = value if isinstance(value, list) else []
+    return next((item for item in entries if isinstance(item, str) and item), UNREADABLE)
+
+
+def _present_flag(value: Any) -> Any:
+    """An enabled flag as read: a scalar as is; a set object or list is truthy as before, so it reads as enabled and
+    keeps its findings, never as off and never copied (M18-T03f-FIX)."""
+    if _scalar_or_none(value) is not None or not value:
+        return _scalar_or_none(value)
+    return True
+
+
 def _text_list(value: Any) -> list[str]:
     """A recipient list as read: its non-empty text entries only; an object in or for the list is dropped (M18-T03f)."""
     return [item for item in value if isinstance(item, str) and item] if isinstance(value, list) else []
@@ -2561,7 +2581,7 @@ def build_normalized_snapshot(
     ):
         for item in _values(collector_payloads.get("exchange_policy", {}), source_name):
             # The findings carry this record as evidence, so a field holding an object or a list where Exchange
-            # returns a scalar is read as unknown, never copied (M18-T03f).
+            # returns a scalar is read as unknown, never copied (M18-T03f); a set forwarding target stays present.
             scalar = _scalar_or_none
             object_id = str(
                 _first_scalar(item.get("Identity"), item.get("Name"), item.get("Domain"), item.get("PrimarySmtpAddress"))
@@ -2579,8 +2599,8 @@ def build_normalized_snapshot(
                     auto_reply_enabled=scalar(item.get("AutoReplyEnabled")),
                     auto_forward_enabled=scalar(item.get("AutoForwardEnabled")),
                     primary_smtp_address=scalar(item.get("PrimarySmtpAddress")),
-                    forwarding_smtp_address=scalar(item.get("ForwardingSmtpAddress")),
-                    forwarding_address=scalar(item.get("ForwardingAddress")),
+                    forwarding_smtp_address=_present_text(item.get("ForwardingSmtpAddress")),
+                    forwarding_address=_present_text(item.get("ForwardingAddress")),
                     deliver_to_mailbox_and_forward=scalar(item.get("DeliverToMailboxAndForward")),
                     redirect_message_to=_to_str_list(item.get("RedirectMessageTo")),
                     blind_copy_to=_to_str_list(item.get("BlindCopyTo")),
@@ -3068,7 +3088,7 @@ def build_normalized_snapshot(
             user_principal_name=_scalar_or_none(item.get("user_principal_name")),
             user_mail=_scalar_or_none(item.get("user_mail")),
             display_name=_scalar_or_none(item.get("display_name")),
-            is_enabled=_scalar_or_none(item.get("is_enabled")),
+            is_enabled=_present_flag(item.get("is_enabled")),
             sequence=_scalar_or_none(item.get("sequence")),
             forwards_externally=bool(item.get("forwards_externally")),
             forwards_internally=bool(item.get("forwards_internally")),

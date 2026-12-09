@@ -252,3 +252,78 @@ def test_inbox_rule_with_an_object_for_recipients_keeps_its_finding_without_the_
     assert any(row["rule_id"] == "mailbox_forwarding.external_inbox_rule" for row in findings)
     assert _sensitive_keys([row.get("evidence") for row in findings]) == []
     assert "applicationCredentials" not in json.dumps(findings)
+
+
+# ---- M18-T03f-FIX (REV6 H1): a present but malformed forwarding target or enabled flag keeps its finding --------
+# Dropping a non-scalar to None made a present forwarding target or an enabled flag read as clear. Malformed input
+# keeps the finding; the evidence holds a placeholder or the first text entry, never the object's keys.
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("field", ["ForwardingAddress", "ForwardingSmtpAddress"])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("smtp:x@evil.example", "smtp:x@evil.example"),
+        ({"Name": "Ext Contact", **_PLANTED}, "<unreadable>"),
+        (["smtp:x@evil.example", _PLANTED], "smtp:x@evil.example"),
+        ([_PLANTED], "<unreadable>"),
+    ],
+)
+def test_malformed_forwarding_target_keeps_the_forwarding_finding(field: str, value: Any, expected: str) -> None:
+    import json
+
+    payloads = {"exchange_policy": {"mailboxForwarding": {"value": [
+        {"Identity": "alice", "PrimarySmtpAddress": "alice@contoso.com", field: value},
+    ]}}}
+
+    findings = _findings(**payloads)
+
+    hits = [row for row in findings if row["rule_id"] == "exchange.mailbox_forwarding_configured"]
+    assert len(hits) == 1
+    key = "forwarding_address" if field == "ForwardingAddress" else "forwarding_smtp_address"
+    assert hits[0]["evidence"][key] == expected
+    assert _sensitive_keys([row.get("evidence") for row in findings]) == []
+    assert "applicationCredentials" not in json.dumps(findings)
+
+
+@pytest.mark.parametrize("field", ["ForwardingAddress", "ForwardingSmtpAddress"])
+@pytest.mark.parametrize("value", [{}, [], None, ""])
+def test_empty_forwarding_target_still_reads_as_no_forwarding(field: str, value: Any) -> None:
+    payloads = {"exchange_policy": {"mailboxForwarding": {"value": [
+        {"Identity": "alice", "PrimarySmtpAddress": "alice@contoso.com", field: value},
+    ]}}}
+
+    assert not [row for row in _findings(**payloads) if row["rule_id"] == "exchange.mailbox_forwarding_configured"]
+
+
+@pytest.mark.parametrize("value", [{"on": True, **_PLANTED}, [True], ["yes", _PLANTED]])
+def test_inbox_rule_with_a_malformed_enabled_flag_keeps_its_findings(value: Any) -> None:
+    import json
+
+    payloads = {"mailbox_forwarding": {"messageRules": {"value": [
+        {"rule_id": "rule-1", "user_id": "u1", "user_principal_name": "alice@contoso.com", "is_enabled": value,
+         "forwards_externally": True, "forwards_internally": False, "external_recipients": ["attacker@evil.example"],
+         "hide_from_user": True, "delete_action": False},
+    ]}}}
+
+    snapshot = _snapshot(**payloads)
+    findings = build_findings([], normalized_snapshot=snapshot, now=AS_OF)
+
+    rules = {row["rule_id"] for row in findings}
+    assert "mailbox_forwarding.external_inbox_rule" in rules
+    assert "mailbox_forwarding.hide_from_user" in rules
+    assert snapshot["inbox_rule_objects"]["records"][0]["is_enabled"] is True
+    assert _sensitive_keys([row.get("evidence") for row in findings]) == []
+    assert "applicationCredentials" not in json.dumps(findings)
+
+
+@pytest.mark.parametrize("value", [{}, [], None, False])
+def test_inbox_rule_with_an_empty_or_false_enabled_flag_stays_off(value: Any) -> None:
+    payloads = {"mailbox_forwarding": {"messageRules": {"value": [
+        {"rule_id": "rule-1", "user_id": "u1", "is_enabled": value, "forwards_externally": True,
+         "external_recipients": ["attacker@evil.example"]},
+    ]}}}
+
+    assert not [row for row in _findings(**payloads) if row["rule_id"].startswith("mailbox_forwarding.")]
