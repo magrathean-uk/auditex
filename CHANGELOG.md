@@ -7,13 +7,42 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-09
+
 ### Added
 
 - `scripts/breach-adversarial.py` robustness rounds over the synthetic breach corpus; results in the breach sweep
   guide.
+- Developer-facing: eight coverage-guided fuzz harnesses under `fuzz/` (normalisers, offline replay, bundle
+  verification, assessment import, report rendering, MCP inputs and CLI redaction), with results and triage rules in
+  `docs/development/fuzzing.md`. They are not packaged.
+
+### Changed
+
+- A Microsoft 365 run, live or offline, now exits 1 and logs the issue codes when its bundle fails its own validation
+  (for example a sample that mixes two tenants' evidence), as the Google Workspace run already did. It no longer
+  reports a successful audit with exit status 0.
+- An offline sample key that names no collector is ignored: it gets no row, finding or raw file, and the sample still
+  replays.
+- Google Workspace findings now get unique ids, as the Microsoft 365 findings do: an identical finding is kept once and
+  distinct findings that share an id get a digest suffix. A mailbox that lists the same verified external forwarding
+  address twice no longer makes the bundle fail its duplicate-id check.
+- Mail-flow and inbox rule evidence keeps only text. An object planted as a transport rule name or in an inbox rule's
+  recipient list no longer reaches the report pack. A forwarding target or enabled flag that is present but malformed
+  still raises the forwarding finding (the target reads as its first text entry or `<unreadable>`).
 
 ### Fixed
 
+- Malformed or hostile collector input no longer crashes the Microsoft 365 and Google Workspace normalisers, offline
+  replay, the report renderers, bundle validation or the MCP server; such values are withheld or read as unknown or
+  not assessed instead of raising. Normalisers: licences, Conditional Access policies and risk levels, app credential
+  lists, role definitions, DNS posture and tag values, resource paths, Google 2-step policies and Reports activity,
+  and ScubaGear section shapes and result labels. Reports and validation: non-finite numbers are written as `null`
+  in JSON, SARIF and OSCAL reports, OSCAL renders findings whose evidence references are not a list, wrong-typed audit
+  plan, API inventory, report pack and identity values are reported as invalid, and a run file name longer than the
+  file system allows reads as missing. MCP: over-long schema and collector config paths read as missing.
+- Breach sweep: a retention longer than the calendar can express retains the whole audit window instead of raising,
+  and a breach section whose signals are not a list renders nothing instead of failing.
 - CSV reports no longer carry spreadsheet formulas: a finding or evidence text that starts with `=`, `+`, `-`, `@`,
   a tab or a carriage return gets a leading single quote in every CSV cell, closing notice rows included; numbers the
   code writes stay numeric.
@@ -2301,7 +2330,8 @@ Earlier work in the same cycle, listed by headline only; the git history has the
 
 Tagged as `v1.0.0`. The tag predates the work listed under 1.1.0, which is not itemised here.
 
-[Unreleased]: https://github.com/magrathean-uk/auditex/compare/v2.5.0...HEAD
+[Unreleased]: https://github.com/magrathean-uk/auditex/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/magrathean-uk/auditex/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/magrathean-uk/auditex/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/magrathean-uk/auditex/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/magrathean-uk/auditex/compare/v2.2.0...v2.3.0

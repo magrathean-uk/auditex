@@ -19,8 +19,8 @@ or deployment.
 
 | Version | Security fixes |
 | --- | --- |
-| 2.5.x | Yes |
-| Earlier than 2.5.0 | No; upgrade to the latest 2.5.x release |
+| 2.6.x | Yes |
+| Earlier than 2.6.0 | No; upgrade to the latest 2.6.x release |
 
 Only the latest minor release is supported.
 
