@@ -115,6 +115,7 @@ release-check:
 	$(MAKE) test
 	$(MAKE) contract-smoke
 	$(MAKE) release-archive
+	$(MAKE) repro-check
 	$(PYTHON) scripts/generate-rule-packs.py --check
 	$(PYTHON) scripts/generate-report-tokens.py --check
 	./scripts/oss-taint-scan.sh
@@ -142,8 +143,9 @@ release-archive:
 		$(PYTHON) -m pip wheel --no-deps --no-build-isolation --no-index --wheel-dir "$$dir/wheel" "$$dir/source"; \
 		$(PYTHON) scripts/check-archive-wheel.py "$$dir/source/src" "$$dir"/wheel/*.whl
 
-# The artefacts land in $(DIST_DIR); earlier auditex wheels and sdists there are removed first, so the
-# folder holds only this build (release smoke takes every file in it).
+# The artefacts land in $(DIST_DIR): the wheel, the sdist, a CycloneDX SBOM for each (<artefact>.cdx.json) and
+# SHA256SUMS over those four. Earlier auditex artefacts, SBOMs and SHA256SUMS there are removed first, so the folder
+# holds only this build (release smoke takes every wheel and sdist in it).
 DIST_DIR ?= dist
 
 .PHONY: dist
@@ -159,19 +161,35 @@ dist:
 		tar -xf "$$dir/source.tar" -C "$$dir/source"; \
 		chmod -R u=rwX,go=rX "$$dir/source"; \
 		: "$${SOURCE_DATE_EPOCH:=$$(git show -s --format=%ct HEAD)}"; export SOURCE_DATE_EPOCH; \
+		commit=$$(git rev-parse HEAD); \
 		cd "$$dir/source"; \
 		$(abspath $(PYTHON)) -c 'import setuptools.build_meta as b, sys; b.build_sdist(sys.argv[1])' "$$dir/artifacts"; \
 		$(abspath $(PYTHON)) "$(CURDIR)/scripts/check-reproducible-build.py" --normalise-sdist "$$dir"/artifacts/*.tar.gz "$$SOURCE_DATE_EPOCH"; \
 		$(abspath $(PYTHON)) -c 'import setuptools.build_meta as b, sys; b.build_wheel(sys.argv[1])' "$$dir/artifacts"; \
 		set -- "$$dir"/artifacts/*.whl; test -f "$$1"; \
 		set -- "$$dir"/artifacts/*.tar.gz; test -f "$$1"; \
+		$(abspath $(PYTHON)) "$(CURDIR)/scripts/generate-release-sbom.py" "$$dir/artifacts" "$$SOURCE_DATE_EPOCH" "$$commit"; \
 		mkdir -p "$(abspath $(DIST_DIR))"; \
-		rm -f "$(abspath $(DIST_DIR))"/auditex-*.whl "$(abspath $(DIST_DIR))"/auditex-*.tar.gz; \
-		cp "$$dir"/artifacts/*.whl "$$dir"/artifacts/*.tar.gz "$(abspath $(DIST_DIR))/"
+		rm -f "$(abspath $(DIST_DIR))"/auditex-*.whl "$(abspath $(DIST_DIR))"/auditex-*.tar.gz \
+			"$(abspath $(DIST_DIR))"/auditex-*.cdx.json "$(abspath $(DIST_DIR))"/SHA256SUMS; \
+		cp "$$dir"/artifacts/* "$(abspath $(DIST_DIR))/"
 
 # Builds the wheel and sdist, then checks their metadata and README rendering as PyPI will (twine check). Twine is
 # in the dev extra (make audit-deps installs it into the tool environment). Nothing is uploaded.
 TWINE ?= $(firstword $(wildcard $(VENV)/bin/twine $(AUDIT_DEPS_DIR)/tool/bin/twine) twine)
+
+# Two plain `make dist` builds of HEAD in fresh clones (the second under umask 077) must give byte-identical wheels,
+# sdists, SBOMs and SHA256SUMS. Uses the interpreter make dist checks for the pinned setuptools.
+.PHONY: repro-check
+repro-check:
+	$(PYTHON) scripts/check-reproducible-build.py
+
+# Builds the release files from HEAD, then creates the signed, annotated tag vX.Y.Z whose message carries their
+# SHA256SUMS lines (wheel, sdist, both SBOMs), so the tag signature vouches for the bytes auditex verify checks. Signs
+# with your git SSH signing setup; pushes nothing (git push origin vX.Y.Z afterwards).
+.PHONY: release-tag
+release-tag: dist
+	$(PYTHON) scripts/release-tag.py create --dist "$(abspath $(DIST_DIR))"
 
 .PHONY: dist-check
 dist-check: dist

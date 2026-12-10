@@ -738,7 +738,9 @@ def _product_field_names() -> set[str]:
     root = Path(__file__).resolve().parents[1]
 
     def scanned(paths: list[Path]) -> list[Path]:
-        return [path for path in paths if path.relative_to(root).as_posix() not in CE_PLUS_SOURCES | {"src/auditex/report_tokens.py"}]
+        # release_verify's keys describe downloaded release files; its output never reaches the redaction.
+        local = {"src/auditex/report_tokens.py", "src/auditex/release_verify.py"}
+        return [path for path in paths if path.relative_to(root).as_posix() not in CE_PLUS_SOURCES | local]
     names: set[str] = set()
 
     def walk(node: object, schema: bool) -> None:

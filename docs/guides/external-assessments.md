@@ -57,7 +57,7 @@ for manual review; this release does not invent a crosswalk between them.
 Agreement is corroboration, not independent proof of correctness. Collection
 times, scopes, licences and object populations can differ. Investigate a
 disagreement using the original source records before accepting either answer.
-Imported conclusions do not become Auditex's native findings or training gold.
+Imported conclusions do not become Auditex's native findings.
 
 The read-only MCP tools `auditex_normalize_external_assessment` and
 `auditex_compare_external_assessments` expose the same review functions in
@@ -76,13 +76,13 @@ review, Cartography informs graph semantics and fixtures, and Prowler/CIPP
 inform typed review interfaces. The two Entra AI prototypes inform evidence
 selection and the separation of conclusions from collection gaps.
 
-Microsoft365DSC compatibility must be checked separately. Its October 2026
-major release changes resource implementation, property names and runtime
-requirements. A module being installed does not establish that an export
+Microsoft365DSC compatibility must be checked separately. Its major releases
+can change resource implementation, property names and runtime requirements;
+read the upstream release notes. A module being installed does not establish that an export
 command is compatible. The Auditex adapter reports runtime/module readiness
 before export execution.
 
-## Empty-tenant pilot
+## Lab tenant rehearsal
 
 Start with the tenant's empty baseline and existing licences. Review the
 separate `tenant-bootstrap/` helpers before introducing a small collection of
@@ -93,4 +93,4 @@ Capture baseline/change/reset snapshots and compare overlapping controls with
 the external tools. Include report-only versus enabled policies, eligible
 versus active roles, expired credentials, permission-blocked collection and
 unknown authentication evidence. Independently reviewed expectations, rather
-than an external tool's unreviewed output, define evaluation answers.
+than an external tool's unreviewed output, define the expected answers.

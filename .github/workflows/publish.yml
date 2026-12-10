@@ -1,0 +1,185 @@
+name: publish
+
+# Publishes a release to PyPI from a pushed vX.Y.Z tag through PyPI Trusted Publishing (OIDC; no API token is
+# stored anywhere). PyPI is the only package channel: this workflow creates no GitHub Release.
+#
+# Until the trusted publisher exists on PyPI (docs/development/runbook.md, "Publication"), the gate job finds that
+# PyPI does not recognise this workflow, writes a notice and the run stops there: nothing is built, attested or
+# uploaded; once the repository variable PYPI_PUBLISHER_LIVE is "true" (set when the publisher was added), that answer
+# fails the run instead. Once it exists, the build job checks the tag, builds with make dist (wheel, sdist, a CycloneDX
+# SBOM for each and SHA256SUMS), checks that the release key signed the tag and that the SHA-256 list in its message
+# equals this build, proves two more clean builds give the same SHA256SUMS, and records GitHub build provenance and
+# SBOM attestations. The publish job then uploads the wheel and sdist with PEP 740 attestations. The pypi environment
+# only admits v* tags.
+# Every action is pinned to a full commit SHA; each job gets only the permissions it uses.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions: {}
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  gate:
+    name: PyPI trusted publisher configured
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: pypi
+    permissions:
+      id-token: write # the OIDC token PyPI checks against its trusted publisher
+    outputs:
+      ready: ${{ steps.probe.outputs.ready }}
+    steps:
+      # Exchanges this job's OIDC token at PyPI. 200 means a trusted publisher matches this repository, workflow and
+      # environment. PyPI answers "invalid-publisher" when none does: the run then stops without failing, unless
+      # PYPI_PUBLISHER_LIVE says the publisher was added (then a lost match is an error). The token PyPI mints on
+      # success is masked and deleted unused (it expires after 15 minutes); the publish job mints its own.
+      - name: Ask PyPI whether a trusted publisher matches this workflow
+        id: probe
+        shell: bash
+        env:
+          PUBLISHER_LIVE: ${{ vars.PYPI_PUBLISHER_LIVE }}
+        run: |
+          set -euo pipefail
+          audience=$(curl -fsS --retry 3 https://pypi.org/_/oidc/audience | python3 -c 'import json, sys; print(json.load(sys.stdin)["audience"])')
+          oidc=$(curl -fsS --retry 3 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${audience}" | python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])')
+          echo "::add-mask::${oidc}"
+          body="${RUNNER_TEMP}/mint-response.json"
+          trap 'rm -f "${body}"' EXIT
+          code=$(OIDC="${oidc}" python3 -c 'import json, os; print(json.dumps({"token": os.environ["OIDC"]}))' \
+            | curl -sS --retry 3 -o "${body}" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @- \
+              https://pypi.org/_/oidc/mint-token)
+          if [ "${code}" = "200" ]; then
+            minted=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("token", ""))' "${body}" 2>/dev/null || true)
+            if [ -n "${minted}" ]; then echo "::add-mask::${minted}"; fi
+            rm -f "${body}"
+            echo "ready=true" >> "${GITHUB_OUTPUT}"
+            echo "PyPI trusted publisher found; building and publishing ${GITHUB_REF_NAME}." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          errors=$(python3 -c 'import json, sys; print(" ".join(e.get("code", "?") for e in json.load(open(sys.argv[1])).get("errors", [])))' "${body}" 2>/dev/null || true)
+          if [ "${code}" = "422" ] && [ "${errors}" = "invalid-publisher" ] && [ "${PUBLISHER_LIVE:-}" = "true" ]; then
+            echo "::error::PyPI no longer matches this workflow to the trusted publisher although PYPI_PUBLISHER_LIVE is true; check the publisher's repository, workflow and environment"
+            exit 1
+          fi
+          if [ "${code}" = "422" ] && [ "${errors}" = "invalid-publisher" ]; then
+            echo "ready=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice title=Not published::No PyPI trusted publisher matches this workflow yet; nothing was built or uploaded. See docs/development/runbook.md, Publication."
+            echo "No PyPI trusted publisher matches this workflow yet; nothing was built or uploaded (docs/development/runbook.md, Publication)." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          echo "::error::PyPI token exchange answered HTTP ${code} (${errors:-no error code})"
+          exit 1
+
+  build:
+    name: build, check reproducibility, attest
+    needs: gate
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # checkout and the tag and main ancestry checks
+      id-token: write # Sigstore signing of the GitHub attestations
+      attestations: write # store the provenance and SBOM attestations
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The tag must be annotated, name the pyproject.toml version and point at a commit on main.
+      - name: Check the tag
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --force origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}" "+refs/heads/main:refs/remotes/origin/main"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "::error::tag ${GITHUB_REF_NAME} does not match version ${version}"; exit 1; }
+          test "$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}")" = tag || { echo "::error::${GITHUB_REF_NAME} is not an annotated tag"; exit 1; }
+          test "$(git rev-parse "refs/tags/${GITHUB_REF_NAME}^{commit}")" = "${GITHUB_SHA}"
+          git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main || { echo "::error::${GITHUB_SHA} is not on main"; exit 1; }
+      - name: Install the pinned builder
+        run: |
+          set -euo pipefail
+          pin=$(sed -n 's/^ *"setuptools==\([0-9.]*\)".*/\1/p' pyproject.toml)
+          python -m venv "${RUNNER_TEMP}/builder"
+          "${RUNNER_TEMP}/builder/bin/python" -m pip install --quiet --only-binary :all: "setuptools==${pin}"
+      - name: make dist
+        id: dist
+        run: |
+          set -euo pipefail
+          echo "version=${GITHUB_REF_NAME#v}" >> "${GITHUB_OUTPUT}"
+          make dist PYTHON="${RUNNER_TEMP}/builder/bin/python"
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          cat dist/SHA256SUMS >> "${GITHUB_STEP_SUMMARY}"
+      # The release key must have signed the tag, and the SHA-256 list in its message must be exactly this build:
+      # that list is what auditex verify checks downloads against.
+      - name: The signed tag lists exactly these files
+        run: python3 scripts/release-tag.py check "${GITHUB_REF_NAME}" --dist dist
+      - name: Two more clean builds must give the same files as dist/
+        run: |
+          set -euo pipefail
+          "${RUNNER_TEMP}/builder/bin/python" scripts/check-reproducible-build.py --expect-sums dist/SHA256SUMS
+      - name: Build provenance for every file in SHA256SUMS
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: SBOM attestation for the wheel
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: dist/auditex-*.whl
+          sbom-path: dist/auditex-${{ steps.dist.outputs.version }}-py3-none-any.whl.cdx.json
+      - name: SBOM attestation for the sdist
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: dist/auditex-*.tar.gz
+          sbom-path: dist/auditex-${{ steps.dist.outputs.version }}.tar.gz.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          retention-days: 90
+          if-no-files-found: error
+
+  publish:
+    name: upload to PyPI
+    needs: [gate, build]
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/auditex/
+    permissions:
+      id-token: write # Trusted Publishing token exchange and PEP 740 attestation signing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      # PyPI takes only distributions: the SBOMs and SHA256SUMS stay in the workflow artifact and the attestations.
+      - name: Keep the wheel and sdist for upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          mkdir upload
+          cp dist/auditex-*.whl dist/auditex-*.tar.gz upload/
+          ls -l upload
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: upload/
+          attestations: true
+          print-hash: true

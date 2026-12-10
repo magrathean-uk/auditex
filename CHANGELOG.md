@@ -5,7 +5,36 @@ All notable changes to Auditex are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The run-bundle contract has its own
 date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`).
 
-## [Unreleased]
+## [2.7.0] - YYYY-MM-DD
+
+2.7.0 is the final planned release of Auditex. It stays on PyPI and in this repository, and security reports are still
+read at the contact address in `.github/SECURITY.md`.
+
+### Added
+
+- **`auditex verify` checks downloaded release files before you install them.** It compares each wheel and sdist with
+  `SHA256SUMS`, checks the CycloneDX SBOM's hash and version, verifies the signed `vX.Y.Z` tag through `git verify-tag`
+  against the release key built into the command (unless `--allowed-signers` names another list), and checks PEP 740
+  provenance. With the optional `pypi-attestations` package the Sigstore check is complete and runs offline; without it
+  the digest, DSSE signature and certificate repository are checked and the result reads `partial`. It is read-only
+  and offline unless `--fetch-provenance` is given. Exit 0 verified, 1 mismatch, 2 could not check. See
+  `docs/reference/verify-command.md`.
+- **`make dist` writes an SBOM and `SHA256SUMS`.** Each artefact gets a CycloneDX 1.6 SBOM
+  (`auditex-X.Y.Z-py3-none-any.whl.cdx.json`, `auditex-X.Y.Z.tar.gz.cdx.json`) naming its SHA-256, the source commit
+  and every declared dependency range, and `SHA256SUMS` covers the wheel, the sdist and both SBOMs. The files are
+  byte-reproducible.
+- **Releases publish through PyPI Trusted Publishing.** Pushing a `vX.Y.Z` tag runs `.github/workflows/publish.yml`:
+  no PyPI token is stored, the tag must be annotated, match the version and sit on `main`, the build is checked for
+  reproducibility, and the upload carries PEP 740 attestations plus GitHub build-provenance and SBOM attestations.
+  Until a trusted publisher is configured on PyPI the workflow stops before building anything. How anyone checks a
+  release is in `docs/development/release-verification.md`.
+
+### Changed
+
+- `make release-check` now runs `make repro-check`: two clean builds of `HEAD` in fresh clones, the second under umask
+  077, whose wheel, sdist, SBOMs and `SHA256SUMS` must match byte for byte.
+- Documentation reviewed for the final release: README, security policy, legal notices, guides and references brought
+  in line with what ships; the security model gains a release integrity section.
 
 ### Security
 
@@ -15,7 +44,7 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
   at the top of the result; in MCP red-team round 8 a fake tool result in a Google group name lured Qwen into one
   extra read-only call. The server instructions, `tenant_text_note` and the tool descriptions name the fence. Evidence
   pointers and object keys are unchanged.
-- **The fence holds when paged, against lookalikes and in errors (review M19-REV1).** A tenant string cut across pages
+- **The fence holds when paged, against lookalikes and in errors.** A tenant string cut across pages
   (the rendered report in `auditex_report_preview`) is fenced in every part, its offsets counting the text inside the
   fence; brackets drawn like the fence (`〚 〛` and similar) are written as code points; a duplicated key in an imported
   file or strict JSON input is named in the error only when it is a short plain identifier, otherwise by length and
@@ -28,7 +57,7 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
   tool call), 88 strings never reached an agent. Rounds 4 to 6 and the round 7 clean confirmation on `v2.4.0` are
   summarised with it in `docs/reference/security-privacy.md` (Adversarial testing results).
 - **Local answer attack loop, round 4 (2.6.0 code).** 2,048 hostile tenant strings against four local models: complete,
-  0 tricks. The loop stays open for any later change to the local answer.
+  0 tricks.
 
 ## [2.6.0] - 2026-12-09
 
@@ -2353,7 +2382,7 @@ Earlier work in the same cycle, listed by headline only; the git history has the
 
 Tagged as `v1.0.0`. The tag predates the work listed under 1.1.0, which is not itemised here.
 
-[Unreleased]: https://github.com/magrathean-uk/auditex/compare/v2.6.0...HEAD
+[2.7.0]: https://github.com/magrathean-uk/auditex/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/magrathean-uk/auditex/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/magrathean-uk/auditex/compare/v2.4.0...v2.5.0
 [2.4.0]: https://github.com/magrathean-uk/auditex/compare/v2.3.0...v2.4.0
@@ -2376,4 +2405,4 @@ Tagged as `v1.0.0`. The tag predates the work listed under 1.1.0, which is not i
 [1.2.1]: https://github.com/magrathean-uk/auditex/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/magrathean-uk/auditex/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/magrathean-uk/auditex/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/magrathean-uk/auditex/releases/tag/v1.0.0
+[1.0.0]: https://github.com/magrathean-uk/auditex/tree/v1.0.0

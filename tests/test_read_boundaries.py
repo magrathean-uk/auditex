@@ -112,6 +112,10 @@ _UNRESOLVED_RUNNER_INPUTS: dict[tuple[str, str], str] = {
     ("src/auditex/bootstrap.py", "_run_json_command"): _CALLER_ARGV,
     ("src/auditex/bootstrap.py", "run_setup"): _CALLER_ARGV,
     ("src/auditex/command_runner.py", "_start_process"): _CALLER_ARGV,
+    ("src/auditex/release_verify.py", "_git"): (
+        "auditex verify: argv starts with the literal git; check_tag passes only read-only subcommands as literals "
+        "(rev-parse, cat-file, verify-tag) with literal -c options"
+    ),
     ("src/azure_tenant_audit/adapters/m365dsc.py", "M365DSCAdapter.run"): _ADAPTER_ENTRY,
     ("src/azure_tenant_audit/adapters/powershell_graph.py", "PowerShellGraphAdapter.run"): _ADAPTER_ENTRY,
     ("src/azure_tenant_audit/adapters/powershell_graph.py", "_run_bounded"): _ADAPTER_ENTRY,

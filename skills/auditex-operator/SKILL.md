@@ -5,9 +5,10 @@ description: Use when operating Auditex for an authorized Microsoft 365 or Googl
 
 # Auditex Operator
 
-Use the `auditex` product surface for normal audit work. Keep the public audit
-plane read-only. Tenant-bootstrap is a separate lab helper surface and may
-contain write-capable actions.
+Use the `auditex` product surface for audit work. It is read-only: it reads
+tenant configuration and never creates, changes or deletes a tenant object.
+Lab seeding (`tenant-bootstrap/`) writes to a tenant, is not part of this
+skill and must never run during an audit.
 
 ## Run order
 

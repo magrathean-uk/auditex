@@ -9,9 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Vendor text is upstream; tests contain fixtures and schema licences; plan records
 # can name work which has not yet been created.
 EXCLUDED = ("tenant-bootstrap/vendor/", "tests/", ".plan/")
-EXEMPTIONS = {
-    ("docs/guides/model-development.md", "tests/providers/m365"): "upstream sparse-checkout path",
-}
+EXEMPTIONS: dict[tuple[str, str], str] = {}
 
 
 def test_public_doc_paths_exist():

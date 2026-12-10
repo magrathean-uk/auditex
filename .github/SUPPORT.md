@@ -11,4 +11,4 @@ Product information is at [magrathean.uk](https://magrathean.uk/solutions/audite
 
 Review diagnostics before posting or sending. Remove tenant names, domains, user identifiers, local paths, tokens, auth files, raw evidence, and customer reports. Neither a public issue nor the support address is an evidence transfer channel.
 
-For suspected vulnerabilities or credential exposure, follow [SECURITY.md](SECURITY.md). Do not include exploit details or confidential material in a public support issue. Support is best effort with no response-time commitment; security fixes follow the supported versions listed in SECURITY.md.
+For suspected vulnerabilities or credential exposure, follow [SECURITY.md](SECURITY.md). Do not include exploit details or confidential material in a public support issue. Support is best effort with no response-time commitment. 2.7.0 is the final planned release: bug reports are read but may not lead to a new release, and security fixes follow the supported versions listed in SECURITY.md.

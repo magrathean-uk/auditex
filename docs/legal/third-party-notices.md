@@ -97,11 +97,21 @@ These dependencies are declared in `pyproject.toml`. They are not vendored in th
 | `google-api-python-client` | Optional `google` group: Google Workspace API client | Apache-2.0 | Keep license notice when redistributing the optional dependency or bundled wheels. |
 | `llama-cpp-python` | Optional `local-answer` group: runs the downloaded model on the same computer; builds llama.cpp from source at install | MIT (llama.cpp: MIT) | Keep copyright and MIT notice when redistributing the optional dependency or bundled wheels. |
 | `jsonschema` | Optional `test` group: validates the SARIF and OSCAL exports against the official schemas in tests | MIT | Development and test use only; not needed to run Auditex. |
+| `pytest` | Optional `test` group: runs the test suite | MIT | Development and test use only; not needed to run Auditex. |
+| `setuptools` | Optional `test` group, pinned: the one builder `make dist` and `make release-archive` use; also the build backend | MIT | Build use only; not needed to run Auditex. |
+| `ruff`, `pip-audit`, `twine` | Optional `dev` group: lint, dependency audit and metadata check | MIT (`ruff`), Apache-2.0 (`pip-audit`, `twine`) | Development use only; never a runtime dependency. |
 
 The licences recorded are those stated in PyPI metadata for the minimum declared
 versions: `requests` 2.34.2, `msal` 1.39.0, `cryptography` 42.0.0, `mcp` 1.30.0, `google-auth` 2.58.1,
 `google-auth-oauthlib` 1.4.1 and `google-api-python-client` 2.200.0. Check the exact
 versions actually distributed.
+
+From 2.7.0 every release carries a CycloneDX SBOM per artefact (`make dist` writes it) that lists each declared
+dependency with its version range and the extra it belongs to; see
+[release verification](../development/release-verification.md#4-read-the-sbom).
+
+`auditex verify` uses the `pypi-attestations` package (Apache-2.0) for the full Sigstore check when the user has
+installed it. Auditex does not declare, install or redistribute it.
 
 ## Research references
 

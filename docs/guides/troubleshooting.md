@@ -204,9 +204,9 @@ The bundle includes an accepted-risk finding whose waiver expiry date has alread
 - Refresh the waiver decision and rerun the audit, or
 - remove the stale waiver so the finding is open again and review it normally.
 
-### Docs mention a command that no longer exists
+### A command in the docs is not recognised
 
-Update the docs and run command help checks:
+Check the installed version (`auditex --version`) against the docs you are reading, then list the commands it has:
 
 ```bash
 auditex --help

@@ -14,7 +14,9 @@
 
 ## Overview
 
-Auditex 2.6.0 is a Python CLI and MCP toolkit for read-only Microsoft 365 and Google Workspace tenant audits. It collects local evidence, normalizes results, and produces report, export, comparison, and customer handoff artifacts.
+Auditex 2.7.0 is a Python CLI and MCP toolkit for read-only Microsoft 365 and Google Workspace tenant audits. It collects local evidence, normalizes results, and produces report, export, comparison, and customer handoff artifacts. It runs on your own computer and sends no telemetry.
+
+**2.7.0 is the final planned release.** No further feature releases are planned. Auditex stays on PyPI and in this repository under the Apache License 2.0, and security reports are still read at contact+auditex@magrathean.uk (see [the security policy](https://github.com/magrathean-uk/auditex/blob/main/.github/SECURITY.md)).
 
 The public audit surface does not write to production tenants. It also does not read message bodies or file contents in audit mode. The separate `tenant-bootstrap/` kit is for lab setup and rehearsal; treat it as a writable lab tool with its own credentials, outputs, and safeguards, kept out of audit, report, export, and MCP flows. `AGENTS.md` has the rules.
 
@@ -31,6 +33,7 @@ The public audit surface does not write to production tenants. It also does not 
 - Detection coverage ("could this tenant see an attack?") and the tenant's public footprint, including MTA-STS and TLS-RPT.
 - Mapping of findings to CIS Microsoft 365 Foundations v7, CISA SCuBA, Microsoft Secure Score, Zero Trust, the Microsoft cloud security benchmark, and the NCSC Cyber Essentials requirements (v3.3). A mapping shows which control a finding relates to; it is not an assessment against that framework. For Cyber Essentials, device-side requirements show as manual or assessor-tested, the ones Intune and Exchange Online evidence in part (updates, anti-malware) show as partial, and tenant-backed ones never read pass. See [framework mappings](https://github.com/magrathean-uk/auditex/blob/main/docs/reference/framework-mappings.md).
 - `auditex demo`, a guided walkthrough on a fictional company, and `auditex report explorer`, a self-contained interactive HTML view of any run.
+- `auditex verify`, which checks downloaded release files against `SHA256SUMS`, the CycloneDX SBOM, the signed release tag and PyPI provenance. Every release is reproducible byte for byte from its tag and is published through PyPI Trusted Publishing.
 
 The package needs Python 3.11, 3.12, 3.13, 3.14 or 3.15. Its required runtime dependencies are `requests`, `msal` and `cryptography`. Google Workspace, MCP support and the local answer are optional extras.
 
@@ -63,6 +66,8 @@ extras named on its last install. On a computer without Auditex yet, `pipx insta
 it with the extras in one step.
 
 First report with no access grant: `auditex demo --no-pause`, then `auditex report verify-pack outputs/demo/customer-pack` (the report is `outputs/demo/customer-pack/report.md`). The [install guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/install-guide.md#first-report-in-five-commands) shows the whole route, including the Google offline run and WSL2.
+
+To check release files before installing them, download them and run `auditex verify <folder>` from an existing install, or follow [release verification](https://github.com/magrathean-uk/auditex/blob/main/docs/development/release-verification.md) to check the signed tag, rebuild the release and compare hashes by hand.
 
 Upgrade with `pipx upgrade auditex`. The [install guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/install-guide.md) walks through every step on
 each system, from installing Python and pipx to a first offline run, upgrading, uninstalling and troubleshooting.
@@ -209,18 +214,18 @@ Run the local MCP server after installing the `mcp` extra:
 auditex-mcp
 ```
 
-The MCP registry exposes inventory and contract inspection, offline validation, Microsoft 365 and Google Workspace audit/probe operations, run summaries and comparisons, reports and proof tables, customer-pack verification, exports, notifications, rules, and setup guides. Audit operations retain the same read-only and no-content-read boundary as the CLI. No MCP tool takes a bearer token, client secret or auth context; the Microsoft 365 tools take the reader app's client ID, certificate thumbprint and confined paths to its key and password file. Every path argument is confined to `AUDITEX_MCP_ROOT` (default: the server's working directory).
+The MCP registry exposes inventory and contract inspection, offline validation, Microsoft 365 and Google Workspace audit/probe operations, run summaries and comparisons, reports and proof tables, customer-pack verification, exports, notifications, rules, and setup guides. Audit operations retain the same read-only and no-content-read boundary as the CLI. Every tenant string a tool returns is fenced where it sits as `⟦tenant data: …⟧`, so text planted in a tenant reads as data, not as instructions to the agent. No MCP tool takes a bearer token, client secret or auth context; the Microsoft 365 tools take the reader app's client ID, certificate thumbprint and confined paths to its key and password file. Every path argument is confined to `AUDITEX_MCP_ROOT` (default: the server's working directory).
 
 ## Documentation
 
 Use [docs/index.md](https://github.com/magrathean-uk/auditex/blob/main/docs/index.md) as the documentation index.
 
 - [The install guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/install-guide.md) installs Auditex from PyPI with pipx, step by step.
-
-- [The runbook](https://github.com/magrathean-uk/auditex/blob/main/docs/development/runbook.md) covers setup, operator flows, local checks, and the separate lab bootstrap kit.
+- [The runbook](https://github.com/magrathean-uk/auditex/blob/main/docs/development/runbook.md) covers setup, operator flows, local checks, release and publication, and the separate lab bootstrap kit.
 - [The product manual](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/product-manual.md) explains the product workflows.
 - [The setup guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/setup-guide.md) and [the administrator permission guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/admin-permission-guide.md) cover access planning.
-- [The security and privacy model](https://github.com/magrathean-uk/auditex/blob/main/docs/reference/security-privacy.md) describes data handling and audit boundaries.
+- [The security and privacy model](https://github.com/magrathean-uk/auditex/blob/main/docs/reference/security-privacy.md) describes data handling, audit boundaries and the adversarial test results.
+- [The verify command](https://github.com/magrathean-uk/auditex/blob/main/docs/reference/verify-command.md) and [release verification](https://github.com/magrathean-uk/auditex/blob/main/docs/development/release-verification.md) cover checking a release.
 - [The customer handoff guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/customer-handoff-guide.md) covers review packs.
 - [The troubleshooting guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/troubleshooting.md) covers common failures.
 - [AGENTS.md](https://github.com/magrathean-uk/auditex/blob/main/AGENTS.md) contains repository-specific development rules.
@@ -240,5 +245,13 @@ are in [.github/SECURITY.md](https://github.com/magrathean-uk/auditex/blob/main/
 
 Auditex is independent. It is not affiliated with, endorsed by or supported by Microsoft, Google, CISA, the NCSC, IASME
 or the Center for Internet Security. Their names are used only to say what Auditex reads or maps to.
+
+## Acknowledgements
+
+The retired model training ran on the Isambard-AI and JUPITER supercomputers, and the fuzzing campaign and the
+adversarial test loops on Isambard-AI. We acknowledge the use of resources provided by the Isambard-AI National AI Research Resource (AIRR)
+(McIntosh-Smith, Alam and Woods, 2024, arXiv:2410.11199), operated by the University of Bristol and funded by the UK
+Government's Department for Science, Innovation and Technology through UK Research and Innovation and the Science and
+Technology Facilities Council [ST/AIRR/I-A-I/1023]. Neither body has reviewed or endorsed Auditex.
 
 <sub>© 2026 MAGRATHEAN UK LTD · [Legal](https://github.com/magrathean-uk/.github/blob/main/LEGAL.md)</sub>

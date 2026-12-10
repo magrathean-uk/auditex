@@ -64,8 +64,8 @@ log does not itself implement the successful-empty-answer rule (spec Q12).
 
 Both paths already preserve `GrantControls.Operator` and distinguish a null
 role-assignment date from an absent key. Assignments come from
-`roleAssignmentScheduleInstances`, the source ScubaGear's exporter reads
-(M08-T14): live on 15 Nov 2026, `roleAssignmentSchedules` gave an assignment
+`roleAssignmentScheduleInstances`, the source ScubaGear's exporter reads:
+live on 15 Nov 2026, `roleAssignmentSchedules` gave an assignment
 made outside PIM the read time as `scheduleInfo.startDateTime`, while the
 instance carries `startDateTime` null. The instance's top-level null is kept
 upstream of the run projection; v3.9 spec section 3.5 and Q26 treat null
@@ -96,7 +96,7 @@ The canonicaliser converts a non-empty GUID-keyed `privileged_users` object only
 
 The redaction key is the 32-byte SHA-256 digest of a purpose string, sorted canonicalised entries, sorted lower-case object IDs and a digest of the whole parsed provider export (`redaction_key` in `scubagear_export.py`). The digest canonicalises object keys and array order, is held in memory and is never persisted; `input.sha256` remains a hash of file bytes. An export has no run folder, so it has no `operator-inputs/pseudonym.key`; the key is derived, never written. A pseudonym is the first 16 hex digits of HMAC-SHA256 under that key, as everywhere else in Auditex. The schema's `keyed-hmac-sha256-v1` strategy label means, for this adapter, **keyed HMAC-SHA256 with an export-derived key that is never persisted** (`schemas/model_assessment.schema.json` also still accepts the 1.4.0 label `run-salted-sha256-v1`; writers emit only the new one). It is not the manifest digest used for the bundle path in `docs/reference/output-contract.md`. Pseudonyms reproduce for the same provider export, whether bare or under `Raw`, independent of roles or JSON key order. Changing any export section can change the key; pseudonyms are deliberately not stable across exports. Accordingly, the cross-export equality clauses of criteria 16(d) and 22(a) are dropped under O18 revised; policies unaffected by changed evidence or pseudonyms retain equal assessment cases in the two fixtures. The dictionary-attack regression shows that a candidate dictionary built without the whole-export digest cannot reproduce the output pseudonyms, even with every object ID known, while a holder of the digest can. This is pseudonymisation, not anonymisation. When ReportUUID is unavailable, the `run_id` suffix uses the first 16 hex digits of the already reported file-byte `input.sha256`.
 
-Projected Conditional Access `Conditions.Users.IncludeUsers` and `ExcludeUsers` arrays retain object IDs, including on real exports. The fixtures also expose `privileged_roles.Assignments[].PrincipalId` where that section projects. The object IDs are part of the key basis, but the whole-export digest is not available from the output, so visible IDs alone do not let a recipient derive the key. A recipient who also holds the complete export can derive the key and confirm candidate names. The product stream's O18 decision accepted this residual; it was not a decision by G. The key comes from the export, not from a random draw, so the output remains pseudonymised rather than anonymised.
+Projected Conditional Access `Conditions.Users.IncludeUsers` and `ExcludeUsers` arrays retain object IDs, including on real exports. The fixtures also expose `privileged_roles.Assignments[].PrincipalId` where that section projects. The object IDs are part of the key basis, but the whole-export digest is not available from the output, so visible IDs alone do not let a recipient derive the key. A recipient who also holds the complete export can derive the key and confirm candidate names. This residual is accepted. The key comes from the export, not from a random draw, so the output remains pseudonymised rather than anonymised.
 
 ## Proof-gated pruning and qualifier checks
 
@@ -112,7 +112,7 @@ Two sections need a qualifier check before any pruning. For an enabled Condition
 
 An optional local mutation probe copies the Rego directory into session scratch, inserts one verdict-relevant unvalidated read in that copy and calls `run_vocabulary_case` on the copy. A non-empty difference list shows that the harness can detect that chosen missed read. The pinned checkout is never edited. Independent review must re-derive Conditional Access and privileged-role helper chains by hand as well as with the generator, and review the canonicaliser, key derivation, qualifier checks, pruning and leakage tests.
 
-## Measured fixture milestone (4 November 2026)
+## Measured fixture figures (4 November 2026)
 
 These are fixture figures with the gate unedited, plumbing figures, not coverage claims. The real-format column is a construction, not a real export. The ScubaResults fixture uses each product's actual list of groups; its five controls that are in the assessed set give 1 pass, 2 fail and 2 not assessed. An empty, malformed or repaired baseline is labelled `empty`, `unreadable_layout`, `unreadable_file` or `unreadable_repaired` in the sidecar, never silently presented as a readable baseline. A single TestResults object is accepted as one row. `accepted_domains` needs both EXO and Security Suite ledgers, which can reduce yield on an EXO-only export.
 
