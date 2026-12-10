@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID
 
 from azure_tenant_audit.run_files import read_run_file
+from azure_tenant_audit.strict_json import key_label
 
 from .external_assessments import ids_are_exact, validate_assessment
 
@@ -35,7 +36,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"Duplicate JSON key: {key}")
+            raise ValueError(f"Duplicate JSON key: {key_label(key)}")
         result[key] = value
     return result
 

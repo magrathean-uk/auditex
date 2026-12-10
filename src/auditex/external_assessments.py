@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from azure_tenant_audit.strict_json import key_label
 from azure_tenant_audit.text_validity import valid_text
 
 # The schema version also versions the ID encoding. From 2026-12-03 every check, control and resource ID is the
@@ -124,7 +125,7 @@ def _pairs(pairs: list[tuple[str, Any]]) -> dict:
     result: dict = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate JSON key: {_display(key)}")
+            raise ValueError(f"duplicate JSON key: {key_label(key)}")
         result[key] = value
     return result
 
