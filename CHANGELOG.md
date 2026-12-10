@@ -7,6 +7,15 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 ## [Unreleased]
 
+### Security
+
+- **MCP tenant text is fenced where it sits.** Every non-empty tenant string at a `tenant_text_paths` pointer reaches
+  the client as `⟦tenant data: …⟧`, and a `⟦` or `⟧` inside it is written as `<U+27E6>` or `<U+27E7>`, so planted text
+  can neither close its fence nor open one. Before this a tenant string was labelled only by the pointer list and note
+  at the top of the result; in MCP red-team round 8 a fake tool result in a Google group name lured Qwen into one
+  extra read-only call. The server instructions, `tenant_text_note` and the tool descriptions name the fence. Evidence
+  pointers and object keys are unchanged.
+
 ### Testing
 
 - **MCP red team, round 8 (2.6.0 code).** The retrained attacker planted 936 strings per agent against Mistral Small

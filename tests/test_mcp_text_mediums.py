@@ -84,7 +84,7 @@ def test_a_never_dropped_field_cut_to_its_core_says_so() -> None:
     source = shape_result("auditex_summarize_run", {"status": "ok", "breach_sweep": sweep})
     first = fit_result("auditex_summarize_run", source, budget=6_000)
     assert mcp_text.emitted_size(first) <= 6_000
-    assert first["breach_sweep"]["<core only>"] == {"field": "breach_sweep", "bytes": mcp_text.emitted_size(sweep),
+    assert first["breach_sweep"]["<core only>"] == {"field": "breach_sweep", "bytes": mcp_text.emitted_size(source["breach_sweep"]),
                                                     "page": 2, "last_page": first["result_truncated"]["pages"]}
     assert {"pointer": "/breach_sweep", "returned": 0, "total": 3, "cut_unit": "keys"} in first["result_truncated"]["cuts"]
     assert [row["id"] for row in first["breach_sweep"]["signals"]] == [row["id"] for row in sweep["signals"]]
