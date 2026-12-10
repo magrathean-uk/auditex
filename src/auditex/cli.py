@@ -103,6 +103,7 @@ def _build_root_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("google", allow_abbrev=False, help="Run Google Workspace audit flows.")
     subparsers.add_parser("gate", allow_abbrev=False, help="Severity-threshold gate for CI integration.")
     subparsers.add_parser("gate-drift", allow_abbrev=False, help="Drift gate: fail when new findings appear above a severity threshold.")
+    subparsers.add_parser("verify", allow_abbrev=False, help="Check downloaded Auditex release files: hashes, SBOM, signed tag, PyPI provenance.")
     return parser
 
 
@@ -232,6 +233,48 @@ def send_notification(*, run_dir: str, sink: str, dry_run: bool = True) -> dict[
     from .notify import send_notification as _send_notification
 
     return _send_notification(run_dir=run_dir, sink=sink, dry_run=dry_run)
+
+
+def _build_verify_parser() -> argparse.ArgumentParser:
+    from .release_verify import DEFAULT_REPOSITORY, REQUIRABLE
+
+    parser = build_argument_parser(
+        allow_abbrev=False,
+        prog="auditex verify",
+        description=(
+            "Check downloaded Auditex release files: SHA-256 against SHA256SUMS, the CycloneDX SBOM, the signed "
+            "release tag (inside a git checkout) and PEP 740 provenance. Read-only and offline unless "
+            "--fetch-provenance is given. Exit 0 verified, 1 mismatch, 2 could not check."
+        ),
+    )
+    parser.add_argument("target", help="A downloaded wheel or sdist, or the folder holding them.")
+    parser.add_argument("--sums", help="SHA256SUMS file (default: SHA256SUMS next to the files).")
+    parser.add_argument("--sbom", help="CycloneDX JSON SBOM (default: *.cdx.json or *sbom*.json next to the files).")
+    parser.add_argument("--provenance", help="PEP 740 provenance or attestation file for a single target file.")
+    parser.add_argument("--repo", help="Git checkout of Auditex for the tag check (default: the current folder).")
+    parser.add_argument(
+        "--allowed-signers",
+        help="git allowed-signers file to trust for the tag instead of the built-in Auditex release key.",
+    )
+    parser.add_argument(
+        "--fetch-provenance",
+        action="store_true",
+        help="Fetch PEP 740 provenance from PyPI's integrity API (network). Off by default.",
+    )
+    parser.add_argument(
+        "--expect-repository",
+        default=DEFAULT_REPOSITORY,
+        help=f"GitHub repository the provenance must name (default: {DEFAULT_REPOSITORY}).",
+    )
+    parser.add_argument(
+        "--require",
+        action="append",
+        choices=REQUIRABLE,
+        default=[],
+        help="Exit 2 unless this check is fully verified; repeatable. SHA-256 is always required.",
+    )
+    parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
+    return parser
 
 
 def _build_probe_parser() -> argparse.ArgumentParser:
@@ -1469,6 +1512,29 @@ def main(argv: list[str] | None = None) -> int:
                 )
             return run_google_live(cfg, command_line=["auditex", *argv])
         return 2
+    if argv[0] == "verify":
+        from .release_verify import render_text, verify_release
+
+        parser = _build_verify_parser()
+        args = parse_guarded(parser, argv[1:])
+        if args.provenance is not None and Path(args.target).is_dir():
+            parser.error_prevalidated("--provenance needs a single wheel or sdist as the target, not a folder")
+        result = verify_release(
+            args.target,
+            sums=args.sums,
+            sbom=args.sbom,
+            provenance=args.provenance,
+            repo=args.repo,
+            allowed_signers=args.allowed_signers,
+            fetch_provenance=args.fetch_provenance,
+            expected_repository=args.expect_repository,
+            require=args.require,
+        )
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            sys.stdout.write(render_text(result))
+        return int(result["exit_code"])
     if argv[0] == "gate":
         parser = _build_gate_parser()
         try:
