@@ -365,17 +365,25 @@ def _der_utf8(value: str) -> bytes:
     return b"\x0c" + bytes([len(raw)]) + raw
 
 
-def _attestation(name: str, digest: str, *, repository: str = "magrathean-uk/auditex",
-                 ref: str = f"refs/tags/v{VERSION}", tamper: bool = False) -> dict:
+_GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
+
+
+def _attestation(name: str, digest: str, *, repository: str | None = "magrathean-uk/auditex",
+                 ref: str | None = f"refs/tags/v{VERSION}", tamper: bool = False, issuer: str | None = _GITHUB_ISSUER,
+                 workflow: str | None = "publish.yml", config_ref: str | None = None) -> dict:
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "constructed")])
     now = dt.datetime.now(dt.UTC)
     builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
                .serial_number(1).not_valid_before(now).not_valid_after(now + dt.timedelta(minutes=10)))
-    builder = builder.add_extension(x509.UnrecognizedExtension(
-        x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.12"), _der_utf8(f"https://github.com/{repository}")), False)
-    builder = builder.add_extension(x509.UnrecognizedExtension(
-        x509.ObjectIdentifier("1.3.6.1.4.1.57264.1.14"), _der_utf8(ref)), False)
+    config = (f"https://github.com/{repository or 'magrathean-uk/auditex'}/.github/workflows/{workflow}"
+              f"@{config_ref or ref}") if workflow else None
+    for oid, value in (("1.3.6.1.4.1.57264.1.8", issuer),
+                       ("1.3.6.1.4.1.57264.1.12", repository and f"https://github.com/{repository}"),
+                       ("1.3.6.1.4.1.57264.1.14", ref), ("1.3.6.1.4.1.57264.1.18", config)):
+        if value is not None:
+            builder = builder.add_extension(x509.UnrecognizedExtension(x509.ObjectIdentifier(oid), _der_utf8(value)),
+                                            False)
     cert = builder.sign(key, hashes.SHA256())
     statement = json.dumps({"_type": "https://in-toto.io/Statement/v1",
                             "subject": [{"name": name, "digest": {"sha256": digest}}],
@@ -392,10 +400,12 @@ def _attestation(name: str, digest: str, *, repository: str = "magrathean-uk/aud
             "envelope": {"statement": base64.b64encode(statement).decode(), "signature": base64.b64encode(signature).decode()}}
 
 
-def _provenance(name: str, digest: str, *, publisher_repo: str = "magrathean-uk/auditex", **kwargs) -> dict:
+def _provenance(name: str, digest: str, *, publisher_repo: str = "magrathean-uk/auditex",
+                publisher: dict | None = None, **kwargs) -> dict:
+    if publisher is None:
+        publisher = {"kind": "GitHub", "repository": publisher_repo, "workflow": "publish.yml", "environment": "pypi"}
     return {"version": 1, "attestation_bundles": [{
-        "publisher": {"kind": "GitHub", "repository": publisher_repo, "workflow": "release.yml", "environment": "pypi"},
-        "attestations": [_attestation(name, digest, **kwargs)]}]}
+        "publisher": publisher, "attestations": [_attestation(name, digest, **kwargs)]}]}
 
 
 @pytest.fixture
@@ -508,6 +518,10 @@ def _fake_pypi_attestations(calls: list, *, fail: bool = False) -> types.ModuleT
         def __init__(self, raw):
             self.raw = raw
 
+        @classmethod
+        def model_validate(cls, raw):
+            return cls(raw)
+
         def verify(self, identity, dist, *, staging=False, offline=False):
             calls.append((identity, dist.name, dist.digest, offline))
             if fail:
@@ -528,11 +542,19 @@ def _fake_pypi_attestations(calls: list, *, fail: bool = False) -> types.ModuleT
             return cls(raw)
 
     module.Distribution, module.Provenance, module.VerificationError = Distribution, Provenance, _FakeVerificationError
+    module.Attestation = Attestation
     return module
 
 
+@pytest.fixture
+def fake_policy(monkeypatch):
+    # The real policy is built from sigstore-python, which is not a test dependency; record what was asked for.
+    monkeypatch.setattr(release_verify, "_trusted_publisher_policy",
+                        lambda repository, version: ("policy", repository, version))
+
+
 @pytest.mark.parametrize("fail", [False, True])
-def test_full_check_runs_offline_through_the_optional_package(tmp_path, capsys, monkeypatch, fail) -> None:
+def test_full_check_runs_offline_through_the_optional_package(tmp_path, capsys, monkeypatch, fail, fake_policy) -> None:
     calls: list = []
     monkeypatch.setitem(sys.modules, "pypi_attestations", _fake_pypi_attestations(calls, fail=fail))
     folder = _release(tmp_path)
@@ -542,7 +564,90 @@ def test_full_check_runs_offline_through_the_optional_package(tmp_path, capsys, 
     assert code == (1 if fail else 0), payload
     assert _statuses(payload, "attestation") == {WHEEL: "mismatch" if fail else "verified"}
     assert calls and calls[0][1:] == (WHEEL, digest, True)
-    assert calls[0][0].repository == "magrathean-uk/auditex"
+    # The identity is this project's Trusted Publisher at this version's tag, never the document's own publisher.
+    assert calls[0][0] == ("policy", "magrathean-uk/auditex", VERSION)
+
+
+# --- H1: only this project's Trusted Publisher counts ---------------------------------------------------------------
+
+@pytest.mark.parametrize("publisher", [
+    {"kind": "Google", "email": "attacker@example.com"},
+    {"kind": "CircleCI", "project_id": "x", "pipeline_definition_id": "y"},
+    {"kind": "GitHub", "workflow": "publish.yml", "environment": "pypi"},
+    {"kind": "GitHub", "repository": "magrathean-uk/auditex", "workflow": "release.yml", "environment": "pypi"},
+    {"kind": "GitHub", "repository": "magrathean-uk/auditex", "workflow": "publish.yml", "environment": None},
+    {"kind": "GitHub", "repository": "magrathean-uk/auditex", "workflow": "publish.yml", "environment": "staging"},
+    {"kind": "GitLab", "repository": "magrathean-uk/auditex", "workflow_filepath": "publish.yml", "environment": "pypi"},
+], ids=["google", "circleci", "github-no-repo", "other-workflow", "no-environment", "other-environment", "gitlab"])
+def test_a_publisher_other_than_the_trusted_publisher_is_a_mismatch(tmp_path, capsys, monkeypatch, fake_policy,
+                                                                     publisher) -> None:
+    # A passing Sigstore check proves only that someone signed; the signer must be this project's publish workflow.
+    calls: list = []
+    monkeypatch.setitem(sys.modules, "pypi_attestations", _fake_pypi_attestations(calls))
+    folder = _release(tmp_path)
+    _write_provenance(folder, WHEEL, _provenance(WHEEL, _sha((folder / WHEEL).read_bytes()), publisher=publisher))
+    code, payload = _run([str(folder / WHEEL), "--require", "attestation"], capsys)
+    assert code == 1, payload
+    assert _statuses(payload, "attestation") == {WHEEL: "mismatch"}
+
+
+@pytest.mark.parametrize("cert", [
+    {"ref": "refs/heads/dev"}, {"ref": None}, {"issuer": None}, {"issuer": "https://accounts.google.com"},
+    {"workflow": None}, {"workflow": "release.yml"}, {"config_ref": "refs/heads/main"}, {"repository": None},
+], ids=["branch-ref", "no-ref", "no-issuer", "google-issuer", "no-config", "other-workflow", "config-ref", "no-repo"])
+def test_a_certificate_other_than_the_trusted_publisher_is_a_mismatch(tmp_path, capsys, monkeypatch, fake_policy,
+                                                                       cert) -> None:
+    calls: list = []
+    monkeypatch.setitem(sys.modules, "pypi_attestations", _fake_pypi_attestations(calls))
+    folder = _release(tmp_path)
+    _write_provenance(folder, WHEEL, _provenance(WHEEL, _sha((folder / WHEEL).read_bytes()), **cert))
+    code, payload = _run([str(folder / WHEEL)], capsys)
+    assert code == 1, payload
+    assert _statuses(payload, "attestation") == {WHEEL: "mismatch"}
+
+
+def test_bare_attestation_gets_the_full_check_against_the_trusted_publisher(tmp_path, capsys, monkeypatch,
+                                                                            fake_policy) -> None:
+    calls: list = []
+    monkeypatch.setitem(sys.modules, "pypi_attestations", _fake_pypi_attestations(calls))
+    folder = _release(tmp_path)
+    digest = _sha((folder / WHEEL).read_bytes())
+    (folder / f"{WHEEL}.publish.attestation").write_text(json.dumps(_attestation(WHEEL, digest)))
+    code, payload = _run([str(folder / WHEEL)], capsys)
+    assert _statuses(payload, "attestation") == {WHEEL: "verified"}, payload
+    assert calls[0][0] == ("policy", "magrathean-uk/auditex", VERSION)
+
+
+def test_fetch_provenance_ignores_a_local_provenance_file(tmp_path, capsys, monkeypatch, fake_policy) -> None:
+    # A planted file next to the download must not stand in for PyPI's copy when --fetch-provenance is asked for.
+    import requests
+
+    calls: list = []
+    monkeypatch.setitem(sys.modules, "pypi_attestations", _fake_pypi_attestations(calls))
+    folder = _release(tmp_path)
+    _write_provenance(folder, WHEEL, _provenance(WHEEL, _sha((folder / WHEEL).read_bytes())))
+    seen: list = []
+
+    def fake_get(url, **kwargs):
+        seen.append(url)
+        return _Response(404)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    code, payload = _run([str(folder / WHEEL), "--fetch-provenance", "--require", "attestation"], capsys)
+    assert code == 2, payload
+    (row,) = [row for row in payload["checks"] if row["check"] == "attestation"]
+    assert row["status"] == "not_checked" and "PyPI" in row["detail"]
+    assert seen and not calls
+
+
+def test_provenance_and_fetch_provenance_together_are_refused(tmp_path, capsys) -> None:
+    folder = _release(tmp_path)
+    other = tmp_path / "saved.json"
+    other.write_text("{}")
+    with pytest.raises(SystemExit) as exc:
+        product_cli.main(["verify", str(folder / WHEEL), "--provenance", str(other), "--fetch-provenance"])
+    assert exc.value.code == 2
+    assert "--fetch-provenance" in capsys.readouterr().err
 
 
 def test_no_network_without_the_flag(tmp_path, capsys, monkeypatch, no_pypi_attestations) -> None:

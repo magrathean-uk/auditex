@@ -1519,6 +1519,9 @@ def main(argv: list[str] | None = None) -> int:
         args = parse_guarded(parser, argv[1:])
         if args.provenance is not None and Path(args.target).is_dir():
             parser.error_prevalidated("--provenance needs a single wheel or sdist as the target, not a folder")
+        if args.provenance is not None and args.fetch_provenance:
+            parser.error_prevalidated("--provenance and --fetch-provenance cannot be combined: --fetch-provenance "
+                                      "checks PyPI's copy, never a local file")
         result = verify_release(
             args.target,
             sums=args.sums,

@@ -68,11 +68,18 @@ _FETCH_TIMEOUT = 30
 _GIT_TIMEOUT = 60
 _CHUNK = 1024 * 1024
 
-# Fulcio certificate extensions (Sigstore OID registry): the source repository and ref, current and legacy forms.
+# This project's PyPI Trusted Publisher: the only signing identity an attestation may carry. The repository can be
+# changed with --expect-repository (a fork); the workflow, the environment and the tag ref cannot.
+TRUSTED_WORKFLOW = "publish.yml"
+TRUSTED_ENVIRONMENT = "pypi"
+GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com"
+
+# Fulcio certificate extensions (Sigstore OID registry), DER-string forms: the OIDC issuer, the source repository and
+# ref, and the build config URI (the top-level workflow file at a ref).
+_OID_ISSUER_V2 = "1.3.6.1.4.1.57264.1.8"
 _OID_SOURCE_REPOSITORY_URI = "1.3.6.1.4.1.57264.1.12"
 _OID_SOURCE_REPOSITORY_REF = "1.3.6.1.4.1.57264.1.14"
-_OID_LEGACY_REPOSITORY = "1.3.6.1.4.1.57264.1.5"
-_OID_LEGACY_REF = "1.3.6.1.4.1.57264.1.6"
+_OID_BUILD_CONFIG_URI = "1.3.6.1.4.1.57264.1.18"
 _DSSE_PAYLOAD_TYPE = b"application/vnd.in-toto+json"
 _FULL_CHECK_HINT = "certificate chain and transparency log not checked: install pypi-attestations for the full Sigstore check"
 
@@ -336,6 +343,30 @@ def _repo_matches(value: str, expected: str) -> bool:
     return value in (expected, f"https://github.com/{expected}")
 
 
+def _expected_identity(expected_repo: str, version: str) -> dict[str, str]:
+    repo = expected_repo.strip().strip("/")
+    ref = f"refs/tags/v{version}"
+    return {"issuer": GITHUB_ACTIONS_ISSUER, "repository": f"https://github.com/{repo}", "ref": ref,
+            "config": f"https://github.com/{repo}/.github/workflows/{TRUSTED_WORKFLOW}@{ref}"}
+
+
+def _publisher_problem(publisher: Any, expected_repo: str) -> str | None:
+    """Why a PEP 740 bundle's publisher is not this project's Trusted Publisher, or ``None`` when it is."""
+    if not isinstance(publisher, dict):
+        return "provenance names no publisher"
+    kind = publisher.get("kind")
+    if kind != "GitHub":
+        return f"published by a {kind or 'unnamed'} publisher, not the GitHub Trusted Publisher {expected_repo}"
+    repository = publisher.get("repository")
+    if not isinstance(repository, str) or not _repo_matches(repository, expected_repo):
+        return f"publisher is {repository or 'no repository'}, not {expected_repo}"
+    if publisher.get("workflow") != TRUSTED_WORKFLOW:
+        return f"published by workflow {publisher.get('workflow') or 'none'}, not {TRUSTED_WORKFLOW}"
+    if publisher.get("environment") != TRUSTED_ENVIRONMENT:
+        return f"published from environment {publisher.get('environment') or 'none'}, not {TRUSTED_ENVIRONMENT}"
+    return None
+
+
 def _inspect_attestation(att: Any, filename: str, digest: str, version: str, expected_repo: str) -> tuple[str, str, dict[str, Any]]:
     """The standard-library and ``cryptography`` checks of one attestation; never the certificate chain."""
     if not isinstance(att, dict) or not isinstance(att.get("envelope"), dict):
@@ -371,34 +402,63 @@ def _inspect_attestation(att: Any, filename: str, digest: str, version: str, exp
     if not _verify_dsse(cert, statement_bytes, signature):
         return MISMATCH, "attestation signature does not match its certificate", {}
     info: dict[str, Any] = {}
-    repository = _cert_extension(cert, _OID_SOURCE_REPOSITORY_URI, _OID_LEGACY_REPOSITORY)
-    ref = _cert_extension(cert, _OID_SOURCE_REPOSITORY_REF, _OID_LEGACY_REF)
+    issuer = _cert_extension(cert, _OID_ISSUER_V2)
+    repository = _cert_extension(cert, _OID_SOURCE_REPOSITORY_URI)
+    ref = _cert_extension(cert, _OID_SOURCE_REPOSITORY_REF)
+    config = _cert_extension(cert, _OID_BUILD_CONFIG_URI)
     if repository:
         info["repository"] = repository
     if ref:
         info["ref"] = ref
-    if repository is None:
-        return NOT_CHECKED, "attestation certificate names no source repository", info
-    if not _repo_matches(repository, expected_repo):
-        return MISMATCH, f"published from {repository}, not {expected_repo}", info
-    if ref and ref.startswith("refs/tags/") and ref != f"refs/tags/v{version}":
-        return MISMATCH, f"published from {ref}, not refs/tags/v{version}", info
-    return PARTIAL, f"file name, digest, signature and repository match; {_FULL_CHECK_HINT}", info
+    # Every part of the signing identity must be this project's publish workflow at this version's tag; a missing
+    # part is someone else's identity, not an unknown one.
+    expected = _expected_identity(expected_repo, version)
+    if issuer != expected["issuer"]:
+        return MISMATCH, f"signed by an identity from {issuer or 'no issuer'}, not GitHub Actions", info
+    if repository is None or not _repo_matches(repository, expected_repo):
+        return MISMATCH, f"published from {repository or 'no repository'}, not {expected_repo}", info
+    if ref != expected["ref"]:
+        return MISMATCH, f"published from {ref or 'no ref'}, not {expected['ref']}", info
+    if config is None or config.strip() != expected["config"]:
+        return MISMATCH, f"signed by workflow {config or 'none'}, not {TRUSTED_WORKFLOW} at {expected['ref']}", info
+    return PARTIAL, f"file name, digest, signature and publisher identity match; {_FULL_CHECK_HINT}", info
 
 
-def _full_check(doc: dict[str, Any], filename: str, digest: str, offline: bool) -> tuple[str, str] | None:
-    """Sigstore verification through ``pypi-attestations`` when it is installed; ``None`` when it is not."""
+def _trusted_publisher_policy(repository: str, version: str) -> Any:
+    """The sigstore-python policy for this project's Trusted Publisher at ``refs/tags/v<version>``.
+
+    Stricter than pypi-attestations' own GitHub publisher policy, which pins neither the ref nor the environment.
+    """
+    from sigstore.verify import policy  # type: ignore[import-not-found]
+
+    expected = _expected_identity(repository, version)
+    return policy.AllOf([
+        policy.OIDCIssuerV2(expected["issuer"]),
+        policy.OIDCSourceRepositoryURI(expected["repository"]),
+        policy.OIDCSourceRepositoryRef(expected["ref"]),
+        policy.OIDCBuildConfigURI(expected["config"]),
+    ])
+
+
+def _full_check(attestations: list[Any], filename: str, digest: str, version: str, expected_repo: str,
+                offline: bool) -> tuple[str, str] | None:
+    """Sigstore verification through ``pypi-attestations`` when it is installed; ``None`` when it is not.
+
+    Every attestation is checked against this project's Trusted Publisher policy, never the publisher the document
+    names for itself.
+    """
     try:
         import pypi_attestations  # type: ignore[import-not-found]
     except ImportError:
         return None
     verification_error = getattr(pypi_attestations, "VerificationError", None)
     try:
-        provenance = pypi_attestations.Provenance.model_validate(doc)
+        identity = _trusted_publisher_policy(expected_repo, version)
         dist = pypi_attestations.Distribution(name=filename, digest=digest)
-        for bundle in provenance.attestation_bundles:
-            for attestation in bundle.attestations:
-                attestation.verify(bundle.publisher, dist, offline=offline)
+        for raw in attestations:
+            pypi_attestations.Attestation.model_validate(raw).verify(identity, dist, offline=offline)
+    except ImportError as exc:
+        return NOT_CHECKED, f"pypi-attestations is missing part of sigstore ({exc}); upgrade it"
     except TypeError as exc:
         return NOT_CHECKED, f"pypi-attestations could not verify offline ({exc}); upgrade it"
     except Exception as exc:  # noqa: BLE001 - the optional package's errors are reported, never raised
@@ -420,19 +480,24 @@ def check_provenance_doc(doc: Any, filename: str, digest: str, version: str, *, 
         bundles = [(None, [doc])]
     else:
         return _check("attestation", filename, NOT_CHECKED, f"{source} is not a PEP 740 provenance or attestation")
+    bare = not (isinstance(doc, dict) and "attestation_bundles" in doc)
     worst, detail, info = None, "", {}
+    checked: list[Any] = []
     try:
         for publisher, attestations in bundles:
-            if isinstance(publisher, dict) and publisher.get("repository") is not None:
-                info["publisher"] = {key: publisher.get(key) for key in ("kind", "repository", "workflow", "environment")}
-                if not _repo_matches(str(publisher["repository"]), expected_repo):
-                    return _check("attestation", filename, MISMATCH,
-                                  f"publisher is {publisher['repository']}, not {expected_repo}", source=source, **info)
+            if not bare:
+                if isinstance(publisher, dict):
+                    info["publisher"] = {key: publisher.get(key) for key in ("kind", "repository", "workflow",
+                                                                             "environment")}
+                problem = _publisher_problem(publisher, expected_repo)
+                if problem:
+                    return _check("attestation", filename, MISMATCH, problem, source=source, **info)
             for att in attestations if isinstance(attestations, list) else []:
                 one_status, one_detail, one_info = _inspect_attestation(att, filename, digest, version, expected_repo)
                 info.update(one_info)
                 if one_status == MISMATCH:
                     return _check("attestation", filename, MISMATCH, one_detail, source=source, **info)
+                checked.append(att)
                 if worst is None or _RANK[one_status] > _RANK[worst]:
                     worst, detail = one_status, one_detail
     except _Unreadable as exc:
@@ -442,13 +507,15 @@ def check_provenance_doc(doc: Any, filename: str, digest: str, version: str, *, 
                       source=source, **info)
     if worst is None:
         return _check("attestation", filename, NOT_CHECKED, f"{source} holds no attestations", source=source)
-    bare = bundles[0][0] is None
-    full = None if bare else _full_check(doc, filename, digest, offline)
-    if full is not None:
+    full = _full_check(checked, filename, digest, version, expected_repo, offline)
+    if full is None:
+        return _check("attestation", filename, worst, detail, source=source, **info)
+    # The full check only adds the certificate chain and transparency log: it lifts a clean "partial" to "verified"
+    # and never hides a worse result from the identity checks above.
+    if full[0] == VERIFIED and worst == PARTIAL:
+        return _check("attestation", filename, VERIFIED, full[1], source=source, **info)
+    if _RANK[full[0]] >= _RANK[worst]:
         return _check("attestation", filename, full[0], full[1], source=source, **info)
-    if bare:
-        detail = detail.replace(_FULL_CHECK_HINT, "a bare attestation names no publisher, so the full Sigstore "
-                                "check needs the PyPI provenance file")
     return _check("attestation", filename, worst, detail, source=source, **info)
 
 
@@ -482,6 +549,13 @@ def _fetch_provenance(filename: str, version: str) -> tuple[Any | None, str]:
 def check_attestation(path: Path, digest: str, version: str, *, provenance: Path | None, fetch: bool,
                       expected_repo: str) -> dict[str, Any]:
     filename = path.name
+    if fetch:
+        # PyPI's copy is the evidence asked for: a provenance file next to the download never stands in for it.
+        doc, note = _fetch_provenance(filename, version)
+        if doc is None:
+            return _check("attestation", filename, NOT_CHECKED, note)
+        return check_provenance_doc(doc, filename, digest, version, expected_repo=expected_repo, offline=False,
+                                    source=note)
     candidates = [provenance] if provenance is not None else [path.with_name(filename + suffix)
                                                                for suffix in _PROVENANCE_SUFFIXES]
     for candidate in candidates:
@@ -491,16 +565,11 @@ def check_attestation(path: Path, digest: str, version: str, *, provenance: Path
             except _Unreadable as exc:
                 return _check("attestation", filename, NOT_CHECKED, str(exc), source=candidate.name)
             return check_provenance_doc(doc, filename, digest, version, expected_repo=expected_repo,
-                                        offline=not fetch, source=candidate.name)
+                                        offline=True, source=candidate.name)
     if provenance is not None:
         return _check("attestation", filename, NOT_CHECKED, f"{provenance.name} does not exist")
-    if not fetch:
-        return _check("attestation", filename, NOT_CHECKED,
-                      "no PEP 740 provenance next to the file; save it from PyPI or pass --fetch-provenance")
-    doc, note = _fetch_provenance(filename, version)
-    if doc is None:
-        return _check("attestation", filename, NOT_CHECKED, note)
-    return check_provenance_doc(doc, filename, digest, version, expected_repo=expected_repo, offline=False, source=note)
+    return _check("attestation", filename, NOT_CHECKED,
+                  "no PEP 740 provenance next to the file; save it from PyPI or pass --fetch-provenance")
 
 
 # --- whole run ----------------------------------------------------------------------------------------------------
