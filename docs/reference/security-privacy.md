@@ -511,6 +511,7 @@ Every host an audit, probe, report, export, explain or notify command can contac
 | `mta-sts.<domain>` | `dns_posture`, a verified domain that publishes `_mta-sts` | One GET of the MTA-STS policy file. |
 | `*.googleapis.com` (including `www.googleapis.com` and `oauth2.googleapis.com`), `accounts.google.com` for an OAuth sign-in | Google Workspace runs | Read-only Google API calls and token requests. |
 | `huggingface.co` and the download hosts it redirects to | `auditex explain` model download on first use (opt-in, [local answer](../guides/local-answer.md)) | One model file download; no tenant data is sent. |
+| `pypi.org` | `auditex verify --fetch-provenance` only ([verify command](verify-command.md)) | One GET per release file of its PEP 740 provenance from the integrity API; only the file name and version are sent, no tenant data. |
 | The notification sink you configure (webhook URL, SMTP relay, Jira site, GitHub API) | `auditex notify send --sink <sink> --execute` only | The redacted notification described under [Notifications](#notifications). |
 
 ## Guarded run and pack reads
