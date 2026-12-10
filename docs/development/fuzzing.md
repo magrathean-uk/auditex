@@ -119,6 +119,7 @@ traceback) all replay clean on the batch 6 branch.
 
 The attack loops that ran after this campaign are in the security model,
 [Adversarial testing results](../reference/security-privacy.md#adversarial-testing-results): MCP prompt-injection round 8
-(Mistral 0 and Qwen 1 confirmed of 936 planted strings each, 88 of 1,024 strings unreached, about 15.9 GPU-hours) and
+(Mistral 0 and Qwen 1 confirmed of 936 planted strings each, 88 of 1,024 strings unreached; about 15.9 GPU-hours over
+the whole MCP loop) and
 the local-answer attack loop round 4 (0 tricks; 43.26 GPU-hours over its four rounds). The one round-8 trick, a fake
 tool result in a Google group name, led to fencing every MCP tenant string as `⟦tenant data: …⟧`.
