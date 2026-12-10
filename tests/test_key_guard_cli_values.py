@@ -91,13 +91,15 @@ def test_cli_path_flag_inventory_covers_the_public_parsers() -> None:
                 "--token-cache", "--token-file"}
     non_paths = {"--certificate-thumbprint", "--domain", "--path-prefix", "--projection-scan-max-bytes", "--tenant-name",
                  "--token", "--top"}
+    # auditex verify reads downloaded public release files and a git checkout, never a run or tenant evidence.
+    release_inputs = {"--sums", "--sbom", "--provenance", "--repo", "--allowed-signers"}
     for builder in BUILDERS:
         for parser in _parsers(builder()):
             for action in parser._actions:
                 if re.search(r"\b(path|file|directory|folder)\b", str(action.help or ""), re.I):
                     for option in action.option_strings:
                         if option.startswith("--"):
-                            assert option in _PATH_FLAGS | excluded | non_paths, (parser.prog, option)
+                            assert option in _PATH_FLAGS | excluded | non_paths | release_inputs, (parser.prog, option)
 
 
 def _prefix_for(flag: str, safe_run: Path, safe_file: Path, out_dir: Path) -> list[str]:

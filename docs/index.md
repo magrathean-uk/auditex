@@ -27,6 +27,7 @@ questions and issue reports, see [SUPPORT.md](../.github/SUPPORT.md).
 - [Output Contract](reference/output-contract.md): finalized bundle artifacts, validation, evidence references, and MCP contract surfaces; [template explainer](reference/output-contract.md#explainer-additive-field-schema-2026-11-05).
 - [API Call Catalog](reference/api-call-catalog.md): the API inventory and permission ledger used for customer review.
 - [Framework Mappings](reference/framework-mappings.md): benchmark versions and sources, mapping method, baseline alignment, Secure Score reconciliation, and how to map a new rule.
+- [Verify Command](reference/verify-command.md): `auditex verify` checks downloaded release files against SHA256SUMS, the SBOM, the signed release tag and PyPI provenance.
 
 ## Legal
 
