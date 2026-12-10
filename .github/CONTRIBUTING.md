@@ -1,5 +1,7 @@
 # Contributing to Auditex
 
+2.7.0 is the final planned release of Auditex. Security reports are still read (see [SECURITY.md](SECURITY.md)); other issues and pull requests are welcome but may not be answered or merged. The Apache License 2.0 lets you fork and maintain your own copy.
+
 Start with a focused change and describe the operator problem it solves. For a bug, include a minimal synthetic example and expected behavior. Keep tenant evidence and credentials out of issues, commits, fixtures, and screenshots. Report vulnerabilities using [SECURITY.md](SECURITY.md).
 
 ## Development environment
@@ -32,7 +34,7 @@ make contract-smoke
 
 The first command is an example of a focused test. Select the test modules for the affected provider or behavior. `make lint` checks Python compilation and then runs Ruff (`ruff check .`, the pre-commit hook's rules, at the version pinned in the `dev` extra: `python -m pip install -e '.[dev]'`); it does not check formatting or types. `make contract-smoke` deletes and recreates `outputs/ci-contract`; use it for changes to collectors, normalization, schemas, reports, evidence references, or customer packs. Do not store valuable runs there.
 
-Run `pre-commit install` once so Ruff, the whitespace checks and a staged-file gitleaks scan run on every commit. Before a release, `make release-check` chains lint, tests, contract smoke, the rule-pack drift check, the taint scan and a gitleaks scan of the tree.
+Run `pre-commit install` once so Ruff, the whitespace checks and a staged-file gitleaks scan run on every commit. Before a release, `make release-check` chains lint, tests, contract smoke, the archive build, the reproducible-build check (`make repro-check`), the rule-pack drift check, the taint scan and a gitleaks scan of the tree.
 
 For documentation-only changes, check command definitions, relative links, and agreement with the output contract. State which checks were run and which were skipped. Offline checks do not establish live tenant coverage.
 
