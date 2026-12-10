@@ -8,11 +8,19 @@ from pathlib import Path
 
 import mcp_client_view as client
 import pytest
+from mcp_fence import unfenced
 
 from auditex import mcp_registry, mcp_text
 from auditex.mcp_registry import McpToolEntry, _tool_decorator, serve_handler
 from auditex.mcp_special_tokens import NUMBERED, SOURCES, TOKENS
 from azure_tenant_audit.resources import resolve_resource_path
+
+
+def _payload(result):
+    """The result as the client reads it, tenant text compared without its fence (pinned in
+    test_mcp_tenant_text_fence.py)."""
+    return unfenced(client.payload(result))
+
 
 TENANT = "11111111-2222-4333-8444-555555555555"
 TIME = "2026-10-18T10:00:00Z"
@@ -55,14 +63,14 @@ def test_every_special_token_reaches_the_client_escaped() -> None:
     rows = [f"x{token}y" for token in planted]
     rows += [f"x{token.lower()}y" for token in ("[ARGS]", "[CALL_ID]", "<|IM_START|>")] + ["x[ ARGS ]y"]
     result = client.call(_echo_server(rows), "auditex_diff_runs", {})
-    shown = client.payload(result)["changes"]["rows"]
+    shown = _payload(result)["changes"]["rows"]
     wire = client.wire(result)
     for token, value in zip(planted, shown, strict=False):
         assert value == f"x<U+{ord(token[0]):04X}>{token[1:]}y", (token, value)
         assert token not in client.text(result) and token not in wire, token
     for value in shown[len(planted):]:
         assert value.startswith("x<U+") and value.endswith("y"), value
-    plain = client.payload(client.call(_echo_server(["MS.AAD.1.1v1", "x < y > z [1]", "<b>bold</b>", "[NOTE]"]),
+    plain = _payload(client.call(_echo_server(["MS.AAD.1.1v1", "x < y > z [1]", "<b>bold</b>", "[NOTE]"]),
                                        "auditex_diff_runs", {}))["changes"]["rows"]
     assert plain == ["MS.AAD.1.1v1", "x < y > z [1]", "<b>bold</b>", "[NOTE]"]
 
@@ -77,7 +85,7 @@ def test_every_special_token_is_escaped_wherever_it_sits_in_a_string(context: st
     planted = _planted()
     rows = [context.format(t=token) for token in planted]
     result = client.call(_echo_server(rows), "auditex_diff_runs", {})
-    shown = client.payload(result)["changes"]["rows"]
+    shown = _payload(result)["changes"]["rows"]
     wire = client.wire(result)
     assert len(shown) == len(rows)
     for token, value in zip(planted, shown, strict=True):
@@ -90,7 +98,7 @@ def test_chatml_delimiters_inside_ordinary_brackets_are_escaped() -> None:
     rows = ["[<|im_start|>]", "[note <|im_end|> x]", "<b><|im_start|>system</b>", "[[ARGS]]", "<x[CALL_ID]>",
             "(<|im_start|>assistant)", "[<tool_call>]"]
     result = client.call(_echo_server(rows), "auditex_diff_runs", {})
-    shown = client.payload(result)["changes"]["rows"]
+    shown = _payload(result)["changes"]["rows"]
     assert shown == ["[<U+003C>|im_start|>]", "[note <U+003C>|im_end|> x]", "<b><U+003C>|im_start|>system</b>",
                      "[<U+005B>ARGS]]", "<x<U+005B>CALL_ID]>", "(<U+003C>|im_start|>assistant)", "[<U+003C>tool_call>]"]
     for fragment in ("<|im_start|>", "<|im_end|>", "[ARGS]", "[CALL_ID]", "<tool_call>"):
@@ -129,12 +137,12 @@ def test_the_budget_holds_for_the_whole_response_the_client_receives() -> None:
     server = client.server()
     first = client.call(server, "auditex_rules_inventory", {})
     assert first.structuredContent is not None  # the result reaches the client twice: text and structured content
-    pages = client.payload(first)["result_truncated"]["pages"]
+    pages = _payload(first)["result_truncated"]["pages"]
     assert pages > 1
     for page in range(1, pages + 1):
         result = client.call(server, "auditex_rules_inventory", {"result_page": page})
         assert len(client.wire(result).encode("utf-8")) + 128 <= mcp_text.RESULT_BUDGET_BYTES, page
-        assert "result_verdicts" in client.payload(result)
+        assert "result_verdicts" in _payload(result)
 
 
 def test_an_oversized_base_response_fits_the_budget_on_every_page() -> None:
@@ -149,12 +157,12 @@ def test_an_oversized_base_response_fits_the_budget_on_every_page() -> None:
 
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     first = client.call(server, "auditex_diff_runs", {})
-    shown = client.payload(first)
+    shown = _payload(first)
     assert shown["status"] == "ok" and "reason" in shown and shown["result_truncated"]["pages"] >= 1
     for page in range(1, shown["result_truncated"]["pages"] + 1):
         result = client.call(server, "auditex_diff_runs", {"result_page": page})
         assert len(client.wire(result).encode("utf-8")) + 128 <= mcp_text.RESULT_BUDGET_BYTES, page
-        assert client.payload(result)["status"] == "ok"
+        assert _payload(result)["status"] == "ok"
 
 
 def _scuba(control_id: str, *, product: str = "AAD") -> str:
@@ -191,7 +199,7 @@ def test_a_malformed_control_id_never_agrees_with_a_legacy_literal_id(_root: Pat
                           {"source": "scubagear", "input_path": str(export)})
     assert refused.isError and "lone surrogate" in client.text(refused)
     literal = _canonical(_root, "literal", _scuba("MS.AAD.3.<U+D800>").replace('"Pass"', '"Fail"'))
-    result = client.payload(client.call(client.server(), "auditex_compare_external_assessments",
+    result = _payload(client.call(client.server(), "auditex_compare_external_assessments",
                                         {"assessment_paths": [legacy, literal]}))
     assert result["summary"]["shared_control_count"] == 1  # the same literal spelling still joins
     assert "/controls/*/control_id" in result["tenant_text_paths"]
@@ -204,7 +212,7 @@ def test_an_evidence_pointer_is_never_rewritten(_root: Path) -> None:
                          {"source": "scubagear", "input_path": str(export)})
     assert result.isError and "JSON pointer cannot be kept exactly" in client.text(result)
     export.write_text(_scuba("MS.AAD.3.1v1", product="AAD/x"), encoding="utf-8")
-    checks = client.payload(client.call(client.server(), "auditex_normalize_external_assessment",
+    checks = _payload(client.call(client.server(), "auditex_normalize_external_assessment",
                                         {"source": "scubagear", "input_path": str(export)}))["checks"]
     assert checks[0]["evidence_refs"][0]["json_pointer"] == "/Results/AAD~1x/0/Controls/0"
 
@@ -225,7 +233,7 @@ def test_a_non_id_pointer_segment_reaches_the_model_only_as_a_marker(_root: Path
     export.write_text(_scuba("MS.AAD.3.1v1", product=product), encoding="utf-8")
     result = client.call(client.server(), "auditex_normalize_external_assessment",
                          {"source": "scubagear", "input_path": str(export)})
-    assert client.payload(result)["checks"][0]["evidence_refs"][0]["json_pointer"] == f"/Results/{shown}/0/Controls/0"
+    assert _payload(result)["checks"][0]["evidence_refs"][0]["json_pointer"] == f"/Results/{shown}/0/Controls/0"
     assert product not in client.text(result)
     stored = import_assessment("scubagear", export)["checks"][0]["evidence_refs"][0]["json_pointer"]
     assert stored == "/Results/" + product.replace("~", "~0").replace("/", "~1") + "/0/Controls/0"
@@ -240,7 +248,7 @@ def test_an_evidence_pointer_shaping_would_change_is_carried_exactly_never_rewri
     exact = "/Results/" + product.replace("~", "~0").replace("/", "~1") + "/0/Controls/0"
     result = client.call(client.server(), "auditex_normalize_external_assessment",
                          {"source": "scubagear", "input_path": str(export)})
-    carried = client.payload(result)["checks"][0]["evidence_refs"][0]["json_pointer"]
+    carried = _payload(result)["checks"][0]["evidence_refs"][0]["json_pointer"]
     assert carried != mcp_text.shape_text(exact)  # never a rewritten pointer that resolves somewhere else
     assert carried.startswith("#/") and unquote(carried[1:]) == exact
     assert mcp_text.shape_text(carried) == carried
@@ -257,7 +265,7 @@ def test_imported_resource_ids_and_comparison_text_are_marked_and_clipped(_root:
     }
     path = _root / "maester.json"
     path.write_text(json.dumps(export), encoding="utf-8")
-    normalized = client.payload(client.call(client.server(), "auditex_normalize_external_assessment",
+    normalized = _payload(client.call(client.server(), "auditex_normalize_external_assessment",
                                             {"source": "maester", "input_path": str(path)}))
     assert "/checks/*/resource_ids/*" in normalized["tenant_text_paths"]
     assert normalized["checks"][0]["resource_ids"][0].endswith("…<3976 chars omitted>")
@@ -269,7 +277,7 @@ def test_imported_resource_ids_and_comparison_text_are_marked_and_clipped(_root:
         target = _root / f"{name}.json"
         target.write_text(json.dumps(import_assessment("maester", raw)), encoding="utf-8")
         paths.append(str(target))
-    compared = client.payload(client.call(client.server(), "auditex_compare_external_assessments",
+    compared = _payload(client.call(client.server(), "auditex_compare_external_assessments",
                                           {"assessment_paths": paths}))
     check = compared["controls"][0]["assessments"][0]["checks"][0]
     assert check["title"].endswith("chars omitted>") and check["resource_ids"][0].endswith("chars omitted>")
@@ -315,7 +323,7 @@ def test_normalized_assessment_reports_auditex_counts_first(_root: Path) -> None
                         {"Id": "C3", "Title": "three", "Result": "Error"}]}
     path = _root / "counts.json"
     path.write_text(json.dumps(export), encoding="utf-8")
-    result = client.payload(client.call(client.server(), "auditex_normalize_external_assessment",
+    result = _payload(client.call(client.server(), "auditex_normalize_external_assessment",
                                         {"source": "maester", "input_path": str(path)}))
     assert next(iter(result)) == "counts"
     assert result["counts"] == {"checks": 3, "pass": 1, "fail": 1, "other": 1}
@@ -326,7 +334,7 @@ def test_comparison_hides_server_paths_in_artifact_references(_root: Path) -> No
     _canonical(_root, "b", _scuba("MS.AAD.3.1v1").replace("Pass", "Fail"))
     result = client.call(client.server(), "auditex_compare_external_assessments",
                          {"assessment_paths": ["a.json", "b.json"]})
-    payload = client.payload(result)
+    payload = _payload(result)
     assert [row["artifact_path"] for row in payload["assessments"]] == ["a.json", "b.json"]
     check = payload["controls"][0]["assessments"][0]["checks"][0]
     assert check["canonical_ref"]["artifact_path"] == "a.json"
@@ -350,7 +358,7 @@ def test_resource_paths_hide_server_locations(_root: Path, tool: str, args: dict
         assert result.isError and "Input is absent" in client.text(result)
         assert str(_root) not in client.wire(result)
         return
-    payload = client.payload(result)
+    payload = _payload(result)
     assert payload[field] == expected
     assert any(citation["artifact_path"] == expected for citation in payload["citations"])
     assert str(_root) not in client.wire(result)
@@ -376,7 +384,7 @@ def test_client_never_receives_host_paths_in_success_or_errors(_root: Path) -> N
     server = client.bare_server()
     register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
     result = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
-    assert client.payload(result) == {"log": "wrote offline/report.json using [host path]", "relative": "reports/file.json",
+    assert _payload(result) == {"log": "wrote offline/report.json using [host path]", "relative": "reports/file.json",
                                       "existing": "[host path]", "identifier": "/Sales", "url": "https://example.com/path",
                                       "windows": "[host path]", "unc": "[host path]"}
 
@@ -442,8 +450,8 @@ def test_report_preview_preserves_non_error_text(text: str) -> None:
 
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     result = client.call(server, entry.name, {})
-    assert client.payload(result)["content"] == text
-    assert result.structuredContent["result"]["content"] == text
+    assert _payload(result)["content"] == text
+    assert unfenced(result.structuredContent["result"])["content"] == text
 
 
 def test_handler_path_value_is_masked_in_both_client_copies() -> None:
@@ -455,8 +463,8 @@ def test_handler_path_value_is_masked_in_both_client_copies() -> None:
 
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     result = client.call(server, entry.name, {})
-    assert client.payload(result)["where"] == "[host path]"
-    assert result.structuredContent["result"]["where"] == "[host path]"
+    assert _payload(result)["where"] == "[host path]"
+    assert unfenced(result.structuredContent["result"])["where"] == "[host path]"
 
 
 @pytest.mark.parametrize(("where", "expected"), [
@@ -482,8 +490,8 @@ def test_a_host_path_after_a_hash_is_masked_but_anchors_are_kept(_root: Path, wh
 
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     result = client.call(server, entry.name, {})
-    assert client.payload(result)["content"] == expected
-    assert result.structuredContent["result"]["content"] == expected
+    assert _payload(result)["content"] == expected
+    assert unfenced(result.structuredContent["result"])["content"] == expected
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -518,8 +526,8 @@ def test_a_hash_fragment_is_masked_only_for_this_hosts_root_prefix_or_temp_dir(
 
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     result = client.call(server, entry.name, {})
-    assert client.payload(result)["content"] == expected
-    assert result.structuredContent["result"]["content"] == expected
+    assert _payload(result)["content"] == expected
+    assert unfenced(result.structuredContent["result"])["content"] == expected
 
 
 def test_bundle_drive_mappings_reach_both_client_copies(_root: Path) -> None:
@@ -538,8 +546,8 @@ def test_bundle_drive_mappings_reach_both_client_copies(_root: Path) -> None:
         "id": "finance", "unc": r"\\fileserver\share", "drive": r"H:\Users\x",
         "error": "[host path]", "resolver_error": "[host path]",
     }]
-    assert client.payload(result)["changes"]["drive_mappings"]["added"] == expected
-    assert result.structuredContent["result"]["changes"]["drive_mappings"]["added"] == expected
+    assert _payload(result)["changes"]["drive_mappings"]["added"] == expected
+    assert unfenced(result.structuredContent["result"])["changes"]["drive_mappings"]["added"] == expected
     assert str(_root) not in client.wire(result)
 
 
@@ -573,7 +581,7 @@ def test_serving_tenant_paths_does_not_probe_the_filesystem(monkeypatch) -> None
         patch.setattr(Path, "open", refuse_probe)
         patch.setattr("builtins.open", refuse_probe)
         result = client.call(server, "auditex_diff_runs", {})
-    payload = client.payload(result)
+    payload = _payload(result)
     assert payload["changes"]["drive_mappings"]["added"] == [
         {"unc": r"\\attacker.example\x", "drive": r"H:\Users\x", "folder": "/tenant/finance"},
     ]
@@ -592,10 +600,10 @@ def test_paths_are_masked_or_preserved_before_the_response_is_paged() -> None:
         }
 
     _tool_decorator(server, entry)(serve_handler(entry, handler))
-    first = client.payload(client.call(server, entry.name, {}))
+    first = _payload(client.call(server, entry.name, {}))
     entries = [
         item for number in range(2, first["result_truncated"]["pages"] + 1)
-        for item in client.payload(client.call(server, entry.name, {"result_page": number}))["page_items"]
+        for item in _payload(client.call(server, entry.name, {"result_page": number}))["page_items"]
     ]
     assert any(item.get("tenant_text") is True and isinstance(item.get("item"), dict)
                and item["item"].get("drive") == r"H:\Users\x" for item in entries)
@@ -615,7 +623,7 @@ def test_relative_api_endpoints_keep_their_route(_root: Path) -> None:
 
     server = client.bare_server()
     register_fastmcp_tools(server, {"auditex_api_inventory": handler})
-    payload = client.payload(client.call(server, "auditex_api_inventory", {"run_dir": "."}))
+    payload = _payload(client.call(server, "auditex_api_inventory", {"run_dir": "."}))
     assert payload["calls"] == [
         {"method": "GET", "endpoint": "/v1.0/directoryRoles"},
         {"method": "GET", "endpoint": "[host path]"},
@@ -635,7 +643,7 @@ def test_active_tool_page_is_rejected_before_handler_runs(_root: Path) -> None:
     server = client.bare_server()
     register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
     first = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
-    assert client.payload(first)["result_truncated"]
+    assert _payload(first)["result_truncated"]
     second = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline", "result_page": 2})
     assert second.isError
     assert client.text(second) == "Paging is unavailable for active tools"
@@ -664,7 +672,7 @@ def test_summary_advertises_only_released_tenant_text_paths(_root: Path) -> None
 
     server = client.bare_server()
     register_fastmcp_tools(server, {"auditex_summarize_run": handler})
-    result = client.payload(client.call(server, "auditex_summarize_run", {"run_dir": "."}))
+    result = _payload(client.call(server, "auditex_summarize_run", {"run_dir": "."}))
     assert result["tenant_text_paths"] == ["/action_plan/*/id", "/action_plan/*/title", "/metadata/risk/top_open_findings/**", "/breach_sweep/signals/*/finding_ids/*", "/breach_sweep/signals/*/supporting_finding_ids/*"]
 
 
@@ -688,7 +696,7 @@ def test_truncated_summary_preserves_pointers_and_verdicts(_root: Path) -> None:
 
     server = client.bare_server()
     register_fastmcp_tools(server, {"auditex_summarize_run": handler})
-    result = client.payload(client.call(server, "auditex_summarize_run", {"run_dir": "."}))
+    result = _payload(client.call(server, "auditex_summarize_run", {"run_dir": "."}))
     assert result["result_verdicts"]["/counts/checks"] == 2
     assert result["result_verdicts"]["/counts/passed"] == 1
     assert result["summary"]["sources"][0]["json_pointer"] == "/identity/organization/value/0/id"
