@@ -1,6 +1,6 @@
 {
   "skill_name": "microsoft_tenant_audit",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Collect and summarize Microsoft 365 tenant posture into a local Auditex evidence bundle.",
   "default_runtime": "python",
   "entry": {
@@ -116,91 +116,7 @@
           "required": false
         }
       },
-      "command_template": "PYTHONPATH=tenant-bootstrap python3 -m azure_tenant_audit --tenant-name {tenant_name} --offline --sample {sample} --out {out}"
-    },
-    {
-      "name": "tenant_audit.run_full_bootstrap_and_audit",
-      "description": "Run full Azure CLI bootstrap plus built-in audit collectors in one pass.",
-      "arguments": {
-        "tenant_name": {
-          "type": "string",
-          "required": true
-        },
-        "steps": {
-          "type": "string",
-          "required": false,
-          "default": "licenses,teams,intune,security,devices,exchange,sample"
-        },
-        "collectors": {
-          "type": "string",
-          "required": false,
-          "default": "identity,security,intune,teams,exchange"
-        },
-        "top": {
-          "type": "integer",
-          "required": false,
-          "default": 500
-        },
-        "out": {
-          "type": "string",
-          "required": false
-        },
-        "run_name": {
-          "type": "string",
-          "required": false
-        },
-        "config_path": {
-          "type": "string",
-          "required": false,
-          "default": "tenant-bootstrap/config.example.json"
-        }
-      },
-      "command_template": "cd tenant-bootstrap && ./run-bootstrap-azurecli.sh --tenant-name {tenant_name} --config {config_path} --steps {steps} --audit-collectors {collectors} --audit-top {top} --run-name {run_name}"
-    },
-    {
-      "name": "tenant_audit.run_enterprise_flow",
-      "description": "Run one-command bootstrap + audit flow and print summaries.",
-      "arguments": {
-        "tenant_name": {
-          "type": "string",
-          "required": true
-        },
-        "steps": {
-          "type": "string",
-          "required": false,
-          "default": "licenses,teams,intune,security,devices,exchange,sample"
-        },
-        "collectors": {
-          "type": "string",
-          "required": false,
-          "default": "identity,security,intune,teams,exchange"
-        },
-        "top": {
-          "type": "integer",
-          "required": false,
-          "default": 500
-        },
-        "run_name": {
-          "type": "string",
-          "required": false
-        },
-        "config_path": {
-          "type": "string",
-          "required": false,
-          "default": "tenant-bootstrap/config.example.json"
-        },
-        "browser_command": {
-          "type": "string",
-          "required": false,
-          "default": "firefox"
-        },
-        "auditor_profile": {
-          "type": "string",
-          "required": false,
-          "default": "auto"
-        }
-      },
-      "command_template": "cd tenant-bootstrap && ./run-enterprise-audit.sh --tenant-name {tenant_name} --config {config_path} --steps {steps} --collectors {collectors} --top {top} --run-name {run_name} --inspect --browser-command {browser_command} --auditor-profile {auditor_profile}"
+      "command_template": "auditex run --offline --sample {sample} --tenant-name {tenant_name} --out {out}"
     },
     {
       "name": "tenant_audit.summarize_run",
@@ -212,51 +128,10 @@
         }
       },
       "command_template": "ls {run_dir} && cat {run_dir}/summary.md"
-    },
-    {
-      "name": "tenant_audit.run_bootstrap_dry",
-      "description": "Run full Azure CLI bootstrap flow in dry-run mode (no tenant writes).",
-      "arguments": {
-        "tenant_name": {
-          "type": "string",
-          "required": true
-        },
-        "config_path": {
-          "type": "string",
-          "required": false,
-          "default": "tenant-bootstrap/config.example.json"
-        },
-        "steps": {
-          "type": "string",
-          "required": false,
-          "default": "licenses,teams,intune,security,devices,exchange,sample"
-        }
-      },
-      "command_template": "cd tenant-bootstrap && ./run-bootstrap-azurecli.sh --tenant-name {tenant_name} --config {config_path} --steps {steps} --dry-run"
-    },
-    {
-      "name": "tenant_audit.run_bootstrap_live",
-      "description": "Run full Azure CLI bootstrap flow (writes tenant objects using Azure CLI token auth).",
-      "arguments": {
-        "tenant_name": {
-          "type": "string",
-          "required": true
-        },
-        "config_path": {
-          "type": "string",
-          "required": false,
-          "default": "tenant-bootstrap/config.example.json"
-        },
-        "steps": {
-          "type": "string",
-          "required": false,
-          "default": "licenses,teams,intune,security,devices,exchange,sample"
-        }
-      },
-      "command_template": "cd tenant-bootstrap && ./run-bootstrap-azurecli.sh --tenant-name {tenant_name} --config {config_path} --steps {steps}"
     }
   ],
   "notes": [
+    "Every action is read-only: it reads tenant configuration or a local sample and never creates, changes or deletes a tenant object. Lab seeding (tenant-bootstrap) writes to a tenant, is not part of this template and must never run during an audit.",
     "Microsoft 365 audits use one way: the reader app with a certificate. The tenant administrator grants it from docs/guides/reader-app-permissions.md.",
     "Do not store credentials in source files. Keep the certificate's private key in an owner-only file; a key password comes only from --certificate-password-env or --certificate-password-file, never the command line.",
     "Use environment variables from configs/tenant-audit.example.env for local runs.",

@@ -28,7 +28,7 @@ Inputs:
   imply, as `validate_assessment` applies them) is unusable: category `auditex_row_invalid`, no verdict, exit 1 under
   `--strict`. A row from the retired model layer
   reads `not_assessed` with reason `not_a_rule_answer`. Google Workspace rows use the same row contract with the GWS
-  id pattern until M13 ships its writer.
+  id pattern.
 - or, for Microsoft 365, `--same-input`: the script runs the internal ScubaGear export adapter
   (`docs/development/scubagear-export-adapter.md`) on the `Raw` export inside the same ScubaResults file and compares
   ScubaGear's verdicts with Auditex's answers on that identical input. Every difference is then a rule or adapter
@@ -101,7 +101,7 @@ Order: `agree` first, then `neither_decided` (so a D row never applies when neit
 Auditex reason codes, and cites its source row. `error`, `deleted`, overlay and conflicting rows never match a D
 row: a failed prerequisite is not a documented rule difference.
 
-- `gws-design 8.3 Dn` and `gws-design 8.3a Dn`: the M13 design's divergences from ScubaGoggles v1.1.0, rows D1 to
+- `gws-design 8.3 Dn` and `gws-design 8.3a Dn`: the Google Workspace rule design's divergences from ScubaGoggles v1.1.0, rows D1 to
   D10 and the 25 Nov 2026 addendum rows D11 to D22, with a one-line summary of each under `rows`. Policy scope
   comes from the design's per-policy table (rule kind and not_assessed reasons). D10 (Error against
   `section_not_collected`) has no entries: both sides are undecided, so it is `neither_decided` by construction.
@@ -211,7 +211,7 @@ environment reads do not establish the two manual Power Platform controls.
 but absent from both tagged active baseline Markdown and the release asset. It remains an Auditex-only baseline ID,
 not a reason to delete the rule. Its pinned no-baseline-text assessment state is preserved.
 
-ScubaGoggles is pinned to v1.1.0, the M13 oracle. The report records the CISA tool version, `version_matches`, the
+ScubaGoggles is pinned to v1.1.0, the release the Google Workspace rules were built against. The report records the CISA tool version, `version_matches`, the
 rule reference, the release-delta policies and `full_parity`, which is true only when the version matches, no id
 sits on one side only and no row is a `disagreement` or `auditex_row_invalid` (the rows that make `--strict` exit 1). A result from another release is still compared but is never reported as matching: a
 v1.8.0 report shows `MS.DEFENDER.*` as `cisa_only` and `MS.SECURITYSUITE.*` as `auditex_only`, and the Markdown
@@ -248,51 +248,47 @@ script. That script checks every hash, scans for local paths and identifiers, re
 from the aggregate files and, given network access, replays the small sample from the public commit and compares its
 digest. Per-tenant rows, reproducers, logs and platform paths stay out of an export.
 
-## Plan for the real runs (not run yet)
+## Running it against a real tenant
 
-Neither tool has been run. Both runs read live tenant data: the CISA output files and the Auditex runs are live
-evidence and stay on the encrypted internal disk, never in the repo, `outputs/` of a shared checkout or a log.
+The project has not run either comparison against a real tenant. Both runs read live tenant data: keep the CISA
+output files and the Auditex runs on encrypted storage, never in a repository, a shared `outputs/` folder or a log,
+and run them only against a tenant you are authorised to test.
 
-### (a) ScubaGear against the Microsoft 365 lab tenant, on the Windows host
+### (a) ScubaGear against a Microsoft 365 test tenant, on Windows
 
-ScubaGear runs only on Windows PowerShell 5.1, so it runs on the internal Windows host through the maintainer's
-`win-run` helper, against the lab tenant the owner named for lab work, read-only.
-
-Open prerequisite: the Windows host's standing scope allows no tenant data or further secrets on it, and this run
-needs a lab certificate in its store and briefly holds the lab results. Before the live run the owner either widens
-that scope for this one run (certificate removed and results deleted after the fetch) or the run moves to a
-disposable Windows VM. Nothing below runs until one of the two is decided.
+ScubaGear runs only on Windows PowerShell 5.1, so it runs on a Windows machine (a disposable VM is best, since it
+holds a certificate and the results for the length of the run), read-only.
 
 Non-interactive sign-in (ScubaGear's non-interactive prerequisites page, noninteractive.md): a certificate-based service principal,
 `Invoke-SCuBA -AppID <app-id> -CertificateThumbprint <thumbprint> -Organization <lab-tenant>.onmicrosoft.com`.
 All three go together; client secrets are not supported; the certificate must be in `Cert:\CurrentUser\My` of the
 account that runs ScubaGear (a Power Platform requirement).
 
-What the lab tenant needs for that service principal (`serviceprincipal-workflows.md`):
+What the tenant needs for that service principal (`serviceprincipal-workflows.md`):
 
 | product | grant | blast radius |
 |---|---|---|
 | Entra ID | Graph application: Directory.Read.All, Policy.Read.All, PrivilegedAccess.Read.AzureADGroup, PrivilegedEligibilitySchedule.Read.AzureADGroup, RoleManagement.Read.Directory, RoleManagementPolicy.Read.AzureADGroup, User.Read.All | read only |
 | Exchange Online, Security Suite | Exchange.ManageAsApp plus the Global Reader role | Global Reader is read only |
-| SharePoint | Sites.FullControl.All (SharePoint API) | write-capable on every site; ScubaGear only reads, but the grant itself can write: lab tenant only, removed after the run, or run without `sharepoint` |
+| SharePoint | Sites.FullControl.All (SharePoint API) | write-capable on every site; ScubaGear only reads, but the grant itself can write: test tenant only, removed after the run, or run without `sharepoint` |
 | Teams | Global Reader role | read only |
 | Power BI | admin portal setting "Service principals can access read-only admin APIs", scoped to a security group holding the principal; no API permission | read only |
 | Power Platform | one-off `Add-PowerAppsAccount` then `New-PowerAppManagementApp -ApplicationId <app-id>` | registers the app as a Power Platform management app |
 
-Needs the owner at a keyboard (interactive admin sign-ins that no script can do):
+Needs an administrator at a keyboard (interactive admin sign-ins that no script can do):
 
 1. Create the service principal. `New-ScubaGearServicePrincipal` creates the app, permissions, roles and
    certificate and returns the app id and thumbprint; it needs Application Administrator (or Global, Security or
-   Cloud App Administrator) and prompts for delegated consent. Doing it on the Windows host puts the certificate
+   Cloud App Administrator) and prompts for delegated consent. Doing it on the Windows machine puts the certificate
    straight into the right store.
 2. Power Platform registration: an interactive Power Platform Administrator or Global Administrator sign-in.
 3. Power BI admin portal setting and the security group.
 
-Then the run, from the Mac through `win-run` (outside 23:00 to 07:30 UK):
+Then the run, on the Windows machine:
 `Install-Module ScubaGear -RequiredVersion 2.0.0 -Scope CurrentUser`, `Initialize-SCuBA` (installs dependencies and
 OPA), `Invoke-SCuBA -ProductNames * <sign-in parameters> -OutPath <work-dir> -Quiet` (in v2.0.0 the wildcard
-expands to all seven catalogue products, Security Suite and Power BI included), fetch `ScubaResults_*.json` back
-with `--get` to the encrypted internal disk, `win-run clean`. Then on the Mac:
+expands to all seven catalogue products, Security Suite and Power BI included). Copy `ScubaResults_*.json` to
+encrypted storage on the computer with Auditex, delete it and the certificate from the Windows machine, then:
 
 1. `scuba-parity.py <ScubaResults> --same-input --out <dir>`: rule and adapter parity on identical input.
 2. An Auditex run of the same tenant within the hour, then `scuba-parity.py <ScubaResults> <run> --out <dir>`:
@@ -300,13 +296,12 @@ with `--get` to the encrypted internal disk, `win-run clean`. Then on the Mac:
 3. Triage every `disagreement` and `auditex_not_assessed`; a new deliberate difference gets a D row first, then a
    regenerated map.
 
-### (b) ScubaGoggles against the Google Workspace tenant, on the Mac, after M13
+### (b) ScubaGoggles against a Google Workspace test tenant
 
-Wait until M13 lands: Auditex must write GWS rows to `model_assessment.json` before there is anything to compare.
 ScubaGoggles v1.1.0 is untrusted code: install it (`pip install scubagoggles==1.1.0`) in its own virtual
 environment outside the Auditex checkout, fetch OPA with `scubagoggles getopa`, and run
-`scubagoggles gws --credentials <key.json> --subjectemail <super-admin> --outputpath <dir> --quiet`. The key comes
-from 1Password into a private temporary file that is removed after the run. There is no same-input mode for Google
+`scubagoggles gws --credentials <key.json> --subjectemail <super-admin> --outputpath <dir> --quiet`. Keep the key
+in a private temporary file and remove it after the run. There is no same-input mode for Google
 Workspace: ScubaGoggles' `Raw` is its own provider shape, not Auditex evidence.
 
 Scopes, both under domain-wide delegation of the same service account client id:
@@ -321,11 +316,11 @@ Scopes, both under domain-wide delegation of the same service account client id:
 | admin.directory.group.readonly | yes | yes |
 | cloud-identity.policies.readonly | yes | yes |
 | admin.directory.customer.readonly | yes | no |
-| cloud-identity.inboundsso.readonly | yes | no (M13 design adds it for the live check) |
+| cloud-identity.inboundsso.readonly | yes | no |
 | admin.directory.user.security, admin.reports.usage.readonly, apps.alerts, gmail.settings.basic, admin.directory.device.mobile.readonly, admin.directory.device.chromeos.readonly | no | yes |
 | apps.groups.settings, apps.licensing | delegated-admin service account (no domain-wide delegation): the Groups Reader role and a custom License Read role assigned to the service account | apps.groups.settings in the everything preset only |
 
-Needs the owner at a keyboard (Admin console and Cloud console):
+Needs a super admin at a keyboard (Admin console and Cloud console):
 
 1. Add `admin.directory.customer.readonly` and `cloud-identity.inboundsso.readonly` to the existing domain-wide
    delegation entry. Both are read only.

@@ -1,4 +1,4 @@
-# Trademarks — Auditex
+# Trademarks: Auditex
 
 Auditex is fully open. Anyone may use, change, share and sell it, including commercially, under the
 [Apache License 2.0](../../LICENSE), without asking. Keep the licence and the [NOTICE](../../NOTICE) with it.
@@ -15,5 +15,6 @@ download. No logo of any of them is used.
 - Cyber Essentials is a UK Government scheme run by the National Cyber Security Centre and delivered by IASME. Auditex is not a Cyber Essentials certification body or assessor, and its output is not a Cyber Essentials certificate.
 - CISA and SCuBA are names of the United States Cybersecurity and Infrastructure Security Agency and its Secure Cloud Business Applications project. CISA does not endorse any commercial product or service, including Auditex.
 - Qwen (Alibaba Cloud), Mistral and Ministral (Mistral AI), EuroLLM, Hugging Face, mradermacher and Unsloth are names of their respective owners.
+- GitHub (GitHub, Inc.), PyPI and Python (the Python Software Foundation), Sigstore (the Linux Foundation) and CycloneDX (OWASP) are names of their respective owners; Auditex uses them only to say where it is published and how a release can be checked.
 
 Auditex is independent. It is not affiliated with, sponsored by or endorsed by any organisation named above.
