@@ -101,7 +101,7 @@ SINK_INVENTORY: tuple[SinkEntry, ...] = (
     # -- private: operator-only files, terminal output, configuration, collection --------------------------------
     SinkEntry("auditex.reporting:_PackRebuild._write", "private", "pack output primitive; callers supply already-redacted customer-pack content"),
     SinkEntry("auditex.release_verify:_fetch_provenance", "private", "auditex verify --fetch-provenance only: GET of public PyPI provenance carrying the release file name and version only"),
-    SinkEntry("auditex.release_verify:check_tag", "private", "pinned public release key written to a private temporary allowed-signers file for git verify-tag, removed afterwards"),
+    SinkEntry("auditex.release_verify:_check_tag_signature", "private", "pinned public release key written to a private temporary allowed-signers file for git verify-tag, removed afterwards"),
     SinkEntry("auditex.notify:_jira_search_existing", "private", "GET carrying the project key and the fingerprint digest only"),
     SinkEntry("auditex.notify:_github_search_existing_issue", "private", "GET carrying the repository and the fingerprint digest only"),
     SinkEntry("auditex.google_workspace.auth:build_google_credentials", "private", "operator's Google credential file (0600)"),

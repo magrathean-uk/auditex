@@ -12,11 +12,11 @@ release files for the pyproject.toml version, that SHA256SUMS matches them, that
 and that the working tree is clean. It signs with the operator's own git signing setup and pushes nothing.
 
 The message format and the tag check come from src/auditex/release_verify.py, loaded by path so this runs with only
-the standard library (the publish workflow's builder has no Auditex dependencies installed).
+the standard library (the publish workflow's builder has no Auditex dependencies installed). The arguments are read
+by hand, exactly as written, so no flag can be abbreviated.
 """
 from __future__ import annotations
 
-import argparse
 import hashlib
 import importlib.util
 import json
@@ -29,15 +29,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def _load_release_verify():
-    spec = importlib.util.spec_from_file_location("auditex_release_verify", ROOT / "src" / "auditex" / "release_verify.py")
+def _load(name: str, relative: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / relative)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 
 
-rv = _load_release_verify()
+rv = _load("auditex_release_verify", "src/auditex/release_verify.py")
+
 
 
 class ReleaseTagError(RuntimeError):
@@ -124,28 +125,45 @@ def check(tag: str, dist: Path, allowed_signers: Path | None = None) -> str:
     return f"{tag}: {row['detail']}; the build matches the {len(listed)} files the tag lists"
 
 
+USAGE = ("usage: release-tag.py message [--dist DIR] | create [--dist DIR] | "
+         "check TAG [--dist DIR] [--allowed-signers FILE]")
+
+
+def parse_args(argv: list[str]) -> dict:
+    """Exact flags only: no abbreviations, no flag given twice, no stray arguments."""
+    if not argv or argv[0] not in ("message", "create", "check"):
+        raise ReleaseTagError(USAGE)
+    command, rest = argv[0], argv[1:]
+    args: dict = {"command": command, "dist": ROOT / "dist", "allowed_signers": None, "tag": None}
+    if command == "check":
+        if not rest or rest[0].startswith("-"):
+            raise ReleaseTagError(USAGE)
+        args["tag"], rest = rest[0], rest[1:]
+    flags = {"--dist": "dist"} | ({"--allowed-signers": "allowed_signers"} if command == "check" else {})
+    seen = set()
+    while rest:
+        flag = rest[0]
+        if flag not in flags or flag in seen or len(rest) < 2:
+            raise ReleaseTagError(USAGE)
+        seen.add(flag)
+        args[flags[flag]], rest = Path(rest[1]), rest[2:]
+    return args
+
+
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="release-tag.py", allow_abbrev=False, description=__doc__.split("\n\n")[0])
-    sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("message", "create", "check"):
-        command = sub.add_parser(name, allow_abbrev=False)
-        if name == "check":
-            command.add_argument("tag")
-            command.add_argument("--allowed-signers", type=Path, help="trust this allowed-signers file, not the release key")
-        command.add_argument("--dist", type=Path, default=ROOT / "dist")
-    args = parser.parse_args(argv)
     try:
-        if args.command == "message":
+        args = parse_args(argv)
+        if args["command"] == "message":
             version = project_version()
-            sys.stdout.write(rv.release_tag_message(version, read_dist(args.dist, version)))
-        elif args.command == "create":
-            tag = create(args.dist)
+            sys.stdout.write(rv.release_tag_message(version, read_dist(args["dist"], version)))
+        elif args["command"] == "create":
+            tag = create(args["dist"])
             print(f"created signed tag {tag} with the release SHA-256 list; push it with: git push origin {tag}")
         else:
-            print(check(args.tag, args.dist, args.allowed_signers))
+            print(check(args["tag"], args["dist"], args["allowed_signers"]))
     except (ReleaseTagError, rv._Unreadable, OSError, ValueError, KeyError) as exc:
         print(f"release-tag.py: {exc}", file=sys.stderr)
-        return 1
+        return 1 if not str(exc).startswith("usage:") else 2
     return 0
 
 

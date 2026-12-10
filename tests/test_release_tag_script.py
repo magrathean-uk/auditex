@@ -136,7 +136,9 @@ def test_create_refuses_a_dirty_tree_and_an_existing_tag(lab) -> None:
         release_tag.create(dist)
 
 
-def test_parser_refuses_abbreviations(capsys) -> None:
-    with pytest.raises(SystemExit):
-        release_tag.main(["check", "v1.2.3", "--allowed", "x"])
-    assert "unrecognized arguments" in capsys.readouterr().err
+@pytest.mark.parametrize("argv", [["check", "v1.2.3", "--allowed", "x"], ["create", "--di", "x"], ["message", "--dist"],
+                                  ["create", "--dist", "a", "--dist", "b"], ["create", "--allowed-signers", "x"],
+                                  ["check"], ["tag"], []])
+def test_arguments_are_exact(capsys, argv) -> None:
+    assert release_tag.main(argv) == 2
+    assert "usage: release-tag.py" in capsys.readouterr().err
