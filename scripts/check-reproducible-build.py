@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Compare two plain `make dist` builds of the current Git commit, or normalise an sdist."""
+"""Compare two plain `make dist` builds of the current Git commit, or normalise an sdist.
+
+Each build runs in a fresh clone of HEAD, the second under umask 077, and SOURCE_DATE_EPOCH is unset so make dist
+takes the commit time. Every file make dist writes (wheel, sdist, both CycloneDX SBOMs and SHA256SUMS) must be
+byte-identical across the two builds, and each SHA256SUMS must match the files beside it.
+"""
 import gzip
 import hashlib
 import io
@@ -52,20 +57,54 @@ def sdist_members(path: Path) -> list[tuple[str, str]]:
         return sorted(members)
 
 
-def build(root: Path) -> tuple[Path, Path]:
-    """Run plain `make dist` (no SOURCE_DATE_EPOCH) in a fresh clone of HEAD; return its wheel and sdist."""
+SBOM_SUFFIX = '.cdx.json'
+SUMS_NAME = 'SHA256SUMS'
+
+
+def release_files(output: Path) -> dict[str, Path]:
+    """The make dist output by role; refuse anything but one wheel, one sdist, their SBOMs and SHA256SUMS."""
+    wheels = sorted(output.glob('*.whl'))
+    sdists = sorted(output.glob('*.tar.gz'))
+    if len(wheels) != 1 or len(sdists) != 1:
+        raise ValueError('Expected exactly one wheel and one sdist')
+    files = {'wheel': wheels[0], 'sdist': sdists[0], 'sums': output / SUMS_NAME,
+             'wheel sbom': output / (wheels[0].name + SBOM_SUFFIX),
+             'sdist sbom': output / (sdists[0].name + SBOM_SUFFIX)}
+    missing = sorted(path.name for path in files.values() if not path.is_file())
+    if missing:
+        raise ValueError(f'make dist did not write {", ".join(missing)}')
+    extra = sorted({path.name for path in output.iterdir()} - {path.name for path in files.values()})
+    if extra:
+        raise ValueError(f'unexpected files in the dist folder: {", ".join(extra)}')
+    return files
+
+
+def sums_problems(files: dict[str, Path]) -> list[str]:
+    """Check SHA256SUMS lists exactly the other four files, sorted, with their current digests."""
+    expected = sorted((path.name, digest(path.read_bytes())) for role, path in files.items() if role != 'sums')
+    listed = []
+    for line in files['sums'].read_text(encoding='ascii').splitlines():
+        value, sep, name = line.partition('  ')
+        listed.append((name, value) if sep else (line, ''))
+    if listed == expected:
+        return []
+    return [f'{files["sums"].parent.name}/{SUMS_NAME} does not match the files beside it']
+
+
+def build(root: Path, umask: int = 0o022) -> dict[str, Path]:
+    """Run plain `make dist` (no SOURCE_DATE_EPOCH) under `umask` in a fresh clone of HEAD; return its files."""
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     clone = root / 'clone'
     subprocess.run(['git', 'clone', '--quiet', '--no-checkout', '--no-hardlinks', str(ROOT), str(clone)], check=True)
     subprocess.run(['git', 'checkout', '--quiet', '--detach', head], cwd=clone, check=True)
     env = {k: v for k, v in os.environ.items() if k != 'SOURCE_DATE_EPOCH'}
-    subprocess.run(['make', 'dist', f'PYTHON={sys.executable}'], cwd=clone, env=env, check=True, stdout=sys.stderr)
-    output = clone / 'dist'
-    wheels = list(output.glob('*.whl'))
-    sdists = list(output.glob('*.tar.gz'))
-    if len(wheels) != 1 or len(sdists) != 1:
-        raise ValueError('Expected exactly one wheel and one sdist')
-    return wheels[0], sdists[0]
+    previous = os.umask(umask)
+    try:
+        subprocess.run(['make', 'dist', f'PYTHON={sys.executable}'], cwd=clone, env=env, check=True,
+                       stdout=sys.stderr)
+    finally:
+        os.umask(previous)
+    return release_files(clone / 'dist')
 
 
 def differences(wheel1: Path, wheel2: Path, sdist1: Path, sdist2: Path) -> list[str]:
@@ -77,6 +116,18 @@ def differences(wheel1: Path, wheel2: Path, sdist1: Path, sdist2: Path) -> list[
         elif digest(a.read_bytes()) != digest(b.read_bytes()):
             found.append(f'{label} bytes differ: {a.name}')
     return found
+
+
+def release_differences(first: dict[str, Path], second: dict[str, Path]) -> list[str]:
+    """Name every make dist file that differs between two builds, and any SHA256SUMS that does not verify."""
+    found = differences(first['wheel'], second['wheel'], first['sdist'], second['sdist'])
+    for role in ('wheel sbom', 'sdist sbom', 'sums'):
+        a, b = first[role], second[role]
+        if a.name != b.name:
+            found.append(f'{role} name: {a.name} != {b.name}')
+        elif digest(a.read_bytes()) != digest(b.read_bytes()):
+            found.append(f'{role} bytes differ: {a.name}')
+    return found + sums_problems(first) + sums_problems(second)
 
 
 def main(argv: list[str]) -> int:
@@ -91,14 +142,15 @@ def main(argv: list[str]) -> int:
         second = Path(tmp) / 'second'
         first.mkdir()
         second.mkdir()
-        wheel1, sdist1 = build(first)
-        wheel2, sdist2 = build(second)
-        for artifact in (wheel1, wheel2, sdist1, sdist2):
-            print(f'{artifact.parent.parent.parent.name}/{artifact.name} sha256={digest(artifact.read_bytes())}')
-        found = differences(wheel1, wheel2, sdist1, sdist2)
+        built = (build(first, 0o022), build(second, 0o077))
+        for files in built:
+            for path in files.values():
+                print(f'{path.parent.parent.parent.name}/{path.name} sha256={digest(path.read_bytes())}')
+        found = release_differences(*built)
         if found:
             for line in found:
                 print(f'MISMATCH {line}')
+            sdist1, sdist2 = built[0]['sdist'], built[1]['sdist']
             if sdist1.name == sdist2.name and sdist_members(sdist1) == sdist_members(sdist2):
                 print('diagnostic: sdist members are identical; only archive framing differs')
             print('reproducible build mismatch')

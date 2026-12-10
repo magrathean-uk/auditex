@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -59,12 +60,25 @@ def test_dist_replaces_stale_artefacts(tmp_path: Path) -> None:
     dist.mkdir()
     (dist / "auditex-0.0.1-py3-none-any.whl").write_bytes(b"stale")
     (dist / "auditex-0.0.1.tar.gz").write_bytes(b"stale")
+    (dist / "auditex-0.0.1.tar.gz.cdx.json").write_bytes(b"stale")
+    (dist / "SHA256SUMS").write_bytes(b"stale")
 
     run = _make("dist", f"DIST_DIR={dist}", f"PYTHON={sys.executable}")
 
     assert run.returncode == 0, run.stderr[-3000:]
     built = _head_version()
-    assert sorted(p.name for p in dist.iterdir()) == [f"auditex-{built}-py3-none-any.whl", f"auditex-{built}.tar.gz"]
+    wheel, sdist = f"auditex-{built}-py3-none-any.whl", f"auditex-{built}.tar.gz"
+    assert sorted(p.name for p in dist.iterdir()) == ["SHA256SUMS", wheel, f"{wheel}.cdx.json", sdist,
+                                                      f"{sdist}.cdx.json"]
+    # M20: SHA256SUMS covers the wheel, the sdist and both SBOMs, and each SBOM names its artefact's digest.
+    sums = dict(reversed(line.split("  ", 1)) for line in (dist / "SHA256SUMS").read_text(encoding="ascii").splitlines())
+    assert sums == {p.name: _sha(p) for p in dist.iterdir() if p.name != "SHA256SUMS"}
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    for artefact in (wheel, sdist):
+        doc = json.loads((dist / f"{artefact}.cdx.json").read_text(encoding="ascii"))
+        component = doc["metadata"]["component"]
+        assert component["hashes"] == [{"alg": "SHA-256", "content": sums[artefact]}]
+        assert {"name": "auditex:git-commit", "value": head} in component["properties"]
 
 
 # R070: release smoke refuses an ambiguous dist folder instead of testing whichever file sorts first.
@@ -322,3 +336,14 @@ def test_make_engine_targets_set_pythonpath_to_this_checkouts_src(target):
     assert f"{target}: PYTHONPATH := {expected}\n" in done.stdout or any(
         f"# PYTHONPATH := {expected}\n" in b for b in blocks
     ), target
+
+
+# M20 release trust: release-check ends with two clean builds that must match byte for byte (repro-check).
+@needs_git_checkout
+def test_release_check_runs_the_reproducible_build_check() -> None:
+    listed = _make("-n", "release-archive", "repro-check", f"PYTHON={sys.executable}", timeout=60)
+    assert listed.returncode == 0, listed.stderr[-2000:]
+    assert f"{sys.executable} scripts/check-reproducible-build.py" in listed.stdout
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nrelease-check:\n", 1)[1].split("\n\n", 1)[0]
+    steps = [line.strip() for line in recipe.splitlines()]
+    assert steps.index("$(MAKE) repro-check") == steps.index("$(MAKE) release-archive") + 1
