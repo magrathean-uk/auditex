@@ -9,7 +9,7 @@ The audit machine runs Linux, macOS or WSL2 (Windows Subsystem for Linux 2). On 
 Runs with the `auto` or `global-reader` profile select `exchange_policy`
 and `dns_posture` by default, as does the `full` preset. `app-readonly-full` also
 includes both and adds `intune_depth`, `purview` and `ediscovery`; `ediscovery` needs
-`eDiscovery.Read.All`, an [optional permission](reader-app-permissions.md#optional-collectors-not-part-of-the-grant)
+`eDiscovery.Read.All`, an [optional permission](reader-app-permissions.md#optional-collectors-and-federation-settings)
 of the reader app, and without it the run is partial. Every other preset (`config-only`, `identity-only`, `security-only`
 and `power-platform`) replaces the profile defaults with its own list and omits
 both, as does an explicit `--collectors` list; `--exclude` drops either one after

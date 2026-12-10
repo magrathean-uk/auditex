@@ -39,7 +39,7 @@ checkout or executes report content.
 
 ## Model-development references
 
-The parked model layer is removed (see [Model development](../guides/model-development.md)). Its model-sources
+The parked model layer is removed (see [AI assessment](../guides/ai-assessment.md#the-retired-model-layer)). Its model-sources
 manifest pinned the inspected OpenAdmin and M365 Expert model artifacts, the OpenAdmin public dataset and source
 pipeline, and proposed base checkpoints; the corpus staging, evaluator, case curation and training-pack writer
 were independent implementations, and no upstream generator or model runtime source was vendored. Reference
@@ -103,7 +103,7 @@ cases whose labels are the deterministic output of CISA's ScubaGear policy engin
   (attribute Prowler and include its Apache-2.0 licence if they are shared). Prowler's own dependencies are installed only in a
   throwaway environment under the build cache, never in the project `.venv`.
 - Labels are engine output, not human judgement. The removed case tools recorded the engine and OPA version as
-  reviewer; see [Model development](../guides/model-development.md#oracle-labelled-cases).
+  reviewer.
 
 P1 serving ships `configs/scuba-policy-sections.json`: all 102 policy items and ordered
 section dependencies extracted from the local v7 oracle pack (source pack SHA-256 and

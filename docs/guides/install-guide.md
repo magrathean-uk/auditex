@@ -162,11 +162,14 @@ computer.
 pipx install auditex
 ```
 
+To check the release files before installing, download them from PyPI and run `auditex verify` on them from an
+existing install, or check them by hand; see the [verify command](../reference/verify-command.md).
+
 pipx downloads Auditex and its libraries into a private environment. It ends with lines like these (the version
 numbers will differ):
 
 ```text
-  installed package auditex 2.6.0, installed using Python 3.12.3
+  installed package auditex 2.7.0, installed using Python 3.12.3
   These apps are now available
     - auditex
     - auditex-mcp
@@ -194,7 +197,7 @@ auditex --version
 You should see the version you installed, for example:
 
 ```text
-auditex 2.6.0
+auditex 2.7.0
 ```
 
 ## Step 6: check the installation

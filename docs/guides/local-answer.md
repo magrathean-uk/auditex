@@ -41,7 +41,7 @@ order; the model only chooses which prepared sentences and values to show for ea
    | `ministral3b` | Ministral-3-3B-Instruct-2512, 4-bit | 2.15 GB | an 8 GB laptop |
 
    Every model above passed the same acceptance and gives the same kind of answer; `eurollm` is the default. A run
-   without `--model` downloads its 5.58 GB file once; `--model qwen` keeps the previous default. Use `ministral3b` (or
+   without `--model` downloads its 5.58 GB file once; `--model qwen` selects the model that was the default before `eurollm`. Use `ministral3b` (or
    `small`) on a laptop with 8 GB of memory.
 
 3. The answer is printed and written into the run as `local_answer.json`. Rendered reports (`auditex report render`) show
