@@ -157,7 +157,7 @@ def parse_sums(text: str) -> dict[str, str]:
 
 def _load_sums(path: Path | None) -> tuple[dict[str, str] | None, str]:
     if path is None or not path.is_file():
-        return None, f"no {SUMS_NAME} next to the files; pass --sums"
+        return None, f"neither a signed tag list nor a {SUMS_NAME} names it; check the tag row"
     try:
         return parse_sums(_read_limited(path, _SUMS_LIMIT).decode("utf-8")), f"{path.name}"
     except UnicodeDecodeError:
@@ -198,7 +198,7 @@ def release_tag_message(version: str, sums_text: str) -> str:
 
 
 def tag_file_list(message: str) -> dict[str, str] | None:
-    """The file list inside a release tag message, ``None`` when the tag carries none (releases before 2.7.0)."""
+    """The file list inside a release tag message, ``None`` when the tag carries none (releases up to 2.6.0)."""
     lines = message.splitlines()
     if TAG_SUMS_BEGIN not in lines:
         return None
