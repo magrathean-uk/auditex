@@ -337,3 +337,13 @@ def test_make_engine_targets_set_pythonpath_to_this_checkouts_src(target):
         f"# PYTHONPATH := {expected}\n" in b for b in blocks
     ), target
 
+
+# M20 release trust: release-check ends with two clean builds that must match byte for byte (repro-check).
+@needs_git_checkout
+def test_release_check_runs_the_reproducible_build_check() -> None:
+    listed = _make("-n", "release-archive", "repro-check", f"PYTHON={sys.executable}", timeout=60)
+    assert listed.returncode == 0, listed.stderr[-2000:]
+    assert f"{sys.executable} scripts/check-reproducible-build.py" in listed.stdout
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nrelease-check:\n", 1)[1].split("\n\n", 1)[0]
+    steps = [line.strip() for line in recipe.splitlines()]
+    assert steps.index("$(MAKE) repro-check") == steps.index("$(MAKE) release-archive") + 1

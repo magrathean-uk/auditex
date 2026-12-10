@@ -115,6 +115,7 @@ release-check:
 	$(MAKE) test
 	$(MAKE) contract-smoke
 	$(MAKE) release-archive
+	$(MAKE) repro-check
 	$(PYTHON) scripts/generate-rule-packs.py --check
 	$(PYTHON) scripts/generate-report-tokens.py --check
 	./scripts/oss-taint-scan.sh
@@ -176,6 +177,12 @@ dist:
 # Builds the wheel and sdist, then checks their metadata and README rendering as PyPI will (twine check). Twine is
 # in the dev extra (make audit-deps installs it into the tool environment). Nothing is uploaded.
 TWINE ?= $(firstword $(wildcard $(VENV)/bin/twine $(AUDIT_DEPS_DIR)/tool/bin/twine) twine)
+
+# Two plain `make dist` builds of HEAD in fresh clones (the second under umask 077) must give byte-identical wheels,
+# sdists, SBOMs and SHA256SUMS. Uses the interpreter make dist checks for the pinned setuptools.
+.PHONY: repro-check
+repro-check:
+	$(PYTHON) scripts/check-reproducible-build.py
 
 .PHONY: dist-check
 dist-check: dist

@@ -4,6 +4,8 @@ import io
 import tarfile
 from pathlib import Path
 
+import pytest
+
 spec = importlib.util.spec_from_file_location('repro', Path(__file__).parents[1] / 'scripts/check-reproducible-build.py')
 repro = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(repro)
@@ -81,3 +83,44 @@ def test_sdist_comparison_ignores_order_but_detects_content_and_names(tmp_path):
     assert repro.sdist_members(a) != repro.sdist_members(b)
     archive(b, [('a', b'one'), ('c', b'two')])
     assert repro.sdist_members(a) != repro.sdist_members(b)
+
+
+def _dist(folder, wheel=b'w', sdist=b's', sbom=b'{}'):
+    folder.mkdir(parents=True)
+    names = {'a-1-py3-none-any.whl': wheel, 'a-1.tar.gz': sdist,
+             'a-1-py3-none-any.whl.cdx.json': sbom, 'a-1.tar.gz.cdx.json': sbom}
+    for name, data in names.items():
+        (folder / name).write_bytes(data)
+    (folder / 'SHA256SUMS').write_text(''.join(f'{repro.digest(data)}  {name}\n' for name, data in sorted(names.items())),
+                                       encoding='ascii')
+    return repro.release_files(folder)
+
+
+def test_identical_release_folders_have_no_differences(tmp_path):
+    assert repro.release_differences(_dist(tmp_path / 'one'), _dist(tmp_path / 'two')) == []
+
+
+def test_a_differing_sbom_is_named(tmp_path):
+    found = repro.release_differences(_dist(tmp_path / 'one'), _dist(tmp_path / 'two', sbom=b'{"x": 1}'))
+    assert 'wheel sbom bytes differ: a-1-py3-none-any.whl.cdx.json' in found
+    assert 'sdist sbom bytes differ: a-1.tar.gz.cdx.json' in found
+    assert 'sums bytes differ: SHA256SUMS' in found
+
+
+def test_a_sums_file_that_does_not_match_its_folder_is_named(tmp_path):
+    first, second = _dist(tmp_path / 'one'), _dist(tmp_path / 'two')
+    for files in (first, second):
+        files['wheel'].write_bytes(b'tampered')
+    assert repro.release_differences(first, second) == ['one/SHA256SUMS does not match the files beside it',
+                                                        'two/SHA256SUMS does not match the files beside it']
+
+
+def test_release_files_refuses_missing_and_unexpected_files(tmp_path):
+    files = _dist(tmp_path / 'one')
+    files['sdist sbom'].unlink()
+    with pytest.raises(ValueError, match='did not write a-1.tar.gz.cdx.json'):
+        repro.release_files(tmp_path / 'one')
+    _dist(tmp_path / 'two')
+    (tmp_path / 'two' / 'notes.txt').write_text('x')
+    with pytest.raises(ValueError, match='unexpected files in the dist folder: notes.txt'):
+        repro.release_files(tmp_path / 'two')
