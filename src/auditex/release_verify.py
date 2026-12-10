@@ -31,9 +31,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -94,7 +92,7 @@ def release_version(name: str) -> str | None:
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
+    with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(_CHUNK), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -102,7 +100,7 @@ def sha256_file(path: Path) -> str:
 
 def _read_limited(path: Path, limit: int) -> bytes:
     try:
-        with path.open("rb") as handle:
+        with open(path, "rb") as handle:
             data = handle.read(limit + 1)
     except OSError as exc:
         raise _Unreadable(f"cannot read {path.name}: {exc.strerror or exc}") from None
@@ -455,22 +453,28 @@ def check_provenance_doc(doc: Any, filename: str, digest: str, version: str, *, 
 
 
 def _fetch_provenance(filename: str, version: str) -> tuple[Any | None, str]:
+    """One GET of public PEP 740 provenance from PyPI; only the file name and version are sent. No redirects."""
+    import requests
+
     url = PYPI_INTEGRITY_URL.format(project=PROJECT, version=urllib.parse.quote(version, safe=""),
                                     filename=urllib.parse.quote(filename, safe=""))
-    request = urllib.request.Request(url, headers={"Accept": PYPI_INTEGRITY_ACCEPT, "User-Agent": f"{PROJECT}-verify"})
+    headers = {"Accept": PYPI_INTEGRITY_ACCEPT, "User-Agent": f"{PROJECT}-verify"}
     try:
-        with urllib.request.urlopen(request, timeout=_FETCH_TIMEOUT) as response:  # noqa: S310 - fixed https URL
-            body = response.read(_JSON_LIMIT + 1)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return None, "PyPI has no provenance for this file"
-        return None, f"could not fetch provenance from PyPI: HTTP {exc.code}"
-    except (urllib.error.URLError, OSError, TimeoutError) as exc:
-        return None, f"could not fetch provenance from PyPI: {getattr(exc, 'reason', exc)}"
-    if len(body) > _JSON_LIMIT:
-        return None, "PyPI provenance is too large"
+        with requests.get(url, headers=headers, timeout=_FETCH_TIMEOUT, stream=True, allow_redirects=False) as response:
+            if response.status_code == 404:
+                return None, "PyPI has no provenance for this file"
+            if response.status_code != 200:
+                return None, f"could not fetch provenance from PyPI: HTTP {response.status_code}"
+            body, size = [], 0
+            for chunk in response.iter_content(chunk_size=65536):
+                size += len(chunk)
+                if size > _JSON_LIMIT:
+                    return None, "PyPI provenance is too large"
+                body.append(chunk)
+    except requests.RequestException as exc:
+        return None, f"could not fetch provenance from PyPI: {type(exc).__name__}"
     try:
-        return json.loads(body.decode("utf-8")), "PyPI integrity API"
+        return json.loads(b"".join(body).decode("utf-8")), "PyPI integrity API"
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None, "PyPI provenance is not JSON"
 

@@ -546,10 +546,12 @@ def test_full_check_runs_offline_through_the_optional_package(tmp_path, capsys, 
 
 
 def test_no_network_without_the_flag(tmp_path, capsys, monkeypatch, no_pypi_attestations) -> None:
+    import requests
+
     def refuse(*args, **kwargs):
         raise AssertionError("network used without --fetch-provenance")
 
-    monkeypatch.setattr(release_verify.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(requests, "get", refuse)
     folder = _release(tmp_path)
     code, payload = _run([str(folder)], capsys)
     assert code == 0
@@ -557,11 +559,12 @@ def test_no_network_without_the_flag(tmp_path, capsys, monkeypatch, no_pypi_atte
 
 
 class _Response:
-    def __init__(self, body: bytes):
-        self._body = body
+    def __init__(self, status: int, body: bytes = b""):
+        self.status_code, self._body = status, body
 
-    def read(self, limit=-1):
-        return self._body if limit < 0 else self._body[:limit]
+    def iter_content(self, chunk_size):
+        for start in range(0, len(self._body), chunk_size):
+            yield self._body[start:start + chunk_size]
 
     def __enter__(self):
         return self
@@ -571,22 +574,41 @@ class _Response:
 
 
 def test_fetch_provenance_from_pypi(tmp_path, capsys, monkeypatch, no_pypi_attestations) -> None:
+    import requests
+
     folder = _release(tmp_path)
     digest = _sha((folder / WHEEL).read_bytes())
     seen: list = []
 
-    def fake_urlopen(request, timeout):
-        seen.append((request.full_url, request.get_header("Accept")))
-        if request.full_url.endswith(f"/{WHEEL}/provenance"):
-            return _Response(json.dumps(_provenance(WHEEL, digest)).encode())
-        raise release_verify.urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+    def fake_get(url, *, headers, timeout, stream, allow_redirects):
+        seen.append((url, headers["Accept"], allow_redirects))
+        if url.endswith(f"/{WHEEL}/provenance"):
+            return _Response(200, json.dumps(_provenance(WHEEL, digest)).encode())
+        return _Response(404)
 
-    monkeypatch.setattr(release_verify.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(requests, "get", fake_get)
     code, payload = _run([str(folder), "--fetch-provenance"], capsys)
     assert code == 0, payload
     assert _statuses(payload, "attestation") == {WHEEL: "partial", SDIST: "not_checked"}
     assert (f"https://pypi.org/integrity/auditex/{VERSION}/{WHEEL}/provenance",
-            "application/vnd.pypi.integrity.v1+json") in seen
+            "application/vnd.pypi.integrity.v1+json", False) in seen
+
+
+@pytest.mark.parametrize("response", [_Response(500), _Response(200, b"x" * (release_verify._JSON_LIMIT + 1)),
+                                      _Response(200, b"not json"), "raise"])
+def test_fetch_failures_are_not_checked(tmp_path, capsys, monkeypatch, no_pypi_attestations, response) -> None:
+    import requests
+
+    def fake_get(url, **kwargs):
+        if response == "raise":
+            raise requests.ConnectionError("constructed")
+        return response
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    folder = _release(tmp_path)
+    code, payload = _run([str(folder / WHEEL), "--fetch-provenance"], capsys)
+    assert code == 0
+    assert _statuses(payload, "attestation") == {WHEEL: "not_checked"}
 
 
 # --- parser rules -------------------------------------------------------------------------------------------------
