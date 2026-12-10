@@ -13,6 +13,7 @@ The aad.md, powerplatform.md and securitysuite.md headers explicitly attribute
 portions to Microsoft documentation under
 [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/):
 [Microsoft 365](https://github.com/MicrosoftDocs/microsoft-365-docs/blob/public/LICENSE)
+(the link the baseline headers give; that repository is no longer public, December 2026)
 and [Azure](https://github.com/MicrosoftDocs/azure-docs/blob/main/LICENSE).
 Credit CISA SCuBA / ScubaGear and Microsoft for this baseline prose. TLP:CLEAR
 permits sharing subject to copyright; it does not replace those licences.
