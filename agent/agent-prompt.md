@@ -1,8 +1,10 @@
 # Auditex Operator Prompt
 
 Use the Auditex product surface in this folder for an authorized tenant audit.
-Keep the public audit plane read-only. Do not use tenant-bootstrap actions that
-create or change tenant objects as part of an Auditex audit.
+Auditex is read-only: every command here reads tenant configuration and never
+creates, changes or deletes a tenant object. Lab seeding (`tenant-bootstrap/`)
+writes to a tenant, is not part of this product surface and must never run
+during an audit.
 
 Start with an offline validation run:
 
