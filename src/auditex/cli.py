@@ -242,9 +242,10 @@ def _build_verify_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         prog="auditex verify",
         description=(
-            "Check downloaded Auditex release files: SHA-256 against SHA256SUMS, the CycloneDX SBOM, the signed "
-            "release tag (inside a git checkout) and PEP 740 provenance. Read-only and offline unless "
-            "--fetch-provenance is given. Exit 0 verified, 1 mismatch, 2 could not check."
+            "Check downloaded Auditex release files against the SHA-256 list inside the signed release tag (in a git "
+            "checkout) or this project's PEP 740 provenance; also SHA256SUMS and the CycloneDX SBOM. Read-only and "
+            "offline unless --fetch-provenance is given. Exit 0 verified, 1 mismatch, 2 could not check or not "
+            "authenticated."
         ),
     )
     parser.add_argument("target", help="A downloaded wheel or sdist, or the folder holding them.")
@@ -271,7 +272,8 @@ def _build_verify_parser() -> argparse.ArgumentParser:
         action="append",
         choices=REQUIRABLE,
         default=[],
-        help="Exit 2 unless this check is fully verified; repeatable. SHA-256 is always required.",
+        help="Exit 2 unless this check is fully verified; repeatable. Every file must always be vouched for by the "
+        "signed tag or a verified attestation.",
     )
     parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
     return parser

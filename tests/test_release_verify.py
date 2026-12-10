@@ -73,13 +73,15 @@ def _no_git_checkout(monkeypatch, tmp_path):
 
 # --- SHA256SUMS ---------------------------------------------------------------------------------------------------
 
-def test_folder_with_matching_sums_verifies(tmp_path, capsys) -> None:
+def test_folder_with_matching_unsigned_sums_is_consistent_not_verified(tmp_path, capsys) -> None:
+    # SHA256SUMS next to the files is unsigned: a match proves they agree with it, not that they are the release.
     folder = _release(tmp_path)
     code, payload = _run([str(folder)], capsys)
-    assert code == 0, payload
-    assert payload["status"] == "verified"
-    assert payload["exit_code"] == 0
-    assert _statuses(payload, "sha256") == {WHEEL: "verified", SDIST: "verified"}
+    assert code == 2, payload
+    assert payload["status"] == "not_checked"
+    assert payload["exit_code"] == 2
+    assert payload["authenticated"] == []
+    assert _statuses(payload, "sha256") == {WHEEL: "partial", SDIST: "partial"}
     assert payload["version"] == VERSION
     # Only names, never the folder path, leave in the report.
     assert str(tmp_path) not in json.dumps(payload)
@@ -88,8 +90,8 @@ def test_folder_with_matching_sums_verifies(tmp_path, capsys) -> None:
 def test_single_wheel_uses_sums_alongside(tmp_path, capsys) -> None:
     folder = _release(tmp_path)
     code, payload = _run([str(folder / WHEEL)], capsys)
-    assert code == 0
-    assert _statuses(payload, "sha256") == {WHEEL: "verified"}
+    assert code == 2
+    assert _statuses(payload, "sha256") == {WHEEL: "partial"}
 
 
 def test_tampered_wheel_is_a_mismatch(tmp_path, capsys) -> None:
@@ -116,7 +118,8 @@ def test_explicit_sums_path(tmp_path, capsys) -> None:
     moved = tmp_path / "elsewhere.sums"
     (folder / "SHA256SUMS").rename(moved)
     code, payload = _run([str(folder), "--sums", str(moved)], capsys)
-    assert code == 0, payload
+    assert code == 2, payload
+    assert _statuses(payload, "sha256") == {WHEEL: "partial", SDIST: "partial"}
 
 
 def test_file_not_listed_cannot_check(tmp_path, capsys) -> None:
@@ -125,7 +128,7 @@ def test_file_not_listed_cannot_check(tmp_path, capsys) -> None:
     sums.write_text("".join(line + "\n" for line in sums.read_text().splitlines() if WHEEL not in line))
     code, payload = _run([str(folder)], capsys)
     assert code == 2
-    assert _statuses(payload, "sha256") == {WHEEL: "not_checked", SDIST: "verified"}
+    assert _statuses(payload, "sha256") == {WHEEL: "not_checked", SDIST: "partial"}
 
 
 @pytest.mark.parametrize("body", [
@@ -146,7 +149,7 @@ def test_binary_mode_and_bsd_sums_lines(tmp_path, capsys) -> None:
     sdist = _sha((folder / SDIST).read_bytes())
     (folder / "SHA256SUMS").write_text(f"{wheel.upper()} *dist/{WHEEL}\nSHA256 ({SDIST}) = {sdist}\n")
     code, payload = _run([str(folder)], capsys)
-    assert code == 0, payload
+    assert _statuses(payload, "sha256") == {WHEEL: "partial", SDIST: "partial"}, payload
 
 
 @pytest.mark.parametrize("name", ["missing.whl", "notes.txt"])
@@ -183,11 +186,11 @@ def test_verify_never_writes_into_the_release_folder(tmp_path, capsys) -> None:
 
 # --- SBOM ---------------------------------------------------------------------------------------------------------
 
-def test_sbom_listed_in_sums_verifies(tmp_path, capsys) -> None:
+def test_sbom_listed_in_unsigned_sums_is_only_partial(tmp_path, capsys) -> None:
     folder = _release(tmp_path, sbom=True)
     code, payload = _run([str(folder), "--require", "sbom"], capsys)
-    assert code == 0, payload
-    assert _statuses(payload, "sbom") == {SBOM: "verified"}
+    assert code == 2, payload
+    assert _statuses(payload, "sbom") == {SBOM: "partial"}
 
 
 def test_sbom_hash_mismatch(tmp_path, capsys) -> None:
@@ -212,12 +215,15 @@ def test_sbom_for_another_version_is_a_mismatch(tmp_path, capsys) -> None:
     assert _statuses(payload, "sbom") == {SBOM: "mismatch"}
 
 
-def test_missing_sbom_is_reported_and_only_fails_when_required(tmp_path, capsys) -> None:
-    folder = _release(tmp_path)
-    code, payload = _run([str(folder)], capsys)
-    assert code == 0
+def test_missing_sbom_is_reported_and_only_fails_when_required(tmp_path, capsys, signed_repo) -> None:
+    folder = _release(tmp_path, sums=False)
+    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
+    code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--allowed-signers", str(signed_repo.allowed)],
+                         capsys)
+    assert code == 0, payload
     assert set(_statuses(payload, "sbom").values()) == {"not_checked"}
-    code, payload = _run([str(folder), "--require", "sbom"], capsys)
+    code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--allowed-signers", str(signed_repo.allowed),
+                          "--require", "sbom"], capsys)
     assert code == 2
 
 
@@ -257,10 +263,10 @@ def signed_repo(tmp_path, monkeypatch):
     allowed = tmp_path / "allowed_signers"
     allowed.write_text(f'release namespaces="git" {(keys / "release.pub").read_text()}')
 
-    def tag(name: str, *, key: str | None = "release", annotated: bool = True) -> None:
+    def tag(name: str, *, key: str | None = "release", annotated: bool = True, message: str | None = None) -> None:
         if key:
             _git(repo, env, "-c", "gpg.format=ssh", "-c", f"user.signingkey={keys / (key + '.pub')}",
-                 "tag", "-s", name, "-m", name)
+                 "tag", "-s", name, "-m", message or name)
         elif annotated:
             _git(repo, env, "tag", "-a", name, "-m", name)
         else:
@@ -270,8 +276,8 @@ def signed_repo(tmp_path, monkeypatch):
 
 
 def test_signed_tag_verifies_and_reports_signer(tmp_path, capsys, signed_repo) -> None:
-    signed_repo.tag(f"v{VERSION}")
     folder = _release(tmp_path)
+    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
     code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--allowed-signers",
                           str(signed_repo.allowed), "--require", "tag"], capsys)
     assert code == 0, payload
@@ -284,8 +290,8 @@ def test_signed_tag_verifies_and_reports_signer(tmp_path, capsys, signed_repo) -
 
 
 def test_tag_from_current_checkout(tmp_path, capsys, signed_repo, monkeypatch) -> None:
-    signed_repo.tag(f"v{VERSION}")
     folder = _release(tmp_path)
+    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
     monkeypatch.chdir(signed_repo.repo)
     code, payload = _run([str(folder), "--allowed-signers", str(signed_repo.allowed)], capsys)
     assert code == 0, payload
@@ -323,7 +329,7 @@ def test_missing_tag_is_not_checked(tmp_path, capsys, signed_repo) -> None:
     folder = _release(tmp_path)
     code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--allowed-signers",
                           str(signed_repo.allowed)], capsys)
-    assert code == 0
+    assert code == 2
     assert _statuses(payload, "tag") == {f"v{VERSION}": "not_checked"}
     code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--require", "tag"], capsys)
     assert code == 2
@@ -332,7 +338,7 @@ def test_missing_tag_is_not_checked(tmp_path, capsys, signed_repo) -> None:
 def test_outside_a_checkout_the_tag_is_not_checked(tmp_path, capsys) -> None:
     folder = _release(tmp_path)
     code, payload = _run([str(folder)], capsys)
-    assert code == 0
+    assert code == 2
     (row,) = [row for row in payload["checks"] if row["check"] == "tag"]
     assert row["status"] == "not_checked"
     assert "git checkout" in row["detail"]
@@ -342,7 +348,7 @@ def test_missing_git_is_not_checked(tmp_path, capsys, monkeypatch) -> None:
     folder = _release(tmp_path)
     monkeypatch.setattr(release_verify.shutil, "which", lambda name: None)
     code, payload = _run([str(folder), "--repo", str(tmp_path)], capsys)
-    assert code == 0
+    assert code == 2
     (row,) = [row for row in payload["checks"] if row["check"] == "tag"]
     assert row["status"] == "not_checked" and "install git" in row["detail"]
 
@@ -355,6 +361,107 @@ def test_default_trust_is_the_pinned_release_key(tmp_path, capsys, signed_repo) 
     assert code == 1, payload
     assert release_verify.RELEASE_SIGNERS and all(key.startswith("ssh-ed25519 ") for _, key in
                                                    release_verify.RELEASE_SIGNERS)
+
+
+# --- H2: the signed tag carries the release file list --------------------------------------------------------------
+
+def _tag_message(folder: Path, names: list[str] | None = None, *, digests: dict[str, str] | None = None) -> str:
+    # The format the release step writes (scripts/release-tag.py): SHA256SUMS lines between two marker lines.
+    names = names if names is not None else sorted(path.name for path in folder.iterdir() if path.name != "SHA256SUMS")
+    digests = digests or {}
+    lines = [f"{digests.get(name) or _sha((folder / name).read_bytes())}  {name}" for name in names]
+    return (f"Auditex {VERSION}\n\n-----BEGIN AUDITEX SHA256SUMS-----\n" + "\n".join(lines)
+            + "\n-----END AUDITEX SHA256SUMS-----\n")
+
+
+def _signed_args(signed_repo) -> list[str]:
+    return ["--repo", str(signed_repo.repo), "--allowed-signers", str(signed_repo.allowed)]
+
+
+def test_consistent_but_unsigned_files_are_not_verified_even_with_a_genuine_tag(tmp_path, capsys, signed_repo) -> None:
+    # Review M20 H2: junk plus a SHA256SUMS made for it, next to a genuinely signed tag that lists no files, passed.
+    signed_repo.tag(f"v{VERSION}")
+    folder = _release(tmp_path)
+    code, payload = _run([str(folder), *_signed_args(signed_repo), "--require", "tag"], capsys)
+    assert code == 2, payload
+    assert _statuses(payload, "tag") == {f"v{VERSION}": "partial"}
+    code, payload = _run([str(folder), *_signed_args(signed_repo)], capsys)
+    assert code == 2, payload
+    assert set(_statuses(payload, "sha256").values()) == {"partial"}
+    code = product_cli.main(["verify", str(folder), *_signed_args(signed_repo)])
+    assert "CONSISTENT, NOT AUTHENTICATED (exit 2)" in capsys.readouterr().out
+
+
+def test_files_matching_the_list_in_the_signed_tag_verify_without_sha256sums(tmp_path, capsys, signed_repo) -> None:
+    # A PyPI download (wheel and sdist only, no SHA256SUMS) plus a checkout holding the signed tag is enough.
+    folder = _release(tmp_path, sums=False)
+    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
+    code, payload = _run([str(folder), *_signed_args(signed_repo), "--require", "tag"], capsys)
+    assert code == 0, payload
+    assert _statuses(payload, "sha256") == {WHEEL: "verified", SDIST: "verified"}
+    assert _statuses(payload, "tag") == {f"v{VERSION}": "verified"}
+    assert payload["authenticated"] == [WHEEL, SDIST]
+
+
+def test_files_contradicting_the_signed_list_are_a_mismatch_whatever_sha256sums_says(tmp_path, capsys,
+                                                                                    signed_repo) -> None:
+    folder = _release(tmp_path, sums=False)
+    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
+    (folder / WHEEL).write_bytes(b"EVIL")
+    (folder / "SHA256SUMS").write_text(
+        "".join(f"{_sha((folder / name).read_bytes())}  {name}\n" for name in (WHEEL, SDIST)))
+    code, payload = _run([str(folder), *_signed_args(signed_repo)], capsys)
+    assert code == 1, payload
+    assert _statuses(payload, "sha256")[WHEEL] == "mismatch"
+    assert _statuses(payload, "tag") == {f"v{VERSION}": "mismatch"}
+
+
+def test_a_file_the_signed_tag_does_not_list_is_a_mismatch(tmp_path, capsys, signed_repo) -> None:
+    folder = _release(tmp_path, sums=False)
+    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder, [SDIST]))
+    code, payload = _run([str(folder), *_signed_args(signed_repo)], capsys)
+    assert code == 1, payload
+    assert _statuses(payload, "tag") == {f"v{VERSION}": "mismatch"}
+
+
+def test_a_signed_tag_object_for_another_version_is_a_mismatch(tmp_path, capsys, signed_repo) -> None:
+    # A genuine, correctly signed tag object for another release, placed under this release's ref.
+    folder = _release(tmp_path, sums=False)
+    signed_repo.tag("v0.0.1", message=_tag_message(folder))
+    repo, env = signed_repo.repo, signed_repo.env
+    obj = subprocess.run(["git", "-C", str(repo), "rev-parse", "refs/tags/v0.0.1"], check=True, env=env,
+                         capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "-C", str(repo), "update-ref", f"refs/tags/v{VERSION}", obj], check=True, env=env)
+    code, payload = _run([str(folder), *_signed_args(signed_repo)], capsys)
+    assert code == 1, payload
+    assert _statuses(payload, "tag") == {f"v{VERSION}": "mismatch"}
+
+
+def test_sbom_is_verified_only_through_the_signed_list(tmp_path, capsys, signed_repo) -> None:
+    folder = _release(tmp_path, sbom=True)
+    code, payload = _run([str(folder), "--require", "sbom"], capsys)
+    assert code == 2, payload
+    assert _statuses(payload, "sbom") == {SBOM: "partial"}
+    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
+    code, payload = _run([str(folder), *_signed_args(signed_repo), "--require", "sbom", "--require", "tag"], capsys)
+    assert code == 0, payload
+    assert _statuses(payload, "sbom") == {SBOM: "verified"}
+
+
+def test_sbom_naming_another_artefact_digest_is_a_mismatch(tmp_path, capsys) -> None:
+    # Review M20 L4: the wheel's SBOM saved under the sdist SBOM name.
+    folder = _release(tmp_path)
+    wheel_digest = _sha((folder / WHEEL).read_bytes())
+    doc = {"bomFormat": "CycloneDX", "specVersion": "1.6",
+           "metadata": {"component": {"type": "application", "name": "auditex", "version": VERSION,
+                                      "hashes": [{"alg": "SHA-256", "content": wheel_digest}]}}}
+    name = f"{SDIST}.cdx.json"
+    (folder / name).write_text(json.dumps(doc))
+    with (folder / "SHA256SUMS").open("a") as handle:
+        handle.write(f"{_sha((folder / name).read_bytes())}  {name}\n")
+    code, payload = _run([str(folder)], capsys)
+    assert code == 1, payload
+    assert _statuses(payload, "sbom") == {name: "mismatch"}
 
 
 # --- PEP 740 provenance -------------------------------------------------------------------------------------------
@@ -421,7 +528,7 @@ def test_provenance_alongside_is_partly_checked_without_the_optional_package(tmp
     folder = _release(tmp_path)
     _write_provenance(folder, WHEEL, _provenance(WHEEL, _sha((folder / WHEEL).read_bytes())))
     code, payload = _run([str(folder)], capsys)
-    assert code == 0, payload
+    assert code == 2, payload
     rows = {row["subject"]: row for row in payload["checks"] if row["check"] == "attestation"}
     assert rows[WHEEL]["status"] == "partial"
     assert "install pypi-attestations" in rows[WHEEL]["detail"]
@@ -460,7 +567,7 @@ def test_bare_attestation_file_and_explicit_provenance(tmp_path, capsys, no_pypi
     digest = _sha((folder / WHEEL).read_bytes())
     (folder / f"{WHEEL}.publish.attestation").write_text(json.dumps(_attestation(WHEEL, digest)))
     code, payload = _run([str(folder / WHEEL)], capsys)
-    assert code == 0 and _statuses(payload, "attestation") == {WHEEL: "partial"}
+    assert code == 2 and _statuses(payload, "attestation") == {WHEEL: "partial"}
     other = tmp_path / "saved.json"
     other.write_text(json.dumps(_provenance(WHEEL, "1" * 64)))
     code, payload = _run([str(folder / WHEEL), "--provenance", str(other)], capsys)
@@ -481,7 +588,7 @@ def test_unreadable_provenance_is_not_checked(tmp_path, capsys, no_pypi_attestat
     folder = _release(tmp_path)
     (folder / f"{WHEEL}.provenance").write_text("{not json")
     code, payload = _run([str(folder / WHEEL)], capsys)
-    assert code == 0
+    assert code == 2
     assert _statuses(payload, "attestation") == {WHEEL: "not_checked"}
 
 
@@ -499,7 +606,7 @@ def test_odd_provenance_shapes_never_crash(tmp_path, capsys, no_pypi_attestation
     folder = _release(tmp_path)
     _write_provenance(folder, WHEEL, doc)
     code, payload = _run([str(folder / WHEEL)], capsys)
-    assert code in (0, 1)
+    assert code in (1, 2)
     assert _statuses(payload, "attestation")[WHEEL] in ("not_checked", "mismatch")
 
 
@@ -566,6 +673,16 @@ def test_full_check_runs_offline_through_the_optional_package(tmp_path, capsys, 
     assert calls and calls[0][1:] == (WHEEL, digest, True)
     # The identity is this project's Trusted Publisher at this version's tag, never the document's own publisher.
     assert calls[0][0] == ("policy", "magrathean-uk/auditex", VERSION)
+
+
+def test_a_verified_attestation_authenticates_a_pypi_download_alone(tmp_path, capsys, monkeypatch, fake_policy) -> None:
+    calls: list = []
+    monkeypatch.setitem(sys.modules, "pypi_attestations", _fake_pypi_attestations(calls))
+    folder = _release(tmp_path, sums=False)
+    _write_provenance(folder, WHEEL, _provenance(WHEEL, _sha((folder / WHEEL).read_bytes())))
+    code, payload = _run([str(folder / WHEEL), "--require", "attestation"], capsys)
+    assert code == 0, payload
+    assert payload["authenticated"] == [WHEEL]
 
 
 # --- H1: only this project's Trusted Publisher counts ---------------------------------------------------------------
@@ -659,7 +776,7 @@ def test_no_network_without_the_flag(tmp_path, capsys, monkeypatch, no_pypi_atte
     monkeypatch.setattr(requests, "get", refuse)
     folder = _release(tmp_path)
     code, payload = _run([str(folder)], capsys)
-    assert code == 0
+    assert code == 2
     assert "--fetch-provenance" in " ".join(row["detail"] for row in payload["checks"] if row["check"] == "attestation")
 
 
@@ -693,7 +810,7 @@ def test_fetch_provenance_from_pypi(tmp_path, capsys, monkeypatch, no_pypi_attes
 
     monkeypatch.setattr(requests, "get", fake_get)
     code, payload = _run([str(folder), "--fetch-provenance"], capsys)
-    assert code == 0, payload
+    assert code == 2, payload
     assert _statuses(payload, "attestation") == {WHEEL: "partial", SDIST: "not_checked"}
     assert (f"https://pypi.org/integrity/auditex/{VERSION}/{WHEEL}/provenance",
             "application/vnd.pypi.integrity.v1+json", False) in seen
@@ -712,7 +829,7 @@ def test_fetch_failures_are_not_checked(tmp_path, capsys, monkeypatch, no_pypi_a
     monkeypatch.setattr(requests, "get", fake_get)
     folder = _release(tmp_path)
     code, payload = _run([str(folder / WHEEL), "--fetch-provenance"], capsys)
-    assert code == 0
+    assert code == 2
     assert _statuses(payload, "attestation") == {WHEEL: "not_checked"}
 
 
