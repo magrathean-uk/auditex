@@ -12,12 +12,12 @@ OPEN, CLOSE = "⟦tenant data: ", "⟧"
 
 
 def unfence(text: str) -> str:
-    """The text inside one whole fence; any other string (a part of a fenced string paged by offset included)
-    unchanged."""
+    """The text inside one whole fence (each part of a fenced string paged by offset is fenced on its own); any
+    other string unchanged."""
     if not (text.startswith(OPEN) and text.endswith(CLOSE)):
         return text
     inner = text[len(OPEN):-len(CLOSE)]
-    assert "⟦" not in inner and "⟧" not in inner, inner[:120]
+    assert not {"⟦", "⟧", "\u301a", "\u301b"} & set(inner), inner[:120]
     return inner
 
 

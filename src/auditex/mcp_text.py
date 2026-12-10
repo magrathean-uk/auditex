@@ -272,7 +272,12 @@ TENANT_TEXT_NOTE = (
 # start one of its own.
 TENANT_TEXT_OPEN = "⟦tenant data: "
 TENANT_TEXT_CLOSE = "⟧"
-_FENCE_CHARS = str.maketrans({"⟦": "<U+27E6>", "⟧": "<U+27E7>"})
+# The fence characters and the brackets drawn like them (white, double, flattened or tortoise-shell square brackets
+# and white parentheses), which a model reading glyphs could take for a fence (review M19-REV1, M2): inside tenant
+# text each is written as its code point.
+FENCE_LOOKALIKES = ("\u27e6\u27e7\u301a\u301b\u27ec\u27ed\u27ee\u27ef\u2e28\u2e29\u3018\u3019\u3016\u3017"
+                    "\u2983\u2984\u2985\u2986\uff5f\uff60\u29da\u29db\u2e57\u2e58\u2045\u2046\ufe17\ufe18")
+_FENCE_CHARS = str.maketrans({char: f"<U+{ord(char):04X}>" for char in FENCE_LOOKALIKES})
 
 
 def fence_tenant_text(text: str) -> str:
@@ -345,12 +350,16 @@ def _clip(value: Any, tokens: tuple[str, ...], patterns: tuple[str, ...]) -> Any
 
 def _fence(value: Any, tokens: tuple[str, ...], patterns: tuple[str, ...]) -> Any:
     if isinstance(value, dict):
-        return {key: item if key in _POINTER_KEYS and isinstance(item, str) else _fence(item, (*tokens, str(key)), patterns)
-                for key, item in value.items()}
+        return {key: _fence(item, (*tokens, str(key)), patterns) for key, item in value.items()}
     if isinstance(value, list):
         return [_fence(item, (*tokens, str(index)), patterns) for index, item in enumerate(value)]
-    if isinstance(value, str) and any(pointer_matches("/" + "/".join(tokens), pattern) for pattern in patterns):
-        return fence_tenant_text(value)
+    if isinstance(value, str):
+        pointer = "/" + "/".join(tokens)
+        matched = [pattern for pattern in patterns if pointer_matches(pointer, pattern)]
+        # Only a declared evidence pointer (a pattern ending ``/json_pointer``) passes bare for a client to resolve; a
+        # tenant field of that name anywhere else is fenced like any other (review M19-REV1, L1).
+        if matched and not any(_parts(pattern)[-1] in _POINTER_KEYS for pattern in matched):
+            return fence_tenant_text(value)
     return value
 
 
@@ -602,6 +611,33 @@ def _emptied(cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> set[tuple[Any
     return {tokens for tokens, (unit, _total, kept) in cuts.items() if _is_emptied(unit, kept)}
 
 
+# A tenant string cut by characters keeps its fence in every part (review M19-REV1, M1): the cut counts the characters
+# inside the fence, page 1 keeps ``⟦tenant data: <first part>⟧`` and each later part is fenced on its own, so a client
+# rebuilds the string by joining the parts' inner text in offset order.
+def _fence_inner(text: str) -> str | None:
+    """The text inside ``text`` when it is one whole tenant-data fence, else None."""
+    if len(text) < len(TENANT_TEXT_OPEN) + len(TENANT_TEXT_CLOSE) or not (
+            text.startswith(TENANT_TEXT_OPEN) and text.endswith(TENANT_TEXT_CLOSE)):
+        return None
+    inner = text[len(TENANT_TEXT_OPEN):-len(TENANT_TEXT_CLOSE)]
+    return None if "⟦" in inner or "⟧" in inner else inner
+
+
+def _text_len(text: str) -> int:
+    """Characters a cut counts in ``text``: inside its fence when it is fenced."""
+    inner = _fence_inner(text)
+    return len(text) if inner is None else len(inner)
+
+
+def _text_part(text: str, start: int, end: int | None = None) -> str:
+    """Characters ``start`` to ``end`` of ``text`` as ``_text_len`` counts them, fenced again when ``text`` is."""
+    inner = _fence_inner(text)
+    if inner is None:
+        return text[start:end]
+    part = inner[start:end]
+    return f"{TENANT_TEXT_OPEN}{part}{TENANT_TEXT_CLOSE}" if part else ""
+
+
 def _cut_once(work: dict[str, Any], excess: int, cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> bool:
     """Shorten the largest list or string (a dict only when none is left) by about ``excess`` bytes."""
     emptied = _emptied(cuts)
@@ -612,9 +648,10 @@ def _cut_once(work: dict[str, Any], excess: int, cuts: dict[tuple[Any, ...], tup
         return False
     size, tokens, node = max(pool, key=lambda item: item[0])
     if isinstance(node, str):
-        kept = max(_MIN_STRING_CHARS, len(node) - max(excess, 1)) if len(node) > _MIN_STRING_CHARS else 0
-        kept = min(kept, len(node) - 1)
-        unit, total, new = "chars", len(node), node[:kept]
+        length = _text_len(node)
+        kept = max(_MIN_STRING_CHARS, length - max(excess, 1)) if length > _MIN_STRING_CHARS else 0
+        kept = min(kept, length - 1)
+        unit, total, new = "chars", length, _text_part(node, 0, kept)
     else:
         items = list(node.items()) if isinstance(node, dict) else list(node)
         room, kept = size - excess, 0
@@ -680,7 +717,7 @@ def _remainder(original: Any, live: list[tuple[tuple[Any, ...], str, int, int]])
         node = _get(original, tokens)
         pointer = _pointer(tokens)
         if unit == "chars":
-            entries.append({"pointer": pointer, "offset": kept, "text": node[kept:total]})
+            entries.append({"pointer": pointer, "offset": kept, "text": _text_part(node, kept, total)})
         elif unit == "keys":
             entries.extend({"pointer": pointer, "key": key, "item": item} for key, item in list(node.items())[kept:])
         else:
@@ -716,9 +753,9 @@ def _unfit(entry: dict[str, Any], room: int) -> dict[str, Any]:
         unfit["index"] = entry["index"]
     if "text" in entry:
         unfit["offset"] = entry["offset"]
-        unfit["omitted_chars"] = len(entry["text"])
+        unfit["omitted_chars"] = _text_len(entry["text"])
     elif isinstance(entry.get("item"), str):
-        unfit["omitted_chars"] = len(entry["item"])
+        unfit["omitted_chars"] = _text_len(entry["item"])
     if entry.get("tenant_text"):
         unfit["tenant_text"] = True
     item = entry.get("item")
@@ -728,23 +765,27 @@ def _unfit(entry: dict[str, Any], room: int) -> dict[str, Any]:
     return unfit
 
 
-def _text_entries(pointer: str, text: str, start: int, room: int, flags: dict[str, Any]) -> list[dict[str, Any]]:
+def _text_entries(pointer: str, whole: str, start: int, room: int, flags: dict[str, Any]) -> list[dict[str, Any]]:
+    """``whole`` (characters from ``start`` on, a fenced string counted inside its fence) as text entries that each
+    fit ``room``, each part of a fenced string fenced on its own."""
     entries: list[dict[str, Any]] = []
     offset = start
-    while offset < start + len(text) or not entries:
-        chunk = len(text) - (offset - start)
+    length = _text_len(whole)
+    while offset < start + length or not entries:
+        chunk = length - (offset - start)
         while True:
-            entry = {"pointer": pointer, "offset": offset, "text": text[offset - start:offset - start + chunk], **flags}
+            part = _text_part(whole, offset - start, offset - start + chunk)
+            entry = {"pointer": pointer, "offset": offset, "text": part, **flags}
             size = _entry_size(entry)
             if size <= room:
                 break
             if chunk <= 1:  # the pointer alone is over a page: the rest of the text is named, never dropped
-                rest = {"pointer": pointer, "offset": offset, "text": text[offset - start:], **flags}
+                rest = {"pointer": pointer, "offset": offset, "text": _text_part(whole, offset - start), **flags}
                 return [*entries, _unfit(rest, room)]
             chunk = max(1, min(chunk - 1, chunk * room // size - 8))
         entries.append(entry)
         offset += max(chunk, 1)
-        if not text:
+        if not length:
             break
     return entries
 
@@ -762,7 +803,7 @@ def _split(entry: dict[str, Any], room: int, patterns: tuple[str, ...]) -> list[
     item = entry["item"]
     head = {key: value for key, value in entry.items() if key != "item"}
     if isinstance(item, str):
-        head = {**head, "item_split": "chars", "total": len(item)}
+        head = {**head, "item_split": "chars", "total": _text_len(item)}
         if _entry_size(head) > room:
             return [_unfit(entry, room)]
         return [head, *_text_entries(target, item, 0, room, flags)]
@@ -820,8 +861,10 @@ def _squeeze_skeleton(skeleton: dict[str, Any], budget: int) -> dict[str, Any]:
         return skeleton
     squeezed: dict[str, Any] = {}
     for key, value in skeleton.items():
-        if isinstance(value, str) and len(value) > _MIN_STRING_CHARS:
-            value = value[:_MIN_STRING_CHARS] + f"…<{len(value) - _MIN_STRING_CHARS} chars omitted>"
+        if isinstance(value, str) and _text_len(value) > _MIN_STRING_CHARS:
+            omitted = f"…<{_text_len(value) - _MIN_STRING_CHARS} chars omitted>"
+            value = (f"{_text_part(value, 0, _MIN_STRING_CHARS)[:-len(TENANT_TEXT_CLOSE)]}{omitted}{TENANT_TEXT_CLOSE}"
+                     if _fence_inner(value) is not None else value[:_MIN_STRING_CHARS] + omitted)
         elif (isinstance(value, (dict, list)) and _size(value) > budget // 8
               and key not in {"result_truncated", "result_verdicts", "tenant_text_paths", *_NEVER_DROPPED}):
             value = _omitted(key, value, skeleton.get("result_verdicts"))
@@ -1075,9 +1118,9 @@ def _layout(tool: str, ordered: dict[str, Any], verdicts: dict[str, Any], paged:
             continue
         value = ordered[key]
         if isinstance(value, str):
-            kept = min(_MIN_STRING_CHARS, len(value) // 2)
-            cuts[(key,)] = ("chars", len(value), kept)
-            work[key] = value[:kept]
+            kept = min(_MIN_STRING_CHARS, _text_len(value) // 2)
+            cuts[(key,)] = ("chars", _text_len(value), kept)
+            work[key] = _text_part(value, 0, kept)
         else:
             cuts[(key,)] = ("keys" if isinstance(value, dict) else "items", len(value), 0)
             work[key] = stand_ins[key] = _stand_in(key, value, verdicts)
@@ -1112,7 +1155,8 @@ def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, 
     this page returns of how many, and how to read the next page) and ``result_verdicts`` (``_verdict_block``). Page 2
     onwards repeats the top-level scalars, the fields kept whole and ``result_verdicts``, and carries the cut parts in
     ``page_items`` (``pointer`` plus ``index``, ``key`` or ``offset``; ``tenant_text`` when it holds tenant text). A part
-    too large for a page is split into its own keys, items or characters across pages (``item_split``). A field kept
+    too large for a page is split into its own keys, items or characters across pages (``item_split``). A fenced
+    tenant string cut by characters is fenced in every part, its offsets counting the text inside the fence. A field kept
     whole that a page cannot hold is paged the same way (``_PAGED_WHOLE``), and every page is measured as emitted.
     """
     if not isinstance(result, dict):
