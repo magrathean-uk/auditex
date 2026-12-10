@@ -15,6 +15,11 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
   at the top of the result; in MCP red-team round 8 a fake tool result in a Google group name lured Qwen into one
   extra read-only call. The server instructions, `tenant_text_note` and the tool descriptions name the fence. Evidence
   pointers and object keys are unchanged.
+- **The fence holds when paged, against lookalikes and in errors (review M19-REV1).** A tenant string cut across pages
+  (the rendered report in `auditex_report_preview`) is fenced in every part, its offsets counting the text inside the
+  fence; brackets drawn like the fence (`〚 〛` and similar) are written as code points; a duplicated key in an imported
+  file or strict JSON input is named in the error only when it is a short plain identifier, otherwise by length and
+  hash; a tenant field named `json_pointer` is fenced unless it is a declared evidence pointer.
 
 ### Testing
 

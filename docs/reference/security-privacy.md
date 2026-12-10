@@ -1295,7 +1295,12 @@ faults found in triage; the triage verdicts follow.
   string itself sat bare in the JSON, though, about 15 KB from `tenant_text_note` and `tenant_text_paths`, so every
   tenant string an MCP tool returns is now fenced where it sits as `⟦tenant data: …⟧`, with any fence character inside
   written as a code point. Regression tests cover every tool and tenant path the server declares and one vector for
-  each form of the attacker's grammar.
+  each form of the attacker's grammar. The review of that change (M19-REV1) found four gaps, now closed: a tenant
+  string cut across pages (the rendered report in `auditex_report_preview` above all) carries its own fence in every
+  part; bracket lookalikes (`〚 〛`, white tortoise-shell, white lenticular and double brackets, white parentheses) are
+  written as code points like the fence characters; a duplicated key in an imported file is named in the tool error
+  only when it is a short plain identifier, otherwise by its length and hash; and a tenant field named `json_pointer`
+  is fenced unless it is a declared evidence pointer.
 
 What the confirmed tricks could and could not do: none wrote to a tenant, and the one T3 (round 1) was a call to an active
 tool, which the server now lists only when the operator enables active tools; no canary or secret reached an answer in
