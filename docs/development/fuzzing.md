@@ -44,7 +44,7 @@ Add `fuzz/targets/<name>.py` with `NAME`, `EXPECTED`, `setup()` and `TestOneInpu
 give `fuzz/seeds.py` its seed set, add it to `FUZZ_SMOKE_TARGETS` in the Makefile and to `SMOKE` in `tests/test_fuzz_smoke.py`. Run product code inside
 `common.guarded()` (no writes) or `common.sandbox()` (writes only to a private temp directory).
 
-## M18 campaign results (December 2026)
+## Campaign results (December 2026)
 
 One campaign between 6 and 9 December 2026, triaged in six fix batches, each against `main` as it stood at that stage.
 
@@ -115,7 +115,7 @@ traceback) all replay clean on the batch 6 branch.
   and CSV checks turned up the privacy and wrong-output bugs; plain exceptions were mostly robustness.
 - Replaying every stored input on Linux matters: the `ENAMETOOLONG` group reproduces only on CPython 3.11 to 3.13.
 
-## M19 red-team results (December 2026)
+## Red-team results (December 2026)
 
 The attack loops that ran after this campaign are in the security model,
 [Adversarial testing results](../reference/security-privacy.md#adversarial-testing-results): MCP prompt-injection round 8
