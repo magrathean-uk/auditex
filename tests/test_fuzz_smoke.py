@@ -19,6 +19,16 @@ if str(ROOT) not in sys.path:
 
 pytestmark = pytest.mark.skipif(not (ROOT / "fuzz" / "run.py").is_file(), reason="the fuzz/ tree is not in this checkout")
 
+@pytest.fixture(autouse=True)
+def _restore_environment():
+    """fuzz.common.bootstrap() points the auth and secret variables at its own temp dir for the life of a fuzz
+    process; inside pytest that must not outlive the test, or later tests see the harness's paths, not conftest's."""
+    saved = dict(os.environ)
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
+
+
 # Which seed files each target gets in the smoke run: one small sample and two edit streams (offline replay costs
 # seconds per document, so it takes the smallest sample only).
 SMOKE = {
