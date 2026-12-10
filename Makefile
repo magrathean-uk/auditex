@@ -184,6 +184,13 @@ TWINE ?= $(firstword $(wildcard $(VENV)/bin/twine $(AUDIT_DEPS_DIR)/tool/bin/twi
 repro-check:
 	$(PYTHON) scripts/check-reproducible-build.py
 
+# Builds the release files from HEAD, then creates the signed, annotated tag vX.Y.Z whose message carries their
+# SHA256SUMS lines (wheel, sdist, both SBOMs), so the tag signature vouches for the bytes auditex verify checks. Signs
+# with your git SSH signing setup; pushes nothing (git push origin vX.Y.Z afterwards).
+.PHONY: release-tag
+release-tag: dist
+	$(PYTHON) scripts/release-tag.py create --dist "$(abspath $(DIST_DIR))"
+
 .PHONY: dist-check
 dist-check: dist
 	@command -v "$(TWINE)" >/dev/null 2>&1 || { echo "make dist-check: twine not found; run make audit-deps (it installs the dev extra into $(AUDIT_DEPS_DIR)/tool) or put twine on PATH" >&2; exit 2; }

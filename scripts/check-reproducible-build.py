@@ -130,12 +130,26 @@ def release_differences(first: dict[str, Path], second: dict[str, Path]) -> list
     return found + sums_problems(first) + sums_problems(second)
 
 
+def expected_sums_problems(built: tuple[dict[str, Path], ...], expected: Path) -> list[str]:
+    """Each build's SHA256SUMS must equal, byte for byte, the one of the folder that will be attested and published."""
+    want = expected.read_bytes()
+    return [f'{files["sums"].parent.parent.parent.name}/{SUMS_NAME} differs from {expected.name} given with --expect-sums'
+            for files in built if files['sums'].read_bytes() != want]
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[0] == '--normalise-sdist':
         normalise_sdist(Path(argv[1]), int(argv[2]))
         return 0
-    if argv:
-        print('usage: check-reproducible-build.py [--normalise-sdist PATH EPOCH]', file=sys.stderr)
+    expected = None
+    if len(argv) == 2 and argv[0] == '--expect-sums':
+        expected = Path(argv[1]).resolve()
+        if not expected.is_file():
+            print(f'check-reproducible-build.py: {argv[1]} does not exist', file=sys.stderr)
+            return 2
+    elif argv:
+        print('usage: check-reproducible-build.py [--expect-sums SHA256SUMS | --normalise-sdist PATH EPOCH]',
+              file=sys.stderr)
         return 2
     with tempfile.TemporaryDirectory(prefix='auditex-repro-', dir=os.environ.get('TMPDIR') or tempfile.gettempdir(), ignore_cleanup_errors=True) as tmp:
         first = Path(tmp) / 'first'
@@ -146,7 +160,7 @@ def main(argv: list[str]) -> int:
         for files in built:
             for path in files.values():
                 print(f'{path.parent.parent.parent.name}/{path.name} sha256={digest(path.read_bytes())}')
-        found = release_differences(*built)
+        found = release_differences(*built) + (expected_sums_problems(built, expected) if expected else [])
         if found:
             for line in found:
                 print(f'MISMATCH {line}')

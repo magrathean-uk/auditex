@@ -75,7 +75,11 @@ def test_it_publishes_through_trusted_publishing_only_after_the_gate() -> None:
 def test_it_builds_with_make_dist_checks_reproducibility_and_attests_the_sboms() -> None:
     build = WORKFLOW.split("\n  build:\n", 1)[1].split("\n  publish:\n", 1)[0]
     assert 'make dist PYTHON="${RUNNER_TEMP}/builder/bin/python"' in build
-    assert 'make repro-check PYTHON="${RUNNER_TEMP}/builder/bin/python"' in build
+    # Review M20 L2: the repro builds are compared with the dist/ that is attested and uploaded, not only each other.
+    assert 'scripts/check-reproducible-build.py --expect-sums dist/SHA256SUMS' in build
+    # Review M20 H2: the release key signed the tag and its SHA-256 list is exactly this build.
+    assert 'python3 scripts/release-tag.py check "${GITHUB_REF_NAME}" --dist dist' in build
+    assert build.index("release-tag.py check") < build.index("actions/attest-build-provenance@")
     assert "subject-checksums: dist/SHA256SUMS" in build
     assert build.count("actions/attest-sbom@") == 2 and build.count(".cdx.json") == 2
     assert "is not an annotated tag" in build and "is not on main" in build
@@ -87,3 +91,13 @@ def test_it_makes_no_github_release_and_interpolates_nothing_into_scripts() -> N
     bodies = _run_bodies()
     assert any("make dist" in line for line in bodies)
     assert not [line for line in bodies if "${{" in line]
+
+
+def test_gate_masks_the_probe_token_and_fails_once_the_publisher_is_live() -> None:
+    # Review M20 L3 and L5.
+    gate = WORKFLOW.split("\n  gate:\n", 1)[1].split("\n  build:\n", 1)[0]
+    assert 'echo "::add-mask::${minted}"' in gate
+    assert gate.index('rm -f "${body}"') < gate.index('echo "ready=true"')
+    assert "PUBLISHER_LIVE: ${{ vars.PYPI_PUBLISHER_LIVE }}" in gate
+    live = gate.index('[ "${PUBLISHER_LIVE:-}" = "true" ]')
+    assert live < gate.index('echo "ready=false"') and "exit 1" in gate[live:gate.index('echo "ready=false"')]

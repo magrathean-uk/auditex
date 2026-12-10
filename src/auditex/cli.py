@@ -272,7 +272,7 @@ def _build_verify_parser() -> argparse.ArgumentParser:
         action="append",
         choices=REQUIRABLE,
         default=[],
-        help="Exit 2 unless this check is fully verified; repeatable. Every file must always be vouched for by the "
+        help="Exit 2 unless this check is fully verified; repeatable. Each wheel and sdist must always be vouched for by the "
         "signed tag or a verified attestation.",
     )
     parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
