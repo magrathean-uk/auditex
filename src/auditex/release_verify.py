@@ -2,23 +2,28 @@
 
 Checks, each reported on its own:
 
-* ``sha256``: every wheel and sdist against a ``SHA256SUMS`` file (given, or next to the files). This is the core
-  check; without it the result is "could not check".
-* ``sbom``: a CycloneDX JSON SBOM next to the files, by its hash in ``SHA256SUMS`` and by the name and version it
-  describes.
 * ``tag``: inside a git checkout, the annotated tag ``vX.Y.Z`` through ``git verify-tag``, trusting only the Auditex
-  release signing key (or an allowed-signers file the operator names), and the signer it reports.
+  release signing key (or an allowed-signers file the operator names), the signer it reports, and the SHA256SUMS list
+  the release step writes into the signed tag message: every file must be listed there with its SHA-256.
 * ``attestation``: PEP 740 provenance for each file, read from ``<file>.provenance``, ``<file>.provenance.json`` or
-  ``<file>.publish.attestation`` next to it, from ``--provenance``, or from PyPI's integrity API only when the operator
-  passes ``--fetch-provenance``. The full Sigstore check needs the optional ``pypi-attestations`` package; without it
-  the statement's file name and digest, the DSSE signature against its certificate and the publisher repository and
-  tag in that certificate are checked, and the result says the certificate chain and transparency log were not.
+  ``<file>.publish.attestation`` next to it, from ``--provenance``, or only from PyPI's integrity API when the operator
+  passes ``--fetch-provenance``. Its signing identity must be this project's Trusted Publisher (GitHub Actions,
+  ``publish.yml``, environment ``pypi``, ref ``refs/tags/vX.Y.Z``). The full Sigstore check needs the optional
+  ``pypi-attestations`` package; without it the identity, file name, digest and DSSE signature are checked and the
+  result is ``partial``.
+* ``sha256``: every wheel and sdist against the signed tag's list when there is one, else against a ``SHA256SUMS``
+  file (given, or next to the files). A match with an unsigned ``SHA256SUMS`` is only ``partial``.
+* ``sbom``: a CycloneDX JSON SBOM next to the files, by its hash (signed list or ``SHA256SUMS``), the name and version
+  it describes and the artefact digest it names.
+
+Exit 0 needs every file vouched for by a source the operator did not download beside it: the signed tag's list or a
+verified attestation. Matching an unsigned ``SHA256SUMS`` alone is "consistent, not authenticated" (exit 2).
 
 Read-only: nothing in the release folder or the checkout is written; the tag check writes the pinned allowed-signers
 line to a private temporary folder that is removed afterwards. Offline unless ``--fetch-provenance`` is given.
 
-Exit codes: 0 verified, 1 a check contradicts the files (mismatch), 2 could not check (core evidence missing, or a
-``--require``d check did not verify).
+Exit codes: 0 verified, 1 a check contradicts the files (mismatch), 2 could not check (no trusted source vouches for
+every file, or a ``--require``d check did not verify).
 """
 from __future__ import annotations
 
@@ -61,6 +66,10 @@ _SDIST_RE = re.compile(rf"^{PROJECT}-{_VERSION}\.tar\.gz$")
 _SUMS_GNU = re.compile(r"^(?P<digest>[0-9A-Fa-f]{64}) [ *](?P<name>\S.*)$")
 _SUMS_BSD = re.compile(r"^SHA256 \((?P<name>.+)\) = (?P<digest>[0-9A-Fa-f]{64})$")
 _SBOM_SUFFIXES = (".cdx.json", ".cyclonedx.json")
+# The release tag message carries the SHA256SUMS lines of the release files between these two lines, so the tag
+# signature vouches for the file bytes (scripts/release-tag.py writes it).
+TAG_SUMS_BEGIN = "-----BEGIN AUDITEX SHA256SUMS-----"
+TAG_SUMS_END = "-----END AUDITEX SHA256SUMS-----"
 _PROVENANCE_SUFFIXES = (".provenance", ".provenance.json", ".publish.attestation")
 _SUMS_LIMIT = 1024 * 1024
 _JSON_LIMIT = 16 * 1024 * 1024
@@ -68,11 +77,18 @@ _FETCH_TIMEOUT = 30
 _GIT_TIMEOUT = 60
 _CHUNK = 1024 * 1024
 
-# Fulcio certificate extensions (Sigstore OID registry): the source repository and ref, current and legacy forms.
+# This project's PyPI Trusted Publisher: the only signing identity an attestation may carry. The repository can be
+# changed with --expect-repository (a fork); the workflow, the environment and the tag ref cannot.
+TRUSTED_WORKFLOW = "publish.yml"
+TRUSTED_ENVIRONMENT = "pypi"
+GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com"
+
+# Fulcio certificate extensions (Sigstore OID registry), DER-string forms: the OIDC issuer, the source repository and
+# ref, and the build config URI (the top-level workflow file at a ref).
+_OID_ISSUER_V2 = "1.3.6.1.4.1.57264.1.8"
 _OID_SOURCE_REPOSITORY_URI = "1.3.6.1.4.1.57264.1.12"
 _OID_SOURCE_REPOSITORY_REF = "1.3.6.1.4.1.57264.1.14"
-_OID_LEGACY_REPOSITORY = "1.3.6.1.4.1.57264.1.5"
-_OID_LEGACY_REF = "1.3.6.1.4.1.57264.1.6"
+_OID_BUILD_CONFIG_URI = "1.3.6.1.4.1.57264.1.18"
 _DSSE_PAYLOAD_TYPE = b"application/vnd.in-toto+json"
 _FULL_CHECK_HINT = "certificate chain and transparency log not checked: install pypi-attestations for the full Sigstore check"
 
@@ -141,7 +157,7 @@ def parse_sums(text: str) -> dict[str, str]:
 
 def _load_sums(path: Path | None) -> tuple[dict[str, str] | None, str]:
     if path is None or not path.is_file():
-        return None, f"no {SUMS_NAME} next to the files; pass --sums"
+        return None, f"neither a signed tag list nor a {SUMS_NAME} names it; check the tag row"
     try:
         return parse_sums(_read_limited(path, _SUMS_LIMIT).decode("utf-8")), f"{path.name}"
     except UnicodeDecodeError:
@@ -150,7 +166,19 @@ def _load_sums(path: Path | None) -> tuple[dict[str, str] | None, str]:
         return None, str(exc)
 
 
-def _hash_check(check: str, path: Path, digest: str, sums: dict[str, str] | None, sums_note: str) -> dict[str, Any]:
+def _hash_check(check: str, path: Path, digest: str, sums: dict[str, str] | None, sums_note: str,
+                signed: dict[str, tuple[str, str]] | None = None) -> dict[str, Any]:
+    """Compare one file with the signed tag's list when it names the file, else with an unsigned SHA256SUMS.
+
+    Only the signed list can make the row ``verified``: a match with a SHA256SUMS file proves the files and that list
+    agree, not that either came from the release, so it is ``partial``.
+    """
+    if signed and path.name in signed:
+        expected, tag = signed[path.name]
+        if expected != digest:
+            return _check(check, path.name, MISMATCH, f"SHA-256 differs from the signed tag {tag} (listed {expected})",
+                          sha256=digest)
+        return _check(check, path.name, VERIFIED, f"matches the SHA-256 in the signed tag {tag}", sha256=digest)
     if sums is None:
         return _check(check, path.name, NOT_CHECKED, sums_note, sha256=digest)
     expected = sums.get(path.name)
@@ -158,7 +186,26 @@ def _hash_check(check: str, path: Path, digest: str, sums: dict[str, str] | None
         return _check(check, path.name, NOT_CHECKED, f"not listed in {sums_note}", sha256=digest)
     if expected != digest:
         return _check(check, path.name, MISMATCH, f"SHA-256 differs from {sums_note} (listed {expected})", sha256=digest)
-    return _check(check, path.name, VERIFIED, f"matches {sums_note}", sha256=digest)
+    return _check(check, path.name, PARTIAL, f"matches {sums_note}, which nothing signs", sha256=digest)
+
+
+def release_tag_message(version: str, sums_text: str) -> str:
+    """The annotated release tag message: a title and the release's SHA256SUMS lines between the marker lines."""
+    parse_sums(sums_text)
+    lines = "\n".join(line for line in sums_text.splitlines() if line.strip())
+    return (f"Auditex {version}\n\nSHA-256 of the release files that make dist builds from this commit; auditex verify "
+            f"checks downloads against it.\n\n{TAG_SUMS_BEGIN}\n{lines}\n{TAG_SUMS_END}\n")
+
+
+def tag_file_list(message: str) -> dict[str, str] | None:
+    """The file list inside a release tag message, ``None`` when the tag carries none (releases up to 2.6.0)."""
+    lines = message.splitlines()
+    if TAG_SUMS_BEGIN not in lines:
+        return None
+    start = lines.index(TAG_SUMS_BEGIN) + 1
+    if lines.count(TAG_SUMS_BEGIN) != 1 or TAG_SUMS_END not in lines[start:]:
+        raise _Unreadable("the tag's SHA256SUMS block is malformed")
+    return parse_sums("\n".join(lines[start:lines.index(TAG_SUMS_END, start)]))
 
 
 # --- SBOM ---------------------------------------------------------------------------------------------------------
@@ -172,10 +219,11 @@ def _find_sboms(folder: Path) -> list[Path]:
     return found
 
 
-def check_sbom(path: Path, sums: dict[str, str] | None, sums_note: str, versions: set[str]) -> dict[str, Any]:
+def check_sbom(path: Path, sums: dict[str, str] | None, sums_note: str, versions: set[str],
+               signed: dict[str, tuple[str, str]] | None = None, digests: dict[str, str] | None = None) -> dict[str, Any]:
     if not path.is_file():
         return _check("sbom", path.name, NOT_CHECKED, "no such file")
-    hashed = _hash_check("sbom", path, sha256_file(path), sums, sums_note)
+    hashed = _hash_check("sbom", path, sha256_file(path), sums, sums_note, signed)
     if hashed["status"] == MISMATCH:
         return hashed
     try:
@@ -190,9 +238,17 @@ def check_sbom(path: Path, sums: dict[str, str] | None, sums_note: str, versions
         return _check("sbom", path.name, MISMATCH,
                       f"describes {name or 'no component'} {version or ''}".rstrip() + f", not {PROJECT} "
                       + " or ".join(sorted(versions)), sha256=hashed["sha256"])
+    # The SBOM names its artefact by SHA-256; it must be the file its own name points at, when that file is here.
+    described = path.name[:-len(".cdx.json")] if path.name.endswith(".cdx.json") else None
+    hashes_listed = {str(item.get("content", "")).lower() for item in component.get("hashes") or []
+                     if isinstance(item, dict) and str(item.get("alg", "")).upper().replace("-", "") == "SHA256"}
+    if described and digests and described in digests and hashes_listed and digests[described] not in hashes_listed:
+        return _check("sbom", path.name, MISMATCH, f"describes a file with another SHA-256 than {described}",
+                      sha256=hashed["sha256"])
     spec = doc.get("specVersion")
     if hashed["status"] != VERIFIED:
-        return _check("sbom", path.name, NOT_CHECKED,
+        status = PARTIAL if hashed["status"] == PARTIAL else NOT_CHECKED
+        return _check("sbom", path.name, status,
                       f"CycloneDX {spec} for {PROJECT} {version}; hash {hashed['detail']}", sha256=hashed["sha256"])
     return _check("sbom", path.name, VERIFIED, f"CycloneDX {spec} for {PROJECT} {version}; hash {hashed['detail']}",
                   sha256=hashed["sha256"])
@@ -218,34 +274,54 @@ def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "no output")
 
 
-def check_tag(version: str, *, repo: Path | None, allowed_signers: Path | None, cwd: Path | None = None) -> dict[str, Any]:
+def check_tag(version: str, *, repo: Path | None, allowed_signers: Path | None,
+              cwd: Path | None = None) -> tuple[dict[str, Any], dict[str, str] | None]:
+    """The tag row and, when the signature verified, the file list its message carries (``None`` if none)."""
+    row, message = _check_tag_signature(version, repo=repo, allowed_signers=allowed_signers, cwd=cwd)
+    if row["status"] != VERIFIED or message is None:
+        return row, None
+    try:
+        return row, tag_file_list(message)
+    except _Unreadable as exc:
+        return {**row, "status": NOT_CHECKED, "detail": f"{row['detail']}; {exc}"}, None
+
+
+def _check_tag_signature(version: str, *, repo: Path | None, allowed_signers: Path | None,
+                         cwd: Path | None = None) -> tuple[dict[str, Any], str | None]:
     tag = f"v{version}"
     if shutil.which("git") is None:
-        return _check("tag", tag, NOT_CHECKED, "install git to check the signed release tag")
+        return _check("tag", tag, NOT_CHECKED, "install git to check the signed release tag"), None
     base = repo if repo is not None else (cwd or Path.cwd())
     try:
         top = _git(base, "rev-parse", "--show-toplevel")
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return _check("tag", tag, NOT_CHECKED, f"git did not run: {exc}")
+        return _check("tag", tag, NOT_CHECKED, f"git did not run: {exc}"), None
     if top.returncode != 0:
         detail = ("the --repo folder is not a git checkout" if repo is not None
                   else "not run inside a git checkout of Auditex; run from a clone or pass --repo")
-        return _check("tag", tag, NOT_CHECKED, detail)
+        return _check("tag", tag, NOT_CHECKED, detail), None
     checkout = Path(top.stdout.strip())
     ref = f"refs/tags/{tag}"
     kind = _git(checkout, "cat-file", "-t", ref)
     if kind.returncode != 0:
-        return _check("tag", tag, NOT_CHECKED, f"tag {tag} is not in this checkout; git fetch --tags")
+        return _check("tag", tag, NOT_CHECKED, f"tag {tag} is not in this checkout; git fetch --tags"), None
     if kind.stdout.strip() != "tag":
-        return _check("tag", tag, MISMATCH, f"{tag} is a lightweight tag; release tags are annotated and signed")
-    commit = _git(checkout, "rev-parse", f"{ref}^{{commit}}").stdout.strip()
-    body = _git(checkout, "cat-file", "tag", ref).stdout
+        return _check("tag", tag, MISMATCH, f"{tag} is a lightweight tag; release tags are annotated and signed"), None
+    # Every later git call names the tag object itself, so the ref cannot move between reading and verifying it.
+    obj = _git(checkout, "rev-parse", "--verify", "--quiet", ref).stdout.strip()
+    commit = _git(checkout, "rev-parse", f"{obj}^{{commit}}").stdout.strip()
+    body = _git(checkout, "cat-file", "tag", obj).stdout
+    header, _, message = body.partition("\n\n")
+    if f"\ntag {tag}\n" not in f"\n{header}\n":
+        return _check("tag", tag, MISMATCH, f"the tag object under {ref} is not the {tag} tag", commit=commit), None
     if "-----BEGIN SSH SIGNATURE-----" not in body:
         signed = "-----BEGIN PGP SIGNATURE-----" in body
         return _check("tag", tag, MISMATCH, f"{tag} is {'OpenPGP-signed' if signed else 'not signed'}; release tags "
-                      "are signed with the Auditex SSH release key", commit=commit)
+                      "are signed with the Auditex SSH release key", commit=commit), None
+    message = message.split("-----BEGIN SSH SIGNATURE-----", 1)[0]
     if shutil.which("ssh-keygen") is None:
-        return _check("tag", tag, NOT_CHECKED, "install OpenSSH (ssh-keygen) to check the SSH tag signature", commit=commit)
+        return _check("tag", tag, NOT_CHECKED, "install OpenSSH (ssh-keygen) to check the SSH tag signature",
+                      commit=commit), None
     with tempfile.TemporaryDirectory(prefix="auditex-verify-") as scratch:
         # git runs in the checkout (-C), so a relative allowed-signers path is made absolute first.
         signers = allowed_signers.resolve() if allowed_signers is not None else None
@@ -255,21 +331,40 @@ def check_tag(version: str, *, repo: Path | None, allowed_signers: Path | None, 
                                encoding="ascii")
         extra = ("-c", "gpg.ssh.program=ssh-keygen", "-c", f"gpg.ssh.allowedSignersFile={signers}")
         try:
-            result = _git(checkout, "verify-tag", "--raw", ref, extra=extra)
+            result = _git(checkout, "verify-tag", "--raw", obj, extra=extra)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return _check("tag", tag, NOT_CHECKED, f"git verify-tag did not run: {exc}", commit=commit)
+            return _check("tag", tag, NOT_CHECKED, f"git verify-tag did not run: {exc}", commit=commit), None
     output = result.stdout + result.stderr
     good = re.search(r'Good "git" signature (?:for (?P<principal>.+?) )?with (?P<type>\S+) key (?P<key>SHA256:\S+)', output)
     trust = "the Auditex release key" if allowed_signers is None else "the --allowed-signers file"
     if result.returncode == 0 and good and good.group("principal"):
         return _check("tag", tag, VERIFIED, f"signed by {good.group('principal')} ({good.group('key')}), trusted by {trust}",
-                      signer=good.group("principal"), key=good.group("key"), commit=commit)
+                      signer=good.group("principal"), key=good.group("key"), commit=commit), message
     if good and "No principal matched" in output:
         return _check("tag", tag, MISMATCH, f"signed by key {good.group('key')}, which is not in {trust}",
-                      key=good.group("key"), commit=commit)
+                      key=good.group("key"), commit=commit), None
     if "verification failed" in output.lower() or "could not verify signature" in output.lower():
-        return _check("tag", tag, MISMATCH, f"the signature on {tag} does not match the tag", commit=commit)
-    return _check("tag", tag, NOT_CHECKED, f"git verify-tag: {_first_line(output)}", commit=commit)
+        return _check("tag", tag, MISMATCH, f"the signature on {tag} does not match the tag", commit=commit), None
+    return _check("tag", tag, NOT_CHECKED, f"git verify-tag: {_first_line(output)}", commit=commit), None
+
+
+def _bind_tag(row: dict[str, Any], listed: dict[str, str] | None, digests: dict[str, str]) -> dict[str, Any]:
+    """Hold a tag whose signature verified to the files: it vouches for them only through the list it carries."""
+    if row["status"] != VERIFIED:
+        return row
+    if listed is None:
+        return {**row, "status": PARTIAL,
+                "detail": f"{row['detail']}; the tag lists no release file hashes (releases up to 2.6.0), so it does "
+                          "not vouch for these files: rebuild from the tag (docs/development/release-verification.md)"}
+    differ = sorted(name for name, digest in digests.items() if name in listed and listed[name] != digest)
+    if differ:
+        return {**row, "status": MISMATCH, "detail": f"{row['detail']}; {', '.join(differ)} differ from the SHA-256 "
+                                                      "the signed tag lists"}
+    unlisted = sorted(name for name in digests if name not in listed)
+    if unlisted:
+        return {**row, "status": MISMATCH, "detail": f"{row['detail']}; {', '.join(unlisted)} not among the files the "
+                                                      "signed tag lists"}
+    return {**row, "detail": f"{row['detail']}; {len(digests)} file(s) match the SHA-256 list in the tag"}
 
 
 # --- PEP 740 provenance -------------------------------------------------------------------------------------------
@@ -336,6 +431,30 @@ def _repo_matches(value: str, expected: str) -> bool:
     return value in (expected, f"https://github.com/{expected}")
 
 
+def _expected_identity(expected_repo: str, version: str) -> dict[str, str]:
+    repo = expected_repo.strip().strip("/")
+    ref = f"refs/tags/v{version}"
+    return {"issuer": GITHUB_ACTIONS_ISSUER, "repository": f"https://github.com/{repo}", "ref": ref,
+            "config": f"https://github.com/{repo}/.github/workflows/{TRUSTED_WORKFLOW}@{ref}"}
+
+
+def _publisher_problem(publisher: Any, expected_repo: str) -> str | None:
+    """Why a PEP 740 bundle's publisher is not this project's Trusted Publisher, or ``None`` when it is."""
+    if not isinstance(publisher, dict):
+        return "provenance names no publisher"
+    kind = publisher.get("kind")
+    if kind != "GitHub":
+        return f"published by a {kind or 'unnamed'} publisher, not the GitHub Trusted Publisher {expected_repo}"
+    repository = publisher.get("repository")
+    if not isinstance(repository, str) or not _repo_matches(repository, expected_repo):
+        return f"publisher is {repository or 'no repository'}, not {expected_repo}"
+    if publisher.get("workflow") != TRUSTED_WORKFLOW:
+        return f"published by workflow {publisher.get('workflow') or 'none'}, not {TRUSTED_WORKFLOW}"
+    if publisher.get("environment") != TRUSTED_ENVIRONMENT:
+        return f"published from environment {publisher.get('environment') or 'none'}, not {TRUSTED_ENVIRONMENT}"
+    return None
+
+
 def _inspect_attestation(att: Any, filename: str, digest: str, version: str, expected_repo: str) -> tuple[str, str, dict[str, Any]]:
     """The standard-library and ``cryptography`` checks of one attestation; never the certificate chain."""
     if not isinstance(att, dict) or not isinstance(att.get("envelope"), dict):
@@ -371,34 +490,63 @@ def _inspect_attestation(att: Any, filename: str, digest: str, version: str, exp
     if not _verify_dsse(cert, statement_bytes, signature):
         return MISMATCH, "attestation signature does not match its certificate", {}
     info: dict[str, Any] = {}
-    repository = _cert_extension(cert, _OID_SOURCE_REPOSITORY_URI, _OID_LEGACY_REPOSITORY)
-    ref = _cert_extension(cert, _OID_SOURCE_REPOSITORY_REF, _OID_LEGACY_REF)
+    issuer = _cert_extension(cert, _OID_ISSUER_V2)
+    repository = _cert_extension(cert, _OID_SOURCE_REPOSITORY_URI)
+    ref = _cert_extension(cert, _OID_SOURCE_REPOSITORY_REF)
+    config = _cert_extension(cert, _OID_BUILD_CONFIG_URI)
     if repository:
         info["repository"] = repository
     if ref:
         info["ref"] = ref
-    if repository is None:
-        return NOT_CHECKED, "attestation certificate names no source repository", info
-    if not _repo_matches(repository, expected_repo):
-        return MISMATCH, f"published from {repository}, not {expected_repo}", info
-    if ref and ref.startswith("refs/tags/") and ref != f"refs/tags/v{version}":
-        return MISMATCH, f"published from {ref}, not refs/tags/v{version}", info
-    return PARTIAL, f"file name, digest, signature and repository match; {_FULL_CHECK_HINT}", info
+    # Every part of the signing identity must be this project's publish workflow at this version's tag; a missing
+    # part is someone else's identity, not an unknown one.
+    expected = _expected_identity(expected_repo, version)
+    if issuer != expected["issuer"]:
+        return MISMATCH, f"signed by an identity from {issuer or 'no issuer'}, not GitHub Actions", info
+    if repository is None or not _repo_matches(repository, expected_repo):
+        return MISMATCH, f"published from {repository or 'no repository'}, not {expected_repo}", info
+    if ref != expected["ref"]:
+        return MISMATCH, f"published from {ref or 'no ref'}, not {expected['ref']}", info
+    if config is None or config.strip() != expected["config"]:
+        return MISMATCH, f"signed by workflow {config or 'none'}, not {TRUSTED_WORKFLOW} at {expected['ref']}", info
+    return PARTIAL, f"file name, digest, signature and publisher identity match; {_FULL_CHECK_HINT}", info
 
 
-def _full_check(doc: dict[str, Any], filename: str, digest: str, offline: bool) -> tuple[str, str] | None:
-    """Sigstore verification through ``pypi-attestations`` when it is installed; ``None`` when it is not."""
+def _trusted_publisher_policy(repository: str, version: str) -> Any:
+    """The sigstore-python policy for this project's Trusted Publisher at ``refs/tags/v<version>``.
+
+    Stricter than pypi-attestations' own GitHub publisher policy, which pins neither the ref nor the environment.
+    """
+    from sigstore.verify import policy  # type: ignore[import-not-found]
+
+    expected = _expected_identity(repository, version)
+    return policy.AllOf([
+        policy.OIDCIssuerV2(expected["issuer"]),
+        policy.OIDCSourceRepositoryURI(expected["repository"]),
+        policy.OIDCSourceRepositoryRef(expected["ref"]),
+        policy.OIDCBuildConfigURI(expected["config"]),
+    ])
+
+
+def _full_check(attestations: list[Any], filename: str, digest: str, version: str, expected_repo: str,
+                offline: bool) -> tuple[str, str] | None:
+    """Sigstore verification through ``pypi-attestations`` when it is installed; ``None`` when it is not.
+
+    Every attestation is checked against this project's Trusted Publisher policy, never the publisher the document
+    names for itself.
+    """
     try:
         import pypi_attestations  # type: ignore[import-not-found]
     except ImportError:
         return None
     verification_error = getattr(pypi_attestations, "VerificationError", None)
     try:
-        provenance = pypi_attestations.Provenance.model_validate(doc)
+        identity = _trusted_publisher_policy(expected_repo, version)
         dist = pypi_attestations.Distribution(name=filename, digest=digest)
-        for bundle in provenance.attestation_bundles:
-            for attestation in bundle.attestations:
-                attestation.verify(bundle.publisher, dist, offline=offline)
+        for raw in attestations:
+            pypi_attestations.Attestation.model_validate(raw).verify(identity, dist, offline=offline)
+    except ImportError as exc:
+        return NOT_CHECKED, f"pypi-attestations is missing part of sigstore ({exc}); upgrade it"
     except TypeError as exc:
         return NOT_CHECKED, f"pypi-attestations could not verify offline ({exc}); upgrade it"
     except Exception as exc:  # noqa: BLE001 - the optional package's errors are reported, never raised
@@ -420,19 +568,24 @@ def check_provenance_doc(doc: Any, filename: str, digest: str, version: str, *, 
         bundles = [(None, [doc])]
     else:
         return _check("attestation", filename, NOT_CHECKED, f"{source} is not a PEP 740 provenance or attestation")
+    bare = not (isinstance(doc, dict) and "attestation_bundles" in doc)
     worst, detail, info = None, "", {}
+    checked: list[Any] = []
     try:
         for publisher, attestations in bundles:
-            if isinstance(publisher, dict) and publisher.get("repository") is not None:
-                info["publisher"] = {key: publisher.get(key) for key in ("kind", "repository", "workflow", "environment")}
-                if not _repo_matches(str(publisher["repository"]), expected_repo):
-                    return _check("attestation", filename, MISMATCH,
-                                  f"publisher is {publisher['repository']}, not {expected_repo}", source=source, **info)
+            if not bare:
+                if isinstance(publisher, dict):
+                    info["publisher"] = {key: publisher.get(key) for key in ("kind", "repository", "workflow",
+                                                                             "environment")}
+                problem = _publisher_problem(publisher, expected_repo)
+                if problem:
+                    return _check("attestation", filename, MISMATCH, problem, source=source, **info)
             for att in attestations if isinstance(attestations, list) else []:
                 one_status, one_detail, one_info = _inspect_attestation(att, filename, digest, version, expected_repo)
                 info.update(one_info)
                 if one_status == MISMATCH:
                     return _check("attestation", filename, MISMATCH, one_detail, source=source, **info)
+                checked.append(att)
                 if worst is None or _RANK[one_status] > _RANK[worst]:
                     worst, detail = one_status, one_detail
     except _Unreadable as exc:
@@ -442,13 +595,15 @@ def check_provenance_doc(doc: Any, filename: str, digest: str, version: str, *, 
                       source=source, **info)
     if worst is None:
         return _check("attestation", filename, NOT_CHECKED, f"{source} holds no attestations", source=source)
-    bare = bundles[0][0] is None
-    full = None if bare else _full_check(doc, filename, digest, offline)
-    if full is not None:
+    full = _full_check(checked, filename, digest, version, expected_repo, offline)
+    if full is None:
+        return _check("attestation", filename, worst, detail, source=source, **info)
+    # The full check only adds the certificate chain and transparency log: it lifts a clean "partial" to "verified"
+    # and never hides a worse result from the identity checks above.
+    if full[0] == VERIFIED and worst == PARTIAL:
+        return _check("attestation", filename, VERIFIED, full[1], source=source, **info)
+    if _RANK[full[0]] >= _RANK[worst]:
         return _check("attestation", filename, full[0], full[1], source=source, **info)
-    if bare:
-        detail = detail.replace(_FULL_CHECK_HINT, "a bare attestation names no publisher, so the full Sigstore "
-                                "check needs the PyPI provenance file")
     return _check("attestation", filename, worst, detail, source=source, **info)
 
 
@@ -482,6 +637,13 @@ def _fetch_provenance(filename: str, version: str) -> tuple[Any | None, str]:
 def check_attestation(path: Path, digest: str, version: str, *, provenance: Path | None, fetch: bool,
                       expected_repo: str) -> dict[str, Any]:
     filename = path.name
+    if fetch:
+        # PyPI's copy is the evidence asked for: a provenance file next to the download never stands in for it.
+        doc, note = _fetch_provenance(filename, version)
+        if doc is None:
+            return _check("attestation", filename, NOT_CHECKED, note)
+        return check_provenance_doc(doc, filename, digest, version, expected_repo=expected_repo, offline=False,
+                                    source=note)
     candidates = [provenance] if provenance is not None else [path.with_name(filename + suffix)
                                                                for suffix in _PROVENANCE_SUFFIXES]
     for candidate in candidates:
@@ -491,16 +653,11 @@ def check_attestation(path: Path, digest: str, version: str, *, provenance: Path
             except _Unreadable as exc:
                 return _check("attestation", filename, NOT_CHECKED, str(exc), source=candidate.name)
             return check_provenance_doc(doc, filename, digest, version, expected_repo=expected_repo,
-                                        offline=not fetch, source=candidate.name)
+                                        offline=True, source=candidate.name)
     if provenance is not None:
         return _check("attestation", filename, NOT_CHECKED, f"{provenance.name} does not exist")
-    if not fetch:
-        return _check("attestation", filename, NOT_CHECKED,
-                      "no PEP 740 provenance next to the file; save it from PyPI or pass --fetch-provenance")
-    doc, note = _fetch_provenance(filename, version)
-    if doc is None:
-        return _check("attestation", filename, NOT_CHECKED, note)
-    return check_provenance_doc(doc, filename, digest, version, expected_repo=expected_repo, offline=False, source=note)
+    return _check("attestation", filename, NOT_CHECKED,
+                  "no PEP 740 provenance next to the file; save it from PyPI or pass --fetch-provenance")
 
 
 # --- whole run ----------------------------------------------------------------------------------------------------
@@ -518,11 +675,17 @@ def _resolve_target(target: Path) -> tuple[Path | None, list[Path], str]:
     return target.parent, [target], ""
 
 
+def authenticated_files(checks: list[dict[str, Any]], artefacts: list[str]) -> list[str]:
+    """Files whose bytes a trusted source vouches for: the signed tag's list, or this project's PyPI attestation."""
+    tags = {row["subject"] for row in checks if row["check"] == "tag" and row["status"] == VERIFIED}
+    attested = {row["subject"] for row in checks if row["check"] == "attestation" and row["status"] == VERIFIED}
+    return [name for name in artefacts if f"v{release_version(name)}" in tags or name in attested]
+
+
 def overall_exit(checks: list[dict[str, Any]], artefacts: list[str], required: Iterable[str]) -> int:
     if any(row["status"] == MISMATCH for row in checks):
         return EXIT_MISMATCH
-    core = {row["subject"]: row["status"] for row in checks if row["check"] == "sha256"}
-    if not artefacts or any(core.get(name) != VERIFIED for name in artefacts):
+    if not artefacts or authenticated_files(checks, artefacts) != artefacts:
         return EXIT_NOT_CHECKED
     for kind in required:
         rows = [row for row in checks if row["check"] == kind]
@@ -552,19 +715,25 @@ def verify_release(
     assert folder is not None
     sums_path = Path(sums) if sums is not None else folder / SUMS_NAME
     sums_map, sums_note = _load_sums(sums_path)
-    digests: dict[str, str] = {}
-    for path in artefacts:
-        digests[path.name] = sha256_file(path)
-        checks.append(_hash_check("sha256", path, digests[path.name], sums_map, sums_note))
+    digests = {path.name: sha256_file(path) for path in artefacts}
     versions = {release_version(path.name) or "" for path in artefacts}
+    # The signed tag first: its file list, once the signature verified, is the trusted source for every hash below.
+    tag_rows: list[dict[str, Any]] = []
+    signed: dict[str, tuple[str, str]] = {}
+    for version in sorted(versions):
+        row, listed = check_tag(version, repo=Path(repo) if repo is not None else None,
+                                allowed_signers=Path(allowed_signers) if allowed_signers is not None else None)
+        mine = {name: digest for name, digest in digests.items() if release_version(name) == version}
+        tag_rows.append(_bind_tag(row, listed, mine))
+        signed.update({name: (digest, f"v{version}") for name, digest in (listed or {}).items()})
+    for path in artefacts:
+        checks.append(_hash_check("sha256", path, digests[path.name], sums_map, sums_note, signed))
     sbom_paths = [Path(sbom)] if sbom is not None else _find_sboms(folder)
     for path in sbom_paths:
-        checks.append(check_sbom(path, sums_map, sums_note, versions))
+        checks.append(check_sbom(path, sums_map, sums_note, versions, signed, digests))
     if not sbom_paths:
         checks.append(_check("sbom", "-", NOT_CHECKED, "no CycloneDX SBOM next to the files; pass --sbom"))
-    for version in sorted(versions):
-        checks.append(check_tag(version, repo=Path(repo) if repo is not None else None,
-                                allowed_signers=Path(allowed_signers) if allowed_signers is not None else None))
+    checks.extend(tag_rows)
     for path in artefacts:
         checks.append(check_attestation(path, digests[path.name], release_version(path.name) or "",
                                         provenance=Path(provenance) if provenance is not None else None,
@@ -581,6 +750,7 @@ def _payload(checks: list[dict[str, Any]], artefacts: list[str], versions: set[s
         "exit_code": code,
         "version": next(iter(versions)) if len(versions) == 1 else sorted(versions) or None,
         "files": artefacts,
+        "authenticated": authenticated_files(checks, artefacts),
         "required": required,
         "checks": checks,
     }
@@ -591,6 +761,9 @@ _LABEL = {VERIFIED: "verified", PARTIAL: "partial", MISMATCH: "MISMATCH", NOT_CH
 
 def render_text(payload: dict[str, Any]) -> str:
     headline = {VERIFIED: "VERIFIED", MISMATCH: "MISMATCH", NOT_CHECKED: "COULD NOT CHECK"}[payload["status"]]
+    hashes = [row["status"] for row in payload["checks"] if row["check"] == "sha256"]
+    if payload["status"] == NOT_CHECKED and hashes and set(hashes) <= {PARTIAL, VERIFIED}:
+        headline = "CONSISTENT, NOT AUTHENTICATED"
     lines = [f"auditex verify: {headline} (exit {payload['exit_code']})"]
     width = max((len(row["subject"]) for row in payload["checks"]), default=0)
     for row in payload["checks"]:

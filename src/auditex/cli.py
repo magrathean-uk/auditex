@@ -242,9 +242,10 @@ def _build_verify_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         prog="auditex verify",
         description=(
-            "Check downloaded Auditex release files: SHA-256 against SHA256SUMS, the CycloneDX SBOM, the signed "
-            "release tag (inside a git checkout) and PEP 740 provenance. Read-only and offline unless "
-            "--fetch-provenance is given. Exit 0 verified, 1 mismatch, 2 could not check."
+            "Check downloaded Auditex release files against the SHA-256 list inside the signed release tag (in a git "
+            "checkout) or this project's PEP 740 provenance; also SHA256SUMS and the CycloneDX SBOM. Read-only and "
+            "offline unless --fetch-provenance is given. Exit 0 verified, 1 mismatch, 2 could not check or not "
+            "authenticated."
         ),
     )
     parser.add_argument("target", help="A downloaded wheel or sdist, or the folder holding them.")
@@ -271,7 +272,8 @@ def _build_verify_parser() -> argparse.ArgumentParser:
         action="append",
         choices=REQUIRABLE,
         default=[],
-        help="Exit 2 unless this check is fully verified; repeatable. SHA-256 is always required.",
+        help="Exit 2 unless this check is fully verified; repeatable. Each wheel and sdist must always be vouched for by the "
+        "signed tag or a verified attestation.",
     )
     parser.add_argument("--json", action="store_true", help="Print the result as JSON.")
     return parser
@@ -1519,6 +1521,9 @@ def main(argv: list[str] | None = None) -> int:
         args = parse_guarded(parser, argv[1:])
         if args.provenance is not None and Path(args.target).is_dir():
             parser.error_prevalidated("--provenance needs a single wheel or sdist as the target, not a folder")
+        if args.provenance is not None and args.fetch_provenance:
+            parser.error_prevalidated("--provenance and --fetch-provenance cannot be combined: --fetch-provenance "
+                                      "checks PyPI's copy, never a local file")
         result = verify_release(
             args.target,
             sums=args.sums,

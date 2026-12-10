@@ -5,9 +5,12 @@ name: publish
 #
 # Until the trusted publisher exists on PyPI (docs/development/runbook.md, "Publication"), the gate job finds that
 # PyPI does not recognise this workflow, writes a notice and the run stops there: nothing is built, attested or
-# uploaded. Once it exists, the build job checks the tag, builds with make dist (wheel, sdist, a CycloneDX SBOM for
-# each and SHA256SUMS), proves two more clean builds are byte-identical, and records GitHub build provenance and SBOM
-# attestations. The publish job then uploads the wheel and sdist with PEP 740 attestations.
+# uploaded; once the repository variable PYPI_PUBLISHER_LIVE is "true" (set when the publisher was added), that answer
+# fails the run instead. Once it exists, the build job checks the tag, builds with make dist (wheel, sdist, a CycloneDX
+# SBOM for each and SHA256SUMS), checks that the release key signed the tag and that the SHA-256 list in its message
+# equals this build, proves two more clean builds give the same SHA256SUMS, and records GitHub build provenance and
+# SBOM attestations. The publish job then uploads the wheel and sdist with PEP 740 attestations. The pypi environment
+# only admits v* tags.
 # Every action is pinned to a full commit SHA; each job gets only the permissions it uses.
 on:
   push:
@@ -35,11 +38,14 @@ jobs:
       ready: ${{ steps.probe.outputs.ready }}
     steps:
       # Exchanges this job's OIDC token at PyPI. 200 means a trusted publisher matches this repository, workflow and
-      # environment. PyPI answers "invalid-publisher" when none does: the run then stops without failing. The token
-      # PyPI mints on success is discarded unread (it expires after 15 minutes); the publish job mints its own.
+      # environment. PyPI answers "invalid-publisher" when none does: the run then stops without failing, unless
+      # PYPI_PUBLISHER_LIVE says the publisher was added (then a lost match is an error). The token PyPI mints on
+      # success is masked and deleted unused (it expires after 15 minutes); the publish job mints its own.
       - name: Ask PyPI whether a trusted publisher matches this workflow
         id: probe
         shell: bash
+        env:
+          PUBLISHER_LIVE: ${{ vars.PYPI_PUBLISHER_LIVE }}
         run: |
           set -euo pipefail
           audience=$(curl -fsS --retry 3 https://pypi.org/_/oidc/audience | python3 -c 'import json, sys; print(json.load(sys.stdin)["audience"])')
@@ -52,11 +58,18 @@ jobs:
             | curl -sS --retry 3 -o "${body}" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @- \
               https://pypi.org/_/oidc/mint-token)
           if [ "${code}" = "200" ]; then
+            minted=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("token", ""))' "${body}" 2>/dev/null || true)
+            if [ -n "${minted}" ]; then echo "::add-mask::${minted}"; fi
+            rm -f "${body}"
             echo "ready=true" >> "${GITHUB_OUTPUT}"
             echo "PyPI trusted publisher found; building and publishing ${GITHUB_REF_NAME}." >> "${GITHUB_STEP_SUMMARY}"
             exit 0
           fi
           errors=$(python3 -c 'import json, sys; print(" ".join(e.get("code", "?") for e in json.load(open(sys.argv[1])).get("errors", [])))' "${body}" 2>/dev/null || true)
+          if [ "${code}" = "422" ] && [ "${errors}" = "invalid-publisher" ] && [ "${PUBLISHER_LIVE:-}" = "true" ]; then
+            echo "::error::PyPI no longer matches this workflow to the trusted publisher although PYPI_PUBLISHER_LIVE is true; check the publisher's repository, workflow and environment"
+            exit 1
+          fi
           if [ "${code}" = "422" ] && [ "${errors}" = "invalid-publisher" ]; then
             echo "ready=false" >> "${GITHUB_OUTPUT}"
             echo "::notice title=Not published::No PyPI trusted publisher matches this workflow yet; nothing was built or uploaded. See docs/development/runbook.md, Publication."
@@ -111,8 +124,14 @@ jobs:
           make dist PYTHON="${RUNNER_TEMP}/builder/bin/python"
           (cd dist && sha256sum --check --strict SHA256SUMS)
           cat dist/SHA256SUMS >> "${GITHUB_STEP_SUMMARY}"
-      - name: Two more clean builds must be byte-identical
-        run: make repro-check PYTHON="${RUNNER_TEMP}/builder/bin/python"
+      # The release key must have signed the tag, and the SHA-256 list in its message must be exactly this build:
+      # that list is what auditex verify checks downloads against.
+      - name: The signed tag lists exactly these files
+        run: python3 scripts/release-tag.py check "${GITHUB_REF_NAME}" --dist dist
+      - name: Two more clean builds must give the same files as dist/
+        run: |
+          set -euo pipefail
+          "${RUNNER_TEMP}/builder/bin/python" scripts/check-reproducible-build.py --expect-sums dist/SHA256SUMS
       - name: Build provenance for every file in SHA256SUMS
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

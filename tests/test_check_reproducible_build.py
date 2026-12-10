@@ -124,3 +124,19 @@ def test_release_files_refuses_missing_and_unexpected_files(tmp_path):
     (tmp_path / 'two' / 'notes.txt').write_text('x')
     with pytest.raises(ValueError, match='unexpected files in the dist folder: notes.txt'):
         repro.release_files(tmp_path / 'two')
+
+
+def test_expect_sums_names_a_build_whose_sums_differ_from_the_published_folder(tmp_path):
+    # Review M20 L2: the two repro builds must also equal the dist/ that the workflow attests and uploads.
+    built = []
+    for name in ('first', 'second'):
+        sums = tmp_path / name / 'clone' / 'dist' / 'SHA256SUMS'
+        sums.parent.mkdir(parents=True)
+        sums.write_text('a' * 64 + '  auditex-1.0.0.tar.gz\n')
+        built.append({'sums': sums})
+    published = tmp_path / 'SHA256SUMS'
+    published.write_text('a' * 64 + '  auditex-1.0.0.tar.gz\n')
+    assert repro.expected_sums_problems(tuple(built), published) == []
+    published.write_text('b' * 64 + '  auditex-1.0.0.tar.gz\n')
+    assert len(repro.expected_sums_problems(tuple(built), published)) == 2
+    assert repro.main(['--expect-sums', str(tmp_path / 'missing')]) == 2

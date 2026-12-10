@@ -6,11 +6,17 @@ Every release can be checked four ways, each independent of the others:
 
 1. **Hashes.** The wheel and sdist on PyPI are byte-identical to what `make dist` builds from the tag, on Linux or
    macOS, so you can rebuild and compare.
-2. **Signed tag.** The tag is signed with the maintainer's SSH key.
+2. **Signed tag.** The tag is signed with the maintainer's SSH key, and in releases after 2.6.0 its message carries the SHA-256 of
+   the wheel, the sdist and both SBOMs, so the signature vouches for the file bytes.
 3. **SBOM.** `make dist` writes a CycloneDX 1.6 SBOM for the wheel and for the sdist, and `SHA256SUMS` over all four
    files.
 4. **Attestations.** Releases published by the `publish` workflow carry PEP 740 attestations on PyPI and GitHub
    build-provenance and SBOM attestations, all signed through Sigstore by that workflow.
+
+`auditex verify` runs the checks below that need no rebuild in one command, including a PyPI download checked against
+the list in the signed tag: see [Verify Command](../reference/verify-command.md#verify-a-pypi-download). A
+`SHA256SUMS` file obtained next to the download proves nothing by itself; trust a hash only from the signed tag, a
+rebuild from that tag, or an attestation from this project's Trusted Publisher.
 
 Set the version once for the commands below:
 
@@ -48,6 +54,19 @@ git -c gpg.ssh.allowedSignersFile=../auditex-allowed-signers tag -v "v$v"
 The output must include `Good "git" signature`, followed by the ED25519 fingerprint
 `SHA256:mJ3ux0ijg8cGLHuLbdvZcYcTmhfchnTe1AWzE0XD6pQ`. The same key signs the commits on `main`
 (`git -c gpg.ssh.allowedSignersFile=../auditex-allowed-signers log --show-signature -1 "v$v"`).
+
+In releases after 2.6.0 the tag message lists the release files between `-----BEGIN AUDITEX SHA256SUMS-----` and
+`-----END AUDITEX SHA256SUMS-----`. Check the downloads against that signed list:
+
+```sh
+git cat-file tag "v$v" | sed -n '/^-----BEGIN AUDITEX SHA256SUMS-----$/,/^-----END AUDITEX SHA256SUMS-----$/p' \
+  | sed '1d;$d' > ../auditex-signed-sums
+cd ../"auditex-$v-pypi"
+sha256sum --ignore-missing -c ../auditex-signed-sums   # macOS: shasum -a 256 --ignore-missing -c ...
+cd ../"auditex-$v-source"
+```
+
+Both the wheel and the sdist must print `OK`.
 
 ## 3. Rebuild and compare the hashes
 
