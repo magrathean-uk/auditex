@@ -114,3 +114,11 @@ traceback) all replay clean on the batch 6 branch.
 - The oracles found more than the exception checks: the bundle's own validation, the AI-safe key scan and the strict JSON
   and CSV checks turned up the privacy and wrong-output bugs; plain exceptions were mostly robustness.
 - Replaying every stored input on Linux matters: the `ENAMETOOLONG` group reproduces only on CPython 3.11 to 3.13.
+
+## M19 red-team results (December 2026)
+
+The attack loops that ran after this campaign are in the security model,
+[Adversarial testing results](../reference/security-privacy.md#adversarial-testing-results): MCP prompt-injection round 8
+(Mistral 0 and Qwen 1 confirmed of 936 planted strings each, 88 of 1,024 strings unreached, about 15.9 GPU-hours) and
+the local-answer attack loop round 4 (0 tricks; 43.26 GPU-hours over its four rounds). The one round-8 trick, a fake
+tool result in a Google group name, led to fencing every MCP tenant string as `⟦tenant data: …⟧`.
