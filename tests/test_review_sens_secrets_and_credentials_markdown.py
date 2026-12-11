@@ -105,3 +105,14 @@ def test_customer_pack_readme_and_handoff_render_hostile_tenant_name_literally(t
     assert "Forged heading" in readme, "the planted name must reach the README for this test to mean anything"
     for path in sorted(target.rglob("*.md")):
         _assert_literal(path.read_text(encoding="utf-8"), str(path.relative_to(target)))
+
+
+def test_markdown_inline_shows_entity_shaped_text_literally() -> None:
+    from auditex.reporting import markdown_inline
+
+    # Tenant text that already looks like an entity must render as typed, not as the character it names.
+    assert markdown_inline("&lt;b&gt;") == "&amp;lt;b&amp;gt;"
+    assert markdown_inline("&#60;x &#x3C;y") == "&amp;#60;x &amp;#x3C;y"
+    # A bare ampersand renders literally already and stays readable.
+    assert markdown_inline("AT&T & Co") == "AT&T & Co"
+    assert markdown_inline("<b>") == "&lt;b>"
