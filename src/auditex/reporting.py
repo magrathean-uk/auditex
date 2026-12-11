@@ -3526,8 +3526,13 @@ def markdown_inline(value: Any) -> str:
 
 def _markdown_literal(text: str) -> str:
     """Markdown escaping only, for text ``display_text`` has already made visible (escaping it twice would double
-    the ``<U+003C>`` of a literal marker)."""
-    return _MARKDOWN_INLINE_SPECIAL.sub(lambda match: "\\" + match[0], text.strip()).replace("<", "&lt;")
+    the ``<U+003C>`` of a literal marker). An ``&`` that starts an entity is escaped so the text shows as typed; a bare
+    ``&`` already renders literally and stays readable."""
+    escaped = _MARKDOWN_ENTITY_START.sub("&amp;", _MARKDOWN_INLINE_SPECIAL.sub(lambda match: "\\" + match[0], text.strip()))
+    return escaped.replace("<", "&lt;")
+
+
+_MARKDOWN_ENTITY_START = re.compile(r"&(?=#?[A-Za-z0-9]+;)")
 
 
 def _markdown_cell(value: Any) -> str:

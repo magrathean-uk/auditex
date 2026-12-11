@@ -1454,3 +1454,11 @@ def test_validation_still_accepts_a_bundle_recorded_with_a_removed_auth_mode(old
     assert manifest["mode"] == auth_context["auth_mode"] == old_mode
     assert json.loads((run_dir / "validation.json").read_text(encoding="utf-8"))["valid"] is True
     assert build_validation_report(run_dir=run_dir, read_only=True)["valid"] is True
+
+
+@pytest.mark.parametrize("payload", [[1, 2], "not a dict", 5, None])
+def test_offline_sample_that_is_not_an_object_fails_cleanly(tmp_path: Path, payload: object) -> None:
+    sample_path = tmp_path / "sample.json"
+    sample_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert cli.run_offline(sample_path, tmp_path / "out", "contoso", "run1") == 2
+    assert not (tmp_path / "out").exists()

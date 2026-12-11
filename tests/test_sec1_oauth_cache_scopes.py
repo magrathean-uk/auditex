@@ -873,7 +873,9 @@ def test_a_secret_write_never_replaces_a_lock_or_marker(tmp_path: Path, name: st
 @pytest.mark.parametrize(
     ("name", "reserved"),
     [(".token.json.lock", True), (".token.json.unverified", True), ("token.json", False), ("token.lock", False),
-     (".token.json", False), ("token.json.unverified", False)],
+     (".token.json", False), ("token.json.unverified", False),
+     # macOS and Windows names are case-insensitive: these alias token.json's lock and marker there.
+     (".token.json.LOCK", True), (".token.json.Unverified", True)],
 )
 def test_reserved_secret_names(name: str, reserved: bool) -> None:
     assert secret_hygiene.reserved_secret_name(name) is reserved
