@@ -1,4 +1,4 @@
 # Optional fuzz engine, not part of the main install: pip install -r fuzz/requirements.txt
 # 3.0.0 ships manylinux x86_64 wheels for CPython 3.11 to 3.13 and a source distribution (aarch64 builds from source with clang).
 # 3.1.0 has x86_64 wheels for 3.12 to 3.14 only and no source distribution, so it is not pinned here.
-atheris==3.0.0
+atheris==3.1.0
