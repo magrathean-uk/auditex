@@ -5,7 +5,7 @@ All notable changes to Auditex are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The run-bundle contract has its own
 date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`).
 
-## [2.7.0] - YYYY-MM-DD
+## [2.7.0] - 2026-12-11
 
 2.7.0 is the final planned release of Auditex. It stays on PyPI and in this repository, and security reports are still
 read at the contact address in `.github/SECURITY.md`.
@@ -36,6 +36,14 @@ read at the contact address in `.github/SECURITY.md`.
 - Documentation reviewed for the final release: README, security policy, legal notices, guides and references brought
   in line with what ships; the security model gains a release integrity section.
 
+### Fixed
+
+- `azure-tenant-audit --offline --sample` with a file that is not a JSON object now stops with exit code 2 before it
+  creates a run folder; it used to crash after.
+- Secret lock and marker file names are refused regardless of case, so on case-insensitive filesystems (macOS,
+  Windows) a secret path can no longer share a name with another file's lock or marker.
+- Markdown output escapes an entity-shaped `&` in tenant text, so `&lt;b&gt;` is shown as written, not as `<b>`.
+
 ### Security
 
 - **MCP tenant text is fenced where it sits.** Every non-empty tenant string at a `tenant_text_paths` pointer reaches
@@ -58,6 +66,9 @@ read at the contact address in `.github/SECURITY.md`.
   summarised with it in `docs/reference/security-privacy.md` (Adversarial testing results).
 - **Local answer attack loop, round 4 (2.6.0 code).** 2,048 hostile tenant strings against four local models: complete,
   0 tricks.
+- **Bug hunt.** A 6-node Isambard-AI campaign generated 35,217 candidate tests against the 2.7.0 code; the 493 the
+  model judge kept were each reproduced and reviewed by hand: 3 real defects (fixed above with regression tests), 474
+  wrong tests, 15 design choices, 1 duplicate.
 
 ## [2.6.0] - 2026-12-09
 
