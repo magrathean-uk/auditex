@@ -400,6 +400,9 @@ def run_offline(
     except (ValueError, OSError):
         LOG.error("Unable to load sample bundle.")
         return 2
+    if not isinstance(sample, dict):
+        LOG.error("Sample bundle must be a JSON object.")
+        return 2
     writer = AuditWriter(out, tenant_name=tenant_name, run_name=run_name)
     # The replayed tenant text enters the run here: each lone UTF-16 surrogate becomes U+FFFD, counted for the summary.
     sample = writer.valid_text(sample)
