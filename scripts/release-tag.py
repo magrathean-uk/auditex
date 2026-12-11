@@ -79,7 +79,7 @@ def read_dist(dist: Path, version: str, head: str | None = None) -> str:
     if head is not None:
         for name in expected:
             if name.endswith(".cdx.json"):
-                properties = json.loads((dist / name).read_text(encoding="utf-8"))["metadata"].get("properties", [])
+                properties = json.loads((dist / name).read_text(encoding="utf-8"))["metadata"]["component"].get("properties", [])
                 commits = {item.get("value") for item in properties if item.get("name") == "auditex:git-commit"}
                 if commits != {head}:
                     raise ReleaseTagError(f"{name} was built from {', '.join(sorted(map(str, commits))) or 'no commit'}"

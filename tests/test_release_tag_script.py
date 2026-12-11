@@ -34,8 +34,9 @@ def _dist(folder: Path, commit: str, *, version: str = VERSION) -> Path:
         digest = hashlib.sha256((folder / name).read_bytes()).hexdigest()
         doc = {"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {
             "component": {"type": "library", "name": "auditex", "version": version,
-                          "hashes": [{"alg": "SHA-256", "content": digest}]},
-            "properties": [{"name": "auditex:git-commit", "value": commit}]}}
+                          "hashes": [{"alg": "SHA-256", "content": digest}],
+                          # Where scripts/generate-release-sbom.py writes it: on the component, not on metadata.
+                          "properties": [{"name": "auditex:git-commit", "value": commit}]}}}
         (folder / f"{name}.cdx.json").write_text(json.dumps(doc), encoding="utf-8")
     names = sorted(path.name for path in folder.iterdir())
     (folder / "SHA256SUMS").write_text(
