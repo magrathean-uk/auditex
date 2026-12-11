@@ -470,9 +470,11 @@ def reserved_secret_name(name: str) -> bool:
     ``.<name>.unverified``).
 
     A secret file given such a name could be replaced onto, or be replaced by, another file's held lock or its marker,
-    so it is refused as a secret file path.
+    so it is refused as a secret file path. The match ignores case: on macOS and Windows ``.<name>.LOCK`` is the same
+    entry as the lock.
     """
-    return name.startswith(".") and (name.endswith(".lock") or name.endswith(".unverified"))
+    folded = name.casefold()
+    return folded.startswith(".") and (folded.endswith(".lock") or folded.endswith(".unverified"))
 
 
 def mark_secret_unverified(path: str | Path) -> None:
