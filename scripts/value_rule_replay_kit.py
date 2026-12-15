@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import lzma
 import shutil
 import subprocess
 from pathlib import Path
+
+from azure_tenant_audit.argument_parser import build_argument_parser
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/value-rules"
@@ -109,7 +110,7 @@ def freeze_oracle(opa: Path, scubagear: Path) -> bytes:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = build_argument_parser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("build").add_argument("destination", type=Path)
     commands.add_parser("verify").add_argument("destination", type=Path)

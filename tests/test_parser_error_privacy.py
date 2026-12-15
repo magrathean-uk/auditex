@@ -83,6 +83,7 @@ SCRIPT_BUILDERS = [
     ("scuba-upstream-fetch.py", "main"),
     ("scuba_parity/goggles_driver.py", "main"),
     ("generate-mcp-special-tokens.py", "main"),
+    ("value_rule_replay_kit.py", "main"),
 ]
 
 
