@@ -179,9 +179,9 @@ profiles and the `full` preset; `--exclude dns_posture` omits it (see
 lookups and OpenID discovery are described in the [privacy model](../reference/security-privacy.md).
 
 The value-rule test vectors live in `tests/fixtures/value-rules/` (constructed rows with vector ids and origins;
-see [provenance](../provenance/provenance.md)). `AUDITEX_TEST_VALUE_RULE_VECTORS_V391=<kit vectors.jsonl>`
-replays a full source file, and `AUDITEX_TEST_OPA` with `AUDITEX_TEST_SCUBAGEAR` enable pinned offline Rego
-replay.
+see [provenance](../provenance/provenance.md)). `make value-rule-acceptance` replays the pinned Microsoft 365 kit,
+including recorded ScubaGear labels for fresh synthetic exports. The [runbook](../development/runbook.md#acceptance-replays)
+gives commands for saving the kit and reproducing those labels with pinned offline Rego.
 
 ## The retired model layer
 

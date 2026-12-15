@@ -5,14 +5,20 @@ VENV ?= .venv
 test:
 	$(PYTHON) -m pytest
 
-# Full acceptance replays: the v3.9.1 vectors replay, then the explainer acceptance jobs, serially.
-# The replay never skips silently: the kit variable must name an existing file.
+.PHONY: value-rule-acceptance
+value-rule-acceptance:
+	@if [ -z "$$AUDITEX_REPLAY_KIT" ] && [ -n "$$AUDITEX_TEST_VALUE_RULE_VECTORS_V391" ]; then \
+		test -f "$$AUDITEX_TEST_VALUE_RULE_VECTORS_V391" || { echo "make value-rule-acceptance: AUDITEX_TEST_VALUE_RULE_VECTORS_V391 names a missing file: $$AUDITEX_TEST_VALUE_RULE_VECTORS_V391" >&2; exit 2; }; \
+		$(PYTHON) -m pytest tests/test_value_rules_replay.py -m value_rule_acceptance -p no:cacheprovider -q -s -o addopts= && \
+		$(PYTHON) -m pytest tests/test_value_rules_contract.py -p no:cacheprovider -q -s -o addopts=; \
+	else \
+		$(PYTHON) -m pytest tests/test_value_rule_replay_kit.py -m value_rule_acceptance -p no:cacheprovider -q -s -o addopts= && \
+		$(PYTHON) -m pytest tests/test_value_rules_contract.py -k 'not test_all_external_final_vectors_have_valid_contracts' -p no:cacheprovider -q -s -o addopts=; \
+	fi
+
+# Run the rule and explainer acceptance jobs serially.
 .PHONY: acceptance
-acceptance:
-	@test -n "$$AUDITEX_TEST_VALUE_RULE_VECTORS_V391" || { echo "make acceptance: AUDITEX_TEST_VALUE_RULE_VECTORS_V391 is unset; point it at the replay kit vectors.jsonl" >&2; exit 2; }
-	@test -f "$$AUDITEX_TEST_VALUE_RULE_VECTORS_V391" || { echo "make acceptance: AUDITEX_TEST_VALUE_RULE_VECTORS_V391 names a missing file: $$AUDITEX_TEST_VALUE_RULE_VECTORS_V391" >&2; exit 2; }
-	$(PYTHON) -m pytest tests/test_value_rules_replay.py -m value_rule_acceptance -p no:cacheprovider -q -s -o addopts=
-	$(PYTHON) -m pytest tests/test_value_rules_contract.py -p no:cacheprovider -q -s -o addopts=
+acceptance: value-rule-acceptance
 	for chunk in 00 01 02 03; do \
 		PYTHONPATH="$$PWD/src" perl -e 'alarm 300; exec @ARGV' $(PYTHON) -B -I -m pytest tests/explainer_checks/test_mutation.py -m explainer_acceptance -k "chunk-$$chunk" -p no:cacheprovider -q -s -o addopts= || exit 1; \
 	done
@@ -204,7 +210,7 @@ SMOKE_SEED_PSEUDONYM_KEY = $(PYTHON) -c 'import hashlib, os, sys; run = os.path.
 # Bind the engine targets to this checkout: a shared editable install may point at another checkout (a worktree would
 # otherwise test main's code). source-roots prints the resolved roots so the smoke log shows what it ran.
 SOURCE_ROOTS_PYTHONPATH = $(CURDIR)/src$(if $(PYTHONPATH),:$(PYTHONPATH))
-test acceptance release-check sample contract-smoke source-roots: export PYTHONPATH := $(SOURCE_ROOTS_PYTHONPATH)
+test acceptance value-rule-acceptance release-check sample contract-smoke source-roots: export PYTHONPATH := $(SOURCE_ROOTS_PYTHONPATH)
 
 .PHONY: source-roots
 source-roots:

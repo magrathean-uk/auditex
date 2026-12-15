@@ -84,6 +84,12 @@ cases whose labels are the deterministic output of CISA's ScubaGear policy engin
   origin metadata; manifests record source and compressed hashes, policy/cell counts
   and row origins. Fixture builders preserve those boundaries and replace the two
   v2 Power BI licence texts with the current constant wording.
+  The release replay kit also contains 24 synthetic Microsoft 365 exports from seed `207391`, generated with the
+  repository's parity renderer and the published v3.9.1 sample pool. The frozen reference verdicts are outputs of
+  the same pinned ScubaGear commit and OPA version above, evaluated with the clock fixed at noon UTC on 15 December
+  2026. `tests/fixtures/value-rules/replay-kit-v1.json` pins these exports, verdicts, the retained citation overrides,
+  the documented divergence table and the replay's source fixtures. The fixture sample and staged inputs overlap.
+  See the [replay commands](../development/runbook.md#acceptance-replays).
 - The `policy` evidence object quotes up to 600 characters of baseline text per policy. CISA states
   that parts of those baselines are adapted from Microsoft documentation under CC BY 4.0, so a
   dataset that keeps `baseline_text` must carry attribution to Microsoft and CISA for that prose;
