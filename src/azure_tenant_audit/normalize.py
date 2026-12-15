@@ -45,6 +45,7 @@ from .data_minimisation import (
 from .detection_coverage import build_detection_signals
 from .directory_relationships import normalize_directory_relationships
 from .distinct_records import (
+    canonical_text,
     collapse_repeated_rows,
     conflicting_rows_issue,
     distinct_record_keys,
@@ -131,6 +132,38 @@ _PROVIDER_ID_READS = frozenset({
 })
 
 
+# Provider-id reads whose raw rows feed an artefact directly (privileged_roles reads the whole role definition), so two
+# rows of one id that differ in any field are a conflict whatever the records keep.
+_RAW_ROW_READS = frozenset({("identity", "roleDefinitions")})
+
+
+def _row_content(row: dict[str, Any]) -> str:
+    """A raw row without its annotations (``@odata.type`` and the like): no record keeps them."""
+    return canonical_text({key: value for key, value in row.items() if not str(key).startswith("@")})
+
+
+def _conflicting_row_counts(rows: list[dict[str, Any]], field: str = "id") -> dict[str, int]:
+    """Per provider id held by two or more rows of different content, how many different rows hold it."""
+    contents: dict[str, set[str]] = {}
+    for row in rows:
+        value = row.get(field)
+        if isinstance(value, str) and value:
+            contents.setdefault(value, set()).add(_row_content(row))
+    return {value: len(held) for value, held in contents.items() if len(held) > 1}
+
+
+def _conflict_issue(counts: dict[str, int], field: str = "id") -> dict[str, Any] | None:
+    """The ``conflicting_rows`` issue for ``counts`` (id -> number of conflicting rows), or ``None`` without one."""
+    if not counts:
+        return None
+    return {
+        "code": "conflicting_rows",
+        "field": field,
+        "conflicting_ids": len(counts),
+        "conflicting_rows": sum(counts.values()),
+    }
+
+
 def _earliest_signins(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
     """Two conflicting sign-in activity rows of one user: each sign-in time read as the earlier of the two.
 
@@ -179,6 +212,36 @@ class _NormalizationSources:
         for row in _latest_endpoint_coverage(coverage_rows):
             self.coverage[(str(row.get("collector") or ""), str(row.get("name") or ""))].append(row)
         self.reports: dict[str, dict[str, Any]] = {}
+        # Provider-id reads: the raw rows sharing an id (id -> distinct row count), and the ``conflicting_rows`` issue
+        # as counted on the built records once they exist (``None``: no conflict is left).
+        self.raw_conflicts: dict[str, dict[str, int]] = {}
+        self.settled_conflicts: dict[str, dict[str, Any] | None] = {}
+
+    def settle_conflicts(self, records_by_section: dict[str, list[dict[str, Any]]]) -> None:
+        """Count each read's conflicting ids on the records built from its rows (M365-SUBJECT-DEDUPE).
+
+        Two rows of one id that differ only in what no record keeps (an annotation, a field the normaliser never reads)
+        build one record, so they are a repeat, not a conflict. An id counts when it holds two or more distinct records.
+        An id with no record of its read (a section this cannot see) keeps its raw row count.
+        """
+        held: Counter[tuple[str, str]] = Counter()
+        for records in records_by_section.values():
+            for record in records:
+                if record.get("source") in self.raw_conflicts:
+                    held[(str(record["source"]), str(record.get("id")))] += 1
+        for source, raw in self.raw_conflicts.items():
+            counts = {value: (held[(source, value)] or count) for value, count in raw.items()}
+            issue = _conflict_issue({value: count for value, count in counts.items() if count > 1})
+            self.settled_conflicts[source] = issue
+            report = self.reports.get(source)
+            if report is None:
+                continue
+            issues = [item for item in report["issues"] if item.get("code") != "conflicting_rows"]
+            if issue:
+                issues.append(issue)
+            report["issues"] = issues
+            report["complete"] = not issues
+            report["status"] = "partial" if issues else "complete"
 
     @staticmethod
     def is_endpoint(section: Any) -> bool:
@@ -220,8 +283,20 @@ class _NormalizationSources:
             or any(not all(isinstance(row.get(field), str) and row[field] for field in ("user_id", "rule_id")) for row in rows)
         ):
             issues.append({"code": "incomplete_inbox_rules"})
-        if (collector, key) in _PROVIDER_ID_READS:
+        name = source_name or key
+        source = f"{collector}.{name}"
+        settled = source in self.settled_conflicts
+        if (collector, key) in _RAW_ROW_READS:
+            # The artefact built from these rows reads every field, so any difference between rows of one id is a
+            # conflict (not settled on the records, which keep only a few fields).
             conflict = conflicting_rows_issue(rows)
+            if conflict:
+                issues.append(conflict)
+        elif (collector, key) in _PROVIDER_ID_READS:
+            raw_conflicts = _conflicting_row_counts(rows)
+            self.raw_conflicts[source] = raw_conflicts
+            # Once the records are built the conflict is counted on them (``settle_conflicts``): that count is kept.
+            conflict = self.settled_conflicts[source] if settled else _conflict_issue(raw_conflicts)
             if conflict:
                 issues.append(conflict)
 
@@ -247,13 +322,15 @@ class _NormalizationSources:
                 truncation_reason = coverage[0].get("truncation_reason")
             truncation_reason = str(truncation_reason or (REASON_OPERATOR_LIMIT if limit else REASON_UNKNOWN))
         source_failed = bool(section.get("error")) or any(row.get("status") == "failed" for row in coverage)
-        name = source_name or key
-        source = f"{collector}.{name}"
         previous = self.reports.get(source)
         if previous:
             if previous["record_count"] != len(rows):
                 issues.append({"code": "inconsistent_endpoint_read"})
-            issues.extend(issue for issue in previous["issues"] if issue not in issues)
+            issues.extend(
+                issue
+                for issue in previous["issues"]
+                if issue not in issues and not (settled and issue.get("code") == "conflicting_rows")
+            )
         self.reports[source] = {
             "key": f"normalization:{source}",
             "collector": collector,
@@ -3558,6 +3635,8 @@ def build_normalized_snapshot(
     records_by_section = {
         name: distinct_record_keys(name, records, qualify_id=False) for name, records in records_by_section.items()
     }
+    # A conflict is counted on the records now built, so rows that build one record are not two conflicts.
+    sources.settle_conflicts(records_by_section)
     users = records_by_section["users"]
     groups = records_by_section["groups"]
     service_principals = records_by_section["service_principals"]

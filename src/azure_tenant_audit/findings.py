@@ -1105,6 +1105,23 @@ def _by_record_key(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(records, key=lambda record: str(record.get("key") or ""))
 
 
+def _one_finding_per_id(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``findings`` with one per id: the first is kept and cites the evidence of every other that shares its id.
+
+    Conflicting rows of one subject (M365-SUBJECT-DEDUPE) each raise the same finding id; the subject is at risk once, so
+    the finding is raised once and its evidence cites every row that raised it. Distinct ids are untouched.
+    """
+    kept: dict[str, dict[str, Any]] = {}
+    for finding in findings:
+        held = kept.get(str(finding.get("id")))
+        if held is None:
+            kept[str(finding.get("id"))] = finding
+            continue
+        refs = held["evidence_refs"]
+        refs.extend(ref for ref in finding.get("evidence_refs") or [] if ref not in refs)
+    return list(kept.values())
+
+
 def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     """Global Administrator findings over the effective administrator set.
 
@@ -1369,11 +1386,7 @@ def _build_service_principal_role_findings(normalized_snapshot: dict[str, Any]) 
     includes it. Baseline alignment reads the rule ``not_assessed`` when the set is ``unknown``.
     """
     _summary, rows = _effective_admins(normalized_snapshot)
-    service_principals = {
-        str(item.get("id")).lower(): item
-        for item in ((normalized_snapshot.get("service_principals") or {}).get("records") or [])
-        if item.get("id")
-    }
+    service_principals = rows_by_id((normalized_snapshot.get("service_principals") or {}).get("records") or [])
     findings: list[dict[str, Any]] = []
     for row in sorted(rows, key=lambda item: str(item.get("principal_id") or "")):
         if row.get("principal_type") != "service_principal" or not row.get("principal_id"):
@@ -1384,7 +1397,10 @@ def _build_service_principal_role_findings(normalized_snapshot: dict[str, Any]) 
         if not held:
             continue
         principal_id = str(row["principal_id"])
-        record = service_principals.get(principal_id.lower()) or {}
+        # Conflicting rows of one service principal are one subject: the first by record key supplies the facts and
+        # the evidence cites every row (M365-SUBJECT-DEDUPE).
+        records = _by_record_key(service_principals.get(principal_id.lower()) or [])
+        record = records[0] if records else {}
         roles = [
             {
                 "role": _SERVICE_PRINCIPAL_TENANT_ROLES[str(role["role_definition_id"]).lower()],
@@ -1414,7 +1430,7 @@ def _build_service_principal_role_findings(normalized_snapshot: dict[str, Any]) 
                     "returned_value": {"principal_id": principal_id, "roles": roles},
                     "evidence_refs": [
                         *_admin_row_refs(row, held),
-                        *(_normalized_evidence_refs("service_principals", record, "identity") if record else []),
+                        *(ref for item in records for ref in _normalized_evidence_refs("service_principals", item, "identity")),
                     ],
                     **_metadata_for("identity.service_principal_privileged_role"),
                 }
@@ -1468,9 +1484,17 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
     privileged_roles = _privileged_roles_for_mfa(normalized_snapshot)
     admin_rows = {str(row["principal_id"]).lower(): row for row in _counted_admin_rows(normalized_snapshot)}
     findings: list[dict[str, Any]] = []
-    for registration in ((normalized_snapshot.get("auth_method_registration_objects") or {}).get("records") or []):
-        if registration.get("is_mfa_registered") is not False:
+    # One finding per subject: conflicting registration rows of one member are one member, whatever their order, so
+    # the subject is raised once when any of its rows shows MFA unregistered (M365-SUBJECT-DEDUPE).
+    registrations_of: dict[str, list[dict[str, Any]]] = {}
+    for position, row in enumerate((normalized_snapshot.get("auth_method_registration_objects") or {}).get("records") or []):
+        subject = str(row.get("id") or "").lower() or str(row.get("user_principal_name") or "").lower() or f"#{position}"
+        registrations_of.setdefault(subject, []).append(row)
+    for subject_rows in registrations_of.values():
+        unregistered = _by_record_key(row for row in subject_rows if row.get("is_mfa_registered") is False)
+        if not unregistered:
             continue
+        registration = unregistered[0]
         reg_id = str(registration.get("id") or "").lower()
         upn = str(registration.get("user_principal_name") or "").lower()
         user_rows = users_by_id.get(reg_id) or users_by_upn.get(upn) or []
@@ -1483,13 +1507,18 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
         affected = (user or {}).get("principal_name") or registration.get("user_principal_name") or registration.get("id")
         roles = privileged_roles.get(str((user or {}).get("id") or reg_id).lower()) or privileged_roles.get(reg_id) or []
         admin_row = admin_rows.get(str((user or {}).get("id") or reg_id).lower()) or admin_rows.get(reg_id)
-        registration_refs = _normalized_evidence_refs("auth_method_registration_objects", registration, "auth_methods")
+        registration_refs = [
+            ref
+            for row in unregistered
+            for ref in _normalized_evidence_refs("auth_method_registration_objects", row, "auth_methods")
+        ]
         # Privileged accounts are reported whatever their user type. A guest administrator's MFA may be
         # satisfied in the home tenant, but that is for the reviewer to confirm, not for the rule to assume.
-        if roles or registration.get("is_admin") is True:
+        reported_admin = any(row.get("is_admin") is True for row in unregistered)
+        if roles or reported_admin:
             identified_by = [name for name, present in (
                 ("directory_role", bool(roles)),
-                ("registration_report_is_admin", registration.get("is_admin") is True),
+                ("registration_report_is_admin", reported_admin),
             ) if present]
             role_rows = [
                 {key: entry[key] for key in ("role", "assignment", "group_id") if entry.get(key)} for entry in roles
@@ -1517,9 +1546,11 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
                 )
             )
             continue
-        user_types = {
-            str(row.get("user_type") or registration.get("user_type") or "").lower() for row in user_rows or [{}]
-        }
+        registration_types = {str(row.get("user_type") or "").lower() for row in unregistered}
+        user_types: set[str] = set()
+        for row in user_rows or [{}]:
+            own_type = str(row.get("user_type") or "").lower()
+            user_types.update({own_type} if own_type else registration_types)
         if all(user_type and user_type != "member" for user_type in user_types):
             continue
         findings.append(
@@ -2093,18 +2124,35 @@ def _is_stale_enabled_user(user: dict[str, Any], *, days: int = _STALE_ACCOUNT_D
     return _is_stale_timestamp(last_success, days=days)
 
 
+def _users_by_subject(users: Iterable[Any]) -> list[list[dict[str, Any]]]:
+    """User records grouped by account id (case-folded) in order of first appearance, each group ordered by record key.
+
+    Conflicting rows of one id are one subject (M365-SUBJECT-DEDUPE); a record with no id is a subject of its own. A
+    tenant with no conflict has one row per group and the same order as the records.
+    """
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for position, user in enumerate(users):
+        if isinstance(user, dict):
+            groups.setdefault(str(user.get("id") or "").lower() or f"#{position}", []).append(user)
+    return [_by_record_key(rows) if len(rows) > 1 else rows for rows in groups.values()]
+
+
 def _build_stale_account_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     users = (normalized_snapshot.get("users") or {}).get("records") or []
     privileged = _privileged_role_names_by_principal(normalized_snapshot)
     admin_rows = {str(row["principal_id"]).lower(): row for row in _counted_admin_rows(normalized_snapshot)}
     findings: list[dict[str, Any]] = []
-    for user in users:
-        if not isinstance(user, dict) or not _is_stale_enabled_user(user):
-            continue
-        user_id = str(user.get("id") or "")
-        if _is_guest(user) and user_id.lower() not in privileged:
+    for user_rows in _users_by_subject(users):
+        # One finding per account: conflicting rows of one id are one account, raised when any of them is stale.
+        user_id = str(user_rows[0].get("id") or "")
+        stale_rows = [
+            row for row in user_rows
+            if _is_stale_enabled_user(row) and not (_is_guest(row) and user_id.lower() not in privileged)
             # A stale guest is reported once, by identity.stale_guest, against its own threshold.
+        ]
+        if not stale_rows:
             continue
+        user = stale_rows[0]
         affected = user.get("principal_name") or user_id
         evidence = {
             "enabled": user.get("enabled"),
@@ -2114,7 +2162,7 @@ def _build_stale_account_findings(normalized_snapshot: dict[str, Any]) -> list[d
             "user_type": user.get("user_type"),
             "threshold_days": _STALE_ACCOUNT_DAYS,
         }
-        evidence_refs = _normalized_evidence_refs("users", user, "identity")
+        evidence_refs = [ref for row in user_rows for ref in _normalized_evidence_refs("users", row, "identity")]
         roles = privileged.get(user_id.lower())
         if roles:
             evidence_refs = [*evidence_refs, *_admin_row_refs(admin_rows[user_id.lower()])]
@@ -2194,12 +2242,15 @@ def _build_guest_findings(normalized_snapshot: dict[str, Any], *, stale_days: in
     """
     findings: list[dict[str, Any]] = []
     admin_rows = {str(row["principal_id"]).lower(): row for row in _counted_admin_rows(normalized_snapshot)}
-    for user in ((normalized_snapshot.get("users") or {}).get("records") or []):
-        if not isinstance(user, dict) or not _is_guest(user) or str(user.get("id") or "").lower() in admin_rows:
+    for user_rows in _users_by_subject((normalized_snapshot.get("users") or {}).get("records") or []):
+        # One finding per guest: conflicting rows of one id are one account, raised when any guest row is stale.
+        if str(user_rows[0].get("id") or "").lower() in admin_rows:
             # A guest that is also privileged is reported by identity.privileged_stale_account.
             continue
-        if not _is_stale_enabled_user(user, days=stale_days):
+        stale_rows = [row for row in user_rows if _is_guest(row) and _is_stale_enabled_user(row, days=stale_days)]
+        if not stale_rows:
             continue
+        user = stale_rows[0]
         user_id = str(user.get("id") or "")
         findings.append(
             _finalize_finding(
@@ -2221,7 +2272,7 @@ def _build_guest_findings(normalized_snapshot: dict[str, Any], *, stale_days: in
                         "threshold_days": stale_days,
                     },
                     "returned_value": user.get("last_successful_signin_at"),
-                    "evidence_refs": _normalized_evidence_refs("users", user, "identity"),
+                    "evidence_refs": [ref for row in user_rows for ref in _normalized_evidence_refs("users", row, "identity")],
                     **{
                         **_metadata_for("identity.stale_guest"),
                         "expected_value": f"Guest accounts have signed in within {stale_days} days or are removed.",
@@ -3759,8 +3810,19 @@ def _normalized_findings(
     app_credential_records = (
         (normalized_snapshot.get("application_credential_objects") or {}).get("records") or []
     )
-    for item in app_credential_records:
-        findings.extend(_build_app_credential_findings(item))
+    # One set of findings per application: conflicting rows of one application id are one application, so the finding a
+    # row raises is raised once and cites every row that raised it (M365-SUBJECT-DEDUPE).
+    applications_of: dict[str, list[dict[str, Any]]] = {}
+    for position, item in enumerate(app_credential_records):
+        if isinstance(item, dict):
+            applications_of.setdefault(str(item.get("id") or "").strip().lower() or f"#{position}", []).append(item)
+    for application_rows in applications_of.values():
+        built = [
+            finding
+            for item in (_by_record_key(application_rows) if len(application_rows) > 1 else application_rows)
+            for finding in _build_app_credential_findings(item)
+        ]
+        findings.extend(_one_finding_per_id(built) if len(application_rows) > 1 else built)
 
     inbox_rule_records = (
         (normalized_snapshot.get("inbox_rule_objects") or {}).get("records") or []
