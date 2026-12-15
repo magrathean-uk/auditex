@@ -1242,7 +1242,7 @@ counts by verdict, `fixed_text_items`, the run `summary`, one entry per item of 
   Workspace tenant. A partial assessment prints "Partial: the rules assessed N of the 138 SCuBA Google Workspace
   checks in the shipped catalogue; the other M are not in this answer." (Microsoft 365: "... SCuBA checks ...").
 
-The runtime is the optional extra `local-answer` (`llama-cpp-python` 0.3.36; PyPI ships it as source, so pip builds
+The runtime is the optional extra `local-answer` (`llama-cpp-python` 0.3.38; PyPI ships it as source, so pip builds
 llama.cpp, which needs CMake and a C and C++ compiler). Without it every item shows the fixed text and the answer says
 what to install. Models (`--model eurollm`, the default, `qwen`, `mistral`, `gemma`, `small` or `ministral3b`) are pinned by repository, revision,
 file, size and SHA-256 in `src/auditex/local_answer.py`. The first use downloads the chosen file from its publisher's

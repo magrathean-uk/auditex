@@ -871,7 +871,7 @@ def _real_small_model() -> Path | None:
 
 
 @pytest.mark.skipif(_real_small_model() is None, reason="set AUDITEX_LOCAL_ANSWER_TEST_MODELS to a model folder holding "
-                                                        "the pinned small model, with llama-cpp-python 0.3.36")
+                                                        "the pinned small model, with llama-cpp-python 0.3.38")
 def test_real_small_model(monkeypatch):
     monkeypatch.setenv(la.MODEL_DIR_ENV, os.environ["AUDITEX_LOCAL_ANSWER_TEST_MODELS"])
     d = digest(hostile=True)

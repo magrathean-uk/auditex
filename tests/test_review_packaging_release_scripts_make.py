@@ -196,7 +196,7 @@ def test_audit_deps_resolves_every_declared_extra(tmp_path: Path) -> None:
     assert resolved == {"base", *PYPROJECT["project"]["optional-dependencies"]}
 
 
-# Wave-2 bot review (PR #168): PyPI ships llama-cpp-python 0.3.36 (the local-answer pin) as a source archive only, so
+# Wave-2 bot review (PR #168): PyPI ships llama-cpp-python 0.3.38 (the local-answer pin) as a source archive only, so
 # a blanket --no-build fails on a clean cache. Every resolution forbids source builds except for that one package,
 # which only has its metadata prepared (no llama.cpp compile; pip-audit reads the pinned list, nothing is installed).
 def test_audit_deps_admits_only_the_source_only_pin_to_a_metadata_build(tmp_path: Path) -> None:

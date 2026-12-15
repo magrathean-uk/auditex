@@ -65,7 +65,7 @@ from .answer_digest import (
 ANSWER_PATH = "local_answer.json"                 # contracts.LOCAL_ANSWER_PATH
 SCHEMA_VERSION = "local-answer-v1"
 RUNTIME_PACKAGE = "llama-cpp-python"
-RUNTIME_VERSION = "0.3.36"
+RUNTIME_VERSION = "0.3.38"
 EXTRA = "local-answer"
 INSTALL_COMMAND = f"python -m pip install -e '.[{EXTRA}]'"
 PIPX_INSTALL_COMMAND = f'pipx install --force "auditex[{EXTRA}]"'
