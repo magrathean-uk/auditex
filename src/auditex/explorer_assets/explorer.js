@@ -535,7 +535,15 @@
       h('button', { type: 'button', 'class': 'btn btn-ghost', onclick: function () { filtered().slice(0, S.limit).forEach(function (f) { S.expanded[f.id] = true; }); S.justOpened = null; refresh(); } }, 'Expand all'),
       h('button', { type: 'button', 'class': 'btn btn-ghost', onclick: function () { S.expanded = {}; refresh(); } }, 'Collapse all')]);
     var live = h('span', { 'aria-live': 'polite', style: 'white-space:nowrap' });
-    var clearBtn = h('button', { type: 'button', 'class': 'btn btn-ghost', style: 'font-size:13px', onclick: function () { clearFilters(); search.value = ''; areaSel.sel.value = ''; fwSel.sel.value = ''; stSel.sel.value = ''; refresh(); } }, 'Clear filters');
+    var clearBtn = h('button', { type: 'button', 'class': 'btn btn-ghost', style: 'font-size:13px', onclick: function () {
+      clearFilters();
+      search.value = '';
+      areaSel.sel.value = '';
+      fwSel.sel.value = '';
+      stSel.sel.value = '';
+      refresh();
+      search.focus();
+    } }, 'Clear filters');
     var filters = h('div', { 'class': 'ax-filters', 'data-noprint': '' },
       h('div', { 'class': 'ax-filter-row' },
         h('label', { 'class': 'ax-field', style: 'flex:1 1 280px' }, 'Search', h('span', { 'class': 'ax-search' }, icon('search', 16), search)),
@@ -545,7 +553,7 @@
     var list = h('div', { 'class': 'ax-col', style: 'gap:18px' });
     sec.appendChild(filters);
     sec.appendChild(list);
-    function refresh() {
+    function refresh(focusFinding) {
       SEVS.forEach(function (sv) { chipEls[sv].setAttribute('aria-pressed', S.sev.indexOf(sv) >= 0 ? 'true' : 'false'); });
       var rows = filtered();
       var limited = S.printing ? rows : rows.slice(0, S.limit);
@@ -553,13 +561,18 @@
       add(live, ['Showing ', h('strong', { text: String(limited.length) }), ' of ' + total + ' findings' + (rows.length !== total ? ' (' + rows.length + ' match)' : '')]);
       clearBtn.hidden = !(S.q.trim() || S.sev.length || S.area || S.fw || S.status);
       clear(list);
+      var focusButton = null;
       SEVS.forEach(function (sv) {
         var items = limited.filter(function (f) { return f.severity === sv; });
         if (!items.length) return;
         var n = rows.filter(function (f) { return f.severity === sv; }).length;
         var group = h('section', { 'aria-label': SEV_LABEL[sv] + ' findings', 'class': 'ax-col', style: 'gap:8px' },
           h('h2', { 'class': 'ax-group-h' }, SEV_LABEL[sv], h('span', { 'class': 'cnt', text: String(n) }), h('span', { 'class': 'rule', 'aria-hidden': 'true' })));
-        items.forEach(function (f) { group.appendChild(findingCard(f)); });
+        items.forEach(function (f) {
+          var card = findingCard(f);
+          group.appendChild(card);
+          if (f === focusFinding) focusButton = card.querySelector('.ax-card-btn');
+        });
         list.appendChild(group);
       });
       if (!rows.length) {
@@ -569,10 +582,15 @@
       }
       if (!S.printing && rows.length > limited.length) {
         var rest = rows.length - limited.length;
-        list.appendChild(h('button', { type: 'button', 'class': 'btn btn-secondary', 'data-noprint': '', style: 'align-self:flex-start', onclick: function () { S.limit += 20; S.justOpened = null; refresh(); } },
+        list.appendChild(h('button', { type: 'button', 'class': 'btn btn-secondary', 'data-noprint': '', style: 'align-self:flex-start', onclick: function () {
+          S.limit += 20;
+          S.justOpened = null;
+          refresh(rows[limited.length]);
+        } },
           'Show ' + Math.min(20, rest) + ' more · ' + rest + ' remaining'));
       }
       S.justOpened = null;
+      if (focusButton) focusButton.focus();
     }
     refresh();
   }
