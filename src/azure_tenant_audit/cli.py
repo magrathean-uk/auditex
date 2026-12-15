@@ -403,7 +403,7 @@ def run_offline(
     if not isinstance(sample, dict):
         LOG.error("Sample bundle must be a JSON object.")
         return 2
-    writer = AuditWriter(out, tenant_name=tenant_name, run_name=run_name)
+    writer = AuditWriter(out, tenant_name=tenant_name, run_name=run_name, require_new_run=True)
     # The replayed tenant text enters the run here: each lone UTF-16 surrogate becomes U+FFFD, counted for the summary.
     sample = writer.valid_text(sample)
     # Resolver diagnostics in the sample are untrusted: they may name the resolver by its full URL (user info, a path

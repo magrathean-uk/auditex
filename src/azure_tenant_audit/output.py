@@ -209,6 +209,16 @@ class ResumeRefusedError(UnsafeRunFileError):
         return "Refusing resume-from: the folder is an offline replay, which cannot be resumed as a live run. Start a new run."
 
 
+class RunOutputExistsError(UnsafeRunFileError):
+    """A new offline run collided with a directory or another entry."""
+
+    def __init__(self) -> None:
+        super().__init__("output-dir", reason="exists")
+
+    def __str__(self) -> str:
+        return "Run output already exists. Choose a different --run-name or --out."
+
+
 # Set by the MCP command runner to a private file of its own: each writer appends the run folder it made (absolute,
 # NUL-terminated), so a caller learns its run from the command itself, never from a listing of a shared folder.
 RUN_DIR_RECORD_ENV = "AUDITEX_RUN_DIR_RECORD"
@@ -245,6 +255,7 @@ class AuditWriter:
         *,
         run_dir: Path | None = None,
         event_listener: Any = None,
+        require_new_run: bool = False,
     ):
         self.base_dir = base_dir
         ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
@@ -263,6 +274,8 @@ class AuditWriter:
             else:
                 self.run_id = normalized
         make_private_dirs(self.run_dir.parent, mode=0o755)
+        if require_new_run:
+            self._reserve_run_dir()
         self._mkdir_private(self.run_dir)
         record_run_dir(self.run_dir)
 
@@ -358,6 +371,24 @@ class AuditWriter:
 
         for relative in post_finalization_outputs(self.run_dir):
             remove_guarded_output(self.run_dir / relative)
+
+    def _reserve_run_dir(self) -> None:
+        """Claim the output name before writing logs, checkpoints or evidence."""
+        from .guarded_io import _safe_directory, guard_session
+
+        with guard_session() as context:
+            try:
+                parent, name = context._parent(self.run_dir)
+                try:
+                    if not _safe_directory(os.fstat(parent)):
+                        raise UnsafeRunFileError("output-dir")
+                    os.mkdir(name, BUNDLE_DIR_MODE, dir_fd=parent)
+                finally:
+                    os.close(parent)
+            except FileExistsError:
+                raise RunOutputExistsError() from None
+            except OSError:
+                raise UnsafeRunFileError("output-dir") from None
 
     def _mkdir_private(self, path: Path) -> None:
         """Create and tighten owned run directories through admitted, no-follow descriptors."""

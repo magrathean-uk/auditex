@@ -967,7 +967,7 @@ def run_google_offline(
         stale_device_days=stale_device_days,
         breach_window_days=breach_window_days,
     ), ids)
-    writer = AuditWriter(out, tenant_name=config.tenant_name, run_name=config.run_name)
+    writer = AuditWriter(out, tenant_name=config.tenant_name, run_name=config.run_name, require_new_run=True)
     # Tenant text is made valid once, here, as the live run does for each collector payload: a lone UTF-16 surrogate
     # becomes its visible escape (``<U+D800>``) before any id, record key, finding id or evidence ref is derived from
     # it, so they all agree, and two ids that differ only there stay two ids (never one U+FFFD form that merges them).

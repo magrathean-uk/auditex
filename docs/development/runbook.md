@@ -57,6 +57,9 @@ auditex google run --offline --sample examples/google_workspace_sample.json --do
 
 These exercise sample processing and do not demonstrate live tenant access or completeness.
 
+Each offline replay needs a fresh run directory. After a successful, failed or interrupted replay, use a different
+`--run-name` or `--out` to replay the sample again. The existing directory stays available for review.
+
 ## Review and hand off
 
 ```bash

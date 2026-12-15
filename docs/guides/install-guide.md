@@ -319,6 +319,10 @@ Every command writes below the current folder unless you pass `--out`:
 | `auditex guided-run` | `outputs/guided` |
 | `auditex probe live` | `outputs/probes` |
 
+For Microsoft 365 and Google Workspace offline replays, use a fresh run name or output folder each time.
+If a replay fails or is interrupted, keep the existing folder for review and retry with a different
+`--run-name` or `--out`.
+
 A run folder from a real tenant holds personal data about its users (names, addresses, sign-in records). Keep run
 folders on an encrypted disk, in a folder only you can read, and delete them when the engagement ends; see the
 [security and privacy model](../reference/security-privacy.md). Auditex never uploads them anywhere.
