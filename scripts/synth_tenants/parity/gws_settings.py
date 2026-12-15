@@ -50,6 +50,22 @@ _ROW_BOUNDARY = ("duplicate_row", "tied_rows", "oversize_list", "empty_list")
 # cannot hold it either): zero, a gap, a large rank and a fractional one.
 _UNUSUAL_RANKS = (0, 7, 100, 2**31, 1.5)
 _GROUP_IDS = ("g-all", "g-eng", "g-ext", "g-ops")
+# Read-level boundary draws (F1 coverage), as shares of the tenant's boundary mix, so a clean tenant draws none:
+# the whole Policy API read absent (the collector did not run or was not in scope: the projection marks the section
+# not collected), failed (the collector's error envelope: the projection reads an incomplete read with no rows), and
+# rows on org units the Directory read does not list (an OU created or deleted between the two reads: the engine's
+# unplaced unit, ``section_shape_unusable``). Each is a state a real collector writes.
+READ_NOT_COLLECTED, READ_FAILED, READ_UNPLACED = 0.03, 0.03, 0.3
+# A Policy API row whose value breaks its schema (a field of the wrong type): the normaliser attributes it to its
+# setting and scope and the projection writes that scope as an entry with no value and no rank (the reducer's
+# ``UNUSABLE``, the rules' ``setting_value_unusable``). The model holds that entry; the raw row holds the bad value.
+READ_MALFORMED = 0.5
+NOT_COLLECTED = {"collection_status": "not_collected"}
+UNPLACED_UNITS = ("ou:gone", "ou:moved")  # never in the tree: the core model names units ou:root, ou:a, ou:b, ...
+SERVICE_STATES = ({"serviceState": "DISABLED"}, {"serviceState": "ENABLED"})
+UNRECOGNISED, RAW_UNKNOWN_STATE = "unrecognised", "SUSPENDED"  # the projection's word for a state outside the vocabulary
+GMAIL_PARSED = frozenset({"gmail_rule_states", "gmail_spam_override_lists", "gmail_blocked_sender_lists",
+                          "gmail_email_address_lists"})
 
 
 # The services of the Policy API setting types (``<service>.<setting>``); a section name is the type with its dot
@@ -266,8 +282,33 @@ def setting_table(fixtures: Any = GWS_FIXTURES) -> dict[str, SettingPool]:
                     pool.clean[key] = value
                     if verdict == "met":
                         pool.met[key] = value
+    for name, pool in table.items():
+        if name.endswith("_service_status"):
+            # Google sends either state for any service; vectors that show only one would leave the other unreachable
+            # (Calendar, Classroom and Meet off everywhere).
+            for state in SERVICE_STATES:
+                pool.clean.setdefault(_text(state), copy.deepcopy(state))
     done = {name: pool.finish() for name, pool in sorted(table.items())}
     return {name: pool for name, pool in done.items() if pool.values()}
+
+
+ALERTS = "rule_system_defined_alerts"
+ALERT_SET_SHARE = 0.05
+
+
+@lru_cache(maxsize=1)
+def alert_set(fixtures: Any = GWS_FIXTURES) -> tuple[dict[str, Any], ...]:
+    """The alert rows of the first met vector that lists several system alert rules at the top unit."""
+    for path in sorted(fixtures.glob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if ALERTS not in line:
+                continue
+            vector = json.loads(line)
+            rows = [row for row in ((vector["sections"].get("gws_policies") or {}).get("policies") or [])
+                    if isinstance(row, dict) and row.get("section") == ALERTS and row.get("unit") == ROOT_UNIT]
+            if vector.get("verdict") == "met" and len(rows) > 3:
+                return tuple(row["value"] for row in rows)
+    return ()
 
 
 # --- the builder ------------------------------------------------------------------------------------------
@@ -395,10 +436,76 @@ def _gws_policies(ctx: BuildContext) -> dict[str, Any]:
     policies: list[dict[str, Any]] = []
     for section, pool in setting_table().items():
         policies.extend(_section_rows(ctx, section, pool, units, groups))
+    if ctx.rng.random() < ALERT_SET_SHARE and alert_set():
+        # Every system alert rule whose default is off, switched on at the top unit (the CC.13.1 met vector's rows).
+        policies = [row for row in policies if not (row["section"] == ALERTS and row["unit"] == ROOT_UNIT)]
+        policies.extend(_row(ROOT_UNIT, "org_unit", ALERTS, 1, copy.deepcopy(value)) for value in alert_set())
+        _note(ctx, ALERTS, "pool", "alert_set")
     _resolve_references(policies)
     # Rows keep the value as drawn, as the vectors do for a value the read refuses; the projection decides what the
-    # engine makes of it. ``complete`` stays true: the generator never leaves a policy unplaceable.
-    return {"complete": True, "policies": policies}
+    # engine makes of it. ``complete`` stays true unless the read itself failed (``_read_boundary``).
+    return _read_boundary(ctx, {"complete": True, "policies": policies})
+
+
+def _read_boundary(ctx: BuildContext, section: dict[str, Any]) -> dict[str, Any]:
+    """The read-level draws (``READ_*``), taken after every row draw so they move no other value of the section."""
+    _, _, boundary = _mix(ctx, "read")
+    rng = ctx.rng
+    if rng.random() < boundary * READ_NOT_COLLECTED:
+        _note(ctx, "read", "boundary", "not_collected")
+        return dict(NOT_COLLECTED)
+    if rng.random() < boundary * READ_FAILED:
+        _note(ctx, "read", "boundary", "read_failed")
+        return {"complete": False, "policies": []}
+    if rng.random() < boundary * READ_UNPLACED:
+        table = setting_table()
+        for name in rng.sample(sorted(table), rng.randint(1, 4)):
+            unit = rng.choice(UNPLACED_UNITS)
+            section["policies"].append(_row(unit, "org_unit", name, 1, _default_value(name, table[name])))
+        _note(ctx, "read", "boundary", "unplaced_unit")
+    if rng.random() < boundary * READ_MALFORMED:
+        candidates = [i for i, row in enumerate(section["policies"])
+                      if row["unit_kind"] == "org_unit" and row["unit"] not in UNPLACED_UNITS
+                      and (_corrupted(row["section"]) or row["section"].endswith("_service_status"))]
+        for i in rng.sample(candidates, min(len(candidates), rng.randint(1, 5))):
+            row = section["policies"][i]
+            if row["section"].endswith("_service_status"):
+                # A state outside the vocabulary (a state Google added after the pin): the projection keeps the row
+                # and writes the value as unrecognised; ScubaGoggles' str.lower read takes it without a crash.
+                row["value"] = {"serviceState": UNRECOGNISED}
+                continue
+            section["policies"][i] = {"unit": row["unit"], "unit_kind": "org_unit", "section": row["section"],
+                                      "sort_order": None}
+        if candidates:
+            _note(ctx, "read", "boundary", "malformed_value")
+    return section
+
+
+def _corrupted(section: str) -> dict[str, Any] | None:
+    """The raw value of a malformed row of ``section``: its default value with the first field given the wrong type
+    (a number for text, a flag or a list; text for a number). None when the default has no field to break."""
+    table = setting_table()
+    if section not in table or section.endswith("_service_status") or section in GMAIL_PARSED:
+        # ScubaGoggles reads a service state with str.lower (policy_api.py:71) and iterates the Gmail rule lists
+        # (gmail_rules_parser.py:292): a number there is its crash, not an answer.
+        return None
+    value = _default_value(section, table[section])
+    keys = sorted(value) if isinstance(value, dict) else []
+    if not keys:
+        return None
+    key = keys[0]
+    item = value[key]
+    value[key] = "5" if isinstance(item, int) and not isinstance(item, bool) else 5  # a number for text, a flag, a list
+    return value
+
+
+def malformed(row: dict[str, Any]) -> bool:
+    return isinstance(row, dict) and "value" not in row and row.get("sort_order", MISSING) is None
+
+
+def read_failed(section: Any) -> bool:
+    """Whether the model's ``gws_policies`` is the failed read (rendered as the collector's error envelope)."""
+    return isinstance(section, dict) and section.get("complete") is False and section.get("policies") == []
 
 
 REGISTRY.register("gws", "gws_policies", _gws_policies, order=1)
@@ -424,6 +531,8 @@ def _raw_value(section: str, value: Any, salt: str) -> Any:
         return {**copy.deepcopy(value), "spamOverride": [
             {"description": f"Override {item.get('ruleId')}", **copy.deepcopy(item)} if isinstance(item, dict) else copy.deepcopy(item)
             for item in value["spamOverride"]]}
+    if section.endswith("_service_status") and isinstance(value, dict) and value.get("serviceState") == UNRECOGNISED:
+        return {**value, "serviceState": RAW_UNKNOWN_STATE}
     if section != "gmail_email_address_lists" or not isinstance(value, dict) or not isinstance(value.get("emailAddressList"), list):
         return copy.deepcopy(value)
     lists = []
@@ -464,14 +573,16 @@ def render_policy_rows(policies: dict[str, Any], *, seed_text: str = "") -> list
             continue
         section = row.get("section")
         unit, kind = str(row.get("unit")), row.get("unit_kind")
-        query = _query(unit, kind, row["sort_order"] if "sort_order" in row else MISSING)
+        bad = malformed(row)
+        query = _query(unit, kind, 1 if bad else row["sort_order"] if "sort_order" in row else MISSING)
         if query is None:
             query = {"orgUnit": f"orgUnits/{unit}", "sortOrder": row.get("sort_order", 1)}
         raw: dict[str, Any] = {
             "name": f"policies/{hashlib.sha256(f'{seed_text}:{number}'.encode()).hexdigest()[:16]}",
             "customer": CUSTOMER,
             "policyQuery": query,
-            "setting": {"type": section_type(str(section)), "value": _raw_value(str(section), row.get("value"), seed_text)},
+            "setting": {"type": section_type(str(section)),
+                        "value": _corrupted(str(section)) if bad else _raw_value(str(section), row.get("value"), seed_text)},
             "type": "ADMIN",
         }
         rows.append(raw)
@@ -516,6 +627,13 @@ def apply_to_sample(sample: dict[str, Any], sections: dict[str, Any], *, seed_te
     """
     out = copy.deepcopy(sample)
     policies = sections.get("gws_policies")
+    if isinstance(policies, dict) and policies.get("collection_status") == "not_collected":
+        out.pop("google_policies", None)  # no Policy API read in the sample: the projection's not collected
+        policies = None
+    elif read_failed(policies):
+        blocked = {"error": "Forbidden", "error_class": "insufficient_permissions"}
+        out["google_policies"] = {"twoStepVerificationPolicies": dict(blocked), "policySettings": dict(blocked)}
+        policies = None
     if isinstance(policies, dict):
         rows = render_policy_rows(policies, seed_text=seed_text)
         two_step = [row for row in rows if row["setting"]["type"].startswith(SETTING_PREFIX + "security.two_step")]

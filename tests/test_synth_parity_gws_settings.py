@@ -65,13 +65,18 @@ def test_tenants_are_deterministic_and_rows_are_well_formed(gws_pools) -> None:
         tenant = _tenant(gws_pools, index)
         assert tenant.line() == _tenant(gws_pools, index).line()
         section = tenant.sections["gws_policies"]
+        read = {d["mutator"] for d in tenant.draws if d["section"] == "gws_policies" and d["path"] == "read"}
+        if read & {"not_collected", "read_failed"}:
+            continue  # the read-level draws, checked in test_read_level_draws_render_and_replay_as_the_model
         units = {"ou:root", *tenant.sections["gws_tenant"]["org_units"]}
         assert section["complete"] is True and section["policies"]
         for row in section["policies"]:
             assert row["section"] in gs.setting_table() and UNIT.fullmatch(row["unit"])
-            assert row["unit"].split("/")[0] in units
+            assert row["unit"].split("/")[0] in units or row["unit"] in gs.UNPLACED_UNITS and "unplaced_unit" in read
             assert row["unit_kind"] == ("group" if "/group:" in row["unit"] else "org_unit")
-            if tenant.clean:
+            if gs.malformed(row):
+                assert "malformed_value" in read
+            elif tenant.clean:
                 assert isinstance(row["sort_order"], int) and 1 <= row["sort_order"] <= 3
     clean = [t for t in (_tenant(gws_pools, i) for i in range(0, 30, 5)) if t.clean]
     assert len(clean) == 6 and not any(d["origin"] == "boundary" for t in clean for d in t.draws)
@@ -81,7 +86,7 @@ def test_realistic_and_boundary_shapes_are_reached(gws_pools) -> None:
     mutators, group_rows, nested, absent = set(), 0, 0, 0
     for index in range(100):
         tenant = _tenant(gws_pools, index)
-        rows = tenant.sections["gws_policies"]["policies"]
+        rows = tenant.sections["gws_policies"].get("policies", [])
         mutators |= {d["mutator"] for d in tenant.draws if d["section"] == "gws_policies" and d["origin"] == "boundary"}
         group_rows += any(r["unit_kind"] == "group" for r in rows)
         nested += any(r["unit_kind"] == "org_unit" and r["unit"] != "ou:root" for r in rows)
@@ -182,10 +187,16 @@ def test_small_spec_tenants_run_through_the_driver_without_errors(gws_pools) -> 
     samples = [_settings_sample(_tenant(gws_pools, i), i) for i in range(SPEC.count)]
     providers = driver.run_providers(samples, checkout=checkout, python=python)
     assert [p.get("driver_error") for p in providers] == [None] * SPEC.count
-    assert all(p["unsuccessful_calls"] == [] and p["driver_warnings"] == [] for p in providers)
+    for index, provider in enumerate(providers):  # only a read-level draw (a failed read, a malformed row) may warn
+        read = {d["mutator"] for d in _tenant(gws_pools, index).draws if d["path"] == "read"}
+        assert read or provider["unsuccessful_calls"] == [] and provider["driver_warnings"] == [], index
     policy_ids = json.loads((ROOT / "configs" / "scuba-gws-value-rules.json").read_text())["policy_ids"]
-    for tenant_rows in driver.evaluate_rego(opa, checkout, providers[:20]):
-        assert sorted(r["PolicyId"] for rows in tenant_rows.values() for r in rows) == sorted(policy_ids)
+    for index, tenant_rows in enumerate(driver.evaluate_rego(opa, checkout, providers[:20])):
+        found = sorted(r["PolicyId"] for rows in tenant_rows.values() for r in rows)
+        if {d["mutator"] for d in _tenant(gws_pools, index).draws if d["path"] == "read"}:
+            assert set(found) <= set(policy_ids)  # a malformed row can leave upstream without a test row (its Error)
+        else:
+            assert found == sorted(policy_ids), index
 
 
 def test_boundary_draws_carry_only_shapes_the_api_returns(gws_pools) -> None:
@@ -193,12 +204,16 @@ def test_boundary_draws_carry_only_shapes_the_api_returns(gws_pools) -> None:
     seen = 0
     for index in range(SPEC.count):
         section = _tenant(gws_pools, index).sections["gws_policies"]
-        for row in section["policies"]:
+        for row in section.get("policies", []):
+            if gs.malformed(row) or row["value"] == {"serviceState": gs.UNRECOGNISED}:
+                continue  # the projection's valueless entry or unrecognised state; the raw row holds the bad value
             assert gs.setting_table()[row["section"]].api_shape(row["value"]), (index, row["section"], row["value"])
             seen += 1
         by_scope: dict[tuple[str, str, str], int] = {}
-        for row in section["policies"]:  # Google returns one policy per setting type, unit and rank
-            key = (row["section"], row["unit"], repr(row["sort_order"]))
+        for row in section.get("policies", []):  # Google returns one policy per setting type, unit and rank
+            if row["section"] == gs.ALERTS:
+                continue  # one policy per system alert rule, all at one scope (the list reducer; the met vector's rows)
+            key =(row["section"], row["unit"], repr(row["sort_order"]))
             by_scope[key] = by_scope.get(key, 0) + 1
         assert max(by_scope.values(), default=1) == 1, (index, [k for k, n in by_scope.items() if n > 1])
     assert seen
@@ -215,3 +230,36 @@ def test_an_identifier_with_inner_whitespace_is_no_api_value() -> None:
     for bad in ("l 2", " l2", "l2\n", "l\t2"):
         assert not gs._plain_leaf("id", bad), bad
     assert gs._plain_leaf("displayName", "Sales team") and not gs._plain_leaf("displayName", " Sales")
+
+
+def test_read_level_draws_render_and_replay_as_the_model(gws_pools) -> None:
+    """Each read-level draw (absent, failed, unplaced rows, malformed rows) renders as the collector writes it, and the
+    offline replay of that sample answers every policy as the model's sections do (lane B)."""
+    from scuba_parity import assess
+    from scuba_parity.sweep import module_renderer, offline_verdicts
+    render = module_renderer("gws")
+    full = parse_parity_spec(next(s for s in json.loads(
+        (SCRIPTS / "synth_tenants" / "specs" / "parity-full.json").read_text())["specs"] if s["provider"] == "gws"))
+    first: dict[str, int] = {}
+    for index in range(3000):
+        tenant = model.build_model(full, index, gws_pools)
+        for draw in tenant.draws:
+            if draw["section"] == "gws_policies" and draw["path"] == "read":
+                first.setdefault(draw["mutator"], index)
+        if len(first) == 4:
+            break
+    assert set(first) == {"not_collected", "read_failed", "unplaced_unit", "malformed_value"}
+    for mutator, index in sorted(first.items()):
+        tenant = model.build_model(full, index, gws_pools)
+        views = render(tenant)
+        policies = views.sample.get("google_policies")
+        if mutator == "not_collected":
+            assert policies is None
+        elif mutator == "read_failed":
+            assert policies["policySettings"]["error_class"] == "insufficient_permissions"
+        elif mutator == "unplaced_unit":
+            listed = {row["orgUnitId"].removeprefix("id:") for row in views.sample["google_directory"]["orgUnits"]["value"]}
+            assert any(row["policyQuery"]["orgUnit"].removeprefix("orgUnits/") in {"gone", "moved"} - listed
+                       for row in policies["policySettings"]["value"])
+        ours = assess.assess_gws_sections(tenant.sections)
+        assert offline_verdicts("gws", views.sample, full.as_of, views.domain) == ours, mutator
