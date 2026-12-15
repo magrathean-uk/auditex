@@ -1169,25 +1169,34 @@ def test_manifest_with_a_huge_integer_is_refused(complete_bundle):
         project_run(complete_bundle)
 
 
+# Beyond the projection limit, within the JSON decoder's limit on supported Python versions.
+# The parser-depth refusal above tests the separate case where decoding itself fails.
+_DEEP_FIXTURE_DEPTH = 128
+
+
 def test_manifest_gaps_deeper_than_the_walkers_are_withheld_not_raised(complete_bundle):
-    (complete_bundle / 'run-manifest.json').write_text('{"platform":"m365","coverage_gaps":' + '[' * 1500 + '"a"' + ']' * 1500 + '}')
+    (complete_bundle / 'run-manifest.json').write_text(
+        '{"platform":"m365","coverage_gaps":' + '[' * _DEEP_FIXTURE_DEPTH + '"a"' + ']' * _DEEP_FIXTURE_DEPTH + '}'
+    )
     projection = project_run(complete_bundle)
     assert all(v == NOT_COLLECTED for v in projection.values())
     assert projection.report['sections']['tenant_id']['reason'] == 'incomplete_shape'
 
 
 def test_deep_raw_envelope_is_withheld_not_raised(complete_bundle):
-    operation(complete_bundle, 'identity', 'other', json.loads('[' * 1500 + ']' * 1500))
+    operation(complete_bundle, 'identity', 'other', json.loads('[' * _DEEP_FIXTURE_DEPTH + ']' * _DEEP_FIXTURE_DEPTH))
     assert project_run(complete_bundle).report['sections']['privileged_users']['reason'] == 'incomplete_shape'
 
 
 def test_deep_normalised_file_is_withheld_not_raised(complete_bundle):
-    write(complete_bundle, 'normalized/privileged_roles.json', {'records': [json.loads('{"a":' * 1500 + '1' + '}' * 1500)]})
+    row = json.loads('{"a":' * _DEEP_FIXTURE_DEPTH + '1' + '}' * _DEEP_FIXTURE_DEPTH)
+    write(complete_bundle, 'normalized/privileged_roles.json', {'records': [row]})
     assert project_run(complete_bundle).report['sections']['privileged_roles']['reason'] == 'incomplete_shape'
 
 
 def test_deep_coverage_row_is_withheld_not_raised(complete_bundle):
-    write(complete_bundle, 'coverage.json', [{'collector': 'identity', 'name': 'users', 'status': 'ok', 'x': json.loads('[' * 1500 + ']' * 1500)}])
+    deep = json.loads('[' * _DEEP_FIXTURE_DEPTH + ']' * _DEEP_FIXTURE_DEPTH)
+    write(complete_bundle, 'coverage.json', [{'collector': 'identity', 'name': 'users', 'status': 'ok', 'x': deep}])
     projection = project_run(complete_bundle)
     assert projection.report['sections']['privileged_users']['reason'] == 'incomplete_shape'
 
@@ -1197,7 +1206,9 @@ def test_chunk_row_nested_too_deep_is_withheld_not_raised(complete_bundle):
     raw['users'] = {'status': 'ok', 'chunk_files': ['chunks/identity/users-0.jsonl']}
     write(complete_bundle, 'raw/identity.json', raw)
     (complete_bundle / 'chunks/identity').mkdir(parents=True, exist_ok=True)
-    (complete_bundle / 'chunks/identity/users-0.jsonl').write_text('{"id":"a","x":' + '[' * 1500 + ']' * 1500 + '}\n')
+    (complete_bundle / 'chunks/identity/users-0.jsonl').write_text(
+        '{"id":"a","x":' + '[' * _DEEP_FIXTURE_DEPTH + ']' * _DEEP_FIXTURE_DEPTH + '}\n'
+    )
     report = project_run(complete_bundle).report['sections']['privileged_users']
     assert report['reason'] == 'incomplete_shape' and report['detail']['field'] == 'chunk_files'
 
