@@ -94,6 +94,33 @@ def test_release_smoke_refuses_more_than_one_wheel(tmp_path: Path) -> None:
     assert "exactly one wheel" in run.stderr
 
 
+@pytest.mark.parametrize("logical", [True, False])
+def test_release_smoke_uses_private_physical_scratch(tmp_path: Path, logical: bool) -> None:
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / f"auditex-{VERSION}-py3-none-any.whl").touch()
+    (dist / f"auditex-{VERSION}.tar.gz").touch()
+    physical = tmp_path / "physical parent with spaces"
+    physical.mkdir()
+    alias = tmp_path / "logical parent"
+    alias.symlink_to(physical, target_is_directory=True)
+    capture = tmp_path / "venv-path"
+    interpreter = tmp_path / "fake-python"
+    interpreter.write_text('#!/bin/bash\nprintf "%s" "$3" > "$CAPTURE"\nexit 42\n', encoding="utf-8")
+    interpreter.chmod(0o755)
+    parent = alias if logical else physical
+    run = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "release-smoke.sh"), str(dist), str(parent)],
+        env=_env(PYTHON=str(interpreter), CAPTURE=str(capture)), capture_output=True, text=True, timeout=60,
+    )
+    assert run.returncode == 42, run.stderr
+    venv = Path(capture.read_text(encoding="utf-8"))
+    scratch = venv.parent
+    assert scratch.parent == physical.resolve()
+    assert scratch.stat().st_mode & 0o777 == 0o700
+    assert (scratch / "cwd").is_dir()
+
+
 def test_release_smoke_refuses_a_wheel_of_another_version(tmp_path: Path) -> None:
     dist = tmp_path / "dist"
     dist.mkdir()

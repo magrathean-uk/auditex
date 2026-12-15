@@ -2,6 +2,7 @@
 settings status, shared-drive permissions, user field mask)."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -338,7 +339,7 @@ def test_r011_r058_dropping_deleted_alerts_keeps_a_page_error() -> None:
 def _real_http_error(status: int, body: dict[str, Any]) -> Exception:
     import json
 
-    from googleapiclient.errors import HttpError
+    HttpError = pytest.importorskip("googleapiclient.errors").HttpError
 
     resp = type("Resp", (), {"status": status, "reason": "Forbidden"})()
     return HttpError(resp, json.dumps(body).encode("utf-8"), uri="https://admin.googleapis.com/admin/directory/v1/users")
@@ -370,7 +371,7 @@ def test_w2_20_a_permission_403_is_still_not_retried(_no_backoff_sleep: list[flo
 
 
 def _refresh_error(error: str, description: str) -> Exception:
-    from google.auth.exceptions import RefreshError
+    RefreshError = pytest.importorskip("google.auth.exceptions").RefreshError
 
     return RefreshError(f"{error}: {description}", {"error": error, "error_description": description})
 
@@ -390,6 +391,7 @@ def test_w2_19_other_token_and_api_failures_are_not_scope_refusals() -> None:
 
 
 def test_w2_19_per_scope_check_names_each_access_denied_scope() -> None:
+    pytest.importorskip("google.auth.exceptions")
     granted = {"https://www.googleapis.com/auth/a"}
 
     class _Credentials:
@@ -598,7 +600,8 @@ def _GmailHttpError(status: int, reason: str, message: str, *, top: str | None =
         "errors": [{"message": text, "domain": "global", "reason": why} for why, text in pairs]}})
 
 
-_NOT_ENABLED = _GmailHttpError(400, "failedPrecondition", "Mail service not enabled")
+def _not_enabled() -> Exception:
+    return _GmailHttpError(400, "failedPrecondition", "Mail service not enabled")
 
 
 class _CountingSettings(_GmailSettings):
@@ -631,7 +634,7 @@ def test_live_fix_1_mail_service_not_enabled_reads_nothing_more_and_is_not_appli
     from auditex.google_workspace.collectors import GoogleGmailSettingsCollector
     from auditex.google_workspace.normalize import build_google_normalized_snapshot
 
-    unlicensed = _CountingSettings(_NOT_ENABLED)
+    unlicensed = _CountingSettings(_not_enabled())
     client = _delegated_gmail_client({"a@example.com": _GmailSettings({}), "b@example.com": unlicensed})
     assert client.get_gmail_settings_for_user("b@example.com") == {"userEmail": "b@example.com", "mailService": "not_enabled"}
     assert unlicensed.calls == ["getAutoForwarding"]
@@ -656,14 +659,14 @@ def test_live_fix_1_mail_service_not_enabled_reads_nothing_more_and_is_not_appli
 
 
 @pytest.mark.parametrize("error", [
-    _GmailHttpError(400, "invalidArgument", "Mail service not enabled"),
-    _GmailHttpError(400, "failedPrecondition", "Precondition check failed."),
-    _GmailHttpError(403, "failedPrecondition", "Mail service not enabled"),
+    lambda: _GmailHttpError(400, "invalidArgument", "Mail service not enabled"),
+    lambda: _GmailHttpError(400, "failedPrecondition", "Precondition check failed."),
+    lambda: _GmailHttpError(403, "failedPrecondition", "Mail service not enabled"),
 ])
-def test_live_fix_1_any_other_error_is_still_a_failed_mailbox(error: Exception) -> None:
+def test_live_fix_1_any_other_error_is_still_a_failed_mailbox(error: Callable[[], Exception]) -> None:
     from auditex.google_workspace.collectors import GoogleGmailSettingsCollector
 
-    settings = _CountingSettings(error)
+    settings = _CountingSettings(error())
     client = _delegated_gmail_client({"b@example.com": settings})
     result = GoogleGmailSettingsCollector().run({"client": client, "users": [{"primaryEmail": "b@example.com"}]})
     row = next(item for item in result.coverage if item["name"] == "mailboxSettings:b@example.com")
@@ -707,23 +710,23 @@ def test_live_fix_1_an_offline_replay_keeps_the_unlicensed_mailbox_not_failed() 
 
 @pytest.mark.parametrize("error", [
     # B6: the reason and the text come from different structured errors, and the top-level message is another one.
-    _GmailHttpError(400, "", "", top="Another precondition failed", errors=[
+    lambda: _GmailHttpError(400, "", "", top="Another precondition failed", errors=[
         ("failedPrecondition", "Another precondition failed"), ("invalidArgument", "Mail service not enabled")]),
     # The top-level message is the text, but the structured errors pair it with another reason.
-    _GmailHttpError(400, "", "", top="Mail service not enabled", errors=[
+    lambda: _GmailHttpError(400, "", "", top="Mail service not enabled", errors=[
         ("failedPrecondition", "Another precondition failed"), ("invalidArgument", "Mail service not enabled")]),
     # One matching pair beside an unrelated one: ambiguous.
-    _GmailHttpError(400, "", "", top="Mail service not enabled", errors=[
+    lambda: _GmailHttpError(400, "", "", top="Mail service not enabled", errors=[
         ("failedPrecondition", "Mail service not enabled"), ("invalidArgument", "Bad request")]),
     # The pair matches but the top-level message names another failure.
-    _GmailHttpError(400, "failedPrecondition", "Mail service not enabled", top="Precondition check failed."),
+    lambda: _GmailHttpError(400, "failedPrecondition", "Mail service not enabled", top="Precondition check failed."),
     # No structured error at all.
-    _GmailHttpError(400, "", "", top="Mail service not enabled", errors=[]),
+    lambda: _GmailHttpError(400, "", "", top="Mail service not enabled", errors=[]),
 ])
-def test_live_fix_1_r1_b6_mixed_gmail_error_fields_stay_a_failed_mailbox(error: Exception) -> None:
+def test_live_fix_1_r1_b6_mixed_gmail_error_fields_stay_a_failed_mailbox(error: Callable[[], Exception]) -> None:
     from auditex.google_workspace.collectors import GoogleGmailSettingsCollector
 
-    settings = _CountingSettings(error)
+    settings = _CountingSettings(error())
     client = _delegated_gmail_client({"b@example.com": settings})
     result = GoogleGmailSettingsCollector().run({"client": client, "users": [{"primaryEmail": "b@example.com"}]})
     row = next(item for item in result.coverage if item["name"] == "mailboxSettings:b@example.com")
@@ -734,13 +737,13 @@ def test_live_fix_1_r1_b6_mixed_gmail_error_fields_stay_a_failed_mailbox(error: 
 
 
 def test_live_fix_1_r1_b6_a_non_json_body_is_never_the_not_enabled_marker() -> None:
-    from googleapiclient.errors import HttpError
+    HttpError = pytest.importorskip("googleapiclient.errors").HttpError
 
     from auditex.google_workspace.client import _gmail_not_enabled_error
 
     resp = type("Resp", (), {"status": 400, "reason": "Mail service not enabled"})()
     assert _gmail_not_enabled_error(HttpError(resp, b"Mail service not enabled", uri="https://gmail.googleapis.com/x")) is False
-    assert _gmail_not_enabled_error(_NOT_ENABLED) is True
+    assert _gmail_not_enabled_error(_not_enabled()) is True
 
 
 @pytest.mark.parametrize("user_email", [None, "", 7, ["b@example.com"], {"a": 1}, "b", "b@", "@example.com",
@@ -801,7 +804,7 @@ def test_live_fix_1_r1_m1_an_unlicensed_probe_mailbox_proves_no_read_and_no_exac
         build_google_preflight_rows,
     )
 
-    client = _delegated_gmail_client({"b@example.com": _CountingSettings(_NOT_ENABLED)})
+    client = _delegated_gmail_client({"b@example.com": _CountingSettings(_not_enabled())})
     client.list_directory = lambda kind, top=1: [{"primaryEmail": "b@example.com"}]  # type: ignore[method-assign]
     preflight = build_google_preflight_rows(client, ["google_gmail_settings"], domain="example.com")
     (row,) = preflight
@@ -925,7 +928,7 @@ def test_live_fix_1_final_b1_a_rejected_directory_address_never_reaches_coverage
     from auditex.google_workspace.collectors import GoogleGmailSettingsCollector
 
     bad = "/srv/synthetic/live-invalid-mailbox.txt"
-    settings = _CountingSettings(_NOT_ENABLED)
+    settings = _CountingSettings(_not_enabled())
     client = _delegated_gmail_client({"a@example.com": _GmailSettings({}), bad: settings})
     result = GoogleGmailSettingsCollector().run({"client": client, "users": [{"primaryEmail": "a@example.com"}, {"primaryEmail": bad}]})
     assert settings.calls == []  # never used as a delegated subject

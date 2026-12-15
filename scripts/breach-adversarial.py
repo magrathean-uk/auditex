@@ -305,7 +305,8 @@ def run(args: argparse.Namespace) -> Row:
     else:
         workspace = tempfile.TemporaryDirectory(prefix="breach-adversarial-")
     with workspace as scratch:
-        work = Path(scratch)
+        # Keep explicit output paths intact and use the physical private temporary directory.
+        work = Path(scratch) if args.keep_corpus else Path(scratch).resolve(strict=True)
         base = PROOF.generate_corpora(args.spec, work / "base")
         if args.base:
             base = _one_base(base, args.base, work)

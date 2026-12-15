@@ -103,6 +103,10 @@ name and version leave the machine.
 | 2 | Could not check or not authenticated: a file no trusted source vouches for (`CONSISTENT, NOT AUTHENTICATED` when they only match an unsigned `SHA256SUMS`), no release file at the target, or a `--require`d check (`tag`, `sbom`, `attestation`) that is not `verified`. |
 
 Checks that could not run (no SBOM, no checkout, no provenance) are listed as `not checked`; they do not cause exit 1.
+When all downloads are authenticated but a required check is incomplete, the headline names that check and the
+command still exits 2. Read its detail row, then supply the requested evidence (for example, pass `--sbom FILE` or
+provide provenance) and repeat the command. If that extra check is not needed, run again without its `--require`;
+the authenticated downloads have not been reported as mismatched.
 `--json` prints `{"schema": "auditex.verify/1", "status", "exit_code", "version", "files", "authenticated",
 "required", "checks": [{"check", "subject", "status", "detail", ...}]}`; `authenticated` lists the files a trusted
 source vouched for, and rows add `sha256`, `signer`, `key`, `commit`, `repository`, `ref`, `publisher` and `source`

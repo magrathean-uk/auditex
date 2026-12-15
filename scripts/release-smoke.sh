@@ -41,7 +41,7 @@ if [[ "${BASE_PYTHON}" == */* ]]; then
   BASE_PYTHON="$(cd "$(dirname "${BASE_PYTHON}")" && pwd)/$(basename "${BASE_PYTHON}")"
 fi
 mkdir -p "${SMOKE_PARENT}"
-SMOKE_ROOT="$(cd "$(mktemp -d "${SMOKE_PARENT}/run.XXXXXX")" && pwd)"
+SMOKE_ROOT="$(cd "$(mktemp -d "${SMOKE_PARENT}/run.XXXXXX")" && pwd -P)"
 # Every installed command runs from an empty folder, never the checkout, so a shipped file missing from the
 # wheel or sdist cannot be supplied by the source tree.
 SMOKE_CWD="${SMOKE_ROOT}/cwd"
@@ -132,9 +132,39 @@ deactivate_venv
 create_venv "${kind}-mcp"
 "${VPY}" -m pip install "${artifact}[mcp]" >/dev/null
 "${VPY}" - <<'PY'
-from mcp.server.fastmcp import FastMCP
+import asyncio
+import json
+import sys
+from pathlib import Path
 
-assert FastMCP is not None
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from auditex.mcp_registry import iter_tool_specs
+
+
+async def check_server():
+    params = StdioServerParameters(
+        command=str(Path(sys.executable).with_name("auditex-mcp")),
+        env={"AUDITEX_MCP_ROOT": str(Path.cwd())},
+    )
+    specs = iter_tool_specs(include_active=False, include_response=False)
+    expected = {spec["name"]: spec["readOnlyHint"] for spec in specs}
+    async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as session:
+        await session.initialize()
+        tools = (await session.list_tools()).tools
+        actual = {tool.name: tool.annotations.readOnlyHint for tool in tools}
+        assert len(tools) == len(specs) and actual == expected, actual
+        for page in (1, 2):
+            result = await session.call_tool("auditex_rules_inventory", {"result_page": page})
+            assert not result.isError, result.content
+            payload = json.loads("".join(block.text for block in result.content))
+            assert payload["result_truncated"]["pages"] >= 2
+            assert payload["result_truncated"]["page"] == page
+            assert "result_verdicts" in payload
+
+
+asyncio.run(asyncio.wait_for(check_server(), timeout=120))
 PY
 deactivate_venv
 

@@ -60,7 +60,10 @@ def _prove(tmp_path: Path, corpus: Path) -> tuple[int, dict]:
     return code, _read(out / "breach-proof.json")
 
 
-def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear(tmp_path: Path) -> None:
+def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear(tmp_path: Path, monkeypatch) -> None:
+    alias = tmp_path / "logical temp"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    monkeypatch.setattr(proof.tempfile, "tempdir", str(alias))
     out = tmp_path / "out"
     assert proof.main(["--spec", str(SMALL), "--out", str(out)]) == 0
     report = _read(out / "breach-proof.json")

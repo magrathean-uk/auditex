@@ -8,11 +8,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import anyio
 import pytest
 
 pytest.importorskip("mcp")
 
+import anyio  # noqa: E402
 from mcp import types  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 

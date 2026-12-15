@@ -101,6 +101,7 @@ def _all(captures: dict[str, Any]) -> list[str]:
 
 @pytest.fixture
 def oauth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    pytest.importorskip("google_auth_oauthlib")
     from google.auth import _helpers
     from google.oauth2 import reauth
     from google.oauth2.credentials import Credentials

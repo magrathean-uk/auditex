@@ -14,7 +14,7 @@ source .venv/bin/activate
 python -m pip install -e '.[test]'
 ```
 
-Install `.[google]` or `.[mcp]` only when working on those integrations. Local tooling and optional adapters are described in [the runbook](../docs/development/runbook.md).
+This test-only environment runs the default suite with optional SDK tests skipped; use `python -m pytest -ra` to see the reasons. For the complete normal suite, create a separate environment and install `python -m pip install -e '.[test,google,mcp]'`, then run `python -m pytest -ra`. Check that the Google client error cases and `tests/test_mcp_run_not_found.py` run. External acceptance inputs are separate from this suite. Local tooling and optional adapters are described in [the runbook](../docs/development/runbook.md).
 
 Auditex development follows [Clean Development](https://github.com/magrathean-uk/clean-development). Run builds, tests, and installs through `clean-development run --session session-only -- <command>`, and keep tool homes and caches out of `~`. The mandatory rules are in [AGENTS.md](../AGENTS.md).
 

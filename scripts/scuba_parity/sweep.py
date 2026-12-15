@@ -767,7 +767,7 @@ def _why(run: Path) -> str:
 def offline_verdicts(provider: str, sample: dict[str, Any], as_of: str, domain: str) -> Verdicts:
     """Our other path: the offline replay of a sample through the product CLI, then the rule-only assessment."""
     from scuba_parity import assess
-    root = Path(tempfile.mkdtemp(prefix="scuba-parity-b-"))
+    root = Path(tempfile.mkdtemp(prefix="scuba-parity-b-")).resolve(strict=True)
     try:
         path = root / "sample.json"
         path.write_text(json.dumps(sample, sort_keys=True), encoding="utf-8")

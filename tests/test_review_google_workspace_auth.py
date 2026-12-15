@@ -542,6 +542,7 @@ def _real_refresh_error(response: Any, *, retryable: bool = False) -> Exception:
 
 
 def test_item18_grant_errors_match_the_parsed_oauth_error_field_exactly() -> None:
+    pytest.importorskip("google.auth")
     from google.auth.exceptions import RefreshError
 
     assert google_auth._is_grant_error(_real_refresh_error({"error": "invalid_grant", "error_description": "revoked"}))
@@ -582,6 +583,7 @@ def test_item26_refresh_and_consent_record_the_verified_grant(tmp_path: Path, oa
 @pytest.fixture
 def real_oauth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Authentic google-auth credentials; the token endpoint is down (TransportError) and consent must not start."""
+    pytest.importorskip("google_auth_oauthlib")
     from google.auth.exceptions import TransportError
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
@@ -692,6 +694,7 @@ def test_item18_plain_text_error_beginning_with_the_missing_fields_words_does_no
 def test_item18_cache_missing_a_refresh_field_signs_in_again_without_a_refresh(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    pytest.importorskip("google_auth_oauthlib")
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
 
@@ -749,6 +752,7 @@ def test_item18_a_cache_auditex_saved_without_a_refresh_token_leads_to_fresh_con
 ) -> None:
     # Google may leave the refresh token out of a consent response; Auditex saves that cache (google-auth drops the
     # empty field), and the next run must sign in again rather than stop on google-auth's ValueError.
+    pytest.importorskip("google_auth_oauthlib")
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
 
@@ -777,6 +781,7 @@ def test_item26_default_oauthlib_partial_consent_names_the_missing_scopes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Without scope relaxation oauthlib raises its own Warning on a narrower grant, before any credentials exist.
+    pytest.importorskip("google_auth_oauthlib")
     from google_auth_oauthlib.flow import InstalledAppFlow
     from oauthlib.oauth2.rfc6749.parameters import parse_token_response
 

@@ -49,9 +49,7 @@ Changelog = "https://github.com/magrathean-uk/auditex/blob/main/CHANGELOG.md"
 Documentation = "https://github.com/magrathean-uk/auditex/blob/main/docs/guides/install-guide.md"
 
 [project.optional-dependencies]
-# Capped below 2: the server is tested against a fake FastMCP only, so a 2.x API change
-# could silently drop the read-only tool annotations. Lift the cap only with a test that
-# starts the real FastMCP server and checks every tool's annotations.
+# Check tool annotations and paging against the next major SDK before raising this cap.
 mcp = [
     "mcp>=1.30.0,<2",
 ]

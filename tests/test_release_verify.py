@@ -378,6 +378,34 @@ def _signed_args(signed_repo) -> list[str]:
     return ["--repo", str(signed_repo.repo), "--allowed-signers", str(signed_repo.allowed)]
 
 
+@pytest.mark.parametrize("scenario,headline,exit_code,check,detail", [
+    ("sbom", "AUTHENTICATED; REQUIRED CHECK INCOMPLETE: sbom", 2, "sbom", "no CycloneDX SBOM"),
+    ("attestation", "AUTHENTICATED; REQUIRED CHECK INCOMPLETE: attestation", 2, "attestation", "no PEP 740 provenance"),
+    ("unsigned", "CONSISTENT, NOT AUTHENTICATED", 2, "sha256", "SHA256SUMS"),
+    ("verified", "VERIFIED", 0, "tag", "file(s) match"),
+    ("mismatch", "MISMATCH", 1, "sha256", "SHA-256 differs from the signed tag"),
+])
+def test_text_and_json_agree_on_verification_outcomes(tmp_path, capsys, signed_repo, scenario, headline,
+                                                       exit_code, check, detail) -> None:
+    folder = _release(tmp_path, sums=scenario == "unsigned")
+    args = [str(folder)]
+    if scenario != "unsigned":
+        signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
+        args += _signed_args(signed_repo)
+    if scenario in {"sbom", "attestation"}:
+        args += ["--require", scenario]
+    if scenario == "mismatch":
+        (folder / WHEEL).write_bytes(b"swapped")
+    code, payload = _run(args, capsys)
+    text_code = product_cli.main(["verify", *args])
+    output = capsys.readouterr().out
+    assert code == text_code == payload["exit_code"] == exit_code
+    assert output.startswith(f"auditex verify: {headline} (exit {exit_code})\n")
+    assert any(detail in row["detail"] for row in payload["checks"] if row["check"] == check)
+    assert detail in output
+    assert payload["authenticated"] == ([] if scenario == "unsigned" or scenario == "mismatch" else [WHEEL, SDIST])
+
+
 def test_consistent_but_unsigned_files_are_not_verified_even_with_a_genuine_tag(tmp_path, capsys, signed_repo) -> None:
     # Review M20 H2: junk plus a SHA256SUMS made for it, next to a genuinely signed tag that lists no files, passed.
     signed_repo.tag(f"v{VERSION}")

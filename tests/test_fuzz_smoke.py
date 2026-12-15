@@ -50,8 +50,12 @@ def test_every_target_is_covered() -> None:
 
 
 @pytest.mark.parametrize("target", sorted(SMOKE))
-def test_harness_takes_seed_inputs(target: str) -> None:
+def test_harness_takes_seed_inputs(target: str, monkeypatch) -> None:
     from fuzz import seeds
+
+    if target == "bundle_verify":
+        # Use the unproved-storage path. The offline test forbids subprocesses, including macOS diskutil.
+        monkeypatch.setattr("azure_tenant_audit.evidence_db._encrypted_internal_storage", lambda path: False)
 
     module = importlib.import_module(f"fuzz.targets.{target}")
     assert module.NAME == target

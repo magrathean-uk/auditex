@@ -45,6 +45,7 @@ _NOT_SCOPE_TOKENS = {
 @pytest.fixture
 def oauth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Consent and the token endpoint, mocked and recorded; a scope in ``revoked`` is refused with invalid_scope."""
+    pytest.importorskip("google_auth_oauthlib")
     from google.auth import exceptions
     from google.oauth2 import reauth
     from google_auth_oauthlib.flow import InstalledAppFlow

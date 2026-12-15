@@ -20,7 +20,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "explainer" / "baselines"
 # The pinned baselines are stored gzip-compressed; the generator and the readers below want plain files, so they are
 # materialised once per process in a scratch directory (original bytes, original hashes).
 _SCRATCH = tempfile.TemporaryDirectory()
-RAW = Path(_SCRATCH.name) / "raw"
+RAW = Path(_SCRATCH.name).resolve(strict=True) / "raw"
 RAW.mkdir()
 for _stored in sorted((FIXTURES / "raw").glob("*.md.gz")):
     (RAW / _stored.name[:-3]).write_bytes(gzip.decompress(_stored.read_bytes()))

@@ -682,15 +682,22 @@ def authenticated_files(checks: list[dict[str, Any]], artefacts: list[str]) -> l
     return [name for name in artefacts if f"v{release_version(name)}" in tags or name in attested]
 
 
+def _incomplete_requirements(checks: list[dict[str, Any]], required: Iterable[str]) -> list[str]:
+    incomplete = []
+    for kind in required:
+        rows = [row for row in checks if row["check"] == kind]
+        if not rows or any(row["status"] != VERIFIED for row in rows):
+            incomplete.append(kind)
+    return incomplete
+
+
 def overall_exit(checks: list[dict[str, Any]], artefacts: list[str], required: Iterable[str]) -> int:
     if any(row["status"] == MISMATCH for row in checks):
         return EXIT_MISMATCH
     if not artefacts or authenticated_files(checks, artefacts) != artefacts:
         return EXIT_NOT_CHECKED
-    for kind in required:
-        rows = [row for row in checks if row["check"] == kind]
-        if not rows or any(row["status"] != VERIFIED for row in rows):
-            return EXIT_NOT_CHECKED
+    if _incomplete_requirements(checks, required):
+        return EXIT_NOT_CHECKED
     return EXIT_VERIFIED
 
 
@@ -762,8 +769,13 @@ _LABEL = {VERIFIED: "verified", PARTIAL: "partial", MISMATCH: "MISMATCH", NOT_CH
 def render_text(payload: dict[str, Any]) -> str:
     headline = {VERIFIED: "VERIFIED", MISMATCH: "MISMATCH", NOT_CHECKED: "COULD NOT CHECK"}[payload["status"]]
     hashes = [row["status"] for row in payload["checks"] if row["check"] == "sha256"]
-    if payload["status"] == NOT_CHECKED and hashes and set(hashes) <= {PARTIAL, VERIFIED}:
-        headline = "CONSISTENT, NOT AUTHENTICATED"
+    if payload["status"] == NOT_CHECKED:
+        if payload["files"] and payload["authenticated"] == payload["files"]:
+            incomplete = _incomplete_requirements(payload["checks"], payload["required"])
+            if incomplete:
+                headline = "AUTHENTICATED; REQUIRED CHECK INCOMPLETE: " + ", ".join(incomplete)
+        elif not payload["authenticated"] and hashes and set(hashes) <= {PARTIAL, VERIFIED}:
+            headline = "CONSISTENT, NOT AUTHENTICATED"
     lines = [f"auditex verify: {headline} (exit {payload['exit_code']})"]
     width = max((len(row["subject"]) for row in payload["checks"]), default=0)
     for row in payload["checks"]:

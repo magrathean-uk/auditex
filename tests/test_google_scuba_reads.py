@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -362,7 +363,8 @@ def test_sso_scope_isolated_from_policies_and_probe_names_the_missing_scope(monk
             return SimpleNamespace(activities=lambda: _Service({}))
         return SimpleNamespace(policies=lambda: _Service({(None, None): {"policies": [{"setting": {}}]}}))
 
-    monkeypatch.setattr("googleapiclient.discovery.build", build)
+    monkeypatch.setitem(sys.modules, "googleapiclient.discovery", SimpleNamespace(build=build))
+    monkeypatch.setattr("auditex.google_workspace.client._token_request", object)
     client = GoogleWorkspaceClient(Credentials())
     client.list_policies()
     preflight = build_google_preflight_rows(client, [SSO, EVENTS], domain=None)

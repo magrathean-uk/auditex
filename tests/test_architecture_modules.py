@@ -271,7 +271,9 @@ def test_release_smoke_script_covers_base_google_and_mcp_matrix() -> None:
     assert "\"${artifact}[mcp]\"" in source
     assert "for kind in wheel sdist" in source
     assert "SDIST_PATH" in source
-    assert "from mcp.server.fastmcp import FastMCP" in source
+    assert "stdio_client(params)" in source
+    assert "tool.annotations.readOnlyHint" in source
+    assert 'session.call_tool("auditex_rules_inventory"' in source
 
 
 def test_graph_user_agent_does_not_hardcode_package_version() -> None:

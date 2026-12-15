@@ -336,7 +336,7 @@ def run(argv: list[str]) -> int:
         print(f"html_peak: {exc}", file=sys.stderr)
         return 2
 
-    work_dir = Path(tempfile.mkdtemp(prefix="html-peak-"))
+    work_dir = Path(tempfile.mkdtemp(prefix="html-peak-")).resolve(strict=True)
     try:
         run_dir = work_dir / "run"
         run_dir.mkdir()

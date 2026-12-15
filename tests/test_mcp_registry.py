@@ -142,7 +142,10 @@ def _run_main(monkeypatch, tmp_path, argv: list[str]) -> _CapturingFastMCP:
     from auditex import mcp_server
 
     monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "mcp", types.ModuleType("mcp"))
+    monkeypatch.setitem(sys.modules, "mcp.server", types.ModuleType("mcp.server"))
     monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", types.SimpleNamespace(FastMCP=_CapturingFastMCP))
+    monkeypatch.setitem(sys.modules, "mcp.server.fastmcp.exceptions", types.SimpleNamespace(ToolError=type("ToolError", (Exception,), {})))
     monkeypatch.setattr(mcp_server, "_install_shutdown_handlers", lambda: None)
     assert mcp_server.main(argv) == 0
     assert _CapturingFastMCP.last is not None

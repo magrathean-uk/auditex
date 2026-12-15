@@ -387,9 +387,12 @@ def test_item26_ownership_enforced_matches_the_volume_mount_policy(tmp_path) -> 
     # is treated as the owner, so the owner and mode checks prove nothing there.
     from azure_tenant_audit import secret_hygiene
 
-    options = _mount_options(tmp_path)
+    cache = tmp_path / "cache"
+    assert secret_hygiene.ownership_enforced(cache / "token.json") is False
+    cache.mkdir()
+    options = _mount_options(cache)
     assert options is not None
-    assert secret_hygiene.ownership_enforced(tmp_path / "cache" / "token.json") is ("noowners" not in options)
+    assert secret_hygiene.ownership_enforced(cache / "token.json") is ("noowners" not in options)
     assert secret_hygiene.ownership_enforced("/") is True  # the system volume always enforces ownership
 
 

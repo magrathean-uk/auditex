@@ -88,6 +88,7 @@ def test_doctor_lists_the_scopes_each_mode_asks_for(tmp_path: Path) -> None:
 @pytest.fixture
 def oauth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Real google-auth credentials; consent and the token endpoint are mocked and recorded."""
+    pytest.importorskip("google_auth_oauthlib")
     from google.oauth2 import reauth
     from google_auth_oauthlib.flow import InstalledAppFlow
 
@@ -113,6 +114,7 @@ def oauth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def _credentials(scopes: list[str], granted: list[str]) -> Any:
+    pytest.importorskip("google.auth")
     from google.auth import _helpers
     from google.oauth2.credentials import Credentials
 

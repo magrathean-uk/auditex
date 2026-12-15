@@ -417,7 +417,8 @@ def main(argv: list[str] | None = None) -> int:
         print("breach-proof: --limit must be 1 or more", file=sys.stderr)
         return 2
     cleanup = args.work is None
-    work = Path(tempfile.mkdtemp(prefix="breach-proof-")) if cleanup else args.work
+    # macOS TMPDIR can be a symlink. Resolve only scratch space we created.
+    work = Path(tempfile.mkdtemp(prefix="breach-proof-")).resolve(strict=True) if cleanup else args.work
     try:
         if not cleanup:
             if work.exists() and (not work.is_dir() or any(work.iterdir())):
