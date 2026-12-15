@@ -743,3 +743,20 @@ def test_the_strict_json_hook_names_only_a_plain_key() -> None:
     assert "Ignore" not in str(raised.value)
     with pytest.raises(ValueError, match="duplicate JSON key: use$"):
         json.loads('{"use": 1, "use": 2}', object_pairs_hook=strict_pairs)
+
+
+def test_client_masks_windows_host_paths_whatever_their_case_or_separator(monkeypatch) -> None:
+    """Ported from wt/mcp-unc: a configured Windows root or install prefix is masked case-blind, with either separator,
+    even when it holds spaces or brackets. Tenant paths are kept only by the tool's evidence projection."""
+    monkeypatch.setattr(mcp_registry, "_response_root", lambda: r"C:\mcp root [1]")
+    monkeypatch.setattr(mcp_registry, "_host_prefixes", lambda: (r"C:\Program Files\Auditex",))
+
+    def handler(out_dir: str, sample_path: str = "", tenant_name: str = "sample") -> dict:
+        return {"root": "c:/MCP ROOT [1]/report.json", "install": r"c:\program files\AUDITEX\tool.exe",
+                "other_drive": r"D:\host\file.txt", "unc": r"\\local-server\share\file"}
+
+    server = client.bare_server()
+    mcp_registry.register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
+    result = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
+    assert _payload(result) == {"root": "[host path]", "install": "[host path]", "other_drive": "[host path]",
+                                "unc": "[host path]"}
