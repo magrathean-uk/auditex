@@ -165,9 +165,14 @@ def test_summary_refuses_swap_after_selection(
 
 @pytest.mark.parametrize("swap_target", ["index", "wal"])
 def test_sqlite_copy_failure_never_reopens_source_after_swap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swap_target: str,
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, swap_target: str,
 ) -> None:
     from azure_tenant_audit import evidence_db
+
+    # Exercise the private-copy branch on hosts whose default temporary directory is shared.
+    private_temp = tmp_path_factory.mktemp("index-copy")
+    private_temp.chmod(0o700)
+    monkeypatch.setenv("TMPDIR", str(private_temp.resolve()))
 
     run = tmp_path / "run"
     index = run / "index" / "evidence.sqlite"
