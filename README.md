@@ -14,9 +14,9 @@
 
 ## Overview
 
-Auditex 2.7.0 is a Python CLI and MCP toolkit for read-only Microsoft 365 and Google Workspace tenant audits. It collects local evidence, normalizes results, and produces report, export, comparison, and customer handoff artifacts. It runs on your own computer and sends no telemetry.
+Auditex 2.7.1 is a Python CLI and MCP toolkit for read-only Microsoft 365 and Google Workspace tenant audits. It collects local evidence, normalizes results, and produces report, export, comparison, and customer handoff artifacts. It runs on your own computer and sends no telemetry.
 
-**2.7.0 is the final planned release.** No further feature releases are planned. Auditex stays on PyPI and in this repository under the Apache License 2.0, and security reports are still read at contact+auditex@magrathean.uk (see [the security policy](https://github.com/magrathean-uk/auditex/blob/main/.github/SECURITY.md)).
+**2.7.1 is a maintenance update for Auditex's final planned feature series.** Auditex stays on PyPI and in this repository under the Apache License 2.0, and security reports are still read at contact+auditex@magrathean.uk (see [the security policy](https://github.com/magrathean-uk/auditex/blob/main/.github/SECURITY.md)).
 
 The public audit surface does not write to production tenants. It also does not read message bodies or file contents in audit mode. The separate `tenant-bootstrap/` kit is for lab setup and rehearsal; treat it as a writable lab tool with its own credentials, outputs, and safeguards, kept out of audit, report, export, and MCP flows. `AGENTS.md` has the rules.
 

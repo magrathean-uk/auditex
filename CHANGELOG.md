@@ -5,6 +5,24 @@ All notable changes to Auditex are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The run-bundle contract has its own
 date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`).
 
+## [2.7.1] - 2026-12-15
+
+### Fixed
+
+- Offline Microsoft 365 and Google Workspace replays claim a new output directory before writing. Use a fresh run name or output path when retrying a failed or interrupted replay. A competing replay leaves the existing run and its checksums intact.
+- The offline explorer moves keyboard focus to the first new finding after loading more and returns focus to search after clearing filters. Its live region announces the full visible findings count.
+- Microsoft 365 finding counts are consistent when several evidence rows describe the same provider identity.
+- MCP responses preserve Windows tenant paths while masking paths that identify the host running Auditex.
+- Release verification identifies missing required SBOM or provenance checks in its headline. The JSON fields and exit codes keep their existing meanings.
+
+### Changed
+
+- The optional local-answer runtime uses `llama-cpp-python` 0.3.38. The fixed-text fallback is available without a local model.
+- Contributor tests collect with the test extra alone. The separate Google and MCP SDK environment exercises the installed clients. Release smoke covers the installed MCP stdio server and works with macOS temporary paths that contain spaces.
+- Acceptance uses the pinned offline Microsoft 365 replay kit, including ScubaGear verdicts for fresh synthetic tenants.
+
+The run-bundle contract remains `2026-12-05`.
+
 ## [2.7.0] - 2026-12-11
 
 2.7.0 is the final planned release of Auditex. It stays on PyPI and in this repository, and security reports are still
