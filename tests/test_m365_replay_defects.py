@@ -415,21 +415,30 @@ def test_a_malformed_sibling_of_clear_rows_reads_not_assessed_with_the_gap(tmp_p
 
 
 def test_sixty_thousand_rows_sharing_keys_are_kept_apart_without_quadratic_scaling() -> None:
+    import gc
     import time
 
     from azure_tenant_audit.distinct_records import distinct_record_keys
     from azure_tenant_audit.findings import _unique_finding_ids
 
     times = []
+    collect_cycles = gc.isenabled()
     for size, expected in ((6_000, 6_000), (60_000, 60_000)):
         records = [{"key": "policy:Global", "id": "Global", "n": index} for index in range(size)]
         findings = [{"id": "teams_policy:Global:open", "n": index} for index in range(size)]
-        started = time.process_time()
-        kept = distinct_record_keys("teams_policy_objects", records + records[:1000])
-        keys_elapsed = time.process_time() - started
-        started = time.process_time()
-        unique = _unique_finding_ids(findings + findings[:1000])
-        ids_elapsed = time.process_time() - started
+        # Measure the two algorithms without counting cyclic garbage or background
+        # threads left by earlier tests in the normal suite.
+        gc.disable()
+        try:
+            started = time.thread_time()
+            kept = distinct_record_keys("teams_policy_objects", records + records[:1000])
+            keys_elapsed = time.thread_time() - started
+            started = time.thread_time()
+            unique = _unique_finding_ids(findings + findings[:1000])
+            ids_elapsed = time.thread_time() - started
+        finally:
+            if collect_cycles:
+                gc.enable()
         assert len({record["key"] for record in kept}) == len(kept) == expected
         assert len({finding["id"] for finding in unique}) == len(unique) == expected
         times.append((keys_elapsed, ids_elapsed))

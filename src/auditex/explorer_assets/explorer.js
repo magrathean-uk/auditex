@@ -534,7 +534,7 @@
     add(chips, [h('span', { style: 'flex:1' }),
       h('button', { type: 'button', 'class': 'btn btn-ghost', onclick: function () { filtered().slice(0, S.limit).forEach(function (f) { S.expanded[f.id] = true; }); S.justOpened = null; refresh(); } }, 'Expand all'),
       h('button', { type: 'button', 'class': 'btn btn-ghost', onclick: function () { S.expanded = {}; refresh(); } }, 'Collapse all')]);
-    var live = h('span', { 'aria-live': 'polite', style: 'white-space:nowrap' });
+    var live = h('span', { 'role': 'status', 'aria-atomic': 'true', style: 'white-space:nowrap' });
     var clearBtn = h('button', { type: 'button', 'class': 'btn btn-ghost', style: 'font-size:13px', onclick: function () {
       clearFilters();
       search.value = '';
@@ -557,8 +557,8 @@
       SEVS.forEach(function (sv) { chipEls[sv].setAttribute('aria-pressed', S.sev.indexOf(sv) >= 0 ? 'true' : 'false'); });
       var rows = filtered();
       var limited = S.printing ? rows : rows.slice(0, S.limit);
-      clear(live);
-      add(live, ['Showing ', h('strong', { text: String(limited.length) }), ' of ' + total + ' findings' + (rows.length !== total ? ' (' + rows.length + ' match)' : '')]);
+      live.textContent = 'Showing ' + limited.length + ' of ' + total + ' findings'
+        + (rows.length !== total ? ' (' + rows.length + ' match)' : '');
       clearBtn.hidden = !(S.q.trim() || S.sev.length || S.area || S.fw || S.status);
       clear(list);
       var focusButton = null;
