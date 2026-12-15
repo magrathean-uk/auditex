@@ -865,16 +865,15 @@ def _root_only(policies, keys):
 
 
 def test_max_map_with_many_keys_reduces_in_linear_time():
-    """Scaling, not wall clock (a fixed limit is flaky on a shared, loaded box): eight times the keys may cost at most
-    24 times the time; a quadratic reducer costs about 64 times."""
+    """Eight times the keys may cost at most 24 times the test thread's CPU time."""
     def best_time(count):
         entries = [{"id": f"l{index:05d}"} for index in range(count)]
         best = None
         for _ in range(3):
-            started = time.perf_counter()
+            started = time.thread_time()
             units = _root_only([_p("ou:root", "gmail_email_address_lists", 1, {"emailAddressList": entries})],
                                ["gmail_email_address_lists"])
-            elapsed = time.perf_counter() - started
+            elapsed = time.thread_time() - started
             best = elapsed if best is None else min(best, elapsed)
         reduced = units.values["ou:root"]["gmail_email_address_lists"]["emailAddressList"]
         assert (len(reduced), reduced[0], reduced[-1]) == (count, {"id": "l00000"}, {"id": f"l{count - 1:05d}"})
@@ -885,15 +884,14 @@ def test_max_map_with_many_keys_reduces_in_linear_time():
 
 
 def test_many_distinct_ranks_reduce_in_linear_time():
-    """Scaling, not wall clock (a shared, loaded test box made a fixed time limit flaky): eight times the ranks may
-    cost at most 24 times the time; a quadratic reducer costs about 64 times."""
+    """Eight times the ranks may cost at most 24 times the test thread's CPU time."""
     def best_time(count):
         policies = [_p("ou:root", "gmail_service_status", rank, {"serviceState": "ENABLED"}) for rank in range(count)]
         best = None
         for _ in range(3):
-            started = time.perf_counter()
+            started = time.thread_time()
             units = _root_only(policies, ["gmail_service_status"])
-            elapsed = time.perf_counter() - started
+            elapsed = time.thread_time() - started
             best = elapsed if best is None else min(best, elapsed)
         assert units.values["ou:root"]["gmail_service_status"] == {"serviceState": "ENABLED"}
         return best
