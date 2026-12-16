@@ -1,8 +1,11 @@
 # Verify an Auditex release
 
-An Auditex release is a signed, annotated `vX.Y.Z` tag in [magrathean-uk/auditex](https://github.com/magrathean-uk/auditex)
-and a wheel plus a source distribution on [PyPI](https://pypi.org/project/auditex/). There are no GitHub Releases.
-Every release can be checked four ways, each independent of the others:
+An Auditex release is a signed, annotated tag in [magrathean-uk/auditex](https://github.com/magrathean-uk/auditex)
+and a wheel plus a source distribution on [PyPI](https://pypi.org/project/auditex/). From 2026.12.0 Auditex uses
+calendar versions, `YYYY.M.N`, and the tag is the version itself (`2026.12.0`); releases up to 2.7.1 were tagged
+`vX.Y.Z` (`v2.7.1`) and keep those tags. From 2026.12.0 a GitHub Release with the same name also carries the wheel,
+the sdist, both SBOMs and `SHA256SUMS`; those copies are checked exactly like the PyPI downloads below. Every release
+can be checked four ways, each independent of the others:
 
 1. **Hashes.** The wheel and sdist on PyPI are byte-identical to what `make dist` builds from the tag, on Linux or
    macOS, so you can rebuild and compare.
@@ -18,10 +21,11 @@ the list in the signed tag: see [Verify Command](../reference/verify-command.md#
 `SHA256SUMS` file obtained next to the download proves nothing by itself; trust a hash only from the signed tag, a
 rebuild from that tag, or an attestation from this project's Trusted Publisher.
 
-Set the version once for the commands below:
+Set the version and its tag once for the commands below:
 
 ```sh
-v=X.Y.Z
+v=2026.12.0
+t="$v"        # releases up to 2.7.1: t="v$v"
 ```
 
 ## 1. Download the published files
@@ -48,18 +52,18 @@ cd "auditex-$v-source"
 cat > ../auditex-allowed-signers <<'EOF'
 *@magrathean.uk namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJgtx9tAmjhVnb+7zHA/e7xVuNRTxEc6DBK0y8yFBp38
 EOF
-git -c gpg.ssh.allowedSignersFile=../auditex-allowed-signers tag -v "v$v"
+git -c gpg.ssh.allowedSignersFile=../auditex-allowed-signers tag -v "$t"
 ```
 
 The output must include `Good "git" signature`, followed by the ED25519 fingerprint
 `SHA256:mJ3ux0ijg8cGLHuLbdvZcYcTmhfchnTe1AWzE0XD6pQ`. The same key signs the commits on `main`
-(`git -c gpg.ssh.allowedSignersFile=../auditex-allowed-signers log --show-signature -1 "v$v"`).
+(`git -c gpg.ssh.allowedSignersFile=../auditex-allowed-signers log --show-signature -1 "$t"`).
 
 In releases after 2.6.0 the tag message lists the release files between `-----BEGIN AUDITEX SHA256SUMS-----` and
 `-----END AUDITEX SHA256SUMS-----`. Check the downloads against that signed list:
 
 ```sh
-git cat-file tag "v$v" | sed -n '/^-----BEGIN AUDITEX SHA256SUMS-----$/,/^-----END AUDITEX SHA256SUMS-----$/p' \
+git cat-file tag "$t" | sed -n '/^-----BEGIN AUDITEX SHA256SUMS-----$/,/^-----END AUDITEX SHA256SUMS-----$/p' \
   | sed '1d;$d' > ../auditex-signed-sums
 cd ../"auditex-$v-pypi"
 sha256sum --ignore-missing -c ../auditex-signed-sums   # macOS: shasum -a 256 --ignore-missing -c ...
@@ -75,7 +79,7 @@ extra of `pyproject.toml`). Linux and macOS give the same bytes (2.6.0 was rebui
 Python 3.12 on Ubuntu and Python 3.15 on macOS):
 
 ```sh
-git checkout --quiet "v$v"
+git checkout --quiet "$t"
 python3 -m venv .venv
 .venv/bin/python -m pip install --quiet "setuptools==$(sed -n 's/^ *"setuptools==\([0-9.]*\)".*/\1/p' pyproject.toml)"
 make dist PYTHON=.venv/bin/python

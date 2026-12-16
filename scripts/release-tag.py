@@ -2,12 +2,13 @@
 """Create, or check, the signed release tag that carries the release files' SHA-256 list.
 
     release-tag.py message [--dist DIR]     print the tag message for the files in DIR (default dist)
-    release-tag.py create [--dist DIR]      create the signed, annotated tag vX.Y.Z at HEAD with that message
+    release-tag.py create [--dist DIR]      create the signed, annotated release tag at HEAD with that message
     release-tag.py check TAG [--dist DIR]   the tag is signed by the release key and lists exactly DIR's SHA256SUMS
 
-`make release-tag` runs `make dist` and then `create`. The tag message holds the SHA256SUMS lines of the wheel, the
-sdist and both SBOMs between two marker lines, so the tag signature vouches for the file bytes: `auditex verify`
-checks downloads against that list. Before tagging, `create` checks that the dist folder holds exactly the four
+The release tag is the calendar version itself, YYYY.M.N (2026.12.0 onwards, no "v" prefix); the releases before it
+were tagged vX.Y.Z and keep those tags. `make release-tag` runs `make dist` and then `create`. The tag message holds
+the SHA256SUMS lines of the wheel, the sdist and both SBOMs between two marker lines, so the tag signature vouches
+for the file bytes: `auditex verify` checks downloads against that list. Before tagging, `create` checks that the dist folder holds exactly the four
 release files for the pyproject.toml version, that SHA256SUMS matches them, that both SBOMs name HEAD as their commit
 and that the working tree is clean. It signs with the operator's own git signing setup and pushes nothing.
 
@@ -89,7 +90,7 @@ def read_dist(dist: Path, version: str, head: str | None = None) -> str:
 
 def create(dist: Path) -> str:
     version = project_version()
-    tag = f"v{version}"
+    tag = rv.release_tag(version)
     if _git("status", "--porcelain").strip():
         raise ReleaseTagError("the working tree has uncommitted changes; commit them, then make release-tag")
     if _git("rev-parse", "--verify", "--quiet", f"refs/tags/{tag}", check=False).strip():
@@ -111,9 +112,10 @@ def create(dist: Path) -> str:
 
 
 def check(tag: str, dist: Path, allowed_signers: Path | None = None) -> str:
-    version = tag[1:] if tag.startswith("v") else tag
-    if version != project_version():
-        raise ReleaseTagError(f"{tag} does not name the pyproject.toml version {project_version()}")
+    version = project_version()
+    if tag != rv.release_tag(version):
+        raise ReleaseTagError(f"{tag} is not the release tag {rv.release_tag(version)} of the pyproject.toml version "
+                              f"{version}")
     sums_text = read_dist(dist, version)
     row, listed = rv.check_tag(version, repo=ROOT, allowed_signers=allowed_signers)
     if row["status"] != rv.VERIFIED:

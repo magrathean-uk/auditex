@@ -1242,8 +1242,9 @@ fact. Auditex sends no telemetry, crash reports or analytics anywhere; the only 
 
 ## Release integrity
 
-A release is a signed, annotated `vX.Y.Z` tag on `main` and a wheel and sdist on PyPI; there are no GitHub Releases.
-From 2.7.0:
+A release is a signed, annotated tag on `main` (the calendar version `YYYY.M.N` from 2026.12.0, `vX.Y.Z` before) and
+a wheel and sdist on PyPI; from 2026.12.0 a GitHub Release of the same name carries the same files with both SBOMs and
+`SHA256SUMS`, which `auditex verify` checks like any other download. From 2.7.0:
 
 - `make dist` is byte-reproducible: the same commit gives the same wheel and sdist on Linux and macOS, and
   `make repro-check` (part of `make release-check` and of the publish workflow) builds the commit twice from fresh

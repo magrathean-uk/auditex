@@ -37,11 +37,14 @@ def test_every_action_is_pinned_to_a_full_commit_sha() -> None:
 
 def test_only_release_tags_trigger_it() -> None:
     trigger = WORKFLOW.split("\non:\n", 1)[1].split("\n\n", 1)[0]
-    assert [line.strip() for line in trigger.strip().splitlines()] == ["push:", "tags:", '- "v[0-9]+.[0-9]+.[0-9]+"']
-    # GitHub's glob: [0-9]+ is one or more digits, '.' is literal. Local plan and milestone tags must never match.
-    pattern = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
-    assert pattern.fullmatch("v2.6.0")
-    for tag in ("v3-M03", "v4-M00", "plan-v1", "M01", "v2.6", "v2.6.0rc1"):
+    assert [line.strip() for line in trigger.strip().splitlines()] == [
+        "push:", "tags:", '- "[0-9][0-9][0-9][0-9].[0-9]+.[0-9]+"']
+    # GitHub's glob: [0-9]+ is one or more digits, '.' is literal. Releases are calendar versions from 2026.12.0 on;
+    # the old vX.Y.Z tags are history and must not publish again. Local plan and milestone tags must never match.
+    pattern = re.compile(r"[0-9][0-9][0-9][0-9]\.[0-9]+\.[0-9]+")
+    assert pattern.fullmatch("2026.12.0") and pattern.fullmatch("2027.1.13")
+    for tag in ("v3-M03", "v4-M00", "plan-v1", "M01", "v2.6", "v2.6.0rc1", "v2.7.1", "v2026.12.0", "2026.12",
+                "2026.12.0rc1"):
         assert not pattern.fullmatch(tag), tag
 
 

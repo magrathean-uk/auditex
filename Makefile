@@ -190,9 +190,9 @@ TWINE ?= $(firstword $(wildcard $(VENV)/bin/twine $(AUDIT_DEPS_DIR)/tool/bin/twi
 repro-check:
 	$(PYTHON) scripts/check-reproducible-build.py
 
-# Builds the release files from HEAD, then creates the signed, annotated tag vX.Y.Z whose message carries their
-# SHA256SUMS lines (wheel, sdist, both SBOMs), so the tag signature vouches for the bytes auditex verify checks. Signs
-# with your git SSH signing setup; pushes nothing (git push origin vX.Y.Z afterwards).
+# Builds the release files from HEAD, then creates the signed, annotated release tag YYYY.M.N (the calendar version,
+# no "v") whose message carries their SHA256SUMS lines (wheel, sdist, both SBOMs), so the tag signature vouches for the
+# bytes auditex verify checks. Signs with your git SSH signing setup; pushes nothing (git push origin YYYY.M.N after).
 .PHONY: release-tag
 release-tag: dist
 	$(PYTHON) scripts/release-tag.py create --dist "$(abspath $(DIST_DIR))"

@@ -137,6 +137,21 @@ def test_create_refuses_a_dirty_tree_and_an_existing_tag(lab) -> None:
         release_tag.create(dist)
 
 
+def test_a_calendar_version_is_tagged_without_v(lab, monkeypatch) -> None:
+    repo, _, allowed = lab
+    calendar = "2026.12.0"
+    monkeypatch.setattr(release_tag, "project_version", lambda: calendar)
+    (repo / ".gitignore").write_text("dist/\ndist-calendar/\n")
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-am", "ignore"], check=True)
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True,
+                          text=True).stdout.strip()
+    dist = _dist(repo / "dist-calendar", head, version=calendar)
+    assert release_tag.create(dist) == calendar
+    assert "the build matches the 4 files" in release_tag.check(calendar, dist, allowed)
+    with pytest.raises(release_tag.ReleaseTagError, match="is not the release tag 2026.12.0"):
+        release_tag.check(f"v{calendar}", dist, allowed)
+
+
 @pytest.mark.parametrize("argv", [["check", "v1.2.3", "--allowed", "x"], ["create", "--di", "x"], ["message", "--dist"],
                                   ["create", "--dist", "a", "--dist", "b"], ["create", "--allowed-signers", "x"],
                                   ["check"], ["tag"], []])

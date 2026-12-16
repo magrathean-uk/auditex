@@ -2,13 +2,14 @@
 
 Checks, each reported on its own:
 
-* ``tag``: inside a git checkout, the annotated tag ``vX.Y.Z`` through ``git verify-tag``, trusting only the Auditex
-  release signing key (or an allowed-signers file the operator names), the signer it reports, and the SHA256SUMS list
-  the release step writes into the signed tag message: every file must be listed there with its SHA-256.
+* ``tag``: inside a git checkout, the annotated release tag (``YYYY.M.N`` from 2026.12.0, ``vX.Y.Z`` before) through
+  ``git verify-tag``, trusting only the Auditex release signing key (or an allowed-signers file the operator names),
+  the signer it reports, and the SHA256SUMS list the release step writes into the signed tag message: every file must
+  be listed there with its SHA-256.
 * ``attestation``: PEP 740 provenance for each file, read from ``<file>.provenance``, ``<file>.provenance.json`` or
   ``<file>.publish.attestation`` next to it, from ``--provenance``, or only from PyPI's integrity API when the operator
   passes ``--fetch-provenance``. Its signing identity must be this project's Trusted Publisher (GitHub Actions,
-  ``publish.yml``, environment ``pypi``, ref ``refs/tags/vX.Y.Z``). The full Sigstore check needs the optional
+  ``publish.yml``, environment ``pypi``, ref ``refs/tags/<release tag>``). The full Sigstore check needs the optional
   ``pypi-attestations`` package; without it the identity, file name, digest and DSSE signature are checked and the
   result is ``partial``.
 * ``sha256``: every wheel and sdist against the signed tag's list when there is one, else against a ``SHA256SUMS``
@@ -65,6 +66,8 @@ _WHEEL_RE = re.compile(rf"^{PROJECT}-{_VERSION}(?:-[0-9][^-]*)?-[^-]+-[^-]+-[^-]
 _SDIST_RE = re.compile(rf"^{PROJECT}-{_VERSION}\.tar\.gz$")
 _SUMS_GNU = re.compile(r"^(?P<digest>[0-9A-Fa-f]{64}) [ *](?P<name>\S.*)$")
 _SUMS_BSD = re.compile(r"^SHA256 \((?P<name>.+)\) = (?P<digest>[0-9A-Fa-f]{64})$")
+# Calendar versions, YYYY.M.N: no leading zero on the month or the release number, no "v" prefix.
+_CALENDAR_RE = re.compile(r"[0-9]{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)")
 _SBOM_SUFFIXES = (".cdx.json", ".cyclonedx.json")
 # The release tag message carries the SHA256SUMS lines of the release files between these two lines, so the tag
 # signature vouches for the file bytes (scripts/release-tag.py writes it).
@@ -99,6 +102,12 @@ class _Unreadable(ValueError):
 
 def _check(check: str, subject: str, status: str, detail: str, **extra: Any) -> dict[str, Any]:
     return {"check": check, "subject": subject, "status": status, "detail": detail, **extra}
+
+
+def release_tag(version: str) -> str:
+    """The git tag of a release: the calendar version itself (``2026.12.0``) from 2026.12.0, ``v`` + the semantic
+    version for the releases before it (``v2.7.1``)."""
+    return version if _CALENDAR_RE.fullmatch(version) else f"v{version}"
 
 
 def release_version(name: str) -> str | None:
@@ -288,7 +297,7 @@ def check_tag(version: str, *, repo: Path | None, allowed_signers: Path | None,
 
 def _check_tag_signature(version: str, *, repo: Path | None, allowed_signers: Path | None,
                          cwd: Path | None = None) -> tuple[dict[str, Any], str | None]:
-    tag = f"v{version}"
+    tag = release_tag(version)
     if shutil.which("git") is None:
         return _check("tag", tag, NOT_CHECKED, "install git to check the signed release tag"), None
     base = repo if repo is not None else (cwd or Path.cwd())
@@ -433,7 +442,7 @@ def _repo_matches(value: str, expected: str) -> bool:
 
 def _expected_identity(expected_repo: str, version: str) -> dict[str, str]:
     repo = expected_repo.strip().strip("/")
-    ref = f"refs/tags/v{version}"
+    ref = f"refs/tags/{release_tag(version)}"
     return {"issuer": GITHUB_ACTIONS_ISSUER, "repository": f"https://github.com/{repo}", "ref": ref,
             "config": f"https://github.com/{repo}/.github/workflows/{TRUSTED_WORKFLOW}@{ref}"}
 
@@ -513,7 +522,7 @@ def _inspect_attestation(att: Any, filename: str, digest: str, version: str, exp
 
 
 def _trusted_publisher_policy(repository: str, version: str) -> Any:
-    """The sigstore-python policy for this project's Trusted Publisher at ``refs/tags/v<version>``.
+    """The sigstore-python policy for this project's Trusted Publisher at the release tag's ref.
 
     Stricter than pypi-attestations' own GitHub publisher policy, which pins neither the ref nor the environment.
     """
@@ -679,7 +688,7 @@ def authenticated_files(checks: list[dict[str, Any]], artefacts: list[str]) -> l
     """Files whose bytes a trusted source vouches for: the signed tag's list, or this project's PyPI attestation."""
     tags = {row["subject"] for row in checks if row["check"] == "tag" and row["status"] == VERIFIED}
     attested = {row["subject"] for row in checks if row["check"] == "attestation" and row["status"] == VERIFIED}
-    return [name for name in artefacts if f"v{release_version(name)}" in tags or name in attested]
+    return [name for name in artefacts if release_tag(release_version(name) or "") in tags or name in attested]
 
 
 def _incomplete_requirements(checks: list[dict[str, Any]], required: Iterable[str]) -> list[str]:
@@ -732,7 +741,7 @@ def verify_release(
                                 allowed_signers=Path(allowed_signers) if allowed_signers is not None else None)
         mine = {name: digest for name, digest in digests.items() if release_version(name) == version}
         tag_rows.append(_bind_tag(row, listed, mine))
-        signed.update({name: (digest, f"v{version}") for name, digest in (listed or {}).items()})
+        signed.update({name: (digest, release_tag(version)) for name, digest in (listed or {}).items()})
     for path in artefacts:
         checks.append(_hash_check("sha256", path, digests[path.name], sums_map, sums_note, signed))
     sbom_paths = [Path(sbom)] if sbom is not None else _find_sboms(folder)

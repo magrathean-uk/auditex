@@ -1,9 +1,31 @@
 # Changelog
 
 All notable changes to Auditex are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). The run-bundle contract has its own
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). From 2026.12.0 the project uses calendar versions,
+`YYYY.M.N` (year, month without a leading zero, release number within the month from 0), tagged without a `v`;
+releases up to 2.7.1 used [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and `vX.Y.Z` tags, which stay as
+they are. The run-bundle contract has its own
 date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`).
+
+## [2026.12.0] - 2026-12-16
+
+Calendar version numbering. 2026.12.0 continues 2.7.1 with no change to what Auditex reads, reports or exports.
+
+### Changed
+
+- **Calendar versions.** Auditex is versioned `YYYY.M.N` from this release, matching the other magrathean-uk
+  products. The release tag is the version itself (`2026.12.0`, no `v`). The `v2.x` tags remain and are still checked.
+- **Release chain.** `make release-tag` creates the signed `YYYY.M.N` tag, the `publish` workflow runs on calendar
+  tags only and checks that the tag is the `pyproject.toml` version, and `auditex verify` looks up the calendar tag
+  (and its Trusted Publisher ref) for calendar versions and the `vX.Y.Z` tag for older releases. The GitHub `pypi`
+  environment and the release tag ruleset admit both patterns.
+- **GitHub Releases.** Each release from 2026.12.0 also has a GitHub Release carrying the wheel, the sdist, both SBOMs
+  and `SHA256SUMS`. The signed tag stays the source of trust; `auditex verify` checks these files like a PyPI
+  download.
+- The README follows the shared magrathean-uk page standard; the full command reference moved to
+  `docs/guides/commands-and-capabilities.md`.
+
+The run-bundle contract remains `2026-12-05`.
 
 ## [2.7.1] - 2026-12-15
 
@@ -2411,6 +2433,8 @@ Earlier work in the same cycle, listed by headline only; the git history has the
 
 Tagged as `v1.0.0`. The tag predates the work listed under 1.1.0, which is not itemised here.
 
+[2026.12.0]: https://github.com/magrathean-uk/auditex/compare/v2.7.1...2026.12.0
+[2.7.1]: https://github.com/magrathean-uk/auditex/compare/v2.7.0...v2.7.1
 [2.7.0]: https://github.com/magrathean-uk/auditex/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/magrathean-uk/auditex/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/magrathean-uk/auditex/compare/v2.4.0...v2.5.0

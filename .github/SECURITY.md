@@ -19,17 +19,18 @@ or deployment.
 
 | Version | Security fixes |
 | --- | --- |
-| 2.7.x | Yes |
-| Earlier than 2.7.0 | No; upgrade to the latest 2.7.x release |
+| Latest calendar release (2026.12.0 or later) | Yes |
+| 2.7.1 and earlier | No; upgrade to the latest release |
 
-Only the latest minor release is supported. 2.7.0 is the final planned release of Auditex: no further feature
-releases are planned. It stays available on PyPI and in this repository, and reports are still read at the address
-below. A confirmed vulnerability in 2.7.x is fixed in a 2.7.x patch release where that is practical; otherwise it is
-published as an advisory with its mitigation.
+Only the latest release is supported. From 2026.12.0 Auditex uses calendar versions (`YYYY.M.N`); 2026.12.0 continues
+the 2.7 series, and no further feature releases are planned. Auditex stays available on PyPI and in this repository,
+and reports are still read at the address below. A confirmed vulnerability is fixed in a new release where that is
+practical; otherwise it is published as an advisory with its mitigation.
 
 ## Checking a release
 
-Every release is a signed, annotated `vX.Y.Z` tag and a wheel and sdist on PyPI; there are no GitHub Releases.
+Every release is a signed, annotated tag (`YYYY.M.N` from 2026.12.0, `vX.Y.Z` before) and a wheel and sdist on PyPI;
+from 2026.12.0 a GitHub Release of the same name carries the same files with both SBOMs and `SHA256SUMS`.
 `auditex verify` checks downloaded files against `SHA256SUMS`, the CycloneDX SBOM, the signed tag and the PEP 740
 provenance ([verify command](../docs/reference/verify-command.md)), and
 [release verification](../docs/development/release-verification.md) shows the same checks by hand, including a

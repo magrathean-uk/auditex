@@ -1,7 +1,8 @@
 name: publish
 
-# Publishes a release to PyPI from a pushed vX.Y.Z tag through PyPI Trusted Publishing (OIDC; no API token is
-# stored anywhere). PyPI is the only package channel: this workflow creates no GitHub Release.
+# Publishes a release to PyPI from a pushed release tag (calendar YYYY.M.N, no "v" prefix) through PyPI Trusted Publishing (OIDC; no API token is
+# stored anywhere). PyPI is the only package channel: this workflow creates no GitHub Release (the operator attaches the release
+# files to one by hand, docs/development/runbook.md, "Publication").
 #
 # Until the trusted publisher exists on PyPI (docs/development/runbook.md, "Publication"), the gate job finds that
 # PyPI does not recognise this workflow, writes a notice and the run stops there: nothing is built, attested or
@@ -10,12 +11,12 @@ name: publish
 # SBOM for each and SHA256SUMS), checks that the release key signed the tag and that the SHA-256 list in its message
 # equals this build, proves two more clean builds give the same SHA256SUMS, and records GitHub build provenance and
 # SBOM attestations. The publish job then uploads the wheel and sdist with PEP 740 attestations. The pypi environment
-# only admits v* tags.
+# only admits release tags (the calendar pattern, and v* for the releases before 2026.12.0).
 # Every action is pinned to a full commit SHA; each job gets only the permissions it uses.
 on:
   push:
     tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "[0-9][0-9][0-9][0-9].[0-9]+.[0-9]+"
 
 permissions: {}
 
@@ -100,13 +101,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      # The tag must be annotated, name the pyproject.toml version and point at a commit on main.
+      # The tag must be annotated, be the pyproject.toml version (YYYY.M.N, no "v") and point at a commit on main.
       - name: Check the tag
         run: |
           set -euo pipefail
           git fetch --no-tags --force origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}" "+refs/heads/main:refs/remotes/origin/main"
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "::error::tag ${GITHUB_REF_NAME} does not match version ${version}"; exit 1; }
+          test "${GITHUB_REF_NAME}" = "${version}" || { echo "::error::tag ${GITHUB_REF_NAME} does not match version ${version}"; exit 1; }
           test "$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}")" = tag || { echo "::error::${GITHUB_REF_NAME} is not an annotated tag"; exit 1; }
           test "$(git rev-parse "refs/tags/${GITHUB_REF_NAME}^{commit}")" = "${GITHUB_SHA}"
           git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main || { echo "::error::${GITHUB_SHA} is not on main"; exit 1; }
@@ -120,7 +121,7 @@ jobs:
         id: dist
         run: |
           set -euo pipefail
-          echo "version=${GITHUB_REF_NAME#v}" >> "${GITHUB_OUTPUT}"
+          echo "version=${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
           make dist PYTHON="${RUNNER_TEMP}/builder/bin/python"
           (cd dist && sha256sum --check --strict SHA256SUMS)
           cat dist/SHA256SUMS >> "${GITHUB_STEP_SUMMARY}"

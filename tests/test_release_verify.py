@@ -887,3 +887,56 @@ def test_verify_flags_carry_no_secrets_and_never_echo_one(tmp_path, capsys) -> N
         product_cli.main(["verify", str(folder), "--token", canary])
     captured = capsys.readouterr()
     assert canary not in captured.err + captured.out
+
+
+# --- calendar versions --------------------------------------------------------------------------------------------
+
+CALENDAR = "2026.12.0"
+
+
+def test_release_tags_are_bare_calendar_versions_and_v_prefixed_before() -> None:
+    assert release_verify.release_tag("2026.12.0") == "2026.12.0"
+    assert release_verify.release_tag("2027.1.13") == "2027.1.13"
+    assert release_verify.release_tag("2.7.1") == "v2.7.1"
+    # Not calendar versions: a leading zero, a thirteenth month, a short year.
+    for version in ("2026.01.0", "2026.13.0", "2026.12.01", "26.12.0"):
+        assert release_verify.release_tag(version) == f"v{version}", version
+
+
+def _calendar_release(tmp_path: Path) -> Path:
+    folder = tmp_path / "cal"
+    folder.mkdir()
+    for name in (f"auditex-{CALENDAR}-py3-none-any.whl", f"auditex-{CALENDAR}.tar.gz"):
+        (folder / name).write_bytes(f"constructed {name}".encode())
+    return folder
+
+
+def test_calendar_release_verifies_against_its_bare_tag(tmp_path, capsys, signed_repo) -> None:
+    folder = _calendar_release(tmp_path)
+    signed_repo.tag(CALENDAR, message=_tag_message(folder))
+    code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--allowed-signers",
+                          str(signed_repo.allowed), "--require", "tag"], capsys)
+    assert code == 0, payload
+    assert _statuses(payload, "tag") == {CALENDAR: "verified"}
+    assert payload["authenticated"] == sorted(path.name for path in folder.iterdir())
+
+
+def test_calendar_release_ignores_a_v_prefixed_tag(tmp_path, capsys, signed_repo) -> None:
+    folder = _calendar_release(tmp_path)
+    signed_repo.tag(f"v{CALENDAR}", message=_tag_message(folder))
+    code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--allowed-signers",
+                          str(signed_repo.allowed)], capsys)
+    assert code == 2, payload
+    assert _statuses(payload, "tag") == {CALENDAR: "not_checked"}
+
+
+def test_calendar_release_provenance_names_the_bare_tag_ref(tmp_path, capsys, no_pypi_attestations) -> None:
+    folder = _calendar_release(tmp_path)
+    wheel = f"auditex-{CALENDAR}-py3-none-any.whl"
+    digest = _sha((folder / wheel).read_bytes())
+    _write_provenance(folder, wheel, _provenance(wheel, digest, ref=f"refs/tags/{CALENDAR}"))
+    code, payload = _run([str(folder / wheel)], capsys)
+    assert _statuses(payload, "attestation") == {wheel: "partial"}, payload
+    _write_provenance(folder, wheel, _provenance(wheel, digest, ref=f"refs/tags/v{CALENDAR}"))
+    code, payload = _run([str(folder / wheel)], capsys)
+    assert code == 1 and _statuses(payload, "attestation") == {wheel: "mismatch"}
