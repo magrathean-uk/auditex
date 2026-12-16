@@ -19,12 +19,13 @@ or deployment.
 
 | Version | Security fixes |
 | --- | --- |
-| Latest calendar release (2026.12.0 or later) | Yes |
-| 2.7.1 and earlier | No; upgrade to the latest release |
+| 2026.12.x | Yes |
+| 2.7.1 and earlier | No; upgrade to the latest 2026.12.x release |
 
-Only the latest release is supported. From 2026.12.0 Auditex uses calendar versions (`YYYY.M.N`); 2026.12.0 continues
-the 2.7 series, and no further feature releases are planned. Auditex stays available on PyPI and in this repository,
-and reports are still read at the address below. A confirmed vulnerability is fixed in a new release where that is
+Only the latest release series is supported: the `YYYY.M.x` releases of the month of the most recent release. From
+2026.12.0 Auditex uses calendar versions (`YYYY.M.N`); 2026.12.0 continues the 2.7 series, and no further feature
+releases are planned. Auditex stays available on PyPI and in this repository, and reports are still read at the
+address below. A confirmed vulnerability is fixed in a new release where that is
 practical; otherwise it is published as an advisory with its mitigation.
 
 ## Checking a release
