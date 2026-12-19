@@ -743,15 +743,16 @@
       if (pendingFind) { clearTimeout(pendingFind); pendingFind = null; }
       SEVS.forEach(function (sv) { if (chipEls[sv]) chipEls[sv].setAttribute('aria-pressed', S.sev.indexOf(sv) >= 0 ? 'true' : 'false'); });
       // One pass over the run: what matches, how many per severity, and what each severity chip would add.
-      var q = S.q.trim().toLowerCase(), rows = [], rowSev = {}, facet = {};
+      // A print is the whole selected run (see filtered()): no search or filter narrows it.
+      var all = S.printing, q = all ? '' : S.q.trim().toLowerCase(), rows = [], rowSev = {}, facet = {};
       m.findings.forEach(function (f) {
-        if (!matchesBase(f, q)) return;
+        if (!all && !matchesBase(f, q)) return;
         facet[f.severity] = (facet[f.severity] || 0) + 1;
-        if (S.sev.length && S.sev.indexOf(f.severity) < 0) return;
+        if (!all && S.sev.length && S.sev.indexOf(f.severity) < 0) return;
         rows.push(f);
         rowSev[f.severity] = (rowSev[f.severity] || 0) + 1;
       });
-      var scoped = !!(q || S.area || S.fw || S.status);
+      var scoped = !all && !!(q || S.area || S.fw || S.status);
       SEVS.forEach(function (sv) {
         if (!chipEls[sv]) return;
         var n = scoped ? (facet[sv] || 0) : (counts[sv] || 0);
@@ -762,7 +763,7 @@
       var limited = S.printing ? rows : rows.slice(0, S.limit);
       live.textContent = 'Showing ' + limited.length + ' of ' + total + ' findings'
         + (rows.length !== total ? ' (' + rows.length + ' match)' : '');
-      clearBtn.hidden = !(q || S.sev.length || S.area || S.fw || S.status);
+      clearBtn.hidden = all || !(q || S.sev.length || S.area || S.fw || S.status);
 
       var sig = JSON.stringify([q, S.sev.slice().sort(), S.area, S.fw, S.status, S.printing]);
       var fresh = limited;
