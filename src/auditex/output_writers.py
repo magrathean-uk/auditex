@@ -112,6 +112,7 @@ SINK_INVENTORY: tuple[SinkEntry, ...] = (
     SinkEntry("auditex.cli:_emit_assessment", "private", "operator-supplied assessment re-emitted to the operator; not run evidence"),
     SinkEntry("auditex.cli:_emit_gate_result", "private", "operator terminal and the operator's own CI log: gate verdict and ids (open item for product)"),
     SinkEntry("auditex.cli:_cli_size_refusal.wrapped", "private", "operator terminal (stderr): fixed redaction refusal with run-relative labels and reason classes, no path"),
+    SinkEntry("auditex.cli:_announce_written_report", "private", "operator terminal (stderr): the output path and handling profile of a report or export the operator just wrote"),
     SinkEntry("auditex.cli:_announce_blocked", "private", "operator terminal (stderr): why a compare pair was blocked, the same reason the compare JSON already gives on stdout"),
     SinkEntry("auditex.cli:_gate_run_refusal", "private", "operator terminal and CI: fixed blocked gate JSON, with no refused paths or values"),
     SinkEntry("auditex.cli:main", "private", "operator terminal: summarize, blockers, diff, compare, probe, models, rules, verify-pack and customer-pack results (pack path); report commands go through _emit_report_payload, notifications through send_notification"),
