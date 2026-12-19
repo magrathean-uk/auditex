@@ -3027,5 +3027,8 @@ currentgrantstatus days dwdclientsnotlistableeventsonly entraretentiondays found
 inboxruleshiddenfromgraphnotvisible initiatedby keydisplayname modifiedproperties oauthgrantsunreadable
 removalstreamcomplete retentionbasis retentiondays retentionlimited supportingfindingids
 currentgrantstatusasof incompletereason malformedactivities malformedrows streams
+absentearlier absentlater acceptance acceptedcounts appaccess classified codes createdinstant dated dates detafternote
+detbeforenote edges mailexfiltration movedin movedout nodes opencounts pathsnote phishingresilience reconciles recorded
+routecount routeevaluation sequencecount stagelabel stages statuschanges
     """.split()
 )

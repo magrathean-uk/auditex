@@ -370,3 +370,19 @@ def summarize_detection_coverage(records: list[dict[str, Any]]) -> dict[str, Any
             "Signals marked unknown were not collected or were blocked; they are not evidence that the control is off.",
         ],
     }
+
+
+def describe_signal_counts(on: int, off: int, unknown: int) -> str:
+    """The detection score in words, with the denominator it is taken over.
+
+    The score is the share of signals that are on among those with evidence (``on + off``); a signal with no evidence is
+    not counted in either direction. It is neither a weighted figure nor a statement about what the tenant can detect.
+    """
+    known = on + off
+    total = known + unknown
+    if not known:
+        return f"No signal could be verified ({unknown} of {total} not verified)" if total else "No signals recorded"
+    text = f"{on} of {known} known signals enabled"
+    if unknown:
+        text += f"; {unknown} of {total} not verified and not counted"
+    return text

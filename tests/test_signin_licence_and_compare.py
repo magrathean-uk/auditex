@@ -312,8 +312,9 @@ def test_compare_markdown_summarises_new_resolved_and_changed_findings(tmp_path:
     assert "New findings: 1 (critical 1)" in output
     assert "Resolved findings: 1 (high 1)" in output
     assert "Changed findings: 1 (high 1)" in output
-    assert "| critical | Brand new finding | x.new |" in output
-    assert "| high | medium | open | open | Kept finding | x.keep |" in output
+    assert "| critical | Brand new finding (ID f-new) | x.new |" in output
+    assert "| Severity now | Severity before | Status now | Status before | Finding | Rule |" in output
+    assert "| high | medium | open | open | Kept finding (ID f-keep) | x.keep |" in output
     assert "Not reassessed findings: 0 (none)" in output
 
 
@@ -329,7 +330,7 @@ def test_compare_markdown_does_not_call_lost_coverage_resolved(tmp_path: Path, c
     assert rc == 0
     assert "Resolved findings: 1 (medium 1)" in output
     assert "Not reassessed findings: 1 (high 1)" in output
-    assert "| high | Unseen finding | x.gone | collector_failed |" in output
+    assert "| high | Unseen finding (ID f-gone) | x.gone | collector_failed |" in output
 
 
 def test_finding_delta_marks_unknown_collectors_and_missing_coverage_as_not_reassessed(tmp_path: Path) -> None:

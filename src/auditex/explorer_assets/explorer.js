@@ -45,7 +45,6 @@
   var FW_LABEL = { cis_m365_v7: 'CIS M365 v7', cisa_scuba: 'CISA SCuBA', ms_secure_score: 'Secure Score', ms_zero_trust: 'Zero Trust', mcsb: 'MCSB', cyber_essentials: 'Cyber Essentials', nist_800_53: 'NIST 800-53', iso_27001: 'ISO 27001', mitre_attack: 'MITRE ATT&CK', soc2: 'SOC 2', nis2: 'NIS2', dora: 'DORA', google_workspace_baseline: 'Google Workspace', cis_m365_v3: 'CIS M365 v3 (legacy)' };
   var NODE_LABEL = { user: 'User', guest: 'Guest', group: 'Group', service_principal: 'Enterprise app', application: 'Application', directory_role: 'Directory role', graph_permission: 'Graph permission', entry: 'Entry', principal: 'Principal' };
   var NODE_ICON = { user: 'user', guest: 'guest', group: 'users', service_principal: 'app-window', application: 'app-window', directory_role: 'shield', graph_permission: 'key-round', entry: 'log-in', principal: 'users' };
-  var GRAPH_COLLECTORS = ['identity', 'app_consent', 'app_credentials', 'auth_methods'];
 
   var ICONS = {
     'shield-check': [['path', { d: 'M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z' }], ['path', { d: 'm9 12 2 2 4-4' }]],
@@ -143,6 +142,15 @@
   function fmtNum(v) { return v === null || v === undefined || v === '' ? '—' : String(v); }
   function pct(n, d) { return d ? (100 * n / d).toFixed(2) + '%' : '0%'; }
   function upper(sv) { return String(sv || '').toUpperCase(); }
+  // One denominator for collector coverage everywhere: verified of the selected collectors, then what was not selected.
+  function selectedOf(cov) { return typeof cov.selected === 'number' ? cov.selected : cov.all; }
+  function scopeText(cov) {
+    var sel = selectedOf(cov), none = Math.max(0, (cov.all || 0) - sel);
+    return (cov.verified || 0) + ' of ' + sel + ' selected collectors verified' + (none ? '; ' + none + ' of ' + cov.all + ' not selected' : '');
+  }
+  // The detection score is the share enabled among signals with evidence; say so with the known denominator.
+  function detKnown(det) { return det && typeof det.known === 'number' ? det.known : ((det && det.counts) ? det.counts.on + det.counts.off : 0); }
+  function detText(det) { return det ? (det.summary || det.note || '') : ''; }
 
   // ------------------------------------------------------------------ components
   function sevBadge(sev, lg) {
@@ -241,17 +249,20 @@
       f._hay = [f.title, f.object, f.rule_id, f.area_label, f.n, (f.affected_objects || []).join(' '), tags.map(function (t) { return t.id; }).join(' ')].join(' ').toLowerCase();
     });
     var areaCounts = {};
-    findings.forEach(function (f) { areaCounts[f.area] = (areaCounts[f.area] || 0) + 1; });
+    var openByArea = {};
+    findings.forEach(function (f) { areaCounts[f.area] = (areaCounts[f.area] || 0) + 1; if (f.status === 'open') openByArea[f.area] = (openByArea[f.area] || 0) + 1; });
     var areaOrder = Object.keys(areaCounts).sort(function (a, b) { return areaCounts[b] - areaCounts[a] || (a < b ? -1 : 1); });
     var labelOf = {}; findings.forEach(function (f) { labelOf[f.area] = f.area_label; });
     var fws = FW_ORDER.filter(function (k) { return fwKeys[k]; }).concat(Object.keys(fwKeys).filter(function (k) { return FW_ORDER.indexOf(k) < 0; }).sort());
     var m = {
       findings: findings,
-      areas: areaOrder.map(function (k) { return { key: k, label: labelOf[k], count: areaCounts[k] }; }),
+      areas: areaOrder.map(function (k) { return { key: k, label: labelOf[k], count: areaCounts[k], open: openByArea[k] || 0 }; }),
       fwOptions: fws.map(function (k) { return { value: k, label: FW_LABEL[k] || k }; }),
       fwKeys: fwKeys,
       supported: findings.filter(function (f) { return f.proof === 'supported'; }).length,
-      paths: r.attack_paths || []
+      paths: r.attack_paths || [],
+      routes: (r.attack_paths || []).filter(function (p) { return p.kind !== 'sequence'; }),
+      sequences: (r.attack_paths || []).filter(function (p) { return p.kind === 'sequence'; })
     };
     cache[S.run] = m;
     return m;
@@ -267,7 +278,7 @@
     var sel = clear(document.getElementById('ax-run'));
     RUNS.forEach(function (run, i) {
       var risk = run.risk || {};
-      sel.appendChild(h('option', { value: String(i), text: run.collected_label + ' · ' + upper(risk.grade) + ' ' + fmtNum(risk.score) }));
+      sel.appendChild(h('option', { value: String(i), text: (run.run_id || run.run_name) + ' · created ' + run.collected_label + ' · ' + upper(risk.grade) + ' ' + fmtNum(risk.score) }));
     });
     sel.value = String(S.run);
     sel.disabled = RUNS.length < 2;
@@ -290,24 +301,25 @@
     g.appendChild(content === false ? item('eye-off', 'var(--ok)', 'Read no mail bodies or file contents') : content ? item('x', 'var(--sev-critical)', 'Read mail bodies or file contents') : item('circle-help', 'var(--color-neutral-700)', 'Content reads not recorded'));
     g.appendChild(item('file-check', 'var(--color-accent-700)', m.findings.length ? m.supported + ' of ' + m.findings.length + ' findings cite a full evidence record' : 'No findings to evidence'));
     g.appendChild(r.contract_valid ? item('check', 'var(--ok)', 'Bundle contract valid') : item('x', 'var(--sev-critical)', 'Bundle contract invalid'));
-    g.appendChild(item('clock', 'var(--color-accent-700)', cov.verified + ' of ' + cov.all + ' collectors verified'));
+    g.appendChild(item('clock', 'var(--color-accent-700)', scopeText(cov)));
 
     var bw = clear(document.getElementById('ax-banners'));
     (r.banners || []).forEach(function (b) {
+      var kindLabel = { integrity: 'Integrity notice', synthetic: 'Synthetic data', partial: 'Limited coverage' }[b.kind] || 'Notice';
       bw.appendChild(h('div', { 'class': 'ax-banner-wrap' },
-        bp('div', 'ax-banner', { role: 'status' },
+        bp('div', 'ax-banner kind-' + b.kind, { role: 'status', 'data-kind': b.kind },
           h('span', { 'class': 'ax-banner-stripe', 'aria-hidden': 'true' }),
           h('div', { 'class': 'ax-banner-body' },
             icon(b.kind === 'synthetic' ? 'flask-conical' : 'circle-help', 20, { stroke: 'var(--color-accent-700)' }),
-            h('div', { 'class': 'ax-banner-text' }, h('strong', { 'class': 'ax-banner-title', text: b.title }), h('span', { 'class': 'ax-banner-copy', text: b.text }))))));
+            h('div', { 'class': 'ax-banner-text' }, h('span', { 'class': 'ax-banner-kind', text: kindLabel }), h('strong', { 'class': 'ax-banner-title', text: b.title }), h('span', { 'class': 'ax-banner-copy', text: b.text }))))));
     });
 
     var det = r.detection;
     var counts = {
-      overview: '', findings: String(m.findings.length), paths: String(m.paths.length),
-      detection: det && scored(det) ? String(det.score) : '—',
+      overview: '', findings: String(m.findings.length), paths: m.routes.length || (r.route_evaluation && (r.route_evaluation.state === 'evaluated_empty')) ? String(m.routes.length) : '—',
+      detection: det && detKnown(det) ? det.counts.on + '/' + detKnown(det) : '—',
       baselines: r.baselines && r.baselines.frameworks && r.baselines.frameworks.length ? String(r.baselines.frameworks.length) : '—',
-      access: cov.verified + '/' + cov.all, compare: RAW.compare ? RUNS.length + ' runs' : '—'
+      access: cov.verified + '/' + selectedOf(cov), compare: RAW.compare ? RUNS.length + ' runs' : '—'
     };
     Array.prototype.forEach.call(document.querySelectorAll('#ax-nav button[data-view]'), function (b) {
       var v = b.getAttribute('data-view');
@@ -315,13 +327,12 @@
       if (v === S.view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
     var dl = clear(document.getElementById('ax-nav-meta'));
-    [['Run', r.run_name, true], ['Collected', r.collected_label], ['Mode', r.mode_label], ['Platform', r.platform_label + ' · ' + (RAW.generator || 'Auditex')]].forEach(function (row) {
+    [['Run ID', r.run_id || 'Not recorded', true], ['Folder', r.run_name, true], ['Run created', r.collected_label], ['Mode', r.mode_label], ['Platform', r.platform_label + ' · ' + (RAW.generator || 'Auditex')]].forEach(function (row) {
       dl.appendChild(h('div', null, h('dt', { text: row[0] }), h('dd', { 'class': row[2] ? 'mono' : null, text: row[1] || '—' })));
     });
     document.getElementById('ax-footer-version').textContent = (RAW.generator || 'Auditex') + ' · self-contained file, no network requests';
   }
-  function scored(det) { return det && det.score !== null && det.score !== undefined && det.counts && det.counts.unknown * 2 <= (det.signals || []).length; }
-
+  
   // ------------------------------------------------------------------ navigation
   function go(view, extra) {
     if (extra) Object.keys(extra).forEach(function (k) { S[k] = extra[k]; });
@@ -348,44 +359,56 @@
     });
     if (hasScore) bandRow.appendChild(h('span', { 'class': 'mark', style: 'left:' + Math.min(99.5, score) + '%' }));
     add(scale, [bandRow, labRow]);
-    var left = h('div', { 'class': 'cell' },
-      h('span', { 'class': 'ax-kicker', text: 'Risk grade' }),
-      h('div', { 'class': 'ax-row', style: 'gap:12px 18px' }, sevBadge(risk.grade, true),
-        h('span', { 'class': 'ax-num' }, h('span', { style: 'font-size:56px', text: hasScore ? String(score) : 'Unavailable' }), hasScore ? h('span', { 'class': 'ax-unit', style: 'font-size:22px', text: ' / 100' }) : null)),
+    var note = cov.verified < selectedOf(cov) ? pill('not_verified', 'Provisional') : null;
+    // The grade is secondary: smaller than the scoped conclusion, over the same open findings and the same coverage.
+    var grade = h('div', { 'class': 'cell' },
+      h('span', { 'class': 'ax-kicker', text: 'Risk grade (secondary)' }),
+      h('div', { 'class': 'ax-row', style: 'gap:10px 14px' }, sevBadge(risk.grade, false),
+        h('span', { 'class': 'ax-num' }, h('span', { style: 'font-size:32px', text: hasScore ? String(score) : 'Unavailable' }), hasScore ? h('span', { 'class': 'ax-unit', style: 'font-size:16px', text: ' / 100' }) : null)),
       hasScore ? scale : null,
-      cov.verified < cov.all ? h('span', { 'class': 'ax-row', style: 'gap:8px;font-size:12.5px' }, pill('not_verified', 'Provisional'), 'Based on ' + cov.verified + ' of ' + cov.all + ' collectors') : null);
+      h('span', { 'class': 'ax-row', style: 'gap:8px;font-size:12.5px' }, note, 'Calculated over the findings this run recorded; ' + scopeText(cov) + '.'));
     var right = h('div', { 'class': 'cell', style: 'justify-content:center;gap:12px' },
-      h('span', { 'class': 'ax-kicker', text: 'Verdict' }),
+      h('span', { 'class': 'ax-kicker', text: 'Scoped conclusion' }),
       h('p', { 'class': 'verdict', text: r.verdict || '' }),
       h('p', { style: 'font-size:15px', text: r.action || '' }),
       h('div', { 'class': 'ax-row', style: 'gap:8px' },
         h('button', { type: 'button', 'class': 'btn btn-primary', onclick: function () { go('findings'); } }, 'Review findings'),
         h('button', { type: 'button', 'class': 'btn btn-secondary', onclick: function () { go('paths'); } }, 'See attack paths')));
+    var left = right; right = grade;
     var plate = bp('div', 'ax-plate', null, left, right);
 
     var total = m.findings.length;
-    var segs = h('div', { 'class': 'ax-stack', role: 'img', 'aria-label': SEVS.filter(function (k) { return counts[k]; }).map(function (k) { return counts[k] + ' ' + SEV_LABEL[k]; }).join(', ') || 'No findings', style: 'height:12px' });
+    // The open distribution counts open findings only; accepted risks are listed beside it, never inside it.
+    var openCounts = r.open_counts || counts, acceptedCounts = r.accepted_counts || {};
+    var openTotal = SEVS.reduce(function (n, k) { return n + (openCounts[k] || 0); }, 0);
+    var segs = h('div', { 'class': 'ax-stack', role: 'img', 'aria-label': SEVS.filter(function (k) { return openCounts[k]; }).map(function (k) { return openCounts[k] + ' ' + SEV_LABEL[k]; }).join(', ') || 'No open findings', style: 'height:12px' });
     SEVS.forEach(function (k) {
-      if (!counts[k]) return;
-      segs.appendChild(h('span', { style: 'width:' + pct(counts[k], total) + ';border-color:var(--sev-' + k + ');background:' + (k === 'info' ? 'transparent' : 'var(--sev-' + k + ')') }));
+      if (!openCounts[k]) return;
+      segs.appendChild(h('span', { style: 'width:' + pct(openCounts[k], openTotal) + ';border-color:var(--sev-' + k + ');background:' + (k === 'info' ? 'transparent' : 'var(--sev-' + k + ')') }));
     });
-    if (!total) segs.appendChild(h('span', { style: 'flex:1;border:1px dashed var(--color-divider)' }));
-    var legend = h('ul', { 'class': 'ax-row', style: 'gap:4px 12px;font-size:12.5px' });
-    SEVS.forEach(function (k) { legend.appendChild(h('li', null, h('strong', { style: 'font-weight:600', text: String(counts[k] || 0) }), ' ', h('span', { 'class': 'ax-muted', text: SEV_LABEL[k] }))); });
+    if (!openTotal) segs.appendChild(h('span', { style: 'flex:1;border:1px dashed var(--color-divider)' }));
+    var legend = h('ul', { 'class': 'ax-row', 'aria-label': 'Open findings by severity', style: 'gap:4px 12px;font-size:12.5px' });
+    SEVS.forEach(function (k) { legend.appendChild(h('li', null, h('strong', { style: 'font-weight:600', text: String(openCounts[k] || 0) }), ' ', h('span', { 'class': 'ax-muted', text: SEV_LABEL[k] }))); });
+    var acceptedLine = r.accepted_count ? h('p', { 'class': 'ax-muted', style: 'font-size:12.5px', text: 'Accepted risks, listed separately and not in this distribution: ' + r.accepted_count + (SEVS.filter(function (k) { return acceptedCounts[k]; }).length ? ' (' + SEVS.filter(function (k) { return acceptedCounts[k]; }).map(function (k) { return acceptedCounts[k] + ' ' + SEV_LABEL[k].toLowerCase(); }).join(', ') + ')' : '') + '.' }) : null;
+    var det = r.detection;
     var stats = h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr))' },
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Open findings' }),
-        h('span', { 'class': 'big' }, String(r.open_count || 0), r.accepted_count ? h('span', { 'class': 'u body', text: ' + ' + r.accepted_count + ' accepted' }) : null), segs, legend),
+        h('span', { 'class': 'big' }, String(r.open_count || 0)), segs, legend, acceptedLine),
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Findings with proof' }),
         h('span', { 'class': 'big' }, String(m.supported), h('span', { 'class': 'u', text: ' / ' + total })), meter(m.supported, total, 'cite a full record', 'partial proof')),
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Collector coverage' }),
-        h('span', { 'class': 'big' }, String(cov.verified), h('span', { 'class': 'u', text: ' / ' + cov.all })), meter(cov.verified, cov.all, 'verified', 'not verified or not selected')),
+        h('span', { 'class': 'big' }, String(cov.verified), h('span', { 'class': 'u', text: ' / ' + selectedOf(cov) + ' selected' })), meter(cov.verified, selectedOf(cov), 'verified', 'selected but not verified'),
+        h('span', { 'class': 'note', text: scopeText(cov) })),
+      bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Detection signals' }),
+        det ? h('span', { 'class': 'big' }, String(det.counts.on), h('span', { 'class': 'u', text: ' / ' + detKnown(det) + ' known enabled' })) : h('span', { 'class': 'big', text: 'Not collected' }),
+        det ? h('span', { 'class': 'note', text: detText(det) + '. This is configuration, not proof that an attack would be seen.' }) : null),
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Bundle contract' }),
         h('span', { 'class': 'ax-row', style: 'gap:10px' }, h('span', { 'class': 'ax-num', style: 'font-size:34px;color:' + (r.contract_valid ? 'var(--ok)' : 'var(--sev-critical)'), text: r.contract_valid ? 'Valid' : 'Invalid' }), r.contract_valid ? pill('pass', 'Schema checks pass') : pill('fail', 'Schema checks fail')),
         h('span', { 'class': 'note', text: 'validation.json · every artifact checksummed in checksums.sha256' })));
 
     var open = m.findings.filter(function (f) { return f.status === 'open'; });
     var fix = open.slice().sort(function (a, b) { return SEVS.indexOf(a.severity) - SEVS.indexOf(b.severity) || (a.proof === 'supported' ? 0 : 1) - (b.proof === 'supported' ? 0 : 1) || (a.n < b.n ? -1 : 1); }).slice(0, 5);
-    var caveat = cov.verified < cov.all ? 'Only ' + cov.verified + ' of ' + cov.all + ' collectors ran.' : 'All ' + cov.all + ' collectors ran.';
+    var caveat = scopeText(cov) + '.';
     var fixSec = bp('section', '', { 'aria-labelledby': 'h-fixfirst', style: 'display:flex;flex-direction:column' },
       h('div', { style: 'padding:14px 16px 8px' }, h('h2', { id: 'h-fixfirst', 'class': 'ax-h2', text: 'Fix first' }), h('p', { 'class': 'ax-muted', style: 'font-size:13px', text: 'Highest severity, strongest evidence, open.' })));
     if (fix.length) {
@@ -402,19 +425,22 @@
     } else {
       fixSec.appendChild(h('p', { style: 'padding:14px 16px;border-top:1px solid var(--color-divider);font-size:14px', text: 'Nothing to fix in what was checked. ' + caveat }));
     }
-    var maxArea = Math.max.apply(null, [1].concat(m.areas.map(function (a) { return a.count; })));
+    var maxArea = Math.max.apply(null, [1].concat(m.areas.map(function (a) { return a.open; })));
     var areaSec = bp('section', '', { 'aria-labelledby': 'h-areas', style: 'display:flex;flex-direction:column;gap:4px;padding:14px 16px' },
-      h('h2', { id: 'h-areas', 'class': 'ax-h2', style: 'margin:0 0 8px', text: 'Findings by area' }));
+      h('h2', { id: 'h-areas', 'class': 'ax-h2', style: 'margin:0 0 8px', text: 'Open findings by area' }));
     m.areas.forEach(function (a) {
-      areaSec.appendChild(h('div', { 'class': 'ax-area-row' }, h('span', { text: a.label }), h('span', { 'class': 'bar', 'aria-hidden': 'true', style: 'width:' + (100 * a.count / maxArea).toFixed(1) + '%' }), h('span', { 'class': 'ax-mono', style: 'font-size:12.5px;text-align:right', text: String(a.count) })));
+      if (!a.open) return;
+      areaSec.appendChild(h('div', { 'class': 'ax-area-row' }, h('span', { text: a.label }), h('span', { 'class': 'bar', 'aria-hidden': 'true', style: 'width:' + (100 * a.open / maxArea).toFixed(1) + '%' }), h('span', { 'class': 'ax-mono', style: 'font-size:12.5px;text-align:right', text: String(a.open) })));
     });
     (r.nv_areas || []).forEach(function (a) {
       areaSec.appendChild(h('div', { 'class': 'ax-area-row nv' }, h('span', { text: a.label }), h('span', { 'class': 'ax-row ax-muted', style: 'gap:8px;font-size:12px' }, pill('not_verified'), a.reason)));
     });
-    if (!total) areaSec.appendChild(h('p', { 'class': 'ax-muted', style: 'font-size:14px', text: 'No findings in any checked area.' }));
+    if (!r.open_count) areaSec.appendChild(h('p', { 'class': 'ax-muted', style: 'font-size:14px', text: 'No open findings in any checked area.' }));
 
     var meta = r.meta || {};
-    var rows = [['Tenant', meta.display_name], ['Tenant ID', meta.tenant_id, 1], ['Run ID', r.run_name, 1], ['Collected', r.collected_label], ['Mode', r.mode_label], ['Platform', r.platform_label], ['Preset', r.preset || (r.plane ? 'none · ' + r.plane + ' plane' : ''), 1], ['Tool', RAW.generator]];
+    var rows = [['Tenant', meta.display_name], ['Tenant ID', meta.tenant_id, 1], ['Run ID', r.run_id || 'Not recorded', 1], ['Folder', r.run_name, 1]]
+      .concat((r.dates || []).map(function (d) { return [d.label, d.value]; }))
+      .concat([['Mode', r.mode_label], ['Platform', r.platform_label], ['Preset', r.preset || (r.plane ? 'none · ' + r.plane + ' plane' : ''), 1], ['Tool', RAW.generator]]);
     var dl = h('dl', { 'class': 'ax-meta-grid' });
     rows.forEach(function (row) { dl.appendChild(h('div', null, h('dt', { text: row[0] }), h('dd', { 'class': row[2] ? 'ax-mono' : null, text: row[1] || '—' }))); });
 
@@ -468,8 +494,7 @@
       var objList = h('ul', { 'class': 'ax-objs' });
       objs.slice(0, 60).forEach(function (o) { objList.appendChild(h('li', { text: o })); });
       if (objs.length > 60) objList.appendChild(h('li', { text: '+ ' + (objs.length - 60) + ' more in findings.json' }));
-      var waiver = f.waiver || {};
-      var acceptedNote = f.status === 'accepted' ? 'Accepted risk recorded' + (waiver.owner || waiver.approved_by ? ' by ' + (waiver.owner || waiver.approved_by) : '') + (waiver.expires_on ? ', expires ' + waiver.expires_on : '') + (waiver.comment ? ': ' + waiver.comment : '.') + ' Still listed so the decision stays visible.' : null;
+      var acceptedNote = f.status === 'accepted' ? (f.acceptance ? f.acceptance.text : 'Recorded acceptance; the run holds no further detail.') + ' Still listed so the decision stays visible.' : null;
       var left = h('div', { 'class': 'ax-col', style: 'gap:14px;min-width:0' },
         f.description ? h('section', null, h('h4', { 'class': 'ax-h4', text: 'What we found' }), h('p', { style: 'font-size:14px;text-wrap:pretty', text: f.description })) : null,
         f.impact ? h('section', null, h('h4', { 'class': 'ax-h4', text: 'Why it matters' }), h('p', { style: 'font-size:14px;text-wrap:pretty', text: f.impact })) : null,
@@ -632,11 +657,12 @@
       flow.appendChild(node(hp.to, hp.to_type, i + 1, i === hops.length - 1));
     });
     var also = p.also || [];
+    var cutHop = cut !== null && cut !== undefined ? hops[cut] : null;
     var breakBox = bp('section', 'ax-breakit' + (p.fix ? '' : ' none'), null,
-      h('span', { 'class': 'k' }, icon('scissors', 14), p.fix ? 'Break it · one change closes this path' : 'No single break point'),
-      h('span', { 'class': 'fix', text: p.fix || 'No single change closes this path' }),
+      h('span', { 'class': 'k' }, icon('scissors', 14), p.fix ? 'Recorded break point · hop ' + (cut + 1) + ' (' + cutHop.from + ' ' + cutHop.rel + ' ' + cutHop.to + ')' : 'No single break point recorded'),
+      h('span', { 'class': 'fix', text: p.fix || 'This route has no recorded single change that closes it' }),
       h('span', { 'class': 'ax-muted', style: 'font-size:13.5px;text-wrap:pretty', text: p.fix_detail }),
-      h('span', { 'class': 'ax-muted', style: 'font-size:12.5px', text: also.length ? 'Also closes the same route from ' + also.join(', ') + '.' : 'Closes the only foothold found for this route.' }));
+      p.fix && also.length ? h('span', { 'class': 'ax-muted', style: 'font-size:12.5px', text: 'The same cut also applies to routes from ' + also.join(', ') + '.' }) : null);
     var sh = hops[sel] || hops[0];
     var evCol = h('div', { 'class': 'ax-col', style: 'gap:8px;min-width:0' });
     if (sh) {
@@ -652,29 +678,57 @@
       f.classList.toggle('vertical', S.narrow || (w > 0 && w < Number(f.getAttribute('data-need'))));
     });
   }
+  // An illustrative sequence is a list of related findings, not a route: no account, destination, hop, technique or fix.
+  function sequenceItem(p) {
+    var ol = h('ol', { 'class': 'ax-col', style: 'gap:6px;padding:12px 16px' });
+    (p.stages || []).forEach(function (st) {
+      var f = M().findings.filter(function (x) { return x.id === st.finding_id; })[0];
+      ol.appendChild(h('li', { 'class': 'ax-row', style: 'gap:10px' }, sevBadge(st.severity),
+        h('span', { 'class': 'ax-muted', style: 'font-size:12.5px;min-width:130px', text: st.stage_label }),
+        f ? h('button', { type: 'button', 'class': 'btn btn-ghost', style: 'font-size:13.5px;text-align:left', onclick: function () { openFinding(f); } }, st.title)
+          : h('span', { style: 'font-size:13.5px', text: st.title })));
+    });
+    return bp('li', '', { 'data-avoid-break': '', style: 'display:flex;flex-direction:column' },
+      h('h2', { 'class': 'ax-h2', style: 'padding:14px 16px 0' }, p.headline || 'Related findings'),
+      h('p', { 'class': 'ax-muted', style: 'padding:6px 16px 0;font-size:13.5px;max-width:80ch', text: 'An illustrative sequence of related findings. It records no starting account, destination, relationship, ATT&CK technique or break point, so it does not show that anyone can reach administrative control this way.' }),
+      ol);
+  }
   function viewPaths(sec) {
-    var r = R(), m = M(), paths = m.paths;
+    var r = R(), m = M(), paths = m.routes, seqs = m.sequences;
+    var ev = r.route_evaluation || { state: paths.length ? 'routes' : 'not_evaluated', reason: '' };
     sec.className = 'ax-view gap-20';
-    var heading = paths.length ? plural(paths.length, 'route') + ' to tier-0 control' : 'No routes to tier-0 control';
-    sec.appendChild(vhead('h-paths', 'Attack paths', heading, 'Privilege-escalation routes from a foothold (ordinary user, guest, user without MFA, third-party app) to tier-0 control. Every hop cites its evidence record and ATT&CK technique.'));
+    var HEAD = {
+      routes: plural(paths.length, 'evaluated route') + ' to tier-0 control',
+      not_evaluated: 'Routes to tier-0 control were not evaluated',
+      partial: 'Routes to tier-0 control were only partly evaluated',
+      evaluated_empty: 'No route to tier-0 control found in the evaluated graph'
+    };
+    var SUB = {
+      routes: 'Privilege-escalation routes from a foothold (ordinary user, guest, user without MFA, third-party app) to tier-0 control, found in the privilege graph. Every hop cites its evidence record and ATT&CK technique.',
+      not_evaluated: 'The privilege graph could not be built from this run, so there is no evaluation of routes either way.',
+      partial: 'Some of the collectors that feed the privilege graph could not be verified. A route list from this run is incomplete.',
+      evaluated_empty: 'The privilege graph was built from every collector that feeds it and holds no route from a foothold to tier-0 control.'
+    };
+    sec.appendChild(vhead('h-paths', 'Attack paths', HEAD[ev.state] || HEAD.not_evaluated, SUB[ev.state] || SUB.not_evaluated));
     if (!paths.length) {
-      var colls = {}; (r.collectors || []).forEach(function (c) { colls[c.collector] = c; });
-      var graph = r.attack_graph || {};
-      var relevant = GRAPH_COLLECTORS.map(function (n) { return colls[n]; }).filter(Boolean);
-      var notSel = !graph.node_count || !relevant.length || relevant.some(function (c) { return c.status === 'not_selected'; });
-      var notVer = relevant.filter(function (c) { return c.status === 'not_verified'; });
-      if (notSel) sec.appendChild(emptyFrame('not_verified', 'Not evaluated', 'Attack paths could not be evaluated', 'The collectors that feed the privilege graph (users, app ownership, consent and role assignments) did not all run. Re-run with a fuller preset.'));
-      else if (notVer.length) sec.appendChild(emptyFrame('not_verified', 'Partially checked', 'No path found in what was collected', notVer.map(function (c) { return c.collector; }).join(', ') + ' could not be verified (' + notVer[0].reason.toLowerCase() + '), so routes through those objects could not be evaluated. This is not the same as no paths.'));
-      else sec.appendChild(emptyFrame('pass', 'No path found', 'No route from any foothold reaches tier-0 control', 'Checked ' + plural(graph.node_count || 0, 'object') + ' and ' + plural(graph.edge_count || 0, 'relationship') + ' in the privilege graph. Every collector that feeds it ran.'));
+      if (ev.state === 'not_evaluated') sec.appendChild(emptyFrame('not_verified', 'Not evaluated', 'Routes could not be evaluated', (ev.reason || 'The collectors that feed the privilege graph did not all run.') + ' Re-run with a fuller preset.'));
+      else if (ev.state === 'partial') sec.appendChild(emptyFrame('not_verified', 'Partially checked', 'No route found in what was collected', ev.reason + ' This is not the same as no routes.'));
+      else sec.appendChild(emptyFrame('pass', 'Evaluated, none found', 'No route from any foothold reaches tier-0 control', 'Checked ' + plural(ev.nodes || 0, 'object') + ' and ' + plural(ev.edges || 0, 'relationship') + ' in the privilege graph. Every collector that feeds it ran.'));
+      if (seqs.length) {
+        var sl = h('ol', { 'class': 'ax-col', style: 'gap:18px' });
+        seqs.forEach(function (p) { sl.appendChild(sequenceItem(p)); });
+        sec.appendChild(h('h2', { 'class': 'ax-h2', text: 'Related findings · illustrative, not an evaluated route' }));
+        sec.appendChild(sl);
+      }
       return;
     }
     var crit = paths.filter(function (p) { return p.severity === 'critical'; }).length, high = paths.filter(function (p) { return p.severity === 'high'; }).length;
     var fixes = {}; paths.forEach(function (p) { if (p.fix) fixes[p.fix] = true; });
     var foot = paths.reduce(function (n, p) { return n + 1 + (p.also || []).length; }, 0);
     sec.appendChild(h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 200px), 1fr))' },
-      statTile('Paths to tier-0', String(paths.length), crit + ' critical, ' + high + ' high', 'bad'),
+      statTile('Evaluated routes', String(paths.length), crit + ' critical, ' + high + ' high', 'bad'),
       statTile('Footholds', String(foot), 'accounts or apps that can start a path'),
-      statTile('Changes to close all', String(Object.keys(fixes).length), Object.keys(fixes).length === paths.length ? 'one break-it fix per path' : 'paths without a single break point need more')));
+      statTile('Recorded break points', String(Object.keys(fixes).length), Object.keys(fixes).length === paths.length ? 'a recorded break point for every route' : (paths.length - Object.keys(fixes).length) + ' without a recorded single break point')));
     var kinds = [];
     paths.forEach(function (p) { if (kinds.indexOf(p.foothold) < 0) kinds.push(p.foothold); });
     var chips = h('div', { role: 'group', 'aria-label': 'Filter by foothold', 'data-noprint': '', 'class': 'ax-row', style: 'gap:6px' });
@@ -725,19 +779,19 @@
   function viewDetection(sec) {
     var det = R().detection;
     sec.className = 'ax-view gap-20';
-    sec.appendChild(vhead('h-detection', 'Detection', 'Could this tenant see an attack?', 'Signals an investigator or SOC depends on. "Not verified" means Auditex could not collect the evidence; it is never counted as off.'));
+    sec.appendChild(vhead('h-detection', 'Detection', 'Detection settings Auditex could verify', 'Whether the audit and alerting settings an investigator depends on are enabled. This is configuration evidence, not a test that an attack would be seen. "Not verified" means Auditex could not collect the evidence; it is never counted as off.'));
     if (!det) {
       sec.appendChild(emptyFrame('not_selected', 'Not collected', 'Detection signals were not collected in this run', 'This run did not include the collectors that report audit and alerting configuration. Re-run with the full preset to answer this question.'));
       return;
     }
     var sig = det.signals || [], c = det.counts || { on: 0, off: 0, unknown: 0 };
-    var ok = scored(det);
+    var known = detKnown(det);
     var strip = h('div', { 'class': 'ax-signals', role: 'img', 'aria-label': c.on + ' on, ' + c.off + ' off, ' + c.unknown + ' not verified', style: 'grid-template-columns:repeat(' + Math.max(1, sig.length) + ', 1fr)' });
     sig.forEach(function (x) { strip.appendChild(h('span', { 'class': x.status, title: x.title + ': ' + (x.status === 'unknown' ? 'not verified' : x.status), text: x.status === 'on' ? '✓' : x.status === 'off' ? '✕' : '?' })); });
     sec.appendChild(h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr))' },
-      bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Detection score' }),
-        h('span', { 'class': 'ax-num', style: 'font-size:44px' }, ok ? String(det.score) : 'Not scored', ok ? h('span', { 'class': 'ax-unit', style: 'font-size:20px', text: ' / 100' }) : null),
-        h('span', { 'class': 'note', text: ok ? det.note : c.unknown + ' of ' + sig.length + ' signals not verified' })),
+      bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Known signals enabled' }),
+        h('span', { 'class': 'ax-num', style: 'font-size:44px' }, known ? String(c.on) : 'None verified', known ? h('span', { 'class': 'ax-unit', style: 'font-size:20px', text: ' of ' + known + ' known' }) : null),
+        h('span', { 'class': 'note', text: detText(det) + (known && typeof det.score === 'number' ? '. Score ' + det.score + ' is the share enabled among the known signals.' : '.') })),
       bp('div', 'ax-stat ax-det-sig', null, h('span', { 'class': 'ax-kicker', text: 'Signals' }), strip,
         h('div', { 'class': 'ax-row ax-det-legend', style: 'gap:8px 18px;font-size:13px' },
           h('span', null, pill('on'), h('strong', { text: String(c.on) })), h('span', null, pill('off'), h('strong', { text: String(c.off) })), h('span', null, pill('unknown'), h('strong', { text: String(c.unknown) }))))));
@@ -869,78 +923,136 @@
   }
 
   // ------------------------------------------------------------------ compare
+  function runLine(run) {
+    return (run.run_id || run.run_name) + ' · created ' + run.label + (run.as_of ? ' · evidence as of ' + run.as_of : '');
+  }
+  function verifyLine(run, classified) {
+    if (!classified) return 'Bundle check not run for this pair';
+    return run.problem ? 'Bundle check failed: ' + String(run.problem).replace(/_/g, ' ') : run.verified ? 'Bundle check passed (hash manifest ' + (run.integrity || 'unknown') + ')' : 'Bundle check: ' + (run.integrity || 'unknown');
+  }
   function viewCompare(sec) {
     var c = RAW.compare;
     sec.className = 'ax-view';
-    sec.appendChild(vhead('h-compare', 'Before / after', 'Progress since the last run'));
+    sec.appendChild(vhead('h-compare', 'Before / after', 'Comparison of two runs'));
     if (!c) {
       sec.appendChild(bp('div', 'dashed ax-empty', null, h('strong', { text: 'Only one run of this tenant is loaded' }),
         h('p', null, 'Generate the explorer with a previous run to compare: ', h('span', { 'class': 'ax-cli', text: 'auditex report explorer <run> --compare <previous-run>' }))));
       return;
     }
-    var a = c.a, b = c.b;
+    var a = c.a, b = c.b, cls = !!c.classified;
     var comparable = typeof a.score === 'number' && typeof b.score === 'number';
     var diff = comparable ? b.score - a.score : null;
     var line = !comparable ? 'Score comparison unavailable.' : (diff < 0 ? 'Score down ' + plural(-diff, 'point') + '.' : diff > 0 ? 'Score up ' + plural(diff, 'point') + '.' : 'Score unchanged.');
-    if (c.paths_before > c.paths_after) line += c.paths_after === 0 ? ' Every attack path is closed.' : ' ' + plural(c.paths_before - c.paths_after, 'attack path') + ' closed.';
-    else if (c.paths_after > c.paths_before) line += ' ' + plural(c.paths_after - c.paths_before, 'new attack path') + '.';
-    var cell = function (k, run, total) {
+    line += ' ' + (c.paths_note || '');
+    // The pair is named in full whichever run the header has selected.
+    var open = RUNS[S.run] || {};
+    var inPair = open.run_name === a.run_name || open.run_name === b.run_name;
+    var pairCell = function (k, run) {
       return h('div', { 'class': 'ax-cmp-cell' },
-        h('span', { 'class': 'ax-kicker muted', text: k + ' · ' + run.label }),
-        h('span', { 'class': 'ax-row', style: 'gap:12px' }, sevBadge(run.grade, true), h('span', { 'class': 'ax-num', style: 'font-size:40px', text: fmtNum(run.score) })),
-        h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px', text: run.run_name + ' · ' + plural(total, 'finding') }));
+        h('span', { 'class': 'ax-kicker muted', text: k }),
+        h('span', { 'class': 'ax-mono', style: 'font-size:13px', text: runLine(run) }),
+        h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px', text: 'folder ' + run.run_name }),
+        h('span', { 'class': 'ax-row', style: 'gap:12px' }, sevBadge(run.grade, true), h('span', { 'class': 'ax-num', style: 'font-size:32px', text: fmtNum(run.score) })),
+        h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px', text: plural(run.findings, 'finding') + ' · ' + verifyLine(run, cls) }));
     };
     var plate = bp('div', 'ax-plate', { style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr))' },
-      cell('Before', a, a.findings), cell('After', b, b.findings),
+      pairCell(c.dated ? 'Earlier run' : 'First listed run', a), pairCell(c.dated ? 'Later run' : 'Last listed run', b),
       h('div', { 'class': 'ax-cmp-cell', style: 'justify-content:center;gap:6px' },
         h('span', { 'class': 'ax-kicker', text: 'Risk grade change' }),
         h('span', { 'class': 'ax-num', style: 'font-size:26px;line-height:1.15', text: upper(a.grade) + ' ' + fmtNum(a.score) + ' → ' + upper(b.grade) + ' ' + fmtNum(b.score) }),
         h('span', { style: 'font-size:13.5px', text: line })));
     Array.prototype.forEach.call(plate.querySelectorAll('.ax-cmp-cell'), function (el, i) { if (i) el.classList.add('cell-sep'); });
+    var notes = [];
+    if (!c.dated) notes.push(bp('div', 'dashed', { style: 'padding:10px 14px;font-size:13.5px' }, pill('not_verified', 'Order not dated'), ' At least one of these runs records no creation time with a time zone, so “before” and “after” follow the order the runs were given, not a recorded chronology.'));
+    if (!inPair) notes.push(bp('div', 'dashed', { style: 'padding:10px 14px;font-size:13.5px' }, 'The run open in the header (' + (open.run_id || open.run_name) + ') is not part of this comparison. The comparison always covers the two runs named below.'));
+    if (c.blocked) notes.push(bp('div', 'dashed', { role: 'status', style: 'padding:10px 14px;font-size:13.5px' }, pill('fail', 'Pair blocked'), ' ' + c.blocked.text));
+    if (!cls) notes.push(bp('div', 'dashed', { style: 'padding:10px 14px;font-size:13.5px' }, pill('not_assessed', 'Not classified'), ' The comparison rules were not available for this pair, so only what differs is shown: a finding missing from the later run is not called resolved, and one missing from the earlier run is not called new.'));
+    add(sec, notes);
     sec.appendChild(plate);
-    sec.appendChild(h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 160px), 1fr))' },
-      statTile('Resolved', String(c.resolved.length), 'no longer present', c.resolved.length ? 'good' : null),
-      statTile('New', String(c.added.length), 'appeared since last run', c.added.length ? 'bad' : null),
-      statTile('Changed', String(c.changed.length), 'severity moved'),
-      statTile('Findings', a.findings + ' → ' + b.findings, 'before → after'),
-      statTile('Attack paths', c.paths_before + ' → ' + c.paths_after, 'routes to tier-0'),
-      statTile('Detection', fmtNum(c.det_before) + ' → ' + fmtNum(c.det_after), 'score over verified signals')));
+    var movedUp = c.changed.filter(function (f) { return SEVS.indexOf(f.to_severity) < SEVS.indexOf(f.severity); }).length;
+    var movedDown = c.changed.length - movedUp;
+    var tiles = cls ? [
+      statTile('Resolved', String(c.resolved.length), 'gone and reassessed in the later run', c.resolved.length ? 'good' : null),
+      statTile('Not reassessed', String(c.not_reassessed.length), 'gone, but the later run could not check them'),
+      statTile('New', String(c.added.length), 'raised now, assessable before', c.added.length ? 'bad' : null),
+      statTile('Newly assessed', String(c.newly_assessed.length), 'raised now, not assessable before')
+    ] : [
+      statTile('Absent from later run', String(c.absent_later.length), 'not a resolution'),
+      statTile('Absent from earlier run', String(c.absent_earlier.length), 'not a regression')
+    ];
+    tiles = tiles.concat([
+      statTile('Severity changed', String(c.changed.length), movedUp + ' higher, ' + movedDown + ' lower'),
+      statTile('Status changed', String(c.status_changes.length), 'same severity'),
+      statTile('Findings', a.findings + ' → ' + b.findings, 'earlier → later'),
+      statTile('Evaluated routes', c.paths_before + ' → ' + c.paths_after, 'routes to tier-0'),
+      statTile('Detection', fmtNum(c.det_before) + ' → ' + fmtNum(c.det_after), 'share enabled among known signals')]);
+    sec.appendChild(h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 160px), 1fr))' }, tiles));
+    if (c.det_before_note || c.det_after_note) sec.appendChild(h('p', { 'class': 'ax-muted', style: 'font-size:12.5px', text: 'Detection, earlier: ' + (c.det_before_note || 'not collected') + '. Later: ' + (c.det_after_note || 'not collected') + '.' }));
     var maxRow = Math.max.apply(null, [1].concat(c.rows.map(function (r) { return Math.max(r.before, r.after); })));
-    var table = h('div', { role: 'table', 'aria-label': 'Findings by severity, before and after', style: 'border:1px solid var(--color-divider)' },
-      h('div', { role: 'row', 'class': 'ax-cmp-row head' }, ['Severity', 'Before', 'After', 'Resolved', 'Changed'].map(function (t) { return h('span', { role: 'columnheader', text: t }); }), h('span', { role: 'columnheader', 'class': 'ax-pair-col', text: 'Before / after' })));
+    var cols = cls
+      ? [['Before', 'before'], ['Resolved', 'resolved'], ['Not reassessed', 'not_reassessed'], ['New', 'added'], ['Newly assessed', 'newly_assessed'], ['Moved in', 'moved_in'], ['Moved out', 'moved_out'], ['After', 'after']]
+      : [['Before', 'before'], ['Absent later', 'absent_later'], ['Absent earlier', 'absent_earlier'], ['Moved in', 'moved_in'], ['Moved out', 'moved_out'], ['After', 'after']];
+    var table = h('div', { role: 'table', 'aria-label': 'Findings by severity: before, every way a finding left or entered the band, and after', style: 'border:1px solid var(--color-divider);--cmp-n:' + cols.length },
+      h('div', { role: 'row', 'class': 'ax-cmp-row head' }, [h('span', { role: 'columnheader', text: 'Severity' })].concat(cols.map(function (col) { return h('span', { role: 'columnheader', text: col[0] }); })), h('span', { role: 'columnheader', 'class': 'ax-pair-col', text: 'Before / after' })));
     c.rows.forEach(function (r) {
-      table.appendChild(h('div', { role: 'row', 'class': 'ax-cmp-row ax-rule' },
-        h('span', { role: 'cell' }, sevBadge(r.severity)),
-        h('span', { role: 'cell', text: String(r.before) }),
-        h('span', { role: 'cell', style: 'font-weight:700', text: String(r.after) }),
-        h('span', { role: 'cell', style: 'color:var(--ok)', text: r.resolved ? '−' + r.resolved : '0' }),
-        h('span', { role: 'cell', text: r.changed_out ? '−' + r.changed_out : r.changed_in ? '+' + r.changed_in : '0' }),
+      var cells = cols.map(function (col) {
+        var v = r[col[1]] || 0;
+        var sign = col[1] === 'moved_in' || col[1] === 'added' || col[1] === 'newly_assessed' || col[1] === 'absent_earlier' ? '+' : col[1] === 'before' || col[1] === 'after' ? '' : '−';
+        return h('span', { role: 'cell', style: col[1] === 'after' ? 'font-weight:700' : null, text: v && sign ? sign + v : String(v) });
+      });
+      table.appendChild(h('div', { role: 'row', 'class': 'ax-cmp-row ax-rule' }, h('span', { role: 'cell' }, sevBadge(r.severity)), cells,
         h('span', { role: 'cell', 'aria-hidden': 'true', 'class': 'ax-pair ax-pair-col' }, h('span', { 'class': 'b', style: 'width:' + (100 * r.before / maxRow).toFixed(1) + '%' }), h('span', { 'class': 'a', style: 'width:' + (100 * r.after / maxRow).toFixed(1) + '%' }))));
     });
-    sec.appendChild(h('section', { 'aria-labelledby': 'h-cmpsev', 'class': 'ax-col', style: 'gap:10px' }, h('h2', { id: 'h-cmpsev', 'class': 'ax-h2', text: 'By severity' }), table));
-    var listSec = function (id, title, rows, status, label, strike, dashedEmpty) {
-      if (!rows.length) return bp('section', 'dashed', { 'aria-labelledby': id, style: 'display:flex;flex-direction:column' }, h('h2', { id: id, 'class': 'ax-h2', style: 'padding:14px 16px 4px', text: title + ' · 0' }), h('p', { style: 'padding:0 16px 14px;font-size:14px', text: dashedEmpty }));
+    sec.appendChild(h('section', { 'aria-labelledby': 'h-cmpsev', 'class': 'ax-col', style: 'gap:10px' }, h('h2', { id: 'h-cmpsev', 'class': 'ax-h2', text: 'By severity' }),
+      h('p', { 'class': 'ax-muted', style: 'font-size:12.5px', text: 'Before − findings that left the later run − findings that moved out + findings that entered + findings that moved in = After. Moved in and out are findings present in both runs whose severity changed.' }), table));
+    var listSec = function (id, title, rows, status, label, strike, emptyText, why) {
+      if (!rows.length) return bp('section', 'dashed', { 'aria-labelledby': id, style: 'display:flex;flex-direction:column' }, h('h2', { id: id, 'class': 'ax-h2', style: 'padding:14px 16px 4px', text: title + ' · 0' }), h('p', { style: 'padding:0 16px 14px;font-size:14px', text: emptyText }));
       var ul = h('ul');
       rows.forEach(function (f) {
         ul.appendChild(h('li', { 'class': 'ax-list-row' },
           h('span', { style: 'width:92px;display:flex' }, sevBadge(f.severity)),
-          h('span', { 'class': 'ax-col', style: 'flex:1 1 200px;min-width:0' }, h('span', { 'class': strike ? 'ax-strike' : null, style: strike ? null : 'font-size:14px;font-weight:500', text: f.title }), h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:12px', text: f.object })),
+          h('span', { 'class': 'ax-col', style: 'flex:1 1 200px;min-width:0' },
+            h('span', { 'class': strike ? 'ax-strike' : null, style: strike ? null : 'font-size:14px;font-weight:500', text: f.title }),
+            h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:12px', text: (f.id || '') + (f.object ? ' · ' + f.object : '') }),
+            why && f.reason_text ? h('span', { 'class': 'ax-muted', style: 'font-size:12.5px', text: f.reason_text + ' (' + f.reason + ')' }) : null),
           pill(status, label)));
       });
       return bp('section', '', { 'aria-labelledby': id, style: 'display:flex;flex-direction:column' }, h('h2', { id: id, 'class': 'ax-h2', style: 'padding:14px 16px 8px', text: title + ' · ' + rows.length }), ul);
     };
-    var changed = c.changed.length ? (function () {
+    var moveSec = function () {
+      if (!c.changed.length) return bp('section', 'dashed', { 'aria-labelledby': 'h-chg', style: 'display:flex;flex-direction:column' }, h('h2', { id: 'h-chg', 'class': 'ax-h2', style: 'padding:14px 16px 4px', text: 'Severity changed · 0' }), h('p', { style: 'padding:0 16px 14px;font-size:14px', text: 'No finding present in both runs changed severity.' }));
       var ul = h('ul');
       c.changed.forEach(function (f) {
+        var higher = SEVS.indexOf(f.to_severity) < SEVS.indexOf(f.severity);
         ul.appendChild(h('li', { 'class': 'ax-col', style: 'gap:6px;padding:10px 16px;border-top:1px solid var(--color-divider)' },
-          h('span', { style: 'font-size:14px;font-weight:500' }, f.title + ' ', h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px;font-weight:400', text: f.object })),
-          h('span', { 'class': 'ax-row', style: 'gap:8px' }, sevBadge(f.severity), h('span', { 'class': 'ax-sr', text: 'changed to' }), icon('arrow-right', 16), sevBadge(f.to_severity))));
+          h('span', { style: 'font-size:14px;font-weight:500' }, f.title + ' ', h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px;font-weight:400', text: (f.id || '') + (f.object ? ' · ' + f.object : '') })),
+          h('span', { 'class': 'ax-row', style: 'gap:8px' }, h('span', { 'class': 'ax-muted', style: 'font-size:12.5px', text: 'Earlier' }), sevBadge(f.severity), h('span', { 'class': 'ax-sr', text: 'changed to' }), icon('arrow-right', 16), h('span', { 'class': 'ax-muted', style: 'font-size:12.5px', text: 'Later' }), sevBadge(f.to_severity), h('span', { 'class': 'ax-muted', style: 'font-size:12.5px', text: higher ? 'Raised' : 'Lowered' }))));
       });
-      return bp('section', '', { 'aria-labelledby': 'h-chg', style: 'display:flex;flex-direction:column' }, h('h2', { id: 'h-chg', 'class': 'ax-h2', style: 'padding:14px 16px 8px', text: 'Changed · ' + c.changed.length }), ul);
-    })() : bp('section', 'dashed', { 'aria-labelledby': 'h-chg', style: 'display:flex;flex-direction:column' }, h('h2', { id: 'h-chg', 'class': 'ax-h2', style: 'padding:14px 16px 4px', text: 'Changed · 0' }), h('p', { style: 'padding:0 16px 14px;font-size:14px', text: 'No finding changed severity.' }));
-    sec.appendChild(h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 380px), 1fr))' },
-      listSec('h-res', 'Resolved', c.resolved, 'pass', 'Resolved', true, 'No finding was resolved since the previous run.'),
-      h('div', { 'class': 'ax-col', style: 'gap:22px' }, listSec('h-new', 'New', c.added, 'added', 'New', false, 'No new findings since the previous run.'), changed)));
+      return bp('section', '', { 'aria-labelledby': 'h-chg', style: 'display:flex;flex-direction:column' }, h('h2', { id: 'h-chg', 'class': 'ax-h2', style: 'padding:14px 16px 8px', text: 'Severity changed · ' + c.changed.length }), ul);
+    };
+    var statusSec = function () {
+      if (!c.status_changes.length) return null;
+      var ul = h('ul');
+      c.status_changes.forEach(function (f) {
+        ul.appendChild(h('li', { 'class': 'ax-col', style: 'gap:4px;padding:10px 16px;border-top:1px solid var(--color-divider)' },
+          h('span', { style: 'font-size:14px;font-weight:500' }, f.title + ' ', h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:12px;font-weight:400', text: f.id || '' })),
+          h('span', { 'class': 'ax-muted', style: 'font-size:13px', text: 'Earlier status ' + f.status + ' → later status ' + f.to_status })));
+      });
+      return bp('section', '', { 'aria-labelledby': 'h-sts', style: 'display:flex;flex-direction:column' }, h('h2', { id: 'h-sts', 'class': 'ax-h2', style: 'padding:14px 16px 8px', text: 'Status changed · ' + c.status_changes.length }), ul);
+    };
+    var left, right;
+    if (cls) {
+      left = h('div', { 'class': 'ax-col', style: 'gap:22px' },
+        listSec('h-res', 'Resolved', c.resolved, 'pass', 'Resolved', true, 'No finding was verified as resolved.'),
+        listSec('h-nre', 'Not reassessed', c.not_reassessed, 'not_assessed', 'Not reassessed', false, 'Every finding missing from the later run was reassessed there.', true));
+      right = h('div', { 'class': 'ax-col', style: 'gap:22px' },
+        listSec('h-new', 'New', c.added, 'added', 'New', false, 'No new findings.'),
+        listSec('h-nas', 'Newly assessed', c.newly_assessed, 'not_assessed', 'Newly assessed', false, 'No finding is newly assessed.', true), moveSec(), statusSec());
+    } else {
+      left = h('div', { 'class': 'ax-col', style: 'gap:22px' }, listSec('h-abl', 'Absent from the later run', c.absent_later, 'not_assessed', 'Absent', false, 'Every finding of the earlier run is also in the later run.'));
+      right = h('div', { 'class': 'ax-col', style: 'gap:22px' }, listSec('h-abe', 'Absent from the earlier run', c.absent_earlier, 'not_assessed', 'Absent', false, 'Every finding of the later run is also in the earlier run.'), moveSec(), statusSec());
+    }
+    sec.appendChild(h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 380px), 1fr))' }, left, right));
   }
 
   // ------------------------------------------------------------------ render loop
@@ -952,7 +1064,7 @@
     var r = R();
     add(cover, [h('span', { 'class': 'ax-kicker', text: 'Customer handoff pack' }),
       h('h1', { text: ((r.meta || {}).display_name || r.tenant || 'Tenant') + ' · security audit evidence' }),
-      h('p', { text: 'Run ' + r.run_name + ' · ' + r.collected_label + ' · ' + r.mode_label + ' · ' + (RAW.generator || 'Auditex') + '. ' + ((r.data_handling || {}).write_actions === false ? 'Read-only: nothing was written to the tenant and no mail or file content was read. ' : '') + 'Every finding cites the record that proves it.' })]);
+      h('p', { text: 'Run ' + (r.run_id || r.run_name) + ' (folder ' + r.run_name + ') · created ' + r.collected_label + ' · ' + r.mode_label + ' · ' + (RAW.generator || 'Auditex') + '. ' + ((r.data_handling || {}).write_actions === false ? 'Read-only: nothing was written to the tenant and no mail or file content was read. ' : '') + 'Every finding cites the record that proves it.' })]);
   }
   function renderAll(animate) {
     DOC.setAttribute('data-theme', S.printing ? 'light' : S.theme);

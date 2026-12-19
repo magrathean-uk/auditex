@@ -30,6 +30,7 @@ from azure_tenant_audit.bundle_integrity import (
     listed_artifact_paths,
 )
 from azure_tenant_audit.citations import build_citation_summary, dedupe_citations
+from azure_tenant_audit.detection_coverage import describe_signal_counts
 from azure_tenant_audit.guarded_io import (
     current_context,
     guard_session,
@@ -1931,7 +1932,12 @@ def _ce_plus_quality_lines(payload: Mapping[str, Any]) -> list[tuple[str, str]]:
     for flag, label in _CE_PLUS_FLAG_LINES:
         flagged = [row for row in requirements if flag in (row.get("evidence_flags") or [])]
         if not flagged:
-            lines.append((label, "none"))
+            age = _mapping(payload.get("run")).get("evidence_age_days")
+            if flag == "stale" and (not isinstance(age, int) or isinstance(age, bool)):
+                # A pack written with no age reference date cannot say fresh: the age is undetermined, not "none".
+                lines.append((label, "undetermined: no age reference date was given"))
+            else:
+                lines.append((label, "none"))
             continue
         detail = f"{len(flagged)} requirement{'' if len(flagged) == 1 else 's'}"
         if flag == "missing":
@@ -3986,6 +3992,17 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     return lines
 
 
+def _detection_heading(detection: Mapping[str, Any]) -> str:
+    """The detection score with its denominator: the share enabled among the signals that could be verified."""
+    signals = _dict_rows(detection.get("signals"))
+    counts = {key: sum(1 for row in signals if row.get("status") == key) for key in ("on", "off")}
+    counts["unknown"] = len(signals) - counts["on"] - counts["off"]
+    score = detection.get("score")
+    described = describe_signal_counts(counts["on"], counts["off"], counts["unknown"])
+    return f"score {_text(score)}: {described}" if isinstance(score, (int, float)) and signals else (
+        f"no score; {described}" if signals else f"score {_text(score, 'n/a')}")
+
+
 def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any = None) -> str:
     summary = _mapping(selected_sections.get("summary"))
     findings = _dict_rows(selected_sections.get("findings"))
@@ -4066,7 +4083,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         detection = _mapping(selected_sections.get("detection_coverage"))
         _append_rows_markdown(
             lines,
-            f"Detection Coverage (score {_markdown_cell(_text(detection.get('score'), 'n/a'))})",
+            f"Detection Coverage ({_markdown_cell(_detection_heading(detection))})",
             _dict_rows(detection.get("signals")),
             (("Signal", "title"), ("Status", "status"), ("Reason", "reason"), ("Why it matters", "why_it_matters")),
         )
