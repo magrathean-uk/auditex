@@ -511,3 +511,27 @@ def test_finding_delta_needs_every_collector_the_rule_reads_to_have_completed(tm
     assert lost["not_reassessed"][0]["reason"] == "rule_collector_failed:identity"
     assert [row["id"] for row in fixed["resolved"]] == [mfa["id"]]
     assert fixed["not_reassessed"] == []
+
+
+def test_blocked_compare_markdown_states_the_reason_before_the_comparison_detail() -> None:
+    blocked = render_compare_markdown(
+        {
+            "runs": [{"run_id": "a"}, {"run_id": "b"}],
+            "baseline_diff": {"status": "blocked", "code": "gate", "reason": "same_tenant_required"},
+        }
+    )
+    lines = blocked.splitlines()
+
+    assert lines[2].startswith("**Blocked [gate]: no comparison was made.**") and "same_tenant_required" in lines[2]
+    assert "Status: blocked (same_tenant_required)" in blocked
+
+
+def test_compare_markdown_tells_an_empty_successful_comparison_from_a_blocked_one(tmp_path) -> None:  # noqa: ANN001
+    before = _run_with_findings(tmp_path, "run-a", "2026-09-01T00:00:00Z", [], "clean")
+    after = _run_with_findings(tmp_path, "run-b", "2026-09-02T00:00:00Z", [], "clean")
+    from auditex.compare import compare_runs
+
+    text = render_compare_markdown(compare_runs([str(before), str(after)]))
+
+    assert "- Status: compared; no differences found" in text
+    assert "Blocked" not in text

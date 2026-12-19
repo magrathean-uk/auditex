@@ -66,6 +66,14 @@ def _invoke_plugin(plugin: Any, **kwargs: Any) -> dict[str, Any]:
     return result
 
 
+class UnknownExporterError(KeyError):
+    """No built-in or plugin exporter has this name (still a KeyError for existing callers)."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"Unknown exporter: {name}")
+        self.exporter_name = name
+
+
 def run_exporter(
     *,
     name: str,
@@ -92,4 +100,4 @@ def run_exporter(
                 exclude_sections=exclude_sections,
                 output_path=output_path,
             )
-    raise KeyError(f"Unknown exporter: {name}")
+    raise UnknownExporterError(name)

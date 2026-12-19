@@ -310,3 +310,102 @@ def test_github_dedup_search_keeps_an_empty_result_and_a_real_hit(monkeypatch) -
     assert _github_search_existing_issue("https://api.github.example", "o/r", "fp", "t") == (
         4, "https://github.example/o/r/issues/4", None
     )
+
+
+# #230: short summaries say what the coverage limitation is, in the style of each destination.
+
+def _limited_payload(**extra) -> dict:  # noqa: ANN003
+    return {
+        "tenant_name": "acme", "overall_status": "partial", "finding_count": 12, "open_count": 4, "blocker_count": 2,
+        "coverage_gap_count": 5,
+        "coverage_gaps": [{"message": f"surface {i} coverage is partial"} for i in range(5)],
+        "action_plan": [{"title": "Fix sharing"}], **extra,
+    }
+
+
+def test_ticket_summary_names_limited_coverage_before_the_action() -> None:
+    from auditex.notify import _ticket_summary_plain, _ticket_summary_text
+
+    for text in (_ticket_summary_plain(_limited_payload()), _ticket_summary_text(_limited_payload())):
+        assert text.index("partial") < text.index("5") < text.index("Fix sharing")
+        assert "LIMITED" in text and "Coverage gaps" in text
+        assert "and 2 more not listed here" in text
+
+
+def test_unrecorded_values_are_not_shown_as_zero_and_a_measured_zero_is() -> None:
+    from auditex.notify import _payload_text, _ticket_summary_plain
+
+    empty = {"tenant_name": "acme"}
+    plain = _ticket_summary_plain(empty)
+    assert "Coverage gaps: not recorded" in plain and "Blockers: not recorded" in plain
+    assert "Findings: not recorded (open: not recorded)" in plain and "Status: not recorded" in plain
+    assert "Findings: not recorded" in _payload_text(empty, "slack")
+
+    zero = _ticket_summary_plain({"tenant_name": "acme", "overall_status": "ok", "finding_count": 0, "open_count": 0,
+                                  "blocker_count": 0, "coverage_gap_count": 0})
+    assert "Coverage gaps: 0" in zero and "Findings: 0 (open: 0)" in zero and "LIMITED" not in zero
+
+
+def test_recorded_date_is_shown_only_when_the_payload_has_one() -> None:
+    from auditex.notify import _ticket_summary_plain
+
+    assert "Recorded: 2026-12-01T09:00:00Z" in _ticket_summary_plain(_limited_payload(as_of="2026-12-01T09:00:00Z"))
+    assert "Recorded" not in _ticket_summary_plain(_limited_payload())
+
+
+def test_jira_text_is_plain_prose_and_github_keeps_markdown(monkeypatch) -> None:
+    from auditex import notify
+
+    payload = _limited_payload(tenant_name="ac_me*corp")
+    monkeypatch.setenv("AUDITEX_JIRA_BASE_URL", "https://jira.example.test")
+    monkeypatch.setenv("AUDITEX_JIRA_PROJECT_KEY", "SEC")
+    monkeypatch.setenv("AUDITEX_JIRA_EMAIL", "a@example.test")
+    monkeypatch.setenv("AUDITEX_JIRA_API_TOKEN", "constructed-token")
+    monkeypatch.setattr(notify, "_jira_search_existing", lambda *a, **k: (None, None))
+    sent: dict = {}
+
+    class _Response:
+        status_code = 201
+        text = "{}"
+
+        def json(self):  # noqa: ANN201
+            return {"key": "SEC-1"}
+
+    monkeypatch.setattr(notify.requests, "post", lambda url, json=None, **k: sent.update(body=json) or _Response())
+    assert notify._send_jira(payload)["status"] == "sent"
+    node = sent["body"]["fields"]["description"]["content"][0]["content"][0]["text"]
+    assert "**" not in node and "`" not in node and "ac_me*corp" in node and "LIMITED" in node
+
+    markdown = notify._ticket_summary_text(payload)
+    assert markdown.startswith("Auditex audit for **ac\\_me\\*corp**.") and "**Status:** partial." in markdown
+
+
+def test_long_titles_keep_the_outcome_and_the_fingerprint_token() -> None:
+    from auditex.notify import _ticket_title
+
+    title = _ticket_title(_limited_payload(tenant_name="T" * 400), " (fp:abc123)")
+
+    assert len(title) < 250
+    assert "partial, 5 coverage gaps, 12 findings (fp:abc123)" in title and "…" in title
+
+
+def test_plain_text_gives_the_same_key_facts_and_marks_truncated_lists() -> None:
+    from auditex.notify import _payload_text
+
+    payload = _limited_payload(live_readiness={"trust_level": "partial", "cannot_trust": [f"c{i}" for i in range(8)]})
+    text = _payload_text(payload, "slack")
+
+    assert "Coverage: LIMITED" in text and "Coverage gaps: 5" in text
+    assert "- and 2 more not listed here" in text and "(and 3 more not listed)" in text
+
+
+def test_preview_keeps_the_pseudonym_notice_and_planned_state(tmp_path: Path) -> None:
+    from auditex.notify import _ticket_summary_plain
+
+    assert "Note: Pseudonyms come from a temporary key." in _ticket_summary_plain(
+        _limited_payload(pseudonym_notice="Pseudonyms come from a temporary key."))
+
+    run_dir = tmp_path / "run"
+    _write_run_bundle(run_dir)
+    result = send_notification(run_dir=str(run_dir), sink="github", dry_run=True)
+    assert result["status"] == "planned" and result["dry_run"] is True

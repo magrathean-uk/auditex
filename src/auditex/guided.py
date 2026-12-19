@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import shlex
 import stat
 import sys
 import time
@@ -47,6 +49,13 @@ class ProgressRenderer:
     def __init__(self) -> None:
         self.collector_total = 0
         self.collector_done = 0
+        # What the run reported, so the closing block can say retried, skipped and resumed work apart.
+        self.retries = 0
+        self.skipped: list[str] = []
+        self.resumed: list[str] = []
+        self.failed: list[str] = []
+        self.aborted: str | None = None
+        self.finished: dict[str, Any] | None = None
 
     def __call__(self, payload: dict[str, Any]) -> None:
         event = payload.get("event")
@@ -82,9 +91,20 @@ class ProgressRenderer:
             return
         if event == "collector.failed":
             self.collector_done += 1
+            self.failed.append(str(details.get("collector")))
             print(f"  {details.get('collector')}: failed")
             return
+        if event == "collector.skipped":
+            self.skipped.append(str(details.get("collector")))
+            reason = f" ({details.get('reason')})" if details.get("reason") else ""
+            print(f"  {details.get('collector')}: skipped{reason}")
+            return
+        if event == "collector.resumed":
+            self.resumed.append(str(details.get("collector")))
+            print(f"  {details.get('collector')}: carried forward from an earlier session, not collected again")
+            return
         if event == "graph.request.retry":
+            self.retries += 1
             print(
                 "  wait: "
                 f"{details.get('reason') or 'retry'} "
@@ -94,8 +114,133 @@ class ProgressRenderer:
         if event == "run.diagnostics.generated":
             print(f"Diagnostics: {details.get('count', 0)}")
             return
+        if event == "run.aborted":
+            self.aborted = str(payload.get("message") or "the run was aborted")
+            print(f"Run aborted: {self.aborted}")
+            return
         if event == "run.completed":
-            print("Run complete")
+            self.finished = dict(details)
+            # The engine wrote a bundle; whether it is a good one is stated in the closing block, not here.
+            print("Bundle written (the outcome follows)")
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _outcome_word(rc: int, manifest: dict[str, Any] | None, renderer: ProgressRenderer | None) -> str:
+    """One word for how the run ended. Only the recorded status can say COMPLETE; elapsed time never does."""
+    manifest = manifest or {}
+    if renderer is not None and renderer.aborted:
+        return "ABORTED"
+    if rc not in (0, 1):
+        return "FAILED" if manifest else "ABORTED"
+    if manifest.get("contract_status") == "invalid":
+        return "INVALID"
+    status = manifest.get("overall_status")
+    if status == "partial" or rc == 1:
+        return "PARTIAL"
+    if status == "ok" and rc == 0:
+        return "COMPLETE"
+    return "STATUS NOT RECORDED"
+
+
+def _report_command(folder: str, fmt: str) -> str:
+    return f"auditex report render {shlex.quote(folder)} --format {shlex.quote(fmt)}"
+
+
+def _closing_block(
+    *, rc: int, duration: float, renderer: ProgressRenderer | None, folder: Path | None, out_dir: Path,
+    report_format: str | None, report_path: str | None, report_error: str | None, ambiguous: bool,
+) -> list[str]:
+    """The final human receipt: outcome, coverage, contract, blockers, run id, report file, next action."""
+    manifest = _read_json(folder / "run-manifest.json") if folder else None
+    manifest = manifest if isinstance(manifest, dict) else None
+    word = _outcome_word(rc, manifest, renderer)
+    code = "" if rc == 130 and renderer is not None and renderer.aborted else f" (exit code {rc})"
+    lines = ["", f"Outcome: {word}{code}"]
+    if renderer is not None and renderer.aborted:
+        lines.append(f"  Reason: {_one_line(renderer.aborted)}")
+    if manifest is None:
+        lines.append("Coverage: not recorded" + ("" if folder else " (no run folder identified)"))
+        lines.append("Contract: not recorded")
+        lines.append("Blockers: not recorded")
+        lines.append("Run ID: not recorded")
+    else:
+        gaps = manifest.get("coverage_gaps")
+        status = manifest.get("overall_status")
+        gap_text = f", {len(gaps)} gap{'' if len(gaps) == 1 else 's'}" if isinstance(gaps, list) else ""
+        coverage = {"ok": "complete", "partial": "partial"}.get(str(status), "not recorded")
+        lines.append(f"Coverage: {coverage}{gap_text}")
+        contract = manifest.get("contract_status")
+        issues = manifest.get("contract_issue_count")
+        contract_text = {"valid": "valid", "invalid": "invalid"}.get(str(contract), "not recorded")
+        if contract == "invalid" and isinstance(issues, int):
+            contract_text += f" ({issues} issue{'' if issues == 1 else 's'}; see validation.json)"
+        lines.append(f"Contract: {contract_text}")
+        blockers = manifest.get("blocker_count")
+        lines.append(f"Blockers: {blockers if isinstance(blockers, int) else 'not recorded'}")
+        lines.append(f"Run ID: {_one_line(manifest.get('run_id') or 'not recorded')}")
+        evidence = manifest.get("as_of") or manifest.get("created_utc")
+        if evidence:
+            lines.append(f"Evidence date: {_one_line(evidence)}")
+    if renderer is not None:
+        parts = []
+        if renderer.retries:
+            parts.append(f"{renderer.retries} retried request{'' if renderer.retries == 1 else 's'}")
+        if renderer.skipped:
+            parts.append(f"{len(renderer.skipped)} skipped ({', '.join(renderer.skipped)})")
+        if renderer.resumed:
+            parts.append(f"{len(renderer.resumed)} resumed from an earlier session ({', '.join(renderer.resumed)})")
+        if renderer.failed:
+            parts.append(f"{len(renderer.failed)} failed ({', '.join(renderer.failed)})")
+        if parts:
+            lines.append("Work: " + "; ".join(parts))
+    if folder:
+        lines.append(f"Run folder: {folder}")
+    if report_path:
+        lines.append(f"Report: {report_path}")
+    elif report_format:
+        lines.append("Report: none written" + (f" ({report_error})" if report_error else ""))
+    lines.extend(_next_action(word, folder, out_dir, report_format, ambiguous, report_path))
+    lines.append(f"Elapsed: {duration}s (time taken says nothing about the outcome)")
+    return lines
+
+
+def _one_line(value: Any) -> str:
+    from .reporting import display_text
+
+    return " ".join(display_text(value).split())
+
+
+def _next_action(word: str, folder: Path | None, out_dir: Path, report_format: str | None, ambiguous: bool,
+                 report_path: str | None) -> list[str]:
+    fmt = report_format or "html"
+    if ambiguous:
+        return [
+            f"Could not tell which run folder in {out_dir} this run wrote.",
+            f"Next: pick the newest folder there, then run: auditex report render <run folder> --format {fmt}",
+        ]
+    if word == "ABORTED":
+        return [f"Next: fix the cause above and run guided-run again; nothing under {out_dir} is a finished audit."]
+    if folder is None:
+        return ["Next: no run folder was written; check the messages above, then run guided-run again."]
+    if word == "INVALID":
+        return [f"Next: read {folder / 'validation.json'}; do not rely on this bundle."]
+    if word == "FAILED":
+        return [f"Next: read the messages above and {folder / 'run-manifest.json'}; fix the cause and run again."]
+    if word == "PARTIAL":
+        action = "review the coverage gaps in summary.md, fix access and run again"
+    elif word == "STATUS NOT RECORDED":
+        action = "check run-manifest.json before using this bundle"
+    else:
+        action = "review the findings"
+    if report_path:
+        return [f"Next: {action}."]
+    return [f"Next: {action}; render a report with: {_report_command(str(folder), fmt)}"]
 
 
 def _saved_value(*keys: str) -> str | None:
@@ -322,17 +467,39 @@ def run_guided(args: argparse.Namespace) -> int:
         input_kwargs["partner_domains"] = partner_domains
     out_dir = Path(args.out).expanduser()
     before = _run_folder_marks(out_dir)
-    rc = tenant_cli.main(argv, event_listener=renderer, **input_kwargs)
+    try:
+        rc = tenant_cli.main(argv, event_listener=renderer, **input_kwargs)
+    except KeyboardInterrupt:
+        interrupted = _closing_block(
+            rc=130, duration=round(time.time() - started, 2), renderer=_interrupted(renderer), folder=None,
+            out_dir=out_dir, report_format=args.report_format, report_path=None, report_error=None, ambiguous=True,
+        )
+        print("\n".join(interrupted))
+        raise
     duration = round(time.time() - started, 2)
-    print(f"Done in {duration}s")
+    after = _run_folder_marks(out_dir)
+    written = [folder for key, (folder, mark) in sorted(after.items()) if before.get(key, (None, None))[1] != mark]
+    folder = written[0] if len(written) == 1 else None
+    report_path: str | None = None
+    report_error: str | None = None
     if args.report_format and rc in (0, 1):  # 1 is a partial run: it still wrote a bundle
         from .reporting import render_report
 
-        after = _run_folder_marks(out_dir)
-        written = [folder for key, (folder, mark) in sorted(after.items()) if before.get(key, (None, None))[1] != mark]
-        if len(written) == 1:
-            render_report(run_dir=str(written[0]), format_name=args.report_format, profile=PROFILE_LOCAL)
-            print(f"Report: {written[0]}")
-        else:
-            print("Could not tell which run folder this run wrote; render it with auditex report render <run folder>.")
+        if folder is not None:
+            result = render_report(run_dir=str(folder), format_name=args.report_format, profile=PROFILE_LOCAL)
+            written_to = result.get("output_path") if isinstance(result, dict) else None
+            if written_to:
+                report_path = str(written_to)
+            else:
+                report_error = "the renderer returned no file name"
+    print("\n".join(_closing_block(
+        rc=rc, duration=duration, renderer=renderer, folder=folder, out_dir=out_dir,
+        report_format=args.report_format, report_path=report_path, report_error=report_error,
+        ambiguous=len(written) > 1 or (len(written) == 0 and rc in (0, 1)),
+    )))
     return rc
+
+
+def _interrupted(renderer: ProgressRenderer) -> ProgressRenderer:
+    renderer.aborted = renderer.aborted or "interrupted before the run finished"
+    return renderer

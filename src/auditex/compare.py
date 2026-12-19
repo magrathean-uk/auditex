@@ -813,6 +813,10 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
     if len(runs) < 2:
         return "\n".join(lines + ["At least two runs are needed for a comparison.", ""])
     before, after = runs[0], runs[-1]
+    if baseline.get("status") == "blocked":
+        # The recorded reason comes first: a blocked pair is not a comparison that found nothing.
+        code = f" [{_md(baseline.get('code'))}]" if baseline.get("code") else ""
+        lines += [f"**Blocked{code}: no comparison was made.** Reason: {_md(baseline.get('reason') or 'not recorded')}", ""]
     lines += [
         f"- Tenant: {_md(context.get('tenant_key') or before.get('tenant_name') or before.get('tenant_id'))}",
         f"- Before: {_md(before.get('run_id') or before.get('path'))} ({_md(before.get('created_utc'))})",
@@ -823,6 +827,7 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
     if baseline.get("status") == "blocked":
         lines += [f"- Status: blocked ({_md(baseline.get('reason'))})", ""]
         return "\n".join(lines)
+    compared_status = "compared"
     stored = baseline.get("finding_delta")
     delta = stored if isinstance(stored, dict) else build_finding_delta(before, after)
     risk_before, risk_after = delta["risk_before"], delta["risk_after"]
@@ -830,7 +835,12 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
     # The arrow is Auditex's own text: escape only the grades, so the terminal shows '->' and not '-&gt;'.
     risk_change = "unchanged" if grade_before == grade_after else f"{_md(grade_before)} -> {_md(grade_after)}"
     summary = baseline.get("summary") if isinstance(baseline.get("summary"), dict) else {}
+    if not any(delta[key] for key in ("new", "resolved", "newly_assessed", "not_reassessed", "changed")) and not any(
+        summary.get(key) for key in ("added", "removed", "changed")
+    ):
+        compared_status = "compared; no differences found"
     lines += [
+        f"- Status: {compared_status}",
         f"- Risk grade: {_md(grade_before)} -> {_md(grade_after)} ({risk_change}; score {_md(risk_before.get('score'))} -> {_md(risk_after.get('score'))})",
         f"- New findings: {len(delta['new'])} ({_severity_counts(delta['new'])})",
         f"- Resolved findings: {len(delta['resolved'])} ({_severity_counts(delta['resolved'])})",

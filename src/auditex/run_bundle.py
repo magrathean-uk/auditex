@@ -376,6 +376,25 @@ class RunBundle:
                 return _relative_to_run(self.run_dir, findings_path).as_posix()
         return None
 
+    def finding_source_state(self) -> str:
+        """What the run's finding sources say: ``unreadable``, ``missing``, ``empty`` or ``recorded``.
+
+        ``finding_rows`` reads a missing or unreadable source as no findings; this tells those apart from a register
+        that was written and holds none (``empty``) and from one that holds rows (``recorded``). The same sources
+        ``finding_rows`` reads count: the report pack's ``findings`` list, then the legacy ``findings/findings.json``.
+        """
+        if self.unreadable_finding_source() is not None:
+            return "unreadable"
+        if self.finding_rows():
+            return "recorded"
+        _, report_pack = self.report_pack()
+        if isinstance(_mapping(report_pack).get("findings"), list):
+            return "empty"
+        _, payload = self.findings()
+        if isinstance(payload, list) or (isinstance(payload, Mapping) and isinstance(payload.get("findings"), list)):
+            return "empty"
+        return "missing"
+
     def action_plan_rows(self) -> list[dict[str, Any]]:
         _, report_pack = self.report_pack()
         rows = _action_rows(_mapping(report_pack).get("action_plan"))

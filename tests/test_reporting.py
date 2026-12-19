@@ -849,3 +849,237 @@ def test_html_preview_accepts_legacy_empty_findings_object(tmp_path: Path) -> No
     (run_dir / "findings" / "findings.json").write_text('{"findings": []}')
     page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
     assert '<dt class="figure-label">Findings</dt><dd class="figure-value"><span class="figure-metric">0</span>' in page
+
+
+# --- #214, #215, #210: recorded, unavailable, excluded and measured-zero data in human reports --------------------
+
+
+def _md(run_dir: Path, **kwargs: object) -> str:
+    return preview_report(run_dir=str(run_dir), format_name="md", profile="local", **kwargs)["content"]  # type: ignore[arg-type]
+
+
+def test_unavailable_findings_source_without_a_count_is_not_a_no_findings_conclusion(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    del summary["finding_count"]
+    (run_dir / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    (run_dir / "findings" / "findings.json").unlink()
+
+    md = _md(run_dir)
+    html_page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
+
+    assert "complete, no findings" not in md and "complete, no findings" not in html_page
+    assert "complete, findings unknown" in md
+    assert "- Findings: not recorded in this bundle (findings source unavailable)\n" in md
+    assert "Findings source unavailable: no findings are shown and none are concluded." in md
+    assert "No findings in the selected report sections." not in md
+
+
+def test_measured_zero_findings_still_reads_zero(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+
+    md = _md(run_dir)
+
+    assert "- Findings: 0\n" in md
+    assert "complete, no findings" in md
+    assert "No findings in the selected report sections." in md
+
+
+def test_action_plan_only_selection_shows_actions_without_findings_provider_scores_or_totals(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    (run_dir / "reports" / "action-plan.json").write_text(
+        json.dumps([{"id": "act-1", "severity": "high", "title": "Restrict external sharing", "remediation": "Do it."}]),
+        encoding="utf-8",
+    )
+    report = run_dir / "reports" / "report-pack.json"
+    pack = json.loads(report.read_text(encoding="utf-8"))
+    pack.pop("action_plan", None)
+    report.write_text(json.dumps(pack), encoding="utf-8")
+    (run_dir / "run-manifest.json").write_text(json.dumps({"tenant_name": "acme"}), encoding="utf-8")
+
+    md = _md(run_dir, include_sections=["action_plan"])
+
+    assert "## Action Plan" in md and "Restrict external sharing" in md
+    assert "## Findings" not in md and "No findings" not in md
+    assert "Microsoft 365" not in md
+    for invented in ("- Findings:", "- Open:", "- Risk:", "- Evidence coverage:", "- Scorecard:", "- Tenant:", "- Status:"):
+        assert invented not in md
+    assert "not included in this report" in md
+
+
+def test_partial_run_reads_the_same_in_prose_figures_and_status(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+
+    md = _md(run_dir)
+    page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
+
+    assert "- Status: partial\n" in md
+    assert "- Result: incomplete." in md and "<strong>Result:</strong> incomplete." in page
+    assert "1 of 2 surfaces complete" in md and "1 of 2 surfaces complete" in page
+    assert '<span class="figure-metric">1</span> <span class="figure-unit">of 2</span>' in page
+
+
+def test_next_action_points_only_at_reasons_the_report_includes(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+
+    with_summary = _md(run_dir)
+    without = _md(run_dir, exclude_sections=["summary"])
+
+    assert "Coverage Gaps below gives the reason" in with_summary and "## Coverage Gaps" in with_summary
+    assert "## Coverage Gaps" not in without
+    assert "Coverage Gaps below" not in without
+
+
+def test_report_without_provider_metadata_never_acquires_a_microsoft_label(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+    manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
+    del manifest["platform"]
+    (run_dir / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    md = _md(run_dir)
+
+    assert "- Scope: Tenant fabrikam (provider not recorded), run run-9 (live)\n" in md
+    assert "Microsoft" not in md
+    assert preview_report(run_dir=str(run_dir), format_name="json", profile="local")["sections"]  # JSON still renders
+
+
+def test_missing_validation_reads_unavailable_and_explicit_results_stay_distinct(tmp_path: Path) -> None:
+    from auditex.reporting import (
+        _validation_summary,
+        enterprise_handoff,
+        render_enterprise_handoff_markdown,
+    )
+
+    assert _validation_summary({}, path="v.json")["status"] == "unavailable"
+    assert _validation_summary({"valid": True}, path="v.json")["status"] == "pass"
+    assert _validation_summary({"valid": False, "error_count": 2}, path="v.json")["status"] == "fail"
+    assert _validation_summary({"valid": True, "warning_count": 1}, path="v.json")["status"] == "warn"
+
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    md = render_enterprise_handoff_markdown(enterprise_handoff(run_dir))
+
+    assert "- Validation: unavailable (no validation result recorded" in md
+    assert "- Contract valid: unavailable (not recorded)\n" in md
+    assert "- Validation: pass" not in md
+
+
+def test_run_integrity_names_the_run_manifest_of_hashes_and_pack_verification_names_the_pack_checksums() -> None:
+    from auditex.reporting import _integrity_line, _render_pack_readme
+
+    verified = _integrity_line({"status": "verified", "checked_count": 12, "unlisted_count": 2})
+    assert "bundle-hashes.json" in verified and "12 artifact(s) listed in it" in verified
+    assert "2 file(s) in the run are not covered by it" in verified
+    assert "unavailable" in _integrity_line({"status": "absent"})
+
+    readme = _render_pack_readme({"source": {"integrity": {"status": "verified", "checked_count": 3}}})
+    assert "Run integrity: verified against bundle-hashes.json" in readme
+    assert "pack's own files match their checksums" in readme
+    assert "separate from the run integrity line" in readme
+
+
+def test_permission_ledger_without_permission_evidence_is_not_zero_missing() -> None:
+    from auditex.reporting import render_permissions_ledger_markdown
+
+    bare = render_permissions_ledger_markdown(
+        {"run_dir": "r", "platform": "google_workspace", "evidence_missing": True,
+         "counts": {"collectors": 1, "required_permissions": 0, "missing_permissions": 0},
+         "collectors": [{"collector": "google_users", "status": "ok", "required_permissions": [],
+                         "observed_permissions": [], "missing_permissions": []}]}
+    )
+    assert "- Platform: Google Workspace\n" in bare
+    assert "- Missing permissions: not recorded in this bundle (no permission evidence; this is not zero missing)" in bare
+    assert "Microsoft" not in bare
+
+    measured = render_permissions_ledger_markdown(
+        {"run_dir": "r", "platform": "m365",
+         "counts": {"collectors": 1, "required_permissions": 1, "missing_permissions": 0},
+         "collectors": [{"collector": "users", "status": "ok", "required_permissions": ["User.Read.All"],
+                         "observed_permissions": ["User.Read.All"], "missing_permissions": []}]}
+    )
+    assert "- Missing permissions: 0\n" in measured
+
+
+def _proof_payload(**overrides: object) -> dict:
+    payload: dict = {
+        "run_dir": "r", "report_pack_path": "reports/report-pack.json", "findings_source": "recorded",
+        "counts": {"findings": 3, "proof_rows": 4, "supported": 1, "missing_evidence": 1, "unsupported": 2},
+        "unsupported_claims": ["f1", "f2"],
+        "proof_rows_by_rule": [{"rule_id": "R-1", "rows": 4, "max_severity": "high"}],
+        "proof_table": [
+            {"finding_id": "f1", "proof_status": "supported"},
+            {"finding_id": "f1", "proof_status": "unsupported"},
+            {"finding_id": "f2", "proof_status": "unsupported"},
+            {"finding_id": "f2", "proof_status": "missing_evidence"},
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_proof_markdown_names_unsupported_and_missing_totals_and_tells_findings_from_rows() -> None:
+    from auditex.reporting import render_proof_table_markdown
+
+    md = render_proof_table_markdown(_proof_payload())
+
+    assert "- Findings: 3\n" in md
+    assert "- Proof reference rows, all rules in this run: 4 (rows are not findings; one finding can have several)\n" in md
+    assert "- Rows supported: 1\n" in md and "- Rows with missing evidence: 1\n" in md
+    assert "- Rows unsupported or unresolved: 2\n" in md
+    assert "- Findings with no proof row: 1\n" in md  # f3 has no row
+    assert "- Rows per rule (that rule only): R-1: 4\n" in md
+
+
+def test_proof_markdown_tells_a_missing_findings_source_from_an_empty_register() -> None:
+    from auditex.reporting import render_proof_table_markdown
+
+    empty = {"counts": {"findings": 0, "proof_rows": 0, "supported": 0, "missing_evidence": 0, "unsupported": 0}}
+    assert "- Findings: 0 (the findings register is empty)\n" in render_proof_table_markdown(
+        _proof_payload(findings_source="empty", proof_table=[], unsupported_claims=[], **empty))
+    for state in ("missing", "unreadable"):
+        md = render_proof_table_markdown(_proof_payload(findings_source=state, proof_table=[], unsupported_claims=[], **empty))
+        assert f"- Findings: unavailable (the findings source is {state}; this is not an empty register)\n" in md
+
+
+def test_finding_source_state_agrees_for_legacy_pack_only_empty_missing_and_unreadable(tmp_path: Path) -> None:
+    from auditex.reporting import proof_table
+    from auditex.run_bundle import RunBundle
+
+    def run(name: str) -> Path:
+        path = tmp_path / name
+        (path / "findings").mkdir(parents=True)
+        (path / "reports").mkdir()
+        (path / "run-manifest.json").write_text("{}", encoding="utf-8")
+        return path
+
+    row = {"id": "f1", "title": "t", "severity": "high"}
+    legacy = run("legacy")
+    (legacy / "findings" / "findings.json").write_text(json.dumps([row]), encoding="utf-8")
+    pack_only = run("pack")
+    (pack_only / "reports" / "report-pack.json").write_text(json.dumps({"findings": [row]}), encoding="utf-8")
+    empty = run("empty")
+    (empty / "findings" / "findings.json").write_text("[]", encoding="utf-8")
+    missing = run("missing")
+    unreadable = run("unreadable")
+    (unreadable / "findings" / "findings.json").write_text("{not json", encoding="utf-8")
+
+    states = {p.name: RunBundle(p).finding_source_state() for p in (legacy, pack_only, empty, missing, unreadable)}
+
+    assert states == {"legacy": "recorded", "pack": "recorded", "empty": "empty", "missing": "missing",
+                      "unreadable": "unreadable"}
+    assert proof_table(legacy)["counts"]["findings"] == proof_table(pack_only)["counts"]["findings"] == 1
+    assert proof_table(missing)["findings_source"] == "missing"
+
+
+def test_report_proof_section_headline_counts_reference_rows_by_status() -> None:
+    from auditex.reporting import _proof_rows_headline
+
+    text = _proof_rows_headline([{"proof_status": "supported"}, {"proof_status": "unsupported"}, {"proof_status": ""}])
+    assert "all rules (3; rows are not findings)" in text and "supported 1" in text and "unsupported 2" in text
+    assert "none recorded" in _proof_rows_headline([])

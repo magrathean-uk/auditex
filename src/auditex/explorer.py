@@ -467,6 +467,7 @@ def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict
             status, reason = "verified", "Replayed from the offline sample" if offline else "Collected"
         else:
             status, reason = "not_verified", _collector_reason(name, ledger, capability.get(name, {}))
+        limitations: list[str] = []
         if name in selected:
             # Keep the collected status, while naming sections deliberately left unread.
             limitations = [
@@ -481,6 +482,8 @@ def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict
                 "permissions": [str(item) for item in definition.get("required_permissions") or []],
                 "status": status,
                 "reason": reason,
+                # What a verified source still did not read: a verified row keeps this limitation visible.
+                "limitations": list(dict.fromkeys(filter(None, limitations))),
             }
         )
     return rows
@@ -504,18 +507,32 @@ def _nv_areas(manifest: dict[str, Any], collectors: list[dict[str, Any]]) -> lis
 # --------------------------------------------------------------------------- findings
 
 
+def _proof_state(statuses: list[str]) -> str:
+    """One finding's proof from the statuses of its proof rows.
+
+    ``supported``: every row is supported. ``partial``: some rows are supported and some are not. ``unresolved``: no
+    row is supported and at least one reference did not resolve. ``missing``: the finding has no proof row, or every
+    row records missing evidence. An absent proof row is never read as support.
+    """
+    if not statuses:
+        return "missing"
+    supported = sum(1 for status in statuses if status == "supported")
+    if supported == len(statuses):
+        return "supported"
+    if supported:
+        return "partial"
+    return "missing" if all(status == "missing_evidence" for status in statuses) else "unresolved"
+
+
 def _finding_rows(findings: list[dict[str, Any]], proof_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     keep = (
         "id", "rule_id", "category", "title", "collector", "affected_objects", "description", "impact",
         "remediation", "references", "framework_mappings", "evidence_refs", "waiver",
     )
-    proof: dict[str, str] = {}
+    statuses: dict[str, list[str]] = {}
     for row in proof_rows:
-        status = _text(row.get("proof_status") or "supported")
-        key = _text(row.get("finding_id"))
-        # One row that is not supported keeps the whole finding from reading as fully proven.
-        if proof.get(key, "supported") == "supported":
-            proof[key] = status
+        # A row with no recorded status is unsupported, never assumed supported.
+        statuses.setdefault(_text(row.get("finding_id")), []).append(_text(row.get("proof_status")) or "unsupported")
     rows = []
     for finding in findings:
         if not isinstance(finding, dict):
@@ -530,7 +547,7 @@ def _finding_rows(findings: list[dict[str, Any]], proof_rows: list[dict[str, Any
         category = _text(finding.get("category")) or "other"
         row["area"] = category
         row["area_label"] = _AREA_LABELS.get(category, _humanise(category))
-        row["proof"] = "supported" if proof.get(_text(finding.get("id")), "supported") == "supported" else "partial"
+        row["proof"] = _proof_state(statuses.get(_text(finding.get("id")), []))
         refs = [ref for ref in finding.get("evidence_refs") or [] if _ref_key(ref)]
         row["evidence_refs"] = refs
         rows.append(row)
@@ -1135,8 +1152,6 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     manifest = manifest if isinstance(manifest, dict) else {}
     report_pack = _read_json(run_dir / "reports" / "report-pack.json", {})
     report_pack = report_pack if isinstance(report_pack, dict) else {}
-    raw_findings = _read_json(run_dir / "findings" / "findings.json", [])
-    raw_findings = raw_findings if isinstance(raw_findings, list) else []
     data_handling = _read_json(run_dir / "data-handling.json", {})
     data_handling = data_handling if isinstance(data_handling, dict) else {}
     validation = _read_json(run_dir / "validation.json", {})
@@ -1144,6 +1159,9 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     from .run_bundle import RunBundle, summarize_recomputed_validation
 
     bundle = RunBundle(run_dir)
+    # The same sources, in the same order, as the report: the pack's findings, then the legacy findings file.
+    raw_findings = bundle.finding_rows()
+    findings_source = bundle.finding_source_state()
     integrity = bundle.integrity()
     # Recomputed, not read back: validation.json is only what the finalizer saw.
     recomputed = bundle.recomputed_validation() if validation else {}
@@ -1155,7 +1173,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
 
     proof_rows = [
         {key: row.get(key) for key in ("finding_id", "proof_status", "confidence", "evidence_count", "artifacts", "blast_radius")}
-        for row in report_pack.get("proof_table") or []
+        for row in bundle.proof_table_rows()
         if isinstance(row, dict)
     ]
     findings = _finding_rows(raw_findings, proof_rows)
@@ -1234,6 +1252,12 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         "synthetic": synthetic,
         "provenance": provenance,
         "contract_valid": bool(validation.get("valid")) and recomputed.get("valid") is not False,
+        # valid, invalid or unavailable: a run with no recorded validation result is unavailable, not invalid or valid.
+        "contract_state": (
+            "unavailable" if not isinstance(validation.get("valid"), bool)
+            else "valid" if validation["valid"] and recomputed.get("valid") is not False else "invalid"
+        ),
+        "findings_source": findings_source,
         "integrity": {
             key: integrity.get(key)
             # No unlisted_count: the page itself is written into the run directory, and the same run must

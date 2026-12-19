@@ -992,6 +992,7 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
         "report_pack_path": str(path) if path is not None else str(bundle.path("reports/report-pack.json")),
         "present": path is not None,
         "evidence_missing": path is None or not rows,
+        "findings_source": bundle.finding_source_state(),
         "summary": bundle.report_summary(),
         "counts": counts,
         "proof_rows_by_rule": by_rule,
@@ -1047,6 +1048,36 @@ def _artifact_row(run_path: Path, relative: str, purpose: str, *, customer_safe:
     }
 
 
+def _check_text(value: Any, *, passed: str = "passed", failed: str = "failed") -> str:
+    """One check as recorded, failed or unavailable: a missing result is never shown as a pass or a zero."""
+    if value is True:
+        return passed
+    if value is False:
+        return failed
+    return "unavailable (not recorded)"
+
+
+def _validation_line(summary: Mapping[str, Any]) -> str:
+    status = _text(summary.get("status"), "unavailable")
+    if status == "unavailable" or not summary:
+        return "unavailable (no validation result recorded; the run's completion says nothing about it)"
+    return f"{_markdown_cell(status)} / {_markdown_cell(summary.get('issue_count'))} issues"
+
+
+def _integrity_line(integrity: Mapping[str, Any]) -> str:
+    """The run integrity check, naming the manifest of hashes it rests on and the files that manifest covers."""
+    status = _text(integrity.get("status"), "unavailable")
+    if status == "absent":
+        return "unavailable (no bundle-hashes.json, the run manifest of hashes, was recorded for this run)"
+    checked = integrity.get("checked_count")
+    covered = f"{checked} artifact(s) listed in it" if _is_count(checked) else "coverage not recorded"
+    text = f"{status} against bundle-hashes.json, the run manifest of hashes ({covered})"
+    unlisted = integrity.get("unlisted_count")
+    if _is_count(unlisted) and unlisted:
+        text += f"; {unlisted} file(s) in the run are not covered by it"
+    return text
+
+
 def _validation_summary(validation: Mapping[str, Any], *, path: str) -> dict[str, Any]:
     valid = validation.get("valid") if isinstance(validation, Mapping) else None
     issue_count = int(validation.get("issue_count") or 0) if isinstance(validation, Mapping) else 0
@@ -1057,6 +1088,9 @@ def _validation_summary(validation: Mapping[str, Any], *, path: str) -> dict[str
         status = "fail"
     elif warning_count or issue_count:
         status = "warn"
+    elif not isinstance(valid, bool):
+        # No recorded verdict is not a pass: the validation result is unavailable.
+        status = "unavailable"
     return {
         "status": status,
         "valid": valid,
@@ -1478,6 +1512,7 @@ def enterprise_handoff(run_dir: str | Path) -> dict[str, Any]:
         "limitations": limitations,
         "blockers": blockers,
         "unsupported_claims": unsupported_claims,
+        "findings_source": proof.get("findings_source"),
     }
 
 
@@ -1673,30 +1708,51 @@ def render_api_call_inventory_markdown(inventory: Mapping[str, Any]) -> str:
 def render_permissions_ledger_markdown(payload: Mapping[str, Any]) -> str:
     rows = _dict_rows(payload.get("collectors"))
     counts = _mapping(payload.get("counts"))
+    platform = _text(payload.get("platform")).strip()
+    # Missing-permission evidence exists only where a collector row recorded a requirement or an observation; with
+    # none, "0 missing" would claim a check that never ran.
+    recorded = bool(rows) and not payload.get("evidence_missing") and any(
+        row.get("required_permissions") or row.get("observed_permissions") or row.get("missing_permissions")
+        for row in rows
+    )
+    missing_total = counts.get("missing_permissions")
+    required_total = counts.get("required_permissions")
     lines = [
         "# Auditex Permission Ledger",
         "",
         f"- Run: {_markdown_cell(payload.get('run_dir'))}",
-        f"- Platform: {_markdown_cell(payload.get('platform'))}",
+        f"- Platform: {_markdown_cell(_provider_label(platform) if platform else 'not recorded in this bundle')}",
         f"- Collectors: {_markdown_cell(counts.get('collectors', len(rows)))}",
-        f"- Required permissions: {_markdown_cell(counts.get('required_permissions', 0))}",
-        f"- Missing permissions: {_markdown_cell(counts.get('missing_permissions', 0))}",
+        f"- Required permissions: {_markdown_cell(required_total if recorded else DATA_NOT_RECORDED)}",
+        "- Missing permissions: "
+        + (_markdown_cell(missing_total) if recorded else _markdown_cell(f"{DATA_NOT_RECORDED} (no permission evidence; this is not zero missing)")),
+        "- Observed permissions are the permissions the run recorded for each collector; a blank cell means none "
+        "were recorded, not that none were needed or that none were missing.",
         "",
         "| Collector | Status | Required | Observed | Missing | Calls | Next step |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     if rows:
         for row in rows:
+            required = row.get("required_permissions") or []
+            observed = row.get("observed_permissions") or []
+            missing = row.get("missing_permissions") or []
+            if missing:
+                missing_text = ", ".join(str(item) for item in missing)
+            elif required and not observed:
+                missing_text = "not recorded"
+            else:
+                missing_text = "none"
             lines.append(
                 "| "
                 + " | ".join(
                     [
                         _markdown_cell(row.get("collector")),
-                        _markdown_cell(row.get("status")),
-                        _markdown_cell(", ".join(str(item) for item in row.get("required_permissions") or [])),
-                        _markdown_cell(", ".join(str(item) for item in row.get("observed_permissions") or [])),
-                        _markdown_cell(", ".join(str(item) for item in row.get("missing_permissions") or [])),
-                        _markdown_cell(row.get("observed_call_count")),
+                        _markdown_cell(_shown_data(row.get("status"))),
+                        _markdown_cell(", ".join(str(item) for item in required) or "none declared"),
+                        _markdown_cell(", ".join(str(item) for item in observed) or "not recorded"),
+                        _markdown_cell(missing_text),
+                        _markdown_cell(_shown_data(row.get("observed_call_count"), count=True)),
                         _markdown_cell(row.get("next_step")),
                     ]
                 )
@@ -1728,6 +1784,13 @@ def _handoff_call_lines(
     return lines
 
 
+def _handoff_findings_text(payload: Mapping[str, Any], counts: Mapping[str, Any]) -> str:
+    source = _text(payload.get("findings_source")).strip()
+    if source in {"missing", "unreadable"}:
+        return f"unavailable (the findings source is {source}; this is not an empty register)"
+    return _markdown_cell(counts.get("findings"))
+
+
 def render_enterprise_handoff_markdown(payload: Mapping[str, Any]) -> str:
     tenant = _mapping(payload.get("tenant"))
     contract = _mapping(payload.get("contract"))
@@ -1749,15 +1812,17 @@ def render_enterprise_handoff_markdown(payload: Mapping[str, Any]) -> str:
         + (f" ({_markdown_cell(', '.join(payload.get('status_reasons') or []))})" if payload.get("status_reasons") else ""),
         f"- Tenant: {_markdown_cell(tenant.get('name'))}",
         f"- Platform: {_markdown_cell(tenant.get('platform'))}",
-        f"- Contract valid: {_markdown_cell(contract.get('valid'))}",
-        f"- Validation: {_markdown_cell(validation_summary.get('status'))} / {_markdown_cell(validation_summary.get('issue_count'))} issues",
-        f"- Recomputed validation: {_markdown_cell(_mapping(contract.get('recomputed')).get('valid'))}",
-        f"- Bundle integrity: {_markdown_cell(_mapping(payload.get('integrity')).get('status'))}",
+        f"- Contract valid: {_markdown_cell(_check_text(contract.get('valid'), passed='yes', failed='no'))}",
+        f"- Validation: {_validation_line(validation_summary)}",
+        f"- Recomputed validation: {_markdown_cell(_check_text(_mapping(contract.get('recomputed')).get('valid')))}",
+        f"- Run integrity: {_markdown_cell(_integrity_line(_mapping(payload.get('integrity'))))}",
         *_safety_lines(safety),
         f"- Audit quality: {_markdown_cell(quality.get('audit_plan_status'))}",
         f"- Live readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
-        f"- Findings: {_markdown_cell(counts.get('findings'))}",
-        f"- Proof rows: {_markdown_cell(counts.get('proof_rows'))}",
+        f"- Findings: {_handoff_findings_text(payload, counts)}",
+        f"- Proof reference rows (all rules; not findings): {_markdown_cell(counts.get('proof_rows'))}"
+        f", of which {_markdown_cell(counts.get('supported_proof_rows'))} supported",
+        f"- Findings with a proof row that is not supported: {_markdown_cell(quality.get('unsupported_claim_count'))}",
         *_handoff_call_lines(counts, safety, payload.get("selected_collectors") or []),
         f"- Accepted risks: {_markdown_cell(accepted_risks.get('count'))}",
         f"- Stale accepted risks: {_markdown_cell(accepted_risks.get('stale_count'))}",
@@ -1837,18 +1902,59 @@ def render_enterprise_handoff_markdown(payload: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_proof_table_markdown(payload: Mapping[str, Any]) -> str:
+def _proof_status_lines(payload: Mapping[str, Any]) -> list[str]:
+    """The headline figures of a proof table, each named for what it counts.
+
+    Findings and proof reference rows are different things: a finding has none, one or several rows, and a row can be
+    unsupported while another row of the same finding resolves. Totals are run-wide (every rule); the per-rule counts
+    are listed apart. A missing or unreadable findings source is stated as such and never shown as zero findings.
+    """
     rows = _dict_rows(payload.get("proof_table"))
     counts = _mapping(payload.get("counts"))
+    source = _text(payload.get("findings_source")).strip()
+    finding_total = counts.get("findings")
+    if source in {"missing", "unreadable"}:
+        findings_text = f"unavailable (the findings source is {source}; this is not an empty register)"
+        finding_total = None
+    elif source == "empty":
+        findings_text = "0 (the findings register is empty)"
+    else:
+        findings_text = _markdown_cell(finding_total) if _is_count(finding_total) else DATA_NOT_RECORDED
+    row_total = counts.get("proof_rows", len(rows))
+    supported = counts.get("supported")
+    missing = counts.get("missing_evidence")
+    unsupported = counts.get("unsupported")
+    lines = [
+        f"- Findings: {findings_text}",
+        f"- Proof reference rows, all rules in this run: {_markdown_cell(row_total)} (rows are not findings; one finding can have several)",
+        f"- Rows supported: {_markdown_cell(_shown_data(supported, count=True))}",
+        f"- Rows with missing evidence: {_markdown_cell(_shown_data(missing, count=True))}",
+        f"- Rows unsupported or unresolved: {_markdown_cell(_shown_data(unsupported, count=True))}",
+    ]
+    with_rows = {_text(row.get("finding_id") or row.get("id")) for row in rows} - {""}
+    if _is_count(finding_total) and len(with_rows) <= finding_total:
+        lines.append(f"- Findings with no proof row: {finding_total - len(with_rows)}")
+    unsupported_claims = [str(item) for item in payload.get("unsupported_claims") or [] if str(item)]
+    if unsupported_claims:
+        lines.append(f"- Findings with a row that is not supported: {len(unsupported_claims)}")
+    by_rule = _dict_rows(payload.get("proof_rows_by_rule"))
+    if by_rule:
+        lines.append(
+            "- Rows per rule (that rule only): "
+            + ", ".join(f"{_markdown_cell(entry.get('rule_id'))}: {_markdown_cell(entry.get('rows'))}" for entry in by_rule[:10])
+            + (f" and {len(by_rule) - 10} more" if len(by_rule) > 10 else "")
+        )
+    return lines
+
+
+def render_proof_table_markdown(payload: Mapping[str, Any]) -> str:
+    rows = _dict_rows(payload.get("proof_table"))
     lines = [
         "# Auditex Proof Table",
         "",
         f"- Run: {_markdown_cell(payload.get('run_dir'))}",
         f"- Report pack: {_markdown_cell(payload.get('report_pack_path'))}",
-        f"- Findings: {_markdown_cell(counts.get('findings', 0))}",
-        f"- Proof rows: {_markdown_cell(counts.get('proof_rows', len(rows)))}",
-        f"- Supported rows: {_markdown_cell(counts.get('supported', 0))}",
-        f"- Missing evidence rows: {_markdown_cell(counts.get('missing_evidence', 0))}",
+        *_proof_status_lines(payload),
         "",
         "| Finding | Rule | Proof | Collector | Artifact | Record | Pointer |",
         "| --- | --- | --- | --- | --- | --- | --- |",
@@ -2351,8 +2457,8 @@ def _render_pack_readme(manifest: Mapping[str, Any]) -> str:
         f"- Status: {_markdown_cell(manifest.get('handoff_status'))}",
         f"- Tenant: {_markdown_cell(tenant.get('name'))}",
         f"- Platform: {_markdown_cell(tenant.get('platform'))}",
-        f"- Validation: {_markdown_cell(validation_summary.get('status'))}",
-        f"- Bundle integrity: {_markdown_cell(_mapping(source.get('integrity')).get('status'))}",
+        f"- Validation: {_validation_line(validation_summary)}",
+        f"- Run integrity: {_markdown_cell(_integrity_line(_mapping(source.get('integrity'))))}",
         *_safety_lines(safety),
         f"- Audit quality: {_markdown_cell(quality.get('audit_plan_status'))}",
         f"- Findings: {_markdown_cell(counts.get('findings'))}",
@@ -2373,7 +2479,7 @@ def _render_pack_readme(manifest: Mapping[str, Any]) -> str:
             if any(_text(row.get("path")).endswith("ce-plus-practice.md") for row in generated)
             else []
         ),
-        f"{8 if any(_text(row.get('path')).endswith('ce-plus-practice.md') for row in generated) else 7}. Run `auditex report verify-pack <pack-dir>` or use `checksums.sha256` to verify file integrity. "
+        f"{8 if any(_text(row.get('path')).endswith('ce-plus-practice.md') for row in generated) else 7}. Run `auditex report verify-pack <pack-dir>` or use `checksums.sha256` to check that the pack's own files match their checksums (this is pack verification; it is separate from the run integrity line above, which rests on the run's `bundle-hashes.json`). "
         "The pack carries its own checksums, so where origin matters compare the `digests` that command prints with values you "
         "received through a separate channel, or pass them as `--expect-manifest-sha256` and `--expect-checksums-sha256`.",
         "",
@@ -3846,6 +3952,40 @@ def _append_reviewer_index_markdown(lines: list[str], payload: Mapping[str, Any]
 
 _FIRST_READER_SOURCE_LIMIT = 5
 
+# One vocabulary for data a human report cannot show as a number: a value the run never recorded, a section the
+# reader left out of this report, and a measured zero are three different things and never read alike.
+DATA_NOT_RECORDED = "not recorded in this bundle"
+DATA_NOT_INCLUDED = "not included in this report"
+
+
+def _shown_data(value: Any, *, included: bool = True, count: bool = False) -> str:
+    """Text for one value in a human report: the recorded value (a measured ``0`` stays ``0``), else why it is absent.
+
+    ``included`` is False when the section that would carry the value is not part of this report; an included
+    section whose value is missing reads as not recorded, never as zero.
+    """
+    if not included:
+        return DATA_NOT_INCLUDED
+    if count and not _is_count(value):
+        return DATA_NOT_RECORDED
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return DATA_NOT_RECORDED
+    return _text(value)
+
+
+def _findings_count(selected_sections: Mapping[str, Any], findings_available: bool = True) -> int | None:
+    """The recorded finding count, else the rows of an included, readable findings source, else None.
+
+    None means the count is unknown: the findings section is excluded, or its source is missing or unreadable, so an
+    empty list in the selection is a fallback and not a measurement.
+    """
+    count = _mapping(selected_sections.get("summary")).get("finding_count")
+    if _is_count(count):
+        return count
+    if findings_available and "findings" in selected_sections:
+        return len(_dict_rows(selected_sections.get("findings")))
+    return None
+
 
 def _first_reader_coverage_rows(selected_sections: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
     """Coverage rows (``surface_coverage`` or ``coverage_gaps``) from the summary section, else the manifest section."""
@@ -3905,7 +4045,8 @@ def _first_reader_reason_section(selected_sections: Mapping[str, Any], format_na
     return ""
 
 
-def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str = "md") -> list[tuple[str, str]]:
+def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str = "md",
+                        findings_available: bool = True) -> list[tuple[str, str]]:
     """The first-reader summary as (label, text) pairs, the same wording in every presentation format (W13).
 
     Status, scope, date, coverage and one evidence pointer come before any action text; a partial run names each
@@ -3920,21 +4061,34 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     status = _text(summary.get("overall_status") or manifest.get("overall_status")).strip()
     not_complete = [row for row in surfaces if _text(row.get("status")) != "complete"]
     complete = status == "ok" and bool(surfaces) and not unavailable and not not_complete
-    count = summary.get("finding_count")
-    if _is_count(count):
-        no_findings = count == 0
-    else:
-        # Only an included findings section can show an empty result; an excluded one proves nothing.
-        no_findings = "findings" in selected_sections and not _dict_rows(selected_sections.get("findings"))
+    if "summary" not in selected_sections and "manifest" not in selected_sections:
+        # Neither run-level section is selected (for example an action-plan-only report): there is no run status,
+        # scope or coverage to state, and none is assumed.
+        return [("Result", f"{DATA_NOT_INCLUDED}. The run status, scope and coverage sections are not part of this "
+                           "selection, so this report makes no statement about them."),
+                ("Evidence", _first_reader_evidence(selected_sections))]
+    # Only a recorded count or an included, readable findings source can show an empty result; an excluded or
+    # unavailable one proves nothing.
+    findings_total = _findings_count(selected_sections, findings_available)
+    no_findings = findings_total == 0
+    findings_unknown = findings_total is None
 
     if not status:
         result = ("unknown. The run status is not recorded, so treat every result below as incomplete; no rule is "
                   "shown as a pass on that basis.")
+        if findings_unknown and "findings" in selected_sections:
+            result += " The findings source is unavailable, so no finding count is known."
     elif status == "ok" and not surfaces and not unavailable:
         result = ("unknown. Coverage per surface is not recorded in this bundle, so treat every result below as "
                   "incomplete; no rule is shown as a pass on that basis.")
         if no_findings:
             result += " No findings from what was read is not a clear result."
+        elif findings_unknown and "findings" in selected_sections:
+            result += " The findings source is unavailable, so no finding count is known."
+    elif complete and findings_unknown:
+        result = ("complete, findings unknown. Every surface was read in full, but the findings source is "
+                  f"{'unavailable' if 'findings' in selected_sections else 'not part of this report'} and no finding "
+                  "count is recorded, so this report does not conclude that there are no findings.")
     elif complete and no_findings:
         result = ("complete, no findings. Every surface was read in full and no rule raised a finding within this "
                   "scope and date; an empty result from complete reads, not a skipped check.")
@@ -3945,11 +4099,15 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
                   "data is reported as not_assessed, never as a pass.")
         if no_findings:
             result += " No findings from what was read is not a clear result."
+        elif findings_unknown and "findings" in selected_sections:
+            result += " The findings source is unavailable, so no finding count is known."
     lines = [("Result", result)]
 
+    # No provider is assumed: a bundle without provider metadata names the tenant alone.
     platform = _text(manifest.get("platform") or summary.get("platform")
-                     or _mapping(summary.get("provider_scorecard")).get("platform")).strip() or "m365"
-    scope = f"{_provider_label(platform)} tenant {_text(summary.get('tenant_name') or manifest.get('tenant_name'), 'unknown')}"
+                     or _mapping(summary.get("provider_scorecard")).get("platform")).strip()
+    tenant = _text(summary.get('tenant_name') or manifest.get('tenant_name'), 'unknown')
+    scope = f"{_provider_label(platform)} tenant {tenant}" if platform else f"Tenant {tenant} (provider not recorded)"
     run_id = _text(summary.get("run_id") or manifest.get("run_id")).strip()
     if run_id:
         scope += f", run {run_id}"
@@ -4003,13 +4161,61 @@ def _detection_heading(detection: Mapping[str, Any]) -> str:
         f"no score; {described}" if signals else f"score {_text(score, 'n/a')}")
 
 
-def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any = None) -> str:
+def _proof_rows_headline(rows: list[dict[str, Any]]) -> str:
+    """Reference rows by status, run-wide; a row is a citation of evidence, not a finding."""
+    tally: dict[str, int] = {}
+    for row in rows:
+        status = _text(row.get("proof_status"), "unsupported") or "unsupported"
+        tally[status] = tally.get(status, 0) + 1
+    if not rows:
+        return "Proof reference rows: none recorded (this is not a count of findings)."
+    parts = ", ".join(f"{_markdown_cell(status)} {count}" for status, count in sorted(tally.items()))
+    return f"Proof reference rows, all rules ({len(rows)}; rows are not findings): {parts}."
+
+
+def _markdown_fact_lines(selected_sections: Mapping[str, Any], findings_available: bool) -> list[str]:
+    """The fact lines under "Read this first": each states what the report recorded, or why it has nothing to show.
+
+    A report that selects neither the summary nor the manifest (an action-plan-only export, say) states no tenant,
+    status, totals or scores at all; a value missing from an included summary reads as not recorded, never as 0.
+    """
+    summary = _mapping(selected_sections.get("summary"))
+    if "summary" not in selected_sections:
+        return []
+    risk = _mapping(summary.get("risk"))
+    assurance = _mapping(summary.get("assurance"))
+    scorecard = _mapping(summary.get("provider_scorecard"))
+    findings_total = _findings_count(selected_sections, findings_available)
+
+    def grade_score(block: Mapping[str, Any]) -> str:
+        grade = _shown_data(block.get("grade"))
+        score = block.get("score")
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            return f"{grade} / {DATA_NOT_RECORDED}" if block.get("grade") else DATA_NOT_RECORDED
+        return f"{grade} / {score}"
+
+    if findings_total is not None:
+        findings_text = str(findings_total)
+    elif "findings" in selected_sections:
+        findings_text = f"{DATA_NOT_RECORDED} (findings source unavailable)"
+    else:
+        findings_text = DATA_NOT_INCLUDED
+    return [
+        f"- Tenant: {_markdown_cell(_text(summary.get('tenant_name'), 'unknown'))}",
+        f"- Status: {_markdown_cell(_text(summary.get('overall_status'), 'unknown'))}",
+        f"- Findings: {_markdown_cell(findings_text)}",
+        f"- Open: {_markdown_cell(_shown_data(summary.get('open_count'), count=True))}",
+        f"- Risk: {_markdown_cell(grade_score(risk))}",
+        f"- Evidence coverage: {_markdown_cell(grade_score(assurance))}",
+        f"- Scorecard: {_markdown_cell(grade_score(scorecard))}",
+    ]
+
+
+def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any = None,
+                     findings_available: bool = True) -> str:
     summary = _mapping(selected_sections.get("summary"))
     findings = _dict_rows(selected_sections.get("findings"))
     proof_rows = _dict_rows(selected_sections.get("proof_table"))
-    risk = _mapping(summary.get("risk"))
-    assurance = _mapping(summary.get("assurance"))
-    provider_scorecard = _mapping(summary.get("provider_scorecard"))
     live_readiness = _mapping(summary.get("live_readiness"))
     api_inventory = _mapping(selected_sections.get("api_inventory"))
     api_calls = _dict_rows(api_inventory.get("observed_calls"))
@@ -4023,16 +4229,11 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         "",
         "## Read this first",
         "",
-        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections)),
+        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available)),
         "",
-        f"- Tenant: {_markdown_cell(_text(summary.get('tenant_name'), 'unknown'))}",
-        f"- Status: {_markdown_cell(_text(summary.get('overall_status'), 'unknown'))}",
-        f"- Findings: {_markdown_cell(_text(summary.get('finding_count'), str(len(findings))))}",
-        f"- Open: {_markdown_cell(_text(summary.get('open_count'), '0'))}",
-        f"- Risk: {_markdown_cell(_text(risk.get('grade'), 'unknown'))} / {_markdown_cell(_text(risk.get('score'), '0'))}",
-        f"- Evidence coverage: {_markdown_cell(_text(assurance.get('grade'), 'unknown'))} / {_markdown_cell(_text(assurance.get('score'), '0'))}",
-        f"- Scorecard: {_markdown_cell(_text(provider_scorecard.get('grade'), 'unknown'))} / {_markdown_cell(_text(provider_scorecard.get('score'), '0'))}",
     ]
+    lines.pop()
+    lines.extend(_markdown_fact_lines(selected_sections, findings_available))
     if live_readiness:
         lines.append(f"- Live readiness: {_markdown_cell(_text(live_readiness.get('trust_level'), 'unknown'))}")
         cannot_trust = live_readiness.get("cannot_trust") or []
@@ -4105,41 +4306,52 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
             detail = f" ({error_classes})" if error_classes else ""
             lines.append(f"- {_markdown_cell(gap.get('severity'))}: {_markdown_cell(gap.get('message'))}{_markdown_cell(detail)}")
         lines.append("")
-    lines.extend(
-        [
-            "",
-            "## Findings",
-            "",
-            "| ID | Rule | Severity | Status | Title | Impact | Remediation |",
-            "| --- | --- | --- | --- | --- | --- | --- |",
-        ]
-    )
-
-    if findings:
-        for row in findings:
-            lines.append(
-                "| "
-                + " | ".join(
-                    [
-                        _markdown_cell(row.get("id")),
-                        _markdown_cell(row.get("rule_id")),
-                        _markdown_cell(row.get("severity")),
-                        _markdown_cell(row.get("status")),
-                        _markdown_cell(row.get("title")),
-                        _markdown_cell(row.get("impact")),
-                        _markdown_cell(row.get("remediation")),
-                    ]
+    if "action_plan" in selected_sections:
+        _append_rows_markdown(
+            lines,
+            "Action Plan",
+            _dict_rows(selected_sections.get("action_plan")),
+            (("ID", "id"), ("Severity", "severity"), ("Title", "title"), ("Remediation", "remediation")),
+        )
+    if "findings" in selected_sections:
+        lines.extend(
+            [
+                "",
+                "## Findings",
+                "",
+                "| ID | Rule | Severity | Status | Title | Impact | Remediation |",
+                "| --- | --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        if not findings_available:
+            lines.append("|  |  |  |  | Findings source unavailable: no findings are shown and none are concluded. |  |  |")
+        elif findings:
+            for row in findings:
+                lines.append(
+                    "| "
+                    + " | ".join(
+                        [
+                            _markdown_cell(row.get("id")),
+                            _markdown_cell(row.get("rule_id")),
+                            _markdown_cell(row.get("severity")),
+                            _markdown_cell(row.get("status")),
+                            _markdown_cell(row.get("title")),
+                            _markdown_cell(row.get("impact")),
+                            _markdown_cell(row.get("remediation")),
+                        ]
+                    )
+                    + " |"
                 )
-                + " |"
-            )
-    else:
-        lines.append("|  |  |  |  | No findings in the selected report sections. |  |  |")
+        else:
+            lines.append("|  |  |  |  | No findings in the selected report sections. |  |  |")
 
     if "proof_table" in selected_sections:
         lines.extend(
             [
                 "",
                 "## Proof Table",
+                "",
+                _proof_rows_headline(proof_rows),
                 "",
                 "| Finding | Rule | Proof | Collector | Artifact | Record | Pointer |",
                 "| --- | --- | --- | --- | --- | --- | --- |",
@@ -4507,11 +4719,11 @@ def _render_policy_explanations_html(rows: list[dict[str, Any]], heading: Any = 
     return "".join(parts) + "</section>"
 
 
-def _figure(label: str, metric: Any = None, unit: str = "", note: str = "") -> str:
+def _figure(label: str, metric: Any = None, unit: str = "", note: str = "", *, included: bool = True) -> str:
     """One labelled figure: the metric and its unit apart, or the value named Unavailable, never zero."""
     if metric is None:
         value = ('<dd class="figure-value figure-unavailable">Unavailable</dd>'
-                 '<dd class="figure-note">Not recorded in this bundle</dd>')
+                 f'<dd class="figure-note">{_html(_shown_data(None, included=included).capitalize())}</dd>')
     else:
         unit_html = f' <span class="figure-unit">{_html(unit)}</span>' if unit else ""
         value = f'<dd class="figure-value"><span class="figure-metric">{_html(metric)}</span>{unit_html}</dd>'
@@ -4523,9 +4735,7 @@ def _figure(label: str, metric: Any = None, unit: str = "", note: str = "") -> s
 def _render_figures(selected_sections: Mapping[str, Any], *, findings_available: bool = True) -> str:
     """Four figures read from the same sources as the first-reader summary, so the two never disagree."""
     summary = _mapping(selected_sections.get("summary"))
-    count = summary.get("finding_count")
-    if not _is_count(count):
-        count = len(_dict_rows(selected_sections.get("findings"))) if findings_available and "findings" in selected_sections else None
+    count = _findings_count(selected_sections, findings_available)
     surfaces = _first_reader_coverage_rows(selected_sections, "surface_coverage")
     unavailable = _first_reader_unavailable(selected_sections)
     complete = sum(1 for row in surfaces if _text(row.get("status")) == "complete")
@@ -4537,7 +4747,7 @@ def _render_figures(selected_sections: Mapping[str, Any], *, findings_available:
     grade = _text(risk.get("grade")).strip()
     return (
         '<dl class="figures" aria-label="Key figures">'
-        + _figure("Findings", count, "recorded")
+        + _figure("Findings", count, "recorded", included="findings" in selected_sections or "summary" in selected_sections)
         + _figure("Surfaces complete", complete if surfaces else None, f"of {len(surfaces)}")
         + _figure("Unavailable sources", sources, "collector" if sources == 1 else "collectors")
         + _figure("Risk score", score, note=f"Grade: {grade}" if grade else "")
@@ -4580,7 +4790,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         "<h1>Auditex Report</h1>",
         f"<p class=\"report-disclaimer\">{_html(REPORT_DISCLAIMER)}</p>",
         "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
-        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html")),
+        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html", findings_available)),
         "</ul></section>",
         _render_figures(selected_sections, findings_available=findings_available),
         "<p class=\"facts\">",
@@ -5369,7 +5579,7 @@ def preview_report(
     findings_available = findings_available and RunBundle(run_path).unreadable_finding_source() is None
     renderers = {
         "json": _render_json,
-        "md": functools.partial(_render_markdown, policy_heading=heading),
+        "md": functools.partial(_render_markdown, policy_heading=heading, findings_available=findings_available),
         "csv": _render_csv,
         "html": functools.partial(_render_html, policy_heading=heading, findings_available=findings_available),
         "sarif": _render_sarif,
