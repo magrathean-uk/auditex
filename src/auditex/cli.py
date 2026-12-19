@@ -170,6 +170,24 @@ def render_report(
     )
 
 
+def _announce_written_report(command: str, result: object, *, profile: str, format_name: str) -> None:
+    """Say on stderr (stdout stays the JSON receipt) which handling profile a written report has, since the local
+    report and the shareable export both default to the same file name, and flag an action-plan CSV."""
+    if not isinstance(result, dict):
+        return
+    path = result.get("output_path")
+    if path is None:
+        artifacts = result.get("artifacts")
+        path = next((row.get("path") for row in artifacts if isinstance(row, dict)), None) if isinstance(artifacts, list) else None
+    meaning = ("local profile: unmasked, for the operator only, not for sharing" if profile == PROFILE_LOCAL
+               else "shareable profile: identifiers masked; check it before it leaves your hands")
+    print(f"auditex {command}: wrote {format_name} to {path or 'the output file'} ({meaning}).", file=sys.stderr)
+    sections = result.get("sections")
+    if format_name == "csv" and isinstance(sections, list) and "findings" not in sections:
+        print(f"auditex {command}: this CSV holds action plan rows, not findings (the findings section was not "
+              "selected); its closing row_source row says so.", file=sys.stderr)
+
+
 def analyze_report(run_dir: str) -> dict[str, object]:
     from .reporting import analyze_report as _analyze_report
 
@@ -1457,6 +1475,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"auditex report render: {exc}", file=sys.stderr)
             return 2
         print(json.dumps(rendered, indent=2))
+        _announce_written_report("report render", rendered, profile=PROFILE_LOCAL, format_name=args.format)
         return 0
     if argv[0] == "export":
         parser = _build_export_parser()
@@ -1484,6 +1503,13 @@ def main(argv: list[str] | None = None) -> int:
                       "List the exporters with: auditex export list", file=sys.stderr)
                 return 2
             print(json.dumps(exported, indent=2))
+            from .exporters import BUILTIN_EXPORTERS
+
+            if args.exporter_name in BUILTIN_EXPORTERS:
+                include, exclude = args.include_section or [], args.exclude_section or []
+                kept = ["findings"] if ("findings" in include or not include) and "findings" not in exclude else []
+                _announce_written_report("export run", {**exported, "sections": kept}, profile=PROFILE_SHAREABLE,
+                                         format_name=args.exporter_name)
             return 0
         return 2
     if argv[0] == "notify":
