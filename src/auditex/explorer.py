@@ -1239,7 +1239,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     created = manifest.get("created_utc")
     created_instant = _instant(created)
     accepted_counts = {
-        severity: sum(1 for row in findings if row["severity"] == severity and row["status"] == "accepted") for severity in _SEVERITIES
+        severity: sum(1 for row in findings if row["severity"] == severity and row["status"] == "accepted") for severity in _FINDING_SEVERITIES
     }
 
     return {
