@@ -1,6 +1,6 @@
 # Auditex documentation
 
-This index covers Auditex 2026.12.0, which continues the final planned 2.7 series under calendar versions, and separates operator guidance, the security model and contracts, and provenance material. Start
+This index covers Auditex 2026.12.1, which continues the final planned 2.7 series under calendar versions, and separates operator guidance, the security model and contracts, and provenance material. Start
 with the [repository README](../README.md) for a short overview and the
 [runbook](development/runbook.md) for commands and local checks.
 

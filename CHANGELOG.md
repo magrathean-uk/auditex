@@ -7,6 +7,37 @@ releases up to 2.7.1 used [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 they are. The run-bundle contract has its own
 date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`).
 
+## [2026.12.1] - 2026-12-19
+
+Human-facing output now says exactly what was measured, for whom and with what scope. The JSON, CSV, SARIF and OSCAL
+contracts, exit codes, masking decisions and the run-bundle contract (`2026-12-05`) are unchanged.
+
+### Fixed
+
+- Reports keep an unavailable result, an excluded section and a measured zero apart, and show validation, run
+  integrity (against `bundle-hashes.json`) and access checks as recorded.
+- Proof is shown as supported, partial, unresolved or missing; an absent proof row never reads as supported.
+- The Explorer overview leads with the scoped conclusion and known denominators, and keeps accepted risks out of the
+  open distribution. Detection wording uses the known-signal denominator everywhere.
+- Explorer comparisons use the `compare` classifications (resolved, not reassessed, newly assessed, blocked with its
+  reason), name both runs and show both directions of severity movement.
+- Illustrative finding sequences are shown as related findings; endpoint, technique and breakpoint claims appear only
+  where the route records them.
+- Run identity comes from the recorded run ID, times are true UTC instants, each date names its role, and CE+
+  freshness with no reference date reads as undetermined.
+- Explorer print always covers the whole run, whatever is filtered or expanded on screen.
+
+### Changed
+
+- The report opens with the decision, limitations and first supporting reference; a finding keeps one identity from
+  baseline control to proof; action, proof and register tables are purpose-built.
+- Guided runs end with the recorded outcome and the actual report file; review commands are listed in `--help`;
+  blocked compare pairs say why; notification and ticket summaries carry coverage limits; the demo fits narrow terminals.
+- Written reports and exports state their handling profile; the Explorer print is labelled private; customer packs
+  lead with run identity, pack-only verification and the files actually received.
+- Explorer layout fits its panels, prints without forced page starts, updates results incrementally, prepares large
+  runs with less work, and shares type roles with the report.
+
 ## [2026.12.0] - 2026-12-16
 
 Calendar version numbering. 2026.12.0 continues 2.7.1 with no change to what Auditex reads, reports or exports.
