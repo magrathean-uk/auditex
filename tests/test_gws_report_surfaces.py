@@ -123,7 +123,8 @@ def test_literal_escape_marker_in_a_label_renders_differently_from_the_real_cont
               "findings": [{"id": "x", "affected_objects": {"K<U+202E>": "V<U+202E>", "K\u202e": "Zo\u00eb"}}]}
     assert 'K<U+003C>U+202E>"": ""V<U+003C>U+202E>' in _render_csv(nested)
     assert 'K<U+202E>"": ""Zo\\u00eb' in _render_csv(nested)
-    assert '"K&lt;U+003C>U+202E>": "V&lt;U+003C>U+202E>", "K&lt;U+202E>": "Zo\\u00eb"' in _render_markdown(nested)
+    # A nested value reads as labelled groups (a pair per line), not one JSON string; each piece is escaped once.
+    assert "K&lt;U+003C>U+202E>: V&lt;U+003C>U+202E><br>K&lt;U+202E>: Zo\u00eb" in _render_markdown(nested)
     assert "U+003C>U+003C" not in _render_markdown(nested)
     assert ('<tr><th scope="row">K&lt;U+003C&gt;U+202E&gt;</th><td>V&lt;U+003C&gt;U+202E&gt;</td></tr>'
             '<tr><th scope="row">K&lt;U+202E&gt;</th><td>Zo\u00eb</td></tr>') in _render_html(nested)

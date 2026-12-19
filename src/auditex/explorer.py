@@ -43,6 +43,7 @@ from .run_bundle import RunBundle
 FORMAT_VERSION = 2
 _EVIDENCE_LIMIT = 500
 _SEVERITIES = ("critical", "high", "medium", "low", "info")
+_FINDING_SEVERITIES = (*_SEVERITIES, "unknown")
 # Mirrors azure_tenant_audit.findings._RISK_BAND_FLOORS so the grade scale on the
 # page matches how the engine assigns grades.
 _RISK_BANDS = (("clean", 0, 1), ("low", 1, 15), ("medium", 15, 40), ("high", 40, 70), ("critical", 70, 100))
@@ -209,6 +210,12 @@ def _humanise(code: Any) -> str:
 def _severity(value: Any) -> str:
     text = _text(value).lower()
     return text if text in _SEVERITIES else "info"
+
+
+def _finding_severity(value: Any) -> str:
+    """A finding's severity as recorded; a missing or unrecognised one is ``unknown``, never read as informational."""
+    text = _text(value).lower()
+    return text if text in _SEVERITIES else "unknown"
 
 
 def _collected_label(created: Any) -> str:
@@ -444,7 +451,7 @@ def _finding_rows(findings: list[dict[str, Any]], proof_rows: list[dict[str, Any
         if not isinstance(finding, dict):
             continue
         row = {key: finding.get(key) for key in keep if key in finding}
-        row["severity"] = _severity(finding.get("severity"))
+        row["severity"] = _finding_severity(finding.get("severity"))
         accepted = _text(finding.get("status")).lower() in _ACCEPTED_STATUSES
         row["status"] = "accepted" if accepted else "open"
         objects = [str(item) for item in finding.get("affected_objects") or [] if item is not None]
@@ -457,9 +464,11 @@ def _finding_rows(findings: list[dict[str, Any]], proof_rows: list[dict[str, Any
         refs = [ref for ref in finding.get("evidence_refs") or [] if _ref_key(ref)]
         row["evidence_refs"] = refs
         rows.append(row)
-    rows.sort(key=lambda item: (_SEVERITIES.index(item["severity"]), item["status"] != "open", _text(item.get("title")), _text(item.get("id"))))
+    rows.sort(key=lambda item: (_FINDING_SEVERITIES.index(item["severity"]), item["status"] != "open", _text(item.get("title")), _text(item.get("id"))))
     for index, row in enumerate(rows, start=1):
+        # ``n`` is a local reference for this page only; ``ordinal`` is its number, so a tie-break past 999 is numeric.
         row["n"] = f"F-{index:03d}"
+        row["ordinal"] = index
     return rows
 
 
@@ -675,6 +684,7 @@ def _baselines(alignment: dict[str, Any]) -> dict[str, Any] | None:
                     "title": _text(control.get("title")),
                     "status": status,
                     "linked": _count(control.get("open_finding_count"), len(finding_ids)) if status == "fail" else len(finding_ids),
+                    "finding_ids": finding_ids,
                     "note": _control_note(control, status),
                 }
             )
@@ -989,8 +999,8 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     for finding in findings:
         refs.extend(ref for ref in (_ref_key(item) for item in finding["evidence_refs"]) if ref)
 
-    counts = {severity: sum(1 for row in findings if row["severity"] == severity) for severity in _SEVERITIES}
-    open_counts = {severity: sum(1 for row in findings if row["severity"] == severity and row["status"] == "open") for severity in _SEVERITIES}
+    counts = {severity: sum(1 for row in findings if row["severity"] == severity) for severity in _FINDING_SEVERITIES}
+    open_counts = {severity: sum(1 for row in findings if row["severity"] == severity and row["status"] == "open") for severity in _FINDING_SEVERITIES}
     raw_score = risk.get("score")
     score = raw_score if type(raw_score) in (int, float) and 0 <= raw_score <= 100 and math.isfinite(raw_score) else None
     grade = _text(risk.get("grade")) if score is not None else "unknown"
@@ -1095,7 +1105,9 @@ def _compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
         if key in new and old[key]["severity"] != new[key]["severity"]
     ]
     rows = []
-    for severity in _SEVERITIES:
+    for severity in _FINDING_SEVERITIES:
+        if severity == "unknown" and not (before["counts"][severity] or after["counts"][severity]):
+            continue
         rows.append(
             {
                 "severity": severity,

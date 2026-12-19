@@ -2095,6 +2095,7 @@ def _ce_plus_tables(payload: Mapping[str, Any]) -> dict[str, Any]:
                 "requirement": f"{_text(row.get('title'), '')} ({_text(row.get('requirement_id'), '')})",
                 "status": _ce_plus_words(row.get("requirement_status")),
                 "state": _ce_plus_words(row.get("evidence_state")),
+                "outcome": f"{_ce_plus_words(row.get('requirement_status'))}; evidence {_ce_plus_words(row.get('evidence_state'))}",
                 "flags": ", ".join(str(flag) for flag in row.get("evidence_flags") or []) or "none",
                 "rules": (
                     f"{observed.get('rules_evaluated')} of {observed.get('rules_mapped')} evaluated, "
@@ -2126,9 +2127,9 @@ _CE_PLUS_ACTION_COLUMNS = (
     ("Rank", "rank"), ("Action", "action"), ("Effort", "effort"), ("Covers", "covers"), ("Score", "score"),
     ("Proof to gather", "proof"),
 )
-_CE_PLUS_REQUIREMENT_COLUMNS = (
-    ("Requirement", "requirement"), ("Status", "status"), ("Evidence state", "state"), ("Flags", "flags"),
-    ("Rules", "rules"), ("Findings", "findings"), ("Proof still needed", "proof"), ("Evidence limits", "limits"),
+_CE_PLUS_REQUIREMENT_FACTS = (
+    ("Outcome", "outcome"), ("Proof still needed", "proof"), ("Flags", "flags"), ("Rules", "rules"),
+    ("Findings", "findings"), ("Evidence limits", "limits"),
 )
 _CE_PLUS_TEST_COLUMNS = (
     ("Test", "test"), ("Auditex can prepare", "prepares"), ("Assessor must witness", "witness"),
@@ -2161,10 +2162,12 @@ def render_ce_plus_markdown(payload: Mapping[str, Any]) -> str:
     _append_rows_markdown(lines, "Next proof to gather", tables["actions"], _CE_PLUS_ACTION_COLUMNS)
     lines.extend(["", "## Requirements"])
     for theme, rows in tables["themes"].items():
-        title = _ce_plus_words(theme).capitalize()
-        _append_rows_markdown(lines, title, rows, _CE_PLUS_REQUIREMENT_COLUMNS)
-        heading = len(lines) - 1 - lines[::-1].index("## " + title)
-        lines[heading] = "### " + title
+        lines.extend(["", f"### {_ce_plus_words(theme).capitalize()}"])
+        for row in rows:
+            # One group per requirement: the requirement, its outcome and the proof still needed stay together, and
+            # the supporting facts follow as short labelled lines instead of an eight-column row.
+            lines.extend(["", f"#### {_markdown_cell(row.get('requirement'))}", ""])
+            lines.extend(f"- {label}: {_markdown_cell(row.get(field))}" for label, field in _CE_PLUS_REQUIREMENT_FACTS)
     _append_rows_markdown(lines, "CE+ assessor tests", tables["tests"], _CE_PLUS_TEST_COLUMNS)
     lines.extend(["", "## Ranking formula", "", _markdown_cell(payload.get("ranking_formula"))])
     lines.extend([
@@ -2182,7 +2185,32 @@ def _ce_plus_html_table(title: str, rows: list[dict[str, Any]], columns: tuple[t
     body = "".join(
         "<tr>" + "".join(f"<td>{_html(row.get(field))}</td>" for _, field in columns) + "</tr>" for row in rows
     ) or f"<tr><td colspan=\"{len(columns)}\">No rows</td></tr>"
-    return f"<h{level}>{_html(title)}</h{level}><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+    scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
+    return (f"<h{level}>{_html(title)}</h{level}><table class=\"register{scroll}\"><thead><tr>{head}</tr></thead>"
+            f"<tbody>{body}</tbody></table>")
+
+
+def _ce_plus_requirements_html(title: str, rows: list[dict[str, Any]], level: int = 3) -> str:
+    """Requirements with the requirement, its outcome and the proof still needed together on one line; flags, rules,
+    findings and evidence limits sit beneath as labelled facts."""
+    blocks = []
+    for row in rows:
+        facts = "".join(
+            f"<p><strong>{_html(label)}:</strong> {_html(row.get(field))}</p>"
+            for label, field in _CE_PLUS_REQUIREMENT_FACTS[2:] if row.get(field) not in (None, "")
+        )
+        blocks.append(
+            '<tbody class="finding"><tr class="finding-row">'
+            f'<th scope="row"><p class="row-title">{_html(row.get("requirement"))}</p></th>'
+            f"<td>{_status_word(row.get('status'))} <span>evidence {_html(row.get('state'))}</span></td>"
+            f"<td>{_html(row.get('proof'))}</td></tr>"
+            + (f'<tr class="finding-text"><td colspan="3">{facts}</td></tr>' if facts else "")
+            + "</tbody>"
+        )
+    scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
+    return (f"<h{level}>{_html(title)}</h{level}><table class=\"register register-findings{scroll}\"><thead><tr>"
+            '<th scope="col">Requirement</th><th scope="col">Outcome</th><th scope="col">Proof still needed</th>'
+            f"</tr></thead>{''.join(blocks)}</table>")
 
 
 def render_ce_plus_html(payload: Mapping[str, Any]) -> str:
@@ -2194,17 +2222,18 @@ def render_ce_plus_html(payload: Mapping[str, Any]) -> str:
     )
     parts = [
         "<!doctype html>",
-        "<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Auditex CE+ practice run</title>",
+        "<html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Auditex CE+ practice run</title>",
         _HTML_STYLE,
-        "</head><body>",
+        "</head><body><header class=\"band\">",
         "<h1>Auditex CE+ practice run</h1>",
         f"<p class=\"report-disclaimer\">{_html(payload.get('disclaimer'))}</p>",
-        f"<ul>{items}</ul>",
+        f"<ul>{items}</ul></header><main>",
         f"<section><h2>Evidence quality</h2><ul>{quality}</ul></section>",
         f"<section>{_ce_plus_html_table('Next proof to gather', tables['actions'], _CE_PLUS_ACTION_COLUMNS)}</section>",
         "<section><h2>Requirements</h2>"
         + "".join(
-            _ce_plus_html_table(_ce_plus_words(theme).capitalize(), rows, _CE_PLUS_REQUIREMENT_COLUMNS, level=3)
+            _ce_plus_requirements_html(_ce_plus_words(theme).capitalize(), rows)
             for theme, rows in tables["themes"].items()
         )
         + "</section>",
@@ -2212,7 +2241,7 @@ def render_ce_plus_html(payload: Mapping[str, Any]) -> str:
         f"<section><h2>Ranking formula</h2><p>{_html(payload.get('ranking_formula'))}</p></section>",
         f"<section><h2>Source</h2><p>{_html(source.get('document_title'))}, {_html(source.get('document_url'))}, "
         f"{_html(source.get('licence'))}. The wording here is Auditex's own.</p></section>",
-        "</body></html>",
+        "</main></body></html>",
     ]
     return "\n".join(parts) + "\n"
 
@@ -3645,9 +3674,37 @@ def _markdown_cell(value: Any) -> str:
     return markdown_inline(_text(value, ""))
 
 
+def _markdown_scalar(value: Any) -> str:
+    if value is None:
+        return "none"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return _markdown_cell(value)
+
+
+def _markdown_inline_group(value: Any) -> str:
+    """One readable group: a record as ``key: value`` pairs, a list in order, a scalar as itself."""
+    if isinstance(value, dict):
+        return "; ".join(f"{_markdown_cell(key)}: {_markdown_inline_group(item)}" for key, item in sorted(value.items(), key=lambda pair: str(pair[0])))
+    if isinstance(value, list):
+        return ", ".join(_markdown_inline_group(item) for item in value)
+    return _markdown_scalar(value)
+
+
 def _markdown_value(value: Any) -> str:
+    """A table cell. A nested value is split into readable groups (a record per line, a record's fields as
+    ``key: value``) instead of one long JSON string; the underlying JSON and CSV are unchanged."""
     if isinstance(value, (dict, list)):
-        return _markdown_literal(json.dumps(_display_data(value), sort_keys=True, default=str))
+        if not value:
+            return _markdown_literal(json.dumps(value))
+        shown = value  # each piece is made visible once, by _markdown_cell
+        if isinstance(shown, dict):
+            groups = [f"{_markdown_cell(key)}: {_markdown_inline_group(item)}" for key, item in sorted(shown.items(), key=lambda pair: str(pair[0]))]
+        elif all(isinstance(item, (dict, list)) for item in shown):
+            groups = [_markdown_inline_group(item) for item in shown]
+        else:
+            groups = [_markdown_inline_group(shown)]
+        return "<br>".join(groups)
     return _markdown_cell(value)
 
 
@@ -3900,6 +3957,31 @@ def _append_rows_markdown(
         lines.append("| " + " | ".join(_markdown_value(row.get(field)) for _, field in columns) + " |")
 
 
+_ACTION_MARKDOWN_COLUMNS = (
+    ("ID", "id"), ("Severity", "severity"), ("Rule", "rule_id"), ("Status", "status"), ("Title", "title"),
+    ("Remediation", "remediation"), ("Scope", "affected_objects"), ("References", "_references"),
+)
+_ACTION_MARKDOWN_DEFAULT = ("ID", "Severity", "Title", "Remediation")
+
+
+def _action_markdown_rows(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], tuple[tuple[str, str], ...]]:
+    """Action rows with one readable references field, and only the columns the actions supply."""
+    derived = []
+    for row in rows:
+        refs = [
+            f"{_text(ref.get('artifact_path')).strip() or 'artifact not recorded'}"
+            + (f" record {_text(ref.get('record_key')).strip()}" if _text(ref.get("record_key")).strip() else "")
+            for ref in _dict_rows(row.get("evidence_refs"))
+            if _text(ref.get("artifact_path")).strip() or _text(ref.get("record_key")).strip()
+        ]
+        derived.append({**row, "_references": refs})
+    if not derived:
+        return derived, tuple(column for column in _ACTION_MARKDOWN_COLUMNS if column[0] in _ACTION_MARKDOWN_DEFAULT)
+    columns = tuple(column for column in _ACTION_MARKDOWN_COLUMNS
+                    if any(row.get(column[1]) not in (None, "", [], {}) for row in derived))
+    return derived, columns or tuple(column for column in _ACTION_MARKDOWN_COLUMNS if column[0] == "Title")
+
+
 def _append_reviewer_index_markdown(lines: list[str], payload: Mapping[str, Any]) -> None:
     reviewer_index = dict(payload) if isinstance(payload, Mapping) else {}
     if not reviewer_index:
@@ -4027,6 +4109,57 @@ def _first_reader_evidence(selected_sections: Mapping[str, Any]) -> str:
     return "summary.json (coverage per surface)"
 
 
+_FIRST_READER_ACTION_LIMIT = 3
+
+
+def _first_reader_actions(selected_sections: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    """The supplied priority actions, in the order they were supplied, and the section that lists them in full.
+
+    Next Actions is the run's own short priority list; the Action Plan is used only when Next Actions is not part of
+    this report. Nothing is ranked or invented here.
+    """
+    for key, title in (("next_actions", "Next Actions"), ("action_plan", "Action Plan")):
+        rows = _dict_rows(selected_sections.get(key))
+        if rows:
+            return rows, title
+    return [], ""
+
+
+def _first_reader_priority_lines(selected_sections: Mapping[str, Any]) -> list[tuple[str, str]]:
+    rows, where = _first_reader_actions(selected_sections)
+    lines = []
+    for number, row in enumerate(rows[:_FIRST_READER_ACTION_LIMIT], start=1):
+        label = _text(row.get("title")).strip() or _text(row.get("remediation")).strip() or "untitled action"
+        detail = ", ".join(part for part in (_text(row.get("severity")).strip(), _text(row.get("id")).strip()) if part)
+        lines.append(("Priority action", f"{number}. {label}" + (f" ({detail})" if detail else "")))
+    if len(rows) > _FIRST_READER_ACTION_LIMIT:
+        lines.append(("Priority action", f"{len(rows) - _FIRST_READER_ACTION_LIMIT} more in {where} below"))
+    return lines
+
+
+def _first_reader_evidence_line(selected_sections: Mapping[str, Any]) -> tuple[str, str]:
+    """The opening evidence pointer, and what it is evidence for.
+
+    A pointer is tied to the first priority action only when a proof row names that action's finding, and that
+    finding is the only one with the id; any other pointer is labelled general coverage evidence, so a reader is
+    never led to think an unrelated record proves the action.
+    """
+    actions, _ = _first_reader_actions(selected_sections)
+    finding_id = _text(actions[0].get("id")).strip() if actions else ""
+    owners = [row for row in _dict_rows(selected_sections.get("findings")) if _text(row.get("id")).strip() == finding_id]
+    if finding_id and len(owners) <= 1:
+        for row in _dict_rows(selected_sections.get("proof_table")):
+            artifact = _text(row.get("artifact_path")).strip()
+            if artifact and _text(row.get("finding_id") or row.get("id")).strip() == finding_id:
+                record = _text(row.get("record_key")).strip()
+                pointer = f"{artifact}, record {record}" if record else artifact
+                return "Evidence", f"supports priority action 1 ({finding_id}): {pointer}"
+    pointer = _first_reader_evidence(selected_sections)
+    if actions:
+        return "Evidence", f"general coverage evidence, not tied to priority action 1: {pointer}"
+    return "Evidence", f"general coverage evidence: {pointer}"
+
+
 def _first_reader_reason_section(selected_sections: Mapping[str, Any], format_name: str) -> str:
     """The section of this report, in this format, that gives the reason for each unavailable source ("" if none)."""
     summary = _mapping(selected_sections.get("summary"))
@@ -4040,7 +4173,7 @@ def _first_reader_reason_section(selected_sections: Mapping[str, Any], format_na
 
 
 def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str = "md",
-                        findings_available: bool = True) -> list[tuple[str, str]]:
+                        findings_available: bool = True, profile: str | None = None) -> list[tuple[str, str]]:
     """The first-reader summary as (label, text) pairs, the same wording in every presentation format (W13).
 
     Status, scope, date, coverage and one evidence pointer come before any action text; a partial run names each
@@ -4060,7 +4193,7 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
         # scope or coverage to state, and none is assumed.
         return [("Result", f"{DATA_NOT_INCLUDED}. The run status, scope and coverage sections are not part of this "
                            "selection, so this report makes no statement about them."),
-                ("Evidence", _first_reader_evidence(selected_sections))]
+                _first_reader_evidence_line(selected_sections)]
     # Only a recorded count or an included, readable findings source can show an empty result; an excluded or
     # unavailable one proves nothing.
     findings_total = _findings_count(selected_sections, findings_available)
@@ -4095,8 +4228,6 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
             result += " No findings from what was read is not a clear result."
         elif findings_unknown and "findings" in selected_sections:
             result += " The findings source is unavailable, so no finding count is known."
-    lines = [("Result", result)]
-
     # No provider is assumed: a bundle without provider metadata names the tenant alone.
     platform = _text(manifest.get("platform") or summary.get("platform")
                      or _mapping(summary.get("provider_scorecard")).get("platform")).strip()
@@ -4108,7 +4239,7 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     mode = _text(manifest.get("mode")).strip()
     if mode:
         scope += f" ({mode})"
-    lines.append(("Scope", scope))
+    lines = [("Scope", scope)]
 
     if _text(manifest.get("as_of")).strip():
         date = f"{_text(manifest.get('as_of')).strip()} (evidence as of)"
@@ -4117,6 +4248,25 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     else:
         date = "not recorded in this bundle"
     lines.append(("Date", date))
+    if profile:
+        lines.append(("Handling", f"{profile} profile"))
+    lines.append(("Result", result))
+
+    # The limitation comes straight after the outcome: each unavailable source by its exact id, the full count, and
+    # the one action that recovers it, before coverage detail or any optional narrative.
+    for collector, detail in unavailable[:_FIRST_READER_SOURCE_LIMIT]:
+        lines.append(("Unavailable source", f"{collector} ({detail})" if detail else collector))
+    where = _first_reader_reason_section(selected_sections, format_name) if unavailable else ""
+    if len(unavailable) > _FIRST_READER_SOURCE_LIMIT:
+        rest = f"{len(unavailable) - _FIRST_READER_SOURCE_LIMIT} more, {len(unavailable)} unavailable in all"
+        lines.append(("Unavailable source", rest + (f"; all are listed in {where} below" if where else "; all are listed below")))
+    if unavailable:
+        names = ", ".join(collector for collector, _ in unavailable[:_FIRST_READER_SOURCE_LIMIT])
+        action = (f"restore the read for {names} and run the audit again; until then every rule that depends on it "
+                  "stays not_assessed.")
+        if where:
+            action += f" {where} below gives the reason for each."
+        lines.append(("Next action", action))
 
     if surfaces:
         coverage = f"{len(surfaces) - len(not_complete)} of {len(surfaces)} surfaces complete"
@@ -4128,19 +4278,15 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
         coverage = "not recorded in this bundle"
     lines.append(("Coverage", coverage))
 
-    for collector, detail in unavailable[:_FIRST_READER_SOURCE_LIMIT]:
-        lines.append(("Unavailable source", f"{collector} ({detail})" if detail else collector))
-    if len(unavailable) > _FIRST_READER_SOURCE_LIMIT:
-        lines.append(("Unavailable source", f"{len(unavailable) - _FIRST_READER_SOURCE_LIMIT} more, listed below"))
-    if unavailable:
-        names = ", ".join(collector for collector, _ in unavailable[:_FIRST_READER_SOURCE_LIMIT])
-        action = (f"restore the read for {names} and run the audit again; until then every rule that depends on it "
-                  "stays not_assessed.")
-        where = _first_reader_reason_section(selected_sections, format_name)
-        if where:
-            action += f" {where} below gives the reason for each."
-        lines.append(("Next action", action))
-    lines.append(("Evidence", _first_reader_evidence(selected_sections)))
+    # Priority actions exist only when the run supplied them; a complete run with none keeps no action region and
+    # states its evidence basis instead.
+    priority = _first_reader_priority_lines(selected_sections)
+    lines.extend(priority)
+    label, text = _first_reader_evidence_line(selected_sections)
+    if priority or unavailable or not complete:
+        lines.append((label, text))
+    else:
+        lines.append(("Evidence basis", text.removeprefix("general coverage evidence: ") + "; general coverage evidence"))
     return lines
 
 
@@ -4183,11 +4329,17 @@ def _markdown_fact_lines(selected_sections: Mapping[str, Any], findings_availabl
         findings_text = f"{DATA_NOT_RECORDED} (findings source unavailable)"
     else:
         findings_text = DATA_NOT_INCLUDED
+    # Accepted risk is counted from the findings the report includes; with no readable findings it is not stated.
+    accepted_line = []
+    if findings_available and "findings" in selected_sections:
+        accepted = sum(1 for row in _dict_rows(selected_sections.get("findings")) if is_accepted_status(row.get("status")))
+        accepted_line = [f"- Accepted risk: {_plural_word(accepted, 'finding')}"]
     return [
         f"- Tenant: {_markdown_cell(_text(summary.get('tenant_name'), 'unknown'))}",
         f"- Status: {_markdown_cell(_text(summary.get('overall_status'), 'unknown'))}",
         f"- Findings: {_markdown_cell(findings_text)}",
         f"- Open: {_markdown_cell(_shown_data(summary.get('open_count'), count=True))}",
+        *accepted_line,
         f"- Risk: {_markdown_cell(grade_score(risk))}",
         f"- Evidence coverage: {_markdown_cell(grade_score(assurance))}",
         f"- Scorecard: {_markdown_cell(grade_score(scorecard))}",
@@ -4195,7 +4347,7 @@ def _markdown_fact_lines(selected_sections: Mapping[str, Any], findings_availabl
 
 
 def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any = None,
-                     findings_available: bool = True) -> str:
+                     findings_available: bool = True, profile: str | None = None) -> str:
     summary = _mapping(selected_sections.get("summary"))
     findings = _dict_rows(selected_sections.get("findings"))
     proof_rows = _dict_rows(selected_sections.get("proof_table"))
@@ -4212,7 +4364,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         "",
         "## Read this first",
         "",
-        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available)),
+        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available, profile)),
         "",
     ]
     lines.pop()
@@ -4230,10 +4382,9 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         )
         lines.append("")
     _append_local_answer_markdown(lines, _mapping(selected_sections.get("local_answer")))
-    _append_mapping_markdown(lines, "Executive Summary", _mapping(selected_sections.get("executive_summary")))
-    _append_mapping_markdown(lines, "Technical Appendix", _mapping(selected_sections.get("technical_appendix")))
+    # The decision summary and the short reader lists come first; the long narrative and the technical mappings
+    # (executive summary, technical appendix, citation summary) follow the priority actions.
     _append_reviewer_index_markdown(lines, _mapping(selected_sections.get("reviewer_index")))
-    _append_mapping_markdown(lines, "Citation Summary", _mapping(selected_sections.get("citation_summary")))
     if "limitations" in selected_sections:
         _append_rows_markdown(
             lines,
@@ -4242,12 +4393,11 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
             (("Surface", "surface"), ("Status", "status"), ("Message", "message"), ("Collectors", "collectors")),
         )
     if "next_actions" in selected_sections:
-        _append_rows_markdown(
-            lines,
-            "Next Actions",
-            _dict_rows(selected_sections.get("next_actions")),
-            (("ID", "id"), ("Severity", "severity"), ("Title", "title"), ("Remediation", "remediation")),
-        )
+        action_rows, action_columns = _action_markdown_rows(_dict_rows(selected_sections.get("next_actions")))
+        _append_rows_markdown(lines, "Next Actions", action_rows, action_columns)
+    _append_mapping_markdown(lines, "Executive Summary", _mapping(selected_sections.get("executive_summary")))
+    _append_mapping_markdown(lines, "Technical Appendix", _mapping(selected_sections.get("technical_appendix")))
+    _append_mapping_markdown(lines, "Citation Summary", _mapping(selected_sections.get("citation_summary")))
     _append_mapping_markdown(lines, "License Profile", _mapping(selected_sections.get("license_profile")))
     _append_mapping_markdown(lines, "Auditor Score", _mapping(selected_sections.get("auditor_score")))
     if "attack_paths" in selected_sections:
@@ -4290,12 +4440,8 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
             lines.append(f"- {_markdown_cell(gap.get('severity'))}: {_markdown_cell(gap.get('message'))}{_markdown_cell(detail)}")
         lines.append("")
     if "action_plan" in selected_sections:
-        _append_rows_markdown(
-            lines,
-            "Action Plan",
-            _dict_rows(selected_sections.get("action_plan")),
-            (("ID", "id"), ("Severity", "severity"), ("Title", "title"), ("Remediation", "remediation")),
-        )
+        action_rows, action_columns = _action_markdown_rows(_dict_rows(selected_sections.get("action_plan")))
+        _append_rows_markdown(lines, "Action Plan", action_rows, action_columns)
     if "findings" in selected_sections:
         lines.extend(
             [
@@ -4571,7 +4717,17 @@ def _value_html(key: str, value: Any) -> str:
 
 
 def _register_table(rows: Iterable[Mapping[str, Any]], css_class: str = "register") -> str:
+    """Records as a register. Records of different shapes are grouped by shape, one register each, so a column that
+    only some records have is never a column of "Not recorded" labels for the others."""
     rows = [row for row in rows if isinstance(row, Mapping)]
+    shapes: dict[tuple[str, ...], list[Mapping[str, Any]]] = {}
+    for row in rows:
+        shapes.setdefault(tuple(sorted(str(key) for key in row)), []).append(row)
+    if len(shapes) > 1:
+        return '<div class="register-groups">' + "".join(
+            _register_table(group, css_class) for group in shapes.values()) + "</div>"
+    scroll = " register-scroll" if len(rows) > _SCROLL_ROWS and css_class == "register" else ""
+    css_class = css_class + scroll
     columns: list[str] = []
     for row in rows:
         columns.extend(key for key in row if key not in columns)
@@ -4606,82 +4762,239 @@ def _render_key_values(title: str, values: Mapping[str, Any]) -> str:
     return f"<section><h2>{_html(title)}</h2>{_facts_table(values)}</section>"
 
 
-def _evidence_refs_html(item: Mapping[str, Any]) -> tuple[str, str]:
-    """The evidence references of a finding and the source time of each, distinct and in order."""
-    refs, times = [], []
-    for ref in _dict_rows(item.get("evidence_refs")):
-        artifact = _text(ref.get("artifact_path")).strip()
-        record = _text(ref.get("record_key"))
-        collected = _text(ref.get("collected_at")).strip()
-        if artifact or record:
-            text = _id_html(artifact) if artifact else _unavailable("Artifact not recorded")
-            stamp = f" {_time_html(collected)}" if collected else ""
-            refs.append(f"<li>{text}{f' record {_id_html(record)}' if record else ''}{stamp}</li>")
-        if collected and collected not in times:
-            times.append(collected)
-    for key in ("collected_at", "observed_at"):
-        collected = _text(item.get(key)).strip()
-        if collected and collected not in times:
-            times.append(collected)
-    ref_html = f'<ul class="refs">{"".join(refs)}</ul>' if refs else _unavailable("None recorded")
-    time_html = "<br>".join(_time_html(value) for value in times) if times else _unavailable("Not recorded")
-    return ref_html, time_html
-
-
 def _cell_or_missing(value: Any, render: Callable[[Any], str]) -> str:
     return render(value) if value not in (None, "") else _unavailable("Not recorded")
 
 
-def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor: str = "") -> str:
+def _link_map(sections: Mapping[str, Any]) -> dict[str, Any]:
+    """Document-local anchors for the findings and proof groups of a report, resolved from the UNMASKED sections.
+
+    Masking can make two finding labels equal, so the relationship between a finding and its proof rows is settled
+    here, before masking, and carried as positions. An anchor is built from a position (``finding-3``), never from a
+    value in the data, so no private value reaches an anchor. A proof row joins a finding only when the finding id
+    names exactly one finding; an id that is missing or shared by two findings links nowhere.
+    """
+    findings = _dict_rows(sections.get("findings"))
+    owners: dict[str, list[int]] = {}
+    for position, row in enumerate(findings):
+        finding_id = _text(row.get("id")).strip()
+        if finding_id:
+            owners.setdefault(finding_id, []).append(position)
+    proof_owner: list[int | None] = []
+    for row in _dict_rows(sections.get("proof_table")):
+        finding_id = _text(row.get("finding_id") or row.get("id")).strip()
+        positions = owners.get(finding_id, [])
+        proof_owner.append(positions[0] if len(positions) == 1 else None)
+    return {"findings": len(findings), "proof_owner": proof_owner}
+
+
+def _proof_counts(links: Mapping[str, Any] | None) -> dict[int, int]:
+    counts: dict[int, int] = {}
+    for position in _mapping(links).get("proof_owner") or []:
+        if position is not None:
+            counts[position] = counts.get(position, 0) + 1
+    return counts
+
+
+def _finding_anchor(position: int) -> str:
+    return f"finding-{position + 1}"
+
+
+def _proof_anchor(position: int) -> str:
+    return f"proof-{position + 1}"
+
+
+def _plural_word(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def _finding_time(item: Mapping[str, Any]) -> str:
+    for key in ("collected_at", "observed_at"):
+        value = _text(item.get(key)).strip()
+        if value:
+            return value
+    return ""
+
+
+def _reference_rows(item: Mapping[str, Any], columns: int) -> list[str]:
+    """One subordinate row per evidence reference. Each observation shows its time once: the reference's own
+    collection time, else the finding's, else the row says it is not recorded."""
+    fallback = _finding_time(item)
+    rows = []
+    for ref in _dict_rows(item.get("evidence_refs")):
+        artifact = _text(ref.get("artifact_path")).strip()
+        record = _text(ref.get("record_key"))
+        if not (artifact or record.strip()):
+            continue
+        source = _id_html(artifact) if artifact else _unavailable("Artifact not recorded")
+        key = f' <span class="ref-key">record {_id_html(record)}</span>' if record.strip() else ""
+        stamp = _text(ref.get("collected_at")).strip() or fallback
+        observed = _time_html(stamp) if stamp else _unavailable("Time not recorded")
+        rows.append(f'<tr class="ref-row"><td class="ref-source">{source}{key}</td>'
+                    f'<td class="ref-time" colspan="{columns - 1}">Observed {observed}</td></tr>')
+    if not rows:
+        stamp = _time_html(fallback) if fallback else ""
+        reason = _unavailable("No evidence reference recorded")
+        rows.append(f'<tr class="ref-row"><td class="ref-source" colspan="{columns}">{reason}'
+                    f'{f" Observed {stamp}" if stamp else ""}</td></tr>')
+    return rows
+
+
+def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor: str = "",
+                           links: Mapping[str, Any] | None = None) -> str:
+    """Findings as one block per finding: identity and title, severity, disposition and proof count on top, then the
+    impact and remediation, then one subordinate row per evidence reference carrying its source, key and time."""
+    rows = list(rows)
+    proof_rows = _proof_counts(links)
     body = []
-    for item in rows:
+    for position, item in enumerate(rows):
+        refs = [ref for ref in _dict_rows(item.get("evidence_refs"))
+                if _text(ref.get("artifact_path")).strip() or _text(ref.get("record_key")).strip()]
+        if position in proof_rows:
+            # The Proof Table of this report has this finding's group: count its rows and link to them.
+            proof = f'<a href="#{_proof_anchor(position)}">{_html(_plural_word(proof_rows[position], "proof row"))}</a>'
+        elif item.get("evidence_refs") is None:
+            proof = _unavailable("Not recorded")
+        else:
+            proof = _html(_plural_word(len(refs), "reference"))
+        identity = [f'<p class="row-title">{_html(item.get("title"))}</p>'] if item.get("title") not in (None, "") else []
+        ids = [_id_html(item.get(key)) for key in ("id", "rule_id") if item.get(key) not in (None, "")]
+        if ids:
+            identity.append(f'<p class="finding-ids">{" ".join(ids)}</p>')
+        text = []
+        for label, key in (("Impact", "impact"), ("Remediation", "remediation")):
+            if item.get(key) not in (None, ""):
+                text.append(f"<p><strong>{label}:</strong> {_html(item.get(key))}</p>")
+        marker = f' id="{_finding_anchor(position)}"' if links is not None else ""
+        block = [
+            f'<tr class="finding-row"{marker}>'
+            f'<th scope="row">{"".join(identity) or _unavailable("Not recorded")}</th>'
+            f"<td>{_cell_or_missing(item.get('severity'), lambda v: _status_word(v, severity=True))}</td>"
+            f"<td>{_cell_or_missing(item.get('status'), _status_word)}</td>"
+            f'<td class="num">{proof}</td></tr>'
+        ]
+        if text:
+            block.append(f'<tr class="finding-text"><td colspan="4">{"".join(text)}</td></tr>')
+        block.extend(_reference_rows(item, 4))
+        body.append(f'<tbody class="finding">{"".join(block)}</tbody>')
+    opening = f'<section id="{anchor}">' if anchor else "<section>"
+    if not body:
+        return f'{opening}<h2>{_html(title)}</h2><p class="empty">No {_html(title.lower())} recorded in this bundle.</p></section>'
+    scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
+    return (
+        f'{opening}<h2>{_html(title)}</h2><table class="register register-findings{scroll}"><thead><tr>'
+        '<th scope="col">Finding</th><th scope="col">Severity</th><th scope="col">Disposition</th>'
+        '<th scope="col">Proof</th></tr></thead>'
+        f"{''.join(body)}</table></section>"
+    )
+
+
+_SCROLL_ROWS = 12
+
+
+def _scope_html(item: Mapping[str, Any]) -> str:
+    values = item.get("affected_objects") if item.get("affected_objects") not in (None, "", []) else item.get("scope")
+    if values in (None, "", []):
+        return ""
+    items = values if isinstance(values, list) else [values]
+    return '<ul class="refs">' + "".join(f"<li>{_id_html(value)}</li>" for value in items if value not in (None, "")) + "</ul>"
+
+
+def _render_actions_table(title: str, rows: Iterable[Mapping[str, Any]], anchor: str = "") -> str:
+    """Next Actions and the Action Plan: only the fields the actions supply become columns, so no column is a
+    column of "Not recorded" labels, and the width goes to the action text, the scope and the references."""
+    rows = list(rows)
+    opening = f'<section id="{anchor}">' if anchor else "<section>"
+    if not rows:
+        return f'{opening}<h2>{_html(title)}</h2><p class="empty">No {_html(title.lower())} recorded in this bundle.</p></section>'
+
+    def supplied(key: str) -> bool:
+        return any(item.get(key) not in (None, "", [], {}) for item in rows)
+
+    columns: list[tuple[str, Callable[[Mapping[str, Any]], str]]] = []
+    if supplied("id"):
+        columns.append(("ID", lambda item: _cell_or_missing(item.get("id"), _id_html)))
+    if supplied("severity"):
+        columns.append(("Severity", lambda item: _cell_or_missing(item.get("severity"), lambda v: _status_word(v, severity=True))))
+    if supplied("rule_id"):
+        columns.append(("Rule", lambda item: _cell_or_missing(item.get("rule_id"), _id_html)))
+    if supplied("status"):
+        columns.append(("Status", lambda item: _cell_or_missing(item.get("status"), _status_word)))
+
+    def action(item: Mapping[str, Any]) -> str:
         text = [f'<p class="row-title">{_html(item.get("title"))}</p>'] if item.get("title") not in (None, "") else []
         for label, key in (("Impact", "impact"), ("Remediation", "remediation")):
             if item.get(key) not in (None, ""):
                 text.append(f"<p><strong>{label}:</strong> {_html(item.get(key))}</p>")
-        refs, times = _evidence_refs_html(item)
-        body.append(
-            "<tr>"
-            f"<td>{_cell_or_missing(item.get('id'), _id_html)}</td>"
-            f"<td>{_cell_or_missing(item.get('rule_id'), _id_html)}</td>"
-            f"<td>{''.join(text) or _unavailable('Not recorded')}</td>"
-            f"<td>{_cell_or_missing(item.get('severity'), lambda v: _status_word(v, severity=True))}</td>"
-            f"<td>{_cell_or_missing(item.get('status'), _status_word)}</td>"
-            f"<td>{refs}</td>"
-            f"<td>{times}</td>"
-            "</tr>"
-        )
-    opening = f'<section id="{anchor}">' if anchor else "<section>"
-    if not body:
-        return f'{opening}<h2>{_html(title)}</h2><p class="empty">No {_html(title.lower())} recorded in this bundle.</p></section>'
-    return (
-        f'{opening}<h2>{_html(title)}</h2><table class="register register-findings"><thead><tr>'
-        '<th scope="col">ID</th><th scope="col">Rule</th><th scope="col">Finding</th><th scope="col">Severity</th>'
-        '<th scope="col">Status</th><th scope="col">Evidence</th><th scope="col">Collected</th></tr></thead>'
-        f"<tbody>{''.join(body)}</tbody></table></section>"
-    )
+        return "".join(text) or _unavailable("Not recorded")
+
+    columns.append(("Action", action))
+    if any(_scope_html(item) for item in rows):
+        columns.append(("Scope", lambda item: _scope_html(item) or _unavailable("Not recorded")))
+    if any(_dict_rows(item.get("evidence_refs")) for item in rows):
+        def references(item: Mapping[str, Any]) -> str:
+            fallback = _finding_time(item)
+            parts = []
+            for ref in _dict_rows(item.get("evidence_refs")):
+                artifact, record = _text(ref.get("artifact_path")).strip(), _text(ref.get("record_key"))
+                if not (artifact or record.strip()):
+                    continue
+                stamp = _text(ref.get("collected_at")).strip() or fallback
+                parts.append("<li>" + (_id_html(artifact) if artifact else _unavailable("Artifact not recorded"))
+                             + (f" record {_id_html(record)}" if record.strip() else "")
+                             + (f" {_time_html(stamp)}" if stamp else "") + "</li>")
+            return f'<ul class="refs">{"".join(parts)}</ul>' if parts else _unavailable("Not recorded")
+        columns.append(("References", references))
+    head = "".join(f'<th scope="col">{_html(label)}</th>' for label, _ in columns)
+    body = "".join("<tr>" + "".join(f"<td>{render(item)}</td>" for _, render in columns) + "</tr>" for item in rows)
+    scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
+    return (f'{opening}<h2>{_html(title)}</h2><table class="register register-actions{scroll}"><thead><tr>{head}'
+            f"</tr></thead><tbody>{body}</tbody></table></section>")
 
 
-def _render_proof_table(rows: Iterable[Mapping[str, Any]]) -> str:
+def _render_proof_table(rows: Iterable[Mapping[str, Any]], links: Mapping[str, Any] | None = None) -> str:
+    """Proof rows with the finding, source, key and the observation time (or the reason it did not resolve) once.
+    The first row of each finding's group carries the group anchor the Findings register links to."""
+    rows = list(rows)
+    owners = list(_mapping(links).get("proof_owner") or [])
+    if len(owners) != len(rows):
+        owners = [None] * len(rows) if links is not None else []
+    seen: set[int] = set()
     body = []
-    for item in rows:
+    for index, item in enumerate(rows):
+        owner = owners[index] if owners else None
+        marker, finding = "", _cell_or_missing(item.get("finding_id") or item.get("id"), _id_html)
+        if owner is not None:
+            if owner not in seen:
+                seen.add(owner)
+                marker = f' id="{_proof_anchor(owner)}"'
+            finding = f'<a href="#{_finding_anchor(owner)}">{finding}</a>'
+        rule = f'<p class="finding-ids">{_id_html(item.get("rule_id"))}</p>' if item.get("rule_id") not in (None, "") else ""
+        source = "".join(f"<p>{_id_html(item.get(key))}</p>" for key in ("collector", "artifact_path") if item.get(key) not in (None, ""))
+        keys = "".join(f"<p>{_id_html(item.get(key))}</p>" for key in ("record_key", "json_pointer") if item.get(key) not in (None, ""))
+        reason = _text(item.get("unresolved_reason")).strip()
+        stamp = _text(item.get("collected_at")).strip()
+        observed = ""
+        if stamp:
+            observed += f"<p>{_time_html(stamp)}</p>"
+        if reason:
+            observed += f'<p class="unresolved-reason">{_html(reason)}</p>'
         body.append(
-            "<tr>"
-            f"<td>{_cell_or_missing(item.get('finding_id') or item.get('id'), _id_html)}</td>"
-            f"<td>{_cell_or_missing(item.get('rule_id'), _id_html)}</td>"
+            f"<tr{marker}>"
+            f"<th scope=\"row\">{finding}{rule}</th>"
             f"<td>{_cell_or_missing(item.get('proof_status'), _status_word)}</td>"
-            f"<td>{_cell_or_missing(item.get('collector'), _id_html)}</td>"
-            f"<td>{_cell_or_missing(item.get('artifact_path'), _id_html)}</td>"
-            f"<td>{_cell_or_missing(item.get('record_key'), _id_html)}</td>"
-            f"<td>{_cell_or_missing(item.get('json_pointer'), _id_html)}</td>"
+            f"<td>{source or _unavailable('Not recorded')}</td>"
+            f"<td>{keys or _unavailable('Not recorded')}</td>"
+            f"<td>{observed or _unavailable('Not recorded')}</td>"
             "</tr>"
         )
     if not body:
         return '<section><h2>Proof Table</h2><p class="empty">No proof rows recorded in this bundle.</p></section>'
+    scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
     return (
-        '<section><h2>Proof Table</h2><table class="register register-proof"><thead><tr>'
-        '<th scope="col">Finding</th><th scope="col">Rule</th><th scope="col">Proof</th><th scope="col">Collector</th>'
-        '<th scope="col">Artifact</th><th scope="col">Record</th><th scope="col">Pointer</th></tr></thead>'
+        f'<section><h2>Proof Table</h2><table class="register register-proof{scroll}"><thead><tr>'
+        '<th scope="col">Finding</th><th scope="col">Proof</th><th scope="col">Source</th>'
+        '<th scope="col">Key</th><th scope="col">Observed or reason</th></tr></thead>'
         f"<tbody>{''.join(body)}</tbody></table></section>"
     )
 
@@ -4761,8 +5074,11 @@ def _render_bundle_reference(key: str, citations: Iterable[Mapping[str, Any]]) -
 
 
 def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = None,
-                 findings_available: bool = True, citations: Iterable[Mapping[str, Any]] = ()) -> str:
+                 findings_available: bool = True, citations: Iterable[Mapping[str, Any]] = (),
+                 links: Mapping[str, Any] | None = None, profile: str | None = None) -> str:
     summary = _mapping(selected_sections.get("summary"))
+    # Anchors come from relationships settled before masking; a renderer called on its own settles them here.
+    links = _link_map(selected_sections) if links is None else links
     status = summary.get("overall_status")
     sections = [
         "<!doctype html>",
@@ -4773,7 +5089,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         "<h1>Auditex Report</h1>",
         f"<p class=\"report-disclaimer\">{_html(REPORT_DISCLAIMER)}</p>",
         "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
-        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html", findings_available)),
+        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html", findings_available, profile)),
         "</ul></section>",
         _render_figures(selected_sections, findings_available=findings_available),
         "<p class=\"facts\">",
@@ -4789,13 +5105,15 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
     # The reader registers first, straight after the band; the reference sections (summary facts, appendices,
     # explanations, raw inventories) follow them.
     if "findings" in selected_sections:
-        sections.append(_render_findings_table("Findings", _dict_rows(selected_sections.get("findings")), "findings"))
+        finding_rows = _dict_rows(selected_sections.get("findings"))
+        sections.append(_render_findings_table("Findings", finding_rows, "findings",
+                                               links if links.get("findings") == len(finding_rows) else None))
     if "proof_table" in selected_sections:
-        sections.append(_render_proof_table(_dict_rows(selected_sections.get("proof_table"))))
+        sections.append(_render_proof_table(_dict_rows(selected_sections.get("proof_table")), links))
     if "next_actions" in selected_sections:
-        sections.append(_render_findings_table("Next Actions", _dict_rows(selected_sections.get("next_actions"))))
+        sections.append(_render_actions_table("Next Actions", _dict_rows(selected_sections.get("next_actions"))))
     if "action_plan" in selected_sections:
-        sections.append(_render_findings_table("Action Plan", _dict_rows(selected_sections.get("action_plan"))))
+        sections.append(_render_actions_table("Action Plan", _dict_rows(selected_sections.get("action_plan"))))
     for key, title in (("limitations", "Limitations"), ("blockers", "Blockers")):
         if key in selected_sections:
             sections.append(_render_register_section(title, selected_sections.get(key)))
@@ -5560,11 +5878,15 @@ def preview_report(
         isinstance(finding_data, list) and all(isinstance(row, Mapping) for row in finding_data)
     )
     findings_available = findings_available and RunBundle(run_path).unreadable_finding_source() is None
+    # Finding-to-proof anchors are settled from the unmasked sections, before masking can make two labels equal.
+    links = _link_map(selected)
     renderers = {
         "json": _render_json,
-        "md": functools.partial(_render_markdown, policy_heading=heading, findings_available=findings_available),
+        "md": functools.partial(_render_markdown, policy_heading=heading, findings_available=findings_available,
+                                profile=profile),
         "csv": _render_csv,
-        "html": functools.partial(_render_html, policy_heading=heading, findings_available=findings_available),
+        "html": functools.partial(_render_html, policy_heading=heading, findings_available=findings_available,
+                                  links=links, profile=profile),
         "sarif": _render_sarif,
         "oscal": _render_oscal,
     }

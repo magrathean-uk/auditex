@@ -454,3 +454,80 @@ def test_access_panel_wording_follows_provider_and_mode_and_header_uses_one_writ
     # Header chip, header sentence and the Access answers all read writeState / contentState.
     assert "Write activity not recorded" in script and "Content reads were not recorded." in script
     assert "write_actions === false ? 'Read-only: nothing was written to the tenant and no mail" not in script
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# #217: the same finding stays identifiable from a baseline control to its proof (human navigation only)
+def _explorer_script() -> str:
+    return (REPO_ROOT / "src" / "auditex" / "explorer_assets" / "explorer.js").read_text(encoding="utf-8")
+
+
+def test_similar_titles_stay_distinguishable_by_id_across_run_order_changes() -> None:
+    from auditex.explorer import _finding_rows
+
+    findings = [
+        {"id": "mail:rule-a:contoso", "title": "Mailbox forwarding", "severity": "high"},
+        {"id": "mail:rule-b:fabrikam", "title": "Mailbox forwarding", "severity": "high"},
+        {"id": "other", "title": "Zzz", "severity": "low"},
+    ]
+    forward = {row["id"]: row for row in _finding_rows(findings, [])}
+    backward = {row["id"]: row for row in _finding_rows(list(reversed(findings)), [])}
+
+    assert set(forward) == {"mail:rule-a:contoso", "mail:rule-b:fabrikam", "other"}
+    # Same ordinal for the same finding whatever order the run listed them in; the ID is carried for display.
+    assert {key: row["n"] for key, row in forward.items()} == {key: row["n"] for key, row in backward.items()}
+    assert forward["mail:rule-a:contoso"]["n"] != forward["mail:rule-b:fabrikam"]["n"]
+    script = _explorer_script()
+    assert "f.title, f.id, f.object" in script, "the finding ID is indexed for search"
+    assert "text: f.id" in script, "the finding ID is shown beside the title"
+
+
+def test_ordinals_past_999_sort_numerically_and_unknown_severity_is_not_info() -> None:
+    from auditex.explorer import _finding_rows
+
+    rows = _finding_rows([{"id": f"f{i:04d}", "title": "Same", "severity": "low"} for i in range(1005)], [])
+    assert rows[998]["n"] == "F-999" and rows[999]["n"] == "F-1000" and rows[1004]["ordinal"] == 1005
+    # Text order is wrong past 999 ("F-1000" sorts before "F-999"), so the number is carried for tie-breaks.
+    assert sorted(row["n"] for row in rows).index("F-1000") < sorted(row["n"] for row in rows).index("F-999")
+    assert [row["ordinal"] for row in rows] == list(range(1, 1006))
+    script = _explorer_script()
+    assert "ordinalOf(a) - ordinalOf(b)" in script and "(a.n < b.n ? -1 : 1)" not in script
+
+    rows = _finding_rows([
+        {"id": "i", "title": "Info", "severity": "info"},
+        {"id": "u1", "title": "No severity"},
+        {"id": "u2", "title": "Odd", "severity": "bogus"},
+    ], [])
+    by_id = {row["id"]: row["severity"] for row in rows}
+    assert by_id == {"i": "info", "u1": "unknown", "u2": "unknown"}
+    assert [row["id"] for row in rows][0] == "i", "unknown sorts after informational"
+    assert "'unknown'" in script.split("var SEVS =", 1)[1].split(";", 1)[0]
+
+
+def test_a_control_with_one_linked_finding_leads_to_it_and_browsing_is_labelled() -> None:
+    from auditex.explorer import _baselines
+
+    alignment = {"frameworks": {"cis": {"title": "CIS", "version": "1", "controls": [
+        {"control_id": "1.1", "title": "One", "status": "fail", "finding_ids": ["f-1"], "open_finding_count": 1},
+        {"control_id": "1.2", "title": "Two", "status": "fail", "finding_ids": ["f-1", "f-2"], "open_finding_count": 2},
+        {"control_id": "1.3", "title": "None", "status": "pass"},
+    ]}}}
+    controls = _baselines(alignment)["frameworks"][0]["controls"]
+    assert [row["finding_ids"] for row in controls] == [["f-1"], ["f-1", "f-2"], []]
+    assert [row["linked"] for row in controls] == [1, 2, 0]
+    script = _explorer_script()
+    assert "'Open finding ' + exact.n" in script and "openFinding(exact)" in script
+    assert "'Browse all ' + f.short + ' findings (" in script, "framework browsing says it is the whole framework"
+    assert "'Search findings for ' + ct.id" in script
+
+
+def test_opening_a_priority_item_scrolls_to_the_row_and_return_restores_search_and_filters() -> None:
+    # The page script is not executed in tests (no browser); the behaviour is pinned in the source.
+    script = _explorer_script()
+    body = script.split("function openFinding(f) {", 1)[1].split("// ----", 1)[0]
+    assert "if (filtered().indexOf(f) < 0) clearFilters();" in body, "filters are cleared only if they hide the row"
+    assert "back: prev" in body and "focusFid: f.id" in body
+    go = script.split("function go(view, extra) {", 1)[1].split("function findingElement", 1)[0]
+    assert "scrollIntoView({ block: 'center' })" in go and "else window.scrollTo(0, 0)" in go
+    assert "go(back.view, { q: back.q, sev: back.sev, area: back.area, fw: back.fw, status: back.status, limit: back.limit })" in script
+    assert "Your earlier search and filters are kept." in script

@@ -53,6 +53,22 @@ main > section > h2 { margin: 0; padding: var(--s3) 0; }
 .register .register { margin: 0; }
 .register .register th, .register .register td { padding: var(--s1) var(--s2); }
 .row-title { font-weight: var(--fw-semibold); }
+.register-findings th[scope="row"], .register-proof th[scope="row"] { font-weight: var(--fw-regular); text-align: left; }
+.register-findings tbody.finding { border-top: var(--rule-w) solid var(--rule); }
+.register-findings .finding-text td, .register-findings .ref-row td { padding-top: var(--s1); padding-bottom: var(--s1); }
+.register-findings .ref-row td:first-child { padding-left: var(--s4); }
+.register-findings .ref-source, .register-actions .refs, .register-proof td, .register-proof th { overflow-wrap: anywhere; }
+.finding-ids { margin: 0; }
+.finding-ids .id { margin-right: var(--s2); }
+.register .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.register-findings th, .register-findings td, .register-actions th, .register-actions td,
+.register-proof th, .register-proof td { min-width: 4rem; }
+/* A long register scrolls inside its own box and keeps its column headings in view above the rows. */
+.register.register-scroll { max-height: 70vh; overflow: auto; }
+.register-scroll > thead > tr > th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.register-groups > .register + .register { margin-top: var(--s3); }
+.unresolved-reason { margin: 0; overflow-wrap: anywhere; }
+@media print { .register.register-scroll { max-height: none; overflow: visible; } .register-scroll > thead > tr > th { position: static; } }
 .id { font-size: var(--fs-caption); line-height: var(--lh-caption); user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
 .refs { list-style: none; margin: 0; padding: 0; }
 .refs li + li { margin-top: var(--s1); }

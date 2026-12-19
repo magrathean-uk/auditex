@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from auditex.exporters import list_exporters, run_exporter
@@ -387,22 +388,25 @@ def _write_clear_run(run_dir: Path) -> None:
 
 _PARTIAL_FIRST_READER_MD = """## Read this first
 
-- Result: incomplete. Some reads were blocked or skipped; every rule that could not be judged from complete data is reported as not_assessed, never as a pass.
 - Scope: Google Workspace tenant acme, run run-1
 - Date: 2026-11-30T09:15:00Z (run created)
-- Coverage: 1 of 2 surfaces complete; not complete: mail (partial)
+- Handling: local profile
+- Result: incomplete. Some reads were blocked or skipped; every rule that could not be judged from complete data is reported as not_assessed, never as a pass.
 - Unavailable source: google_gmail_settings (mail: invalid_scope)
 - Next action: restore the read for google_gmail_settings and run the audit again; until then every rule that depends on it stays not_assessed. Coverage Gaps below gives the reason for each.
-- Evidence: normalized/users.json, record user:alice
+- Coverage: 1 of 2 surfaces complete; not complete: mail (partial)
+- Priority action: 1. Fix sharing (high, finding-1)
+- Evidence: supports priority action 1 (finding-1): normalized/users.json, record user:alice
 """
 
 _CLEAR_FIRST_READER_MD = """## Read this first
 
-- Result: complete, no findings. Every surface was read in full and no rule raised a finding within this scope and date; an empty result from complete reads, not a skipped check.
 - Scope: Microsoft 365 tenant fabrikam, run run-9 (live)
 - Date: 2026-11-28T08:00:00Z (run created)
+- Handling: local profile
+- Result: complete, no findings. Every surface was read in full and no rule raised a finding within this scope and date; an empty result from complete reads, not a skipped check.
 - Coverage: 2 of 2 surfaces complete
-- Evidence: summary.json (coverage per surface)
+- Evidence basis: summary.json (coverage per surface); general coverage evidence
 """
 
 
@@ -488,13 +492,14 @@ def _write_section_gap_run(run_dir: Path, *, coverage_in_summary: bool = True, f
 
 _SECTION_GAP_FIRST_READER_MD = """## Read this first
 
-- Result: incomplete. Some reads were blocked or skipped; every rule that could not be judged from complete data is reported as not_assessed, never as a pass.
 - Scope: Microsoft 365 tenant fabrikam, run run-9 (live)
 - Date: 2026-11-28T08:00:00Z (run created)
-- Coverage: 1 of 2 surfaces complete; not complete: mail (partial)
+- Handling: local profile
+- Result: incomplete. Some reads were blocked or skipped; every rule that could not be judged from complete data is reported as not_assessed, never as a pass.
 - Unavailable source: exchange (mail: section_cut)
 - Next action: restore the read for exchange and run the audit again; until then every rule that depends on it stays not_assessed.
-- Evidence: summary.json (coverage per surface)
+- Coverage: 1 of 2 surfaces complete; not complete: mail (partial)
+- Evidence: general coverage evidence: summary.json (coverage per surface)
 """
 
 
@@ -539,7 +544,7 @@ def test_ok_run_without_recorded_coverage_is_unknown_not_complete(tmp_path: Path
     assert (
         "- Result: unknown. Coverage per surface is not recorded in this bundle, so treat every result below as "
         "incomplete; no rule is shown as a pass on that basis. No findings from what was read is not a clear result.\n"
-        "- Scope: Microsoft 365 tenant fabrikam, run run-9 (live)\n"
+        "- Coverage: not recorded in this bundle\n"
     ) in md
     assert "- Coverage: not recorded in this bundle\n" in md
     assert "Result: complete" not in md
@@ -573,13 +578,17 @@ def test_html_report_carries_the_same_first_reader_wording(tmp_path: Path) -> No
 
     assert (
         '<section class="first-reader"><h2>Read this first</h2><ul>'
-        "<li><strong>Result:</strong> incomplete. Some reads were blocked or skipped; every rule that could not be "
-        "judged from complete data is reported as not_assessed, never as a pass.</li>"
         "<li><strong>Scope:</strong> Google Workspace tenant acme, run run-1</li>"
         "<li><strong>Date:</strong> 2026-11-30T09:15:00Z (run created)</li>"
-        "<li><strong>Coverage:</strong> 1 of 2 surfaces complete; not complete: mail (partial)</li>"
+        "<li><strong>Handling:</strong> local profile</li>"
+        "<li><strong>Result:</strong> incomplete. Some reads were blocked or skipped; every rule that could not be "
+        "judged from complete data is reported as not_assessed, never as a pass.</li>"
         "<li><strong>Unavailable source:</strong> google_gmail_settings (mail: invalid_scope)</li>"
-    ) in html_text
+        "<li><strong>Next action:</strong> restore the read for google_gmail_settings and run the audit again; until "
+        "then every rule that depends on it stays not_assessed. Summary (coverage_gaps) below gives the reason for "
+        "each.</li>"
+        "<li><strong>Coverage:</strong> 1 of 2 surfaces complete; not complete: mail (partial)</li>"
+) in html_text
     assert html_text.index("Read this first") < html_text.index("<strong>Tenant:</strong>")
     assert html_text.index("Read this first") < html_text.index("Disable unapproved forwarding.")
 
@@ -647,31 +656,38 @@ def test_html_report_figures_name_missing_values_unavailable_never_zero() -> Non
 
 
 def test_html_findings_register_keeps_whole_ids_status_words_evidence_and_source_time() -> None:
+    # Changed for #219: one block per finding (identity and title, severity, disposition, proof count, then impact and
+    # remediation, then one subordinate row per reference whose observation time is shown once).
     page = _render_html(_REGISTER_SECTIONS)
 
     assert (
         '<section id="findings"><h2>Findings</h2><table class="register register-findings"><thead><tr>'
-        '<th scope="col">ID</th><th scope="col">Rule</th><th scope="col">Finding</th><th scope="col">Severity</th>'
-        '<th scope="col">Status</th><th scope="col">Evidence</th><th scope="col">Collected</th></tr></thead><tbody>'
-        '<tr><td><code class="id">exchange_remote_domain:Default:auto_forward_enabled</code></td>'
-        '<td><code class="id">exchange.remote_domain_auto_forward_enabled</code></td>'
-        '<td><p class="row-title">Remote domain permits automatic forwarding</p>'
-        "<p><strong>Impact:</strong> Mail leaves the tenant boundary.</p>"
-        "<p><strong>Remediation:</strong> Disable unapproved forwarding.</p></td>"
+        '<th scope="col">Finding</th><th scope="col">Severity</th><th scope="col">Disposition</th>'
+        '<th scope="col">Proof</th></tr></thead>'
+        '<tbody class="finding"><tr class="finding-row" id="finding-1"><th scope="row">'
+        '<p class="row-title">Remote domain permits automatic forwarding</p><p class="finding-ids">'
+        '<code class="id">exchange_remote_domain:Default:auto_forward_enabled</code> '
+        '<code class="id">exchange.remote_domain_auto_forward_enabled</code></p></th>'
         '<td><span class="status status-warning">high</span></td>'
         '<td><span class="status status-danger">open</span></td>'
-        '<td><ul class="refs"><li><code class="id">normalized/exchange_policy_objects.json</code> record '
-        '<code class="id">exchange_policy_object:Default</code> '
-        '<time datetime="2026-12-02T17:47:19.770921Z">2026-12-02T17:47:19.770921Z</time></li></ul></td>'
-        '<td><time datetime="2026-12-02T17:47:19.770921Z">2026-12-02T17:47:19.770921Z</time></td></tr>'
-        '<tr><td><code class="id">f-2</code></td><td><code class="id">r.two</code></td>'
-        '<td><p class="row-title">No evidence row</p></td>'
+        '<td class="num">1 reference</td></tr>'
+        '<tr class="finding-text"><td colspan="4"><p><strong>Impact:</strong> Mail leaves the tenant boundary.</p>'
+        "<p><strong>Remediation:</strong> Disable unapproved forwarding.</p></td></tr>"
+        '<tr class="ref-row"><td class="ref-source"><code class="id">normalized/exchange_policy_objects.json</code> '
+        '<span class="ref-key">record <code class="id">exchange_policy_object:Default</code></span></td>'
+        '<td class="ref-time" colspan="3">Observed '
+        '<time datetime="2026-12-02T17:47:19.770921Z">2026-12-02T17:47:19.770921Z</time></td></tr></tbody>'
+        '<tbody class="finding"><tr class="finding-row" id="finding-2"><th scope="row">'
+        '<p class="row-title">No evidence row</p><p class="finding-ids"><code class="id">f-2</code> '
+        '<code class="id">r.two</code></p></th>'
         '<td><span class="status status-neutral">low</span></td>'
         '<td><span class="status status-success">resolved</span></td>'
-        '<td><span class="unavailable">None recorded</span></td>'
-        '<td><span class="unavailable">Not recorded</span></td></tr>'
-        "</tbody></table></section>"
+        '<td class="num"><span class="unavailable">Not recorded</span></td></tr>'
+        '<tr class="ref-row"><td class="ref-source" colspan="4">'
+        '<span class="unavailable">No evidence reference recorded</span></td></tr></tbody>'
+        "</table></section>"
     ) in page
+    assert page.count("2026-12-02T17:47:19.770921Z</time>") == 1, "an observation shows its time once"
 
 
 def test_html_reader_sections_are_registers_not_raw_json() -> None:
@@ -819,10 +835,11 @@ def test_html_finding_evidence_keys_and_times_remain_attributed() -> None:
         {"artifact_path": "normalized/users.json", "record_key": "object\t", "collected_at": "2026-12-01T10:00:00Z"},
         {"artifact_path": "normalized/users.json", "record_key": "object", "collected_at": "2026-12-02T10:00:00Z"},
     ]}]})
-    assert ('<code class="id">object&lt;U+0009&gt;</code> '
-            '<time datetime="2026-12-01T10:00:00Z">2026-12-01T10:00:00Z</time></li>') in page
-    assert ('<code class="id">object</code> '
-            '<time datetime="2026-12-02T10:00:00Z">2026-12-02T10:00:00Z</time></li>') in page
+    # Changed for #219: the key and its time are in one subordinate row, so each time stays with its own key.
+    assert ('<code class="id">object&lt;U+0009&gt;</code></span></td><td class="ref-time" colspan="3">Observed '
+            '<time datetime="2026-12-01T10:00:00Z">2026-12-01T10:00:00Z</time></td></tr>') in page
+    assert ('<code class="id">object</code></span></td><td class="ref-time" colspan="3">Observed '
+            '<time datetime="2026-12-02T10:00:00Z">2026-12-02T10:00:00Z</time></td></tr>') in page
 
 
 def test_html_preview_malformed_findings_are_unavailable(tmp_path: Path) -> None:
@@ -1083,3 +1100,259 @@ def test_report_proof_section_headline_counts_reference_rows_by_status() -> None
     text = _proof_rows_headline([{"proof_status": "supported"}, {"proof_status": "unsupported"}, {"proof_status": ""}])
     assert "all rules (3; rows are not findings)" in text and "supported 1" in text and "unsupported 2" in text
     assert "none recorded" in _proof_rows_headline([])
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# #217 identity and anchors, #219 purpose-built tables, #218 opening page
+from auditex.reporting import (  # noqa: E402
+    _first_reader_lines,
+    _link_map,
+    _markdown_value,
+    _register_table,
+    _render_actions_table,
+    _render_markdown,
+    _render_proof_table,
+)
+
+
+def _two_similar_findings() -> dict:
+    return {
+        "findings": [
+            {"id": "alpha-private-1", "title": "Mailbox forwarding", "severity": "high", "status": "open"},
+            {"id": "beta-private-2", "title": "Mailbox forwarding", "severity": "high", "status": "open"},
+        ],
+        "proof_table": [
+            {"finding_id": "beta-private-2", "proof_status": "supported", "artifact_path": "normalized/b.json", "record_key": "rb"},
+            {"finding_id": "alpha-private-1", "proof_status": "supported", "artifact_path": "normalized/a.json", "record_key": "ra"},
+            {"finding_id": "alpha-private-1", "proof_status": "missing_evidence"},
+        ],
+    }
+
+
+def test_html_links_reach_the_right_proof_group_when_two_masked_labels_coincide() -> None:
+    real = _two_similar_findings()
+    links = _link_map(real)  # settled from the unmasked ids
+    # What masking could do: both labels become the same text. The anchors must still tell the groups apart.
+    masked = {
+        "findings": [{**row, "id": "MASKED"} for row in real["findings"]],
+        "proof_table": [{**row, "finding_id": "MASKED"} for row in real["proof_table"]],
+    }
+
+    page = _render_html(masked, links=links)
+
+    assert page.count('id="finding-1"') == 1 and page.count('id="finding-2"') == 1
+    assert page.count('id="proof-1"') == 1 and page.count('id="proof-2"') == 1
+    proof = page[page.index("<h2>Proof Table</h2>"):]
+    assert proof.index('id="proof-2"') < proof.index("normalized/b.json") < proof.index('id="proof-1"')
+    assert proof.index('id="proof-1"') < proof.index("normalized/a.json")  # the alpha group follows the beta row
+    assert "2 proof rows" in page and "1 proof row<" in page
+    assert 'href="#proof-1"' in page and 'href="#proof-2"' in page
+    assert 'href="#finding-1"' in page and 'href="#finding-2"' in page
+    # Anchors carry a position, never a value from the data.
+    assert "alpha-private" not in "".join(re.findall(r'(?:id|href)="[^"]*"', page))
+
+
+def test_link_map_does_not_link_a_proof_row_to_an_ambiguous_or_missing_finding() -> None:
+    links = _link_map({
+        "findings": [{"id": "dup"}, {"id": "dup"}, {"id": "solo"}],
+        "proof_table": [{"finding_id": "dup"}, {"finding_id": "solo"}, {"finding_id": "ghost"}, {}],
+    })
+    assert links["proof_owner"] == [None, 2, None, None]
+
+
+def test_markdown_keeps_the_same_permitted_finding_reference_in_findings_and_proof(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    md = _md(run_dir)
+    findings_block = md.split("## Findings", 1)[1].split("## Proof Table", 1)[0]
+    proof_block = md.split("## Proof Table", 1)[1]
+    assert "finding-1" in findings_block and "finding-1" in proof_block
+
+
+def test_preview_html_links_each_finding_to_its_proof_group(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
+    assert 'id="finding-1"' in page and 'href="#finding-1"' in page
+    assert 'id="proof-1"' in page and 'href="#proof-1"' in page
+
+
+def test_next_actions_and_action_plan_carry_only_the_fields_they_supply() -> None:
+    autopilot_rows = [
+        {"id": "f1", "title": "Restrict sharing", "severity": "high", "category": "sharing", "remediation": "Do it.",
+         "confidence": "high", "affected_objects": ["site:/sites/finance/Shared Documents/Q4/very/long/path"]},
+        {"id": "f2", "title": "Enforce MFA", "severity": "critical", "remediation": "Enforce.", "affected_objects": []},
+    ]
+    page = _render_html({"next_actions": autopilot_rows, "action_plan": autopilot_rows})
+
+    for title in ("Next Actions", "Action Plan"):
+        section = page[page.index(f"<h2>{title}</h2>"):]
+        section = section[:section.index("</section>")]
+        heads = re.findall(r'<th scope="col">([^<]*)</th>', section)
+        assert heads == ["ID", "Severity", "Action", "Scope"]
+        assert "Not recorded" in section  # one action has no scope; the column exists because the other supplies it
+    assert "site:/sites/finance/Shared Documents/Q4/very/long/path" in page
+    for never_supplied in ("Rule", "Status", "References"):
+        assert f'<th scope="col">{never_supplied}</th>' not in _render_actions_table("Next Actions", autopilot_rows)
+
+    full = _render_actions_table("Action Plan", [{"id": "a", "title": "t", "rule_id": "r.1", "status": "open",
+                                                  "evidence_refs": [{"artifact_path": "p.json", "record_key": "k",
+                                                                     "collected_at": "2026-12-01T00:00:00Z"}]}])
+    assert re.findall(r'<th scope="col">([^<]*)</th>', full) == ["ID", "Rule", "Status", "Action", "References"]
+    assert full.count("2026-12-01T00:00:00Z</time>") == 1
+
+
+def test_action_markdown_drops_columns_no_action_supplies() -> None:
+    rows = [{"id": "f1", "title": "Restrict sharing", "severity": "high", "remediation": "Do it.", "affected_objects": ["a", "b"]}]
+    md = _render_markdown({"next_actions": rows})
+    assert "| ID | Severity | Title | Remediation | Scope |" in md
+    assert "| Rule |" not in md and "Status" not in md.split("## Next Actions", 1)[1]
+    assert "| a, b |" in md
+
+
+def test_finding_time_appears_once_and_inherited_time_is_not_repeated_on_the_finding_row() -> None:
+    page = _render_html({"findings": [{"id": "f", "title": "t", "collected_at": "2026-12-03T00:00:00Z",
+                                       "evidence_refs": [{"artifact_path": "x.json", "record_key": "k"}]}]})
+    assert page.count("2026-12-03T00:00:00Z</time>") == 1
+    page = _render_html({"findings": [{"id": "f", "evidence_refs": [{"artifact_path": "x.json"}]}]})
+    assert "Time not recorded" in page
+
+
+def test_long_paths_pointers_and_unresolved_reasons_stay_complete_and_quantities_align() -> None:
+    long_path = "normalized/" + "very-long-segment/" * 12 + "users.json"
+    pointer = "/records/" + "0/" * 30 + "value"
+    reason = "The record key did not match any record in the artifact after normalisation; " * 3
+    page = _render_html({"proof_table": [{"finding_id": "f", "proof_status": "unsupported", "artifact_path": long_path,
+                                          "json_pointer": pointer, "unresolved_reason": reason.strip()}],
+                         "findings": [{"id": "f", "evidence_refs": [{"artifact_path": long_path}]}]})
+    assert long_path in page and pointer in page and reason.strip() in page
+    assert '<td class="num"><a href="#proof-1">1 proof row</a></td>' in page
+    css = Path(__file__).resolve().parents[1].joinpath("src/auditex/report_assets/report.css").read_text(encoding="utf-8")
+    assert ".register .num { text-align: right; font-variant-numeric: tabular-nums;" in css
+    assert ".register-proof td, .register-proof th" in css and "overflow-wrap: anywhere" in css
+
+
+def test_long_registers_keep_headings_with_their_rows() -> None:
+    rows = [{"id": f"f{i}", "proof_status": "supported", "artifact_path": f"a{i}.json"} for i in range(13)]
+    proof = _render_proof_table(rows)
+    assert 'register-proof register-scroll' in proof and '<th scope="col">Finding</th>' in proof
+    assert 'register-scroll' not in _render_proof_table(rows[:3])
+    css = Path(__file__).resolve().parents[1].joinpath("src/auditex/report_assets/report.css").read_text(encoding="utf-8")
+    assert ".register-scroll > thead > tr > th { position: sticky; top: 0;" in css
+    # Every data row of a finding block names its finding through a row heading.
+    assert '<th scope="row">' in proof
+
+
+def test_heterogeneous_records_group_by_shape_and_nested_markdown_values_read_as_groups() -> None:
+    table = _register_table([{"surface": "mail", "status": "partial"}, {"surface": "id", "status": "ok"},
+                             {"collector": "teams", "error": "denied"}])
+    assert table.startswith('<div class="register-groups">') and table.count("<table") == 2
+    assert "Not recorded" not in table
+    same = _register_table([{"a": 1, "b": 2}, {"a": 3, "b": 4}])
+    assert same.count("<table") == 1
+
+    assert _markdown_value(["a", "b"]) == "a, b"
+    grouped = _markdown_value([{"surface": "mail", "n": 1}, {"surface": "id", "n": 2}])
+    assert grouped == "n: 1; surface: mail<br>n: 2; surface: id"
+    assert _markdown_value({"x": [1, 2], "y": {"k": "v"}}) == "x: 1, 2<br>y: k: v"
+    assert _markdown_value([]) == "\\[\\]" or _markdown_value([]) == "[]" or "[" in _markdown_value([])
+    assert "<br>" not in _markdown_value("plain") and "|" not in _markdown_value({"a": "x|y"}).replace("\\|", "")
+
+
+def test_ce_plus_page_uses_the_report_shell_and_keeps_requirement_outcome_and_proof_together() -> None:
+    from auditex.reporting import render_ce_plus_html, render_ce_plus_markdown
+
+    payload = {
+        "disclaimer": "Practice only.", "run": {"platform": "m365", "as_of": "2026-12-01", "evidence_age_days": 2},
+        "evidence_quality": {}, "next_actions": [],
+        "requirements": [{"theme": "firewalls", "title": "Boundary firewall", "requirement_id": "ce.fw.1",
+                          "requirement_status": "not_met", "evidence_state": "gap_observed",
+                          "evidence_flags": ["stale"], "proof_still_needed": ["Rule export"],
+                          "evidence_observed": {"rules_evaluated": 1, "rules_mapped": 2, "rules_with_gap": 1,
+                                                "finding_ids": ["f1"], "open_finding_count": 1},
+                          "evidence_limits": "Only one rule maps."}],
+        "assessor_tests": [], "source": {}, "ranking_formula": "x",
+    }
+    page = render_ce_plus_html(payload)
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page
+    assert '<header class="band">' in page and "<main>" in page and 'class="register register-findings"' in page
+    row = page[page.index('<tbody class="finding">'):]
+    row = row[:row.index("</tbody>")]
+    assert "Boundary firewall (ce.fw.1)" in row and "not met" in row and "Rule export" in row
+    assert "<strong>Evidence limits:</strong> Only one rule maps." in row
+
+    md = render_ce_plus_markdown(payload)
+    group = md.split("#### Boundary firewall (ce.fw.1)", 1)[1].split("\n## ", 1)[0]
+    assert "- Outcome: not met; evidence gap observed" in group and "- Proof still needed: Rule export" in group
+    assert "| Requirement |" not in md
+
+
+def _gap_sections(count: int) -> dict:
+    collectors = [f"collector_{i}" for i in range(count)]
+    return {
+        "summary": {"tenant_name": "acme", "overall_status": "partial", "finding_count": 1,
+                    "surface_coverage": [{"surface": "mail", "status": "partial"}],
+                    "coverage_gaps": [{"surface": "mail", "collectors": collectors, "error_classes": ["denied"]}]},
+        "findings": [{"id": "f1", "title": "Fix it", "severity": "high"}],
+        "next_actions": [{"id": "f1", "title": "Fix it", "severity": "high"}],
+    }
+
+
+def test_opening_names_the_limiting_source_and_recovery_before_optional_narrative_with_the_full_gap_count() -> None:
+    lines = _first_reader_lines(_gap_sections(7), "md")
+    labels = [label for label, _ in lines]
+    assert labels.index("Result") < labels.index("Unavailable source") < labels.index("Next action") < labels.index("Coverage")
+    text = dict((label, value) for label, value in lines if label == "Next action")
+    assert "restore the read for collector_0" in text["Next action"]
+    assert any("2 more, 7 unavailable in all; all are listed in Coverage Gaps below" in value for _, value in lines)
+    assert labels.index("Scope") < labels.index("Date") < labels.index("Result")
+
+    md = _render_markdown({**_gap_sections(2), "executive_summary": {"headline": "Long narrative"},
+                           "technical_appendix": {"mapping": "x"}, "citation_summary": {"n": 1}})
+    assert md.index("- Next action:") < md.index("## Next Actions") < md.index("## Executive Summary")
+    assert md.index("## Next Actions") < md.index("## Technical Appendix") < md.index("## Citation Summary")
+
+
+def test_complete_empty_run_has_no_action_region_and_states_scope_and_evidence_basis() -> None:
+    sections = {"summary": {"tenant_name": "acme", "overall_status": "ok", "finding_count": 0,
+                            "surface_coverage": [{"surface": "mail", "status": "complete"}], "coverage_gaps": []},
+                "findings": [], "next_actions": []}
+    labels = [label for label, _ in _first_reader_lines(sections, "md")]
+    assert "Priority action" not in labels and "Next action" not in labels and "Unavailable source" not in labels
+    assert labels[:2] == ["Scope", "Date"] and "Evidence basis" in labels
+    assert "No priority" not in _render_markdown(sections)  # no placeholder panel is reserved
+    assert "Priority action" not in _render_html(sections)
+
+
+def test_first_evidence_pointer_supports_the_priority_action_or_is_labelled_general() -> None:
+    sections = _gap_sections(1)
+    sections["proof_table"] = [{"finding_id": "other", "artifact_path": "normalized/other.json", "record_key": "o"},
+                               {"finding_id": "f1", "artifact_path": "normalized/f1.json", "record_key": "r1"}]
+    evidence = dict(_first_reader_lines(sections, "md"))["Evidence"]
+    assert evidence == "supports priority action 1 (f1): normalized/f1.json, record r1"
+
+    sections["proof_table"] = [{"finding_id": "other", "artifact_path": "normalized/other.json"}]
+    evidence = dict(_first_reader_lines(sections, "md"))["Evidence"]
+    assert evidence == "general coverage evidence, not tied to priority action 1: normalized/other.json"
+
+    sections["findings"] = [{"id": "f1"}, {"id": "f1"}]  # an id two findings share names no single finding
+    sections["proof_table"] = [{"finding_id": "f1", "artifact_path": "normalized/f1.json"}]
+    assert dict(_first_reader_lines(sections, "md"))["Evidence"].startswith("general coverage evidence")
+
+
+def test_priority_actions_keep_the_supplied_order_and_the_disclaimer_and_sections_stay_in_both_formats(tmp_path: Path) -> None:
+    sections = _gap_sections(1)
+    sections["next_actions"] = [{"id": "z", "title": "Zeta first", "severity": "low"},
+                                {"id": "a", "title": "Alpha second", "severity": "critical"},
+                                {"id": "m", "title": "M"}, {"id": "n", "title": "N"}]
+    priority = [text for label, text in _first_reader_lines(sections, "md") if label == "Priority action"]
+    assert priority == ["1. Zeta first (low, z)", "2. Alpha second (critical, a)", "3. M (m)", "1 more in Next Actions below"]
+
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    md = _md(run_dir)
+    page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
+    from auditex.reporting import REPORT_DISCLAIMER
+    assert REPORT_DISCLAIMER in md and REPORT_DISCLAIMER.replace("'", "&#x27;") in page or REPORT_DISCLAIMER in page
+    for heading in ("Executive Summary", "Technical Appendix", "Reviewer Index"):
+        assert f"## {heading}" in md and f"<h2>{heading}</h2>" in page

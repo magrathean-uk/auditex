@@ -37,9 +37,10 @@
   var ROOT = document.getElementById('ax-root');
   var MAIN = document.getElementById('ax-main');
   var RUNS = RAW.runs || [];
-  var SEVS = ['critical', 'high', 'medium', 'low', 'info'];
+  var SEVS = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
   var SEV_LABEL = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info', clean: 'Clean', unknown: 'Unknown' };
   var SEV_LEVEL = { critical: 4, high: 3, medium: 2, low: 1, info: 0, clean: 0, unknown: 0 };
+  var VIEW_TITLE = { overview: 'Overview', findings: 'Findings', paths: 'Attack paths', detection: 'Detection', baselines: 'Baselines', access: 'Access', compare: 'Compare' };
   var VIEWS = ['overview', 'findings', 'paths', 'detection', 'baselines', 'access', 'compare'];
   var FW_ORDER = ['cis_m365_v7', 'cisa_scuba', 'ms_secure_score', 'ms_zero_trust', 'mcsb', 'cyber_essentials', 'nist_800_53', 'iso_27001', 'mitre_attack', 'soc2', 'nis2', 'dora', 'google_workspace_baseline', 'cis_m365_v3'];
   var FW_LABEL = { cis_m365_v7: 'CIS M365 v7', cisa_scuba: 'CISA SCuBA', ms_secure_score: 'Secure Score', ms_zero_trust: 'Zero Trust', mcsb: 'MCSB', cyber_essentials: 'Cyber Essentials', nist_800_53: 'NIST 800-53', iso_27001: 'ISO 27001', mitre_attack: 'MITRE ATT&CK', soc2: 'SOC 2', nis2: 'NIS2', dora: 'DORA', google_workspace_baseline: 'Google Workspace', cis_m365_v3: 'CIS M365 v3 (legacy)' };
@@ -98,7 +99,7 @@
     view: VIEWS.indexOf(param('view')) >= 0 ? param('view') : 'overview',
     theme: param('theme') === 'dark' || param('theme') === 'light' ? param('theme') : (media('(prefers-color-scheme: dark)') ? 'dark' : 'light'),
     q: '', sev: [], area: '', fw: '', status: '', limit: 20, expanded: {}, openPaths: {}, hop: {}, foot: '', fwOpen: {},
-    printing: false, narrow: false, tableWide: false, compact: false, justOpened: null
+    printing: false, narrow: false, tableWide: false, compact: false, justOpened: null, back: null, focusFid: null
   };
 
   // ------------------------------------------------------------------ DOM helpers
@@ -224,6 +225,7 @@
   }
 
   // ------------------------------------------------------------------ run model
+  function ordinalOf(f) { return typeof f.ordinal === 'number' ? f.ordinal : (parseInt(String(f.n || '').replace(/\D/g, ''), 10) || 0); }
   function fwRank(k) { var i = FW_ORDER.indexOf(k); return i < 0 ? 999 : i; }
   var cache = {};
   function R() { return RUNS[S.run] || {}; }
@@ -238,7 +240,7 @@
       Object.keys(fm).forEach(function (k) { (fm[k] || []).forEach(function (id) { tags.push({ fw: k, label: FW_LABEL[k] || k, id: String(id) }); fwKeys[k] = true; }); });
       tags.sort(function (a, b) { return fwRank(a.fw) - fwRank(b.fw) || (a.fw < b.fw ? -1 : a.fw > b.fw ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
       f._tags = tags;
-      f._hay = [f.title, f.object, f.rule_id, f.area_label, f.n, (f.affected_objects || []).join(' '), tags.map(function (t) { return t.id; }).join(' ')].join(' ').toLowerCase();
+      f._hay = [f.title, f.id, f.object, f.rule_id, f.area_label, f.n, (f.affected_objects || []).join(' '), tags.map(function (t) { return t.id; }).join(' ')].join(' ').toLowerCase();
     });
     var areaCounts = {};
     findings.forEach(function (f) { areaCounts[f.area] = (areaCounts[f.area] || 0) + 1; });
@@ -351,10 +353,18 @@
   // ------------------------------------------------------------------ navigation
   function go(view, extra) {
     if (extra) Object.keys(extra).forEach(function (k) { S[k] = extra[k]; });
+    if (!extra || !('back' in extra)) S.back = null;
     S.view = view;
     renderAll(true);
-    try { window.scrollTo(0, 0); } catch (e) { /* ignore */ }
+    var target = S.focusFid ? findingElement(S.focusFid) : null;
+    S.focusFid = null;
+    try { if (target) target.scrollIntoView({ block: 'center' }); else window.scrollTo(0, 0); } catch (e) { /* ignore */ }
     try { MAIN.focus({ preventScroll: true }); } catch (e) { MAIN.focus(); }
+  }
+  function findingElement(id) {
+    var cards = document.querySelectorAll('[data-fid]');
+    for (var i = 0; i < cards.length; i++) if (cards[i].getAttribute('data-fid') === id) return cards[i];
+    return null;
   }
   function clearFilters() { S.q = ''; S.sev = []; S.area = ''; S.fw = ''; S.status = ''; S.limit = 20; }
 
@@ -393,11 +403,11 @@
     var segs = h('div', { 'class': 'ax-stack', role: 'img', 'aria-label': SEVS.filter(function (k) { return counts[k]; }).map(function (k) { return counts[k] + ' ' + SEV_LABEL[k]; }).join(', ') || 'No findings', style: 'height:12px' });
     SEVS.forEach(function (k) {
       if (!counts[k]) return;
-      segs.appendChild(h('span', { style: 'width:' + pct(counts[k], total) + ';border-color:var(--sev-' + k + ');background:' + (k === 'info' ? 'transparent' : 'var(--sev-' + k + ')') }));
+      segs.appendChild(h('span', { style: 'width:' + pct(counts[k], total) + ';border-color:var(--sev-' + k + ');background:' + (k === 'info' || k === 'unknown' ? 'transparent' : 'var(--sev-' + k + ')') + (k === 'unknown' ? ';border-style:dashed' : '') }));
     });
     if (!total) segs.appendChild(h('span', { style: 'flex:1;border:1px dashed var(--color-divider)' }));
     var legend = h('ul', { 'class': 'ax-row', style: 'gap:4px 12px;font-size:12.5px' });
-    SEVS.forEach(function (k) { legend.appendChild(h('li', null, h('strong', { style: 'font-weight:600', text: String(counts[k] || 0) }), ' ', h('span', { 'class': 'ax-muted', text: SEV_LABEL[k] }))); });
+    SEVS.forEach(function (k) { if (k === 'unknown' && !counts[k]) return; legend.appendChild(h('li', null, h('strong', { style: 'font-weight:600', text: String(counts[k] || 0) }), ' ', h('span', { 'class': 'ax-muted', text: SEV_LABEL[k] }))); });
     var stats = h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr))' },
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Open findings' }),
         h('span', { 'class': 'big' }, String(r.open_count || 0), r.accepted_count ? h('span', { 'class': 'u body', text: ' + ' + r.accepted_count + ' accepted' }) : null), segs, legend),
@@ -410,7 +420,7 @@
         h('span', { 'class': 'note', text: 'validation.json (schema checks) · ' + integrityNote(r) })));
 
     var open = m.findings.filter(function (f) { return f.status === 'open'; });
-    var fix = open.slice().sort(function (a, b) { return SEVS.indexOf(a.severity) - SEVS.indexOf(b.severity) || proofRank(a) - proofRank(b) || (a.n < b.n ? -1 : 1); }).slice(0, 5);
+    var fix = open.slice().sort(function (a, b) { return SEVS.indexOf(a.severity) - SEVS.indexOf(b.severity) || proofRank(a) - proofRank(b) || ordinalOf(a) - ordinalOf(b); }).slice(0, 5);
     var caveat = cov.verified < cov.all ? 'Only ' + cov.verified + ' of ' + cov.all + ' collectors ran.' : 'All ' + cov.all + ' collectors ran.';
     var fixSec = bp('section', '', { 'aria-labelledby': 'h-fixfirst', style: 'display:flex;flex-direction:column' },
       h('div', { style: 'padding:14px 16px 8px' }, h('h2', { id: 'h-fixfirst', 'class': 'ax-h2', text: 'Fix first' }), h('p', { 'class': 'ax-muted', style: 'font-size:13px', text: 'Highest severity, strongest evidence, open.' })));
@@ -454,10 +464,13 @@
   }
 
   function openFinding(f) {
-    var idx = M().findings.indexOf(f);
+    // Keep the reader's search and filters: they are cleared only when they would hide the chosen row, and the
+    // previous state is kept so the way back restores it.
+    var prev = { view: S.view, q: S.q, sev: S.sev.slice(), area: S.area, fw: S.fw, status: S.status, limit: S.limit };
     var ex = {}; ex[f.id] = true;
-    clearFilters();
-    go('findings', { expanded: ex, limit: Math.max(20, Math.ceil((idx + 1) / 20) * 20), justOpened: f.id });
+    if (filtered().indexOf(f) < 0) clearFilters();
+    var idx = filtered().indexOf(f);
+    go('findings', { expanded: ex, limit: Math.max(S.limit, Math.ceil((idx + 1) / 20) * 20), justOpened: f.id, focusFid: f.id, back: prev });
   }
 
   // ------------------------------------------------------------------ findings
@@ -476,7 +489,7 @@
       h('span', { style: 'flex:none;width:96px;display:flex' }, sevBadge(f.severity)),
       h('span', { 'class': 'ax-col', style: 'gap:3px;flex:1 1 260px;min-width:0' },
         h('span', { id: titleId, 'class': 'ax-card-title', text: f.title }),
-        h('span', { 'class': 'ax-card-meta' }, h('span', { 'class': 'ax-mono', style: 'font-size:12px', text: f.n }), h('span', { text: f.area_label }), f.object ? h('span', { 'class': 'ax-mono ax-break', style: 'font-size:12px;color:var(--color-text)', text: f.object }) : null)),
+        h('span', { 'class': 'ax-card-meta' }, h('span', { 'class': 'ax-mono', style: 'font-size:12px', title: 'Local reference on this page; the finding ID below does not change between runs', text: f.n }), f.id ? h('span', { 'class': 'ax-mono ax-break', style: 'font-size:12px', text: f.id }) : null, h('span', { text: f.area_label }), f.object ? h('span', { 'class': 'ax-mono ax-break', style: 'font-size:12px;color:var(--color-text)', text: f.object }) : null)),
       h('span', { 'class': 'ax-row', style: 'gap:8px;flex:none;margin-left:auto' },
         f.status === 'accepted' ? pill('accepted') : null, pill(f.proof || 'missing'),
         icon('chevron-down', 18, { cls: 'ax-chev' + (open ? ' open' : '') })));
@@ -517,6 +530,14 @@
   function viewFindings(sec) {
     var r = R(), m = M(), total = m.findings.length, cov = r.coverage || { verified: 0, all: 0 };
     sec.className = 'ax-view gap-18';
+    if (S.back) {
+      var back = S.back;
+      sec.appendChild(h('p', { 'class': 'ax-row', style: 'gap:10px;font-size:13px' },
+        h('button', { type: 'button', 'class': 'btn btn-secondary', onclick: function () {
+          go(back.view, { q: back.q, sev: back.sev, area: back.area, fw: back.fw, status: back.status, limit: back.limit });
+        } }, 'Back to ' + (VIEW_TITLE[back.view] || back.view)),
+        h('span', { 'class': 'ax-muted', text: 'Your earlier search and filters are kept.' })));
+    }
     add(sec, [vhead('h-findings', 'Findings', plural(total, 'finding'), 'Sorted by severity. Each finding shows the evidence it cites; its proof label says whether those references resolved.')]);
     var nv = r.nv_areas || [];
     if (nv.length) {
@@ -547,6 +568,7 @@
     var chips = h('div', { role: 'group', 'aria-label': 'Filter by severity', 'class': 'ax-row', style: 'gap:6px' });
     var chipEls = {};
     SEVS.forEach(function (sv) {
+      if (sv === 'unknown' && !counts[sv]) return;
       var bars = h('span', { 'class': 'bars', 'aria-hidden': 'true' });
       for (var i = 0; i < 4; i++) bars.appendChild(h('i', { 'class': i < SEV_LEVEL[sv] ? 'on' : null, style: 'height:' + (3 + i * 2) + 'px' }));
       var c = h('button', { type: 'button', 'class': 'ax-chip sevchip sev-' + sv, 'aria-pressed': 'false', disabled: counts[sv] ? null : true }, bars, SEV_LABEL[sv], h('span', { 'class': 'cnt', text: String(counts[sv] || 0) }));
@@ -580,7 +602,7 @@
     sec.appendChild(filters);
     sec.appendChild(list);
     function refresh(focusFinding) {
-      SEVS.forEach(function (sv) { chipEls[sv].setAttribute('aria-pressed', S.sev.indexOf(sv) >= 0 ? 'true' : 'false'); });
+      SEVS.forEach(function (sv) { if (chipEls[sv]) chipEls[sv].setAttribute('aria-pressed', S.sev.indexOf(sv) >= 0 ? 'true' : 'false'); });
       var rows = filtered();
       var limited = S.printing ? rows : rows.slice(0, S.limit);
       live.textContent = 'Showing ' + limited.length + ' of ' + total + ' findings'
@@ -816,7 +838,18 @@
       if (open) {
         var ul = h('ul');
         f.controls.forEach(function (ct) {
-          var link = ct.linked > 0 ? h('button', { type: 'button', 'class': 'btn btn-ghost', style: 'font-size:13px;padding:2px 4px', onclick: function () { clearFilters(); go('findings', { fw: m.fwKeys[f.key] ? f.key : '', q: m.fwKeys[f.key] ? '' : ct.id, limit: 20 }); } }, plural(ct.linked, 'finding') + ' →') : h('span', { 'class': 'ax-muted', text: '—' });
+          var exact = (ct.finding_ids || []).length === 1 && ct.linked === 1 ? m.findings.filter(function (x) { return x.id === ct.finding_ids[0]; })[0] : null;
+          var link;
+          if (exact) {
+            link = h('button', { type: 'button', 'class': 'btn btn-ghost', style: 'font-size:13px;padding:2px 4px', onclick: function () { openFinding(exact); } }, 'Open finding ' + exact.n + ' →');
+          } else if (ct.linked > 0) {
+            // Only framework browsing is possible here, and the label says so rather than implying a filter by control.
+            var inFw = !!m.fwKeys[f.key];
+            link = h('button', { type: 'button', 'class': 'btn btn-ghost', style: 'font-size:13px;padding:2px 4px', onclick: function () { clearFilters(); go('findings', { fw: inFw ? f.key : '', q: inFw ? '' : ct.id, limit: 20 }); } },
+              (inFw ? 'Browse all ' + f.short + ' findings (' + plural(ct.linked, 'finding') + ' linked here) →' : 'Search findings for ' + ct.id + ' (' + plural(ct.linked, 'finding') + ' linked) →'));
+          } else {
+            link = h('span', { 'class': 'ax-muted', text: '—' });
+          }
           ul.appendChild(h('li', { 'class': 'ax-ctrl ax-rule' },
             h('span', { 'class': 'ax-mono', style: 'flex:0 0 150px;font-size:12.5px;padding-top:2px;word-break:break-all', text: ct.id }),
             h('span', { 'class': 'ax-col', style: 'flex:1 1 300px;gap:2px;font-size:13.5px' }, h('span', { text: ct.title }), ct.note ? h('span', { 'class': 'ax-muted', style: 'font-size:12px', text: ct.note }) : null),

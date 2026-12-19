@@ -26,6 +26,7 @@
   --sev-medium: var(--info);
   --sev-low: var(--text-2);
   --sev-info: var(--text-2);
+  --sev-unknown: var(--text-2);
   --ok: var(--success);
   --on-sev: var(--bg);
   --hdr-bg: var(--sign-in-ground);
