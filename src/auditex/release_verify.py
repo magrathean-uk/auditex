@@ -37,6 +37,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import urllib.parse
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
@@ -775,7 +776,7 @@ def _payload(checks: list[dict[str, Any]], artefacts: list[str], versions: set[s
 _LABEL = {VERIFIED: "verified", PARTIAL: "partial", MISMATCH: "MISMATCH", NOT_CHECKED: "not checked"}
 
 
-def render_text(payload: dict[str, Any]) -> str:
+def render_text(payload: dict[str, Any], width: int | None = None) -> str:
     headline = {VERIFIED: "VERIFIED", MISMATCH: "MISMATCH", NOT_CHECKED: "COULD NOT CHECK"}[payload["status"]]
     hashes = [row["status"] for row in payload["checks"] if row["check"] == "sha256"]
     if payload["status"] == NOT_CHECKED:
@@ -786,7 +787,33 @@ def render_text(payload: dict[str, Any]) -> str:
         elif not payload["authenticated"] and hashes and set(hashes) <= {PARTIAL, VERIFIED}:
             headline = "CONSISTENT, NOT AUTHENTICATED"
     lines = [f"auditex verify: {headline} (exit {payload['exit_code']})"]
-    width = max((len(row["subject"]) for row in payload["checks"]), default=0)
+    columns = _terminal_columns() if width is None else max(40, width)
+    # One long subject must not pad every row: the subject column is capped, and a subject that does not fit is
+    # printed whole on its own line with the status and detail on the line below it.
+    subject_width = min(max((len(row["subject"]) for row in payload["checks"]), default=0), max(16, columns // 3))
     for row in payload["checks"]:
-        lines.append(f"  {row['check']:<12} {row['subject']:<{width}}  {_LABEL[row['status']]:<11}  {row['detail']}")
+        label = _LABEL[row["status"]]
+        subject = row["subject"]
+        if len(subject) <= subject_width:
+            head = f"  {row['check']:<12} {subject:<{subject_width}}  {label:<11}  "
+            if len(head) + len(row["detail"]) <= columns:
+                lines.append(f"{head}{row['detail']}".rstrip())
+                continue
+            lines.append(f"  {row['check']:<12} {subject}")
+        else:
+            lines.append(f"  {row['check']:<12} {subject}")
+        tail = f"      {label}"
+        wrapped = textwrap.wrap(
+            str(row["detail"]), width=columns, initial_indent=f"{tail}  ", subsequent_indent="        ",
+            break_long_words=False, break_on_hyphens=False,
+        ) if row["detail"] else [tail]
+        lines.extend(wrapped)
     return "\n".join(lines) + "\n"
+
+
+def _terminal_columns() -> int:
+    try:
+        columns = int(os.environ.get("COLUMNS", ""))
+    except ValueError:
+        columns = 0
+    return max(40, columns or shutil.get_terminal_size(fallback=(80, 24)).columns)

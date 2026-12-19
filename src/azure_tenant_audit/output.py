@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 import stat
 import time
+import unicodedata
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1118,6 +1120,7 @@ class AuditWriter:
 
         lines = [
             "# Audit Summary",
+            *summary_outcome_lines(self._manifest, coverage_gaps, self.summary.get("collectors", [])),
             f"- Run ID: {self.run_id}",
             f"- Tenant: {self._manifest['tenant_name']}",
             f"- Mode: {self._manifest['mode']}",
@@ -1128,14 +1131,16 @@ class AuditWriter:
         lines.extend(["", "| Collector | Status | Items | Details |", "| --- | --- | --- | --- |"])
         for row in self.summary.get("collectors", []):
             lines.append(
-                f"| {row.get('name')} | {row.get('status')} | {row.get('item_count', 0)} | {row.get('message', '')} |"
+                f"| {summary_cell(row.get('name'))} | {summary_cell(row.get('status'))} | {row.get('item_count', 0)} "
+                f"| {summary_cell(row.get('message', ''))} |"
             )
         if coverage_gaps:
             lines.extend(["", "## Coverage Gaps", ""])
             for gap in coverage_gaps:
                 error_classes = ", ".join(gap.get("error_classes") or [])
                 detail = f" ({error_classes})" if error_classes else ""
-                lines.append(f"- {gap.get('severity')}: {gap.get('message')}{detail}")
+                lines.append(f"- {summary_cell(gap.get('severity'))}: {summary_cell(gap.get('message'))}"
+                             f"{summary_cell(detail) if detail else ''}")
         self._write_text_atomic(summary_md_path, "\n".join(lines))
         self._record_artifact(summary_md_path)
 
@@ -1155,6 +1160,64 @@ class AuditWriter:
                     "contract_issue_count": self._manifest.get("contract_issue_count"),
                 },
             )
+
+
+_SUMMARY_SPECIAL = re.compile(r"\\(?=[!-/:-@\[-`{-~])|[\[\]|]")
+_SUMMARY_ENTITY = re.compile(r"&(?=#?[A-Za-z0-9]+;)")
+SUMMARY_GAP_LIMIT = 5
+
+
+def summary_cell(value: Any) -> str:
+    """One line of literal Markdown for a table cell or list item.
+
+    The engine never imports the product layer, so this mirrors ``auditex.reporting.markdown_inline``: controls and
+    line breaks become visible ``<U+XXXX>`` marks, brackets and the cell separator are escaped, ``<`` is an entity.
+    """
+    text = "" if value is None else str(value)
+
+    def visible(char: str) -> str:
+        codepoint = ord(char)
+        if (unicodedata.category(char) in {"Cc", "Cf", "Zl", "Zp"} or codepoint in {0x115F, 0x3164}
+                or 0xFE00 <= codepoint <= 0xFE0F or 0xE0100 <= codepoint <= 0xE01EF):
+            return f"<U+{codepoint:04X}>"
+        return char
+
+    shown = "".join(visible(char) for char in text.replace("<U+", "<U+003C>U+"))
+    escaped = _SUMMARY_ENTITY.sub("&amp;", _SUMMARY_SPECIAL.sub(lambda match: "\\" + match[0], shown.strip()))
+    return escaped.replace("<", "&lt;")
+
+
+def summary_outcome_lines(manifest: dict[str, Any], coverage_gaps: Any, collectors: Any) -> list[str]:
+    """The lines that open summary.md: the recorded outcome, contract result, evidence date and the main gaps.
+
+    A missing status stays "not recorded"; a status is never inferred from the absence of problems."""
+    status = manifest.get("overall_status")
+    contract = manifest.get("contract_status")
+    gaps = [gap for gap in coverage_gaps if isinstance(gap, dict)] if isinstance(coverage_gaps, list) else []
+    if contract == "invalid":
+        outcome = "INVALID - the bundle failed its contract validation; it is not a usable audit"
+    elif status == "ok":
+        outcome = "Complete" if contract == "valid" else "Complete (contract result not recorded)"
+    elif status == "partial":
+        outcome = "PARTIAL - some coverage is missing; see the gaps below"
+    else:
+        outcome = "Status not recorded"
+    issues = manifest.get("contract_issue_count")
+    contract_text = {"valid": "valid", "invalid": "invalid"}.get(str(contract), "not recorded")
+    if contract == "invalid" and isinstance(issues, int):
+        contract_text = f"invalid ({issues} issue{'' if issues == 1 else 's'}; see validation.json)"
+    evidence = manifest.get("as_of") or manifest.get("created_utc")
+    lines = [
+        f"- Outcome: {summary_cell(outcome)}",
+        f"- Contract: {summary_cell(contract_text)}",
+        f"- Evidence date: {summary_cell(evidence) if evidence else 'not recorded'}",
+        f"- Coverage gaps: {len(gaps)}",
+    ]
+    for gap in gaps[:SUMMARY_GAP_LIMIT]:
+        lines.append(f"  - {summary_cell(gap.get('severity'))}: {summary_cell(gap.get('message'))}")
+    if len(gaps) > SUMMARY_GAP_LIMIT:
+        lines.append(f"  - and {len(gaps) - SUMMARY_GAP_LIMIT} more in the Coverage Gaps section below")
+    return lines
 
 
 def _sensitive_users_binding(supplied: SensitiveUsers, entry: object) -> Any:

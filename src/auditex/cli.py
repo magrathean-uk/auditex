@@ -79,7 +79,18 @@ def _build_root_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         prog="auditex",
         description="Auditex operator CLI.",
-        epilog="Use `auditex run ...` for explicit raw audit runs. Legacy raw flags like `auditex --tenant-name ...` still work.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Review a finished run (read-only):\n"
+            "  auditex summarize <run-dir>        JSON summary of one run\n"
+            "  auditex blockers <run-dir>         JSON list of the blockers the run recorded\n"
+            "  auditex diff <run-a> <run-b>       JSON diff of two runs; exit 1 when the pair is blocked\n"
+            "  auditex compare --run-dir <run> --run-dir <run>\n"
+            "                                     comparison of runs; exit 0 even when blocked, read its status\n"
+            "\n"
+            "Use `auditex run ...` for explicit raw audit runs.\n"
+            "Legacy raw flags like `auditex --tenant-name ...` still work."
+        ),
     )
     parser.add_argument("--version", action="version", version=package_version_line())
     subparsers = parser.add_subparsers(dest="command")
@@ -93,6 +104,13 @@ def _build_root_parser() -> argparse.ArgumentParser:
     if response_enabled():
         subparsers.add_parser("response", allow_abbrev=False, help="Run lab-only response actions.")
     subparsers.add_parser("compare", allow_abbrev=False, help="Compare completed runs.")
+    # Review commands for a finished run. main() dispatches them before parsing, so these entries only list them.
+    subparsers.add_parser("summarize", allow_abbrev=False, usage="auditex summarize <run-dir>",
+                          help="Summarize a finished run.")
+    subparsers.add_parser("blockers", allow_abbrev=False, usage="auditex blockers <run-dir>",
+                          help="List a finished run's blockers.")
+    subparsers.add_parser("diff", allow_abbrev=False, usage="auditex diff <run-a> <run-b>",
+                          help="Diff two finished runs.")
     subparsers.add_parser("report", allow_abbrev=False, help="Preview or render reports from a run.")
     subparsers.add_parser("export", allow_abbrev=False, help="List and run exporters.")
     subparsers.add_parser("assessment", allow_abbrev=False, help="Import and compare local Microsoft assessment reports.")
@@ -105,6 +123,14 @@ def _build_root_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("gate-drift", allow_abbrev=False, help="Drift gate: fail when new findings appear above a severity threshold.")
     subparsers.add_parser("verify", allow_abbrev=False, help="Check downloaded Auditex release files: hashes, SBOM, signed tag, PyPI provenance.")
     return parser
+
+
+def _announce_blocked(command: str, result: object) -> None:
+    """Say on stderr why a comparison was blocked, so a blocked pair is not read as 'no differences'."""
+    if isinstance(result, dict) and result.get("status") == "blocked":
+        code = f" ({result['code']})" if result.get("code") else ""
+        print(f"auditex {command}: blocked{code}: {result.get('reason') or 'no reason recorded'}; no comparison was made.",
+              file=sys.stderr)
 
 
 def compare_runs(
@@ -1318,6 +1344,7 @@ def main(argv: list[str] | None = None) -> int:
             print(render_compare_markdown(result))
         else:
             print(json.dumps(result, indent=2))
+        _announce_blocked("compare", result.get("baseline_diff"))
         return 0
     if argv[0] == "report":
         parser = _build_report_parser()
@@ -1438,6 +1465,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps({"exporters": list_exporters()}, indent=2))
             return 0
         if args.export_command == "run":
+            from .exporters import UnknownExporterError
             from .reporting import UnknownReportSectionError
 
             try:
@@ -1450,6 +1478,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
             except UnknownReportSectionError as exc:
                 print(f"auditex export run: {exc}", file=sys.stderr)
+                return 2
+            except UnknownExporterError as exc:
+                print(f"auditex export run: unknown exporter {exc.exporter_name!r}. "
+                      "List the exporters with: auditex export list", file=sys.stderr)
                 return 2
             print(json.dumps(exported, indent=2))
             return 0
@@ -1612,6 +1644,7 @@ def main(argv: list[str] | None = None) -> int:
             admit_run_files(run_dir)
         result = diff_two_runs(argv[1], argv[2])
         print(json.dumps(result, indent=2))
+        _announce_blocked("diff", result)
         return 1 if result.get("status") == "blocked" else 0
     if argv[0] == "probe":
         parser = _build_probe_parser()

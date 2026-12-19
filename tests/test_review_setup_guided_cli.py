@@ -674,3 +674,121 @@ def test_x2_guarded_cli_prints_the_platform_message(monkeypatch, capsys) -> None
     assert guarded_cli(lambda: 0)() == 2
     err = capsys.readouterr().err
     assert WINDOWS_MESSAGE in err and "unsafe input" not in err
+
+
+# #227: the closing block states the recorded outcome, the real report file and a usable recovery command.
+
+def _ending_engine(monkeypatch, manifest: dict | None, *, rc: int = 0, events: list[dict] | None = None,  # noqa: ANN001
+                   name: str = "ACME-run_20261201_090000") -> None:
+    def _main(argv, event_listener=None, **_):  # noqa: ANN001
+        for event in events or []:
+            event_listener(event)
+        if manifest is not None:
+            folder = Path(argv[argv.index("--out") + 1]) / name
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return rc
+
+    monkeypatch.setattr(guided, "build_doctor_report", lambda: _doctor())
+    monkeypatch.setattr("auditex.guided.tenant_cli.main", _main)
+
+
+def _guided_output(tmp_path: Path, capsys, *extra: str) -> tuple[int, str]:  # noqa: ANN001
+    rc = guided.run_guided(build_guided_parser().parse_args([*_guided_args(tmp_path, *extra), "--non-interactive"]))
+    return rc, capsys.readouterr().out
+
+
+def test_guided_endings_are_distinct_for_complete_partial_aborted_invalid_and_missing(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001
+    cases = {
+        "COMPLETE": ({"overall_status": "ok", "contract_status": "valid", "run_id": "r1"}, 0, None),
+        "PARTIAL": ({"overall_status": "partial", "contract_status": "valid", "run_id": "r2",
+                     "coverage_gaps": [{}, {}], "blocker_count": 3}, 1, None),
+        "INVALID": ({"overall_status": "ok", "contract_status": "invalid", "contract_issue_count": 1, "run_id": "r3"}, 1, None),
+        "STATUS NOT RECORDED": ({}, 0, None),
+        "ABORTED": (None, 2, [{"event": "run.aborted", "message": "No runnable collectors remained."}]),
+    }
+    seen = {}
+    for word, (manifest, rc, events) in cases.items():
+        out_dir = tmp_path / word.replace(" ", "_")
+        out_dir.mkdir()
+        _ending_engine(monkeypatch, manifest, rc=rc, events=events)
+        code, out = _guided_output(out_dir, capsys)
+        assert code == rc
+        assert f"Outcome: {word}" in out
+        assert "Run complete" not in out
+        seen[word] = out
+
+    assert len(set(seen.values())) == 5
+    assert "Coverage: partial, 2 gaps" in seen["PARTIAL"] and "Blockers: 3" in seen["PARTIAL"]
+    assert "Contract: invalid (1 issue; see validation.json)" in seen["INVALID"]
+    assert "Contract: not recorded" in seen["STATUS NOT RECORDED"] and "Run ID: not recorded" in seen["STATUS NOT RECORDED"]
+    assert "Reason: No runnable collectors remained." in seen["ABORTED"]
+    assert "Elapsed:" in seen["COMPLETE"] and "says nothing about the outcome" in seen["COMPLETE"]
+
+
+def test_guided_ending_keeps_retried_skipped_and_resumed_work_apart(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001
+    events = [
+        {"event": "graph.request.retry", "details": {"reason": "throttled", "backoff_seconds": 2}},
+        {"event": "collector.skipped", "details": {"collector": "exchange_policy", "reason": "no licence"}},
+        {"event": "collector.resumed", "details": {"collector": "identity"}},
+    ]
+    _ending_engine(monkeypatch, {"overall_status": "partial", "contract_status": "valid", "run_id": "r"}, rc=1, events=events)
+    _, out = _guided_output(tmp_path, capsys)
+
+    assert "exchange_policy: skipped (no licence)" in out
+    assert "identity: carried forward from an earlier session" in out
+    assert ("Work: 1 retried request; 1 skipped (exchange_policy); 1 resumed from an earlier session (identity)") in out
+
+
+def test_guided_report_line_names_the_returned_file_and_none_is_claimed_without_one(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001
+    _ending_engine(monkeypatch, {"overall_status": "ok", "contract_status": "valid", "run_id": "r"})
+    monkeypatch.setattr("auditex.reporting.render_report",
+                        lambda run_dir, format_name, profile: {"output_path": f"{run_dir}/reports/custom-name.html"})
+    _, out = _guided_output(tmp_path, capsys, "--report-format", "html")
+    assert "Report: " in out and out.count("custom-name.html") == 1 and "Report: none written" not in out
+
+    monkeypatch.setattr("auditex.reporting.render_report", lambda run_dir, format_name, profile: {})
+    _, out = _guided_output(tmp_path, capsys, "--report-format", "html")
+    assert "Report: none written" in out and "custom-name.html" not in out
+
+    _ending_engine(monkeypatch, {"overall_status": "ok", "contract_status": "valid"}, rc=2)
+    _, out = _guided_output(tmp_path, capsys, "--report-format", "html")
+    assert "Report: none written" in out
+
+
+def test_guided_recovery_route_includes_the_selected_format_when_the_folder_is_ambiguous(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001
+    def _main(argv, event_listener=None, **_):  # noqa: ANN001
+        for name in ("one", "two"):
+            folder = Path(argv[argv.index("--out") + 1]) / name
+            folder.mkdir()
+            (folder / "run-manifest.json").write_text("{}", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(guided, "build_doctor_report", lambda: _doctor())
+    monkeypatch.setattr("auditex.guided.tenant_cli.main", _main)
+    _, out = _guided_output(tmp_path, capsys, "--report-format", "sarif")
+
+    assert "auditex report render <run folder> --format sarif" in out
+    assert "Report: none written" in out
+
+
+def test_guided_interruption_prints_a_recovery_route_and_still_raises(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001
+    def _main(argv, event_listener=None, **_):  # noqa: ANN001
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(guided, "build_doctor_report", lambda: _doctor())
+    monkeypatch.setattr("auditex.guided.tenant_cli.main", _main)
+    with pytest.raises(KeyboardInterrupt):
+        guided.run_guided(build_guided_parser().parse_args(
+            [*_guided_args(tmp_path, "--report-format", "md"), "--non-interactive"]))
+    out = capsys.readouterr().out
+
+    assert "Outcome: ABORTED" in out and "interrupted" in out
+    assert "--format md" in out
+
+
+def test_guided_recovery_command_for_a_partial_run_without_report_format_names_a_format(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001
+    _ending_engine(monkeypatch, {"overall_status": "partial", "contract_status": "valid", "run_id": "r"}, rc=1)
+    _, out = _guided_output(tmp_path, capsys)
+
+    assert "auditex report render " in out and "--format html" in out

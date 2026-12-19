@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from auditex.cli import main as auditex_main
 from auditex.demo import FALLBACK_SAMPLE, DemoOptions, run_demo
 from auditex.explorer import build_explorer_data, render_explorer_html, write_explorer
@@ -190,7 +192,7 @@ def test_demo_shows_detection_baselines_and_graph_attack_path(tmp_path: Path) ->
     output = stream.getvalue()
     assert "Would anyone notice?" in output
     assert "CIS M365 v7" in output and "fail" in output
-    assert "Break it: remove tom.fielding@halcyonfreight.example as owner of Payroll Export" in output
+    assert "Break it: remove tom.fielding@halcyonfreight.example as owner of Payroll Export" in " ".join(output.split())
     page = (tmp_path / "demo" / "explorer.html").read_text(encoding="utf-8")
     assert 'data-view="detection"' in page and 'data-view="baselines"' in page
 
@@ -330,3 +332,192 @@ def test_html_report_registers_never_widen_the_page_or_the_printed_sheet() -> No
         ".register .register:not(.register-facts) > tbody > tr > td"
     ]
     assert "display: table" in printed_rules[".register, .register.register-facts"]
+
+
+# #228: the transcript fits the terminal and reports the states the run actually returned.
+
+class _Tty(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def _console(width: int, stream: io.StringIO | None = None, **kwargs):  # noqa: ANN003, ANN202
+    from auditex.demo import _Console
+
+    return _Console(DemoOptions(stream=stream or io.StringIO(), width=width, **kwargs))
+
+
+def _fits(text: str, width: int) -> list[str]:
+    """Lines wider than the terminal, other than a line that holds one whole unbreakable name (path, identifier)."""
+    return [line for line in text.splitlines()
+            if len(line) > width and not any(len(word) >= width - 12 for word in line.split())]
+
+
+def _thousand_findings() -> tuple[dict, list[dict]]:
+    long_id = "identity-and-access-governance-conditional-access-policy-exclusions-" + "x" * 40
+    findings = [
+        {"id": f"f{index}", "severity": ("critical", "high", "medium", "low")[index % 4],
+         "category": "identity" if index % 10 else long_id, "title": f"Synthetic finding {index} " + "long title " * 6,
+         "framework_mappings": {"cis_m365_v7": [f"{index}.1.1"], "mitre_attack": ["T1078.004", "T1098.001", "T1556"]}}
+        for index in range(1000)
+    ]
+    pack = {"summary": {"risk": {"grade": "high", "score": 71},
+                        "severity_counts": {"critical": 250, "high": 250, "medium": 250, "low": 250}}}
+    return pack, findings
+
+
+@pytest.mark.parametrize("width", [60, 80, 120])
+def test_demo_summary_fits_the_terminal_with_a_thousand_findings_and_keeps_exact_counts(width: int) -> None:
+    from auditex.demo import _step_summary
+
+    pack, findings = _thousand_findings()
+    stream = io.StringIO()
+    _step_summary(_console(width, stream), pack, findings)
+    text = stream.getvalue()
+
+    assert _fits(text, width) == []
+    assert "CRITICAL 250" in text and "LOW 250" in text
+    assert re.search(r"identity\s+█+ 900", text) and "1000 findings in total" in text
+    assert "Bars are scaled to fit; the numbers are exact counts." in text
+    assert "x" * 40 in text  # the long category name is printed whole
+    assert max(line.count("█") for line in text.splitlines()) <= width - 14
+
+
+@pytest.mark.parametrize("width", [60, 80, 120])
+def test_demo_walkthrough_fits_the_terminal_with_a_long_sample_path(tmp_path: Path, width: int) -> None:
+    stream = io.StringIO()
+    long_dir = tmp_path / ("a-very-long-folder-name-" * 3)
+    sample = long_dir / "my_known_bad_result_with_a_long_file_name.json"
+    long_dir.mkdir()
+    sample.write_bytes((REPO_ROOT / FALLBACK_SAMPLE).read_bytes())
+
+    rc = run_demo(DemoOptions(out_dir=long_dir / "demo", sample=sample, pause=False, html=True, stream=stream, width=width))
+
+    text = stream.getvalue()
+    assert rc == 0, text
+    assert _fits(text, width) == [], _fits(text, width)
+    assert str(long_dir / "demo" / "explorer.html") in text.replace("file://", "")
+
+
+def test_demo_collector_lines_show_the_recorded_status_word_and_no_tick_for_a_partial(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    assert run_demo(DemoOptions(out_dir=tmp_path / "demo", sample=REPO_ROOT / FALLBACK_SAMPLE, pause=False, html=False,
+                                stream=stream)) == 0
+    text = stream.getvalue()
+
+    assert re.search(r"✔ \w+: \d+ records, ok", text)
+    assert "Bundle contract: valid" in text
+
+
+def test_demo_marks_a_collector_without_a_recorded_status_and_a_missing_verdict() -> None:
+    from auditex.demo import _verdict
+
+    console = _console(80)
+    assert _verdict(console, {"valid": True}) == "valid"
+    assert _verdict(console, {"valid": False}) == "INVALID"
+    assert _verdict(console, {}) == "not recorded"
+
+
+def test_demo_names_a_supplied_sample_by_its_provenance_and_the_bundled_one_as_fictional(tmp_path: Path) -> None:
+    bundled, supplied = io.StringIO(), io.StringIO()
+    run_demo(DemoOptions(out_dir=tmp_path / "a", pause=False, html=False, stream=bundled))
+    run_demo(DemoOptions(out_dir=tmp_path / "b", sample=REPO_ROOT / FALLBACK_SAMPLE, pause=False, html=False, stream=supplied))
+
+    assert "All data is fictional and replayed offline" in bundled.getvalue()
+    flat = " ".join(supplied.getvalue().split())
+    assert "supplied sample known_bad_result.json" in flat
+    assert "All data is fictional" not in flat
+    assert "does not claim its data is fictional" in flat
+
+
+def test_demo_shows_examples_as_examples_and_qualifies_missing_coverage(tmp_path: Path) -> None:
+    stream = io.StringIO()
+    assert run_demo(DemoOptions(out_dir=tmp_path / "demo", pause=False, html=False, stream=stream)) == 0
+    text = stream.getvalue()
+
+    assert "Examples only: replace each <placeholder>" in text
+    assert "first mapping, examples of where it lands, not a compliance result" in " ".join(text.split())
+    assert re.search(r"Coverage: (\d+ gap\(s\) before, \d+ after\.|no gaps recorded in either run\.|not recorded)", text)
+
+
+def test_demo_before_after_coverage_is_not_read_as_zero_when_unrecorded() -> None:
+    from auditex.demo import summary_gap_count
+
+    assert summary_gap_count({}) is None and summary_gap_count(None) is None
+    assert summary_gap_count({"coverage_gap_count": 0}) == 0
+    assert summary_gap_count({"coverage_gaps": [{}, {}]}) == 2
+
+
+def test_demo_proof_line_separates_mixed_proof_accepted_risk_and_missing_rows() -> None:
+    from auditex.demo import _step_evidence
+
+    findings = [{"id": f"f{n}", "severity": "high", "title": "T", "status": "accepted_risk" if n == 4 else "open"}
+                for n in range(5)]
+    pack = {"proof_table": [
+        {"finding_id": "f0", "proof_status": "supported"}, {"finding_id": "f1", "proof_status": "partially_supported"},
+        {"finding_id": "f2", "proof_status": "unsupported"}, {"finding_id": "f3", "proof_status": "supported"},
+    ]}
+    stream = io.StringIO()
+    _step_evidence(_console(100, stream), Path("."), pack, findings)
+    text = stream.getvalue()
+
+    assert "1 partially supported, 2 supported, 1 unsupported, 1 with no proof row" in text
+    assert "1 are accepted risk" in text and "not proof they are safe" in text
+
+
+def test_demo_baselines_name_unassessed_controls() -> None:
+    from auditex.demo import _step_detection_and_baselines
+
+    pack = {"baseline_alignment": {"frameworks": {"cis_m365_v7": {"status_counts": {"fail": 2, "pass": 3, "not_assessed": 7}}}}}
+    stream = io.StringIO()
+    _step_detection_and_baselines(_console(100, stream), pack)
+
+    assert "2 fail" in stream.getvalue() and "7 not assessed" in stream.getvalue()
+
+
+def test_demo_edit_and_restore_steps_show_the_returned_verdict_including_an_unexpected_one(tmp_path: Path, monkeypatch) -> None:
+    import auditex.reporting as reporting
+    from auditex.demo import _step_handoff
+
+    run_dir = _known_bad_run(tmp_path)
+    real = reporting.verify_enterprise_handoff_pack
+    monkeypatch.setattr(reporting, "verify_enterprise_handoff_pack", lambda pack: {**real(pack), "valid": True, "issues": []})
+    stream = io.StringIO()
+    _step_handoff(_console(100, stream), run_dir, tmp_path / "out")
+    text = stream.getvalue()
+
+    assert "verify again: valid - unexpected: the edit was not caught" in text
+
+    calls = iter([None, "edit", "restore"])
+    monkeypatch.setattr(reporting, "verify_enterprise_handoff_pack",
+                        lambda pack: {**real(pack), "valid": False, "issues": [{"code": "checksum_mismatch"}]} if next(calls) == "restore" else real(pack))
+    stream = io.StringIO()
+    _step_handoff(_console(100, stream), run_dir, tmp_path / "out2")
+    assert "Restore the file, verify again: INVALID - unexpected: the restored pack should verify" in stream.getvalue()
+
+
+def test_demo_colour_free_pipe_and_eof_behaviour() -> None:
+    answers: list[str] = []
+
+    def eof(prompt: str) -> str:
+        answers.append(prompt)
+        raise EOFError
+
+    tty = _Tty()
+    import os
+
+    old = os.environ.get("NO_COLOR")
+    os.environ["NO_COLOR"] = "1"
+    try:
+        console = _console(80, tty, pause=True, input_fn=eof)
+        assert console.colour is False and console.pause_enabled is True
+        console.heading("A step")
+        console.pause()
+        console.pause()
+    finally:
+        os.environ.pop("NO_COLOR", None) if old is None else os.environ.__setitem__("NO_COLOR", old)
+
+    assert len(answers) == 1 and console.pause_enabled is False
+    assert "\033[" not in tty.getvalue()
+    piped = _console(80, io.StringIO(), pause=True)
+    assert piped.pause_enabled is False and piped.colour is False

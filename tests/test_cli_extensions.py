@@ -419,3 +419,82 @@ def test_guided_explicit_collectors_pass_through_unchanged(monkeypatch, tmp_path
     argv = seen["argv"]
     assert argv[argv.index("--collectors") + 1] == "identity,exchange_policy"
     assert "--exclude" not in argv
+
+
+# #229: review commands are discoverable; an unknown exporter and a blocked comparison say what happened.
+
+def test_root_help_lists_the_review_commands_with_their_argument_forms(capsys) -> None:  # noqa: ANN001
+    rc = auditex_cli.main(["--help"])
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert "auditex summarize <run-dir>" in out
+    assert "auditex blockers <run-dir>" in out
+    assert "auditex diff <run-a> <run-b>" in out
+    assert "exit 1 when the pair is blocked" in out and "exit 0 even when blocked" in out
+
+
+def test_root_help_keeps_the_response_command_gated(monkeypatch, capsys) -> None:  # noqa: ANN001
+    monkeypatch.setattr(auditex_cli, "response_enabled", lambda: False)
+    auditex_cli.main(["--help"])
+
+    assert "Run lab-only response actions" not in capsys.readouterr().out
+
+
+def test_review_commands_still_dispatch_with_their_usage_errors(capsys) -> None:  # noqa: ANN001
+    assert auditex_cli.main(["summarize"]) == 2
+    assert auditex_cli.main(["blockers"]) == 2
+    assert auditex_cli.main(["diff", "only-one"]) == 2
+    err = capsys.readouterr().err
+    assert "usage: auditex summarize <run-dir>" in err and "usage: auditex diff <run-a> <run-b>" in err
+
+
+def test_export_run_with_an_unknown_name_gives_a_short_diagnostic_and_the_list_command(capsys, tmp_path) -> None:  # noqa: ANN001
+    rc = auditex_cli.main(["export", "run", "no-such-exporter", _bundle(tmp_path)])
+    captured = capsys.readouterr()
+
+    assert rc == 2
+    assert captured.out == ""
+    assert captured.err.strip().count("\n") == 0
+    assert "unknown exporter 'no-such-exporter'" in captured.err and "auditex export list" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_plugin_exporter_key_errors_are_not_reported_as_an_unknown_name(monkeypatch, capsys, tmp_path) -> None:  # noqa: ANN001
+    def _plugin_failure(**_):  # noqa: ANN003
+        raise KeyError("inside the plugin")
+
+    monkeypatch.setattr("auditex.cli.run_exporter", _plugin_failure)
+    try:
+        auditex_cli.main(["export", "run", "some-plugin", _bundle(tmp_path)])
+    except KeyError:
+        pass
+    assert "unknown exporter" not in capsys.readouterr().err
+
+
+def test_unknown_exporter_error_is_still_a_key_error() -> None:
+    from auditex.exporters import UnknownExporterError, run_exporter
+
+    with pytest.raises(KeyError) as exc:
+        run_exporter(name="missing", run_dir="x")
+    assert isinstance(exc.value, UnknownExporterError) and exc.value.exporter_name == "missing"
+
+
+def test_blocked_compare_names_the_reason_on_stderr_and_keeps_json_and_exit_code(monkeypatch, capsys, tmp_path) -> None:  # noqa: ANN001
+    result = {"runs": [{"run_id": "a"}, {"run_id": "b"}],
+              "baseline_diff": {"status": "blocked", "reason": "same_tenant_required"}}
+    monkeypatch.setattr("auditex.cli.compare_runs", lambda *a, **k: result)
+    run_a, run_b = _bundle(tmp_path / "a"), _bundle(tmp_path / "b")
+    rc = auditex_cli.main(["compare", "--run-dir", run_a, "--run-dir", run_b])
+    captured = capsys.readouterr()
+
+    assert rc == 0
+    assert json.loads(captured.out) == result
+    assert "auditex compare: blocked: same_tenant_required; no comparison was made." in captured.err
+
+
+def test_successful_compare_prints_no_blocked_line(monkeypatch, capsys, tmp_path) -> None:  # noqa: ANN001
+    monkeypatch.setattr("auditex.cli.compare_runs", lambda *a, **k: {"runs": [{}, {}], "baseline_diff": {"status": "ok"}})
+    run_a, run_b = _bundle(tmp_path / "a"), _bundle(tmp_path / "b")
+    assert auditex_cli.main(["compare", "--run-dir", run_a, "--run-dir", run_b]) == 0
+    assert capsys.readouterr().err == ""
