@@ -27,6 +27,9 @@ updates:
       - dependency-name: "mcp"
         update-types: ["version-update:semver-major"]
       - dependency-name: "ruff"
+      # fuzz/requirements.txt: atheris 3.1.x has no CPython 3.11 wheel and no sdist; the project supports 3.11.
+      - dependency-name: "atheris"
+        versions: ["3.1.x"]
     groups:
       minor-and-patch:
         patterns:
