@@ -239,3 +239,70 @@ def test_write_checkpoint_serializes_collectors_map_directly(tmp_path: Path) -> 
     assert checkpoint_payload["collectors"]["identity"]["status"] == "ok"
     assert checkpoint_payload["collectors"]["identity"]["item_count"] == 3
     assert "collectors" not in checkpoint_payload["collectors"]
+
+
+def _summary_md(tmp_path: Path, metadata: dict, collectors: list[dict]) -> str:
+    writer = AuditWriter(tmp_path, tenant_name="acme", run_name="summary-lead")
+    for row in collectors:
+        writer.write_summary(row)
+    writer.write_bundle({"duration_seconds": 1, "mode": "offline", "platform": "google_workspace",
+                         "selected_collectors": ["google_reports"], **metadata})
+    return (writer.run_dir / "summary.md").read_text(encoding="utf-8")
+
+
+def test_summary_md_leads_with_outcome_contract_and_gaps_above_the_register(tmp_path: Path) -> None:
+    text = _summary_md(
+        tmp_path, {"overall_status": "partial", "contract_status": "valid"},
+        [{"name": "google_reports", "status": "failed", "item_count": 0, "error_class": "unauthorized_client"}],
+    )
+    lines = text.splitlines()
+
+    assert lines[0] == "# Audit Summary"
+    assert lines[1].startswith("- Outcome: PARTIAL")
+    assert "- Contract: valid" in lines
+    assert any(line.startswith("- Evidence date: ") for line in lines)
+    assert any(line.startswith("- Coverage gaps: ") and not line.endswith(": 0") for line in lines)
+    assert text.index("- Coverage gaps:") < text.index("| Collector |") < text.index("## Coverage Gaps")
+
+
+def test_summary_md_outcomes_stay_distinct_and_missing_status_is_explicit(tmp_path: Path) -> None:
+    ok = _summary_md(tmp_path / "a", {"overall_status": "ok", "contract_status": "valid"}, [])
+    invalid = _summary_md(tmp_path / "b", {"overall_status": "ok", "contract_status": "invalid", "contract_issue_count": 2}, [])
+    missing = _summary_md(tmp_path / "c", {}, [])
+
+    assert "- Outcome: Complete" in ok
+    assert "- Outcome: INVALID" in invalid and "invalid (2 issues; see validation.json)" in invalid
+    # write_bundle defaults a missing status to partial, so an absent contract result is the explicit part.
+    assert "- Contract: not recorded" in missing
+
+
+def test_summary_md_cell_with_pipe_and_line_break_stays_in_its_own_row(tmp_path: Path) -> None:
+    text = _summary_md(
+        tmp_path, {"overall_status": "ok", "contract_status": "valid"},
+        [{"name": "a", "status": "ok", "item_count": 1, "message": "left | right\nsecond line"},
+         {"name": "b", "status": "ok", "item_count": 2, "message": "fine"}],
+    )
+    rows = [line for line in text.splitlines() if line.startswith("| a ") or line.startswith("| b ")]
+
+    assert len(rows) == 2
+    assert "left \\| right&lt;U+000A>second line" in rows[0]
+    assert rows[0].count(" | ") + 1 >= 4
+
+
+def test_summary_cell_matches_the_report_cell_formatting() -> None:
+    from auditex.reporting import markdown_inline
+    from azure_tenant_audit.output import summary_cell
+
+    for sample in ["a|b", "x\ny", "[link](u)", "<b>&amp;", "ms.aad‮1", "back\\slash|"]:
+        assert summary_cell(sample) == markdown_inline(sample)
+
+
+def test_summary_lists_five_gaps_and_counts_the_rest() -> None:
+    from azure_tenant_audit.output import summary_outcome_lines
+
+    gaps = [{"severity": "high", "message": f"gap {i}"} for i in range(8)]
+    lines = summary_outcome_lines({"overall_status": "partial", "contract_status": "valid"}, gaps, [])
+
+    assert "- Coverage gaps: 8" in lines
+    assert sum(1 for line in lines if line.startswith("  - high")) == 5
+    assert "  - and 3 more in the Coverage Gaps section below" in lines

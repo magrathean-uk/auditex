@@ -290,14 +290,110 @@ def _notification_proof(run_dir: str | Path, payload: dict[str, Any]) -> tuple[l
     return dedupe_citations(citations), sorted(set(missing))
 
 
+_TITLE_TENANT_LIMIT = 80
+_LIMITED_STATUSES = frozenset({"partial", "blocked", "failed", "invalid", "aborted"})
+
+
+def _recorded_count(payload: dict[str, Any], key: str) -> int | None:
+    """A count the payload recorded, or None: an unrecorded value is never shown as zero."""
+    value = payload.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _count_label(value: int | None) -> str:
+    return "not recorded" if value is None else str(value)
+
+
+def _gap_count(payload: dict[str, Any]) -> int | None:
+    recorded = _recorded_count(payload, "coverage_gap_count")
+    if recorded is not None:
+        return recorded
+    gaps = payload.get("coverage_gaps")
+    return len(gaps) if isinstance(gaps, list) else None
+
+
+def _coverage_limited(payload: dict[str, Any]) -> bool:
+    status = str(payload.get("overall_status") or "").lower()
+    return status in _LIMITED_STATUSES or bool(_gap_count(payload))
+
+
+def _recorded_date(payload: dict[str, Any]) -> str | None:
+    for key in ("recorded_at", "as_of", "created_utc"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return " ".join(value.split())
+    return None
+
+
+def _clean(value: Any, limit: int | None = None) -> str:
+    text = " ".join(str(value).split())
+    return text if limit is None or len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+
+
+def _gap_messages(payload: dict[str, Any], limit: int = 3) -> tuple[list[str], int]:
+    """Up to ``limit`` gap messages and how many more the payload lists."""
+    gaps = [gap for gap in payload.get("coverage_gaps") or [] if isinstance(gap, dict)]
+    shown = [_clean(gap.get("message") or gap.get("surface") or "coverage gap") for gap in gaps[:limit]]
+    return shown, max(len(gaps) - limit, 0)
+
+
+def _summary_facts(payload: dict[str, Any]) -> dict[str, str]:
+    """The key facts of a short summary, in reading order, as plain strings shared by every destination."""
+    status = _clean(payload.get("overall_status") or "not recorded")
+    facts = {"tenant": _clean(payload.get("tenant_name") or "tenant", 120), "status": status}
+    facts["coverage"] = "LIMITED - results do not cover everything" if _coverage_limited(payload) else "no limitation recorded"
+    recorded = _recorded_date(payload)
+    if recorded:
+        facts["recorded"] = recorded
+    gaps = _gap_count(payload)
+    facts["gaps"] = _count_label(gaps)
+    shown, more = _gap_messages(payload)
+    if shown:
+        facts["gap_list"] = "; ".join(shown) + (f"; and {more} more not listed here" if more else "")
+    facts["blockers"] = _count_label(_recorded_count(payload, "blocker_count"))
+    facts["findings"] = _count_label(_recorded_count(payload, "finding_count"))
+    facts["open"] = _count_label(_recorded_count(payload, "open_count"))
+    plan = [row for row in payload.get("action_plan") or [] if isinstance(row, dict)]
+    if payload.get("pseudonym_notice"):
+        facts["notice"] = _clean(payload["pseudonym_notice"])
+    facts["action"] = _clean(plan[0].get("title") or plan[0].get("id") or "n/a", 160) if plan else "n/a"
+    return facts
+
+
+def _summary_sentences(facts: dict[str, str]) -> list[tuple[str, str]]:
+    """(label, value) pairs in the order a reader needs them: outcome and coverage before counts before the action."""
+    pairs = [("Status", facts["status"]), ("Coverage", facts["coverage"])]
+    if "recorded" in facts:
+        pairs.append(("Recorded", facts["recorded"]))
+    pairs.append(("Coverage gaps", facts["gaps"]))
+    if "gap_list" in facts:
+        pairs.append(("Gaps", facts["gap_list"]))
+    pairs += [("Blockers", facts["blockers"]), ("Findings", f"{facts['findings']} (open: {facts['open']})"),
+              ("Top action", facts["action"])]
+    if "notice" in facts:
+        pairs.append(("Note", facts["notice"]))
+    return pairs
+
+
+def _ticket_title(payload: dict[str, Any], suffix: str = "") -> str:
+    """A ticket title whose outcome survives a long tenant name and the 250-character limit."""
+    facts = _summary_facts(payload)
+    gaps = "" if facts["gaps"] in ("0", "not recorded") else f", {facts['gaps']} coverage gaps"
+    tenant = _clean(payload.get("tenant_name") or "tenant", _TITLE_TENANT_LIMIT)
+    return f"[Auditex] {tenant} run \u2013 {facts['status']}{gaps}, {facts['findings']} findings{suffix}"
+
+
 def _payload_text(payload: dict[str, Any], sink: str) -> str:
+    facts = _summary_facts(payload)
     lines = [
         f"Auditex {sink} notification",
         f"Tenant: {payload.get('tenant_name') or 'unknown'}",
         f"Status: {payload.get('overall_status') or 'unknown'}",
-        f"Findings: {payload.get('finding_count', 0)}",
-        f"Open: {payload.get('open_count', 0)}",
-        f"Blockers: {payload.get('blocker_count', 0)}",
+        f"Coverage: {facts['coverage']}",
+        *([f"Recorded: {facts['recorded']}"] if "recorded" in facts else []),
+        f"Findings: {facts['findings']}",
+        f"Open: {facts['open']}",
+        f"Blockers: {facts['blockers']}",
     ]
     provider_scorecard = payload.get("provider_scorecard") if isinstance(payload.get("provider_scorecard"), dict) else {}
     if provider_scorecard:
@@ -307,13 +403,16 @@ def _payload_text(payload: dict[str, Any], sink: str) -> str:
         lines.append(f"Live readiness: {live_readiness.get('trust_level') or 'unknown'}")
         cannot_trust = live_readiness.get("cannot_trust") or []
         if cannot_trust:
-            lines.append("Cannot trust: " + ", ".join(str(item) for item in cannot_trust[:5]))
+            more = f" (and {len(cannot_trust) - 5} more not listed)" if len(cannot_trust) > 5 else ""
+            lines.append("Cannot trust: " + ", ".join(str(item) for item in cannot_trust[:5]) + more)
     coverage_gaps = payload.get("coverage_gaps") or []
     if coverage_gaps:
-        lines.append(f"Coverage gaps: {payload.get('coverage_gap_count', len(coverage_gaps))}")
+        lines.append(f"Coverage gaps: {_count_label(_gap_count(payload))}")
         for gap in coverage_gaps[:3]:
             if isinstance(gap, dict):
                 lines.append(f"- {gap.get('message') or gap.get('surface') or 'coverage gap'}")
+        if len(coverage_gaps) > 3:
+            lines.append(f"- and {len(coverage_gaps) - 3} more not listed here")
     action_plan = payload.get("action_plan") or []
     if action_plan:
         lines.append(f"Top action: {action_plan[0].get('title') or action_plan[0].get('id')}")
@@ -448,14 +547,25 @@ def _send_smtp(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ticket_summary_text(payload: dict[str, Any]) -> str:
-    finding_count = payload.get("finding_count", 0)
-    open_count = payload.get("open_count", 0)
-    return (
-        f"Auditex audit for **{payload.get('tenant_name') or 'tenant'}** finished with "
-        f"status `{payload.get('overall_status') or 'unknown'}`. "
-        f"Findings: {finding_count} (open: {open_count}). "
-        f"Top action: {(payload.get('action_plan') or [{}])[0].get('title') or 'n/a'}."
-    )
+    """The short summary for a Markdown destination (GitHub): the same facts as the plain text, labels in bold."""
+    facts = _summary_facts(payload)
+    head = f"Auditex audit for **{_markdown_escape(facts['tenant'])}**."
+    body = " ".join(f"**{label}:** {_markdown_escape(value)}." for label, value in _summary_sentences(facts))
+    return f"{head} {body}"
+
+
+def _ticket_summary_plain(payload: dict[str, Any]) -> str:
+    """The same summary as ordinary prose with no Markdown marks, for a plain text node (Jira) or a text channel."""
+    facts = _summary_facts(payload)
+    body = " ".join(f"{label}: {value}." for label, value in _summary_sentences(facts))
+    return f"Auditex audit for {facts['tenant']}. {body}"
+
+
+_MARKDOWN_MARKS = re.compile(r"([\\`*_\[\]<>|#])")
+
+
+def _markdown_escape(text: str) -> str:
+    return _MARKDOWN_MARKS.sub(r"\\\1", text)
 
 
 def _send_jira(payload: dict[str, Any]) -> dict[str, Any]:
@@ -481,7 +591,7 @@ def _send_jira(payload: dict[str, Any]) -> dict[str, Any]:
             "reason": f"missing env: {', '.join(missing)}",
             "payload": payload,
         }
-    summary = f"[Auditex] {payload.get('tenant_name') or 'tenant'} run – {payload.get('finding_count', 0)} findings"
+    summary = _ticket_title(payload)
     fingerprint = _run_fingerprint(payload)
     dedup_label = _audit_fingerprint_label(payload)
     auth = (email, token)
@@ -512,7 +622,7 @@ def _send_jira(payload: dict[str, Any]) -> dict[str, Any]:
                 "content": [
                     {
                         "type": "paragraph",
-                        "content": [{"type": "text", "text": _ticket_summary_text(payload)}],
+                        "content": [{"type": "text", "text": _ticket_summary_plain(payload)}],
                     },
                     {
                         "type": "codeBlock",
@@ -622,10 +732,7 @@ def _send_github(payload: dict[str, Any]) -> dict[str, Any]:
         "X-GitHub-Api-Version": "2022-11-28",
     }
 
-    title = (
-        f"[Auditex] {payload.get('tenant_name') or 'tenant'} run – "
-        f"{payload.get('finding_count', 0)} findings ({fingerprint_token})"
-    )
+    title = _ticket_title(payload, f" ({fingerprint_token})")
     body_lines = [_ticket_summary_text(payload), "", "```json", json.dumps(payload, indent=2), "```"]
     issue_body_text = "\n".join(body_lines)
 

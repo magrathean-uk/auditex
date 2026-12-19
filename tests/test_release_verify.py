@@ -940,3 +940,36 @@ def test_calendar_release_provenance_names_the_bare_tag_ref(tmp_path, capsys, no
     _write_provenance(folder, wheel, _provenance(wheel, digest, ref=f"refs/tags/v{CALENDAR}"))
     code, payload = _run([str(folder / wheel)], capsys)
     assert code == 1 and _statuses(payload, "attestation") == {wheel: "mismatch"}
+
+
+# #228: a single long subject does not pad every row, and rows fit the terminal.
+
+def _text_payload(subjects: list[str], detail: str = "ok") -> dict:
+    return {
+        "status": "verified", "exit_code": 0, "files": len(subjects), "authenticated": len(subjects), "required": [],
+        "checks": [{"check": "sha256", "subject": subject, "status": "verified", "detail": detail} for subject in subjects],
+    }
+
+
+def test_render_text_does_not_pad_every_row_to_the_longest_subject() -> None:
+    from auditex.release_verify import render_text
+
+    long_name = "auditex-2026.12.0-py3-none-any-with-a-very-long-release-asset-name.whl.sigstore.json"
+    text = render_text(_text_payload(["a.whl", long_name, "b.tar.gz"]), width=80)
+    lines = text.splitlines()
+
+    assert lines[0] == "auditex verify: VERIFIED (exit 0)"
+    assert long_name in text and all(len(line) <= 80 for line in lines if long_name not in line)
+    short = next(line for line in lines if "b.tar.gz" in line)
+    assert len(short) < 60 and "verified" in short
+
+
+@pytest.mark.parametrize("width", [60, 80, 120])
+def test_render_text_wraps_a_long_detail_and_keeps_the_status_word(width: int) -> None:
+    from auditex.release_verify import render_text
+
+    detail = "the recorded digest and the computed digest agree for this file " * 4
+    text = render_text(_text_payload(["a.whl", "b.whl"], detail), width=width)
+
+    assert all(len(line) <= width for line in text.splitlines())
+    assert text.count("verified") >= 2 and "auditex verify: VERIFIED (exit 0)" in text

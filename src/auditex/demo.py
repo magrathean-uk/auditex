@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
+import textwrap
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -46,10 +48,23 @@ class DemoOptions:
     # The instant date-dependent device evidence is judged at. ``None`` pins the bundled demo tenant to ``DEMO_AS_OF``
     # and judges any other sample as of now.
     as_of: datetime | None = None
+    # Columns to fit the transcript to. ``None`` reads the terminal (or COLUMNS) and falls back to 80.
+    width: int | None = None
+
+
+def _terminal_width(options: DemoOptions) -> int:
+    if options.width:
+        return max(40, int(options.width))
+    try:
+        columns = int(os.environ.get("COLUMNS", ""))
+    except ValueError:
+        columns = 0
+    return max(40, columns or shutil.get_terminal_size(fallback=(80, 24)).columns)
 
 
 class _Console:
     def __init__(self, options: DemoOptions) -> None:
+        self.width = _terminal_width(options)
         self.stream = options.stream
         self.pause_enabled = options.pause and _is_tty(options.stream)
         self.colour = _is_tty(options.stream) and not os.environ.get("NO_COLOR")
@@ -65,7 +80,48 @@ class _Console:
     def heading(self, title: str) -> None:
         self.step += 1
         self.line()
-        self.line(self.style(f"── Step {self.step}: {title} ", "1;36") + self.style("─" * max(4, 60 - len(title)), "36"))
+        prefix = f"── Step {self.step}: {title} "
+        if len(prefix) + 4 > min(self.width, 64):
+            # A narrow terminal or a long title: wrap the title, and draw no rule that would run past the edge.
+            lines = textwrap.wrap(f"Step {self.step}: {title}", width=self.width - 3, break_long_words=False) or [""]
+            self.line(self.style("── " + lines[0], "1;36"))
+            for extra in lines[1:]:
+                self.line(self.style("   " + extra, "1;36"))
+            return
+        self.line(self.style(prefix, "1;36") + self.style("─" * max(4, min(self.width, 64) - len(prefix)), "36"))
+
+    def wrapped(self, text: str, *, indent: int = 2, hang: int | None = None, code: str | None = None) -> None:
+        """Print ``text`` wrapped to the terminal. A word longer than the line (an identifier, a path) stays whole."""
+        hang = indent + 2 if hang is None else hang
+        lines = textwrap.wrap(
+            text, width=self.width, initial_indent=" " * indent, subsequent_indent=" " * hang,
+            break_long_words=False, break_on_hyphens=False,
+        ) or [" " * indent]
+        for line in lines:
+            self.line(self.style(line, code) if code else line)
+
+    def field(self, label: str, value: str, *, indent: int = 2, code: str | None = None) -> None:
+        """``label  value`` on one line when it fits, else the value whole on the next line."""
+        head = " " * indent + label
+        one = f"{head} {value}"
+        if len(one) <= self.width:
+            self.line(self.style(one, code) if code else one)
+            return
+        self.line(self.style(head, code) if code else head)
+        self.line(self.style(" " * (indent + 4) + value, code) if code else " " * (indent + 4) + value)
+
+    def flow(self, items: list[tuple[str, str]], *, indent: int = 2, sep: str = "   ") -> None:
+        """Items as (plain, styled) pairs packed onto lines that fit the terminal."""
+        row: list[str] = []
+        used = indent
+        for plain, styled in items:
+            if row and used + len(sep) + len(plain) > self.width:
+                self.line(" " * indent + sep.join(row))
+                row, used = [], indent
+            used += (len(sep) if row else 0) + len(plain)
+            row.append(styled)
+        if row:
+            self.line(" " * indent + sep.join(row))
 
     def severity(self, severity: str) -> str:
         label = f"{severity.upper():<8}"
@@ -156,6 +212,16 @@ def _evidence_record(run_dir: Path, ref: dict[str, Any]) -> dict[str, Any] | Non
     return None
 
 
+def _verdict(console: _Console, result: Any) -> str:
+    """The verification verdict a check returned, in words: valid, INVALID, or not recorded when it gave none."""
+    valid = result.get("valid") if isinstance(result, dict) else None
+    if valid is True:
+        return console.style("valid", "32")
+    if valid is False:
+        return console.style("INVALID", "31")
+    return console.style("not recorded", "2")
+
+
 def _compact(value: Any, limit: int = 96) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= limit else text[: limit - 1] + "…"
@@ -172,7 +238,7 @@ def _step_plan(console: _Console) -> None:
     console.line(f"  Writes to the tenant:    {'no' if not assertions.get('production_writes') else 'YES'}")
     console.line(f"  Reads mail bodies:       {'no' if not assertions.get('mailbox_body_reads') else 'YES'}")
     console.line(f"  Reads file contents:     {'no' if not assertions.get('sharepoint_file_content_reads') else 'YES'}")
-    console.line(console.style("  Full plan: auditex setup-guide m365 --collector-preset full --format md", "2"))
+    console.wrapped("Full plan: auditex setup-guide m365 --collector-preset full --format md", code="2", hang=4)
     console.pause()
 
 
@@ -186,11 +252,23 @@ def _step_run(console: _Console, sample_path: Path, sample: dict[str, Any], out_
         return None
     state = _load_json(run_dir / "checkpoints" / "checkpoint-state.json").get("collectors", {})
     for name in collectors:
-        count = (state.get(name) or {}).get("item_count", 0)
-        console.line(f"  {console.style('✔', '32')} {name:<22} {count:>4} records")
+        row = state.get(name) if isinstance(state.get(name), dict) else {}
+        recorded = row.get("status")
+        count = row.get("item_count")
+        word = str(recorded) if recorded else "status not recorded"
+        mark = console.style("✔", "32") if recorded == "ok" else console.style("!", "33" if recorded else "2")
+        records = "records not recorded" if count is None else f"{count} records"
+        # The word stays in the transcript when colour and glyphs are lost (redirected output).
+        plain = f"  ! {name}: {records}, {word}"
+        if len(plain) <= console.width:
+            console.line(f"  {mark} {name}: {records}, {word}")
+        else:
+            console.line(f"  {mark} {name}")
+            console.wrapped(f"{records}, {word}", indent=4)
     validation = _load_json(run_dir / "validation.json")
-    status = console.style("valid", "32") if validation.get("valid") else console.style("INVALID", "31")
-    console.line(f"\n  Bundle contract: {status}   Run folder: {run_dir}")
+    console.line()
+    console.line(f"  Bundle contract: {_verdict(console, validation)}")
+    console.field("Run folder:", str(run_dir))
     console.pause()
     return run_dir
 
@@ -199,16 +277,35 @@ def _step_summary(console: _Console, report_pack: dict[str, Any], findings: list
     console.heading("Read the risk summary")
     summary = report_pack.get("summary") or {}
     risk = summary.get("risk") or {}
-    console.line(f"  Risk grade: {console.severity(str(risk.get('grade') or 'info')).strip()}   score {risk.get('score')}/100")
+    grade = risk.get("grade")
+    score = risk.get("score")
+    console.line(
+        f"  Risk grade: {console.severity(str(grade or 'info')).strip() if grade else console.style('not recorded', '2')}"
+        f"   score {f'{score}/100' if score is not None else 'not recorded'}"
+    )
     counts = summary.get("severity_counts") or {}
-    console.line("  " + "   ".join(f"{console.severity(level).strip()} {counts[level]}" for level in SEVERITY_ORDER if counts.get(level)))
+    console.flow([
+        (f"{level.upper()} {counts[level]}", f"{console.severity(level).strip()} {counts[level]}")
+        for level in SEVERITY_ORDER if counts.get(level)
+    ])
     categories: dict[str, int] = {}
     for finding in findings:
         category = str(finding.get("category") or "other")
         categories[category] = categories.get(category, 0) + 1
     console.line()
+    label_width = min(24, max(10, console.width // 3))
+    peak = max(categories.values(), default=0)
+    bar_room = max(4, console.width - 2 - label_width - 1 - len(str(peak)) - 2)
     for category, count in sorted(categories.items(), key=lambda item: (-item[1], item[0])):
-        console.line(f"  {category:<24} {'█' * count} {count}")
+        # The bar is capped to the terminal; the number beside it is always the exact count.
+        bar = "█" * (count if peak <= bar_room else max(1, round(count * bar_room / peak)))
+        if len(category) > label_width:
+            console.line(f"  {category}")
+            console.line(f"  {'':<{label_width}} {bar} {count}")
+        else:
+            console.line(f"  {category:<{label_width}} {bar} {count}")
+    if peak > bar_room:
+        console.line(console.style("  Bars are scaled to fit; the numbers are exact counts.", "2"))
     console.line()
     for finding in _sorted_findings(findings)[:6]:
         mappings = finding.get("framework_mappings") or {}
@@ -217,7 +314,19 @@ def _step_summary(console: _Console, report_pack: dict[str, Any], findings: list
             for key, label in (("cis_m365_v7", "CIS"), ("cis_m365_v3", "CIS v3"), ("mitre_attack", "ATT&CK"))
             if mappings.get(key)
         )
-        console.line(f"  {console.severity(str(finding.get('severity')))} {_compact(finding.get('title'), 64):<64} {console.style(tags, '2')}")
+        title_lines = textwrap.wrap(
+            str(finding.get("title") or ""), width=console.width, initial_indent=" " * 11, subsequent_indent=" " * 11,
+            break_long_words=False, break_on_hyphens=False,
+        ) or [" " * 11]
+        console.line(f"  {console.severity(str(finding.get('severity')))} {title_lines[0][11:]}")
+        for extra in title_lines[1:]:
+            console.line(extra)
+        if tags:
+            console.wrapped(tags, indent=11, hang=11, code="2")
+    if findings:
+        console.wrapped(
+            f"{len(findings)} findings in total; the six most severe are shown. The CIS and ATT&CK references are "
+            "each finding's first mapping, examples of where it lands, not a compliance result.", code="2")
     console.pause()
 
 
@@ -227,30 +336,46 @@ def _step_evidence(console: _Console, run_dir: Path, report_pack: dict[str, Any]
         console.line("  No findings in this run.")
         return
     finding = _sorted_findings(findings)[0]
-    console.line(f"  {console.severity(str(finding.get('severity')))} {finding.get('title')}")
-    console.line(f"  Rule:      {finding.get('rule_id')}")
-    console.line(f"  Affected:  {_compact(finding.get('affected_objects'))}")
+    console.line(f"  {console.severity(str(finding.get('severity')))}")
+    console.wrapped(str(finding.get("title")), indent=4, hang=4)
+    console.field("Rule:", str(finding.get("rule_id")))
+    console.wrapped(f"Affected: {_compact(finding.get('affected_objects'), 300)}", hang=4)
     if finding.get("impact"):
-        console.line(f"  Impact:    {_compact(finding.get('impact'), 110)}")
+        console.wrapped(f"Impact: {_compact(finding.get('impact'), 300)}", hang=4)
     for ref in (finding.get("evidence_refs") or [])[:1]:
-        console.line(f"  Evidence:  {ref.get('artifact_path')}  →  {ref.get('record_key')}")
+        console.field("Evidence:", str(ref.get("artifact_path")))
+        console.wrapped(f"→ record {ref.get('record_key')}", indent=4, hang=6)
         record = _evidence_record(run_dir, ref)
         if record:
             shown = [(key, value) for key, value in record.items() if key not in {"id", "key", "kind", "source"}]
             for key, value in shown[:7]:
-                console.line(console.style(f"             {key}: {_compact(value, 80)}", "2"))
+                console.wrapped(f"{key}: {_compact(value, 200)}", indent=13, hang=15, code="2")
     proof = next((row for row in report_pack.get("proof_table") or [] if row.get("finding_id") == finding.get("id")), None)
     if proof:
-        console.line(f"  Proof row: {proof.get('proof_status', 'supported')} · {proof.get('evidence_count')} evidence ref(s) · confidence {proof.get('confidence')}")
+        status = proof.get("proof_status") or "not recorded"
+        console.wrapped(
+            f"Proof row: {status} · {proof.get('evidence_count')} evidence ref(s) · confidence {proof.get('confidence')}", hang=4)
     if finding.get("remediation"):
-        console.line(f"  Fix:       {_compact(finding.get('remediation'), 110)}")
+        console.wrapped(f"Fix: {_compact(finding.get('remediation'), 300)}", hang=4)
+    # Proof is counted by state, so a partly supported finding is not rolled into "supported" and an accepted risk or
+    # an unassessed finding is named as such. A state the run did not record is counted as not recorded.
     finding_ids = {item.get("id") for item in findings}
-    supported = {
-        row.get("finding_id")
-        for row in report_pack.get("proof_table") or []
-        if row.get("finding_id") in finding_ids and row.get("proof_status", "supported") == "supported"
-    }
-    console.line(console.style(f"\n  {len(supported)} of {len(findings)} findings have a supported proof row.", "1"))
+    states: dict[str, int] = {}
+    recorded_ids = set()
+    for row in report_pack.get("proof_table") or []:
+        if row.get("finding_id") in finding_ids:
+            recorded_ids.add(row.get("finding_id"))
+            state = str(row.get("proof_status") or "not recorded")
+            states[state] = states.get(state, 0) + 1
+    unproven = len(finding_ids - recorded_ids)
+    parts = [f"{count} {state.replace('_', ' ')}" for state, count in sorted(states.items())]
+    if unproven:
+        parts.append(f"{unproven} with no proof row")
+    accepted = sum(1 for item in findings if item.get("status") == "accepted_risk")
+    console.line()
+    console.wrapped(f"Proof of {len(findings)} findings: {', '.join(parts) or 'no proof rows recorded'}.", code="1")
+    if accepted:
+        console.wrapped(f"{accepted} are accepted risk: a decision to live with them, not proof they are safe.", code="2")
     console.pause()
 
 
@@ -282,17 +407,21 @@ def _step_attack_path(console: _Console, report_pack: dict[str, Any]) -> None:
     for path in paths[:2]:
         hops = path.get("hops") or []
         if not hops:
-            console.line(f"  {console.severity(str(path.get('severity')))} {' → '.join(path.get('chain') or [])}")
+            console.line(f"  {console.severity(str(path.get('severity')))}")
+            console.wrapped(" → ".join(path.get("chain") or []), indent=4, hang=6)
             for stage in path.get("findings") or []:
-                console.line(f"     {stage.get('stage'):<18} {_compact(stage.get('title'), 70)}")
+                console.wrapped(f"{stage.get('stage')}: {_compact(stage.get('title'), 200)}", indent=5, hang=7)
             continue
-        console.line(f"  {console.severity(str(path.get('severity')))} {path.get('source')}  ⇒  {path.get('target')}")
+        console.line(f"  {console.severity(str(path.get('severity')))}")
+        console.wrapped(f"{path.get('source')}  ⇒  {path.get('target')}", indent=4, hang=6)
         for hop in hops:
-            technique = console.style(f"ATT&CK {hop.get('technique')}", "2") if hop.get("technique") else ""
-            console.line(f"     {str(hop.get('edge')).replace('_', ' '):<16} {_compact(hop.get('from'), 34)} → {_compact(hop.get('to'), 40)}  {technique}")
+            technique = f"  (ATT&CK {hop.get('technique')})" if hop.get("technique") else ""
+            console.wrapped(
+                f"{str(hop.get('edge')).replace('_', ' ')}: {_compact(hop.get('from'), 80)} → {_compact(hop.get('to'), 80)}{technique}",
+                indent=5, hang=7)
         fix = _breakpoint_action(path.get("breakpoints") or [])
         if fix:
-            console.line(console.style(f"     Break it: {fix}", "32"))
+            console.wrapped(f"Break it: {fix}", indent=5, hang=7, code="32")
         console.line()
     console.pause()
 
@@ -324,15 +453,30 @@ def _step_detection_and_baselines(console: _Console, report_pack: dict[str, Any]
         for key, framework in frameworks.items():
             counts = framework.get("status_counts") or {}
             name = _compact(_FRAMEWORK_LABELS.get(key) or f"{framework.get('title') or key} {framework.get('version') or ''}".strip(), 24)
-            console.line(f"  {name:<24} {console.style(str(counts.get('fail', 0)) + ' fail', '31')}  {console.style(str(counts.get('pass', 0)) + ' pass', '32')}")
+            unassessed = counts.get("not_assessed")
+            tail = f"  {console.style(str(unassessed) + ' not assessed', '33')}" if unassessed else ""
+            line = f"  {name:<24} {console.style(str(counts.get('fail', 0)) + ' fail', '31')}  {console.style(str(counts.get('pass', 0)) + ' pass', '32')}{tail}"
+            console.line(line if console.width >= 70 or not tail else line.replace(f"  {name:<24} ", f"  {name} ", 1))
     overall = (alignment.get("secure_score") or {}).get("overall") or {}
     if overall:
         console.line(f"  Microsoft Secure Score: {overall.get('current_score')}/{overall.get('max_score')} ({overall.get('percentage')}%)")
     console.pause()
 
 
+def summary_gap_count(summary: Any) -> int | None:
+    """Coverage gaps a report-pack summary recorded; None when it did not say (never read as zero)."""
+    if not isinstance(summary, dict):
+        return None
+    count = summary.get("coverage_gap_count")
+    if isinstance(count, int) and not isinstance(count, bool):
+        return count
+    gaps = summary.get("coverage_gaps")
+    return len(gaps) if isinstance(gaps, list) else None
+
+
 def _step_remediation(
-    console: _Console, sample_path: Path, out_dir: Path, findings: list[dict[str, Any]], risk: dict[str, Any], as_of: datetime | None
+    console: _Console, sample_path: Path, out_dir: Path, findings: list[dict[str, Any]], risk: dict[str, Any], as_of: datetime | None,
+    risk_summary: dict[str, Any] | None = None,
 ) -> None:
     remediated_path = sample_path.with_name(REMEDIATED_SAMPLE.name)
     if sample_path.name != DEMO_SAMPLE.name or not remediated_path.is_file():
@@ -340,13 +484,14 @@ def _step_remediation(
     console.heading("Fix the worst issues, re-audit, and prove the change")
     remediated = _load_json(remediated_path)
     for change in (remediated.get("_fixture_provenance") or {}).get("remediations") or []:
-        console.line(f"  {console.style('•', '32')} {change}")
+        console.wrapped(f"• {change}", hang=4)
     if run_offline(remediated_path, out_dir / "runs", DEMO_TENANT_NAME, "after-fixes", plane="full", as_of=as_of) != 0:
-        console.line(console.style("  Re-audit failed.", "31"))
+        console.line(console.style("  Re-audit failed (no before/after comparison was made).", "31"))
         return
     after_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-after-fixes"
     after = _load_json(after_dir / "findings" / "findings.json")
-    after_risk = (_load_json(after_dir / "reports" / "report-pack.json").get("summary") or {}).get("risk") or {}
+    after_summary = _load_json(after_dir / "reports" / "report-pack.json").get("summary") or {}
+    after_risk = after_summary.get("risk") or {}
     before_ids = {item.get("id") for item in findings}
     after_ids = {item.get("id") for item in after}
     resolved = [item for item in findings if item.get("id") not in after_ids]
@@ -354,16 +499,28 @@ def _step_remediation(
     for item in resolved:
         by_severity[str(item.get("severity"))] = by_severity.get(str(item.get("severity")), 0) + 1
     console.line()
-    console.line(
-        f"  Findings: {len(findings)} → {len(after)}   resolved {len(resolved)}"
-        f" ({', '.join(f'{count} {severity}' for severity, count in sorted(by_severity.items(), key=lambda kv: SEVERITY_ORDER.index(kv[0]) if kv[0] in SEVERITY_ORDER else 9))})"
-        f"   new {len(after_ids - before_ids)}"
+    by_text = ", ".join(
+        f"{count} {severity}"
+        for severity, count in sorted(by_severity.items(), key=lambda kv: SEVERITY_ORDER.index(kv[0]) if kv[0] in SEVERITY_ORDER else 9)
     )
-    console.line(
-        f"  Risk:     {console.severity(str(risk.get('grade'))).strip()} {risk.get('score')}/100  →  "
-        f"{console.severity(str(after_risk.get('grade'))).strip()} {after_risk.get('score')}/100"
-    )
-    console.line(console.style(f"  Full diff: auditex compare --format md --run-dir {out_dir / 'runs' / (DEMO_TENANT_NAME + '-' + DEMO_RUN_NAME)} --run-dir {after_dir}", "2"))
+    console.wrapped(
+        f"Findings: {len(findings)} → {len(after)}   resolved {len(resolved)}{f' ({by_text})' if by_text else ''}"
+        f"   new {len(after_ids - before_ids)}", hang=4)
+    console.wrapped(f"Risk: {risk.get('grade')} {risk.get('score')}/100  →  {after_risk.get('grade')} {after_risk.get('score')}/100", hang=4)
+    # A finding that is gone from the re-audit is only "resolved" when that run assessed the same ground.
+    before_gaps = summary_gap_count(risk_summary)
+    after_gaps = summary_gap_count(after_summary)
+    if before_gaps is None or after_gaps is None:
+        console.wrapped("Coverage: not recorded for one or both runs, so a finding that disappeared may be unassessed "
+                        "rather than fixed.", code="33", hang=4)
+    elif before_gaps or after_gaps:
+        console.wrapped(
+            f"Coverage: {before_gaps} gap(s) before, {after_gaps} after. A finding that disappeared where coverage is "
+            "missing may be unassessed rather than fixed.", code="33", hang=4)
+    else:
+        console.wrapped("Coverage: no gaps recorded in either run.", code="2", hang=4)
+    before_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-{DEMO_RUN_NAME}"
+    console.wrapped(f"Full diff: auditex compare --format md --run-dir {before_dir} --run-dir {after_dir}", code="2", hang=6)
     console.pause()
 
 
@@ -374,8 +531,10 @@ def _step_handoff(console: _Console, run_dir: Path, out_dir: Path) -> None:
     pack_dir = out_dir / "customer-pack"
     write_enterprise_handoff_pack(str(run_dir), str(pack_dir))
     verified = verify_enterprise_handoff_pack(str(pack_dir))
-    console.line(f"  Pack written: {pack_dir}  ({verified.get('checked_file_count')} files checked)")
-    console.line(f"  verify-pack:  {console.style('valid', '32') if verified.get('valid') else console.style('INVALID', '31')}")
+    checked = verified.get("checked_file_count")
+    console.field("Pack written:", str(pack_dir))
+    console.line(f"  Files checked: {checked if checked is not None else 'count not recorded'}")
+    console.line(f"  verify-pack:  {_verdict(console, verified)}")
     target = pack_dir / "handoff.md"
     if target.is_file():
         from azure_tenant_audit.guarded_io import read_guarded_bytes
@@ -384,10 +543,17 @@ def _step_handoff(console: _Console, run_dir: Path, out_dir: Path) -> None:
         write_private_bytes(target, original + b"\nEdited after handover.\n")
         tampered = verify_enterprise_handoff_pack(str(pack_dir))
         codes = sorted({str(issue.get("code")) for issue in tampered.get("issues") or []})
-        console.line(f"  Edit one line of handoff.md, verify again: {console.style('INVALID', '31')} ({', '.join(codes)})")
+        # The verdict shown is the one the check returned; an edit that is not caught is said to be unexpected.
+        expected = tampered.get("valid") is False
+        note = f" ({', '.join(codes)})" if codes else ""
+        if not expected:
+            note += " - unexpected: the edit was not caught"
+        console.wrapped(f"Edit one line of handoff.md, verify again: {_verdict(console, tampered)}{note}", hang=4)
         write_private_bytes(target, original)
         restored = verify_enterprise_handoff_pack(str(pack_dir))
-        console.line(f"  Restore the file, verify again: {console.style('valid', '32') if restored.get('valid') else 'INVALID'}")
+        console.wrapped(
+            f"Restore the file, verify again: {_verdict(console, restored)}"
+            f"{'' if restored.get('valid') is True else ' - unexpected: the restored pack should verify'}", hang=4)
     console.pause()
 
 
@@ -398,10 +564,10 @@ def _step_explorer(console: _Console, run_dir: Path, out_dir: Path) -> None:
     after_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-after-fixes"
     runs = [run_dir, after_dir] if (after_dir / "run-manifest.json").is_file() else [run_dir]
     path = write_explorer(runs, out_dir / "explorer.html")
-    console.line(f"  Open: {path.resolve().as_uri()}")
-    console.line(console.style("  One self-contained HTML file: findings, evidence, attack paths, permissions. No network calls.", "2"))
+    console.field("Open:", path.resolve().as_uri())
+    console.wrapped("One self-contained HTML file: findings, evidence, attack paths, permissions. No network calls.", code="2")
     if len(runs) > 1:
-        console.line(console.style("  Both runs are embedded: switch runs in the header, or open Before / after.", "2"))
+        console.wrapped("Both runs are embedded: switch runs in the header, or open Before / after.", code="2")
 
 
 def run_demo(options: DemoOptions) -> int:
@@ -431,14 +597,26 @@ def run_demo(options: DemoOptions) -> int:
     make_private_dirs(out_dir)
 
     console.line(console.style("Auditex demo", "1"))
-    console.line(f"Tenant: {_company_name(display_sample)}  ·  fixture {provenance.get('fixture_id', sample_path.name)}")
-    console.line(console.style("All data is fictional and replayed offline. No Microsoft 365 tenant is contacted.", "33"))
+    supplied = options.sample is not None
+    fixture = provenance.get("fixture_id", sample_path.name)
+    console.wrapped(f"Tenant: {_company_name(display_sample)}  ·  fixture {fixture}", indent=0, hang=2)
+    if not supplied:
+        console.wrapped("All data is fictional and replayed offline. No Microsoft 365 tenant is contacted.", indent=0, hang=0, code="33")
+    else:
+        # A supplied file is the operator's own: its contents are not asserted to be fictional.
+        recorded = provenance.get("description") or provenance.get("source") or provenance.get("origin")
+        console.wrapped(f"Replaying the supplied sample {sample_path.name} offline.", indent=0, hang=0, code="33")
+        console.wrapped("No Microsoft 365 tenant is contacted.", indent=0, hang=0, code="33")
+        console.wrapped(
+            f"Its provenance is {_compact(recorded, 160) if recorded else 'not recorded in the file'}, so Auditex does "
+            "not claim its data is fictional.", indent=0, hang=0, code="33")
     console.pause()
 
     as_of = options.as_of
     if as_of is None and sample_path.name == DEMO_SAMPLE.name:
         as_of = DEMO_AS_OF
-        console.line(f"Devices are judged as of {as_of:%-d %B %Y}, when the fictional snapshot was taken, so the demo reads the same on every run.")
+        taken = "when the fictional snapshot was taken" if options.sample is None else "the date this demo pins for this sample"
+        console.wrapped(f"Devices are judged as of {as_of:%-d %B %Y}, {taken}, so the demo reads the same on every run.", indent=0, hang=0)
     _step_plan(console)
     run_dir = _step_run(console, sample_path, display_sample, out_dir, as_of)
     if run_dir is None:
@@ -449,17 +627,19 @@ def run_demo(options: DemoOptions) -> int:
     _step_evidence(console, run_dir, report_pack, findings)
     _step_attack_path(console, report_pack)
     _step_detection_and_baselines(console, report_pack)
-    _step_remediation(console, sample_path, out_dir, findings, (report_pack.get("summary") or {}).get("risk") or {}, as_of)
+    _step_remediation(console, sample_path, out_dir, findings, (report_pack.get("summary") or {}).get("risk") or {}, as_of,
+                      report_pack.get("summary") or {})
     _step_handoff(console, run_dir, out_dir)
     if options.html:
         _step_explorer(console, run_dir, out_dir)
 
     console.line()
     console.line(console.style("Run it on your own tenant:", "1"))
-    console.line("  auditex setup-guide m365 --collector-preset full --format md")
-    console.line("  auditex probe live --tenant-name CONTOSO --tenant-id <tenant> --client-id <app-id> \\")
-    console.line("    --certificate-path <private-key-file> --certificate-thumbprint <sha1-thumbprint>")
-    console.line("  (the reader app's grant: docs/guides/reader-app-permissions.md)")
+    console.wrapped("Examples only: replace each <placeholder> with your own value.", code="2")
+    console.wrapped("auditex setup-guide m365 --collector-preset full --format md", hang=6)
+    console.wrapped("auditex probe live --tenant-name CONTOSO --tenant-id <tenant> --client-id <app-id> "
+                    "--certificate-path <private-key-file> --certificate-thumbprint <sha1-thumbprint>", hang=6)
+    console.wrapped("(the reader app's grant: docs/guides/reader-app-permissions.md)")
     return 0
 
 
