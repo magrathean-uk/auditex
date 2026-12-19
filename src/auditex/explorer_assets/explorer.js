@@ -373,7 +373,8 @@
     tb.setAttribute('aria-label', S.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
     tb.appendChild(icon(S.theme === 'dark' ? 'sun' : 'moon', 16));
     var pb = clear(document.getElementById('ax-print'));
-    add(pb, [icon('printer', 15), 'Handoff PDF']);
+    add(pb, [icon('printer', 15), 'Print this run (private)']);
+    pb.setAttribute('title', 'Prints the whole selected run for you, unmasked and not for sharing. To deliver to a customer, use auditex report customer-pack.');
 
     var dh = r.data_handling || {}, pa = dh.provider_assertions || {};
     var content = dh.content_reads !== undefined && dh.content_reads !== null ? dh.content_reads : pa.body_or_file_content_reads;
@@ -561,12 +562,15 @@
       (!S.status || f.status === S.status) && (!q || hayOf(f).indexOf(q) >= 0);
   }
   function filtered() {
+    // A print is the whole selected run: no search, severity, area, framework or status filter narrows it.
+    if (S.printing) return M().findings;
     var q = S.q.trim().toLowerCase();
     return M().findings.filter(function (f) { return (!S.sev.length || S.sev.indexOf(f.severity) >= 0) && matchesBase(f, q); });
   }
   var CARDS = {}, findingsHook = null, pendingFind = null, SEARCH_PAUSE_MS = 120;
   function findingCard(f) {
-    var open = S.printing ? (f.severity === 'critical' || f.severity === 'high' || !!S.expanded[f.id]) : !!S.expanded[f.id];
+    // Evidence rule for a print: critical and high findings are expanded, the rest are listed collapsed, whatever was open on screen.
+    var open = S.printing ? (f.severity === 'critical' || f.severity === 'high') : !!S.expanded[f.id];
     var safe = f.n.replace(/[^A-Za-z0-9]/g, '-');
     var titleId = 'ft-' + safe, panelId = 'fp-' + safe;
     var btn = h('button', { type: 'button', 'class': 'ax-card-btn', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': panelId },
@@ -803,7 +807,7 @@
   function pathFlow(p) {
     var hops = p.hops || [];
     var cut = p.break_index;
-    var sel = S.hop[p.id] !== undefined ? S.hop[p.id] : (cut !== null && cut !== undefined ? cut : 0);
+    var sel = !S.printing && S.hop[p.id] !== undefined ? S.hop[p.id] : (cut !== null && cut !== undefined ? cut : 0);
     var wrap = h('div', { 'class': 'ax-flow-wrap' });
     // Nodes (170 each) and edges (150 each) in a row, plus the 6px of padding either side of .ax-flow.
     var need = (hops.length + 1) * 170 + hops.length * 150 + 12;
@@ -961,7 +965,7 @@
     }
     function drawList() {
       clear(list);
-      paths.forEach(function (p, i) { if (!S.foot || p.foothold === S.foot) list.appendChild(pathItem(p, i)); });
+      paths.forEach(function (p, i) { if (S.printing || !S.foot || p.foothold === S.foot) list.appendChild(pathItem(p, i)); });
       layoutPass(list);
     }
     drawList();
@@ -1274,10 +1278,16 @@
     var cover = clear(document.getElementById('ax-cover'));
     cover.hidden = !S.printing;
     if (!S.printing) return;
-    var r = R();
-    add(cover, [h('span', { 'class': 'ax-kicker', text: 'Customer handoff pack' }),
+    var r = R(), m = M();
+    var total = m.findings.length;
+    var detailed = m.findings.filter(function (f) { return f.severity === 'critical' || f.severity === 'high'; }).length;
+    var shown = findingsUnavailable(r) ? 'The findings source is ' + r.findings_source + ', so no finding count is known. ' : 'All ' + total + ' recorded findings are listed; ' + detailed + ' critical and high findings are expanded with the evidence they cite and the rest are collapsed to their headings. ';
+    add(cover, [h('span', { 'class': 'ax-kicker', text: 'Private run print · not the customer pack' }),
       h('h1', { text: ((r.meta || {}).display_name || r.tenant || 'Tenant') + ' · security audit evidence' }),
-      h('p', { text: 'Run ' + (r.run_id || r.run_name) + ' (folder ' + r.run_name + ') · created ' + r.collected_label + ' · ' + r.mode_label + ' · ' + (RAW.generator || 'Auditex') + '. ' + (writeState(r) === 'none' ? 'Read-only: nothing was written to the tenant. ' : writeState(r) === 'wrote' ? 'Writes to the tenant were recorded. ' : 'Write activity was not recorded. ') + (contentState(r) === 'none' ? 'No mail or file content was read. ' : contentState(r) === 'read' ? 'Mail or file content reads were recorded. ' : 'Content reads were not recorded. ') + 'Each finding shows the evidence it cites; its proof label says whether those references resolved.' })]);
+      h('p', { text: 'Run ' + (r.run_id || r.run_name) + ' (folder ' + r.run_name + ') · created ' + r.collected_label + ' · ' + r.mode_label + ' · ' + (RAW.generator || 'Auditex') + '.' }),
+      h('p', { text: 'Handling: local profile. This page was made from the private Explorer and shows the run\u2019s own names and identifiers unmasked; keep it inside your organisation. To deliver to a customer, create the pack with auditex report customer-pack, which is masked and verified.' }),
+      h('p', { text: 'Scope: the whole selected run, whatever search or filter was set on screen. ' + shown + 'Each finding shows the evidence it cites; its proof label says whether those references resolved.' }),
+      h('p', { text: 'Limits: ' + (writeState(r) === 'none' ? 'the run recorded that nothing was written to the tenant. ' : writeState(r) === 'wrote' ? 'writes to the tenant were recorded. ' : 'write activity was not recorded. ') + (contentState(r) === 'none' ? 'The run recorded that no mail or file content was read. ' : contentState(r) === 'read' ? 'Mail or file content reads were recorded. ' : 'Content reads were not recorded. ') + 'These are the run\u2019s own records, not an independent check, and a missing record is not a negative.' })]);
   }
   function renderAll(animate) {
     if (pendingFind) { clearTimeout(pendingFind); pendingFind = null; }
@@ -1330,12 +1340,35 @@
     DOC.setAttribute('data-theme', S.theme);
     renderChrome();
   });
-  document.getElementById('ax-print').addEventListener('click', function () {
+  // Printing is a view of the whole selected run (S.printing makes filtered(), findingCard, pathFlow and the path list ignore
+  // on-screen narrowing), so the page button and the browser's own print command prepare the same document. Nothing the
+  // operator set is overwritten, which is why ending the print needs only a re-render.
+  function beginPrint() {
+    if (S.printing) return true;
     S.printing = true;
+    try { renderAll(false); return true; } catch (e) { endPrint(); return false; }
+  }
+  function endPrint() {
+    if (!S.printing) return;
+    S.printing = false;
     renderAll(false);
-    setTimeout(function () { try { window.print(); } catch (e) { /* print unavailable */ } }, 350);
+  }
+  document.getElementById('ax-print').addEventListener('click', function () {
+    if (!beginPrint()) return;
+    try {
+      if (typeof window.print !== 'function') throw new Error('print unavailable');
+      window.print();
+    } catch (e) { endPrint(); return; }
+    // Some browsers neither block in print() nor fire afterprint when the dialogue is cancelled: the next touch of the page ends the print view.
+    var release = function () { document.removeEventListener('pointerdown', release, true); document.removeEventListener('keydown', release, true); window.removeEventListener('focus', release); endPrint(); };
+    setTimeout(function () {
+      if (!S.printing) return;
+      if (document.addEventListener) { document.addEventListener('pointerdown', release, true); document.addEventListener('keydown', release, true); }
+      window.addEventListener('focus', release);
+    }, 1000);
   });
-  window.addEventListener('afterprint', function () { if (!S.printing) return; S.printing = false; renderAll(false); });
+  window.addEventListener('beforeprint', beginPrint);
+  window.addEventListener('afterprint', endPrint);
   window.addEventListener('resize', measureSoon);
   if (window.ResizeObserver) { var ro = new ResizeObserver(measureSoon); ro.observe(ROOT); ro.observe(MAIN); }
 

@@ -1791,92 +1791,10 @@ def _handoff_findings_text(payload: Mapping[str, Any], counts: Mapping[str, Any]
     return _markdown_cell(counts.get("findings"))
 
 
-def render_enterprise_handoff_markdown(payload: Mapping[str, Any]) -> str:
-    tenant = _mapping(payload.get("tenant"))
-    contract = _mapping(payload.get("contract"))
-    validation_summary = _mapping(payload.get("validation_summary"))
-    safety = _mapping(payload.get("safety"))
-    quality = _mapping(payload.get("quality"))
-    counts = _mapping(payload.get("counts"))
-    reviewer_summary = _mapping(payload.get("reviewer_summary"))
+def _handoff_review_blocks(payload: Mapping[str, Any]) -> list[str]:
+    """Limitations, blockers and accepted-risk review of a handoff, in the order the operator document keeps them."""
     accepted_risks = _mapping(payload.get("accepted_risks"))
-    commands = _mapping(payload.get("review_commands"))
-    artifacts = _dict_rows(payload.get("artifacts"))
-    lines = [
-        "# Auditex Enterprise Handoff",
-        "",
-        REPORT_DISCLAIMER,
-        "",
-        f"- Run: {_markdown_cell(payload.get('run_dir'))}",
-        f"- Status: {_markdown_cell(payload.get('handoff_status'))}"
-        + (f" ({_markdown_cell(', '.join(payload.get('status_reasons') or []))})" if payload.get("status_reasons") else ""),
-        f"- Tenant: {_markdown_cell(tenant.get('name'))}",
-        f"- Platform: {_markdown_cell(tenant.get('platform'))}",
-        f"- Contract valid: {_markdown_cell(_check_text(contract.get('valid'), passed='yes', failed='no'))}",
-        f"- Validation: {_validation_line(validation_summary)}",
-        f"- Recomputed validation: {_markdown_cell(_check_text(_mapping(contract.get('recomputed')).get('valid')))}",
-        f"- Run integrity: {_markdown_cell(_integrity_line(_mapping(payload.get('integrity'))))}",
-        *_safety_lines(safety),
-        f"- Audit quality: {_markdown_cell(quality.get('audit_plan_status'))}",
-        f"- Live readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
-        f"- Findings: {_handoff_findings_text(payload, counts)}",
-        f"- Proof reference rows (all rules; not findings): {_markdown_cell(counts.get('proof_rows'))}"
-        f", of which {_markdown_cell(counts.get('supported_proof_rows'))} supported",
-        f"- Findings with a proof row that is not supported: {_markdown_cell(quality.get('unsupported_claim_count'))}",
-        *_handoff_call_lines(counts, safety, payload.get("selected_collectors") or []),
-        f"- Accepted risks: {_markdown_cell(accepted_risks.get('count'))}",
-        f"- Stale accepted risks: {_markdown_cell(accepted_risks.get('stale_count'))}",
-        "",
-        "## Review Commands",
-        "",
-    ]
-    for key in ("render_report", "api_calls", "proof_table", "handoff"):
-        if commands.get(key):
-            lines.append(f"- `{_markdown_cell(commands.get(key))}`")
-    start_here = _dict_rows(reviewer_summary.get("start_here"))
-    if start_here:
-        lines.extend(["", "## Start Here", ""])
-        for row in start_here:
-            lines.append(f"- `{_markdown_cell(row.get('section'))}`: {_markdown_cell(row.get('reason'))}")
-    prove_this = _dict_rows(reviewer_summary.get("prove_this"))
-    if prove_this:
-        lines.extend(["", "## Prove This", "", "| Finding | Severity | Proof | Artifact | Record |", "| --- | --- | --- | --- | --- |"])
-        for row in prove_this:
-            lines.append(
-                "| "
-                + " | ".join(
-                    [
-                        _markdown_cell(row.get("finding_id")),
-                        _markdown_cell(row.get("severity")),
-                        _markdown_cell(row.get("proof_status")),
-                        _markdown_cell(row.get("artifact_path")),
-                        _markdown_cell(row.get("record_key")),
-                    ]
-                )
-                + " |"
-            )
-    lines.extend(
-        [
-            "",
-            "## Review Artifacts",
-            "",
-            "| Path | Present | Purpose | SHA-256 |",
-            "| --- | --- | --- | --- |",
-        ]
-    )
-    for artifact in artifacts:
-        lines.append(
-            "| "
-            + " | ".join(
-                [
-                    _markdown_cell(artifact.get("path")),
-                    _markdown_cell(artifact.get("present")),
-                    _markdown_cell(artifact.get("purpose")),
-                    _markdown_cell(artifact.get("sha256")),
-                ]
-            )
-            + " |"
-        )
+    lines: list[str] = []
     limitations = _dict_rows(payload.get("limitations"))
     if limitations:
         lines.extend(["", "## Limitations", ""])
@@ -1899,6 +1817,154 @@ def render_enterprise_handoff_markdown(payload: Mapping[str, Any]) -> str:
             lines.append(
                 f"- Expiring soon: {_markdown_cell(item.get('id'))} expires {_markdown_cell(item.get('expires_on'))}"
             )
+    return lines
+
+
+_PACK_VERIFY_COMMAND = "auditex report verify-pack <pack-dir>"
+_PACK_FILE_CHECK_NOTE = (
+    "File verification only shows that the files of this pack still match `checksums.sha256`; it is not the audit "
+    "outcome. The outcome is the status, limitations and blockers in this document."
+)
+
+
+def _pack_validation_reference(included: Iterable[str]) -> str:
+    """Where a pack reader finds the validation result: the copy under ``source-artifacts/``, or an explicit absence."""
+    if "validation.json" in set(included):
+        return "`source-artifacts/validation.json`"
+    return "not included in this pack (`validation.json` stays with the original run)"
+
+
+def _pack_opening_lines(payload: Mapping[str, Any], included: Iterable[str]) -> list[str]:
+    """The run identity and the pack-only verification route, ahead of any inventory (customer pack handoff)."""
+    tenant = _mapping(payload.get("tenant"))
+    quality = _mapping(payload.get("quality"))
+    return [
+        f"- Run ID: {_markdown_cell(tenant.get('run_id')) or DATA_NOT_RECORDED}",
+        f"- Run date: {_markdown_cell(tenant.get('created_utc')) or DATA_NOT_RECORDED}",
+        f"- Provider: {_provider_label(_text(tenant.get('platform')).strip()) if _text(tenant.get('platform')).strip() else DATA_NOT_RECORDED}",
+        "- Handling: customer pack profile (identifiers masked for sharing; a pack-only reader needs nothing else)",
+        f"- Readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
+        f"- Validation result file: {_pack_validation_reference(included)}",
+        "",
+        "## Verify this pack first",
+        "",
+        f"- `{_PACK_VERIFY_COMMAND}` (needs only this pack, not the original run). Add `--expect-manifest-sha256` and "
+        "`--expect-checksums-sha256` with values received through a separate channel when origin matters.",
+        "- Optional independent check (needs only this pack): compute the SHA-256 of each file yourself and compare it with "
+        "the line for that file in `checksums.sha256`.",
+        f"- {_PACK_FILE_CHECK_NOTE}",
+    ]
+
+
+def render_enterprise_handoff_markdown(payload: Mapping[str, Any], *, pack_included: Iterable[str] | None = None) -> str:
+    """The handoff document. ``pack_included`` (the run-relative names of the source artifacts copied into a customer
+    pack) selects the pack reader's version: identity, verification and limitations first, commands that need the
+    original run marked as such, and files split into those received and those that stay with the run."""
+    pack = pack_included is not None
+    included = list(pack_included or [])
+    tenant = _mapping(payload.get("tenant"))
+    contract = _mapping(payload.get("contract"))
+    validation_summary = _mapping(payload.get("validation_summary"))
+    safety = _mapping(payload.get("safety"))
+    quality = _mapping(payload.get("quality"))
+    counts = _mapping(payload.get("counts"))
+    reviewer_summary = _mapping(payload.get("reviewer_summary"))
+    accepted_risks = _mapping(payload.get("accepted_risks"))
+    commands = _mapping(payload.get("review_commands"))
+    artifacts = _dict_rows(payload.get("artifacts"))
+    lines = [
+        "# Auditex Enterprise Handoff",
+        "",
+        REPORT_DISCLAIMER,
+        "",
+        *(_pack_opening_lines(payload, included) if pack else []),
+        *(["", "## Pack Summary", ""] if pack else []),
+        f"- Run: {_markdown_cell(payload.get('run_dir'))}",
+        f"- Status: {_markdown_cell(payload.get('handoff_status'))}"
+        + (f" ({_markdown_cell(', '.join(payload.get('status_reasons') or []))})" if payload.get("status_reasons") else ""),
+        f"- Tenant: {_markdown_cell(tenant.get('name'))}",
+        f"- Platform: {_markdown_cell(tenant.get('platform'))}",
+        f"- Contract valid: {_markdown_cell(_check_text(contract.get('valid'), passed='yes', failed='no'))}",
+        f"- Validation: {_validation_line(validation_summary)}",
+        f"- Recomputed validation: {_markdown_cell(_check_text(_mapping(contract.get('recomputed')).get('valid')))}",
+        f"- Run integrity: {_markdown_cell(_integrity_line(_mapping(payload.get('integrity'))))}",
+        *_safety_lines(safety),
+        f"- Audit quality: {_markdown_cell(quality.get('audit_plan_status'))}",
+        f"- Live readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
+        f"- Findings: {_handoff_findings_text(payload, counts)}",
+        f"- Proof reference rows (all rules; not findings): {_markdown_cell(counts.get('proof_rows'))}"
+        f", of which {_markdown_cell(counts.get('supported_proof_rows'))} supported",
+        f"- Findings with a proof row that is not supported: {_markdown_cell(quality.get('unsupported_claim_count'))}",
+        *_handoff_call_lines(counts, safety, payload.get("selected_collectors") or []),
+        f"- Accepted risks: {_markdown_cell(accepted_risks.get('count'))}",
+        f"- Stale accepted risks: {_markdown_cell(accepted_risks.get('stale_count'))}",
+        "",
+        *(_handoff_review_blocks(payload)[1:] + [""] if pack else []),
+        "## Review Commands" if not pack else "## Commands",
+        "",
+    ]
+    if pack:
+        lines.extend([
+            f"- `{_PACK_VERIFY_COMMAND}`: needs only this pack.",
+            "- The commands below need the original run directory, which this pack does not contain; they are for the "
+            "operator who ran the audit, and a pack-only reader cannot run them:",
+        ])
+    for key in ("render_report", "api_calls", "proof_table", "handoff"):
+        if commands.get(key):
+            lines.append(f"- `{_markdown_cell(commands.get(key))}`" + (" (needs the original run)" if pack else ""))
+    start_here = _dict_rows(reviewer_summary.get("start_here"))
+    if start_here:
+        lines.extend(["", "## Start Here", ""])
+        for row in start_here:
+            lines.append(f"- `{_markdown_cell(row.get('section'))}`: {_markdown_cell(row.get('reason'))}")
+    prove_this = _dict_rows(reviewer_summary.get("prove_this"))
+    if prove_this:
+        lines.extend(["", "## Prove This", "", "| Finding | Severity | Proof | Artifact | Record |", "| --- | --- | --- | --- | --- |"])
+        for row in prove_this:
+            lines.append(
+                "| "
+                + " | ".join(
+                    [
+                        _markdown_cell(row.get("finding_id")),
+                        _markdown_cell(row.get("severity")),
+                        _markdown_cell(row.get("proof_status")),
+                        _markdown_cell(row.get("artifact_path")),
+                        _markdown_cell(row.get("record_key")),
+                    ]
+                )
+                + " |"
+            )
+
+    def artifact_row(artifact: Mapping[str, Any], where: str | None = None) -> str:
+        cells = [_markdown_cell(artifact.get("path"))]
+        if where is not None:
+            cells.append(_markdown_cell(where))
+        cells.extend([_markdown_cell(artifact.get("present")), _markdown_cell(artifact.get("purpose")),
+                      _markdown_cell(artifact.get("sha256"))])
+        return "| " + " | ".join(cells) + " |"
+
+    if not pack:
+        lines.extend(["", "## Review Artifacts", "", "| Path | Present | Purpose | SHA-256 |", "| --- | --- | --- | --- |"])
+        lines.extend(artifact_row(artifact) for artifact in artifacts)
+        lines.extend(_handoff_review_blocks(payload))
+        return "\n".join(lines) + "\n"
+    received = [row for row in artifacts if _text(row.get("path")) in set(included)]
+    withheld = [row for row in artifacts if _text(row.get("path")) not in set(included)]
+    header = ["| Path in the run | Where in this pack | Present in the run | Purpose | SHA-256 |",
+              "| --- | --- | --- | --- | --- |"]
+    lines.extend([
+        "", "## Files You Received", "",
+        "Redacted derivatives of the run's own files, copied under `source-artifacts/` (the original files stay with the run).",
+        "", *header,
+    ])
+    lines.extend(artifact_row(row, f"source-artifacts/{_text(row.get('path'))}") for row in received)
+    if not received:
+        lines.append("|  | No run artifacts were copied into this pack. |  |  |  |")
+    lines.extend(["", "## Original-Run Material And Unavailable Items", "",
+                  "Not in this pack: available only to the operator who holds the original run.", "", *header])
+    lines.extend(artifact_row(row, "not included (original run only)") for row in withheld)
+    if not withheld:
+        lines.append("|  | Nothing is withheld from the listed artifacts. |  |  |  |")
     return "\n".join(lines) + "\n"
 
 
@@ -2478,15 +2544,43 @@ def _render_pack_readme(manifest: Mapping[str, Any]) -> str:
     reviewer_summary = _mapping(source.get("reviewer_summary"))
     generated = _dict_rows(manifest.get("generated_files"))
     sources = _dict_rows(manifest.get("source_artifacts"))
+    included = [_text(row.get("source_path")) for row in sources if row.get("present")]
+    has_ce_plus = any(_text(row.get("path")).endswith("ce-plus-practice.md") for row in generated)
+    platform = _text(tenant.get("platform")).strip()
+    limitation_count = quality.get("coverage_gap_count")
+    blocker_count = quality.get("blocker_count")
+    stale_count = quality.get("stale_accepted_risk_count")
     lines = [
         "# Auditex Customer Pack",
         "",
         REPORT_DISCLAIMER,
         "",
+        f"- Run ID: {_markdown_cell(tenant.get('run_id')) or DATA_NOT_RECORDED}",
+        f"- Run date: {_markdown_cell(tenant.get('created_utc')) or DATA_NOT_RECORDED}",
+        f"- Provider: {_provider_label(platform) if platform else DATA_NOT_RECORDED}",
+        "- Handling: customer pack profile (identifiers masked for sharing)",
         f"- Status: {_markdown_cell(manifest.get('handoff_status'))}",
+        f"- Readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
+        f"- Known limitations: {_markdown_cell(_shown_data(limitation_count, count=True))}; blockers: "
+        f"{_markdown_cell(_shown_data(blocker_count, count=True))}; stale accepted risks: "
+        f"{_markdown_cell(_shown_data(stale_count, count=True))} (details in `handoff.md`)",
+        "",
+        "## Verify This Pack First",
+        "",
+        f"1. Run `{_PACK_VERIFY_COMMAND}` (it needs only this pack, not the original run). It checks that the pack's own "
+        "files match their checksums in `checksums.sha256`; this is file verification and is separate from the audit outcome, and separate from the run "
+        "integrity line below, which rests on the run's `bundle-hashes.json`.",
+        "2. Optional independent check, also needing only this pack: compute the SHA-256 of a file yourself and compare it "
+        "with its line in `checksums.sha256`. The pack carries its own checksums, so where origin matters compare the "
+        "`digests` that command prints with values you received through a separate channel, or pass them as "
+        "`--expect-manifest-sha256` and `--expect-checksums-sha256`.",
+        "",
+        "## Audit Outcome",
+        "",
         f"- Tenant: {_markdown_cell(tenant.get('name'))}",
         f"- Platform: {_markdown_cell(tenant.get('platform'))}",
         f"- Validation: {_validation_line(validation_summary)}",
+        f"- Validation result file: {_pack_validation_reference(included)}",
         f"- Run integrity: {_markdown_cell(_integrity_line(_mapping(source.get('integrity'))))}",
         *_safety_lines(safety),
         f"- Audit quality: {_markdown_cell(quality.get('audit_plan_status'))}",
@@ -2494,23 +2588,18 @@ def _render_pack_readme(manifest: Mapping[str, Any]) -> str:
         *_handoff_call_lines(counts, safety, source.get("selected_collectors") or []),
         f"- Reviewer prove-this rows: {_markdown_cell(_mapping(reviewer_summary.get('counts')).get('prove_this'))}",
         "",
-        "## Start Here",
+        "## Read These Files",
         "",
-        "1. Read `handoff.md`.",
-        "2. Check `validation.json` and the validation summary before trusting the pack.",
-        "3. Review `report.md` for the report and reviewer index.",
-        "4. Review `api-calls.md`: the declared calls and, where the run has a transport ledger, every Graph request and command the audit log observed, with any call outside the declared set.",
-        "5. Review `permissions.md` for required and missing scopes.",
-        "6. Review `proof-table.md` for finding-to-evidence rows.",
-        *(
-            ["7. Review `ce-plus-practice.md` for the CE+ practice run: evidence observed and proof still needed per "
-             "Cyber Essentials requirement (not an assessment)."]
-            if any(_text(row.get("path")).endswith("ce-plus-practice.md") for row in generated)
-            else []
-        ),
-        f"{8 if any(_text(row.get('path')).endswith('ce-plus-practice.md') for row in generated) else 7}. Run `auditex report verify-pack <pack-dir>` or use `checksums.sha256` to check that the pack's own files match their checksums (this is pack verification; it is separate from the run integrity line above, which rests on the run's `bundle-hashes.json`). "
-        "The pack carries its own checksums, so where origin matters compare the `digests` that command prints with values you "
-        "received through a separate channel, or pass them as `--expect-manifest-sha256` and `--expect-checksums-sha256`.",
+        "1. Read `handoff.md`: limitations, blockers and stale accepted risks come before the file inventory.",
+        "2. Review `report.md` for the report and reviewer index.",
+        "3. Review `api-calls.md`: the declared calls and, where the run has a transport ledger, every Graph request and command the audit log observed, with any call outside the declared set.",
+        "4. Review `permissions.md` for required and missing scopes.",
+        "5. Review `proof-table.md` for finding-to-evidence rows.",
+        *(["6. Review `ce-plus-practice.md` for the CE+ practice run: evidence observed and proof still needed per "
+           "Cyber Essentials requirement (not an assessment)."] if has_ce_plus else []),
+        "",
+        "Commands in `handoff.md` and `report.md` that name the run directory (`auditex report render`, `api-calls`, "
+        "`proof-table`, `handoff`) need the original run, which this pack does not contain.",
         "",
         "## Generated Files",
         "",
@@ -2520,21 +2609,29 @@ def _render_pack_readme(manifest: Mapping[str, Any]) -> str:
     pack_dir = Path(str(manifest.get("output_dir") or "."))
     for row in generated:
         lines.append(f"| {_markdown_cell(_pack_relative(pack_dir, row.get('path')))} | {_markdown_cell(row.get('sha256'))} |")
-    lines.extend(["", "## Source Artifacts", "", "| File | Present | SHA-256 | Purpose |", "| --- | --- | --- | --- |"])
-    for row in sources:
+    received = [row for row in sources if row.get("present")]
+    withheld = [row for row in sources if not row.get("present")]
+    lines.extend(["", "## Source Artifacts Received", "",
+                  "Redacted derivatives of the run's own files (or, for the hash manifest, a verbatim copy), "
+                  "under `source-artifacts/`.", "", "| File | SHA-256 | Purpose |", "| --- | --- | --- |"])
+    for row in received:
         file_path = row.get("path") or row.get("source_path")
         lines.append(
-            "| "
-            + " | ".join(
-                [
-                    _markdown_cell(_pack_relative(pack_dir, file_path)),
-                    _markdown_cell(row.get("present")),
-                    _markdown_cell(row.get("sha256")),
-                    _markdown_cell(row.get("purpose")),
-                ]
-            )
-            + " |"
+            "| " + " | ".join([_markdown_cell(_pack_relative(pack_dir, file_path)), _markdown_cell(row.get("sha256")),
+                                _markdown_cell(row.get("purpose"))]) + " |"
         )
+    if not received:
+        lines.append("|  |  | No run artifacts were copied into this pack. |")
+    if withheld:
+        lines.extend(["", "## Not In This Pack", "",
+                      "These run files are unavailable here: they stay with the original run (or were refused), and "
+                      "nothing in this pack points to them as files you hold.", "",
+                      "| File in the run | Why it is not here | Purpose |", "| --- | --- | --- |"])
+        for row in withheld:
+            lines.append("| " + " | ".join([
+                _markdown_cell(row.get("source_path") or row.get("path")),
+                _markdown_cell(row.get("skipped_reason") or "not present in the run"),
+                _markdown_cell(row.get("purpose"))]) + " |")
     transformed = [row for row in sources if row.get("transformed")]
     if transformed:
         lines.extend(
@@ -2884,7 +2981,6 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
         return row
 
     generated = [
-        generated_row("handoff.md", render_enterprise_handoff_markdown(handoff_payload)),
         generated_row("handoff.json", _json(handoff_payload) + "\n"),
         # The final pass of the pack's report keeps the Google section title, as the preview did.
         generated_row("report.md", rendered_report, lambda text: keep_gws_title(
@@ -2921,6 +3017,11 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
         else:
             rebuild.withdraw(source_dir / relative)
         source_artifacts.append(row)
+    # The handoff names the files this pack really holds, so it is written once the source copies are settled; it keeps
+    # its place first in the manifest.
+    pack_included = [row["source_path"] for row in source_artifacts if row.get("present") and row.get("source_path")]
+    generated.insert(0, generated_row("handoff.md", render_enterprise_handoff_markdown(
+        handoff_payload, pack_included=pack_included)))
     # The README, checksums and manifest are written last; the earlier pack's copies stay until each is replaced.
     rebuild.remove_leftovers(still_to_write=("README.md", "checksums.sha256", "pack-manifest.json"))
     manifest = {
@@ -4178,8 +4279,26 @@ def _first_reader_reason_section(selected_sections: Mapping[str, Any], format_na
     return ""
 
 
+_MASKING_READER_LINE = (
+    "a masked value is a real value replaced by a stable label for sharing; a run-local placeholder (such as "
+    "<redacted-text> or <run-dir>) stands for text or a path withheld from this copy; absent evidence is shown as "
+    "not recorded or unavailable and is never a masked value or a zero."
+)
+_TEMPORARY_KEY_READER_LINE = (
+    "Pseudonym key: the labels in this document come from a temporary key and are not stable across sessions; do not "
+    "match them against another export until `auditex report prepare-key RUN_DIR` has been run (full notice at the end)."
+)
+
+
+def _masking_reader_lines(temporary_key: bool) -> list[tuple[str, str]]:
+    """What a shareable reader needs before the first register: the temporary-key warning, then the three kinds of gap."""
+    return [*([("Pseudonym key", _TEMPORARY_KEY_READER_LINE.removeprefix("Pseudonym key: "))] if temporary_key else []),
+            ("Reading masked values", _MASKING_READER_LINE)]
+
+
 def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str = "md",
-                        findings_available: bool = True, profile: str | None = None) -> list[tuple[str, str]]:
+                        findings_available: bool = True, profile: str | None = None,
+                        temporary_key: bool = False) -> list[tuple[str, str]]:
     """The first-reader summary as (label, text) pairs, the same wording in every presentation format (W13).
 
     Status, scope, date, coverage and one evidence pointer come before any action text; a partial run names each
@@ -4197,7 +4316,9 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     if "summary" not in selected_sections and "manifest" not in selected_sections:
         # Neither run-level section is selected (for example an action-plan-only report): there is no run status,
         # scope or coverage to state, and none is assumed.
-        return [("Result", f"{DATA_NOT_INCLUDED}. The run status, scope and coverage sections are not part of this "
+        return [*([("Handling", f"{profile} profile"), *(_masking_reader_lines(temporary_key) if profile != "local" else [])]
+                  if profile else []),
+                ("Result", f"{DATA_NOT_INCLUDED}. The run status, scope and coverage sections are not part of this "
                            "selection, so this report makes no statement about them."),
                 _first_reader_evidence_line(selected_sections)]
     # Only a recorded count or an included, readable findings source can show an empty result; an excluded or
@@ -4256,6 +4377,8 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     lines.append(("Date", date))
     if profile:
         lines.append(("Handling", f"{profile} profile"))
+        if profile != "local":
+            lines.extend(_masking_reader_lines(temporary_key))
     lines.append(("Result", result))
 
     # The limitation comes straight after the outcome: each unavailable source by its exact id, the full count, and
@@ -4364,7 +4487,8 @@ def _markdown_fact_lines(selected_sections: Mapping[str, Any], findings_availabl
 
 
 def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any = None,
-                     findings_available: bool = True, profile: str | None = None) -> str:
+                     findings_available: bool = True, profile: str | None = None,
+                     temporary_key: bool = False) -> str:
     summary = _mapping(selected_sections.get("summary"))
     findings = _dict_rows(selected_sections.get("findings"))
     proof_rows = _dict_rows(selected_sections.get("proof_table"))
@@ -4381,7 +4505,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         "",
         "## Read this first",
         "",
-        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available, profile)),
+        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available, profile, temporary_key)),
         "",
     ]
     lines.pop()
@@ -5092,7 +5216,8 @@ def _render_bundle_reference(key: str, citations: Iterable[Mapping[str, Any]]) -
 
 def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = None,
                  findings_available: bool = True, citations: Iterable[Mapping[str, Any]] = (),
-                 links: Mapping[str, Any] | None = None, profile: str | None = None) -> str:
+                 links: Mapping[str, Any] | None = None, profile: str | None = None,
+                 temporary_key: bool = False) -> str:
     summary = _mapping(selected_sections.get("summary"))
     # Anchors come from relationships settled before masking; a renderer called on its own settles them here.
     links = _link_map(selected_sections) if links is None else links
@@ -5106,7 +5231,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         "<h1>Auditex Report</h1>",
         f"<p class=\"report-disclaimer\">{_html(REPORT_DISCLAIMER)}</p>",
         "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
-        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html", findings_available, profile)),
+        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html", findings_available, profile, temporary_key)),
         "</ul></section>",
         _render_figures(selected_sections, findings_available=findings_available),
         "<p class=\"facts\">",
@@ -5931,6 +6056,8 @@ def preview_report(
     if customer_ids:
         redaction = replace(redaction, protected_ids=redaction.protected_ids | customer_ids)
     render = renderers[format_name]
+    if format_name in {"md", "html"} and redaction.temporary_key:
+        render = functools.partial(render, temporary_key=True)  # the warning leads the document, before any register
     if format_name in {"sarif", "oscal"}:
         # Review R066: dedup keys and waiver dispositions come from the unredacted findings, before redaction
         # (masking can make two ids, and so a waiver and the wrong finding, equal). With the operator's private key
