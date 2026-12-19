@@ -336,18 +336,28 @@ def _ref_key(ref: Any) -> tuple[str, str] | None:
 
 
 def _evidence_records(run_dir: Path, refs: Iterable[tuple[str, str]]) -> dict[str, dict[str, Any]]:
-    wanted: dict[str, list[str]] = {}
+    # Ordered sets (dicts), so a repeated reference costs one lookup and the first-seen order stays the selection order.
+    wanted: dict[str, dict[str, None]] = {}
     for artifact, key in refs:
-        keys = wanted.setdefault(artifact, [])
-        if key not in keys:
-            keys.append(key)
+        wanted.setdefault(artifact, {})[key] = None
     records: dict[str, dict[str, Any]] = {}
     for artifact, keys in wanted.items():
         relative = Path(artifact)
         if relative.is_absolute() or ".." in relative.parts or "\\" in artifact:
             raise UnsafeRunFileError("evidence", reason="outside")
         candidate = run_dir / relative
-        index = {row.get("key"): row for row in _records(_read_json(candidate, {}))}
+        if len(records) >= _EVIDENCE_LIMIT:
+            # The embedding cap is reached: no more records are kept, so the file is not parsed or indexed. It is still
+            # opened through the guarded reader, so an unsafe artifact is refused exactly as before.
+            try:
+                read_guarded_bytes(candidate, field="evidence")
+            except UnsafeRunFileError:
+                raise
+            except OSError:
+                pass
+            continue
+        # Only the wanted keys are indexed; a repeated key in one artifact keeps the last record, as the full index did.
+        index = {row.get("key"): row for row in _records(_read_json(candidate, {})) if row.get("key") in keys}
         for key in keys:
             if key in index and len(records) < _EVIDENCE_LIMIT:
                 records[f"{artifact}#{key}"] = index[key]

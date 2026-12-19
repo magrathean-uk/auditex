@@ -1,0 +1,733 @@
+"""Explorer layout, print composition and incremental updates (#222, #223, #225).
+
+The shipped ``explorer.js`` runs under Node with the interactive DOM stub ``explorer_live_harness.js`` (clicks, typing,
+timers, widths, element counts). No browser, no network, synthetic data only: the Halcyon demo tenant, inflated to a large
+run where a test needs one. Stylesheet rules are checked as text. Real wrapping and pagination are not measured here:
+that needs a browser, so these tests pin the decisions the code makes (which layout, which elements, which rules).
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import shutil
+import subprocess
+import textwrap
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from auditex.demo import DEMO_AS_OF
+from auditex.explorer import build_explorer_bundle
+from azure_tenant_audit.cli import run_offline
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEMO_DIR = REPO_ROOT / "examples" / "demo_tenant"
+HARNESS = Path(__file__).with_name("explorer_live_harness.js")
+SCRIPT = REPO_ROOT / "src" / "auditex" / "explorer_assets" / "explorer.js"
+NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(NODE is None, reason="Node is not installed")
+SEVERITIES = ["critical", "high", "medium", "low", "info"]
+
+
+def _asset(name: str) -> str:
+    return resources.files("auditex").joinpath(f"explorer_assets/{name}").read_text(encoding="utf-8")
+
+
+def _rules() -> dict[str, str]:
+    css = re.sub(r"/\*.*?\*/", "", _asset("explorer.css"), flags=re.S)
+    flat = {}
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        flat[" ".join(selector.split())] = body.strip()
+    return flat
+
+
+def _print_css() -> str:
+    css = _asset("explorer.css")
+    start = css.index("@media print {")
+    return css[start:css.index("/* Forced colours", start)]
+
+
+@pytest.fixture(scope="module")
+def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    root = tmp_path_factory.mktemp("layout")
+    assert run_offline(DEMO_DIR / "demo_tenant.json", root, "halcyon", "before", as_of=DEMO_AS_OF) == 0
+    assert run_offline(DEMO_DIR / "demo_tenant_remediated.json", root, "halcyon", "after", as_of=DEMO_AS_OF) == 0
+    return {name: root / f"halcyon-{name}" for name in ("before", "after")}
+
+
+def _roundtrip(bundle: dict[str, Any]) -> dict[str, Any]:
+    return json.loads(json.dumps(bundle, default=str))
+
+
+@pytest.fixture(scope="module")
+def single(runs: dict[str, Path]) -> dict[str, Any]:
+    return _roundtrip(build_explorer_bundle([runs["before"]]))
+
+
+@pytest.fixture(scope="module")
+def pair(runs: dict[str, Path]) -> dict[str, Any]:
+    return _roundtrip(build_explorer_bundle([runs["before"], runs["after"]]))
+
+
+def _inflate(bundle: dict[str, Any], count: int) -> dict[str, Any]:
+    """The same run with ``count`` findings, ordered by severity as the Explorer orders them, each with one evidence record."""
+    big = copy.deepcopy(bundle)
+    run = big["runs"][0]
+    seed = run["findings"][0]
+    rows = []
+    for index in range(count):
+        row = copy.deepcopy(seed)
+        severity = SEVERITIES[index % 3 if index % 7 else 3]
+        row.update(id=f"SYN-{index:04d}", severity=severity, status="open", proof="supported",
+                   title=f"Synthetic finding {index:04d} {severity}", object=f"object-{index:04d}", affected_objects=[f"object-{index:04d}"],
+                   rule_id="synthetic.rule", evidence_refs=[{"artifact_path": "synthetic/evidence.json", "record_key": f"key-{index:04d}", "collector": "synthetic"}])
+        rows.append(row)
+    rows.sort(key=lambda r: (SEVERITIES.index(r["severity"]), r["title"]))
+    for number, row in enumerate(rows, start=1):
+        row["n"], row["ordinal"] = f"F-{number:04d}", number
+    run["findings"] = rows
+    run["counts"] = {sev: sum(1 for r in rows if r["severity"] == sev) for sev in SEVERITIES}
+    run["evidence"] = {f"synthetic/evidence.json#key-{i:04d}": {"field": "value", "id": i} for i in range(count)}
+    return big
+
+
+def _route(hops: int) -> dict[str, Any]:
+    names = ["alice@example.test", "Helpdesk group", "Ops group", "Global Administrator"][: hops + 1]
+    hop_rows = [{"from": names[i], "from_type": "user" if i == 0 else "group", "rel": "member of", "to": names[i + 1],
+                 "to_type": "directory_role" if i == hops - 1 else "group", "technique": f"T10{i}", "technique_name": f"Technique {i}",
+                 "eligible": False, "evidence": {"artifact": "synthetic/graph.json", "key": f"edge-{i}", "collector": "graph"}} for i in range(hops)]
+    return {"id": "route-1", "kind": "route", "severity": "high", "headline": "Synthetic route", "summary": "A synthetic route.",
+            "foothold": "ordinary_user", "foothold_label": "Ordinary user", "source": names[0], "target": names[-1], "hops": hop_rows,
+            "break_index": hops - 1, "fix": "Remove the membership", "fix_detail": "", "also": []}
+
+
+def _run_js(tmp_path: Path, bundle: dict[str, Any], body: str) -> Any:
+    data = tmp_path / "bundle.json"
+    data.write_text(json.dumps(bundle, default=str), encoding="utf-8")
+    program = tmp_path / "scenario.js"
+    program.write_text(textwrap.dedent(f"""
+        'use strict';
+        const boot = require({json.dumps(str(HARNESS))});
+        const bundle = require('fs').readFileSync({json.dumps(str(data))}, 'utf8');
+        const script = {json.dumps(str(SCRIPT))};
+        (async () => {{
+        {textwrap.indent(textwrap.dedent(body), '        ')}
+        }})().then((out) => process.stdout.write(JSON.stringify(out)), (e) => {{ console.error(e && e.stack || e); process.exit(1); }});
+    """), encoding="utf-8")
+    done = subprocess.run([str(NODE), str(program)], capture_output=True, text=True, timeout=120, check=False, cwd=tmp_path)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+# ------------------------------------------------------------------------------------------------ #225 incremental updates
+
+
+@needs_node
+def test_showing_twenty_more_adds_only_the_new_cards(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, _inflate(single, 1000), """
+        const a = boot({ bundle, script, view: 'findings' });
+        const first = a.all(a.get('view-findings'), 'article')[0];
+        const before = a.state.created.article;
+        a.click(a.button(a.get('view-findings'), 'Show 20 more'));
+        return { before, after: a.state.created.article, shown: a.cards(), firstKept: first.parentNode !== null && a.all(a.get('view-findings'), 'article')[0] === first,
+                 expand: a.text(a.button(a.get('view-findings'), 'Expand')) };
+    """)
+
+    assert out["before"] == 20 and out["after"] == 40, "the next batch is appended; the earlier 20 are not rebuilt (a full rebuild would make 60)"
+    assert out["shown"] == 40 and out["firstKept"] is True
+    assert out["expand"] == "Expand 40 shown"
+
+
+@needs_node
+def test_loading_a_thousand_results_in_steps_builds_each_card_once(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, _inflate(single, 1000), """
+        const a = boot({ bundle, script, view: 'findings' });
+        for (let i = 0; i < 49; i++) a.click(a.button(a.get('view-findings'), 'Show'));
+        return { built: a.state.created.article, shown: a.cards(), more: !!a.button(a.get('view-findings'), 'Show') };
+    """)
+
+    assert out["shown"] == 1000 and out["built"] == 1000 and out["more"] is False, "25,500 cards were built by this path before the change"
+
+
+@needs_node
+def test_rapid_typing_rebuilds_once_and_clear_filters_restores_the_list(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, _inflate(single, 1000), """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        const search = a.all(root, 'input')[0];
+        const built = a.state.created.article;
+        for (const v of ['S', 'Sy', 'Synthetic finding 05', 'Synthetic finding 0503']) a.input(search, v);
+        const during = a.state.created.article;
+        a.runTimers();
+        const one = { built: a.state.created.article - built, during: during - built, cards: a.cards(), live: a.text(root.querySelector('[role="status"]')) };
+        const crit = root.querySelectorAll('.sevchip').map((c) => a.text(c));
+        const note = a.text(root.querySelectorAll('.ax-muted').filter((e) => /Severity counts/.test(e.textContent))[0]);
+        a.click(a.button(root, 'Clear filters'));
+        return { one, crit, note, after: a.cards(), live: a.text(root.querySelector('[role="status"]')),
+                 noteAfter: a.text(root.querySelectorAll('.ax-muted').filter((e) => /Severity counts/.test(e.textContent))[0]), search: search.value };
+    """)
+
+    assert out["one"]["during"] == 0, "nothing is rebuilt while keys are still arriving"
+    assert out["one"]["built"] == 1 and out["one"]["cards"] == 1 and "(1 match)" in out["one"]["live"]
+    assert any(text.startswith("Critical") or text.startswith("High") or text.startswith("Medium") for text in out["crit"])
+    assert "follow the search" in out["note"]
+    assert out["after"] == 20 and "Showing 20 of 1000 findings" in out["live"] and "match" not in out["live"]
+    assert "whole run" in out["noteAfter"] and out["search"] == ""
+
+
+@needs_node
+def test_severity_counts_say_whether_they_are_the_run_or_the_matches(single: dict[str, Any], tmp_path: Path) -> None:
+    big = _inflate(single, 300)
+    out = _run_js(tmp_path, big, """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        const counts = () => Object.fromEntries(root.querySelectorAll('.sevchip').map((c) => [c.attributes.class.match(/sev-(\\w+)/)[1], Number(a.text(c.querySelector('.cnt')))]));
+        const whole = counts();
+        a.input(root.querySelectorAll('input')[0], 'Synthetic finding 00');
+        a.runTimers();
+        return { whole, scoped: counts(), rows: JSON.parse(bundle).runs[0].findings.filter((f) => f.title.startsWith('Synthetic finding 00')).map((f) => f.severity) };
+    """)
+
+    assert out["whole"] == big["runs"][0]["counts"] | {} or out["whole"].items() <= big["runs"][0]["counts"].items()
+    for sev in SEVERITIES:
+        if sev in out["scoped"]:
+            assert out["scoped"][sev] == out["rows"].count(sev)
+
+
+@needs_node
+def test_expand_names_its_scope_and_disabled_states_follow_the_list(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, _inflate(single, 100), """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        const expanded = () => root.querySelectorAll('.ax-card-btn').filter((b) => b.attributes['aria-expanded'] === 'true').length;
+        const labels = [a.text(a.button(root, 'Expand'))];
+        const rec = { expandDisabledAtStart: a.button(root, 'Expand').disabled, collapseDisabledAtStart: a.button(root, 'Collapse').disabled };
+        const built = a.state.created.article;
+        a.click(a.button(root, 'Expand'));
+        rec.open = expanded(); rec.rebuilt = a.state.created.article - built;
+        rec.expandDisabled = a.button(root, 'Expand').disabled; rec.collapseDisabled = a.button(root, 'Collapse').disabled;
+        a.click(a.button(root, 'Collapse'));
+        rec.openAfterCollapse = expanded(); rec.expandAgain = !a.button(root, 'Expand').disabled; rec.collapseAgain = a.button(root, 'Collapse').disabled;
+        // zero matches: empty view, nothing to expand, a pressed chip stays usable, the other chips have nothing to add
+        a.click(root.querySelectorAll('.sevchip')[0]);
+        a.input(root.querySelectorAll('input')[0], 'no such finding');
+        a.runTimers();
+        rec.empty = a.text(root).includes('No findings match these filters');
+        rec.expandEmpty = a.text(a.button(root, 'Expand')); rec.expandEmptyDisabled = a.button(root, 'Expand').disabled;
+        const chips = root.querySelectorAll('.sevchip');
+        rec.pressedEnabled = chips[0].attributes['aria-pressed'] === 'true' && !chips[0].disabled;
+        rec.othersDisabled = chips.slice(1).every((c) => c.disabled);
+        return Object.assign(rec, { labels });
+    """)
+
+    assert out["labels"] == ["Expand 20 shown"]
+    assert out["expandDisabledAtStart"] is False and out["collapseDisabledAtStart"] is True
+    assert out["open"] == 20 and out["rebuilt"] == 20, "each shown card is replaced once, no list rebuild"
+    assert out["expandDisabled"] is True and out["collapseDisabled"] is False
+    assert out["openAfterCollapse"] == 0 and out["expandAgain"] is True and out["collapseAgain"] is True
+    assert out["empty"] is True and out["expandEmpty"] == "Expand 0 shown" and out["expandEmptyDisabled"] is True
+    assert out["pressedEnabled"] is True and out["othersDisabled"] is True
+
+
+@needs_node
+def test_omitted_objects_and_references_keep_their_source_directions(single: dict[str, Any], tmp_path: Path) -> None:
+    big = _inflate(single, 20)
+    for row in big["runs"][0]["findings"][:1]:
+        row["affected_objects"] = [f"o-{i}" for i in range(65)]
+        row["evidence_refs"] = [{"artifact_path": "synthetic/evidence.json", "record_key": f"key-{i:04d}", "collector": "synthetic"} for i in range(5)]
+    out = _run_js(tmp_path, big, """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        a.click(root.querySelectorAll('.ax-card-btn')[0]);
+        return a.text(root);
+    """)
+
+    assert "+ 5 more in findings.json" in out and "2 more evidence references in findings.json." in out
+
+
+@needs_node
+@pytest.mark.parametrize(("clipboard", "exec_result", "shown"), [("ok", False, "Copied"), ("reject", True, "Copied"), ("reject", False, "Not copied"), ("none", "throw", "Not copied")])
+def test_copied_is_shown_only_after_a_confirmed_copy(single: dict[str, Any], tmp_path: Path, clipboard: str, exec_result: Any, shown: str) -> None:
+    big = _inflate(single, 20)
+    key = big["runs"][0]["findings"][0]["evidence_refs"][0]["record_key"]
+    out = _run_js(tmp_path, big, f"""
+        const a = boot({{ bundle, script, view: 'findings', clipboard: {json.dumps(clipboard)}, exec: {json.dumps(exec_result)} }});
+        const root = a.get('view-findings');
+        a.click(root.querySelectorAll('.ax-card-btn')[0]);
+        const copy = root.querySelector('.ax-copy');
+        a.click(copy);
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        const manual = root.querySelector('.ax-ev-manual');
+        return {{ label: a.text(copy), manual: manual ? {{ readonly: 'readonly' in manual.attributes, value: manual.value, selected: !!manual.selected }} : null }};
+    """)
+
+    assert out["label"] == shown
+    if shown == "Not copied":
+        assert out["manual"]["readonly"] and out["manual"]["selected"] and f'"record_key": "{key}"' in out["manual"]["value"]
+    else:
+        assert out["manual"] is None
+
+
+@needs_node
+def test_changing_a_hop_leaves_the_diagram_and_other_content_in_place(single: dict[str, Any], tmp_path: Path) -> None:
+    bundle = copy.deepcopy(single)
+    bundle["runs"][0]["attack_paths"] = [_route(3)]
+    bundle["runs"][0]["route_evaluation"] = {"state": "routes"}
+    out = _run_js(tmp_path, bundle, """
+        const a = boot({ bundle, script, view: 'paths' });
+        const root = a.get('view-paths');
+        const flow = root.querySelector('.ax-flow'), brk = root.querySelector('.ax-breakit');
+        const built = Object.assign({}, a.state.created);
+        const chips = root.querySelectorAll('.ax-tech');
+        a.click(chips[0]);
+        return { sameFlow: root.querySelector('.ax-flow') === flow, sameBreak: root.querySelector('.ax-breakit') === brk,
+                 sameChips: root.querySelectorAll('.ax-tech')[0] === chips[0], flowsBuilt: a.state.created.ol - built.ol,
+                 pressed: root.querySelectorAll('.ax-tech').map((c) => c.attributes['aria-pressed']), text: a.text(root).includes('Hop 1 of 3') };
+    """)
+
+    assert out["sameFlow"] and out["sameBreak"] and out["sameChips"] and out["flowsBuilt"] == 0
+    assert out["pressed"] == ["true", "false", "false"] and out["text"] is True
+
+
+@needs_node
+def test_expanding_one_framework_leaves_the_others_alone(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, single, """
+        const a = boot({ bundle, script, view: 'baselines' });
+        const root = a.get('view-baselines');
+        const cards = () => root.children.filter((c) => c.tagName === 'section');
+        const before = cards();
+        const toggle = a.all(before[0], 'button').filter((b) => /^View/.test(a.text(b)))[0];
+        a.click(toggle);
+        const after = cards();
+        return { count: [before.length, after.length], first: before[0] === after[0], rest: before.slice(1).every((c, i) => c === after[i + 1]),
+                 open: a.text(after[0]).includes('Control'), hide: !!a.all(after[0], 'button').filter((b) => /Hide controls/.test(a.text(b)))[0] };
+    """)
+
+    assert out["count"][0] == out["count"][1] and out["first"] is False and out["rest"] is True and out["hide"] is True
+
+
+@needs_node
+def test_resize_events_are_measured_once_per_frame(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, single, """
+        let reads = 0;
+        const a = boot({ bundle, script, view: 'access', frames: true, widths: (el) => { if (el.attributes.id === 'ax-root') reads++; return 1200; } });
+        a.runFrames();
+        const base = reads;
+        for (let i = 0; i < 6; i++) a.fireResize();
+        const queued = a.state.frames.length;
+        a.runFrames();
+        return { queued, reads: reads - base };
+    """)
+
+    assert out == {"queued": 1, "reads": 1}
+
+
+# --------------------------------------------------------------------------------------------------- #223 usable interior
+
+
+_WIDTHS = """
+    const pick = (W) => (el) => (el.attributes['data-wide-need'] || /ax-flow-wrap/.test(el.attributes.class || '')) ? W : 1200;
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("panel", [362, 500, 900, 1150])
+def test_tables_show_their_heading_row_only_where_the_rows_fit(single: dict[str, Any], tmp_path: Path, panel: int) -> None:
+    out = _run_js(tmp_path, single, _WIDTHS + f"""
+        const a = boot({{ bundle, script, view: 'access', widths: pick({panel}) }});
+        const t = a.get('view-access').querySelector('.ax-table');
+        const cells = t.querySelectorAll('li').flatMap((li) => li.children.filter((c) => c.tagName === 'span'));
+        return {{ need: Number(t.attributes['data-wide-need']), wide: t.classList.contains('wide'),
+                 labelled: cells.length > 0 && cells.every((c) => !!c.attributes['data-label']),
+                 heads: t.querySelector('.ax-thead').children.map((c) => a.text(c)), labels: [...new Set(cells.map((c) => c.attributes['data-label']))] }};
+    """)
+
+    assert out["need"] == 170 + 200 + 280 + 240 + 3 * 14 + 2 * 14 + 2, "the row bases, three gaps, both paddings and the border"
+    assert out["wide"] is (panel >= out["need"])
+    assert out["labelled"] is True, "when the heading row is not shown every value carries its own label"
+    assert out["heads"] == ["Collector", "Status", "Read permissions", "What it reads"] == out["labels"]
+
+
+@needs_node
+def test_secure_score_and_framework_tables_share_columns_between_heading_and_rows(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, single, _WIDTHS + """
+        const a = boot({ bundle, script, view: 'baselines', widths: pick(700) });
+        const root = a.get('view-baselines');
+        a.click(a.all(root, 'button').filter((b) => /^View/.test(a.text(b)))[0]);
+        const tables = root.querySelectorAll('.ax-table');
+        return tables.map((t) => ({ need: Number(t.attributes['data-wide-need']), heads: t.querySelector('.ax-thead') ? t.querySelector('.ax-thead').children.length : 0,
+                 labels: [...new Set(t.querySelectorAll('li').flatMap((li) => li.children.map((c) => c.attributes['data-label'] || '')))] }));
+    """)
+
+    assert out, "a framework table is open"
+    for table in out:
+        assert table["heads"] == len([label for label in table["labels"] if label]) == 4
+        assert table["need"] >= 800, "includes the 42px of gaps and the horizontal padding"
+
+
+@needs_node
+@pytest.mark.parametrize(("panel", "vertical"), [(300, True), (821, True), (822, False), (1150, False)])
+def test_a_two_hop_diagram_allows_for_its_nodes_edges_and_padding(single: dict[str, Any], tmp_path: Path, panel: int, vertical: bool) -> None:
+    bundle = copy.deepcopy(single)
+    bundle["runs"][0]["attack_paths"] = [_route(2)]
+    bundle["runs"][0]["route_evaluation"] = {"state": "routes"}
+    out = _run_js(tmp_path, bundle, _WIDTHS + f"""
+        const a = boot({{ bundle, script, view: 'paths', widths: pick({panel}) }});
+        const f = a.get('view-paths').querySelector('.ax-flow');
+        return {{ need: Number(f.attributes['data-need']), vertical: f.classList.contains('vertical') }};
+    """)
+
+    assert out["need"] == 3 * 170 + 2 * 150 + 12
+    assert out["vertical"] is vertical
+
+
+@needs_node
+def test_diagram_orientation_follows_a_resize(single: dict[str, Any], tmp_path: Path) -> None:
+    bundle = copy.deepcopy(single)
+    bundle["runs"][0]["attack_paths"] = [_route(2)]
+    bundle["runs"][0]["route_evaluation"] = {"state": "routes"}
+    out = _run_js(tmp_path, bundle, """
+        let panel = 1150;
+        const a = boot({ bundle, script, view: 'paths', widths: (el) => (/ax-flow-wrap/.test(el.attributes.class || '') ? panel : 1200) });
+        const f = a.get('view-paths').querySelector('.ax-flow');
+        const seen = [f.classList.contains('vertical')];
+        panel = 600; a.fireResize(); seen.push(f.classList.contains('vertical'));
+        panel = 1000; a.fireResize(); seen.push(f.classList.contains('vertical'));
+        return seen;
+    """)
+
+    assert out == [False, True, False]
+
+
+@needs_node
+@pytest.mark.parametrize(("panel", "wide"), [(362, False), (500, False), (900, True), (1150, True)])
+def test_compare_movements_stay_labelled_when_the_table_stacks(pair: dict[str, Any], tmp_path: Path, panel: int, wide: bool) -> None:
+    out = _run_js(tmp_path, pair, _WIDTHS + f"""
+        const a = boot({{ bundle, script, view: 'compare', widths: pick({panel}) }});
+        const t = a.get('view-compare').querySelector('.ax-cmp-table');
+        const rows = t.querySelectorAll('.ax-cmp-row').filter((r) => !/head/.test(r.attributes.class));
+        return {{ wide: t.classList.contains('wide'), need: Number(t.attributes['data-wide-need']), n: Number(/--cmp-n:(\\d+)/.exec(t.style.cssText)[1]),
+                 heads: t.querySelector('.head').children.map((c) => a.text(c)).slice(1, -1),
+                 perRow: rows.map((r) => r.children.map((c) => c.attributes['data-label'] || '').filter(Boolean)), values: rows.map((r) => r.children.map((c) => a.text(c))) }};
+    """)
+
+    assert out["wide"] is wide
+    assert out["need"] <= 900, "the eight-movement table fits a 900px panel"
+    assert out["perRow"] and all(labels == out["heads"] and len(labels) == out["n"] for labels in out["perRow"]), "every movement has its label"
+    assert all(len(row) == out["n"] + 2 for row in out["values"]), "every value is present in every row"
+
+
+def test_the_stylesheet_hides_labels_beside_a_heading_row_and_stacks_compare_rows() -> None:
+    rules = _rules()
+
+    assert rules[".ax-table.wide .ax-thead"] == "display: flex;"
+    assert "content: attr(data-label)" in rules[".ax-table [data-label]::before"]
+    assert rules[".ax-table.wide [data-label]::before"] == "display: none;"
+    assert "repeat(auto-fill, minmax(112px, 1fr))" in rules[".ax-cmp-table:not(.wide) .ax-cmp-row"]
+    assert rules[".ax-cmp-table:not(.wide) .ax-cmp-row > :first-child"] == "grid-column: 1 / -1;"
+    assert "repeat(var(--cmp-n, 4), minmax(0, 1fr))" in rules[".ax-cmp-table.wide .ax-cmp-row"]
+    assert ".ax-table-wide .ax-thead" not in rules and ".ax-narrow .ax-cmp-row" not in rules, "the global 900px switch is gone"
+    assert "overflow-wrap: anywhere" in rules[".ax-perm"] and "overflow-wrap: anywhere" in rules[".ax-tile .val .v"]
+
+
+@needs_node
+def test_a_single_run_shows_compact_metadata_and_several_runs_keep_the_selector(single: dict[str, Any], pair: dict[str, Any], tmp_path: Path) -> None:
+    one = _run_js(tmp_path, single, """
+        const a = boot({ bundle, script, view: 'overview' });
+        return { label: a.get('ax-run-label').hidden, one: a.get('ax-run-one').hidden, text: a.text(a.get('ax-run-one')), select: a.get('ax-run').disabled };
+    """)
+    many = _run_js(tmp_path, pair, """
+        const a = boot({ bundle, script, view: 'overview' });
+        return { label: a.get('ax-run-label').hidden, one: a.get('ax-run-one').hidden, options: a.get('ax-run').children.map((o) => a.text(o)), select: a.get('ax-run').disabled };
+    """)
+
+    assert one["label"] is True and one["one"] is False and one["select"] is True
+    assert one["text"].startswith("Run ") and "created" in one["text"]
+    assert many["label"] is False and many["one"] is True and many["select"] is False
+    assert len(many["options"]) == 2 and len(set(many["options"])) == 2 and all("created" in text for text in many["options"])
+
+
+# ------------------------------------------------------------------------------------------------------ #222 print layout
+
+
+def test_print_sections_flow_without_forced_starts_or_oversized_gaps() -> None:
+    html, css = _asset("explorer.html"), _print_css()
+
+    assert "data-print-break" not in html and "break-before" not in _asset("explorer.css")
+    assert re.search(r"\.ax-main \{ padding: 12px 0 0; gap: var\(--s6\); \}", css), "the 56px screen gap and 64px bottom padding do not apply on paper"
+    assert "min-height: 0" in css, "the viewport-height root does not add a page"
+    assert "[data-noprint] { display: none !important; }" in css
+    assert "--bg" in css and "var(--text)" in css, "light print palette"
+    assert "break-after: avoid" in css and "break-inside: avoid" in css
+
+
+def test_long_content_may_split_between_rows_but_not_inside_one() -> None:
+    js = _asset("explorer.js")
+    css = _print_css()
+
+    # whole evidence blocks, finding cards, frameworks and routes no longer ask to stay in one piece
+    assert js.count("'data-avoid-break'") == 2, "only the small detection and sequence cards keep the request"
+    avoid = css[css.index("[data-avoid-break]"):css.index("{", css.index("[data-avoid-break]"))]
+    for row in (".ax-ev-row", ".ax-ctrl", ".ax-ss-row", ".ax-coll", ".ax-list-row", ".ax-card-btn", ".ax-cmp-row", ".ax-flow"):
+        assert row in avoid
+    for article in (".ax-card ", ".ax-ev ", "section"):
+        assert article not in avoid.replace(".ax-card-btn", "")
+
+
+def test_long_tables_and_records_repeat_their_labels_on_paper() -> None:
+    css = _print_css()
+
+    assert ".ax-table:not(.ax-cmp-table) > .ax-thead { display: table-header-group;" in css
+    assert ".ax-table:not(.ax-cmp-table) > ul > li { display: table-row; }" in css
+    assert 'span[data-fw]::after { content: " · " attr(data-fw);' in css, "a continued framework names itself in its repeated heading"
+    assert ".ax-ev-ctx { display: table-header-group; }" in css and "content: attr(data-ctx)" in css and "content: attr(data-ctx2)" in css
+    assert ".ax-ev-row { display: table-row;" in css
+    assert "overflow-wrap: anywhere" in css and ".ax-flow { overflow: visible; }" in css
+
+
+@needs_node
+def test_a_record_carries_its_identifying_context_for_a_continued_page(single: dict[str, Any], tmp_path: Path) -> None:
+    big = _inflate(single, 20)
+    key = big["runs"][0]["findings"][0]["evidence_refs"][0]["record_key"]
+    out = _run_js(tmp_path, big, """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        a.click(root.querySelectorAll('.ax-card-btn')[0]);
+        const ctx = root.querySelector('.ax-ev-ctx');
+        return { ctx: ctx.attributes['data-ctx'], ctx2: ctx.attributes['data-ctx2'], hidden: ctx.attributes['aria-hidden'], text: a.text(ctx) };
+    """)
+
+    assert out["ctx"] == f"Continued · {key}" and out["ctx2"] == "synthetic/evidence.json" and out["hidden"] == "true"
+    assert out["text"] == "", "drawn by the print stylesheet only, so the page text carries no duplicate"
+
+
+@needs_node
+def test_a_single_run_print_has_no_comparison_page_and_keeps_every_finding(single: dict[str, Any], tmp_path: Path) -> None:
+    bundle = _inflate(single, 45)
+    out = _run_js(tmp_path, bundle, """
+        const a = boot({ bundle, script, view: 'findings' });
+        a.click(a.get('ax-print'));
+        const sections = ['overview', 'findings', 'paths', 'detection', 'baselines', 'access', 'compare'].map((v) => [v, a.get('view-' + v).hidden, a.text(a.get('view-' + v))]);
+        return { sections, cards: a.cards(), tech: a.get('view-findings').querySelectorAll('.ax-evtable').length };
+    """)
+
+    compare = next(row for row in out["sections"] if row[0] == "compare")
+    assert compare[1] is True and compare[2] == "", "no page for instructions about adding a second run"
+    assert not any(hidden for name, hidden, _ in out["sections"] if name in ("overview", "findings"))
+    assert all(text for _, hidden, text in out["sections"] if not hidden), "no visible section is empty"
+    assert out["cards"] == 45, "print lists every finding, not the first twenty"
+
+
+@needs_node
+def test_two_run_print_keeps_the_comparison(pair: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, pair, """
+        const a = boot({ bundle, script, view: 'compare' });
+        a.click(a.get('ax-print'));
+        return { hidden: a.get('view-compare').hidden, text: a.text(a.get('view-compare')) };
+    """)
+
+    assert out["hidden"] is False and "Comparison of two runs" in out["text"]
+
+
+@needs_node
+def test_printed_route_diagrams_stack_and_print_tables_are_not_measured_for_the_screen(single: dict[str, Any], tmp_path: Path) -> None:
+    bundle = copy.deepcopy(single)
+    bundle["runs"][0]["attack_paths"] = [_route(2)]
+    bundle["runs"][0]["route_evaluation"] = {"state": "routes"}
+    out = _run_js(tmp_path, bundle, """
+        const a = boot({ bundle, script, view: 'paths' });
+        a.click(a.get('ax-print'));
+        return { vertical: a.get('view-paths').querySelector('.ax-flow').classList.contains('vertical'), wide: a.get('view-access').querySelectorAll('.ax-table').some((t) => t.classList.contains('wide')) };
+    """)
+
+    assert out == {"vertical": True, "wide": False}
+
+
+# ----------------------------------------------------------------------------------------- #224 preparation and opening
+
+
+def _old_evidence_records(run_dir: Path, refs: list[tuple[str, str]]) -> dict[str, dict[str, Any]]:
+    """The implementation before the ordered-set change, kept here as the reference for what must not change."""
+    from auditex import explorer as ex
+
+    wanted: dict[str, list[str]] = {}
+    for artifact, key in refs:
+        keys = wanted.setdefault(artifact, [])
+        if key not in keys:
+            keys.append(key)
+    records: dict[str, dict[str, Any]] = {}
+    for artifact, keys in wanted.items():
+        index = {row.get("key"): row for row in ex._records(ex._read_json(run_dir / Path(artifact), {}))}
+        for key in keys:
+            if key in index and len(records) < ex._EVIDENCE_LIMIT:
+                records[f"{artifact}#{key}"] = index[key]
+    return records
+
+
+def _write_artifacts(run: Path, artifacts: int, per: int) -> None:
+    (run / "raw").mkdir(parents=True)
+    for a in range(artifacts):
+        rows = [{"key": f"k{a}-{i}", "n": i} for i in range(per)] + [{"key": f"k{a}-0", "n": "later duplicate"}]
+        (run / "raw" / f"a{a}.json").write_text(json.dumps({"records": rows}), encoding="utf-8")
+
+
+def test_evidence_selection_is_the_same_ordered_first_500_with_the_later_duplicate_winning(tmp_path: Path) -> None:
+    from auditex import explorer as ex
+
+    run = tmp_path / "run"
+    _write_artifacts(run, 4, 300)
+    refs = [(f"raw/a{a}.json", f"k{a}-{i}") for a in range(4) for i in range(0, 300, 2)] * 2 + [("raw/missing.json", "k"), ("raw/a0.json", "absent")]
+
+    new = ex._evidence_records(run, refs)
+
+    assert new == _old_evidence_records(run, refs)
+    assert list(new) == list(_old_evidence_records(run, refs)), "the selection order is the order references were first seen"
+    assert len(new) == ex._EVIDENCE_LIMIT == 500
+    assert list(new)[:2] == ["raw/a0.json#k0-0", "raw/a0.json#k0-2"] and new["raw/a0.json#k0-0"]["n"] == "later duplicate"
+    assert ex._evidence_records(run, refs) == new, "deterministic across calls"
+
+
+def test_a_reference_past_the_cap_still_names_its_source_record(single: dict[str, Any], tmp_path: Path) -> None:
+    bundle = _inflate(single, 20)
+    run = bundle["runs"][0]
+    first = run["findings"][0]["evidence_refs"][0]["record_key"]
+    run["evidence"].pop(f"synthetic/evidence.json#{first}")
+    if not shutil.which("node"):
+        pytest.skip("Node is not installed")
+    out = _run_js(tmp_path, bundle, """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        a.click(root.querySelectorAll('.ax-card-btn')[0]);
+        return a.text(root.querySelector('.ax-ev'));
+    """)
+
+    assert f"record key · {first}" in out and "synthetic/evidence.json" in out
+    assert "Not embedded in this page. Open synthetic/evidence.json in the run folder." in out
+
+
+def test_an_unsafe_artifact_past_the_cap_is_still_refused(tmp_path: Path) -> None:
+    from auditex import explorer as ex
+    from azure_tenant_audit.guarded_io import UnsafeRunFileError
+
+    run = tmp_path / "run"
+    _write_artifacts(run, 3, 300)
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"records": [{"key": "k"}]}), encoding="utf-8")
+    (run / "raw" / "link.json").symlink_to(outside)
+    refs = [(f"raw/a{a}.json", f"k{a}-{i}") for a in range(3) for i in range(300)] + [("raw/link.json", "k")]
+
+    with pytest.raises(UnsafeRunFileError):
+        ex._evidence_records(run, refs)
+    with pytest.raises(UnsafeRunFileError):
+        ex._evidence_records(run, [("../escape.json", "k")])
+
+
+def test_search_text_and_framework_tags_are_built_on_first_use_only() -> None:
+    js = _asset("explorer.js")
+
+    assert len(re.findall(r"f\._hay = \[", js)) == 1 and js.count("f._tags = ") == 1 and "return (f._tags = tags)" in js
+    assert re.search(r"function M\(\) \{.*?findings\.forEach\(function \(f\) \{\s*var fm = f\.framework_mappings", js, flags=re.S)
+    assert "f._hay.indexOf" not in js, "the filter goes through hayOf"
+
+
+@needs_node
+def test_opening_overview_does_not_touch_the_runs_that_are_not_open(pair: dict[str, Any], tmp_path: Path) -> None:
+    poisoned = copy.deepcopy(pair)
+    poisoned["runs"][1]["findings"] = "not a list: any attempt to index this run throws"
+    out = _run_js(tmp_path, poisoned, """
+        const a = boot({ bundle, script, view: 'overview', run: 0 });
+        return { overview: a.text(a.get('view-overview')).length > 0, findingsHidden: a.get('view-findings').hidden, children: a.get('view-findings').children.length,
+                 loading: a.get('ax-loading').hidden };
+    """)
+
+    assert out["overview"] is True and out["findingsHidden"] is True and out["children"] == 0, "only the open view is built"
+    assert out["loading"] is True, "the loading note goes once the first view is drawn"
+
+
+@needs_node
+def test_a_failed_start_says_what_happened_and_where_the_same_evidence_is(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, single, """
+        const broken = boot({ bundle: '{"runs": [ not json with private-value-123', script, view: 'overview' });
+        const main = broken.get('ax-main');
+        const bad = broken.state.created.section ? broken.text(main) : '';
+        const crash = boot({ bundle: JSON.stringify({ runs: [{ findings: [{ id: 'x', framework_mappings: 5 }], coverage: null, meta: null }] }), script, view: 'findings' });
+        return { bad, crash: crash.text(crash.get('ax-main')), loading: broken.get('ax-loading').hidden };
+    """)
+
+    for text in (out["bad"], out["crash"]):
+        assert "could not open the run data" in text and "findings/findings.json" in text and "reports/report-pack.json" in text
+        assert "auditex report explorer" in text and "private-value-123" not in text, "the cause is the error's name, never run data"
+    assert "Cause: SyntaxError" in out["bad"] and out["loading"] is True
+
+
+def test_the_page_has_a_loading_note_that_scriptless_readers_do_not_see() -> None:
+    html = _asset("explorer.html")
+
+    assert 'id="ax-loading"' in html and "<noscript><style>#ax-loading{display:none}</style></noscript>" in html
+    assert "https://" not in html and "http://" not in html
+
+
+# ------------------------------------------------------------------------------------- #226 type, status and dead decoration
+
+
+def test_explorer_sizes_come_from_the_shared_roles() -> None:
+    css, js = _asset("explorer.css"), _asset("explorer.js")
+    sizes = re.findall(r"font-size:\s?([^;'\"}]+)", css) + re.findall(r"font-size:\s?([^;'\"}]+)", js)
+
+    assert sizes
+    allowed = ("var(--fs-caption)", "var(--fs-body)", "var(--fs-metric)", "var(--fs-read)", "var(--fs-lead)", "clamp(", "inherit")
+    assert [size for size in sizes if not size.startswith(allowed)] == [], "ordinary content uses caption, body and metric; reading size and lead figure are named"
+    assert not re.search(r"font-size:\s?[0-9.]+px", css + js)
+    root = _rules()[":root"]
+    assert "--fs-read: 15px;" in root and "--fs-lead: 2rem;" in root
+    assert "--fs-caption" not in root and "--fs-body" not in root, "the shared roles are not redefined here"
+    assert ".ax-sub { font-size: var(--fs-body); color: var(--color-neutral-700); max-width: 70ch; }" in " ".join(_asset("explorer.css").split()), "the readable measure stays"
+
+
+def test_confirmed_dead_decoration_is_gone_and_live_pieces_remain() -> None:
+    css, js = _asset("explorer.css"), _asset("explorer.js")
+
+    for dead in (".corner", "corners()", ".ax-sev.filled", " filled'", ".ax-plate.stacked", "S.tableWide", "S.compact", "tableWide:", "compact: false", "'rule'", ".ax-group-h .rule"):
+        assert dead not in css and dead not in js, dead
+    # live responsive classes, dynamic icons, the SVG namespace element, the sheet rule and the licence stay
+    assert "ax-narrow" in js and ".ax-narrow .ax-plate > .cell + .cell" in css and "'ax-compact'" in js and ".ax-compact .ax-det-sig" in css
+    icons = set(re.findall(r"^    '?([\w-]+)'?: \[\[", js, flags=re.M))
+    used = set(re.findall(r"icon\('([\w-]+)'", js))
+    node_icons = set(re.findall(r"NODE_ICON = \{([^}]*)\}", js)[0].replace("'", "").replace(" ", "").replace(",", ":").split(":")[1::2])
+    assert (used | node_icons) <= icons and {"sun", "moon", "user", "guest", "key-round", "log-in", "app-window", "shield", "users"} <= icons
+    assert "ax-svgns" in _asset("explorer.html") and "createElementNS(SVGNS" in js
+    assert "ISC License" in js and "LICENSE-lucide.txt" in js and resources.files("auditex").joinpath("explorer_assets/LICENSE-lucide.txt").is_file()
+    assert ".blueprint { position: relative; border: 0; border-top: var(--rule-w) solid var(--rule); }" in " ".join(css.split())
+    assert ".btn, .input, .ax-chip, .ax-copy, .ax-icon-btn, .ax-print-btn, .ax-run-select, .ax-skip, .ax-nav-list button, .ax-tech { min-height: var(--hit); }" in " ".join(css.split())
+
+
+@needs_node
+def test_cards_no_longer_carry_hidden_corner_elements(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, single, """
+        const a = boot({ bundle, script, view: 'overview' });
+        return { corners: a.get('view-overview').querySelectorAll('.corner').length, frames: a.get('view-overview').querySelectorAll('.blueprint').length };
+    """)
+
+    assert out["corners"] == 0 and out["frames"] > 0
+
+
+def test_proof_words_are_toned_alike_in_the_report_and_the_explorer() -> None:
+    from auditex.reporting import _status_word
+
+    js = _asset("explorer.js")
+
+    assert 'status-success">supported' in _status_word("supported")
+    assert "supported: ['check', 'ok', 'Evidence']" in js, "the Explorer shows the same word as met/ok"
+    assert 'status-warning">partial' in _status_word("partial") and "partial: ['half', 'warn'" in js
+    assert 'status-neutral">low' in _status_word("low", severity=True), "reserved severity tones are unchanged"
+
+
+def test_generated_tokens_stay_derived_from_their_source() -> None:
+    from auditex import report_tokens
+
+    tokens = json.loads(resources.files("auditex").joinpath("report_assets/magra-v1.json").read_text(encoding="utf-8"))
+
+    assert report_tokens.derive_css(tokens) == resources.files("auditex").joinpath("report_assets/magra-v1.css").read_text(encoding="utf-8")

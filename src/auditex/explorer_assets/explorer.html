@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>__TITLE__</title>
+<noscript><style>#ax-loading{display:none}</style></noscript>
 <style>
 __STYLE__
 </style>
@@ -19,7 +20,8 @@ __STYLE__
 <span class="ax-hdr-div" aria-hidden="true"></span>
 <div class="ax-tenant"><span class="ax-tenant-name" id="ax-tenant-name"></span><span class="ax-tenant-sub" id="ax-tenant-sub"></span></div>
 <div class="ax-hdr-tools" data-noprint="">
-<label class="ax-run-label"><span>Run</span><select id="ax-run" class="ax-run-select"></select></label>
+<label class="ax-run-label" id="ax-run-label"><span>Run</span><select id="ax-run" class="ax-run-select"></select></label>
+<span class="ax-run-one" id="ax-run-one" hidden></span>
 <span class="ax-ro-chip" title="Auditex never writes to the tenant" id="ax-ro-chip">Read-only</span>
 <button type="button" class="ax-icon-btn" id="ax-theme"></button>
 <button type="button" class="ax-print-btn" id="ax-print">Handoff PDF</button>
@@ -44,14 +46,15 @@ __STYLE__
 </div>
 </nav>
 <main id="ax-main" tabindex="-1" class="ax-main">
+<p id="ax-loading" class="ax-muted" role="status">Loading the run data…</p>
 <section id="ax-cover" class="ax-cover" hidden></section>
 <section id="view-overview" data-view-section="overview" aria-labelledby="h-overview"></section>
-<section id="view-findings" data-view-section="findings" aria-labelledby="h-findings" data-print-break="" hidden></section>
-<section id="view-paths" data-view-section="paths" aria-labelledby="h-paths" data-print-break="" hidden></section>
-<section id="view-detection" data-view-section="detection" aria-labelledby="h-detection" data-print-break="" hidden></section>
-<section id="view-baselines" data-view-section="baselines" aria-labelledby="h-baselines" data-print-break="" hidden></section>
-<section id="view-access" data-view-section="access" aria-labelledby="h-access" data-print-break="" hidden></section>
-<section id="view-compare" data-view-section="compare" aria-labelledby="h-compare" data-print-break="" hidden></section>
+<section id="view-findings" data-view-section="findings" aria-labelledby="h-findings" hidden></section>
+<section id="view-paths" data-view-section="paths" aria-labelledby="h-paths" hidden></section>
+<section id="view-detection" data-view-section="detection" aria-labelledby="h-detection" hidden></section>
+<section id="view-baselines" data-view-section="baselines" aria-labelledby="h-baselines" hidden></section>
+<section id="view-access" data-view-section="access" aria-labelledby="h-access" hidden></section>
+<section id="view-compare" data-view-section="compare" aria-labelledby="h-compare" hidden></section>
 <noscript><p class="ax-noscript">This explorer needs JavaScript. The same evidence is in the run folder: findings/findings.json and reports/report-pack.json.</p></noscript>
 <footer class="ax-footer"><span id="ax-footer-version"></span><span>Contains tenant evidence. Share it the way you would share the run folder.</span><span class="ax-disclaimer">This report is evidence from an automated, read-only audit run on the date shown. It is not a certificate, an assurance opinion or legal advice, and it covers only what the run could read. Coverage gaps are listed and are part of the result.</span></footer>
 </main>

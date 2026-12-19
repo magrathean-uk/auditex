@@ -4662,7 +4662,7 @@ _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ][0-9:.]+(?:Z|[+-]\d{2}:?\d{2})?
 _WEB_ADDRESS = re.compile(r"https?://[^\s<>\"'`]+")
 _STATUS_TONES = {
     **dict.fromkeys(("met", "pass", "passed", "ok", "complete", "completed", "resolved", "verified", "clean", "fixed",
-                     "compliant", "covered", "valid"), "success"),
+                     "compliant", "covered", "valid", "supported"), "success"),
     **dict.fromkeys(("open", "fail", "failed", "not_met", "critical", "error", "blocked", "invalid", "denied",
                      "missing", "unresolved", "not_covered"), "danger"),
     **dict.fromkeys(("partial", "not_assessed", "warning", "unknown", "skipped", "stale", "incomplete", "degraded",

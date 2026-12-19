@@ -314,7 +314,7 @@ def test_explorer_speaks_the_report_register_language() -> None:
     rules = _explorer_rules()
 
     assert rules[".blueprint"] == "position: relative; border: 0; border-top: var(--rule-w) solid var(--rule);"
-    assert rules[".blueprint > .corner"] == "display: none;"
+    assert not any(".corner" in selector for selector in rules), "the four hidden corner marks and their pseudo-elements are gone (#226)"
     assert rules[".ax-rule"] == "border-bottom: var(--hairline-w) solid var(--hairline);"
     assert "border: 0;" in rules[".ax-pill"] and "font-weight: var(--fw-semibold);" in rules[".ax-pill"]
     assert "border: 0;" in rules[".ax-sev"] and "font-weight: var(--fw-semibold);" in rules[".ax-sev"]
