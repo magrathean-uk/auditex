@@ -144,6 +144,10 @@ select.input option { color: var(--text); background: var(--surface); }
 .ax-banner-text { display: flex; flex-direction: column; gap: 2px; }
 .ax-banner-title { font-family: var(--font-heading); font-weight: 600; font-size: 18px; line-height: 1.2; }
 .ax-banner-copy { font-size: 14px; text-wrap: pretty; }
+/* The three notices differ by more than colour: a kind label, and a distinct stripe (solid, hatched, dashed). */
+.ax-banner-kind { font-size: var(--fs-caption); line-height: var(--lh-caption); letter-spacing: var(--track-kicker); text-transform: uppercase; color: var(--text-2); }
+.ax-banner.kind-integrity .ax-banner-stripe { background: var(--sev-critical); }
+.ax-banner.kind-partial .ax-banner-stripe { background: repeating-linear-gradient(90deg, var(--sev-high) 0 6px, transparent 6px 10px); }
 
 /* Layout */
 .ax-body { max-width: 1440px; margin: 0 auto; display: flex; flex-direction: row; align-items: stretch; }
@@ -411,8 +415,8 @@ select.input option { color: var(--text); background: var(--surface); }
 
 .ax-plate > .cell-sep { border-left: 1px solid var(--color-divider); }
 .ax-narrow .ax-plate > .cell-sep { border-left: 0; border-top: 1px solid var(--color-divider); }
-.ax-cmp-row { grid-template-columns: 110px repeat(4, minmax(0, 90px)) minmax(0, 1fr); }
-.ax-narrow .ax-cmp-row { grid-template-columns: 92px repeat(4, minmax(0, 1fr)); }
+.ax-cmp-row { grid-template-columns: 110px repeat(var(--cmp-n, 4), minmax(0, 1fr)) minmax(0, 1.2fr); }
+.ax-narrow .ax-cmp-row { grid-template-columns: 92px repeat(var(--cmp-n, 4), minmax(0, 1fr)); }
 .ax-narrow .ax-pair-col { display: none; }
 .ax-det-sig { grid-column: span 2; }
 .ax-narrow .ax-det-sig, .ax-compact .ax-det-sig { grid-column: auto; }

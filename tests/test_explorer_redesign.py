@@ -133,7 +133,9 @@ def test_compare_embeds_two_runs_oldest_first(halcyon_runs: tuple[Path, Path]) -
     assert compare["a"]["run_name"] == "halcyon-before" and compare["b"]["run_name"] == "halcyon-after"
     assert compare["a"]["grade"] == "critical" and compare["b"]["grade"] != "critical"
     assert compare["a"]["score"] > compare["b"]["score"]
-    assert len(compare["resolved"]) == compare["a"]["findings"] - compare["b"]["findings"]
+    # A finding the later run could not reassess is not resolved: only the verified resolutions are counted as resolved.
+    assert len(compare["resolved"]) + len(compare["not_reassessed"]) == compare["a"]["findings"] - compare["b"]["findings"]
+    assert compare["not_reassessed"] and all(row["reason"] and row["reason_text"] for row in compare["not_reassessed"])
     assert compare["added"] == []
     assert compare["paths_before"] > compare["paths_after"]
 

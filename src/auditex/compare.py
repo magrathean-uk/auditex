@@ -762,24 +762,33 @@ def _finding_table(
     if not rows:
         return lines + ["None.", ""]
     ordered = sorted(rows, key=lambda row: (_SEVERITY_ORDER.index(_severity(row)), str(row.get("id") or "")))
+
+    def finding(row: dict[str, Any]) -> str:
+        # The ID stays beside the title, so two findings with one title can be told apart and traced.
+        title, ident = row.get("title"), row.get("id")
+        return f"{_md(title)} (ID {_md(ident)})" if title and ident and title != ident else _md(title or ident)
+
     if reason:
         lines += ["| Severity | Finding | Rule | Reason | Cause |", "| --- | --- | --- | --- | --- |"]
         for row in ordered:
             lines.append(
-                f"| {_md(row.get('severity'))} | {_md(row.get('title') or row.get('id'))} | {_md(row.get('rule_id'))} | "
+                f"| {_md(row.get('severity'))} | {finding(row)} | {_md(row.get('rule_id'))} | "
                 f"{_md(row.get('reason'))} | {_md(reason_text(row.get('reason'), side=side))} |"
             )
     elif changed:
-        lines += ["| Severity | Was | Status | Was | Finding | Rule |", "| --- | --- | --- | --- | --- | --- |"]
+        lines += [
+            "| Severity now | Severity before | Status now | Status before | Finding | Rule |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
         for row in ordered:
             lines.append(
                 f"| {_md(row.get('severity'))} | {_md(row.get('severity_before'))} | {_md(row.get('status'))} | "
-                f"{_md(row.get('status_before'))} | {_md(row.get('title') or row.get('id'))} | {_md(row.get('rule_id'))} |"
+                f"{_md(row.get('status_before'))} | {finding(row)} | {_md(row.get('rule_id'))} |"
             )
     else:
         lines += ["| Severity | Finding | Rule |", "| --- | --- | --- |"]
         for row in ordered:
-            lines.append(f"| {_md(row.get('severity'))} | {_md(row.get('title') or row.get('id'))} | {_md(row.get('rule_id'))} |")
+            lines.append(f"| {_md(row.get('severity'))} | {finding(row)} | {_md(row.get('rule_id'))} |")
     return lines + [""]
 
 

@@ -368,7 +368,7 @@ The explorer is one self-contained HTML file (default `<run-dir>/reports/explore
 - **Detection**: the detection signals with their status. Not verified signals are never counted as off; the score is withheld when most signals are not verified.
 - **Baselines**: per-framework control status (fail, accepted risk, pass, not assessed) with links to the findings, and the Microsoft Secure Score reconciliation.
 - **Access & data handling**: the assertions recorded in `data-handling.json`, and every collector with its status (verified, not verified with the reason, or not selected) and read permissions.
-- **Before / after**: with `--compare`, the oldest run against the newest: grade change, resolved, new and changed findings, attack paths and detection score. Runs from different tenants or platforms are refused.
+- **Before / after**: with `--compare`, the oldest run against the newest, naming both runs with their dates and bundle checks: grade change; resolved, not reassessed, new, newly assessed and severity- or status-changed findings (the same classification as `auditex compare`); evaluated routes and the detection share over known signals. Runs from different tenants or platforms are refused.
 
 The header switches between embedded runs, toggles light and dark themes, and prints a customer handoff PDF (all views in one flow, critical and high findings expanded). The file makes no network requests and uses no web fonts; a Content-Security-Policy pins its one inline script by hash, and the same runs always produce the same bytes. It contains tenant evidence: share it the way you would share the run folder.
 

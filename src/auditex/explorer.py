@@ -21,12 +21,13 @@ import json
 import math
 import re
 from collections.abc import Iterable, Sequence
-from datetime import datetime
+from datetime import UTC, date, datetime
 from importlib import resources as importlib_resources
 from pathlib import Path
 from typing import Any
 
 from azure_tenant_audit.collection_gaps import SECTION_GAP_REASON_TEXT
+from azure_tenant_audit.detection_coverage import describe_signal_counts
 from azure_tenant_audit.evidence_gates import collectors_with_successful_reads
 from azure_tenant_audit.guarded_io import (
     UnsafeRunFileError,
@@ -36,6 +37,7 @@ from azure_tenant_audit.guarded_io import (
 )
 from azure_tenant_audit.private_io import write_private_text
 from azure_tenant_audit.resources import load_json_resource, resolve_resource_path
+from azure_tenant_audit.waivers import accepted_risk_summary
 
 from . import report_tokens
 from .run_bundle import RunBundle
@@ -169,6 +171,7 @@ _DETECTION_DETAILS = {
     "policy_sample_truncated": "the policy sample was truncated",
     "policy_risk_levels_unreadable": "a policy's risk levels could not be read",
 }
+_GRAPH_COLLECTORS = ("identity", "app_consent", "app_credentials", "auth_methods")
 _EXCHANGE_COLLECTORS = {"exchange", "exchange_policy", "mailbox_forwarding"}
 _LICENCE_PRODUCTS = {
     "intune": "Microsoft Intune",
@@ -218,15 +221,106 @@ def _finding_severity(value: Any) -> str:
     return text if text in _SEVERITIES else "unknown"
 
 
+_DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _moment(value: Any) -> datetime | None:
+    text = _text(value).strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _instant(value: Any) -> datetime | None:
+    """The UTC instant a recorded timestamp names, or ``None`` when it is empty, unreadable or has no recorded offset."""
+    moment = _moment(value)
+    if moment is None or _DATE_ONLY.match(_text(value).strip()) or moment.tzinfo is None:
+        return None
+    return moment.astimezone(UTC)
+
+
 def _collected_label(created: Any) -> str:
-    text = _text(created)
+    """A timestamp as a UTC label. Offsets are converted; a time with no recorded offset says so instead of claiming UTC."""
+    text = _text(created).strip()
     if not text:
         return "Unknown date"
-    try:
-        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
+    moment = _moment(text)
+    if moment is None:
         return text
+    if _DATE_ONLY.match(text):
+        return f"{moment.day} {moment.strftime('%b %Y')}"
+    if moment.tzinfo is None:
+        return f"{moment.day} {moment.strftime('%b %Y, %H:%M')} (time zone not recorded)"
+    moment = moment.astimezone(UTC)
     return f"{moment.day} {moment.strftime('%b %Y, %H:%M')} UTC"
+
+
+def _evidence_day(manifest: dict[str, Any]) -> tuple[date | None, str]:
+    """The day a run's recorded evidence is judged at, and the role of that date, or ``(None, "")`` without a basis."""
+    as_of = _moment(manifest.get("as_of"))
+    if as_of is not None:
+        return (as_of.astimezone(UTC) if as_of.tzinfo else as_of).date(), "evidence date"
+    created = _instant(manifest.get("created_utc"))
+    return (created.date(), "run creation date") if created is not None else (None, "")
+
+
+def _run_dates(manifest: dict[str, Any], mode: str) -> list[dict[str, Any]]:
+    """Every date a run records, each named for its role. A date the run does not record reads as not recorded."""
+    as_of, created = manifest.get("as_of"), manifest.get("created_utc")
+    created_label = _collected_label(created) if _text(created).strip() else ""
+    as_of_label = _collected_label(as_of) if _text(as_of).strip() else ""
+    if mode == "live":
+        collected = f"During the run, from {created_label}" if created_label else "Not recorded"
+    elif mode == "offline":
+        collected = "Not recorded: replayed from a saved sample"
+    else:
+        collected = "Not recorded"
+    return [
+        {"role": "evidence_as_of", "label": "Evidence as of", "value": as_of_label or "Not recorded", "recorded": bool(as_of_label)},
+        {"role": "run_created", "label": "Run created", "value": created_label or "Not recorded", "recorded": bool(created_label)},
+        {"role": "source_collected", "label": "Source collected", "value": collected, "recorded": mode == "live" and bool(created_label)},
+        {
+            "role": "evaluated",
+            "label": "Evaluated as of",
+            "value": as_of_label if as_of_label else "Not recorded separately",
+            "recorded": bool(as_of_label),
+        },
+    ]
+
+
+def _acceptance(row: dict[str, Any], reference: date | None, basis: str) -> dict[str, Any] | None:
+    """The recorded acceptance of a finding, worded after ``accepted_risk_summary``: the decision as recorded, its owner and
+    reason, its expiry, and whether that expiry had passed on the run's own date. No date, no claim that it is still current."""
+    if row.get("status") != "accepted":
+        return None
+    waiver = row.get("waiver") if isinstance(row.get("waiver"), dict) else {}
+    recorded = {"status": "accepted_risk", "waiver": waiver}
+    summary = accepted_risk_summary([recorded], today=reference or date.min)["accepted_risks"][0]
+    expires = summary["expires_on"]
+    owner = summary["owner"] or _text(waiver.get("approved_by")) or None
+    reason = summary["reason"]
+    if not expires:
+        state, expiry_text = "no_expiry", "no expiry recorded"
+    elif reference is None:
+        state, expiry_text = "undetermined", f"expiry {expires} recorded; the run records no date to judge it against"
+    elif summary["expired"]:
+        state, expiry_text = "expired", f"expiry {expires}, passed by the {basis} ({reference.isoformat()})"
+    else:
+        state, expiry_text = "not_expired", f"expiry {expires}, not passed by the {basis} ({reference.isoformat()})"
+    text = "Recorded acceptance" + (f" by {owner}" if owner else "") + f"; {expiry_text}"
+    text += f"; reason: {reason}." if reason else "."
+    text += " This is the decision as recorded in the run; Auditex does not confirm it is still current."
+    return {
+        "owner": owner or "",
+        "reason": reason or "",
+        "expires_on": expires or "",
+        "state": state,
+        "basis": basis if reference is not None else "",
+        "text": text,
+    }
 
 
 # --------------------------------------------------------------------------- evidence
@@ -482,19 +576,22 @@ def _node_type(raw: str, *, guest: bool) -> str:
 
 
 def _attack_paths(paths: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rows for the Attack paths view.
+
+    A path the graph analysis produced carries hops and is an evaluated route (``kind`` ``route``). The category fallback
+    (``build_attack_paths``) carries only stages of related findings and no hops; it is an illustrative ``sequence``: it
+    gets no foothold, endpoint, technique, proof or fix that the run does not record.
+    """
     rows = []
     for index, path in enumerate(paths):
         if not isinstance(path, dict):
             continue
+        graph_hops = [hop for hop in path.get("hops") or [] if isinstance(hop, dict)]
+        if not graph_hops:
+            rows.append(_attack_sequence(path, index))
+            continue
         foothold = _text(path.get("foothold") or "ordinary_user")
-        hops = [hop for hop in path.get("hops") or [] if isinstance(hop, dict)]
-        if not hops:
-            # Legacy chain-of-findings paths: one hop per stage.
-            hops = [
-                {"from": stage.get("title"), "edge": stage.get("stage"), "to": stage.get("title"), "technique": stage.get("technique")}
-                for stage in path.get("findings") or []
-                if isinstance(stage, dict)
-            ]
+        hops = graph_hops
         breakpoints = [item for item in path.get("breakpoints") or [] if isinstance(item, dict)]
         break_index, fix = None, ""
         for breakpoint in sorted(breakpoints, key=lambda item: _text(item.get("edge")) not in _BREAK_TEMPLATES):
@@ -533,9 +630,20 @@ def _attack_paths(paths: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 }
             )
         source, target = _text(path.get("source")), _text(path.get("target"))
+        if break_index is not None:
+            cut = hop_rows[break_index]
+            where = f"hop {break_index + 1} ({cut['from']} {cut['rel']} {cut['to']})"
+            cited = f"{cut['evidence']['artifact']}#{cut['evidence']['key']}" if cut["evidence"]["key"] else ""
+            fix_detail = (
+                f"Cutting {where} disconnects {source or 'the foothold'} from {target or 'the tier-0 target'} in the evaluated graph."
+                + (f" Evidence for that hop: {cited}." if cited else " No evidence reference is recorded for that hop.")
+            )
+        else:
+            fix_detail = "No single break point is recorded for this route, so the run does not show that one change closes it."
         rows.append(
             {
                 "id": _text(path.get("id") or path.get("finding_id") or f"path-{index + 1}"),
+                "kind": "route",
                 "severity": _severity(path.get("severity")),
                 "summary": _text(path.get("summary")) or " → ".join(_text(item) for item in path.get("chain") or []),
                 "headline": _path_headline(foothold, target, len(hop_rows)),
@@ -545,18 +653,87 @@ def _attack_paths(paths: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "foothold_label": _FOOTHOLD_LABELS.get(foothold, _humanise(foothold)),
                 "techniques": [str(item) for item in path.get("techniques") or []],
                 "hops": hop_rows,
+                "stages": [],
                 "break_index": break_index,
                 "fix": fix,
-                "fix_detail": (
-                    f"Cutting this one link disconnects {source or 'the foothold'} from {target or 'the tier-0 target'}."
-                    if fix
-                    else "No single link removal closes this route: other routes reach the same tier-0 target. Close the foothold or the target assignment instead."
-                ),
+                "fix_detail": fix_detail,
                 "also": [str(item) for item in path.get("also_reachable_from") or []],
                 "finding_id": _text(path.get("finding_id")),
             }
         )
     return rows
+
+
+_STAGE_LABELS = {
+    "identity": "Identity",
+    "app_access": "Application access",
+    "mail_exfiltration": "Mail flow",
+    "data_exposure": "Data exposure",
+    "phishing_resilience": "Phishing resilience",
+}
+
+
+def _attack_sequence(path: dict[str, Any], index: int) -> dict[str, Any]:
+    """An illustrative sequence of related findings: stages and their lead findings, and nothing the run did not record."""
+    stages = [
+        {
+            "stage": _text(stage.get("stage")),
+            "stage_label": _STAGE_LABELS.get(_text(stage.get("stage")), _humanise(stage.get("stage"))),
+            "finding_id": _text(stage.get("finding_id")),
+            "title": _text(stage.get("title")),
+            "severity": _severity(stage.get("severity")),
+        }
+        for stage in path.get("findings") or []
+        if isinstance(stage, dict)
+    ]
+    labels = [stage["stage_label"] for stage in stages] or [_humanise(item) for item in path.get("chain") or []]
+    return {
+        "id": _text(path.get("id") or path.get("finding_id") or f"path-{index + 1}"),
+        "kind": "sequence",
+        "severity": _severity(path.get("severity")),
+        "summary": " → ".join(labels),
+        "headline": f"Related findings across {_plural(len(labels), 'area')}: " + ", ".join(labels) if labels else "Related findings",
+        "source": "",
+        "target": "",
+        "foothold": "",
+        "foothold_label": "",
+        "techniques": [],
+        "hops": [],
+        "stages": stages,
+        "break_index": None,
+        "fix": "",
+        "fix_detail": "",
+        "also": [],
+        "finding_id": _text(path.get("finding_id")),
+    }
+
+
+def _route_evaluation(paths: list[dict[str, Any]], collectors: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, Any]:
+    """Whether routes to tier-0 control were evaluated, from the collectors that feed the privilege graph.
+
+    ``routes`` (the graph found some), ``not_evaluated`` (a feeding collector was not selected, or the graph is empty),
+    ``partial`` (a feeding collector could not be verified) or ``evaluated_empty`` (the graph was built from every
+    feeding collector and holds no route). Illustrative sequences never count as routes.
+    """
+    by_name = {row["collector"]: row for row in collectors}
+    relevant = [by_name[name] for name in _GRAPH_COLLECTORS if name in by_name]
+    not_selected = [row["collector"] for row in relevant if row["status"] == "not_selected"]
+    not_verified = [row for row in relevant if row["status"] == "not_verified"]
+    routes = [path for path in paths if path["kind"] == "route"]
+    base = {
+        "route_count": len(routes),
+        "sequence_count": sum(1 for path in paths if path["kind"] == "sequence"),
+        "nodes": graph.get("node_count") or 0,
+        "edges": graph.get("edge_count") or 0,
+    }
+    if routes:
+        return {**base, "state": "routes", "reason": ""}
+    if not graph.get("node_count") or not relevant or not_selected:
+        return {**base, "state": "not_evaluated", "reason": "The collectors that feed the privilege graph (users, app ownership, consent and role assignments) did not all run."}
+    if not_verified:
+        names = ", ".join(row["collector"] for row in not_verified)
+        return {**base, "state": "partial", "reason": f"{names} could not be verified ({_text(not_verified[0]['reason']).lower()}), so routes through those objects could not be evaluated."}
+    return {**base, "state": "evaluated_empty", "reason": ""}
 
 
 # --------------------------------------------------------------------------- detection
@@ -602,15 +779,15 @@ def _detection(coverage: dict[str, Any], run_dir: Path) -> dict[str, Any] | None
         )
     counts = {key: sum(1 for row in rows if row["status"] == key) for key in ("on", "off", "unknown")}
     score = coverage.get("score")
+    known = counts["on"] + counts["off"]
     return {
         "signals": rows,
         "counts": counts,
+        "known": known,
         "score": score if isinstance(score, (int, float)) else None,
-        "note": (
-            f"Weighted over {_plural(counts['on'] + counts['off'], 'verified signal')}"
-            if isinstance(score, (int, float))
-            else f"{counts['unknown']} of {len(rows)} signals not verified"
-        ),
+        # The score is the share enabled among the signals with evidence; the words carry that denominator wherever it shows.
+        "summary": describe_signal_counts(counts["on"], counts["off"], counts["unknown"]),
+        "note": describe_signal_counts(counts["on"], counts["off"], counts["unknown"]),
     }
 
 
@@ -791,6 +968,25 @@ def _assertions(data_handling: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _scope_line(coverage: dict[str, Any], not_selected_names: Sequence[str] = ()) -> str:
+    """The actual selected and verified counts, with one denominator each."""
+    text = f"{coverage['selected']} of {coverage['all']} collectors were selected and {coverage['verified']} of {coverage['selected']} selected collectors were verified."
+    if coverage["not_selected"]:
+        named = f" ({', '.join(not_selected_names)})" if not_selected_names else ""
+        text += f" {_plural(coverage['not_selected'], 'collector')} not selected{named}."
+    return text
+
+
+def _route_sentence(state: str, route_count: int) -> str:
+    if state == "routes":
+        return f"{_plural(route_count, 'evaluated route')} to admin control {'is' if route_count == 1 else 'are'} open."
+    if state == "partial":
+        return "Routes to admin control were only partly evaluated."
+    if state == "not_evaluated":
+        return "Routes to admin control were not evaluated."
+    return "No route to admin control was found in the evaluated graph."
+
+
 def _verdict(
     grade: str,
     counts: dict[str, int],
@@ -799,51 +995,67 @@ def _verdict(
     coverage: dict[str, Any],
     detection: dict[str, Any] | None,
     nv_areas: list[dict[str, str]],
+    *,
+    route_state: str | None = None,
+    not_selected_names: Sequence[str] = (),
 ) -> tuple[str, str]:
+    """The scoped conclusion and the next action.
+
+    ``paths`` are evaluated routes only: an illustrative sequence of related findings is not a route to admin control.
+    ``route_state`` is the evaluation state of the privilege graph (``_route_evaluation``).
+    """
     total = sum(counts.values())
+    routes = [path for path in paths if path.get("kind", "route") == "route"]
+    state = route_state or ("routes" if routes else "evaluated_empty")
     if coverage["not_selected"]:
-        found = "Nothing was found" if not total else f"{_plural(total, 'finding')} were found"
-        return (
-            f"Only {coverage['verified']} of {coverage['all']} collectors ran. {found} in what was checked, but most of the tenant was not checked.",
-            "Re-run with a fuller preset before relying on this grade.",
+        found = "No finding was open" if not total else f"{_plural(total, 'finding')} {'is' if total == 1 else 'are'} open"
+        names = list(not_selected_names)
+        remedy = (
+            "Re-run with the unselected collector included before treating this as tenant-wide."
+            if coverage["not_selected"] == 1
+            else "Re-run with a fuller preset before treating this as tenant-wide."
         )
+        if names and coverage["not_selected"] == 1:
+            remedy = f"Re-run with {names[0]} included before treating this as tenant-wide."
+        return f"{_scope_line(coverage, names)} {found} in what was selected.", remedy
     if grade == "critical":
-        critical_paths = [path for path in paths if path["severity"] == "critical"] or paths
+        critical_paths = [path for path in routes if path["severity"] == "critical"] or routes
         if critical_paths:
             phrase = _FOOTHOLD_PHRASES.get(critical_paths[0]["foothold"], "one compromised account")
-            verdict = f"Someone with {phrase} could take full control of this tenant."
+            verdict = f"The evaluated graph shows that someone with {phrase} could reach full control of this tenant."
         else:
             verdict = f"{_plural(counts['critical'], 'critical issue')} {'is' if counts['critical'] == 1 else 'are'} open in this tenant."
+            if any(path.get("kind") == "sequence" for path in paths):
+                verdict += " The related findings are not an evaluated route to admin control."
         if any(
             row["severity"] == "critical" and row["area"] == "mail_flow" and row["status"] == "open"
             and any(word in _text(row.get("rule_id")) for word in ("forward", "redirect"))
             for row in findings
         ):
-            verdict += " Mail is already being sent outside the company."
+            # A rule name and a configuration finding show a setting, not that mail was sent.
+            verdict += " A mail forwarding or redirect setting is open; the setting alone does not show that mail was sent outside the company."
         return verdict, f"{_plural(counts['critical'], 'critical issue')} need{'s' if counts['critical'] == 1 else ''} action this week."
     if grade == "high":
         lead = "No critical issues remain." if not counts["critical"] else f"{_plural(counts['critical'], 'critical issue')} remain{'s' if counts['critical'] == 1 else ''}."
-        tail = (
-            f" {_plural(len(paths), 'route')} to admin control {'is' if len(paths) == 1 else 'are'} still open."
-            if paths
-            else " No route to admin control was found."
-        )
-        return lead + tail, f"Next: {_plural(counts['high'], 'high-severity item')}."
+        return f"{lead} {_route_sentence(state, len(routes))}", f"Next: {_plural(counts['high'], 'high-severity item')}."
     if grade == "medium":
         areas: dict[str, int] = {}
         for row in findings:
-            areas[row["area_label"]] = areas.get(row["area_label"], 0) + 1
+            if row["status"] == "open":
+                areas[row["area_label"]] = areas.get(row["area_label"], 0) + 1
         top = sorted(areas.items(), key=lambda item: (-item[1], item[0]))[0][0] if areas else "Configuration"
         verdict = f"No critical or high-severity issues are open. {top} needs the most work."
         if nv_areas:
             verdict += " Some areas were not checked, so this grade may be optimistic."
             return verdict, "Re-run with full coverage to confirm the grade."
         return verdict, f"Next: {_plural(counts['medium'], 'medium-severity item')}."
-    sees = detection is not None and isinstance(detection.get("score"), (int, float)) and detection["score"] >= 80
-    lead = "No route to admin control was found" if not paths else f"{_plural(len(paths), 'route')} to admin control remain"
-    verdict = lead + (" and the tenant can see an attack." if sees else ".")
+    lead = _route_sentence(state, len(routes))
+    verdict = lead
     if total:
         verdict += f" {_plural(total, 'minor item')} to tidy up."
+    if detection is not None:
+        # Detection is stated with its own denominator, never as a general capability.
+        verdict += f" Detection settings: {detection['summary']}."
     return verdict, "Keep the quarterly re-audit."
 
 
@@ -988,6 +1200,13 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     }
     coverage["selected"] = coverage["all"] - coverage["not_selected"]
     nv_areas = _nv_areas(manifest, collectors)
+    mode = _text(manifest.get("mode"))
+    evidence_day, evidence_basis = _evidence_day(manifest)
+    for row in findings:
+        row["acceptance"] = _acceptance(row, evidence_day, evidence_basis)
+    attack_graph = report_pack.get("attack_graph") if isinstance(report_pack.get("attack_graph"), dict) else {}
+    route_evaluation = _route_evaluation(paths, collectors, attack_graph)
+    routes = [path for path in paths if path["kind"] == "route"]
 
     refs: list[tuple[str, str]] = []
     for path in paths:
@@ -1009,19 +1228,30 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         verdict = "Risk is unknown because this run has no recorded risk score." if score is None else "Risk grade is unknown for this run."
         action = "Re-run the audit to assess risk before relying on this result."
     else:
-        verdict, action = _verdict(grade, open_counts, findings, paths, coverage, detection, nv_areas)
-    mode = _text(manifest.get("mode"))
+        verdict, action = _verdict(
+            grade, open_counts, findings, routes, coverage, detection, nv_areas,
+            route_state=route_evaluation["state"],
+            not_selected_names=[row["collector"] for row in collectors if row["status"] == "not_selected"],
+        )
     platform = _text(manifest.get("platform") or data_handling.get("platform") or "m365")
     synthetic = bool(provenance.get("synthetic")) or _text(provenance.get("seed_kind")) == "demo"
     preset = _text(manifest.get("collector_preset"))
-    attack_graph = report_pack.get("attack_graph") if isinstance(report_pack.get("attack_graph"), dict) else {}
+    created = manifest.get("created_utc")
+    created_instant = _instant(created)
+    accepted_counts = {
+        severity: sum(1 for row in findings if row["severity"] == severity and row["status"] == "accepted") for severity in _SEVERITIES
+    }
 
     return {
         "tenant": manifest.get("tenant_name") or summary.get("tenant_name"),
+        # The recorded run ID is the identity; the folder name is only where the run sits on disk and can be renamed.
         "run_id": manifest.get("run_id"),
         "run_name": run_dir.name,
-        "created_utc": manifest.get("created_utc"),
-        "collected_label": _collected_label(manifest.get("created_utc")),
+        "created_utc": created,
+        "created_instant": created_instant.isoformat().replace("+00:00", "Z") if created_instant else None,
+        "collected_label": _collected_label(created),
+        "dates": _run_dates(manifest, mode),
+        "as_of": _text(manifest.get("as_of")) or None,
         "mode": mode,
         "mode_label": "Offline replay" if mode == "offline" else "Live, read-only" if mode == "live" else _humanise(mode) or "Unknown",
         "platform": platform,
@@ -1049,11 +1279,15 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         "action": action,
         "summary": summary,
         "counts": counts,
+        # The open distribution; accepted risks are counted apart so the two never mix in one legend.
+        "open_counts": open_counts,
+        "accepted_counts": accepted_counts,
         "open_count": sum(open_counts.values()),
         "accepted_count": sum(1 for row in findings if row["status"] == "accepted"),
         "findings": findings,
         "proof": proof_rows,
         "attack_paths": paths,
+        "route_evaluation": route_evaluation,
         "attack_graph": {key: attack_graph.get(key) for key in ("node_count", "edge_count", "footholds", "tier0_targets", "path_count") if key in attack_graph},
         "evidence": _evidence_records(run_dir, refs),
         "detection": detection,
@@ -1093,60 +1327,175 @@ def _identity_guard(runs: list[dict[str, Any]]) -> dict[str, Any]:
     return gate
 
 
-def _compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+def _classify_pair(before_dir: Path, after_dir: Path) -> dict[str, Any] | None:
+    """The comparison's own classification of the two run folders (``auditex compare``), or ``None`` when unavailable."""
+    from .compare import _finding_delta_and_drift
+
+    try:
+        delta, _ = _finding_delta_and_drift({"path": str(before_dir)}, {"path": str(after_dir)})
+    except UnsafeRunFileError:
+        raise
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return delta
+
+
+def _blocked_pair(verification: dict[str, Any]) -> dict[str, Any] | None:
+    """Why no finding of the pair can be called resolved: a compared run failed its bundle check."""
+    sides = {"baseline": "earlier", "current": "later"}
+    problems = [
+        (sides[side], (verification.get(side) or {}).get("problem")) for side in sides if (verification.get(side) or {}).get("problem")
+    ]
+    if not problems:
+        return None
+    words = " and ".join(f"the {side} run ({problem})" for side, problem in problems)
+    return {
+        "codes": [problem for _, problem in problems],
+        "text": f"{words[:1].upper() + words[1:]} failed its bundle check, so no finding is called resolved.",
+    }
+
+
+def _paths_note(before: dict[str, Any], after: dict[str, Any]) -> str:
+    """Evaluated routes before and after, without promising that a lower count closed any route."""
+    b, a = before["route_evaluation"], after["route_evaluation"]
+    if b["state"] not in {"routes", "evaluated_empty"} or a["state"] not in {"routes", "evaluated_empty"}:
+        return "Routes to tier-0 control were not fully evaluated in both runs, so their counts are not comparable."
+    if b["route_count"] == a["route_count"]:
+        return "The number of evaluated routes is unchanged."
+    return (
+        f"The number of evaluated routes went from {b['route_count']} to {a['route_count']}. "
+        "A count alone does not show which route was closed or that any was."
+    )
+
+
+def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Before/after of two runs.
+
+    ``classification`` is ``auditex compare``'s finding delta for the pair (new, newly assessed, resolved, not reassessed,
+    changed, verification). Without it only the observed difference is described: a finding absent from the later run is
+    not called resolved and one absent from the earlier run is not called new.
+    """
     identity_context = _identity_guard([before, after])
     old = {row["id"]: row for row in before["findings"]}
     new = {row["id"]: row for row in after["findings"]}
-    resolved = [row for key, row in old.items() if key not in new]
-    added = [row for key, row in new.items() if key not in old]
+    absent_later = [row for key, row in old.items() if key not in new]
+    absent_earlier = [row for key, row in new.items() if key not in old]
+    moved = [(old[key], new[key]) for key in old if key in new and old[key]["severity"] != new[key]["severity"]]
+    status_moved = [(old[key], new[key]) for key in old if key in new and old[key]["status"] != new[key]["status"]]
+
+    def brief(row: dict[str, Any], **extra: Any) -> dict[str, Any]:
+        return {"id": row.get("id"), "title": row.get("title"), "object": row.get("object", ""), "severity": row["severity"], **extra}
+
+    def lookup(rows: dict[str, dict[str, Any]], item: dict[str, Any]) -> dict[str, Any]:
+        return rows.get(_text(item.get("id"))) or {"title": item.get("title"), "object": "", "severity": _severity(item.get("severity")), "id": item.get("id")}
+
+    from .compare import reason_text
+
+    resolved: list[dict[str, Any]] = []
+    not_reassessed: list[dict[str, Any]] = []
+    added: list[dict[str, Any]] = []
+    newly_assessed: list[dict[str, Any]] = []
+    blocked = None
+    if classification is not None:
+        resolved = [brief(lookup(old, item)) for item in classification.get("resolved") or []]
+        not_reassessed = [
+            brief(lookup(old, item), reason=item.get("reason"), reason_text=reason_text(item.get("reason"), side="later"))
+            for item in classification.get("not_reassessed") or []
+        ]
+        added = [brief(lookup(new, item)) for item in classification.get("new") or []]
+        newly_assessed = [
+            brief(lookup(new, item), reason=item.get("reason"), reason_text=reason_text(item.get("reason"), side="baseline"))
+            for item in classification.get("newly_assessed") or []
+        ]
+        blocked = _blocked_pair(classification.get("verification") or {})
     changed = [
-        {"title": new[key].get("title"), "object": new[key]["object"], "severity": old[key]["severity"], "to_severity": new[key]["severity"]}
-        for key in old
-        if key in new and old[key]["severity"] != new[key]["severity"]
+        {
+            **brief(newer),
+            "severity": older["severity"],
+            "to_severity": newer["severity"],
+            "status": older["status"],
+            "to_status": newer["status"],
+        }
+        for older, newer in moved
     ]
+    status_changes = [
+        {**brief(newer), "status": older["status"], "to_status": newer["status"]}
+        for older, newer in status_moved
+        if older["severity"] == newer["severity"]
+    ]
+
+    def band(items: list[dict[str, Any]], severity: str, key: str = "severity") -> int:
+        return sum(1 for row in items if row[key] == severity)
+
     rows = []
     for severity in _FINDING_SEVERITIES:
-        if severity == "unknown" and not (before["counts"][severity] or after["counts"][severity]):
+        if severity == "unknown" and not (before["counts"].get(severity) or after["counts"].get(severity)):
             continue
-        rows.append(
-            {
-                "severity": severity,
-                "before": before["counts"][severity],
-                "after": after["counts"][severity],
-                "resolved": sum(1 for row in resolved if row["severity"] == severity),
-                "added": sum(1 for row in added if row["severity"] == severity),
-                "changed_out": sum(1 for row in changed if row["severity"] == severity),
-                "changed_in": sum(1 for row in changed if row["to_severity"] == severity),
-            }
-        )
+        row = {
+            "severity": severity,
+            "before": before["counts"].get(severity, 0),
+            "after": after["counts"].get(severity, 0),
+            # Every finding that left the band and every one that entered it, so the row always adds up.
+            "absent_later": band(absent_later, severity),
+            "absent_earlier": band(absent_earlier, severity),
+            "moved_out": band(changed, severity),
+            "moved_in": band(changed, severity, "to_severity"),
+        }
+        row["reconciles"] = row["before"] - row["absent_later"] - row["moved_out"] + row["absent_earlier"] + row["moved_in"] == row["after"]
+        if classification is not None:
+            row.update(
+                resolved=band(resolved, severity),
+                not_reassessed=band(not_reassessed, severity),
+                added=band(added, severity),
+                newly_assessed=band(newly_assessed, severity),
+            )
+        rows.append(row)
 
-    def brief(row: dict[str, Any]) -> dict[str, Any]:
-        return {"title": row.get("title"), "object": row["object"], "severity": row["severity"]}
-
-    def run_ref(run: dict[str, Any]) -> dict[str, Any]:
+    def run_ref(run: dict[str, Any], side: str) -> dict[str, Any]:
+        verification = (classification or {}).get("verification", {}).get(side) or {}
         return {
+            "run_id": run.get("run_id"),
             "run_name": run["run_name"],
             "label": run["collected_label"],
+            "created_instant": run.get("created_instant"),
+            "as_of": run.get("as_of"),
             "grade": run["risk"]["grade"],
             "score": run["risk"]["score"],
             "findings": len(run["findings"]),
+            "integrity": verification.get("integrity"),
+            "problem": verification.get("problem"),
+            "verified": bool(verification) and verification.get("problem") is None,
         }
 
-    def detection_score(run: dict[str, Any]) -> Any:
-        return (run.get("detection") or {}).get("score")
+    def detection_of(run: dict[str, Any]) -> dict[str, Any] | None:
+        return run.get("detection")
 
+    before_detection, after_detection = detection_of(before), detection_of(after)
+    dated = bool(before.get("created_instant")) and bool(after.get("created_instant"))
     return {
-        "a": run_ref(before),
-        "b": run_ref(after),
+        "a": run_ref(before, "baseline"),
+        "b": run_ref(after, "current"),
         "compare_context": identity_context,
+        "classified": classification is not None,
+        "dated": dated,
+        "blocked": blocked,
         "rows": rows,
-        "resolved": [brief(row) for row in resolved],
-        "added": [brief(row) for row in added],
+        "resolved": resolved,
+        "not_reassessed": not_reassessed,
+        "added": added,
+        "newly_assessed": newly_assessed,
         "changed": changed,
-        "paths_before": len(before["attack_paths"]),
-        "paths_after": len(after["attack_paths"]),
-        "det_before": detection_score(before),
-        "det_after": detection_score(after),
+        "status_changes": status_changes,
+        # Without the classification only what differs is stated: these are not resolutions or regressions.
+        "absent_later": [brief(row) for row in absent_later],
+        "absent_earlier": [brief(row) for row in absent_earlier],
+        "paths_before": before["route_evaluation"]["route_count"],
+        "paths_after": after["route_evaluation"]["route_count"],
+        "paths_note": _paths_note(before, after),
+        "det_before": (before_detection or {}).get("score"),
+        "det_after": (after_detection or {}).get("score"),
+        "det_before_note": (before_detection or {}).get("summary"),
+        "det_after_note": (after_detection or {}).get("summary"),
     }
 
 
@@ -1154,9 +1503,10 @@ def _compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
 def build_explorer_bundle(run_dirs: Path | str | Sequence[Path | str]) -> dict[str, Any]:
     """Return the page payload for one or more runs.
 
-    The first run directory is the run shown on open. Runs are ordered oldest
-    first; the comparison is oldest against newest. Runs of different tenants
-    or platforms are refused, mirroring ``auditex compare``'s same-tenant gate.
+    The first run directory is the run shown on open. When every run records a creation time with an offset, runs are
+    ordered oldest first by that UTC instant; otherwise they keep the order given and the comparison says it is not
+    chronological. The comparison is the first run listed against the last. Runs of different tenants or platforms are
+    refused, mirroring ``auditex compare``'s same-tenant gate.
     """
     dirs = [Path(run_dirs)] if isinstance(run_dirs, (str, Path)) else [Path(item) for item in run_dirs]
     if not dirs:
@@ -1167,8 +1517,14 @@ def build_explorer_bundle(run_dirs: Path | str | Sequence[Path | str]) -> dict[s
     if len(runs) > 1:
         _identity_guard(runs)
     primary = runs[0]
-    order = sorted(range(len(runs)), key=lambda index: (_text(runs[index].get("created_utc")), runs[index]["run_name"], index))
+    instants = [run.get("created_instant") for run in runs]
+    if all(instants):
+        order = sorted(range(len(runs)), key=lambda index: (instants[index], runs[index]["run_name"], index))
+    else:
+        order = list(range(len(runs)))
     ordered = [runs[index] for index in order]
+    ordered_dirs = [dirs[index] for index in order]
+    classification = _classify_pair(ordered_dirs[0], ordered_dirs[-1]) if len(ordered) > 1 else None
     return {
         "format": "auditex-explorer",
         "format_version": FORMAT_VERSION,
@@ -1176,7 +1532,7 @@ def build_explorer_bundle(run_dirs: Path | str | Sequence[Path | str]) -> dict[s
         "risk_bands": [{"grade": grade, "from": low, "to": high} for grade, low, high in _RISK_BANDS],
         "runs": ordered,
         "default_run": ordered.index(primary),
-        "compare": _compare(ordered[0], ordered[-1]) if len(ordered) > 1 else None,
+        "compare": _compare(ordered[0], ordered[-1], classification) if len(ordered) > 1 else None,
     }
 
 
