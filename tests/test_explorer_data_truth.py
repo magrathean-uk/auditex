@@ -50,6 +50,17 @@ def three_runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     return {name: root / f"halcyon-{name}" for name in ("before", "after", "latest")}
 
 
+def _write_findings(run: Path, rows: list[dict[str, Any]]) -> None:
+    """Replace the run's findings in every source the Explorer reads: the report pack first, then findings.json."""
+    (run / "findings" / "findings.json").write_text(json.dumps(rows), encoding="utf-8")
+    pack_path = run / "reports" / "report-pack.json"
+    if pack_path.exists():
+        pack = json.loads(pack_path.read_text(encoding="utf-8"))
+        if isinstance(pack.get("findings"), list):
+            pack["findings"] = rows
+            pack_path.write_text(json.dumps(pack), encoding="utf-8")
+
+
 def _roundtrip(bundle: dict[str, Any]) -> dict[str, Any]:
     return json.loads(json.dumps(bundle, default=str))
 
@@ -98,7 +109,7 @@ def test_open_distribution_excludes_accepted_risks_and_lists_them_separately(thr
     kept[0].update(severity="high", status="open")
     kept[1].update(severity="high", status="open")
     kept[2].update(severity="medium", status="accepted_risk", waiver={"owner": "Owner", "reason": "Known", "expires_on": "2999-01-01"})
-    (run / "findings" / "findings.json").write_text(json.dumps(kept), encoding="utf-8")
+    _write_findings(run, kept)
 
     data = build_explorer_data(run)
 
@@ -596,7 +607,7 @@ def test_acceptance_reaches_the_payload_and_is_shown_by_the_findings_card(three_
     shutil.copytree(three_runs["before"], run)
     findings = json.loads((run / "findings" / "findings.json").read_text(encoding="utf-8"))
     findings[0].update(status="accepted_risk", waiver={"owner": "Owner", "reason": "Known", "expires_on": "2026-09-01"})
-    (run / "findings" / "findings.json").write_text(json.dumps(findings), encoding="utf-8")
+    _write_findings(run, findings)
     manifest = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
     manifest["as_of"] = "2026-10-03T00:00:00Z"
     (run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
