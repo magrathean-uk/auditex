@@ -3027,5 +3027,6 @@ currentgrantstatus days dwdclientsnotlistableeventsonly entraretentiondays found
 inboxruleshiddenfromgraphnotvisible initiatedby keydisplayname modifiedproperties oauthgrantsunreadable
 removalstreamcomplete retentionbasis retentiondays retentionlimited supportingfindingids
 currentgrantstatusasof incompletereason malformedactivities malformedrows streams
+contractstate findingssource
     """.split()
 )

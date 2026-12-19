@@ -82,7 +82,7 @@
   var STATUS = {
     pass: ['check', 'ok', 'Pass'], on: ['check', 'ok', 'On'], verified: ['check', 'ok', 'Verified'], agree: ['check', 'ok', 'Agrees'], supported: ['check', 'ok', 'Evidence'], no: ['check', 'ok', 'No'],
     fail: ['x', 'bad', 'Fail'], off: ['x', 'bad', 'Off'], yes: ['x', 'bad', 'Yes'], added: ['x', 'bad', 'New'],
-    accepted: ['half', 'warn', 'Accepted risk'], partial: ['half', 'warn', 'Partial proof'],
+    accepted: ['half', 'warn', 'Accepted risk'], partial: ['half', 'warn', 'Mixed proof'], unresolved: ['x', 'warn', 'Unresolved reference'], missing: ['circle-help', 'muted', 'No proof recorded', true],
     disagree: ['ne', 'warn', 'Disagrees'],
     not_assessed: ['circle-help', 'muted', 'Not assessed', true], not_verified: ['circle-help', 'muted', 'Not verified', true], unknown: ['circle-help', 'muted', 'Not verified', true],
     not_selected: ['dash', 'muted', 'Not selected', true], open: ['dash', 'ink', 'Open']
@@ -251,11 +251,36 @@
       fwOptions: fws.map(function (k) { return { value: k, label: FW_LABEL[k] || k }; }),
       fwKeys: fwKeys,
       supported: findings.filter(function (f) { return f.proof === 'supported'; }).length,
+      proofCount: function (state) { return findings.filter(function (f) { return (f.proof || 'missing') === state; }).length; },
       paths: r.attack_paths || []
     };
     cache[S.run] = m;
     return m;
   }
+
+  // Proof, as recorded: a finding with no proof row is 'missing', never counted as supported.
+  var PROOF_RANK = { supported: 0, partial: 1, unresolved: 2, missing: 3 };
+  function proofRank(f) { var k = f.proof || 'missing'; return PROOF_RANK[k] === undefined ? 3 : PROOF_RANK[k]; }
+  function proofBreakdown(m) {
+    var parts = [[m.proofCount('partial'), 'mixed'], [m.proofCount('unresolved'), 'unresolved'], [m.proofCount('missing'), 'no proof recorded']]
+      .filter(function (p) { return p[0]; }).map(function (p) { return p[0] + ' ' + p[1]; });
+    return parts.length ? parts.join(', ') : 'none without full proof';
+  }
+  function findingsUnavailable(r) { return r.findings_source === 'missing' || r.findings_source === 'unreadable'; }
+  function writeState(r) { var w = (r.data_handling || {}).write_actions; return w === true ? 'wrote' : w === false ? 'none' : 'unrecorded'; }
+  function contentState(r) {
+    var dh = r.data_handling || {}, pa = dh.provider_assertions || {};
+    var c = dh.content_reads !== undefined && dh.content_reads !== null ? dh.content_reads : pa.body_or_file_content_reads;
+    return c === true ? 'read' : c === false ? 'none' : 'unrecorded';
+  }
+  // Run integrity rests on the run's own bundle-hashes.json (the pack's checksums.sha256 is a different check).
+  function integrityNote(r) {
+    var i = r.integrity || {};
+    if (!i.status || i.status === 'absent') return 'run integrity unavailable: no bundle-hashes.json recorded';
+    var cov = i.checked_count !== undefined && i.checked_count !== null ? ' (' + i.checked_count + ' artifacts listed)' : '';
+    return 'run integrity ' + i.status + ' against bundle-hashes.json' + cov;
+  }
+  function contractState(r) { return r.contract_state || (r.contract_valid ? 'valid' : 'invalid'); }
 
   // ------------------------------------------------------------------ chrome
   function renderChrome() {
@@ -273,8 +298,8 @@
     sel.disabled = RUNS.length < 2;
 
     var ro = clear(document.getElementById('ax-ro-chip'));
-    var wrote = (r.data_handling || {}).write_actions === true;
-    add(ro, [icon(wrote ? 'x' : 'lock', 14), wrote ? 'Writes recorded' : 'Read-only']);
+    var ws = writeState(r);
+    add(ro, [icon(ws === 'wrote' ? 'x' : ws === 'none' ? 'lock' : 'circle-help', 14), ws === 'wrote' ? 'Writes recorded' : ws === 'none' ? 'Read-only' : 'Write activity not recorded']);
 
     var tb = clear(document.getElementById('ax-theme'));
     tb.setAttribute('aria-label', S.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
@@ -288,8 +313,9 @@
     var item = function (ic, color, text, extra) { return h('li', null, icon(ic, 15, Object.assign({ stroke: color }, extra || {})), text); };
     g.appendChild(dh.write_actions === false ? item('shield-check', 'var(--ok)', 'Wrote nothing to the tenant') : dh.write_actions ? item('x', 'var(--sev-critical)', 'Wrote to the tenant') : item('circle-help', 'var(--color-neutral-700)', 'Write activity not recorded'));
     g.appendChild(content === false ? item('eye-off', 'var(--ok)', 'Read no mail bodies or file contents') : content ? item('x', 'var(--sev-critical)', 'Read mail bodies or file contents') : item('circle-help', 'var(--color-neutral-700)', 'Content reads not recorded'));
-    g.appendChild(item('file-check', 'var(--color-accent-700)', m.findings.length ? m.supported + ' of ' + m.findings.length + ' findings cite a full evidence record' : 'No findings to evidence'));
-    g.appendChild(r.contract_valid ? item('check', 'var(--ok)', 'Bundle contract valid') : item('x', 'var(--sev-critical)', 'Bundle contract invalid'));
+    g.appendChild(item('file-check', 'var(--color-accent-700)', findingsUnavailable(r) ? 'Findings source ' + r.findings_source + ': no proof can be counted' : m.findings.length ? m.supported + ' of ' + m.findings.length + ' findings cite a full evidence record (' + proofBreakdown(m) + ')' : 'No findings recorded, so no proof to count'));
+    var cs = contractState(r);
+    g.appendChild(cs === 'valid' ? item('check', 'var(--ok)', 'Bundle contract valid') : cs === 'invalid' ? item('x', 'var(--sev-critical)', 'Bundle contract invalid') : item('circle-help', 'var(--color-neutral-700)', 'Bundle contract not recorded'));
     g.appendChild(item('clock', 'var(--color-accent-700)', cov.verified + ' of ' + cov.all + ' collectors verified'));
 
     var bw = clear(document.getElementById('ax-banners'));
@@ -376,15 +402,15 @@
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Open findings' }),
         h('span', { 'class': 'big' }, String(r.open_count || 0), r.accepted_count ? h('span', { 'class': 'u body', text: ' + ' + r.accepted_count + ' accepted' }) : null), segs, legend),
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Findings with proof' }),
-        h('span', { 'class': 'big' }, String(m.supported), h('span', { 'class': 'u', text: ' / ' + total })), meter(m.supported, total, 'cite a full record', 'partial proof')),
+        h('span', { 'class': 'big' }, String(m.supported), h('span', { 'class': 'u', text: ' / ' + total })), meter(m.supported, total, 'cite a full record', proofBreakdown(m))),
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Collector coverage' }),
         h('span', { 'class': 'big' }, String(cov.verified), h('span', { 'class': 'u', text: ' / ' + cov.all })), meter(cov.verified, cov.all, 'verified', 'not verified or not selected')),
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Bundle contract' }),
-        h('span', { 'class': 'ax-row', style: 'gap:10px' }, h('span', { 'class': 'ax-num', style: 'font-size:34px;color:' + (r.contract_valid ? 'var(--ok)' : 'var(--sev-critical)'), text: r.contract_valid ? 'Valid' : 'Invalid' }), r.contract_valid ? pill('pass', 'Schema checks pass') : pill('fail', 'Schema checks fail')),
-        h('span', { 'class': 'note', text: 'validation.json · every artifact checksummed in checksums.sha256' })));
+        h('span', { 'class': 'ax-row', style: 'gap:10px' }, h('span', { 'class': 'ax-num', style: 'font-size:34px;color:' + (contractState(r) === 'valid' ? 'var(--ok)' : contractState(r) === 'invalid' ? 'var(--sev-critical)' : 'var(--color-neutral-700)'), text: contractState(r) === 'valid' ? 'Valid' : contractState(r) === 'invalid' ? 'Invalid' : 'Unavailable' }), contractState(r) === 'valid' ? pill('pass', 'Schema checks pass') : contractState(r) === 'invalid' ? pill('fail', 'Schema checks fail') : pill('not_verified', 'No validation result recorded')),
+        h('span', { 'class': 'note', text: 'validation.json (schema checks) · ' + integrityNote(r) })));
 
     var open = m.findings.filter(function (f) { return f.status === 'open'; });
-    var fix = open.slice().sort(function (a, b) { return SEVS.indexOf(a.severity) - SEVS.indexOf(b.severity) || (a.proof === 'supported' ? 0 : 1) - (b.proof === 'supported' ? 0 : 1) || (a.n < b.n ? -1 : 1); }).slice(0, 5);
+    var fix = open.slice().sort(function (a, b) { return SEVS.indexOf(a.severity) - SEVS.indexOf(b.severity) || proofRank(a) - proofRank(b) || (a.n < b.n ? -1 : 1); }).slice(0, 5);
     var caveat = cov.verified < cov.all ? 'Only ' + cov.verified + ' of ' + cov.all + ' collectors ran.' : 'All ' + cov.all + ' collectors ran.';
     var fixSec = bp('section', '', { 'aria-labelledby': 'h-fixfirst', style: 'display:flex;flex-direction:column' },
       h('div', { style: 'padding:14px 16px 8px' }, h('h2', { id: 'h-fixfirst', 'class': 'ax-h2', text: 'Fix first' }), h('p', { 'class': 'ax-muted', style: 'font-size:13px', text: 'Highest severity, strongest evidence, open.' })));
@@ -452,7 +478,7 @@
         h('span', { id: titleId, 'class': 'ax-card-title', text: f.title }),
         h('span', { 'class': 'ax-card-meta' }, h('span', { 'class': 'ax-mono', style: 'font-size:12px', text: f.n }), h('span', { text: f.area_label }), f.object ? h('span', { 'class': 'ax-mono ax-break', style: 'font-size:12px;color:var(--color-text)', text: f.object }) : null)),
       h('span', { 'class': 'ax-row', style: 'gap:8px;flex:none;margin-left:auto' },
-        f.status === 'accepted' ? pill('accepted') : null, pill(f.proof === 'supported' ? 'supported' : 'partial'),
+        f.status === 'accepted' ? pill('accepted') : null, pill(f.proof || 'missing'),
         icon('chevron-down', 18, { cls: 'ax-chev' + (open ? ' open' : '') })));
     var card = h('article', { 'class': 'ax-card' + (f.severity === 'critical' ? ' critical' : '') + (open ? ' open' : ''), 'data-avoid-break': '', 'aria-labelledby': titleId, 'data-fid': f.id },
       h('h3', null, btn));
@@ -480,7 +506,7 @@
       var tags = h('ul', { 'class': 'ax-objs' });
       f._tags.forEach(function (t) { tags.appendChild(h('li', { style: 'border:0;padding:0' }, fwTag(t.label, t.id))); });
       var right = h('div', { 'class': 'ax-col', style: 'gap:14px;min-width:0' },
-        refs.length ? refs.slice(0, 3).map(function (ref) { return evidenceBlock(ref.artifact_path, ref.record_key, ref.collector || f.collector); }) : bp('div', 'dashed', { style: 'padding:12px 14px;font-size:13.5px' }, pill('partial'), ' No evidence record is linked to this finding.'),
+        refs.length ? refs.slice(0, 3).map(function (ref) { return evidenceBlock(ref.artifact_path, ref.record_key, ref.collector || f.collector); }) : bp('div', 'dashed', { style: 'padding:12px 14px;font-size:13.5px' }, pill('missing'), ' No evidence record is linked to this finding.'),
         refs.length > 3 ? h('p', { 'class': 'ax-muted', style: 'font-size:12.5px', text: (refs.length - 3) + ' more evidence references in findings.json.' }) : null,
         f._tags.length ? h('section', null, h('h4', { 'class': 'ax-h4', style: 'margin-bottom:6px', text: 'Framework mapping' }), tags) : null,
         h('p', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:12px', text: 'rule ' + (f.rule_id || '—') }));
@@ -491,7 +517,7 @@
   function viewFindings(sec) {
     var r = R(), m = M(), total = m.findings.length, cov = r.coverage || { verified: 0, all: 0 };
     sec.className = 'ax-view gap-18';
-    add(sec, [vhead('h-findings', 'Findings', plural(total, 'finding'), 'Sorted by severity. Every finding links to the record that proves it.')]);
+    add(sec, [vhead('h-findings', 'Findings', plural(total, 'finding'), 'Sorted by severity. Each finding shows the evidence it cites; its proof label says whether those references resolved.')]);
     var nv = r.nv_areas || [];
     if (nv.length) {
       sec.appendChild(bp('div', 'dashed ax-row', { style: 'gap:8px 14px;padding:10px 14px' }, pill('not_verified'),
@@ -843,8 +869,13 @@
         h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:12px', text: a.src })));
     });
     sec.appendChild(grid);
-    if ((r.data_handling || {}).write_actions === false) {
-      sec.appendChild(h('p', { style: 'font-size:14px;max-width:80ch;text-wrap:pretty', text: 'API methods were read-only (GET and Exchange Get-* cmdlets). Graph metadata and settings only: inbox rules are read as rule definitions and sharing links as link metadata; message bodies and file contents are never requested. Secrets are recorded as expiry dates, never values.' }));
+    var live365 = r.platform === 'm365' && r.mode !== 'offline';
+    if (r.mode === 'offline') {
+      sec.appendChild(h('p', { style: 'font-size:14px;max-width:80ch;text-wrap:pretty', text: 'This run replayed a saved sample' + (r.platform_label ? ' for ' + r.platform_label : '') + ', and no tenant was contacted. The answers above describe the replay; they are not observations of calls to a tenant.' }));
+    } else if (live365 && writeState(r) === 'none') {
+      sec.appendChild(h('p', { style: 'font-size:14px;max-width:80ch;text-wrap:pretty', text: 'API methods were read-only (GET and Exchange Get-* cmdlets). Graph metadata and settings only: inbox rules are read as rule definitions and sharing links as link metadata. Secrets are recorded as expiry dates, never values.' + (contentState(r) === 'none' ? ' Message bodies and file contents are not requested (see the content-read answer above).' : '') }));
+    } else if (writeState(r) === 'none') {
+      sec.appendChild(h('p', { style: 'font-size:14px;max-width:80ch;text-wrap:pretty', text: 'No writes were recorded for ' + (r.platform_label || 'this provider') + '. The read methods are named in the run bundle, not here.' }));
     }
     var nv = cov.not_verified || 0, ns = cov.not_selected || 0;
     var rows = (r.collectors || []).map(function (c, i) { return { c: c, i: i }; }).sort(function (a, b) { return (a.c.status === 'verified') - (b.c.status === 'verified') || a.i - b.i; });
@@ -853,10 +884,10 @@
       var c = x.c;
       var perms = h('span', { 'class': 'ax-row', style: 'flex:1 1 280px;gap:4px;align-items:flex-start' });
       (c.permissions || []).forEach(function (p) { perms.appendChild(h('span', { 'class': 'ax-perm', text: p })); });
-      if (!(c.permissions || []).length) perms.appendChild(h('span', { 'class': 'ax-muted', style: 'font-size:12px', text: 'No Graph permission (command-line or offline source)' }));
+      if (!(c.permissions || []).length) perms.appendChild(h('span', { 'class': 'ax-muted', style: 'font-size:12px', text: r.platform === 'm365' ? 'No Graph permission (command-line or offline source)' : 'No permission list recorded for this collector' }));
       ul.appendChild(h('li', { 'class': 'ax-coll ax-rule' },
         h('span', { 'class': 'ax-mono', style: 'flex:0 0 170px;font-size:12.5px;padding-top:2px;word-break:break-all', text: c.collector }),
-        h('span', { 'class': 'ax-col', style: 'flex:0 0 200px;gap:3px;align-items:flex-start' }, pill(c.status), c.status !== 'verified' ? h('span', { 'class': 'ax-muted', style: 'font-size:12px', text: c.reason }) : null),
+        h('span', { 'class': 'ax-col', style: 'flex:0 0 200px;gap:3px;align-items:flex-start' }, pill(c.status), c.status !== 'verified' ? h('span', { 'class': 'ax-muted', style: 'font-size:12px', text: c.reason }) : (c.limitations || []).length ? h('span', { 'class': 'ax-muted', style: 'font-size:12px', text: 'Not read: ' + c.limitations.join('; ') }) : null),
         perms,
         h('span', { 'class': 'ax-muted', style: 'flex:1 1 240px;font-size:13px', text: c.description })));
     });
@@ -952,7 +983,7 @@
     var r = R();
     add(cover, [h('span', { 'class': 'ax-kicker', text: 'Customer handoff pack' }),
       h('h1', { text: ((r.meta || {}).display_name || r.tenant || 'Tenant') + ' · security audit evidence' }),
-      h('p', { text: 'Run ' + r.run_name + ' · ' + r.collected_label + ' · ' + r.mode_label + ' · ' + (RAW.generator || 'Auditex') + '. ' + ((r.data_handling || {}).write_actions === false ? 'Read-only: nothing was written to the tenant and no mail or file content was read. ' : '') + 'Every finding cites the record that proves it.' })]);
+      h('p', { text: 'Run ' + r.run_name + ' · ' + r.collected_label + ' · ' + r.mode_label + ' · ' + (RAW.generator || 'Auditex') + '. ' + (writeState(r) === 'none' ? 'Read-only: nothing was written to the tenant. ' : writeState(r) === 'wrote' ? 'Writes to the tenant were recorded. ' : 'Write activity was not recorded. ') + (contentState(r) === 'none' ? 'No mail or file content was read. ' : contentState(r) === 'read' ? 'Mail or file content reads were recorded. ' : 'Content reads were not recorded. ') + 'Each finding shows the evidence it cites; its proof label says whether those references resolved.' })]);
   }
   function renderAll(animate) {
     DOC.setAttribute('data-theme', S.printing ? 'light' : S.theme);

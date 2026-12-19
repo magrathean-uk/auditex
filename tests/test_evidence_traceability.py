@@ -829,7 +829,7 @@ def test_a_customer_pack_records_the_bundle_check(demo_bundle: Path, tmp_path: P
 
     assert manifest["source"]["integrity"]["status"] == "verified"
     assert (pack / "source-artifacts" / BUNDLE_HASHES_PATH).read_bytes() == (demo_bundle / BUNDLE_HASHES_PATH).read_bytes()
-    assert "Bundle integrity: verified" in (pack / "README.md").read_text(encoding="utf-8")
+    assert "Run integrity: verified against bundle-hashes.json" in (pack / "README.md").read_text(encoding="utf-8")
     assert verify_enterprise_handoff_pack(pack)["valid"] is True
 
 

@@ -341,3 +341,116 @@ def test_legacy_run_without_risk_is_unknown_and_recorded_clean_stays_clean(tmp_p
         '{"summary": {"risk": {"score": 0, "grade": "clean"}}}', encoding="utf-8"
     )
     assert build_explorer_data(run_dir)["risk"] == {"score": 0, "grade": "clean"}
+
+
+# --- #210, #215: proof states, validation and access claims against the run's own evidence ----------------------
+
+
+def test_finding_proof_states_are_distinct_and_absent_proof_is_never_supported() -> None:
+    from auditex.explorer import _finding_rows
+
+    def proof(statuses: list[str]) -> str:
+        rows = [{"finding_id": "f", "proof_status": status} for status in statuses]
+        return _finding_rows([{"id": "f", "severity": "high", "title": "t"}], rows)[0]["proof"]
+
+    assert proof([]) == "missing"
+    assert proof(["supported", "supported"]) == "supported"
+    assert proof(["supported", "unsupported"]) == "partial"
+    assert proof(["unsupported"]) == "unresolved"
+    assert proof(["missing_evidence"]) == "missing"
+    assert proof([""]) == "unresolved", "a row with no recorded status is not support"
+    rows = _finding_rows([{"id": "other", "severity": "low", "title": "t"}], [{"finding_id": "f", "proof_status": "supported"}])
+    assert rows[0]["proof"] == "missing", "a proof row for another finding is no proof for this one"
+
+
+def test_explorer_script_ranks_missing_proof_below_supported_and_labels_each_state() -> None:
+    from auditex.explorer import render_explorer_html  # noqa: F401  (the script ships inside the page)
+
+    script = (REPO_ROOT / "src" / "auditex" / "explorer_assets" / "explorer.js").read_text(encoding="utf-8")
+    assert "PROOF_RANK = { supported: 0, partial: 1, unresolved: 2, missing: 3 }" in script
+    assert "proofRank(a) - proofRank(b)" in script
+    for label in ("Mixed proof", "Unresolved reference", "No proof recorded"):
+        assert label in script
+    assert "f.proof === 'supported' ? 'supported' : 'partial'" not in script
+    assert "Every finding cites the record that proves it" not in script
+    assert "Every finding links to the record that proves it" not in script
+
+
+def test_missing_validation_is_unavailable_not_invalid_and_integrity_stays_separate(
+    halcyon_runs: tuple[Path, Path], tmp_path: Path
+) -> None:
+    run = tmp_path / "copy"
+    shutil.copytree(halcyon_runs[0], run)
+    assert build_explorer_data(run)["contract_state"] == "valid"
+
+    (run / "validation.json").unlink()
+    data = build_explorer_data(run)
+
+    assert data["contract_state"] == "unavailable"
+    assert data["contract_valid"] is False  # unchanged field
+    assert "status" in data["integrity"]
+    script = (REPO_ROOT / "src" / "auditex" / "explorer_assets" / "explorer.js").read_text(encoding="utf-8")
+    assert "every artifact checksummed in checksums.sha256" not in script
+    assert "bundle-hashes.json" in script and "Bundle contract not recorded" in script
+
+
+def test_findings_source_state_and_pack_only_findings_agree_with_the_report(
+    halcyon_runs: tuple[Path, Path], tmp_path: Path
+) -> None:
+    from auditex.run_bundle import RunBundle
+
+    run = tmp_path / "copy"
+    shutil.copytree(halcyon_runs[0], run)
+    with_both = build_explorer_data(run)
+    assert with_both["findings_source"] == "recorded"
+    legacy_file = run / "findings" / "findings.json"
+    legacy_file.unlink()
+    manifest_file = run / "run-manifest.json"
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    manifest.pop("findings_path", None)  # a manifest that names a vanished file is refused, as the report refuses it
+    manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+    pack_only = build_explorer_data(run)  # the pack still carries the findings
+    assert len(pack_only["findings"]) == len(RunBundle(run).finding_rows()) == len(with_both["findings"]) > 0
+
+    pack = run / "reports" / "report-pack.json"
+    document = json.loads(pack.read_text(encoding="utf-8"))
+    document.pop("findings", None)
+    pack.write_text(json.dumps(document), encoding="utf-8")
+    gone = build_explorer_data(run)
+    assert gone["findings_source"] == "missing" and gone["findings"] == []
+    legacy_file.write_text("[]", encoding="utf-8")
+    assert build_explorer_data(run)["findings_source"] == "empty"
+
+
+def test_verified_collector_with_a_skipped_section_keeps_its_limitation(tmp_path: Path) -> None:
+    from auditex.explorer import _collector_rows
+    from azure_tenant_audit.collection_gaps import SECTION_GAP_REASON_TEXT
+
+    reason_code = next(iter(SECTION_GAP_REASON_TEXT))
+    run = tmp_path / "run"
+    (run / "normalized").mkdir(parents=True)
+    (run / "normalized" / "coverage_ledger.json").write_text(
+        json.dumps([{"collector": "mail", "coverage_status": "complete", "item_count": 0}]), encoding="utf-8"
+    )
+    manifest = {
+        "selected_collectors": ["mail"], "mode": "live", "platform": "google_workspace",
+        "coverage_gaps": [{"section_gaps": [{"collector": "mail", "status": "skipped", "reason": reason_code}]}],
+    }
+
+    row = _collector_rows(run, manifest, {})[0]
+
+    assert row["limitations"], "the skipped section is carried as its own field"
+    assert SECTION_GAP_REASON_TEXT[reason_code] in row["reason"]
+    script = (REPO_ROOT / "src" / "auditex" / "explorer_assets" / "explorer.js").read_text(encoding="utf-8")
+    assert "'Not read: ' + c.limitations.join" in script
+
+
+def test_access_panel_wording_follows_provider_and_mode_and_header_uses_one_write_source() -> None:
+    script = (REPO_ROOT / "src" / "auditex" / "explorer_assets" / "explorer.js").read_text(encoding="utf-8")
+    # Microsoft-specific read-method claims are only for a live Microsoft 365 run; a replay says it was a replay.
+    assert "var live365 = r.platform === 'm365' && r.mode !== 'offline';" in script
+    assert "This run replayed a saved sample" in script
+    assert "No Graph permission (command-line or offline source)' : 'No permission list recorded" in script
+    # Header chip, header sentence and the Access answers all read writeState / contentState.
+    assert "Write activity not recorded" in script and "Content reads were not recorded." in script
+    assert "write_actions === false ? 'Read-only: nothing was written to the tenant and no mail" not in script
