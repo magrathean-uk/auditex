@@ -91,7 +91,9 @@ figures and any finding or remediation text. In the HTML report the block is fol
 then the findings register. The Markdown and HTML say the same thing in the same words:
 
 - **Result**: `complete` (the run status is `ok`, coverage per surface is recorded and every surface was read in
-  full), `complete, no findings` (an empty result from complete reads, not a skipped check), `incomplete` (some reads
+  full), `complete, no findings` (an empty result from complete reads, not a skipped check), `all planned reads
+  finished, but some lists were read only up to a row limit` (each such list is named in a **Sampled list** line with
+  the rows read and the limit; records past the limit were not read), `incomplete` (some reads
   were blocked or skipped; every rule that could not be judged from complete data is reported as `not_assessed`, never
   as a pass) or `unknown` (the bundle records no run status, or records `ok` without coverage per surface, as older
   bundles do; treat every result as incomplete). Coverage is read from the summary, else from the run manifest, so
@@ -103,7 +105,8 @@ then the findings register. The Markdown and HTML say the same thing in the same
   this bundle" when neither is there.
 - **Coverage**: how many surfaces were read in full, and each one that was not, with its status.
 - **Unavailable source**: on an incomplete run, each collector that could not be read in full, by its exact id (for
-  example `google_gmail_settings`), with its surface and error class. The first five are named; the rest are counted
+  example `google_gmail_settings`), with its surface and error class. A collector of the same surface that finished is
+  not named when the summary records the collector statuses. The first five are named; the rest are counted
   and listed further down the report.
 - **Next action**: on an incomplete run, restore those reads and run the audit again; until then the rules that
   depend on them stay `not_assessed`. It names the section of that report that gives the reason for each: Coverage
@@ -117,7 +120,9 @@ text only: it adds no key to any JSON artefact and changes no evidence hash, so 
 
 ## Explaining Partial Runs
 
-A partial run is acceptable only when limitations are explicit. The pack must show:
+A partial run is acceptable only when limitations are explicit. `handoff.md` and the pack `README.md` print the run
+status, and a run whose status is not `ok` is never `ready`: `handoff_status` is at best `ready_with_limitations`, with
+a `run_status` limitation. The pack must show:
 
 - which collectors ran,
 - which collectors were blocked,

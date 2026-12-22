@@ -617,6 +617,11 @@ def check_provenance_doc(doc: Any, filename: str, digest: str, version: str, *, 
     return _check("attestation", filename, worst, detail, source=source, **info)
 
 
+def _no_netrc(request: Any) -> Any:
+    """A requests ``auth`` that changes nothing: with one set, requests never adds a ``.netrc`` password."""
+    return request
+
+
 def _fetch_provenance(filename: str, version: str) -> tuple[Any | None, str]:
     """One GET of public PEP 740 provenance from PyPI; only the file name and version are sent. No redirects."""
     import requests
@@ -625,7 +630,8 @@ def _fetch_provenance(filename: str, version: str) -> tuple[Any | None, str]:
                                     filename=urllib.parse.quote(filename, safe=""))
     headers = {"Accept": PYPI_INTEGRITY_ACCEPT, "User-Agent": f"{PROJECT}-verify"}
     try:
-        with requests.get(url, headers=headers, timeout=_FETCH_TIMEOUT, stream=True, allow_redirects=False) as response:
+        with requests.get(url, headers=headers, timeout=_FETCH_TIMEOUT, stream=True, allow_redirects=False,
+                          auth=_no_netrc) as response:
             if response.status_code == 404:
                 return None, "PyPI has no provenance for this file"
             if response.status_code != 200:
@@ -773,6 +779,11 @@ def _payload(checks: list[dict[str, Any]], artefacts: list[str], versions: set[s
     }
 
 
+def _printable(value: Any) -> str:
+    """Text from the files under test, with every character a terminal could act on shown as ``<U+001B>``."""
+    return "".join(char if char.isprintable() else f"<U+{ord(char):04X}>" for char in str(value))
+
+
 _LABEL = {VERIFIED: "verified", PARTIAL: "partial", MISMATCH: "MISMATCH", NOT_CHECKED: "not checked"}
 
 
@@ -788,10 +799,12 @@ def render_text(payload: dict[str, Any], width: int | None = None) -> str:
             headline = "CONSISTENT, NOT AUTHENTICATED"
     lines = [f"auditex verify: {headline} (exit {payload['exit_code']})"]
     columns = _terminal_columns() if width is None else max(40, width)
+    rows = [{**row, "subject": _printable(row["subject"]), "detail": _printable(row["detail"] or "")}
+            for row in payload["checks"]]
     # One long subject must not pad every row: the subject column is capped, and a subject that does not fit is
     # printed whole on its own line with the status and detail on the line below it.
-    subject_width = min(max((len(row["subject"]) for row in payload["checks"]), default=0), max(16, columns // 3))
-    for row in payload["checks"]:
+    subject_width = min(max((len(row["subject"]) for row in rows), default=0), max(16, columns // 3))
+    for row in rows:
         label = _LABEL[row["status"]]
         subject = row["subject"]
         if len(subject) <= subject_width:

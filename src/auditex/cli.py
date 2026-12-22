@@ -273,6 +273,16 @@ def run_exporter(
     )
 
 
+def _warn_findings_unavailable(command: str, run_dir: str) -> None:
+    """Say on stderr that a written report shows no findings because their source is missing or cannot be read."""
+    from .run_bundle import RunBundle
+
+    state = RunBundle(run_dir).finding_source_state()
+    if state in {"missing", "unreadable"}:
+        print(f"auditex {command}: the run's findings source is {state}; an empty findings list in this report does not "
+              "mean that there are no findings", file=sys.stderr)
+
+
 def send_notification(*, run_dir: str, sink: str, dry_run: bool = True) -> dict[str, object]:
     from .notify import send_notification as _send_notification
 
@@ -1461,7 +1471,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if result.get("valid") else 1
         if args.report_command != "render":
             return 2
-        from .reporting import UnknownReportSectionError
+        from .reporting import FindingsUnavailableError, UnknownReportSectionError
 
         try:
             rendered = render_report(
@@ -1471,10 +1481,12 @@ def main(argv: list[str] | None = None) -> int:
                 exclude_sections=args.exclude_section,
                 output_path=args.output,
             )
-        except UnknownReportSectionError as exc:
+        except (FindingsUnavailableError, UnknownReportSectionError) as exc:
             print(f"auditex report render: {exc}", file=sys.stderr)
             return 2
         print(json.dumps(rendered, indent=2))
+        if "findings" in (rendered.get("sections") or []):
+            _warn_findings_unavailable("report render", args.run_dir)
         _announce_written_report("report render", rendered, profile=PROFILE_LOCAL, format_name=args.format)
         return 0
     if argv[0] == "export":
@@ -1485,7 +1497,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.export_command == "run":
             from .exporters import UnknownExporterError
-            from .reporting import UnknownReportSectionError
+            from .reporting import FindingsUnavailableError, UnknownReportSectionError
 
             try:
                 exported = run_exporter(
@@ -1495,7 +1507,7 @@ def main(argv: list[str] | None = None) -> int:
                     exclude_sections=args.exclude_section,
                     output_path=args.output,
                 )
-            except UnknownReportSectionError as exc:
+            except (FindingsUnavailableError, UnknownReportSectionError) as exc:
                 print(f"auditex export run: {exc}", file=sys.stderr)
                 return 2
             except UnknownExporterError as exc:
@@ -1510,6 +1522,8 @@ def main(argv: list[str] | None = None) -> int:
                 kept = ["findings"] if ("findings" in include or not include) and "findings" not in exclude else []
                 _announce_written_report("export run", {**exported, "sections": kept}, profile=PROFILE_SHAREABLE,
                                          format_name=args.exporter_name)
+                if kept:
+                    _warn_findings_unavailable("export run", args.run_dir)
             return 0
         return 2
     if argv[0] == "notify":

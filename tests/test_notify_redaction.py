@@ -130,7 +130,7 @@ def test_webhook_body_redacts_planted_secrets_end_to_end(
         status_code = 200
         text = "ok"
 
-    def _fake_post(url: str, json: Any = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_post(url: str, json: Any = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured["url"] = url
         captured["body"] = json
         return _FakeResponse()
@@ -187,7 +187,7 @@ def test_webhook_body_preserves_normal_findings_text(
         status_code = 200
         text = "ok"
 
-    def _fake_post(url: str, json: Any = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_post(url: str, json: Any = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured["body"] = json
         return _FakeResponse()
 

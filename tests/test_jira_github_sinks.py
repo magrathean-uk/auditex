@@ -92,14 +92,14 @@ def test_send_notification_jira_posts_issue(run_dir: Path, monkeypatch: pytest.M
         def json(self) -> dict[str, Any]:
             return {"key": "AUDIT-99"}
 
-    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured["url"] = url
         captured["json"] = json
         captured["headers"] = headers
         captured["auth"] = auth
         return _FakePost()
 
-    def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         # Search returns no existing issues — exercise the create path.
         captured.setdefault("get_calls", []).append({"url": url, "params": params, "auth": auth})
         return _FakeJiraSearchResponse(issues=[])
@@ -136,7 +136,7 @@ def test_send_notification_jira_skips_create_when_existing_issue_found(
     _jira_env(monkeypatch)
     captured: dict[str, Any] = {}
 
-    def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured.setdefault("get_calls", []).append({"url": url, "params": params})
         return _FakeJiraSearchResponse(issues=[{"key": "AUDIT-42", "fields": {"summary": "old"}}])
 
@@ -175,7 +175,7 @@ def test_send_notification_jira_falls_through_when_search_errors(
         def json(self) -> dict[str, Any]:
             return {"key": "AUDIT-101"}
 
-    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured["url"] = url
         return _FakePost()
 
@@ -256,13 +256,13 @@ def test_send_notification_github_posts_issue(run_dir: Path, monkeypatch: pytest
         def json(self) -> dict[str, Any]:
             return {"number": 42, "html_url": "https://github.com/x/y/issues/42"}
 
-    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured["url"] = url
         captured["json"] = json
         captured["headers"] = headers
         return _FakePost()
 
-    def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured.setdefault("get_calls", []).append({"url": url, "params": params, "headers": headers})
         return _FakeGithubSearchResponse(items=[])
 
@@ -296,7 +296,7 @@ def test_send_notification_github_comments_when_existing_issue_found(
     _github_env(monkeypatch)
     captured: dict[str, Any] = {}
 
-    def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured.setdefault("get_calls", []).append({"url": url, "params": params})
         return _FakeGithubSearchResponse(
             items=[{"number": 7, "html_url": "https://github.com/x/y/issues/7"}]
@@ -309,7 +309,7 @@ def test_send_notification_github_comments_when_existing_issue_found(
         def json(self) -> dict[str, Any]:
             return {"id": 999}
 
-    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured.setdefault("post_calls", []).append({"url": url, "json": json})
         return _FakeCommentPost()
 
@@ -349,7 +349,7 @@ def test_send_notification_github_falls_through_when_search_errors(
         def json(self) -> dict[str, Any]:
             return {"number": 11, "html_url": "https://github.com/x/y/issues/11"}
 
-    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None):  # noqa: ANN001
+    def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         captured["url"] = url
         return _FakePost()
 
