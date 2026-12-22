@@ -772,7 +772,7 @@ def test_guided_recovery_route_includes_the_selected_format_when_the_folder_is_a
     assert "Report: none written" in out
 
 
-def test_guided_interruption_prints_a_recovery_route_and_still_raises(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001
+def test_guided_interruption_says_to_run_again_and_still_raises(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001
     def _main(argv, event_listener=None, **_):  # noqa: ANN001
         raise KeyboardInterrupt
 
@@ -784,7 +784,9 @@ def test_guided_interruption_prints_a_recovery_route_and_still_raises(monkeypatc
     out = capsys.readouterr().out
 
     assert "Outcome: ABORTED" in out and "interrupted" in out
-    assert "--format md" in out
+    assert "run guided-run again" in out and "this run did not finish" in out
+    # The newest folder can be an earlier audit or a half-written one, so no report command is offered.
+    assert "auditex report render" not in out and "newest folder" not in out
 
 
 def test_guided_recovery_command_for_a_partial_run_without_report_format_names_a_format(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001

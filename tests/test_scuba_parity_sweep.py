@@ -349,7 +349,7 @@ CONFLICT = ("OPA eval failed: 1 error occurred: Utils.rego:230: eval_conflict_er
 
 def test_an_opa_fault_is_an_upstream_error_row_not_a_harness_failure() -> None:
     assert sweep.upstream_class(f"RuntimeError: {CONFLICT} @ opa_batch.py:27") == ("eval_conflict_error", "Utils.rego:230")
-    assert sweep.upstream_class("RuntimeError: OPA eval failed: boom") == ("opa_error", "-")
+    assert sweep.upstream_class("RuntimeError: OPA eval failed: boom") is None  # no Rego line: OPA itself failed
     assert sweep.upstream_class("ValueError: invalid OPA result") is None
 
     def upstream(batch):
@@ -366,8 +366,9 @@ def test_an_opa_fault_is_an_upstream_error_row_not_a_harness_failure() -> None:
     assert [c["signature"]["lane"] for c in clusters] == ["upstream"]
     merged = summary.merge_aggregates([aggregate, aggregate])
     assert merged["upstream_errors"] == 2 * len(broken)
-    block = summary.summarise({"gws": aggregate}, pins={}, specs={})["providers"]["gws"]
-    assert block["upstream_errors"] == len(broken) and block["publishable"] is True
+    block = summary.summarise({"gws": aggregate}, pins={}, specs={"gws": {"count": 60}})["providers"]["gws"]
+    # Counted apart from the harness failures, but too many of them for the figure to be published.
+    assert block["upstream_errors"] == len(broken) and block["publishable"] is False
     holds = sweep.reproducer_check(clusters[0]["signature"], _backends(upstream=upstream))
     example = clusters[0]["examples"][0]
     assert holds(pmodel.build_model(SPEC, example["index"], POOLS, _registry()))

@@ -88,8 +88,10 @@ if [[ -z "${TENANT_ID}" || -z "${CLIENT_ID}" || -z "${CERTIFICATE_PATH}" || -z "
 fi
 TENANT_NAME="${TENANT_NAME:-${TENANT_ID}}"
 
+# -P keeps the current folder off the module path: this script is started from working folders.
 CMD=(
-  env "PYTHONPATH=${ROOT}/src" "${AUDITEX_PYTHON:-python3}" -m azure_tenant_audit
+  env "PYTHONPATH=${ROOT}/src" "${AUDITEX_PYTHON:-python3}" -P -m azure_tenant_audit
+  --auditor-profile global-reader
   --tenant-name "${TENANT_NAME}" --tenant-id "${TENANT_ID}" --client-id "${CLIENT_ID}"
   --certificate-path "${CERTIFICATE_PATH}" --certificate-thumbprint "${CERTIFICATE_THUMBPRINT}"
   ${PASSWORD_ARGS[@]+"${PASSWORD_ARGS[@]}"}

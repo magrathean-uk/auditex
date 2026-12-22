@@ -140,6 +140,46 @@ class Directory:
             raise TenantRefused("tenant_check_failed") from None
 
 
+def saved_app_id(manifest_path: Path, tenant_id: str) -> str | None:
+    """The app id a real run of this script saved for this tenant, or None."""
+    try:
+        saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(saved, dict) or saved.get("dryRun") or saved.get("tenantId") != tenant_id:
+        return None
+    return named_tenant_id(str(saved.get("appId") or ""))
+
+
+class AppRefused(RuntimeError):
+    """The app that would get the permissions could not be proven to be this lab's own."""
+
+
+def find_own_app(directory: Directory, app_name: str, known_id: str | None, *, must_exist: bool) -> dict | None:
+    """The app to update, or None when one has to be created.
+
+    Display names are not unique, and anyone who may register apps can take this one, so an app is reused only by its
+    app id. An app that only has the name stops the run.
+    """
+    select = "$select=id,appId,signInAudience,requiredResourceAccess"
+    if known_id:
+        found = directory.call("GET", f"/applications?$filter=appId eq '{odata_literal(known_id)}'&{select}")
+        apps = found.get("value") or []
+        if len(apps) == 1 and str(apps[0].get("appId") or "").lower() == known_id:
+            if apps[0].get("signInAudience") != "AzureADMyOrg":
+                raise AppRefused("app_not_single_tenant: the populator app accepts accounts from outside the lab tenant.")
+            return apps[0]
+        if must_exist:
+            raise AppRefused("app_not_found: no app registration in the lab tenant has the --app-id value.")
+    found = directory.call("GET", f"/applications?$filter=displayName eq '{odata_literal(app_name)}'&{select}")
+    if found.get("value"):
+        raise AppRefused(
+            f"app_not_proven: {len(found['value'])} app registration(s) already use the name {app_name}, and this "
+            "folder holds no app id for one of them. Check the owners, then pass --app-id for the lab's own app."
+        )
+    return None
+
+
 def odata_literal(value: str) -> str:
     return quote(value.replace("'", "''"), safe="")
 
@@ -216,6 +256,10 @@ def main(argv: list[str]) -> int:
         required=True,
         help="Lab tenant GUID. Every directory call uses a Graph token issued for it and checked against it.",
     )
+    parser.add_argument(
+        "--app-id",
+        help="App (client) ID of the lab's own populator app, when .secrets/lab-populator-app.json does not hold it.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--admin-consent", action="store_true", help="Grant tenant-wide admin consent for the Graph permissions after adding them.")
     parser.add_argument("--create-secret", action="store_true", help="Create a client secret and store it under .secrets for lab automation.")
@@ -226,6 +270,11 @@ def main(argv: list[str]) -> int:
         print("tenant_id_required: --tenant-id must be the lab tenant GUID (the all-zero placeholder is refused).", file=sys.stderr)
         return 2
     args.tenant_id = tenant_id
+    if args.app_id is not None:
+        args.app_id = named_tenant_id(args.app_id)
+        if args.app_id is None:
+            print("app_id_invalid: --app-id must be the app (client) ID, a GUID.", file=sys.stderr)
+            return 2
     directory = None
     if not args.dry_run:
         # One token for the named tenant makes every directory call; prove its tenant before the first write.
@@ -281,12 +330,14 @@ def populate(args: argparse.Namespace, directory: Directory | None, pending: dic
         ]
         return finish(args, manifest_path, secret_path, app_name, "DRY-RUN-APP-ID", planned_permissions, False)
 
-    found = directory.call(
-        "GET",
-        f"/applications?$filter=displayName eq '{odata_literal(app_name)}'&$select=id,appId,requiredResourceAccess&$top=1",
-    )
-    app = (found.get("value") or [None])[0]
-    if not app:
+    try:
+        app = find_own_app(directory, app_name, args.app_id or saved_app_id(manifest_path, args.tenant_id),
+                           must_exist=args.app_id is not None)
+    except AppRefused as exc:
+        print(f"{exc} Nothing was changed.", file=sys.stderr)
+        return 5
+    created = app is None
+    if app is None:
         app = directory.call(
             "POST",
             "/applications",
@@ -301,6 +352,12 @@ def populate(args: argparse.Namespace, directory: Directory | None, pending: dic
     app_id = str(app.get("appId") or "")
     if not app_object_id or not app_id:
         raise RuntimeError("Graph did not return the populator app's ids.")
+    if created:
+        # Saved at once: a later step may fail, and only this id lets the next run use the app again.
+        manifest_path.write_text(
+            json.dumps({"appDisplayName": app_name, "appId": app_id, "dryRun": False, "tenantId": args.tenant_id}, indent=2),
+            encoding="utf-8",
+        )
 
     # Some prior runs added duplicate requiredResourceAccess entries, which can hit Graph object size
     # limits; deduplicate the Graph entry while adding the requested permissions.
@@ -393,7 +450,9 @@ def finish(
         "secretStored": secret_stored,
         "secretPath": str(secret_path.relative_to(args.config.parent.parent)) if secret_stored else None,
     }
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    # A dry run never replaces the app id that a real run saved.
+    if not (args.dry_run and saved_app_id(manifest_path, args.tenant_id)):
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
     print(json.dumps(manifest, indent=2, sort_keys=True))
     return 0
 

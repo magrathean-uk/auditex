@@ -4,6 +4,8 @@
 Builds a synthetic run directory offline, renders the HTML report in one child process under the
 given profile, measures that child's peak resident memory and counts workload names left in the
 report. The JSON result goes to stdout; verdict lines go to stderr with the prefix ``html_peak: ``.
+``--require-masked`` exits 3 when a name is left, and also when the unmasked local report of the same
+workload prints no name: the masking check would then pass whatever the masking did.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from pathlib import Path
 SEED = 213
 MAX_RECORDS = 400_000
 DEFAULT_MAX_RATIO = 1.15
+NAMED_OBJECTS = 100
 FIELDS = (
     "records",
     "profile",
@@ -163,6 +166,19 @@ def build_workload(run_dir: Path, records: int) -> tuple[str, int, set[str]]:
             }
         )
 
+    # The HTML report prints the findings and the action plan, but only the file names of the normalised
+    # sections, so the names the masking check looks for have to be in these.
+    finding = {
+        "id": "finding-1",
+        "rule_id": "bench.review_sharing",
+        "title": f"Review sharing by {display(0)}",
+        "severity": "medium",
+        "status": "open",
+        "impact": f"Synthetic benchmark finding for {address(0)}.",
+        "remediation": f"Ask {display(1)}.",
+        "affected_objects": [address(i) for i in range(min(people_n, NAMED_OBJECTS))],
+        "evidence_refs": [{"artifact_path": "normalized/users.json", "record_key": f"user:{address(0)}"}],
+    }
     pack = {
         "summary": {
             "tenant_name": "bench",
@@ -176,7 +192,7 @@ def build_workload(run_dir: Path, records: int) -> tuple[str, int, set[str]]:
         "executive_summary": {
             "tenant_name": "bench",
             "quality": "partial",
-            "top_findings": [{"id": "finding-1", "title": "Review sharing", "severity": "medium"}],
+            "top_findings": [{key: finding[key] for key in ("id", "title", "severity")}],
         },
         "technical_appendix": {
             "evidence_path_count": 1,
@@ -184,18 +200,8 @@ def build_workload(run_dir: Path, records: int) -> tuple[str, int, set[str]]:
             "data_handling": "read_only_audit_default",
         },
         "limitations": [],
-        "findings": [
-            {
-                "id": "finding-1",
-                "rule_id": "bench.review_sharing",
-                "title": "Review sharing",
-                "severity": "medium",
-                "status": "open",
-                "impact": "Synthetic benchmark finding.",
-                "remediation": "None.",
-            }
-        ],
-        "action_plan": [{"id": "finding-1", "title": "Review sharing", "severity": "medium"}],
+        "findings": [finding],
+        "action_plan": [finding],
         "next_actions": [],
         "license_profile": {"minimum_live_access": "delegated_read_login", "production_writes": False},
         "proof_table": [],
@@ -358,6 +364,16 @@ def run(argv: list[str]) -> int:
             print(f"html_peak: render failed\n{exc}", file=sys.stderr)
             return 4
         hits = count_name_hits(report.read_text(encoding="utf-8", errors="replace"), tokens)
+        printed = hits
+        if args.require_masked and args.profile != "local":
+            control_dir = work_dir / "control"
+            control_dir.mkdir()
+            try:
+                _, control = render_child(run_dir, control_dir, "local")
+            except RenderError as exc:
+                print(f"html_peak: render failed\n{exc}", file=sys.stderr)
+                return 4
+            printed = count_name_hits(control.read_text(encoding="utf-8", errors="replace"), tokens)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -373,6 +389,9 @@ def run(argv: list[str]) -> int:
     }
     sys.stdout.write(json.dumps(result, indent=2, sort_keys=True) + "\n")
 
+    if args.require_masked and printed == 0:
+        print("html_peak: the local report prints no workload name, so masking was not checked", file=sys.stderr)
+        return 3
     if args.require_masked and hits > 0:
         print(f"html_peak: {hits} workload name tokens left in the report", file=sys.stderr)
         return 3

@@ -13,7 +13,7 @@ Local files only; upstream runs offline (batched OPA, the ScubaGoggles driver in
 The checkouts, OPA and the driver venv come from flags or AUDITEX_TEST_SCUBAGEAR, AUDITEX_TEST_SCUBAGOGGLES,
 AUDITEX_TEST_SCUBAGOGGLES_VENV and AUDITEX_TEST_OPA. No flag here carries a secret.
 
-Exit codes: 0 done; 1 ``report --strict`` found an open item; 2 unusable input.
+Exit codes: 0 done; 1 ``report --strict`` found an open item or a run that is not publishable; 2 unusable input.
 """
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--unreachable", type=Path,
                         help="cells known unreachable: scripts/scuba-parity-unreachable.json (or a JSON list of "
                              "'policy|verdict/reason' strings)")
-    report.add_argument("--strict", action="store_true", help="exit 1 when any item is open")
+    report.add_argument("--strict", action="store_true", help="exit 1 when any item is open or the run is not publishable")
     combine = commands.add_parser("coverage", allow_abbrev=False,
                                   help="cell coverage over several reports' cell-hits.json (pass 1 plus pass 2, plan D6)")
     combine.add_argument("--hits", type=Path, nargs="+", required=True, help="cell-hits.json files written by report")
@@ -207,6 +207,13 @@ def _rows(directory: Path) -> list[dict[str, Any]]:
     return out
 
 
+def shards_complete(directory: Path) -> bool:
+    """Whether the shards that wrote their counts are 0..n-1 of one n."""
+    found = [parse_shard(path.parent.name.removeprefix("shard-").replace("-of-", "/"))
+             for path in directory.glob("shard-*/aggregate.json")]
+    return len({n for _, n in found}) == 1 and sorted(i for i, _ in found) == list(range(found[0][1]))
+
+
 def _regenerated(spec: Any, indexes: list[int], pools: Any, backends: sweep.Backends) -> list[Any]:
     """Views of the sample tenants, regenerated from the spec; tenants that fail to render are skipped."""
     views = []
@@ -261,6 +268,7 @@ def report_command(args: argparse.Namespace) -> int:
             raise SweepError("the unreachable list cannot be read") from None
     aggregates, specs, all_clusters, cells_cov, rego_cov, cell_hits = {}, {}, [], {}, {}, {}
     headers = {}
+    incomplete = set()
     for path in runs:
         header = json.loads(path.read_text(encoding="utf-8"))
         provider = header["spec"]["provider"]
@@ -269,6 +277,9 @@ def report_command(args: argparse.Namespace) -> int:
         parts = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("shard-*/aggregate.json"))]
         if not parts:
             raise SweepError(f"no shard of {provider} found")
+        if not shards_complete(directory):
+            incomplete.add(provider)
+            print(f"scuba-parity-sweep: {provider}: the shards are not one complete set; not publishable", file=sys.stderr)
         aggregates[provider] = summary.merge_aggregates(parts)
         specs[provider] = {"seed": header["spec"]["seed"], "count": header["spec"]["count"],
                            "as_of": header["spec"]["as_of"], "pool_id": header["pool_id"],
@@ -303,7 +314,8 @@ def report_command(args: argparse.Namespace) -> int:
     harness = sum(1 for c in all_clusters if c["signature"]["lane"] == "harness")
     brief = {"cells": {p: summary.coverage_brief(c) for p, c in cells_cov.items()},
              "rego": {p: {k: v for k, v in c.items() if k != "files"} for p, c in rego_cov.items()}}
-    document = summary.summarise(aggregates, pins=pins(), specs=specs, coverage=brief, harness_clusters=harness)
+    document = summary.summarise(aggregates, pins=pins(), specs=specs, coverage=brief, harness_clusters=harness,
+                                 incomplete=incomplete)
     _json_write(args.out / "clusters.json", all_clusters)
     _json_write(args.out / "coverage.json", {"cells": cells_cov, "rego": rego_cov})
     _json_write(args.out / "cell-hits.json", cell_hits)
@@ -311,9 +323,10 @@ def report_command(args: argparse.Namespace) -> int:
     (args.out / "summary.md").write_text(summary.render_markdown(document), encoding="utf-8")
     opened = sum(block["headline"]["open"] + block["harness_failures"] + block["lane_b"]["differences"]
                  for block in document["providers"].values())
+    publishable = all(b["publishable"] for b in document["providers"].values())
     print(json.dumps({"providers": sorted(aggregates), "clusters": len(all_clusters), "open": opened,
-                      "publishable": all(b["publishable"] for b in document["providers"].values())}, sort_keys=True))
-    return 1 if args.strict and opened else 0
+                      "publishable": publishable}, sort_keys=True))
+    return 1 if args.strict and (opened or not publishable) else 0
 
 
 def coverage_command(args: argparse.Namespace) -> int:

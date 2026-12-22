@@ -153,7 +153,7 @@ def test_optional_setup_commands_preserve_resolved_selection(selection) -> None:
     run = tenant_cli.build_parser().parse_args(shlex.split(commands["run"])[2:])
 
     assert probe.mode == "app"
-    assert probe.surface.split(",") == [*payload["selected_collectors"], "windows365"]
+    assert probe.surface.split(",") == payload["selected_collectors"]
     assert run.collectors.split(",") == payload["selected_collectors"]
     assert run.collector_preset == selection.get("collector_preset")
     assert run.plane == "inventory"
@@ -175,7 +175,7 @@ def test_setup_commands_without_power_collectors_preserve_requested_scope(select
     assert run.auditor_profile == probe.auditor_profile == "global-reader"
     assert run.plane == "full" and probe.mode == "app"
     assert run.collectors.split(",") == payload["selected_collectors"]
-    assert probe.surface.split(",") == [*run.collectors.split(","), "windows365"]
+    assert probe.surface.split(",") == run.collectors.split(",")
     assert {"power_platform", "power_bi"}.isdisjoint(payload["selected_collectors"])
 
 
@@ -224,7 +224,7 @@ def test_setup_guide_deselection_survives_generated_run_commands(tmp_path, exclu
     guide = build_setup_guide(provider="m365", exclude=exclude)
     assert set(exclude.split(",")).isdisjoint(guide["selected_collectors"])
     args = auditex_cli._build_probe_parser().parse_args(shlex.split(guide["commands"]["probe"])[2:])
-    assert args.surface.split(",") == [*guide["selected_collectors"], "windows365"]
+    assert args.surface.split(",") == guide["selected_collectors"]
     args = tenant_cli.build_parser().parse_args(shlex.split(guide["commands"]["run"])[2:])
     plan = build_live_run_plan(args, output_dir=tmp_path,
                                collector_config=CollectorConfig.from_path(Path("configs/collector-definitions.json")),

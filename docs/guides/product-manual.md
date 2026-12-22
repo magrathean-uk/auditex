@@ -115,10 +115,11 @@ auditex run \
 `auditex guided-run --flow app-audit` asks for the same values step by step. It checks the local tools the run
 needs (PowerShell 7 and `ExchangeOnlineManagement` only when `exchange_policy` or `targeted_users_coverage` is
 selected) and installs missing ones
-only on request: at its prompt, or without asking with `--install-tools`, which may use `sudo` with the system package
-manager and installs `ExchangeOnlineManagement` from PSGallery. In an installed package it installs nothing: it prints
+only on request: at its prompt, or without that prompt with `--install-tools`, which may use `sudo` with the system package
+manager and installs `ExchangeOnlineManagement` 3.10.1 from PSGallery when no version from 3.8.0 is present. PowerShell
+asks before it installs from that gallery, so this step needs a terminal. In an installed package it installs nothing: it prints
 the manual steps and continues. `--non-interactive` never prompts; missing tools then stop the run with exit status 2
-unless `--install-tools` (install without asking) or `--skip-tool-check` is given. `--doh-endpoint URL` names the DNS-over-HTTPS resolver, as on `auditex run`.
+unless `--install-tools` (install the missing tools) or `--skip-tool-check` is given. `--doh-endpoint URL` names the DNS-over-HTTPS resolver, as on `auditex run`.
 
 ## Google Workspace Audit Flow
 

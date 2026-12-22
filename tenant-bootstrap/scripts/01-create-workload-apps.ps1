@@ -15,15 +15,16 @@ function Ensure-AppRegistration {
     [string]$Description
   )
 
+  # A dry run has no tenant-checked Graph session, so it plans without any tenant lookup.
+  if ($DryRun) {
+    Write-BootstrapEvent -Message "app.wouldCreate" -Status "success" -Step "apps" -Details @{name=$DisplayName; description=$Description}
+    return $null
+  }
+
   $existing = Get-MgApplication -Filter "displayName eq '$($DisplayName.Replace("'", "''"))'" -ErrorAction SilentlyContinue
   if ($existing) {
     Write-BootstrapEvent -Message "app.alreadyExists" -Status "success" -Step "apps" -Details @{name=$DisplayName; appId=$existing.AppId}
     return $existing
-  }
-
-  if ($DryRun) {
-    Write-BootstrapEvent -Message "app.wouldCreate" -Status "success" -Step "apps" -Details @{name=$DisplayName; description=$Description}
-    return $null
   }
 
   Invoke-BootstrapCommand -Name "create-application" -Module "graph" -Step "apps" -Action {
