@@ -329,6 +329,7 @@
     return parts.length ? parts.join(', ') : 'none without full proof';
   }
   function findingsUnavailable(r) { return r.findings_source === 'missing' || r.findings_source === 'unreadable'; }
+  function findingsLostText(r) { return 'The findings source of this run is ' + r.findings_source + ', so no finding count is known. This is not a result without findings.'; }
   function writeState(r) { var w = (r.data_handling || {}).write_actions; return w === true ? 'wrote' : w === false ? 'none' : 'unrecorded'; }
   function contentState(r) {
     var dh = r.data_handling || {}, pa = dh.provider_assertions || {};
@@ -400,7 +401,7 @@
 
     var det = r.detection;
     var counts = {
-      overview: '', findings: String(m.findings.length), paths: m.routes.length || (r.route_evaluation && (r.route_evaluation.state === 'evaluated_empty')) ? String(m.routes.length) : '—',
+      overview: '', findings: findingsUnavailable(r) ? '—' : String(m.findings.length), paths: m.routes.length || (r.route_evaluation && (r.route_evaluation.state === 'evaluated_empty')) ? String(m.routes.length) : '—',
       detection: det && detKnown(det) ? det.counts.on + '/' + detKnown(det) : '—',
       baselines: r.baselines && r.baselines.frameworks && r.baselines.frameworks.length ? String(r.baselines.frameworks.length) : '—',
       access: cov.verified + '/' + selectedOf(cov), compare: RAW.compare ? RUNS.length + ' runs' : '—'
@@ -482,12 +483,14 @@
     var legend = h('ul', { 'class': 'ax-row', 'aria-label': 'Open findings by severity', style: 'gap:4px 12px;font-size:var(--fs-caption)' });
     SEVS.forEach(function (k) { if (k === 'unknown' && !openCounts[k]) return; legend.appendChild(h('li', null, h('strong', { style: 'font-weight:600', text: String(openCounts[k] || 0) }), ' ', h('span', { 'class': 'ax-muted', text: SEV_LABEL[k] }))); });
     var acceptedLine = r.accepted_count ? h('p', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: 'Accepted risks, listed separately and not in this distribution: ' + r.accepted_count + (SEVS.filter(function (k) { return acceptedCounts[k]; }).length ? ' (' + SEVS.filter(function (k) { return acceptedCounts[k]; }).map(function (k) { return acceptedCounts[k] + ' ' + SEV_LABEL[k].toLowerCase(); }).join(', ') + ')' : '') + '.' }) : null;
+    var lost = findingsUnavailable(r);
+    if (lost) segs = legend = acceptedLine = null;
     var det = r.detection;
     var stats = h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr))' },
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Open findings' }),
-        h('span', { 'class': 'big' }, String(r.open_count || 0)), segs, legend, acceptedLine),
+        h('span', { 'class': 'big' }, lost ? '—' : String(r.open_count || 0)), segs, legend, acceptedLine, lost ? h('span', { 'class': 'note', text: findingsLostText(r) }) : null),
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Findings with proof' }),
-        h('span', { 'class': 'big' }, String(m.supported), h('span', { 'class': 'u', text: ' / ' + total })), meter(m.supported, total, 'cite a full record', proofBreakdown(m))),
+        lost ? h('span', { 'class': 'big' }, '—') : h('span', { 'class': 'big' }, String(m.supported), h('span', { 'class': 'u', text: ' / ' + total })), lost ? null : meter(m.supported, total, 'cite a full record', proofBreakdown(m))),
       bp('div', 'ax-stat', null, h('span', { 'class': 'ax-kicker', text: 'Collector coverage' }),
         h('span', { 'class': 'big' }, String(cov.verified), h('span', { 'class': 'u', text: ' / ' + selectedOf(cov) + ' selected' })), meter(cov.verified, selectedOf(cov), 'verified', 'selected but not verified'),
         h('span', { 'class': 'note', text: scopeText(cov) })),
@@ -515,7 +518,7 @@
       });
       fixSec.appendChild(ol);
     } else {
-      fixSec.appendChild(h('p', { style: 'padding:14px 16px;border-top:1px solid var(--color-divider);font-size:var(--fs-body)', text: 'Nothing to fix in what was checked. ' + caveat }));
+      fixSec.appendChild(h('p', { style: 'padding:14px 16px;border-top:1px solid var(--color-divider);font-size:var(--fs-body)', text: lost ? 'Findings not available. ' + findingsLostText(r) : 'Nothing to fix in what was checked. ' + caveat }));
     }
     var maxArea = Math.max.apply(null, [1].concat(m.areas.map(function (a) { return a.open; })));
     var areaSec = bp('section', '', { 'aria-labelledby': 'h-areas', style: 'display:flex;flex-direction:column;gap:4px;padding:14px 16px' },
@@ -527,7 +530,8 @@
     (r.nv_areas || []).forEach(function (a) {
       areaSec.appendChild(h('div', { 'class': 'ax-area-row nv' }, h('span', { text: a.label }), h('span', { 'class': 'ax-row ax-muted', style: 'gap:8px;font-size:var(--fs-caption)' }, pill('not_verified'), a.reason)));
     });
-    if (!r.open_count) areaSec.appendChild(h('p', { 'class': 'ax-muted', style: 'font-size:var(--fs-body)', text: 'No open findings in any checked area.' }));
+    if (lost) areaSec.appendChild(h('p', { 'class': 'ax-muted', style: 'font-size:var(--fs-body)', text: 'Findings not available, so no area can be called clear.' }));
+    else if (!r.open_count) areaSec.appendChild(h('p', { 'class': 'ax-muted', style: 'font-size:var(--fs-body)', text: 'No open findings in any checked area.' }));
 
     var meta = r.meta || {};
     var rows = [['Tenant', meta.display_name], ['Tenant ID', meta.tenant_id, 1], ['Run ID', r.run_id || 'Not recorded', 1], ['Folder', r.run_name, 1]]
@@ -627,11 +631,15 @@
         } }, 'Back to ' + (VIEW_TITLE[back.view] || back.view)),
         h('span', { 'class': 'ax-muted', text: 'Your earlier search and filters are kept.' })));
     }
-    add(sec, [vhead('h-findings', 'Findings', plural(total, 'finding'), 'Sorted by severity. Each finding shows the evidence it cites; its proof label says whether those references resolved.')]);
+    add(sec, [vhead('h-findings', 'Findings', findingsUnavailable(r) ? 'Findings not available' : plural(total, 'finding'), 'Sorted by severity. Each finding shows the evidence it cites; its proof label says whether those references resolved.')]);
     var nv = r.nv_areas || [];
     if (nv.length) {
       sec.appendChild(bp('div', 'dashed ax-row', { style: 'gap:8px 14px;padding:10px 14px' }, pill('not_verified'),
         h('span', { style: 'font-size:var(--fs-body)', text: nv.map(function (a) { return a.label + ' (' + a.reason.charAt(0).toLowerCase() + a.reason.slice(1) + ')'; }).join(' and ') + (nv.length === 1 ? ' was' : ' were') + ' not checked. No findings there is not a pass.' })));
+    }
+    if (findingsUnavailable(r)) {
+      sec.appendChild(emptyFrame('not_verified', 'Not available', 'Findings not available', findingsLostText(r)));
+      return;
     }
     if (!total) {
       var caveat = cov.verified < cov.all ? 'Only ' + cov.verified + ' of ' + cov.all + ' collectors ran.' : 'All ' + cov.all + ' collectors ran.';
@@ -843,11 +851,14 @@
     });
     var also = p.also || [];
     var cutHop = cut !== null && cut !== undefined ? hops[cut] : null;
+    // Grouped accounts share every hop but their own first link (an entry step, when recorded, comes before it), so only a
+    // cut after that link closes their routes too.
+    var firstLink = hops.length && ['no_mfa', 'credential', 'third_party'].indexOf(hops[0].edge) >= 0 ? 1 : 0;
     var breakBox = bp('section', 'ax-breakit' + (p.fix ? '' : ' none'), null,
       h('span', { 'class': 'k' }, icon('scissors', 14), p.fix ? 'Recorded break point · hop ' + (cut + 1) + ' (' + cutHop.from + ' ' + cutHop.rel + ' ' + cutHop.to + ')' : 'No single break point recorded'),
       h('span', { 'class': 'fix', text: p.fix || 'This route has no recorded single change that closes it' }),
       h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-body);text-wrap:pretty', text: p.fix_detail }),
-      p.fix && also.length ? h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: 'The same cut also applies to routes from ' + also.join(', ') + '.' }) : null);
+      p.fix && also.length ? h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: cut > firstLink ? 'The same cut also applies to routes from ' + also.join(', ') + '.' : 'This cut does not close the routes from ' + also.join(', ') + '. Each of these reaches the same target through its own first link, and every one of those links must be cut too.' }) : null);
     var evCol = h('div', { 'class': 'ax-col', style: 'gap:8px;min-width:0' });
     function showHop(at) {
       var sh = hops[at] || hops[0];
@@ -902,11 +913,12 @@
     };
     var SUB = {
       routes: 'Privilege-escalation routes from a foothold (ordinary user, guest, user without MFA, third-party app) to tier-0 control, found in the privilege graph. Every hop cites its evidence record and ATT&CK technique.',
-      not_evaluated: 'The privilege graph could not be built from this run, so there is no evaluation of routes either way.',
+      not_evaluated: 'The privilege graph was not built from every collector that feeds it, so there is no evaluation of routes either way.',
       partial: 'Some of the collectors that feed the privilege graph could not be verified. A route list from this run is incomplete.',
       evaluated_empty: 'The privilege graph was built from every collector that feeds it and holds no route from a foothold to tier-0 control.'
     };
     sec.appendChild(vhead('h-paths', 'Attack paths', HEAD[ev.state] || HEAD.not_evaluated, SUB[ev.state] || SUB.not_evaluated));
+    if (paths.length && ev.reason) sec.appendChild(emptyFrame('not_verified', 'Partially checked', 'This list of routes is incomplete', ev.reason + ' Other routes may exist.'));
     if (!paths.length) {
       if (ev.state === 'not_evaluated') sec.appendChild(emptyFrame('not_verified', 'Not evaluated', 'Routes could not be evaluated', (ev.reason || 'The collectors that feed the privilege graph did not all run.') + ' Re-run with a fuller preset.'));
       else if (ev.state === 'partial') sec.appendChild(emptyFrame('not_verified', 'Partially checked', 'No route found in what was collected', ev.reason + ' This is not the same as no routes.'));

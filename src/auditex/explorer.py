@@ -20,12 +20,17 @@ import html
 import json
 import math
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, date, datetime
 from importlib import resources as importlib_resources
 from pathlib import Path
 from typing import Any
 
+from azure_tenant_audit.baselines import (
+    _licence_limited_collectors,
+    _not_applicable_collectors,
+    rule_evidence_collectors,
+)
 from azure_tenant_audit.collection_gaps import SECTION_GAP_REASON_TEXT
 from azure_tenant_audit.detection_coverage import describe_signal_counts
 from azure_tenant_audit.evidence_gates import collectors_with_successful_reads
@@ -171,7 +176,11 @@ _DETECTION_DETAILS = {
     "policy_sample_truncated": "the policy sample was truncated",
     "policy_risk_levels_unreadable": "a policy's risk levels could not be read",
 }
-_GRAPH_COLLECTORS = ("identity", "app_consent", "app_credentials", "auth_methods")
+# What the privilege graph reads: the collectors the attack-path rules need before they can pass, the app credentials and
+# the registration report.
+_GRAPH_COLLECTORS = tuple(
+    dict.fromkeys((*rule_evidence_collectors("attack_path.privilege_escalation"), "app_credentials", "auth_methods"))
+)
 _EXCHANGE_COLLECTORS = {"exchange", "exchange_policy", "mailbox_forwarding"}
 _LICENCE_PRODUCTS = {
     "intune": "Microsoft Intune",
@@ -443,15 +452,45 @@ def _collector_reason(name: str, coverage: dict[str, Any], capability: dict[str,
     }.get(status, "No coverage record for this collector")
 
 
+def _collector_catalogue(platform: str, definitions: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Every collector a run of this platform can select, with its definition where one is recorded."""
+    if platform == "google_workspace":
+        from .google_workspace.collectors import REGISTRY
+
+        return {name: {} for name in REGISTRY}
+    if platform != "m365":
+        return {}
+    return {name: row for name, row in definitions.items() if isinstance(row, dict) and row.get("enabled")}
+
+
+def _section_gaps(manifest: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Collector -> the section reads the manifest records as skipped, refused or cut."""
+    gaps: dict[str, list[dict[str, Any]]] = {}
+    for gap in manifest.get("coverage_gaps") or []:
+        for section in gap.get("section_gaps") or []:
+            gaps.setdefault(_text(section.get("collector")), []).append(section)
+    return gaps
+
+
+def _section_gap_text(gap: dict[str, Any]) -> str:
+    """One section a collector did not read in full. A deliberate skip keeps its reason text; a refused or cut read names
+    the section, the reason and the rows read."""
+    reason = _text(gap.get("reason"))
+    if gap.get("status") == "skipped":
+        return SECTION_GAP_REASON_TEXT.get(reason, reason)
+    why = SECTION_GAP_REASON_TEXT.get(reason) or _humanise(reason).lower() or "read not completed"
+    rows, total = gap.get("rows_collected"), gap.get("fanout_total")
+    count = f"; {rows or 0} of {total} read" if total is not None else f"; {_plural(rows or 0, 'row')} read"
+    return f"{_text(gap.get('section')) or 'section'} ({why}{count})"
+
+
 def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict[str, Any]) -> list[dict[str, Any]]:
     selected = [str(name) for name in manifest.get("selected_collectors") or data_handling.get("collectors") or []]
     definitions = (load_json_resource("configs/collector-definitions.json", default={}) or {}).get("collectors", {})
     preset = _text(manifest.get("collector_preset"))
-    universe = list(selected)
-    if preset and _text(manifest.get("platform") or "m365") == "m365":
-        for name, definition in definitions.items():
-            if isinstance(definition, dict) and definition.get("enabled") and name not in universe:
-                universe.append(name)
+    # A run that records no selection cannot say what it left out.
+    catalogue = _collector_catalogue(_text(manifest.get("platform") or "m365"), definitions) if selected else {}
+    universe = list(dict.fromkeys([*selected, *catalogue]))
     coverage = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "coverage_ledger.json", {}))}
     capability = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "capability_matrix.json", {}))}
     offline = _text(manifest.get("mode")) == "offline"
@@ -460,10 +499,7 @@ def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict
     untrusted = {_text(name) for name in untrusted_rows} if isinstance(untrusted_rows, list) else set()
     read_coverage = _read_json(run_dir / "coverage.json", [])
     successful_reads = collectors_with_successful_reads(read_coverage)
-    section_gaps: dict[str, list[dict[str, Any]]] = {}
-    for gap in manifest.get("coverage_gaps") or []:
-        for section in gap.get("section_gaps") or []:
-            section_gaps.setdefault(_text(section.get("collector")), []).append(section)
+    section_gaps = _section_gaps(manifest)
     rows = []
     for name in universe:
         definition = definitions.get(name) if isinstance(definitions.get(name), dict) else {}
@@ -486,11 +522,8 @@ def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict
             status, reason = "not_verified", _collector_reason(name, ledger, capability.get(name, {}))
         limitations: list[str] = []
         if name in selected:
-            # Keep the collected status, while naming sections deliberately left unread.
-            limitations = [
-                SECTION_GAP_REASON_TEXT.get(gap.get("reason"), _text(gap.get("reason")))
-                for gap in section_gaps.get(name, []) if gap.get("status") == "skipped"
-            ]
+            # Keep the collected status, while naming the sections that were skipped, refused or cut.
+            limitations = [_section_gap_text(gap) for gap in section_gaps.get(name, [])]
             reason = "; ".join(dict.fromkeys(filter(None, [reason, *limitations])))
         rows.append(
             {
@@ -718,17 +751,38 @@ def _attack_sequence(path: dict[str, Any], index: int) -> dict[str, Any]:
     }
 
 
-def _route_evaluation(paths: list[dict[str, Any]], collectors: list[dict[str, Any]], graph: dict[str, Any]) -> dict[str, Any]:
+def _tolerated_graph_collectors(coverage_ledger: list[dict[str, Any]]) -> set[str]:
+    """Feeding collectors whose incomplete status hides nothing, read as baseline alignment reads them: identity governance
+    that does not apply to the tenant, and a read that only a missing licence refused."""
+    limited = _licence_limited_collectors(coverage_ledger) & {"identity", "identity_governance"}
+    return limited | (_not_applicable_collectors(coverage_ledger) & {"identity_governance"})
+
+
+def _route_evaluation(
+    paths: list[dict[str, Any]], collectors: list[dict[str, Any]], graph: dict[str, Any], *, tolerated: Collection[str] = ()
+) -> dict[str, Any]:
     """Whether routes to tier-0 control were evaluated, from the collectors that feed the privilege graph.
 
     ``routes`` (the graph found some), ``not_evaluated`` (a feeding collector was not selected, or the graph is empty),
     ``partial`` (a feeding collector could not be verified) or ``evaluated_empty`` (the graph was built from every
-    feeding collector and holds no route). Illustrative sequences never count as routes.
+    feeding collector and holds no route). A feeding collector with no row was not selected. ``reason`` names the
+    collectors that are missing, beside a list of routes too: it is empty only when the evaluation is complete.
+    Illustrative sequences never count as routes.
     """
     by_name = {row["collector"]: row for row in collectors}
-    relevant = [by_name[name] for name in _GRAPH_COLLECTORS if name in by_name]
-    not_selected = [row["collector"] for row in relevant if row["status"] == "not_selected"]
-    not_verified = [row for row in relevant if row["status"] == "not_verified"]
+    not_selected = [name for name in _GRAPH_COLLECTORS if by_name.get(name, {"status": "not_selected"})["status"] == "not_selected"]
+    not_verified = [
+        by_name[name]
+        for name in _GRAPH_COLLECTORS
+        if name in by_name and by_name[name]["status"] == "not_verified" and name not in tolerated
+    ]
+    missing = []
+    if not_selected:
+        missing.append(f"{', '.join(not_selected)} {'was' if len(not_selected) == 1 else 'were'} not selected")
+    if not_verified:
+        names = ", ".join(row["collector"] for row in not_verified)
+        missing.append(f"{names} could not be verified ({_text(not_verified[0]['reason']).lower()})")
+    reason = f"{' and '.join(missing)}, so routes through those objects could not be evaluated." if missing else ""
     routes = [path for path in paths if path["kind"] == "route"]
     base = {
         "route_count": len(routes),
@@ -737,12 +791,13 @@ def _route_evaluation(paths: list[dict[str, Any]], collectors: list[dict[str, An
         "edges": graph.get("edge_count") or 0,
     }
     if routes:
-        return {**base, "state": "routes", "reason": ""}
-    if not graph.get("node_count") or not relevant or not_selected:
+        return {**base, "state": "routes", "reason": reason}
+    if not graph.get("node_count"):
         return {**base, "state": "not_evaluated", "reason": "The collectors that feed the privilege graph (users, app ownership, consent and role assignments) did not all run."}
+    if not_selected:
+        return {**base, "state": "not_evaluated", "reason": reason}
     if not_verified:
-        names = ", ".join(row["collector"] for row in not_verified)
-        return {**base, "state": "partial", "reason": f"{names} could not be verified ({_text(not_verified[0]['reason']).lower()}), so routes through those objects could not be evaluated."}
+        return {**base, "state": "partial", "reason": reason}
     return {**base, "state": "evaluated_empty", "reason": ""}
 
 
@@ -1077,7 +1132,10 @@ def _banners(
     preset: str,
     integrity: dict[str, Any] | None = None,
     revalidation: dict[str, Any] | None = None,
+    *,
+    incomplete_sections: int = 0,
 ) -> list[dict[str, str]]:
+    """``incomplete_sections`` counts the selected collectors with a section read that was refused or cut."""
     banners = []
     if revalidation and revalidation.get("valid") is False:
         legacy = bool(revalidation.get("only_legacy_unresolved_refs"))
@@ -1141,12 +1199,20 @@ def _banners(
                 "text": f"{coverage['selected']} of {coverage['all']} collectors were selected. Sections with no data say so rather than showing a pass.",
             }
         )
-    elif coverage["not_verified"]:
+    if coverage["not_verified"] or incomplete_sections:
+        text = "Areas Auditex could not check are shown as Not verified. They are never counted as passed or failed."
+        sections = f"{_plural(incomplete_sections, 'collector')} did not read every section in full; the Access page names each one."
         banners.append(
             {
                 "kind": "partial",
-                "title": f"Partial run · {coverage['not_verified']} of {coverage['all']} collectors not verified",
-                "text": "Areas Auditex could not check are shown as Not verified. They are never counted as passed or failed.",
+                "title": (
+                    f"Partial run · {coverage['not_verified']} of {coverage['selected']} selected collectors not verified"
+                    if coverage["not_verified"]
+                    else f"Partial run · {incomplete_sections} of {coverage['selected']} selected collectors not read in full"
+                ),
+                "text": " ".join(
+                    part for part, present in ((text, coverage["not_verified"]), (sections, incomplete_sections)) if present
+                ),
             }
         )
     return banners
@@ -1215,7 +1281,16 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     for row in findings:
         row["acceptance"] = _acceptance(row, evidence_day, evidence_basis)
     attack_graph = report_pack.get("attack_graph") if isinstance(report_pack.get("attack_graph"), dict) else {}
-    route_evaluation = _route_evaluation(paths, collectors, attack_graph)
+    coverage_ledger = _records(_read_json(run_dir / "normalized" / "coverage_ledger.json", {}))
+    route_evaluation = _route_evaluation(
+        paths, collectors, attack_graph, tolerated=_tolerated_graph_collectors(coverage_ledger)
+    )
+    selected_names = {row["collector"] for row in collectors if row["status"] != "not_selected"}
+    incomplete_sections = sum(
+        1
+        for name, gaps in _section_gaps(manifest).items()
+        if name in selected_names and any(gap.get("status") != "skipped" for gap in gaps)
+    )
     routes = [path for path in paths if path["kind"] == "route"]
 
     refs: list[tuple[str, str]] = []
@@ -1237,6 +1312,9 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     if grade == "unknown":
         verdict = "Risk is unknown because this run has no recorded risk score." if score is None else "Risk grade is unknown for this run."
         action = "Re-run the audit to assess risk before relying on this result."
+    elif findings_source in {"missing", "unreadable"}:
+        verdict = f"The findings of this run are {findings_source}, so no finding count is known."
+        action = "Restore the findings from the original run folder, or re-run the audit, before relying on this result."
     else:
         verdict, action = _verdict(
             grade, open_counts, findings, routes, coverage, detection, nv_areas,
@@ -1310,7 +1388,9 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         "collectors": collectors,
         "coverage": coverage,
         "nv_areas": nv_areas,
-        "banners": _banners(synthetic, provenance, mode, coverage, preset, integrity, revalidation),
+        "banners": _banners(
+            synthetic, provenance, mode, coverage, preset, integrity, revalidation, incomplete_sections=incomplete_sections
+        ),
         "public_footprint": report_pack.get("public_footprint"),
     }
 
@@ -1368,7 +1448,8 @@ def _blocked_pair(verification: dict[str, Any]) -> dict[str, Any] | None:
 def _paths_note(before: dict[str, Any], after: dict[str, Any]) -> str:
     """Evaluated routes before and after, without promising that a lower count closed any route."""
     b, a = before["route_evaluation"], after["route_evaluation"]
-    if b["state"] not in {"routes", "evaluated_empty"} or a["state"] not in {"routes", "evaluated_empty"}:
+    # A reason is recorded whenever a collector that feeds the graph is missing, also beside a list of routes.
+    if any(side["state"] not in {"routes", "evaluated_empty"} or side.get("reason") for side in (b, a)):
         return "Routes to tier-0 control were not fully evaluated in both runs, so their counts are not comparable."
     if b["route_count"] == a["route_count"]:
         return "The number of evaluated routes is unchanged."

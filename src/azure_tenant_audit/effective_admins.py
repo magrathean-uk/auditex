@@ -257,6 +257,18 @@ def admin_scope(
         for row in rows
         if row.get("principal_id")
     }
+    # A role the administrator holds only as eligible: directly, or through a group that is itself only eligible for it.
+    eligible_roles: dict[str, frozenset[str]] = {}
+    for row in rows:
+        entries = [role for role in row.get("roles") or [] if role.get("role_definition_id")]
+        active = {
+            _key(role["role_definition_id"])
+            for role in entries
+            if role.get("route") != ROUTE_ELIGIBLE and role.get("group_assignment") != "eligible"
+        }
+        eligible = frozenset(_key(role["role_definition_id"]) for role in entries) - active
+        if row.get("principal_id") and eligible:
+            eligible_roles[_key(row.get("principal_id"))] = eligible
     group_members: dict[str, set[str]] = defaultdict(set)
     for edge in membership_edges:
         if edge.get("relationship") == "member" and edge.get("group_id") and edge.get("member_id"):
@@ -273,6 +285,7 @@ def admin_scope(
             _key(row.get("principal_id")) for row in rows if row.get("principal_id") and row.get("is_guest") is True
         ),
         guest_unknown_principal_ids=guest_unknown,
+        eligible_roles=eligible_roles,
     )
 
 
