@@ -61,7 +61,7 @@ def _admin_set(
 
 def _signed_in_users() -> dict[str, Any]:
     """A normalized snapshot whose users all have sign-in data (a tenant with Microsoft Entra ID P1)."""
-    return {"users": _section({"id": "u1", "enabled": True, "user_type": "member", "signin_data_available": True})}
+    return {"users": _section({"id": "u1", "enabled": True, "user_type": "member", "created_at": "2024-01-01T00:00:00Z", "signin_data_available": True})}
 
 
 def _domain(**fields: Any) -> dict[str, Any]:

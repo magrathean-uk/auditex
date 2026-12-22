@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import register
+from . import register, register_coverage
 from ._build import (
     audit_bounds,
     audit_retention,
@@ -151,6 +151,13 @@ def partials(snapshot: dict[str, Any], *, window_days: int, now: datetime | None
             cut = window.get("collection_truncated") or any(item.get("collection_truncated") for item in read)
             found[rule_id] = "collection_truncated" if cut else "audit_read_partial"
     return found
+
+
+@register_coverage
+def coverage(
+    snapshot: dict[str, Any], *, now: datetime | None = None, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    return gaps(snapshot), partials(snapshot, window_days=window_days, now=now)
 
 
 @register

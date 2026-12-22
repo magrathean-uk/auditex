@@ -295,7 +295,7 @@ def _licensed_ledger(collector: str, *items: str, extra_error: str | None = None
 
 
 def _users(*, signin: bool | None) -> dict[str, Any]:
-    return {"users": {"records": [{"id": "u1", "enabled": True, "user_type": "member", "signin_data_available": signin}]}}
+    return {"users": {"records": [{"id": "u1", "enabled": True, "user_type": "member", "created_at": "2024-01-01T00:00:00Z", "signin_data_available": signin}]}}
 
 
 def test_a_refused_sign_in_read_does_not_stop_the_administrator_rules_being_evaluated() -> None:
@@ -333,7 +333,7 @@ def test_the_privileged_stale_rule_needs_sign_in_data_for_the_administrators_onl
     def snapshot(signin: bool | None) -> dict[str, Any]:
         admin = {"kind": "effective_admin", "principal_id": "ga-1", "counted": True, "key": "effective_admin:ga-1"}
         users = [
-            {"id": "ga-1", "enabled": True, "user_type": "member", "signin_data_available": signin},
+            {"id": "ga-1", "enabled": True, "user_type": "member", "created_at": "2024-01-01T00:00:00Z", "signin_data_available": signin},
             {"id": "u-other", "enabled": True, "user_type": "member", "signin_data_available": None},
         ]
         return {"effective_admin_set": {"records": [_admin_set()["effective_admin_set"]["records"][0], admin]}, "users": {"records": users}}
@@ -442,7 +442,7 @@ def test_the_member_stale_rule_ignores_guests_without_sign_in_data() -> None:
     snapshot = {
         "users": {
             "records": [
-                {"id": "m1", "enabled": True, "user_type": "member", "signin_data_available": True},
+                {"id": "m1", "enabled": True, "user_type": "member", "created_at": "2024-01-01T00:00:00Z", "signin_data_available": True},
                 {"id": "g1", "enabled": True, "user_type": "guest", "signin_data_available": None},
             ]
         }
