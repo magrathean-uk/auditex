@@ -666,6 +666,7 @@ def test_sdk_error_scrubs_host_paths(_root: Path) -> None:
 
 def test_summary_advertises_only_released_tenant_text_paths(_root: Path) -> None:
     from auditex.mcp_registry import register_fastmcp_tools
+    from auditex.mcp_text import TENANT_TEXT_PATHS
 
     def handler(run_dir: str) -> dict:
         return {"status": "ok"}
@@ -673,7 +674,8 @@ def test_summary_advertises_only_released_tenant_text_paths(_root: Path) -> None
     server = client.bare_server()
     register_fastmcp_tools(server, {"auditex_summarize_run": handler})
     result = _payload(client.call(server, "auditex_summarize_run", {"run_dir": "."}))
-    assert result["tenant_text_paths"] == ["/action_plan/*/id", "/action_plan/*/title", "/metadata/risk/top_open_findings/**", "/breach_sweep/signals/*/finding_ids/*", "/breach_sweep/signals/*/supporting_finding_ids/*"]
+    assert result["tenant_text_paths"] == list(TENANT_TEXT_PATHS["auditex_summarize_run"])
+    assert {"/action_plan/*/title", "/findings/*/title", "/report_pack/*/*/title"} <= set(result["tenant_text_paths"])
 
 
 def test_real_offline_validation_hides_host_paths(_root: Path) -> None:

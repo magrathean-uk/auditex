@@ -140,10 +140,10 @@ def test_the_drift_gate_fails_when_a_finding_in_both_runs_rises_to_the_threshold
 def _scuba_file(tmp_path: Path, *, metadata: str = "", group: str = "", raw: str = "") -> Path:
     path = tmp_path / "ScubaResults.json"
     path.write_text(
-        '{"MetaData": {%s"TenantId": "%s", "Tool": "ScubaGear", "ToolVersion": "1.8.0", '
-        '"TimestampZulu": "2026-10-18T10:00:00Z"}, "Results": {"AAD": [{%s"GroupName": "Authentication", "Controls": '
-        '[{"Control ID": "MS.AAD.3.1v1", "Requirement": "Require MFA.", "Result": "Pass"}]}]}, "Raw": {%s"aad": {}}}'
-        % (metadata, TENANT, group, raw),
+        f'{{"MetaData": {{{metadata}"TenantId": "{TENANT}", "Tool": "ScubaGear", "ToolVersion": "1.8.0", '
+        f'"TimestampZulu": "2026-10-18T10:00:00Z"}}, "Results": {{"AAD": [{{{group}"GroupName": "Authentication", '
+        '"Controls": [{"Control ID": "MS.AAD.3.1v1", "Requirement": "Require MFA.", "Result": "Pass"}]}]}, '
+        f'"Raw": {{{raw}"aad": {{}}}}}}',
         encoding="utf-8",
     )
     return path
