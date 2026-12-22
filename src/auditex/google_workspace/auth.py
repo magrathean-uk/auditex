@@ -197,6 +197,10 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
                     cached = json.loads(raw_cache)
                     if not isinstance(cached, dict):
                         raise ValueError("not a token cache")
+                    if cached.get("client_id") != _oauth_client_id(config.oauth_client.expanduser()):
+                        # Another OAuth client's sign-in, usually another customer's: never used, refreshed or
+                        # narrowed for this run, which signs in with the client it was given.
+                        raise ValueError("token cache of another OAuth client")
                     recorded = _recorded_grant(cached)
                     if _cache_covers(cached, recorded, config.scopes):
                         # Narrowed to this run's scopes (all of them inside the grant, as just checked): a scope only an
@@ -283,6 +287,22 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
         return credentials
 
     raise ValueError(f"unsupported Google auth mode: {config.auth_mode}")
+
+
+def _oauth_client_id(client_file: Path) -> str | None:
+    """The client ID in the OAuth client file, or ``None`` when the file cannot be read or names none.
+
+    ``None`` never matches a cache that could be refreshed, so the run goes to the consent flow, which names the problem.
+    """
+    try:
+        info = json.loads(client_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    for kind in ("installed", "web"):
+        client = info.get(kind) if isinstance(info, dict) else None
+        if isinstance(client, dict) and isinstance(client.get("client_id"), str) and client["client_id"]:
+            return client["client_id"]
+    return None
 
 
 def _oauth_client_flow(flow_class: Any, client_file: Path, scopes: tuple[str, ...]) -> Any:

@@ -17,7 +17,7 @@ becomes ``STRONG``. Every string row pins the field's vocabulary in ``known`` wi
 unusable.
 
 A unit whose service is on (or unknown) and that holds no value of its own is evaluated on its effective value
-(design 8.1: its own, else the inherited value through ``reduce.effective``, else the top unit's value or pinned
+(design 8.1: its own, else the nearest parent OU's, else the top unit's value or pinned
 default), so a sub-unit that switches the service on under a non-compliant top value is not met. ``explicit_only``
 rows never inherit. A service state that is absent, unreadable or non-ASCII (``dıſabled``) in any unit is
 unknown (D3, D12) and never confirms met; a positively read violation in a unit whose service is on still wins. A
@@ -47,8 +47,8 @@ from .reduce import (
     UNKNOWN,
     UNUSABLE,
     Unusable,
-    effective,
     effective_units,
+    lineage,
     service_on,
 )
 
@@ -181,19 +181,17 @@ def _read(units: Any, unit: str, section: str, fields: tuple[str, ...], explicit
     return found[0]
 
 
-def _inherited(units: Any, unit: str, section: str, fields: tuple[str, ...]) -> Any:
-    """The value a unit with no value of its own is evaluated on (design 8.1): the inherited value through
-    ``reduce.effective`` (the top unit's value or pinned default). ``UNUSABLE`` when the topology leaves nothing it may
-    inherit or the inherited fields disagree (D7)."""
-    found = [effective(units, unit, section, name) for name in fields]
-    if any(item is UNUSABLE for item in found):
+def _inherited(units: Any, unit: str, section: str, fields: tuple[str, ...], state_field: bool = False) -> Any:
+    """The value a unit with no value of its own is evaluated on (design 8.1): the nearest one it inherits (a parent
+    OU's, else the top unit's value or pinned default). ``UNUSABLE`` when the topology leaves nothing it may inherit or
+    the inherited fields disagree (D7)."""
+    if not units.inherits:
         return UNUSABLE
-    found = [item for item in found if item is not MISSING]
-    if not found:
-        return MISSING
-    if any((type(item), item) != (type(found[0]), found[0]) for item in found[1:]):
-        return UNUSABLE
-    return found[0]
+    for source in lineage(units, unit)[1:]:
+        value = _read(units, source, section, fields, False, state_field)
+        if value is not MISSING:
+            return value
+    return MISSING
 
 
 def _service(units: Any, unit: str, service: str) -> str:
@@ -201,9 +199,8 @@ def _service(units: Any, unit: str, service: str) -> str:
     folds ``dıſabled`` to ``DISABLED``, an unknown state that D12 keeps unknown (review B2)."""
     state = service_on(units, unit, service)
     section = f"{service}_service_status"
-    record = units.values.get(unit, {}).get(section, MISSING)
-    if record is MISSING:
-        record = units.values.get(units.top, {}).get(section, MISSING)
+    record = next((units.values[source][section] for source in lineage(units, unit)
+                   if section in units.values.get(source, {})), MISSING)
     raw = record.get("serviceState") if isinstance(record, dict) else None
     return UNKNOWN if isinstance(raw, str) and not raw.isascii() else state
 
@@ -237,7 +234,7 @@ def setting(policy_id: str, row: dict, sections: dict) -> dict:
     for unit in sorted(units.values):
         value = _read(units, unit, section, fields, explicit_only, state_field)
         if value is MISSING and not explicit_only and unit != units.top and states[unit] != OFF:
-            value = _inherited(units, unit, section, fields)
+            value = _inherited(units, unit, section, fields, state_field)
         if value is MISSING:
             continue
         evaluated += 1

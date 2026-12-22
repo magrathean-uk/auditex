@@ -108,6 +108,7 @@ def _cache(tmp_path: Path, asked: list[str], verified: Any = _ABSENT, **fields: 
 
 
 def _config(tmp_path: Path, scopes: tuple[str, ...]) -> google_auth.GoogleAuthConfig:
+    (tmp_path / "client.json").write_text('{"installed": {"client_id": "constructed-client"}}', encoding="utf-8")
     return google_auth.GoogleAuthConfig(auth_mode="oauth", scopes=scopes, oauth_client=tmp_path / "client.json",
                                         token_cache=tmp_path / "cache" / "token.json")
 

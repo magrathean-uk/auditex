@@ -8,7 +8,7 @@ One catalogue kind; ``params.kind`` names the sub-kind, one per ScubaGoggles Reg
   (``externalSharingMode``, ``accessLevel``) picks the checks that apply; an unreadable mode leaves the unit
   unknown, so no check on another field can decide it (review B4). An ``own`` check reads only the unit's own value
   and an absent one never counts (1.2 DISALLOWED, :93-104); an ``effective`` check reads the unit's value, else the
-  top unit's, and applies only when the mode or its field is explicit in the unit.
+  nearest inherited one.
 - ``own_any_bad`` (GMAIL 5.5, 7.6 and 9.1, GROUPS 4.1, COMMONCONTROLS 12.1; SG Gmail.rego:620-634, 1015-1028,
   1154-1196, Groups.rego:243-262, Commoncontrols.rego:1636-1670): an effective field with a value outside ``good``
   violates; fields absent at both the unit and the top unit are ignored. A sub-unit keeps every field it does not
@@ -20,8 +20,9 @@ One catalogue kind; ``params.kind`` names the sub-kind, one per ScubaGoggles Reg
   unusable field leaves the unit unknown even when another reads as compliant (review B1); a dependent field absent
   while the activation reads as compliant is ignored.
 
-"Effective" is the unit's own value, else the top unit's (design 8.1). A unit other than the top unit is evaluated
-only when at least one participating field is explicit in it; the top unit always is, its pinned defaults included.
+"Effective" is the unit's own value, else the nearest parent OU's, else the top unit's (design 8.1). A unit other
+than the top unit is evaluated only when at least one participating field is explicit in it; the top unit always is,
+its pinned defaults included. A unit with the service on and no such field has the unit it inherits from judged.
 Unknown is not safe (design 8.4): a wrong type, an unknown enum or an ``*_UNSPECIFIED`` value is unusable, and so is a
 section record holding none of its section's fields (``{}``, review B5). Such an empty record is not a value at the top
 unit or below: it never takes a pinned default (round 2, B1) and never hides another section's readable inherited
@@ -45,6 +46,7 @@ from .reduce import (
     Units,
     Unusable,
     effective_units,
+    lineage,
     service_on,
 )
 
@@ -164,14 +166,16 @@ def _own(units, unit: str, section: str, field: str) -> Any:
 
 
 def _effective(units, unit: str, section: str, field: str) -> Any:
-    """The unit's own value, else the top unit's (design 8.1), with :func:`_own`'s unreadable-record rule at both.
+    """The unit's own value, else the nearest inherited one (design 8.1), with :func:`_own`'s unreadable-record rule at
+    each unit.
 
     ``UNUSABLE`` when a sub-unit lacks the field and a broken topology leaves nothing it may inherit (as
     ``reduce.effective``)."""
-    own = _own(units, unit, section, field)
-    if own is not MISSING or unit == units.top:
-        return own
-    return _own(units, units.top, section, field) if units.inherits else UNUSABLE
+    for source in lineage(units, unit):
+        value = _own(units, source, section, field)
+        if value is not MISSING:
+            return value
+    return MISSING if units.inherits or unit == units.top else UNUSABLE
 
 
 def _judge(check: _Check, value: Any) -> int:
@@ -224,7 +228,8 @@ def _mode_branch(units, unit: str, params: _Params) -> int:
         explicit = _explicit(units, unit, [(mode.section, mode.field), (check.section, check.field)])
         if explicit is None:
             results.append(_UNUSABLE)
-        elif explicit:
+        else:
+            # Judged even when the unit restates neither field: the unit it inherits from may have the service off.
             results.append(_judge(check, _effective(units, unit, check.section, check.field)))
     return _worst(results)
 
@@ -294,10 +299,13 @@ def settings_multi(policy_id: str, row: dict, sections: dict) -> dict:
         return _answer(policy_id, row, "service_off_everywhere" if off else "service_status_absent")
     evaluate = _evaluator(params.kind)
     explicit_by_unit = {unit: True if unit == units.top else _explicit(units, unit, pairs) for unit in units.values}
-    # A unit with the service on and no participating field of its own takes every value from the top unit. When the
-    # top unit's own service is off it is skipped, so its values are judged on that unit's behalf; otherwise an
-    # inherited violation would answer met with no unit evaluated (lens 2, M13-L09).
-    inherited = any(explicit is False and states.get(unit, ON) == ON for unit, explicit in explicit_by_unit.items())
+    # A unit with the service on and no participating field of its own takes every value from the nearest unit above it
+    # that holds one, else the top unit. When that unit's own service is off it is skipped, so its values are judged on
+    # the inheriting unit's behalf; otherwise an inherited violation would answer met with no unit evaluated (lens 2,
+    # M13-L09).
+    lending = {next((source for source in lineage(units, unit)[1:] if explicit_by_unit.get(source, False) is not False),
+                    units.top)
+               for unit, explicit in explicit_by_unit.items() if explicit is False and states.get(unit, ON) == ON}
     results = []
     for unit in sorted(units.values):
         explicit = explicit_by_unit[unit]
@@ -307,7 +315,7 @@ def settings_multi(policy_id: str, row: dict, sections: dict) -> dict:
             # with no settings of its own (review B2), so it is never skipped as a non-participating unit.
             results.append(_SERVICE_UNKNOWN)
             continue
-        if explicit is False or state == OFF and not (unit == units.top and inherited):
+        if explicit is False or state == OFF and unit not in lending:
             continue
         result = evaluate(units, unit, params)
         # An unreadable record of its own leaves the unit unknown, yet a violation read on another section it

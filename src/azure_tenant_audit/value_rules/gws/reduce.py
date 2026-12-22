@@ -28,7 +28,7 @@ import copy
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from .catalogue import section_semantics
@@ -66,6 +66,7 @@ class Units:
     explicit: dict[str, frozenset[tuple[str, str]]]
     inherits: bool = True
     unplaced: frozenset[str] = frozenset()
+    parents: dict[str, str | None] = field(default_factory=dict)  # the validated OU map: each OU's parent
 
 
 class _Placed(NamedTuple):
@@ -341,17 +342,39 @@ def effective_units(sections: dict, section_keys: list[str] | tuple[str, ...]) -
                 for field, value in default.items():
                     current.setdefault(field, copy.deepcopy(value))
     return Units(top, complete, values, {unit: frozenset(fields) for unit, fields in explicit.items()}, inherits,
-                 unplaced)
+                 unplaced, dict(sections["gws_tenant"]["org_units"]))
+
+
+def lineage(units: Units, unit: str) -> tuple[str, ...]:
+    """The unit, then every unit it inherits from, nearest first: a group unit's OU, each parent OU, the top unit.
+
+    Only the unit itself under a broken topology (review B4). An OU that a partial map does not hold reaches the top
+    unit directly. Divergence: ScubaGoggles reads the unit and the top unit only.
+    """
+    if not units.inherits or unit == units.top:
+        return (unit,)
+    chain = [unit]
+    ou = unit.split("/group:", 1)[0]
+    if ou != unit:
+        chain.append(ou)
+    parent = units.parents.get(ou)
+    while parent is not None:  # an unbroken topology holds no cycle
+        chain.append(parent)
+        parent = units.parents.get(parent)
+    if chain[-1] != units.top:
+        chain.append(units.top)
+    return tuple(chain)
 
 
 def effective(units: Units, unit: str, section: str, field: str) -> Any:
-    """The unit's own value, else the top unit's (``GetApiSettingValue``, SG:scubagoggles/rego/Utils.rego:496-505).
+    """The unit's own value, else the nearest one it inherits (``GetApiSettingValue``,
+    SG:scubagoggles/rego/Utils.rego:496-505, with every parent OU read too).
 
-    ``MISSING`` when neither holds the field; ``UNUSABLE`` when the value that applies could not be reduced, or when
+    ``MISSING`` when none holds the field; ``UNUSABLE`` when the value that applies could not be reduced, or when
     the unit lacks the field and a broken topology (review B4) leaves nothing it may inherit.
     """
     inherits = units.inherits or unit == units.top
-    for source in (unit, units.top) if inherits else (unit,):
+    for source in lineage(units, unit):
         value = units.values.get(source, {}).get(section, MISSING)
         if value is UNUSABLE:
             return UNUSABLE
@@ -375,17 +398,15 @@ def _state(units: Units, unit: str, section: str) -> str | None:
 
 
 def service_on(units: Units, unit: str, service: str) -> str:
-    """``AppEnabled`` (SG:scubagoggles/rego/Utils.rego:605-625): the unit's explicit state, else the top unit's.
+    """``AppEnabled`` (SG:scubagoggles/rego/Utils.rego:605-625): the unit's explicit state, else the nearest inherited.
 
     ``on``, ``off`` or ``unknown``. Only an absent status record inherits. An absent top-level status is ``unknown``,
     not DISABLED (D3); a supplied record without a readable or known state is ``unknown`` at either level.
     ``<service>_service_status`` must be among the reduced keys.
     """
     section = f"{service}_service_status"
-    own = _state(units, unit, section)
-    if own is not None:
-        return own
-    if not units.inherits:
-        return UNKNOWN
-    top = _state(units, units.top, section)
-    return UNKNOWN if top is None else top
+    for source in lineage(units, unit):
+        state = _state(units, source, section)
+        if state is not None:
+            return state
+    return UNKNOWN

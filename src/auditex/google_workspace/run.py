@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -32,7 +33,11 @@ from azure_tenant_audit.offline_replay import (
     replay_source,
     replayed_sample_keys,
 )
-from azure_tenant_audit.output import AuditWriter, validate_bundle_name
+from azure_tenant_audit.output import (
+    AuditWriter,
+    RunOutputExistsError,
+    validate_bundle_name,
+)
 from azure_tenant_audit.provider_runtime import (
     ProviderFinalizePlan,
     write_provider_bundle,
@@ -65,7 +70,6 @@ from .client import (
 )
 from .collectors import (
     COLLECTOR_SECTIONS,
-    DEFAULT_ORDER,
     PRESETS,
     REGISTRY,
     SUBJECT_SCOPE_ADMIN,
@@ -185,11 +189,73 @@ def scrub_google_command_line(command_line: list[str]) -> list[str]:
 
 
 def _selected_collectors(config: GoogleRunConfig) -> list[str]:
+    """The collectors this run reads; a ``ValueError`` for an unknown name or preset, or when none is left."""
     selected = parse_csv_list(config.collectors) or []
     if not selected:
-        selected = list(PRESETS.get(config.collector_preset or "core-security", DEFAULT_ORDER))
-    excluded = set(parse_csv_list(config.exclude) or [])
-    return [name for name in selected if name in REGISTRY and name not in excluded]
+        preset = config.collector_preset or "core-security"
+        if preset not in PRESETS:
+            raise ValueError(f"Unknown Google collector preset '{preset}'.")
+        selected = list(PRESETS[preset])
+    excluded = parse_csv_list(config.exclude) or []
+    unknown = [name for name in dict.fromkeys([*selected, *excluded]) if name not in REGISTRY]
+    if unknown:
+        raise ValueError(f"Unknown Google collector(s): {', '.join(unknown)}")
+    selected = [name for name in selected if name not in excluded]
+    if not selected:
+        raise ValueError("No Google collectors selected.")
+    return selected
+
+
+def _selection_or_none(config: GoogleRunConfig, ids: CustomerIds) -> list[str] | None:
+    """The selected collectors, or ``None`` after the refusal was printed."""
+    try:
+        return _selected_collectors(config)
+    except ValueError as exc:
+        print(json.dumps({"error": "invalid_collector_selection", "message": ids.text(str(exc))}, indent=2), file=sys.stderr)
+        return None
+
+
+def _run_folder_free(config: GoogleRunConfig, ids: CustomerIds) -> bool:
+    """Whether the named run folder is still unused, checked before sign-in; the refusal is logged."""
+    named = _output_config(config, ids)
+    if named.run_name is None or not os.path.lexists(named.out / f"{named.tenant_name}-{named.run_name}"):
+        return True
+    LOG.error("%s", RunOutputExistsError())
+    return False
+
+
+def _workspace_domain(domain: str | None) -> str | None:
+    """``--domain`` in the form the Directory lists it: lower case, ASCII, without a trailing dot."""
+    name = str(domain or "").strip().rstrip(".").lower()
+    try:
+        return name.encode("idna").decode("ascii") or None
+    except UnicodeError:
+        return name
+
+
+def workspace_domain_state(client: Any, domain: str | None) -> str:
+    """Whether the signed-in Workspace holds ``domain``: ``matched``, ``mismatch``, ``not_requested`` or ``unverified``.
+
+    ``unverified`` means that the Directory domains list could not be read in full, so nothing says which Workspace
+    the credentials belong to.
+    """
+    wanted = _workspace_domain(domain)
+    if wanted is None:
+        return "not_requested"
+    held = read_tenant_domains(client)
+    if held is None:
+        return "unverified"
+    return "matched" if wanted in held else "mismatch"
+
+
+WORKSPACE_MISMATCH_MESSAGE = (
+    "The signed-in Google Workspace does not hold the domain given with --domain, so nothing was collected. Check the "
+    "credentials, --subject, --token-cache and --domain, and use one token cache file for each customer."
+)
+WORKSPACE_UNVERIFIED_MESSAGE = (
+    "The Workspace identity is not verified: its Directory domains list could not be read in full, so --domain was not "
+    "checked against the signed-in Workspace."
+)
 
 
 def scopes_for_collectors(selected: list[str], *, auth_mode: str = "domain-delegation") -> tuple[str, ...]:
@@ -1067,7 +1133,8 @@ def _auth_config(config: GoogleRunConfig, selected: list[str]) -> GoogleAuthConf
     return GoogleAuthConfig(
         auth_mode=config.auth,
         scopes=scopes,
-        subject=config.subject,
+        # Only domain-wide delegation acts as --subject; an OAuth sign-in never uses or checks it.
+        subject=config.subject if config.auth == "domain-delegation" else None,
         service_account_key=config.service_account_key,
         oauth_client=config.oauth_client,
         token_cache=config.token_cache,
@@ -1086,11 +1153,13 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
     except WaiverFileError as exc:
         LOG.error("%s", ids.text(str(exc)))
         return 2
+    selected = _selection_or_none(config, ids)
+    if selected is None or not _run_folder_free(config, ids):
+        return 2
     dependency_status = google_dependency_status()
     if not dependency_status["available"]:
         print(json.dumps({"error": "missing_google_dependencies", **dependency_status}, indent=2), file=sys.stderr)
         return 2
-    selected = _selected_collectors(config)
     # A resolver that cannot be used stops the run before any sign-in or call, as a bad option would.
     doh_endpoint: str | None = None
     if "google_dns_posture" in selected:
@@ -1113,6 +1182,12 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         delegated=auth_config.supports_user_delegation,
         tenant_domain_read=tenant_domain_read_allowed(auth_config, credentials),
     )
+    # Before any collection: credentials for another customer's Workspace must not fill a bundle under this name.
+    with collect_customer_ids(ids):
+        domain_state = workspace_domain_state(client, config.domain)
+    if domain_state == "mismatch":
+        print(json.dumps({"error": "workspace_domain_mismatch", "message": WORKSPACE_MISMATCH_MESSAGE}, indent=2), file=sys.stderr)
+        return 2
     # One collector can disclose the ID of a customer another already mentioned in free text.
     # Buffer the runner's events and results in memory until all reads have supplied their IDs.
     events: list[tuple[str, str, dict[str, Any] | None]] = []
@@ -1160,7 +1235,7 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
     ids.learn([detail for _, _, detail in events])
 
     config = _output_config(config, ids)
-    writer = AuditWriter(config.out, tenant_name=config.tenant_name, run_name=config.run_name)
+    writer = AuditWriter(config.out, tenant_name=config.tenant_name, run_name=config.run_name, require_new_run=True)
     auth_context_path = writer.write_json_artifact(
         "auth-context.json", ids.scrub(build_google_auth_context_payload(config, auth_config)),
     )
@@ -1172,6 +1247,9 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
             "customer_id": bundle_customer_id(config.customer_id), "auth": safe_auth_summary(auth_config),
         }),
     )
+    if domain_state == "unverified":
+        LOG.warning("%s", WORKSPACE_UNVERIFIED_MESSAGE)
+        writer.log_event("run.notice", WORKSPACE_UNVERIFIED_MESSAGE, {"workspace_identity": domain_state})
     notices = []
     if doh_endpoint is not None:
         notice = ids.text(google_dns_notice(doh_endpoint))
@@ -1248,11 +1326,13 @@ def google_doctor(config: GoogleRunConfig | None = None) -> dict[str, Any]:
         "presets": sorted(PRESETS),
     }
     if config is not None:
-        selected = _selected_collectors(config)
+        selected = _selection_or_none(config, CustomerIds(config.customer_id))
+        if selected is None:
+            raise SystemExit(2)
         scopes = list(scopes_for_collectors(selected, auth_mode=config.auth))
         payload["auth"] = {
             "mode": config.auth,
-            "subject": config.subject,
+            "subject": config.subject if config.auth == "domain-delegation" else None,
             "scope_count": len(scopes),
             "scopes": scopes,
             "scopes_csv": ",".join(scopes),
@@ -1458,11 +1538,14 @@ def run_google_probe(config: GoogleRunConfig, *, command_line: list[str] | None 
     ids = CustomerIds(config.customer_id)
     if not _validate_google_labels(config.tenant_name, config.run_name, ids):
         return 2
+    selected = _selection_or_none(config, ids)
+    if selected is None or not _run_folder_free(config, ids):
+        return 2
     dependency_status = google_dependency_status()
-    selected = _selected_collectors(config)
     payload = google_doctor(config)
     auth_config = _auth_config(config, selected)
     exit_code = 2
+    domain_state = "not_requested"
     if dependency_status["available"]:
         try:
             with collect_customer_ids(ids):
@@ -1474,6 +1557,9 @@ def run_google_probe(config: GoogleRunConfig, *, command_line: list[str] | None 
                     delegated=auth_config.supports_user_delegation,
                     tenant_domain_read=tenant_domain_read_allowed(auth_config, credentials),
                 )
+                domain_state = workspace_domain_state(client, config.domain)
+                if domain_state == "mismatch":
+                    raise ValueError(WORKSPACE_MISMATCH_MESSAGE)
                 preflight_rows = build_google_preflight_rows(
                     client, selected, domain=config.domain, top=5 if config.top is None else max(1, min(config.top, 5)),
                 )
@@ -1512,7 +1598,10 @@ def run_google_probe(config: GoogleRunConfig, *, command_line: list[str] | None 
     )
     payload = ids.scrub(payload)
     config = _output_config(config, ids)
-    writer = AuditWriter(config.out, tenant_name=config.tenant_name, run_name=config.run_name)
+    writer = AuditWriter(config.out, tenant_name=config.tenant_name, run_name=config.run_name, require_new_run=True)
+    if domain_state == "unverified":
+        LOG.warning("%s", WORKSPACE_UNVERIFIED_MESSAGE)
+        writer.log_event("run.notice", WORKSPACE_UNVERIFIED_MESSAGE, {"workspace_identity": domain_state})
     _write_google_probe_bundle(
         writer=writer,
         config=config,
