@@ -56,8 +56,14 @@ def _oauth_credentials(client_id: str) -> Any:
 
 def test_a_token_cache_of_another_oauth_client_is_never_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("google_auth_oauthlib")
+    from google.auth.exceptions import TransportError
+    from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
 
+    def _offline(_self: Any, _request: Any) -> None:  # the token endpoint is never called
+        raise TransportError("connection refused")
+
+    monkeypatch.setattr(Credentials, "refresh", _offline)
     consents: list[str] = []
 
     def _flow(_cls: Any, path: str, _scopes: list[str]) -> Any:
@@ -257,7 +263,8 @@ def test_a_mode_dependent_rule_reads_the_values_of_the_nearest_parent() -> None:
 def test_a_list_rule_reads_the_section_of_the_nearest_parent() -> None:
     def _override(unit: str, enabled: bool) -> list[dict[str, Any]]:
         return [
-            _policy(unit, "gmail_rule_states", {"ruleStates": [{"ruleId": "o1", "enabled": enabled}]}),
+            _policy(unit, "gmail_rule_states", {"ruleStates": [
+                {"ruleId": "o1", "enabled": enabled}, {"ruleId": "l1", "enabled": True}]}),
             _policy(unit, "gmail_spam_override_lists", {"spamOverride": [{
                 "ruleId": "o1", "bypassSelectedSenders": True, "bypassSenderAllowlist": ["l1"]}]}),
         ]

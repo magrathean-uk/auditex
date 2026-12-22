@@ -28,7 +28,8 @@ import copy
 import json
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import Any, NamedTuple
 
 from .catalogue import section_semantics
@@ -66,7 +67,7 @@ class Units:
     explicit: dict[str, frozenset[tuple[str, str]]]
     inherits: bool = True
     unplaced: frozenset[str] = frozenset()
-    parents: dict[str, str | None] = field(default_factory=dict)  # the validated OU map: each OU's parent
+    parents: dict[str, str | None] = dataclass_field(default_factory=dict)  # the validated OU map: each OU's parent
 
 
 class _Placed(NamedTuple):
