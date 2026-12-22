@@ -13,7 +13,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 from ..graph import GraphClient, GraphError, graph_api_version, graph_url
-from .base import Collector, CollectorResult, _classify_graph_error
+from .base import (
+    Collector,
+    CollectorResult,
+    _classify_graph_error,
+    section_failure,
+)
 
 # Beta-only report (AuditLog.Read.All). Gated: when it is unavailable the
 # dormant-credential rule stays inert (signin_data_available=False).
@@ -96,6 +101,7 @@ class AppCredentialsCollector(Collector):
             "servicePrincipalCredentials": {"value": []},
         }
 
+        applications_start = len(coverage)
         applications = self._fetch_collection(
             client,
             "/applications",
@@ -103,6 +109,7 @@ class AppCredentialsCollector(Collector):
             coverage=coverage,
             log_event=log_event,
         )
+        service_principals_start = len(coverage)
         service_principals = self._fetch_collection(
             client,
             "/servicePrincipals",
@@ -164,8 +171,10 @@ class AppCredentialsCollector(Collector):
                 normalized["owners"] = owners
             service_principal_records.append(normalized)
 
-        payload["applicationCredentials"] = {"value": application_records}
-        payload["servicePrincipalCredentials"] = {"value": service_principal_records}
+        payload["applicationCredentials"] = {"value": application_records, **section_failure(coverage[applications_start])}
+        payload["servicePrincipalCredentials"] = {
+            "value": service_principal_records, **section_failure(coverage[service_principals_start]),
+        }
 
         coverage.extend(fanout.row(self.name) for fanout in fanouts.values() if fanout.attempted)
         partial = any(row.get("status") != "ok" for row in coverage)

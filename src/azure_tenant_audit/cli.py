@@ -86,6 +86,7 @@ from .offline_replay import (
 from .output import AuditWriter
 from .partner_domains import PartnerDomains, PartnerDomainsError, load_partner_domains
 from .presets import load_collector_presets
+from .private_io import make_private_dirs
 from .profiles import get_profile, profile_choices
 from .provider_runtime import ProviderFinalizePlan, write_provider_bundle
 from .rule_parameters import effective_rule_parameters
@@ -310,7 +311,6 @@ def build_parser() -> argparse.ArgumentParser:
         f"(else {DOH_ENDPOINT_ENV}, else {DEFAULT_DOH_ENDPOINT})."
     ))
     parser.add_argument("--exclude", default=None, help="Comma-separated collectors to skip.")
-    parser.add_argument("--include-exchange", action="store_true", help="Enable optional exchange collectors.")
     parser.add_argument(
         "--top",
         type=int,
@@ -854,7 +854,7 @@ def run_live(
         LOG.error("%s", exc)
         return 2
     out = Path(args.out).expanduser().resolve()
-    out.mkdir(parents=True, exist_ok=True)
+    make_private_dirs(out)
 
     try:
         config = CollectorConfig.from_path(Path(args.config))
@@ -1027,7 +1027,7 @@ def run_live(
             "collectors": selected,
             "top": run_cfg.top_items,
             "page_size": run_cfg.page_size,
-            "include_exchange": args.include_exchange,
+            "include_exchange": False,
             "mode": auth_mode,
             "auditor_profile": run_cfg.auditor_profile,
             "plane": run_cfg.plane,
@@ -1232,6 +1232,7 @@ def run_live(
         capability_rows=capability_rows,
         result_rows=result_rows,
         diagnostics=diagnostics,
+        coverage_rows=coverage_rows,
     )
     # Waivers are the last step build_findings would take; applying the rows read at the start of
     # the run keeps the file from being read a second time after the tenant calls.
@@ -1349,6 +1350,9 @@ def main(
     removed = removed_auth_flag(parsed_argv)
     if removed is not None:
         parser.error_prevalidated(f"{removed} was removed. {CERTIFICATE_WAY}.")
+    if "--include-exchange" in parsed_argv:
+        # The collector it added reads nothing; exchange_policy is the one that reads Exchange Online.
+        parser.error_prevalidated("--include-exchange was removed. Select Exchange with --collectors exchange_policy.")
     args = parse_guarded(parser, parsed_argv)
     args._command_line = ["azure-tenant-audit", *parsed_argv]
     if args.as_of is not None and not args.offline:

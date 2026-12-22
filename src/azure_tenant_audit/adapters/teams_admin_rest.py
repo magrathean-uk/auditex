@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import requests
 
+from ..graph import keep_authorization
 from .base import Adapter, AdapterMetadata
 
 TEAMS_ADMIN_SCOPE = "48ac35b8-9aa8-4d74-927d-1f4a14a0b239/.default"
@@ -198,7 +199,7 @@ def _read_attempt(url, token, deadline, max_bytes, state):
                 return
             response = requests.get(
                 url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-                timeout=min(30.0, remaining), allow_redirects=False, stream=True,
+                timeout=min(30.0, remaining), allow_redirects=False, stream=True, auth=keep_authorization,
             )
             state["response"] = response
             state["status"] = response.status_code

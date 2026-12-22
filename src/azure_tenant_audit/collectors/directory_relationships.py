@@ -8,7 +8,13 @@ from uuid import UUID
 
 from ..collection_gaps import REASON_FANOUT_LIMIT, REASON_OPERATOR_LIMIT, sampling
 from ..graph import GraphError
-from .base import Collector, CollectorResult, _classify_graph_error, context_limit
+from .base import (
+    Collector,
+    CollectorResult,
+    _classify_graph_error,
+    context_limit,
+    section_failure,
+)
 
 DIRECTORY_FANOUT_LIMIT = 100
 RELATIONSHIP_ROW_LIMIT = 5000
@@ -64,6 +70,8 @@ class DirectoryRelationshipsCollector(Collector):
         applications = fetch("relationshipApplications", "/applications", {
             "$select": "id,displayName,appId,signInAudience",
         }, parent_limit)
+        # Both sections are built from the two parent lists: without one of them neither is the full answer.
+        failure = next((marks for row in coverage if (marks := section_failure(row))), {})
         edges, observations = [], []
         for kind, parents in (("group", groups), ("application", applications)):
             collection = "groups" if kind == "group" else "applications"
@@ -89,5 +97,5 @@ class DirectoryRelationshipsCollector(Collector):
         partial = any(row["status"] != "ok" for row in coverage)
         return CollectorResult(name=self.name, status="partial" if partial else "ok", item_count=len(edges),
                                message="Directory relationship coverage is partial" if partial else "",
-                               payload={"directoryRelationships": {"value": edges},
-                                        "relationshipCoverage": {"value": observations}}, coverage=coverage)
+                               payload={"directoryRelationships": {"value": edges, **failure},
+                                        "relationshipCoverage": {"value": observations, **failure}}, coverage=coverage)
