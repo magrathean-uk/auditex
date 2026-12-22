@@ -57,10 +57,10 @@ def _aligned_rule(rule_id: str, snapshot: dict[str, Any], *collectors: str, find
         list(findings),
         normalized_snapshot=snapshot,
         coverage_ledger=_ledger(*collectors),
-        mappings={rule_id: {"nist_800_53": ["T.1"]}},
+        mappings={rule_id: {"cis_m365_v7": ["T.1"]}},
         breach_as_of=NOW,
     )
-    (control,) = alignment["frameworks"]["nist_800_53"]["controls"]
+    (control,) = alignment["frameworks"]["cis_m365_v7"]["controls"]
     (row,) = control["rule_statuses"]
     return row
 
