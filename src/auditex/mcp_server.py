@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import inspect
 import json
+import re
 import sys
 import unicodedata
 from functools import wraps
@@ -491,30 +492,44 @@ def build_response_command(
 
 # MCP clients cap a tool result at tens of kilobytes; a summary over this size drops its heaviest sections (R025).
 SUMMARY_RESPONSE_BUDGET_BYTES = 48_000
-# Sections a size-capped summary may drop, and the tool that reads each one in full (None: no tool does).
+# Sections a size-capped summary may drop, and the tool that returns each one in full (None: no tool does, and the
+# entry names the bundle artifact to read locally instead).
 _SUMMARY_DROPPABLE_SECTIONS: dict[str, str | None] = {
-    "report_pack": "auditex_report_analyze",
-    "findings": "auditex_proof_table",
-    "action_plan": "auditex_report_analyze",
+    "report_pack": None,
+    "findings": "auditex_report_preview",
+    "action_plan": "auditex_report_preview",
     "api_inventory": "auditex_api_inventory",
-    "ai_context": "auditex_report_preview",
-    "audit_plan": "auditex_enterprise_handoff",
-    "coverage_ledger": "auditex_enterprise_handoff",
-    "capability_matrix": "auditex_permissions_ledger",
+    "ai_context": None,
+    "audit_plan": None,
+    "coverage_ledger": None,
+    "capability_matrix": None,
     "blockers": "auditex_list_blockers",
-    # No MCP tool returns diagnostics.json; its entry names the bundle artifact to read locally instead.
     "diagnostics": None,
-    "validation": "auditex_enterprise_handoff",
-    "data_handling": "auditex_enterprise_handoff",
-    "live_readiness": "auditex_enterprise_handoff",
-    "toolchain_readiness": "auditex_enterprise_handoff",
-    "auth_context": "auditex_enterprise_handoff",
-    "summary_md": "auditex_report_preview",
-    "report_pack_citation_summary": "auditex_report_analyze",
+    "validation": None,
+    "data_handling": None,
+    "live_readiness": None,
+    "toolchain_readiness": None,
+    "auth_context": None,
+    "summary_md": None,
+    "report_pack_citation_summary": None,
 }
 
 # The bundle artifact a dropped section with no MCP reader is read from locally.
-_SUMMARY_LOCAL_ARTIFACTS = {"diagnostics": "diagnostics.json"}
+_SUMMARY_LOCAL_ARTIFACTS = {
+    "report_pack": "reports/report-pack.json",
+    "ai_context": "ai_context.json",
+    "audit_plan": "audit-plan.json",
+    "coverage_ledger": "normalized/coverage_ledger.json",
+    "capability_matrix": "capability-matrix.json",
+    "diagnostics": "diagnostics.json",
+    "validation": "validation.json",
+    "data_handling": "data-handling.json",
+    "live_readiness": "live-readiness.json",
+    "toolchain_readiness": "toolchain-readiness.json",
+    "auth_context": "auth-context.json",
+    "summary_md": "summary.md",
+    "report_pack_citation_summary": "reports/report-pack.json",
+}
 
 
 _MANIFEST_ARTIFACTS = "manifest.artifacts"
@@ -528,7 +543,7 @@ def _cap_summary(result: dict[str, Any], budget: int = SUMMARY_RESPONSE_BUDGET_B
     """Drop the largest droppable sections until the summary fits ``budget``; each is listed in ``omitted_sections``.
 
     Identity, the summary, validation status, coverage gaps, the scorecard and citations always stay. A section that
-    is dropped keeps its path, its size and item count, and the tool that reads it in full.
+    is dropped keeps its path, its size and item count, and the tool or bundle artifact that holds it in full.
     """
     if _json_size(result) <= budget:
         return result
@@ -1033,6 +1048,30 @@ def enterprise_handoff(run_dir: str) -> dict[str, Any]:
     return result
 
 
+_INTEGRITY_STATUSES = frozenset({"verified", "mismatch", "invalid", "absent"})
+_FINALIZED_UNDER = "The run was finalized under contract "
+_DATED_CONTRACT = re.compile(
+    _FINALIZED_UNDER + r"\d{4}-\d{2}-\d{2}, which writes bundle-hashes\.json, but the pack carries no copy of it\."
+)
+
+
+def _own_pack_messages(result: dict[str, Any]) -> dict[str, Any]:
+    """The verification with no pack text inside an issue's ``message``, which reads as Auditex's own sentence: an
+    integrity status or contract version Auditex never writes is called unrecognised instead of being quoted."""
+    status = result.get("source_integrity_status")
+    issues = []
+    for issue in result.get("issues") or []:
+        message = str(issue.get("message") or "")
+        if issue.get("code") == "source_integrity_status_inconsistent" and status and status not in _INTEGRITY_STATUSES:
+            issue = {**issue, "message": "The pack carries bundle-hashes.json but its manifest gives the run's integrity as "
+                                         "an unrecognised value, not verified."}
+        elif message.startswith(_FINALIZED_UNDER) and not _DATED_CONTRACT.fullmatch(message):
+            issue = {**issue, "message": "The run was finalized under an unrecognised contract version, and the pack "
+                                         "carries no copy of bundle-hashes.json."}
+        issues.append(issue)
+    return {**result, "issues": issues}
+
+
 def verify_customer_pack(
     pack_dir: str,
     expect_manifest_sha256: str | None = None,
@@ -1041,11 +1080,11 @@ def verify_customer_pack(
     from .reporting import verify_enterprise_handoff_pack
 
     return redact_payload(
-        verify_enterprise_handoff_pack(
+        _own_pack_messages(verify_enterprise_handoff_pack(
             pack_dir,
             expect_manifest_sha256=expect_manifest_sha256,
             expect_checksums_sha256=expect_checksums_sha256,
-        ),
+        )),
         paths=[pack_dir],
         profile=PROFILE_SHAREABLE,
     )

@@ -155,7 +155,7 @@ def shape_text(text: str) -> str:
 # byte outside the unreserved characters and ``/`` percent-encoded. That form decodes to the exact pointer, and carries
 # no special token or hidden character. Every other pointer passes through unchanged.
 _POINTER_KEYS = frozenset({"json_pointer"})
-_JSON_POINTER = re.compile(r"(?:/(?:[^~]|~[01])*)*")
+_JSON_POINTER = re.compile(r"(?:/(?:[^~/]|~[01])*)*")
 _FRAGMENT_SAFE = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
 
 
@@ -212,8 +212,24 @@ _TOP_FINDINGS = "/risk/top_open_findings/**"
 _DIFF = ("/changes/**", "/drift_summary/**", "/finding_delta/**", "/left_run" + _TOP_FINDINGS, "/right_run" + _TOP_FINDINGS)
 # A breach signal's finding ids name tenant objects (``mailbox_forwarding:<account>:<rule>``); its id, status, reason
 # and limits are Auditex's own codes.
-_SUMMARY = ("/action_plan/*/id", "/action_plan/*/title", "/metadata" + _TOP_FINDINGS,
-            "/breach_sweep/signals/*/finding_ids/*", "/breach_sweep/signals/*/supporting_finding_ids/*")
+_SWEEP_IDS = ("/breach_sweep/signals/*/finding_ids/*", "/breach_sweep/signals/*/supporting_finding_ids/*")
+# A finding as the run stores it. A small run keeps its findings and, in an older bundle, its report pack in the summary.
+_FINDING_EVIDENCE = ("/description", "/evidence/**", "/returned_value/**", "/evidence_refs/*/record_key")
+# The report pack's own copies of finding text; its statuses, severities, counts and rule ids are Auditex's own. The
+# first group covers the rows of ``findings``, ``proof_table``, ``action_plan``, ``next_actions`` and ``citations``.
+_REPORT_PACK = (
+    "/*/*/id", "/*/*/title", "/*/*/finding_id", "/*/*/record_key", "/*/*/affected_objects/*",
+    "/*/*/blast_radius/affected_objects/*", *("/findings/*" + path for path in _FINDING_EVIDENCE),
+    "/findings/*/proof/record_keys/*", "/summary" + _TOP_FINDINGS, "/executive_summary/top_findings/**",
+    "/reviewer_index/prove_this/*/finding_id", "/reviewer_index/prove_this/*/title",
+    "/reviewer_index/prove_this/*/record_key", "/reviewer_index/known_limits/*/finding_ids/*", "/attack_paths/**",
+    "/control_simulator/actions/*/id", "/control_simulator/actions/*/title", "/report_qa/unsupported_claims/*",
+    "/report_qa/low_confidence_findings/*", "/baseline_alignment/frameworks/*/controls/*/finding_ids/*",
+    "/baseline_alignment/unmapped_findings/finding_ids/*", "/public_footprint/domains/**", *_SWEEP_IDS,
+)
+_SUMMARY = ("/action_plan/*/id", "/action_plan/*/title", "/metadata" + _TOP_FINDINGS, *_SWEEP_IDS,
+            "/findings/*/id", "/findings/*/title", "/findings/*/affected_objects/*",
+            *("/findings/*" + path for path in _FINDING_EVIDENCE), *("/report_pack" + path for path in _REPORT_PACK))
 # An external check as normalised (its IDs and title come from the export), and where comparison output repeats it.
 # Its evidence pointers point into the export along the export's own keys, so they carry export text too: marked, never
 # clipped (a client resolves them).
@@ -245,6 +261,15 @@ TENANT_TEXT_PATHS: dict[str, tuple[str, ...]] = {
     ),
     "auditex_report_analyze": ("/control_simulator/actions/*/id", "/control_simulator/actions/*/title"),
     "auditex_report_preview": ("/content",),
+    # A pack may have been edited by whoever sent it, so every value copied from its files is marked. Its proof rows'
+    # ``json_pointer`` is unchecked text, not a pointer to resolve: ``/**`` fences it like any other string.
+    "auditex_verify_customer_pack": (
+        "/source_integrity_status", "/transformed_source_artifacts/*",
+        *("/issues/*" + path for path in (
+            "/source", "/sources/*", "/path", "/source_path", "/artifact_path", "/record_key", "/json_pointer/**",
+            "/kind/**", "/finding_id/**", "/findings/**", "/expected/**", "/actual/**",
+        )),
+    ),
 }
 # F-D: the sentence every tool that reads a run or file adds to its description, and the server's instructions.
 TENANT_DATA_SENTENCE = (
@@ -504,10 +529,26 @@ def _verdict_key(key: Any) -> bool:
     return isinstance(key, str) and (key in _VERDICT_KEYS or key.endswith(_VERDICT_SUFFIXES))
 
 
+# The two comparison sections that are tenant text as a whole, although their direct numbers are Auditex's own counts.
+_COMPARISON_SECTIONS = ("/drift_summary/**", "/finding_delta/**")
+
+
+def _own_count(pointer: str, value: Any, patterns: tuple[str, ...]) -> bool:
+    """Whether ``value`` is a number or boolean directly in a comparison section (``not_reassessed_count``). Anything
+    deeper is a row or record, and anything under ``/changes`` is tenant data even when a key has the same name."""
+    if not isinstance(value, (bool, int, float)):
+        return False
+    matched = [pattern for pattern in patterns if pointer_matches(pointer, pattern)]
+    return bool(matched) and all(
+        pattern.endswith(_COMPARISON_SECTIONS) and len(_parts(pointer)) == len(_parts(pattern)) for pattern in matched
+    )
+
+
 def _verdict_block(tool: str, result: dict[str, Any], budget: int) -> dict[str, Any]:
     """The authoritative verdicts, statuses and counts of a result, bounded to a quarter of the budget."""
     patterns = TENANT_TEXT_PATHS.get(tool, ())
     found: dict[str, list[Any]] = {}
+    withheld: dict[str, list[Any]] = {}
 
     def walk(node: Any, tokens: tuple[Any, ...], protected: bool) -> None:
         if isinstance(node, dict):
@@ -517,12 +558,16 @@ def _verdict_block(tool: str, result: dict[str, Any], budget: int) -> dict[str, 
             for index, item in enumerate(node):
                 walk(item, (*tokens, index), protected)
         elif len(tokens) > 1 and (protected or _verdict_key(tokens[-1])):
-            if patterns and holds_tenant_text(_pointer(tokens), patterns):
+            starred = "".join("/*" if isinstance(t, int) else "/" + _escape(t) for t in tokens)
+            pointer = _pointer(tokens)
+            if patterns and holds_tenant_text(pointer, patterns) and not _own_count(pointer, node, patterns):
+                if _verdict_key(tokens[-1]):  # tenant data under a verdict's name: counted as left out, never shown
+                    withheld.setdefault(starred, []).append(node)
                 return
             shown = node
             if isinstance(node, str) and len(node) > _VERDICT_TEXT_CHARS:
                 shown = f"{node[:_VERDICT_TEXT_CHARS]}…<{len(node) - _VERDICT_TEXT_CHARS} chars omitted>"
-            found.setdefault("".join("/*" if isinstance(t, int) else "/" + _escape(t) for t in tokens), []).append(shown)
+            found.setdefault(starred, []).append(shown)
 
     for key, value in result.items():
         if key not in {"result_truncated", "result_verdicts", "tenant_text_paths", "tenant_text_note"}:
@@ -530,6 +575,12 @@ def _verdict_block(tool: str, result: dict[str, Any], budget: int) -> dict[str, 
     block: dict[str, Any] = {}
     omitted: dict[str, dict[str, int]] = {}
     limit = max(budget // 4, 1_024)
+
+    def leave_out(pointer: str, entry: Any) -> None:
+        field = omitted.setdefault("/" + pointer.split("/")[1], {"pointers": 0, "bytes": 0})
+        field["pointers"] += 1
+        field["bytes"] += _flat({pointer: entry}) - 2
+
     for pointer, values in found.items():
         if "/*" not in pointer and len(values) == 1:
             entry: Any = values[0]
@@ -544,11 +595,11 @@ def _verdict_block(tool: str, result: dict[str, Any], budget: int) -> dict[str, 
         if _size({**block, pointer: entry}) > limit:
             # Never dropped silently: each top-level field names how many of its pointers, and how many bytes of
             # them (compact JSON), the block leaves out.
-            field = omitted.setdefault("/" + pointer.split("/")[1], {"pointers": 0, "bytes": 0})
-            field["pointers"] += 1
-            field["bytes"] += _flat({pointer: entry}) - 2
+            leave_out(pointer, entry)
             continue
         block[pointer] = entry
+    for pointer, values in withheld.items():
+        leave_out(pointer, values)
     if omitted:
         block["<omitted>"] = omitted
     return block

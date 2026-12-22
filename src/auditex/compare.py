@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from azure_tenant_audit.baselines import (
+    _findings_unevaluated_rules,
     rule_inputs_gap,
     rule_judged_on_inputs,
     unmet_rule_collectors,
@@ -530,12 +531,21 @@ def google_reassessment_gap(
     return None
 
 
+def unevaluated_rules(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """Rule id -> why the run could not judge it, from the run's own ``google.evidence_unknown`` findings.
+
+    An accepted or closed one counts too: accepting that a field is missing does not bring the evidence back.
+    """
+    return _findings_unevaluated_rules([{**row, "status": "open"} for row in rows])
+
+
 def reassessment_gap(
     finding: dict[str, Any],
     coverage: dict[str, dict[str, Any]],
     snapshot: Mapping[str, Any] | None = None,
     *,
     parameters: tuple[Mapping[str, Any] | None, Mapping[str, Any] | None] | None = None,
+    unevaluated: Mapping[str, str] | None = None,
 ) -> str | None:
     """Why a finding that is gone from a later run cannot be called resolved, or ``None``.
 
@@ -548,7 +558,8 @@ def reassessment_gap(
     is the later run's normalized sections; without it, a rule that has an input check is not
     reassessed. ``parameters`` is the (baseline, later) pair of ``rule_parameters`` the two runs
     recorded: a rule judged with a larger window in the later run, or whose window one of the runs did
-    not record, cannot be called resolved.
+    not record, cannot be called resolved. ``unevaluated`` is ``unevaluated_rules`` of the later run: a rule whose
+    field Google did not return there was not judged for every object.
     """
     collector = str(finding.get("collector") or "")
     if not collector:
@@ -578,6 +589,8 @@ def reassessment_gap(
         google_gap = google_reassessment_gap(rule_id, coverage, snapshot)
         if google_gap:
             return google_gap
+    if unevaluated and rule_id in unevaluated:
+        return f"rule_inputs:{unevaluated[rule_id]}"
     if parameters is not None:
         return rule_parameter_gap(rule_id, parameters[0], parameters[1])
     return None
@@ -651,6 +664,7 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
     right_sections = NormalizedSections(right_bundle) if right_bundle else None
     left_coverage = left_bundle.collector_coverage() if left_bundle else {}
     left_sections = NormalizedSections(left_bundle) if left_bundle else None
+    right_unevaluated = unevaluated_rules(right_rows)
     left = {_finding_key(row): row for row in left_rows}
     right = {_finding_key(row): row for row in right_rows}
 
@@ -681,7 +695,9 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
     resolved: list[dict[str, Any]] = []
     not_reassessed: list[dict[str, Any]] = []
     for key in sorted(set(left) - set(right)):
-        gap = unverified or reassessment_gap(left[key], right_coverage, right_sections, parameters=parameters)
+        gap = unverified or reassessment_gap(
+            left[key], right_coverage, right_sections, parameters=parameters, unevaluated=right_unevaluated
+        )
         if gap is None:
             resolved.append(_summary(left[key]))
         else:

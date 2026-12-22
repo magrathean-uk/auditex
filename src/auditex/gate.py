@@ -67,6 +67,7 @@ from .compare import (
     compare_customer_ids,
     reassessment_gap,
     require_same_tenant_runs,
+    unevaluated_rules,
 )
 from .google_workspace.customer_id import CustomerIds
 from .run_bundle import RunBundle
@@ -733,10 +734,13 @@ def gate_drift(
     persisting_keys = [key for key in current_index if key in baseline_index]
     resolved_keys: list[str] = []
     not_reassessed: list[dict[str, object]] = []
+    unevaluated = unevaluated_rules(current_rows)
     for key in baseline_index:
         if key in current_index:
             continue
-        reason = reassessment_gap(baseline_index[key], current_collectors, current_sections, parameters=parameters)
+        reason = reassessment_gap(
+            baseline_index[key], current_collectors, current_sections, parameters=parameters, unevaluated=unevaluated
+        )
         if reason is None:
             resolved_keys.append(key)
         else:
@@ -745,6 +749,7 @@ def gate_drift(
     new_above_threshold: list[dict[str, object]] = []
     new_accepted: list[dict[str, object]] = []
     reactivated_above_threshold: list[dict[str, object]] = []
+    worsened_above_threshold: list[str] = []
     state_transitions: list[dict[str, object]] = []
     for key in new_keys:
         row = current_index[key]
@@ -772,6 +777,11 @@ def gate_drift(
                     "to_status": to_status,
                 }
             )
+        before, after = _severity(baseline_row), _severity(current_row)
+        if _status_class(current_row) == "open" and SEVERITY_RANKS.get(after, 0) >= max(
+            threshold_rank, SEVERITY_RANKS.get(before, 0) + 1
+        ):
+            worsened_above_threshold.append(f"{current_row.get('id') or key} {before} -> {after}")
         if _status_class(baseline_row) == "accepted" and _status_class(current_row) != "accepted":
             # A waiver that lapsed is reported below with the other stale acceptances, not as a reactivation.
             if SEVERITY_RANKS.get(_severity(current_row), 0) >= threshold_rank and not _is_expired_claim(current_row):
@@ -784,6 +794,11 @@ def gate_drift(
                     }
                 )
 
+    if worsened_above_threshold:
+        warnings.append(
+            f"{len(worsened_above_threshold)} finding(s) present in both runs rose in severity to or above the threshold, "
+            f"which fails the gate: {', '.join(worsened_above_threshold)}"
+        )
     accepted_summary = accepted_risk_summary(current_rows)
     warnings.extend(accepted_summary["warnings"])
     # Accepted or closed on a waiver that has expired: open again, whichever status value claims it.
@@ -797,7 +812,9 @@ def gate_drift(
         if _is_expired_claim(row) and SEVERITY_RANKS.get(_severity(row), 0) >= threshold_rank
     ]
 
-    passed = not (new_above_threshold or reactivated_above_threshold or stale_accepted_above_threshold)
+    passed = not (
+        new_above_threshold or reactivated_above_threshold or stale_accepted_above_threshold or worsened_above_threshold
+    )
     return ids.scrub_legacy_output({
         "pass": passed,
         "status": "pass" if passed else "fail",

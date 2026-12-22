@@ -363,7 +363,7 @@ def test_build_probe_command_uses_mode_surface_and_lab_guard(monkeypatch: pytest
         since="2026-04-01T00:00:00Z",
         until="2026-04-02T00:00:00Z",
     ))
-    assert command[:3] == [command[0], "-m", "auditex"]
+    assert command[:4] == [command[0], "-P", "-m", "auditex"]
     assert "probe" in command
     assert "live" in command
     assert "--mode" in command
@@ -427,7 +427,7 @@ def test_build_google_command_uses_workspace_path() -> None:
         top=500,
     )
 
-    assert command[:4] == [command[0], "-m", "auditex", "google"]
+    assert command[:5] == [command[0], "-P", "-m", "auditex", "google"]
     assert "run" in command
     assert command[command.index("--domain") + 1] == "example.com"
     assert command[command.index("--service-account-key") + 1] == "/creds/key.json"
@@ -516,7 +516,7 @@ def test_build_response_command_uses_guarded_namespace(monkeypatch: pytest.Monke
         target="user@contoso.com",
         intent="triage mail flow",
     )
-    assert command[:3] == [command[0], "-m", "auditex"]
+    assert command[:4] == [command[0], "-P", "-m", "auditex"]
     assert "response" in command
     assert "run" in command
     assert "--action" in command
