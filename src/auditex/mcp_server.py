@@ -1427,7 +1427,7 @@ def tool_handlers() -> dict[str, Any]:
         collectors: str = "",
         exclude: str = "",
         top: int | None = None,
-        page_size: int = 100,
+        page_size: int | None = None,
         since: str = "",
         until: str = "",
         run_name: str = "",

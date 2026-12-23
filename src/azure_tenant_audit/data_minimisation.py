@@ -56,7 +56,8 @@ from .google_policy_schema import (
 )
 
 VACATION_TEXT_FIELDS = ("responseSubject", "responseBodyPlainText", "responseBodyHtml")
-SEND_AS_TEXT_FIELDS = ("signature",)
+# The signature, and the server and login name of an external mail account.
+SEND_AS_TEXT_FIELDS = ("signature", "smtpMsa")
 AUTO_REPLY_TEXT_FIELDS = ("internalReplyMessage", "externalReplyMessage")
 # Graph messageRule predicates holding words the owner chose (arrays of strings).
 RULE_CONDITION_WORD_FIELDS = (

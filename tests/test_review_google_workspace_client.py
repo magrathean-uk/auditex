@@ -100,13 +100,12 @@ def test_r058_collector_records_a_failed_later_page_as_partial_not_empty() -> No
 
 
 def test_r058_single_call_reads_are_retried(_no_backoff_sleep: list[float]) -> None:
-    outcomes = [_HttpError(429), {"aliases": [{"alias": "a@example.com"}]}]
-    aliases = type("Aliases", (), {"list": lambda self, **_k: _Request(outcomes.pop(0))})()
-    users = type("Users", (), {"aliases": lambda self: aliases})()
+    outcomes = [_HttpError(429), {"items": [{"clientId": "app-1"}]}]
+    tokens = type("Tokens", (), {"list": lambda self, **_k: _Request(outcomes.pop(0))})()
     client = GoogleWorkspaceClient(credentials=None)
     assert client._services is not None
-    client._services[("admin", "directory_v1")] = type("Dir", (), {"users": lambda self: users})()
-    assert client.list_user_aliases("u1@example.com") == [{"alias": "a@example.com"}]
+    client._services[("admin", "directory_v1")] = type("Dir", (), {"tokens": lambda self: tokens})()
+    assert client.list_user_tokens("u1@example.com") == [{"clientId": "app-1"}]
     assert len(_no_backoff_sleep) == 1
 
 
@@ -179,7 +178,7 @@ def test_r055_clean_settings_reads_leave_only_the_oauth_delegates_gap() -> None:
     result = GoogleGmailSettingsCollector().run({"client": client, "users": []})
     # No read failed; the one gap is delegates, which an OAuth sign-in cannot list (repair round 2).
     assert [(row["name"], row["status"], row.get("error_class")) for row in result.coverage] == [
-        ("mailboxSettings:me", "partial", "subject_scope")
+        ("users", "ok", None), ("mailboxSettings:me", "partial", "subject_scope")
     ]
 
 
@@ -232,6 +231,7 @@ def _drive_client(files: list[dict[str, Any]], permissions: Any, calls: list[dic
     client = GoogleWorkspaceClient(credentials=None)
     assert client._services is not None
     client._services[("drive", "v3")] = drive
+    client._services[("drive", "v3", "https://www.googleapis.com/auth/drive.readonly")] = drive
     return client
 
 
@@ -427,7 +427,8 @@ def test_a_certificate_that_does_not_verify_is_not_retried() -> None:
         assert google_client.classify_google_error(fault)[0] == "client_error"
 
 
-def test_a_large_page_size_stays_within_what_each_list_takes() -> None:
+@pytest.mark.parametrize("page_size", [None, 5000])
+def test_each_list_asks_for_the_largest_page_it_takes(page_size: int | None) -> None:
     asked: dict[str, int] = {}
 
     class _Resource:
@@ -441,9 +442,10 @@ def test_a_large_page_size_stays_within_what_each_list_takes() -> None:
             asked[self.name] = kwargs.get("maxResults") or kwargs.get("pageSize")
             return _Request({})
 
-    client = GoogleWorkspaceClient(credentials=None, page_size=5000)
+    client = GoogleWorkspaceClient(credentials=None, page_size=page_size)
     assert client._services is not None
-    for api in (("admin", "directory_v1"), ("admin", "reports_v1"), ("drive", "v3"), ("calendar", "v3")):
+    for api in (("admin", "directory_v1"), ("admin", "reports_v1"), ("drive", "v3"), ("calendar", "v3"),
+                ("drive", "v3", "https://www.googleapis.com/auth/drive.readonly")):
         client._services[api] = _Resource()
     for resource in ("users", "groups", "roles", "roleAssignments"):
         client.list_directory(resource)
@@ -1260,18 +1262,14 @@ def test_live_fix_6_b1b_reviewer_scenario_a_numeric_cursor_is_a_partial_users_re
 
 
 def _directory_client(answer: Any) -> GoogleWorkspaceClient:
-    """A client whose orgunits.list, users.aliases.list and tokens.list each answer ``answer``."""
+    """A client whose orgunits.list and tokens.list each answer ``answer``."""
 
     class _Lister:
         def list(self, **_kwargs: Any) -> _Request:
             return _Request(answer)
 
-    class _Users:
-        def aliases(self) -> _Lister:
-            return _Lister()
-
     service = type("Dir", (), {
-        "orgunits": lambda self: _Lister(), "users": lambda self: _Users(), "tokens": lambda self: _Lister(),
+        "orgunits": lambda self: _Lister(), "tokens": lambda self: _Lister(),
     })()
     client = GoogleWorkspaceClient(credentials=None)
     assert client._services is not None
@@ -1281,7 +1279,6 @@ def _directory_client(answer: Any) -> GoogleWorkspaceClient:
 
 _SINGLE_CALL_READS = [
     ("organizationUnits", lambda client: client.list_directory("orgUnits")),
-    ("aliases", lambda client: client.list_user_aliases("ada@example.com")),
     ("items", lambda client: client.list_user_tokens("ada@example.com")),
 ]
 
@@ -1337,27 +1334,22 @@ def test_live_fix_6_b1c_an_answer_that_is_not_an_object_fails_the_read(field: st
 
 @pytest.mark.parametrize(("name", "answer"), [
     ("orgUnits", {"organizationUnits": False}),
-    ("aliases:ada@example.com", {"aliases": {}}),
     ("oauthGrants:ada@example.com", {"items": 0}),
 ])
 def test_live_fix_6_b1c_reviewer_scenario_the_collector_records_the_gap(name: str, answer: dict[str, Any]) -> None:
-    good = {"organizationUnits": [{"orgUnitId": "id:root01", "orgUnitPath": "/"}],
-            "aliases": [], "items": []}
+    good = {"organizationUnits": [{"orgUnitId": "id:root01", "orgUnitPath": "/"}], "items": []}
 
     class _Lister:
         def __init__(self, field: str) -> None:
             self.field = field
 
         def list(self, **_kwargs: Any) -> _Request:
-            wanted = {"orgUnits": "organizationUnits", "aliases": "aliases", "oauthGrants": "items"}[name.split(":")[0]]
+            wanted = {"orgUnits": "organizationUnits", "oauthGrants": "items"}[name.split(":")[0]]
             return _Request(answer if self.field == wanted else {self.field: good[self.field]})
 
     class _Users:
         def list(self, **_kwargs: Any) -> _Request:
             return _Request({"users": [{"id": "u100", "primaryEmail": "ada@example.com"}]})
-
-        def aliases(self) -> _Lister:
-            return _Lister("aliases")
 
     class _Empty:
         def list(self, **_kwargs: Any) -> _Request:

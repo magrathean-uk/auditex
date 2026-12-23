@@ -412,7 +412,8 @@ def _add_google_selection_args(parser: argparse.ArgumentParser) -> None:
             "A list cut by this limit is recorded as a coverage gap and the run is partial."
         ),
     )
-    parser.add_argument("--page-size", type=_google_page_size, default=100)
+    parser.add_argument("--page-size", type=_google_page_size, default=None,
+                        help="Rows asked for in one page (default: the most each Google list takes).")
     parser.add_argument("--since", default=None)
     parser.add_argument("--until", default=None)
 
@@ -425,6 +426,16 @@ def _google_page_size(value: str) -> int:
     if size < 1:
         raise argparse.ArgumentTypeError("page size must be at least 1")
     return size
+
+
+def _google_user_limit(value: str) -> int:
+    try:
+        limit = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number") from exc
+    if limit < 1:
+        raise argparse.ArgumentTypeError("the user limit must be at least 1")
+    return limit
 
 
 def _add_google_run_args(parser: argparse.ArgumentParser, *, offline: bool = True) -> None:
@@ -500,6 +511,9 @@ def _build_google_parser() -> argparse.ArgumentParser:
     run.add_argument("--doh-endpoint", default=None, metavar="URL", help=(
         "DNS-over-HTTPS resolver for google_dns_posture, a plain https:// URL "
         "(else AUDITEX_DOH_ENDPOINT, else https://cloudflare-dns.com/dns-query)."))
+    run.add_argument("--oauth-user-limit", type=_google_user_limit, default=None, metavar="N", help=(
+        "Read the OAuth grants of at most N users, administrators and active users first (default 20000). The read "
+        "takes one call per user; users left out are recorded as a coverage gap. --top does not change this limit."))
     run.add_argument("--as-of", type=parse_as_of, default=None, metavar="YYYY-MM-DD", help=AS_OF_HELP)
     return parser
 
@@ -520,7 +534,8 @@ def _google_config_from_args(args: argparse.Namespace) -> GoogleRunConfig:
         collectors=getattr(args, "collectors", None),
         exclude=getattr(args, "exclude", None),
         top=getattr(args, "top", None),
-        page_size=getattr(args, "page_size", 100),
+        page_size=getattr(args, "page_size", None),
+        oauth_user_limit=getattr(args, "oauth_user_limit", None),
         since=getattr(args, "since", None),
         until=getattr(args, "until", None),
         offline=getattr(args, "offline", False),

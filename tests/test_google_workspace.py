@@ -645,29 +645,28 @@ def test_google_directory_collector_keeps_group_member_errors() -> None:
     ]
 
 
-def test_google_directory_collector_keeps_alias_errors() -> None:
+def test_google_directory_collector_takes_the_aliases_from_the_users_list() -> None:
     from auditex.google_workspace.collectors import GoogleDirectoryCollector
 
     class _FakeClient:
         def list_directory(self, resource: str, **_kwargs):
             if resource == "users":
-                return [{"id": "u-1", "primaryEmail": "user@example.com"}]
+                return [{
+                    "id": "u-1", "primaryEmail": "user@example.com", "aliases": ["sales@example.com"],
+                    "nonEditableAliases": ["user@example.com.test-google-a.com"],
+                }]
             return []
 
         def list_user_aliases(self, user_key: str, **_kwargs):
-            raise RuntimeError(f"403 alias denied for {user_key}")
+            raise AssertionError(f"a call for {user_key}")
 
     result = GoogleDirectoryCollector().run({"client": _FakeClient(), "top": 10, "domain": "example.com"})
 
-    assert result.status == "partial"
-    assert result.payload["aliases"]["value"] == []
-    assert result.payload["aliasesErrors"]["value"] == [
-        {
-            "userKey": "user@example.com",
-            "error_class": "client_error",
-            "error": "403 alias denied for user@example.com",
-        }
-    ]
+    assert result.status == "ok"
+    owner = {"userKey": "user@example.com", "id": "u-1", "primaryEmail": "user@example.com"}
+    assert result.payload["aliases"]["value"] == [
+        {**owner, "alias": "sales@example.com"}, {**owner, "alias": "user@example.com.test-google-a.com"}]
+    assert not [row for row in result.coverage if row["name"].startswith("aliases")]
 
 
 def test_google_directory_collector_keeps_oauth_grant_errors() -> None:
@@ -714,10 +713,6 @@ def test_google_collector_top_zero_means_unbounded_collection() -> None:
             self.top_values.append(kwargs.get("top"))
             return [{"id": "u-1", "email": "user@example.com"}]
 
-        def list_user_aliases(self, _user_key: str, **kwargs):
-            self.top_values.append(kwargs.get("top"))
-            return []
-
         def list_user_tokens(self, _user_key: str, **kwargs):
             self.top_values.append(kwargs.get("top"))
             return []
@@ -750,14 +745,14 @@ def test_google_capability_rows_include_scopes_and_endpoint_failures() -> None:
     by_collector = {row["collector"]: row for row in rows}
     assert "https://www.googleapis.com/auth/admin.directory.user.readonly" in by_collector["google_directory"]["required_permissions"]
     assert "https://www.googleapis.com/auth/drive.metadata.readonly" in by_collector["google_drive_posture"]["required_permissions"]
-    assert "https://www.googleapis.com/auth/drive.readonly" in by_collector["google_drive_posture"]["required_permissions"]
+    # The scope that can read file contents serves the shared drive list alone, so no other Drive read lacks it.
+    assert "https://www.googleapis.com/auth/drive.readonly" not in by_collector["google_drive_posture"]["required_permissions"]
     assert by_collector["google_directory"]["status"] == "supported"
     assert by_collector["google_drive_posture"]["status"] == "blocked_by_scope"
     assert by_collector["google_drive_posture"]["blocker_kind"] == "auth_scope"
     assert by_collector["google_drive_posture"]["next_step"]
     assert by_collector["google_drive_posture"]["missing_permissions"] == [
         "https://www.googleapis.com/auth/drive.metadata.readonly",
-        "https://www.googleapis.com/auth/drive.readonly",
     ]
 
 
@@ -2602,7 +2597,7 @@ def test_gmail_settings_masks_request_filter_query_and_exclude_other_owner_text(
     from auditex.google_workspace.client import GMAIL_SEND_AS_FIELDS
 
     assert GMAIL_SEND_AS_FIELDS == (
-        "sendAs(sendAsEmail,displayName,replyToAddress,isPrimary,isDefault,treatAsAlias,smtpMsa,verificationStatus)"
+        "sendAs(sendAsEmail,displayName,replyToAddress,isPrimary,isDefault,treatAsAlias,verificationStatus)"
     )
     for name in ("vacation", "sendAs", "filters"):
         assert "*" not in calls[name]["fields"]

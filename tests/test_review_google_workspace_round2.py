@@ -174,24 +174,39 @@ def test_r056_a_blocked_collector_names_only_the_missing_scope(monkeypatch: pyte
     monkeypatch.setattr(google_client, "_token_request", lambda: None, raising=False)
 
     class _Client(google_client.GoogleWorkspaceClient):
-        def _drive(self) -> list[dict[str, Any]]:
+        def list_directory(self, _resource: str, **_kwargs: Any) -> list[dict[str, Any]]:
             self.credentials.refresh(None)
             return []
 
         def list_drive_files(self, **_kwargs: Any) -> list[dict[str, Any]]:
-            return self._drive()
+            self.credentials.refresh(None)
+            return []
 
         def list_shared_drives(self, **_kwargs: Any) -> list[dict[str, Any]]:
-            return self._drive()
+            self._scoped_credentials((_DRIVE_READ,)).refresh(None)
+            return []
 
-    client = _Client(_DelegatedCredentials((_DRIVE_META, _DRIVE_READ), frozenset({_DRIVE_META})), delegated=True)
-    preflight = build_google_preflight_rows(client, ["google_drive_posture"], domain=None)
-    row = build_google_capability_rows(
-        ["google_drive_posture"], auth_mode="domain-delegation", dependency_status={"available": True},
-        coverage_rows=preflight,
-    )[0]
+    def capability(collector: str, authorised: set[str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        client = _Client(_DelegatedCredentials((), frozenset(authorised)), delegated=True)
+        preflight = build_google_preflight_rows(client, [collector], domain=None)
+        return preflight, build_google_capability_rows(
+            [collector], auth_mode="domain-delegation", dependency_status={"available": True}, coverage_rows=preflight,
+        )[0]
+
+    groups_list = "https://www.googleapis.com/auth/admin.directory.group.readonly"
+    _, row = capability("google_groups_settings", {groups_list})
     assert row["status"] == "blocked_by_scope"
-    assert row["missing_permissions"] == [_DRIVE_READ]
+    assert row["missing_permissions"] == ["https://www.googleapis.com/auth/apps.groups.settings"]
+
+    # The shared drive list has a token of its own: without its scope the files are still read.
+    preflight, row = capability("google_drive_posture", {_DRIVE_META})
+    assert [(item["name"], item["status"]) for item in preflight] == [("driveFiles", "ok"), ("sharedDrives", "failed")]
+    assert preflight[1]["missing_permissions"] == [_DRIVE_READ]
+    assert (row["status"], row["scopes_proven"]) == ("partial", True)
+
+    # And the list alone proves nothing about the scope of the files.
+    _, row = capability("google_drive_posture", {_DRIVE_READ})
+    assert (row["status"], row["missing_permissions"]) == ("blocked_by_scope", [_DRIVE_META])
 
 
 # ---- R057 and R058: the probe reads unreadable Drive sharing and a failed later page as gaps ----------------------

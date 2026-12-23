@@ -43,6 +43,32 @@ def _snapshot(mobile: list[dict[str, Any]] | None = None, chromeos: list[dict[st
     )
 
 
+def test_a_retired_chromeos_device_is_not_reported_for_its_last_sync() -> None:
+    old = {"autoUpdateThrough": "2099-01-01T00:00:00.000Z", "lastSync": _ago(400), "annotatedUser": "ada@example.com"}
+    findings = build_google_findings(_snapshot(chromeos=[
+        {"deviceId": status.lower(), "status": status, **old} for status in ("DEPROVISIONED", "DISABLED", "ACTIVE")]))
+
+    assert [item["affected_objects"] for item in _by_rule(findings, "google.chromeos_device_stale_sync")] == [["active"]]
+    assert len(_by_rule(findings, "google.chromeos_device_inactive_assignment")) == 2
+
+
+def test_a_device_without_a_last_sync_is_unknown() -> None:
+    mobile = {"encryptionStatus": "Encrypted", "deviceCompromisedStatus": "No compromise detected"}
+    chromeos = {"autoUpdateThrough": "2099-01-01T00:00:00.000Z"}
+    findings = build_google_findings(_snapshot(
+        mobile=[{"resourceId": "m1", **mobile}, {"resourceId": "m2", "lastSync": "soon", **mobile},
+                {"resourceId": "m3", "lastSync": _ago(1), **mobile}],
+        chromeos=[{"deviceId": "c1", "status": "ACTIVE", **chromeos}, {"deviceId": "c2", "status": "PRE_PROVISIONED", **chromeos},
+                  {"deviceId": "c3", "status": "DEPROVISIONED", **chromeos}],
+    ))
+
+    unknown = {item["id"]: item["returned_value"] for item in _by_rule(findings, "google.evidence_unknown")}
+    assert set(unknown) == {"google.evidence_unknown:mobile_last_sync", "google.evidence_unknown:chromeos_last_sync"}
+    mobile_sync, chromeos_sync = unknown.values()
+    assert (mobile_sync["objects_without_field"], mobile_sync["rules_not_evaluated"]) == (2, ["google.mobile_device_stale_sync"])
+    assert (chromeos_sync["objects_without_field"], chromeos_sync["examples"]) == (1, ["c1"])
+
+
 def _by_rule(findings: list[dict[str, Any]], rule_id: str) -> list[dict[str, Any]]:
     return [item for item in findings if item["rule_id"] == rule_id]
 

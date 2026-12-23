@@ -23,6 +23,15 @@ DOMAIN_SCOPE_NOTE = (
     "requires this scope (Directory, DNS posture), since an OAuth sign-in never asks for an optional scope. When it "
     "is not read every file stays in scope and its sharing is read as before."
 )
+# drives.list accepts only a scope that can also read file contents (or change them); the other Drive reads take
+# drive.metadata.readonly.
+SHARED_DRIVES_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+SHARED_DRIVES_SCOPE_NOTE = (
+    "Optional for google_drive_posture: only the list of shared drives and their restrictions needs it (Google offers "
+    "no narrower scope for that list). It could read the content of every file that the subject can open; Auditex never "
+    "asks for file content. Under domain-wide delegation it is on a token of its own, so without it only the shared "
+    "drive list is missing, as a coverage gap. An OAuth sign-in asks for it with the other scopes."
+)
 
 
 TenantDomains = Callable[[], "frozenset[str] | None"]

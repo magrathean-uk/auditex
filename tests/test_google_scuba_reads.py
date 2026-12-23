@@ -95,7 +95,7 @@ def test_request_names_retention_and_event_minimisation():
         "TRUST_DOMAIN_OWNED_OAUTH2_APPS", "UNBLOCK_ALL_THIRD_PARTY_API_ACCESS", "UNTRUST_DOMAIN_OWNED_OAUTH2_APPS",
     ]
     assert all(call["applicationName"] == "admin" and call["userKey"] == "all" for call in service.calls)
-    assert all({"startTime", "endTime"}.isdisjoint(call) and call["maxResults"] == 100 for call in service.calls)
+    assert all({"startTime", "endTime"}.isdisjoint(call) and call["maxResults"] == 1000 for call in service.calls)
     values = result.payload["settingEvents"]["value"]
     assert values[1] == {"event_time": "2026-11-23T00:02:28.672000091Z", "events": [
         {"name": "TOGGLE_CAA_ENABLEMENT", "event_parameters": [{"name": "NEW_VALUE", "value": "ENABLED"}]},

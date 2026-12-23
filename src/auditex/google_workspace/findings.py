@@ -929,10 +929,6 @@ def _stale_google_login(value: Any, *, days: int = 365, now: datetime | None = N
     return parsed < (now or datetime.now(tz=UTC)) - timedelta(days=days)
 
 
-def _stale_google_timestamp(value: Any, *, days: int = DEFAULT_STALE_DEVICE_DAYS, now: datetime | None = None) -> bool:
-    return _stale_google_login(value, days=days, now=now)
-
-
 def _is_privileged(user: dict[str, Any]) -> bool:
     """Super admin or delegated admin: the accounts the admin-severity rules apply to."""
     return bool(user.get("is_admin") or user.get("is_delegated_admin"))
@@ -1039,7 +1035,9 @@ class _SurfaceIssues:
             objects = sorted(group["objects"])
             count = len(objects)
             reasons = group["reasons"]
-            if set(classes) == {"collection_limit"}:
+            if surface == "oauthGrantsFanout" and set(classes) == {"collection_limit"}:
+                remediation = "Rerun with --oauth-user-limit set to the number of users so that every user's OAuth grants are read."
+            elif set(classes) == {"collection_limit"}:
                 remediation = (
                     "Rerun with --top set above the number of users in the domain so every mailbox is read."
                     if reasons == {"fanout_limit"}
@@ -1190,6 +1188,38 @@ def _marked_suspicious(activity: dict[str, Any]) -> bool:
     )
 
 
+def _users_finding(
+    *,
+    rule_id: str,
+    severity: str,
+    users: list[dict[str, Any]],
+    description: str,
+    **facts: Any,
+) -> dict[str, Any]:
+    """One finding for every user a rule fires on: the count and the first users by address. The whole list is
+    ``normalized/google_users.json``, whose fields each rule reads."""
+    named = sorted(users, key=lambda user: (_affected_object(user), str(user.get("id"))))[:_ISSUE_OBJECT_LIMIT]
+    objects = [_affected_object(user) for user in named]
+    truncated = len(users) > len(named)
+    if truncated:
+        description += f" The first {len(named)} are named; normalized/google_users.json holds every account."
+    return _finding(
+        rule_id=rule_id,
+        title="",  # the registry gives the title and the remediation
+        severity=severity,
+        category="identity",
+        collector="google_directory",
+        section="google_users",
+        record=named[0],
+        description=description,
+        remediation="",
+        returned_value={"object_count": len(users), "objects": objects, "objects_truncated": truncated, **facts},
+        finding_id=f"{rule_id}:organisation",
+        affected_objects=objects,
+        extra_refs=[("google_users", "google_directory", user) for user in named[1:]],
+    )
+
+
 def _evidence_unknown_finding(
     *,
     check: str,
@@ -1259,6 +1289,11 @@ def build_google_findings(
         )
 
     users = _records(normalized_snapshot, "google_users")
+    # Ordinary users are reported once per rule: a finding for each of 50,000 would make a report too large to read.
+    not_enrolled: list[dict[str, Any]] = []
+    not_enforced: list[dict[str, Any]] = []
+    never_logged_in: list[dict[str, Any]] = []
+    stale: list[dict[str, Any]] = []
     unknown_login: list[dict[str, Any]] = []
     unknown_admin_login = False
     unknown_2sv: list[dict[str, Any]] = []
@@ -1313,41 +1348,9 @@ def build_google_findings(
                 )
             )
         if not privileged and active and user.get("is_enrolled_in_2sv") is False:
-            findings.append(
-                _finding(
-                    rule_id="google.user_2sv_not_enrolled",
-                    title="User account is not enrolled in 2-step verification",
-                    severity="medium",
-                    category="identity",
-                    collector="google_directory",
-                    section="google_users",
-                    record=user,
-                    description="An active Google Workspace user account is not enrolled in 2-step verification.",
-                    remediation="Enroll active users in 2-step verification and enforce the Workspace 2SV baseline.",
-                    returned_value=user.get("primary_email"),
-                )
-            )
-        if not privileged and active:
-            if user.get("is_enforced_in_2sv") is False:
-                findings.append(
-                    _finding(
-                        rule_id="google.user_2sv_not_enforced",
-                        title="User account is not forced to use 2-step verification",
-                        severity="medium",
-                        category="identity",
-                        collector="google_directory",
-                        section="google_users",
-                        record=user,
-                        description="An active Google Workspace user account is not forced through 2-step verification, whatever the account has enrolled.",
-                        remediation="Enforce 2-step verification for the organisation (Admin console, Security, Authentication, 2-step verification) and set the enforcement date.",
-                        returned_value={
-                            "user": user.get("primary_email"),
-                            "enrolled": user.get("is_enrolled_in_2sv"),
-                            "enforced": False,
-                            "org_policy": snapshot.get("two_step_policy_status") or "unknown",
-                        },
-                    )
-                )
+            not_enrolled.append(user)
+        if not privileged and active and user.get("is_enforced_in_2sv") is False:
+            not_enforced.append(user)
         if privileged and not active:
             findings.append(
                 _finding(
@@ -1386,26 +1389,15 @@ def build_google_findings(
         if not active or login == "unknown":
             continue
         if login == "never" and not privileged and _past_onboarding_grace(user, now):
-            findings.append(
-                _finding(
-                    rule_id="google.never_logged_in_user",
-                    title="Active user has never signed in",
-                    severity="low",
-                    category="identity",
-                    collector="google_directory",
-                    section="google_users",
-                    record=user,
-                    description="An active Google Workspace account has never signed in and is older than the onboarding grace period.",
-                    remediation="Confirm the account is still expected to be used, then suspend or delete it, or complete the onboarding.",
-                    returned_value={"user": user.get("primary_email"), "created": user.get("creation_time")},
-                )
-            )
+            never_logged_in.append(user)
+        elif login == "stale" and not privileged:
+            stale.append(user)
         elif login == "stale" and not admin_stale:
             findings.append(
                 _finding(
                     rule_id="google.stale_user",
                     title="Active user has not signed in recently",
-                    severity="high" if privileged else "medium",
+                    severity="high",
                     category="identity",
                     collector="google_directory",
                     section="google_users",
@@ -1420,6 +1412,52 @@ def build_google_findings(
                     },
                 )
             )
+    if not_enrolled:
+        findings.append(
+            _users_finding(
+                rule_id="google.user_2sv_not_enrolled",
+                severity="medium",
+                users=not_enrolled,
+                description=f"{len(not_enrolled)} active Google Workspace user account(s) are not enrolled in 2-step verification.",
+            )
+        )
+    if not_enforced:
+        findings.append(
+            _users_finding(
+                rule_id="google.user_2sv_not_enforced",
+                severity="medium",
+                users=not_enforced,
+                description=(
+                    f"{len(not_enforced)} active Google Workspace user account(s) are not forced through 2-step verification, "
+                    "whatever the accounts have enrolled."
+                ),
+                enforced=False,
+                org_policy=snapshot.get("two_step_policy_status") or "unknown",
+            )
+        )
+    if never_logged_in:
+        findings.append(
+            _users_finding(
+                rule_id="google.never_logged_in_user",
+                severity="low",
+                users=never_logged_in,
+                description=(
+                    f"{len(never_logged_in)} active Google Workspace account(s) have never signed in and are older than the "
+                    "onboarding grace period."
+                ),
+            )
+        )
+    if stale:
+        findings.append(
+            _users_finding(
+                rule_id="google.stale_user",
+                severity="medium",
+                users=stale,
+                description=f"{len(stale)} active Google Workspace account(s) have not signed in for more than {stale_user_days} days.",
+                threshold_days=stale_user_days,
+                privileged=False,
+            )
+        )
     judged_users = [user for user in users if _is_active(user) or _is_privileged(user)]
     if unknown_login:
         findings.append(
@@ -2246,6 +2284,8 @@ def build_google_findings(
     unknown_encryption: list[dict[str, Any]] = []
     unknown_aue: list[dict[str, Any]] = []
     unknown_compromise: list[dict[str, Any]] = []
+    unknown_mobile_sync: list[dict[str, Any]] = []
+    unknown_chrome_sync: list[dict[str, Any]] = []
     mobile_devices = _records(normalized_snapshot, "google_mobile_devices")
     chrome_devices = _records(normalized_snapshot, "google_chromeos_devices")
     for mobile_device in mobile_devices:
@@ -2268,7 +2308,10 @@ def build_google_findings(
                     returned_value=mobile_device.get("compromised_status"),
                 )
             )
-        if _stale_google_timestamp(mobile_device.get("last_sync"), days=stale_device_days, now=now):
+        sync = _login_state(mobile_device.get("last_sync"), days=stale_device_days, now=now)
+        if sync == "unknown":
+            unknown_mobile_sync.append(mobile_device)
+        elif sync != "recent":
             findings.append(
                 _finding(
                     rule_id="google.mobile_device_stale_sync",
@@ -2309,7 +2352,14 @@ def build_google_findings(
             unknown_encryption.append(mobile_device)
 
     for chrome_device in chrome_devices:
-        if _stale_google_timestamp(chrome_device.get("last_sync"), days=stale_device_days, now=now):
+        chrome_status = str(chrome_device.get("status") or "").strip().lower()
+        sync = _login_state(chrome_device.get("last_sync"), days=stale_device_days, now=now)
+        if chrome_status in {"deprovisioned", "disabled"}:
+            pass  # a retired device does not sync again, so its age says nothing
+        elif sync == "unknown":
+            if chrome_status not in {"pre_provisioned", "shipped"}:  # not enrolled yet
+                unknown_chrome_sync.append(chrome_device)
+        elif sync != "recent":
             findings.append(
                 _finding(
                     rule_id="google.chromeos_device_stale_sync",
@@ -2324,7 +2374,7 @@ def build_google_findings(
                     returned_value=chrome_device.get("last_sync"),
                 )
             )
-        if str(chrome_device.get("status") or "").strip().lower() in {"deprovisioned", "disabled", "inactive"} and str(chrome_device.get("annotated_user") or "").strip():
+        if chrome_status in {"deprovisioned", "disabled", "inactive"} and str(chrome_device.get("annotated_user") or "").strip():
             findings.append(
                 _finding(
                     rule_id="google.chromeos_device_inactive_assignment",
@@ -2339,7 +2389,6 @@ def build_google_findings(
                     returned_value={"status": chrome_device.get("status"), "annotated_user": chrome_device.get("annotated_user")},
                 )
             )
-        chrome_status = str(chrome_device.get("status") or "").strip().lower()
         if chrome_status in {"deprovisioned", "disabled", "inactive"}:
             continue
         expiry = _parse_google_time(chrome_device.get("auto_update_expiration"))
@@ -2362,6 +2411,22 @@ def build_google_findings(
                         "os_version": chrome_device.get("os_version"),
                         "model": chrome_device.get("model"),
                     },
+                )
+            )
+    for check, rule_id, section, unknown_sync, devices in (
+        ("mobile_last_sync", "google.mobile_device_stale_sync", "google_mobile_devices", unknown_mobile_sync, mobile_devices),
+        ("chromeos_last_sync", "google.chromeos_device_stale_sync", "google_chromeos_devices", unknown_chrome_sync, chrome_devices),
+    ):
+        if unknown_sync:
+            findings.append(
+                _evidence_unknown_finding(
+                    check=check,
+                    rule_ids=[rule_id],
+                    field="lastSync",
+                    section=section,
+                    collector="google_devices",
+                    missing=unknown_sync,
+                    total=len(devices),
                 )
             )
     if unknown_compromise:

@@ -1268,7 +1268,6 @@ def build_google_normalized_snapshot(
             str(item.get("id") or item.get("email")),
             email=item.get("email"),
             display_name=item.get("name"),
-            description=item.get("description"),
             direct_members_count=item.get("directMembersCount"),
             who_can_join=item.get("whoCanJoin"),
             who_can_view_membership=item.get("whoCanViewMembership"),
@@ -1540,7 +1539,6 @@ def build_google_normalized_snapshot(
             "google_calendar_posture.calendars",
             str(item.get("id")),
             summary=item.get("summary"),
-            description=item.get("description"),
             access_role=item.get("accessRole"),
             primary=item.get("primary"),
             hidden=item.get("hidden"),
@@ -1579,7 +1577,8 @@ def build_google_normalized_snapshot(
     for source, payload in reports.items() if isinstance(reports, dict) else ():
         for item in _values({"items": payload}, "items"):
             # An events value that is not a list cannot be read: the activity is skipped, never read as an activity
-            # with no events (M18-T03a). Entries of a list that are not objects are dropped.
+            # with no events (M18-T03a). Entries of a list that are not objects are dropped. A replay has marked the log
+            # as incomplete by then (``replay_report_payload``).
             raw_events = item.get("events")
             if raw_events is not None and not isinstance(raw_events, list):
                 continue

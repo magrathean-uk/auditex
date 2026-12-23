@@ -809,7 +809,17 @@ _TENANT_FINDING_IDS: dict[str, tuple[str, ...]] = {
         "teams_policy:Global:external_federation_open",
         "teams_policy:tenantFederationConfiguration:Global:external_federation_open",
     ),
+    "google.user_2sv_not_enrolled": ("google.user_2sv_not_enrolled:organisation",),
+    "google.user_2sv_not_enforced": ("google.user_2sv_not_enforced:organisation",),
+    "google.stale_user": ("google.stale_user:organisation",),
+    "google.never_logged_in_user": ("google.never_logged_in_user:organisation",),
 }
+
+
+def _own_finding(row: Mapping[str, Any]) -> bool:
+    """Whether a finding is about one administrator (``google.stale_user``), who keeps a finding of their own."""
+    returned = row.get("returned_value")
+    return isinstance(returned, Mapping) and returned.get("privileged") is True
 
 
 def match_renamed_findings(
@@ -823,7 +833,10 @@ def match_renamed_findings(
     matched = dict(baseline)
     for rule_id, ids in _TENANT_FINDING_IDS.items():
         now = next((key for key in ids if key in current and key not in baseline), None)
-        old = [key for key, row in baseline.items() if row.get("rule_id") == rule_id and key not in current]
+        old = [
+            key for key, row in baseline.items()
+            if row.get("rule_id") == rule_id and key not in current and not _own_finding(row)
+        ]
         if now is None or not old:
             continue
         matched[now] = min((baseline[key] for key in old), key=lambda row: _SEVERITY_ORDER.index(_severity(row)))

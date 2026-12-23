@@ -17,10 +17,14 @@ from auditex.google_workspace.collectors import (
     GoogleDevicesCollector,
     GoogleDirectoryCollector,
     GoogleDrivePostureCollector,
+    GoogleGmailSettingsCollector,
+    GoogleGroupsSettingsCollector,
     GoogleReportsCollector,
+    mark_incomplete_sections,
 )
 from auditex.google_workspace.normalize import build_google_normalized_snapshot
 from auditex.google_workspace.run import GoogleRunConfig, run_google_live
+from azure_tenant_audit.baselines import rule_inputs_gap
 from azure_tenant_audit.collection_gaps import list_truncations
 
 USERS = 250
@@ -62,7 +66,6 @@ def _client(*, users: int = USERS, groups: int = GROUPS, devices: int = DEVICES,
         return [{"id": f"{prefix}-{i}", "primaryEmail": f"{prefix}{i}@example.com", "email": f"{prefix}{i}@example.com"} for i in range(count)]
 
     user_endpoint = _Endpoint("users", rows("u", users), calls)
-    user_endpoint.aliases = lambda: SimpleNamespace(list=lambda **_k: _Request({"aliases": []}))  # type: ignore[attr-defined]
     directory = SimpleNamespace(
         users=lambda: user_endpoint,
         groups=lambda: _Endpoint("groups", rows("g", groups), calls),
@@ -327,3 +330,224 @@ def test_a_top_above_the_stream_sample_does_not_raise_it_on_google_or_microsoft_
     assert set(asked) == {STREAM_SAMPLE_LIMIT}
     assert result.status == "ok"
     assert all(row["bounded_sample"] and not row["collection_truncated"] for row in result.coverage)
+
+
+# ---- one call per user or group ----------------------------------------------------------------------
+
+
+class _Refused(Exception):
+    def __init__(self, status: int) -> None:
+        super().__init__(f"HTTP {status}")
+        self.status_code = status
+
+
+class _FanoutClient:
+    """A domain whose per-object reads fail with the status ``answer`` gives for the object, or succeed on ``None``."""
+
+    per_user_delegation = True
+
+    def __init__(self, answer: Any = lambda _key: None, *, users: int = 40, groups: int = 40) -> None:
+        self.answer = answer
+        self.lists = {
+            "users": [{"id": f"u{i}", "primaryEmail": f"u{i:02}@example.com"} for i in range(users)],
+            "groups": [{"id": f"g{i}", "email": f"g{i:02}@example.com"} for i in range(groups)],
+        }
+        self.listed: list[str] = []
+        self.tried: list[str] = []
+
+    def _object(self, key: str) -> None:
+        self.tried.append(key)
+        if status := self.answer(key):
+            raise _Refused(status)
+
+    def list_directory(self, resource: str, *, top: int | None = None) -> list[dict[str, Any]]:
+        self.listed.append(resource)
+        rows = self.lists.get(resource, [])
+        return CollectedRows(rows[:top], truncated=bool(top and len(rows) > top), result_limit=top)
+
+    def list_group_members(self, group: str, **_kwargs: Any) -> list[dict[str, Any]]:
+        return []
+
+    def list_user_tokens(self, user: str, **_kwargs: Any) -> list[dict[str, Any]]:
+        self._object(user)
+        return [{"clientId": "app"}]
+
+    def get_gmail_settings_for_user(self, user: str) -> dict[str, Any]:
+        self._object(user)
+        return {"userEmail": user, "imap": {"enabled": False}}
+
+    def get_group_settings(self, group: str) -> dict[str, Any]:
+        self._object(group)
+        return {"email": group}
+
+
+def test_the_oauth_grant_read_has_a_limit_of_its_own_and_reads_administrators_and_active_users_first() -> None:
+    client = _FanoutClient(users=6)
+    client.lists["users"][0]["suspended"] = True
+    client.lists["users"][4]["isDelegatedAdmin"] = True
+
+    result = GoogleDirectoryCollector().run({"client": client, "oauth_user_limit": 3})
+
+    assert client.tried == ["u04@example.com", "u01@example.com", "u02@example.com"]
+    assert len(result.payload["users"]["value"]) == 6  # the users list itself is not cut
+    row = _coverage(result, "oauthGrantsFanout")
+    assert (row["status"], row["truncation_reason"], row["fanout_limit"], row["fanout_total"]) == (
+        "partial", "fanout_limit", 3, 6)
+    assert result.status == "partial"
+    marked = mark_incomplete_sections("google_directory", result.payload, result.coverage)
+    assert marked["oauthGrants"]["collection_truncated"] is True and "status" not in marked["users"]
+
+
+def test_the_oauth_user_limit_is_an_option_of_the_run() -> None:
+    parser = auditex_cli._build_google_parser()
+    config = auditex_cli._google_config_from_args(parser.parse_args(["run", "--oauth-user-limit", "50"]))
+    assert (config.oauth_user_limit, config.top, config.page_size) == (50, None, None)
+    with pytest.raises(SystemExit):
+        parser.parse_args(["run", "--oauth-user-limit", "0"])
+
+
+@pytest.mark.parametrize(("collector", "name", "section"), [
+    (GoogleDirectoryCollector(), "oauthGrantsFanout", "oauthGrants"),
+    (GoogleGmailSettingsCollector(), "mailboxSettingsFanout", "mailboxSettings"),
+    (GoogleGroupsSettingsCollector(), "groupSettingsFanout", "groupSettings"),
+])
+def test_a_read_that_every_object_refuses_stops_and_names_the_cause(collector: Any, name: str, section: str) -> None:
+    client = _FanoutClient(lambda _key: 403)
+
+    result = collector.run({"client": client})
+
+    assert len(client.tried) == 10
+    row = _coverage(result, name)
+    assert row["error_class"] == "insufficient_permissions" and "30 of 40 were not tried" in row["error"]
+    assert (row["rows_collected"], row["fanout_total"], row["status"]) == (0, 40, "partial")
+    assert mark_incomplete_sections(collector.name, result.payload, result.coverage)[section]["status"] == "partial"
+
+
+def test_refusals_after_a_read_object_do_not_stop_the_others_but_an_outage_does() -> None:
+    refused = _FanoutClient(lambda key: 403 if key > "g00@example.com" else None)
+    GoogleGroupsSettingsCollector().run({"client": refused})
+    assert len(refused.tried) == 40
+
+    down = _FanoutClient(lambda key: 503 if key > "g04@example.com" else None)
+    result = GoogleGroupsSettingsCollector().run({"client": down})
+    assert len(down.tried) == 15
+    row = _coverage(result, "groupSettingsFanout")
+    assert (row["error_class"], row["rows_collected"]) == ("google_transient", 5)
+
+
+@pytest.mark.parametrize("top", [None, 5])
+def test_the_later_collectors_use_the_users_and_groups_that_the_directory_collector_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, top: int | None
+) -> None:
+    client = _FanoutClient(users=8, groups=8)
+    monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True})
+    monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: object())
+    monkeypatch.setattr(google_run, "GoogleWorkspaceClient", lambda *_a, **_k: client)
+
+    run_google_live(GoogleRunConfig(
+        tenant_name="T", out=tmp_path, top=top,
+        collectors="google_directory,google_gmail_settings,google_groups_settings",
+    ))
+
+    assert (client.listed.count("users"), client.listed.count("groups")) == (1, 1)
+    (run_dir,) = tmp_path.iterdir()
+    rows = {(row["collector"], row["name"]): row
+            for row in json.loads((run_dir / "coverage.json").read_text(encoding="utf-8"))}
+    for collector, name in (("google_gmail_settings", "users"), ("google_groups_settings", "groups")):
+        row = rows[collector, name]
+        # The cut comes along with the list, and a list of another collector proves no scope of this one.
+        assert (row["status"], row["authenticated_read"]) == ("partial" if top else "ok", False)
+        assert row["collection_truncated"] is bool(top)
+
+
+def test_a_failed_users_list_is_read_again_by_the_next_collector() -> None:
+    client = _FanoutClient(users=2)
+    client.lists["users"] = []
+    output = google_run.CollectorRunner().run(GoogleDirectoryCollector(), {"client": client})
+    assert "users" not in google_run._directory_lists(output)
+
+
+# ---- report logs -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("rule", "log"), [
+    ("google.login_suspicious_event", "loginActivities"),
+    ("google.admin_privilege_event", "adminActivities"),
+])
+def test_a_report_log_read_over_a_time_window_does_not_clear_its_rule(rule: str, log: str) -> None:
+    client = SimpleNamespace(list_report_activities=lambda _application, **_k: [])
+
+    def snapshot(**window: str) -> dict[str, Any]:
+        result = GoogleReportsCollector().run({"client": client, **window})
+        return build_google_normalized_snapshot(
+            tenant_name="T", run_id="r", collector_payloads={"google_reports": result.payload}, coverage_rows=result.coverage)
+
+    assert rule_inputs_gap(rule, snapshot()) is None
+    assert rule_inputs_gap(rule, snapshot(since="2026-12-01T00:00:00Z")) == f"time_window_limited:google_reports.{log}"
+
+
+def test_a_report_log_keeps_only_what_a_rule_or_an_investigator_needs() -> None:
+    def activity(event: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "kind": "admin#reports#activity", "ipAddress": "192.0.2.7", "etag": "e",
+            "id": {"time": "2026-12-01T00:00:00.000Z", "uniqueQualifier": "7", "applicationName": "login", "customerId": "C1"},
+            "actor": {"email": "ada@example.com", "profileId": "1"}, "events": [event],
+        }
+
+    events = {
+        "login": {"name": "login_success", "type": "login", "parameters": [
+            {"name": "is_suspicious", "boolValue": True}, {"name": "login_type", "value": "google_password"}]},
+        "drive": {"name": "view", "parameters": [{"name": "doc_title", "value": "Board minutes"}]},
+        "admin": {"name": "CHANGE_APPLICATION_SETTING", "parameters": [{"name": "OLD_VALUE", "value": "secret"}]},
+    }
+    client = SimpleNamespace(list_report_activities=lambda application, **_k: (
+        [activity(events[application])] if application in events else []))
+
+    result = GoogleReportsCollector().run({"client": client})
+
+    kept = {"id": {"time": "2026-12-01T00:00:00.000Z", "uniqueQualifier": "7"}, "actor": {"email": "ada@example.com"}}
+    assert result.payload["loginActivities"]["value"] == [
+        {**kept, "events": [{"name": "login_success", "parameters": [{"name": "is_suspicious", "boolValue": True}]}]}]
+    assert result.payload["driveActivities"]["value"] == [{**kept, "events": [{"name": "view"}]}]
+    assert result.payload["adminActivities"]["value"] == [{**kept, "events": [{"name": "CHANGE_APPLICATION_SETTING"}]}]
+
+
+@pytest.mark.parametrize(("events", "kept"), [
+    ({"name": "suspicious_login"}, []),
+    ([None, {"name": "logout"}], [{"events": [{"name": "logout"}]}]),
+    # What can be read of a damaged event still counts.
+    ([{"name": "suspicious_login", "parameters": "x"}], [{"events": [{"name": "suspicious_login"}]}]),
+])
+def test_an_unreadable_report_event_makes_a_live_log_partial(events: Any, kept: list[dict[str, Any]]) -> None:
+    client = SimpleNamespace(
+        list_report_activities=lambda application, **_k: [{"events": events}] if application == "login" else [])
+    result = GoogleReportsCollector().run({"client": client})
+    row = _coverage(result, "loginActivities")
+    assert (row["status"], row["error_class"]) == ("partial", "malformed_response")
+    assert result.payload["loginActivities"]["value"] == kept
+
+
+def test_a_replayed_sample_drops_what_a_live_read_never_asks_for(tmp_path: Path) -> None:
+    marker = "door code 4711"
+    sample = {
+        "google_directory": {"groups": {"value": [{"id": "g1", "email": "all@example.com", "description": marker}]}},
+        "google_calendar_posture": {
+            "calendars": {"value": [{"id": "c1", "summary": "Team", "description": marker, "location": marker}]},
+            "calendarResources": {"value": [{"resourceId": "r1", "resourceDescription": marker, "userVisibleDescription": marker}]},
+        },
+        "google_gmail_settings": {"mailboxSettings": {"value": [{
+            "userEmail": "ada@example.com",
+            "sendAs": [{"sendAsEmail": "ada@example.com", "smtpMsa": {"host": "smtp.example.net", "username": marker}}]}]}},
+        "google_reports": {"driveActivities": {"value": [{
+            "id": {"uniqueQualifier": "1"}, "ipAddress": marker,
+            "events": [{"name": "view", "parameters": [{"name": "doc_title", "value": marker}]}]}]}},
+    }
+    path = tmp_path / "sample.json"
+    path.write_text(json.dumps(sample), encoding="utf-8")
+
+    google_run.run_google_offline(
+        sample_path=path, out=tmp_path / "out", tenant_name="T", run_name="r", domain="example.com", customer_id=None)
+
+    files = [item for item in (tmp_path / "out" / "T-r").rglob("*") if item.is_file()]
+    assert files
+    assert [item.name for item in files if marker.encode() in item.read_bytes()] == []
