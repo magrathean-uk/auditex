@@ -43,8 +43,9 @@ RULE_PARAMETER_NAMES: dict[str, tuple[str, ...]] = {
 # accounts exempted: the MFA, administrator MFA, legacy-authentication and break-glass verdicts all read the list.
 BREAK_GLASS_RULE_PREFIX = "ca."
 # Other rules that read the list: the breach sweep's Conditional Access exclusion rule ignores excluded emergency-access
-# accounts, so adding the excluded account to the list makes its finding vanish without anything having been fixed.
-BREAK_GLASS_RULE_IDS = frozenset({"breach.ca_exclusion_recent"})
+# accounts, so adding the excluded account to the list makes its finding vanish without anything having been fixed. The
+# standing privilege rule leaves the listed accounts out in the same way.
+BREAK_GLASS_RULE_IDS = frozenset({"breach.ca_exclusion_recent", "identity_governance.standing_privilege_only"})
 
 
 def parameter_names(rule_id: str) -> tuple[str, ...]:

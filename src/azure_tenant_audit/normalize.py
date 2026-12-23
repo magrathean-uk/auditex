@@ -99,11 +99,14 @@ _DETECTION_SOURCE_COLLECTORS = (
 )
 
 # Cross-tenant partner settings that inherit the default policy when the partner leaves them null.
-_CROSS_TENANT_INHERITABLE_KEYS = (
+_CROSS_TENANT_ACCESS_KEYS = (
     "b2b_collaboration_outbound_access",
     "b2b_collaboration_inbound_access",
     "b2b_direct_connect_outbound_access",
     "b2b_direct_connect_inbound_access",
+)
+_CROSS_TENANT_INHERITABLE_KEYS = (
+    *_CROSS_TENANT_ACCESS_KEYS,
     "inbound_trust_mfa_accepted",
     "inbound_trust_compliant_device_accepted",
     "inbound_trust_hybrid_aad_joined_accepted",
@@ -813,6 +816,13 @@ def _to_str_list(value: Any) -> list[str]:
     return [str(item) for item in value if isinstance(item, (str, int)) or item is not None]
 
 
+def _schedule_expiration(item: dict[str, Any]) -> dict[str, Any]:
+    """``scheduleInfo.expiration`` of a PIM role schedule: when the assignment ends, if it does."""
+    info = item.get("scheduleInfo")
+    expiration = info.get("expiration") if isinstance(info, dict) else None
+    return expiration if isinstance(expiration, dict) else {}
+
+
 def _ensure_placeholder_skipped(values: list[str]) -> list[str]:
     normalized: list[str] = []
     for value in values:
@@ -1520,6 +1530,12 @@ def _build_conditional_access_graph(
             account_source=accounts.source,
             account_count=len(accounts.ids),
             accounts=accounts.labels,
+            # The accounts the operator listed, with the members the run read of the groups they listed.
+            operator_account_ids=(
+                sorted({*accounts.ids, *(member for item in accounts.ids for member in accounts.group_members.get(item, ()))})
+                if accounts.source == break_glass.SOURCE_OPERATOR
+                else None
+            ),
             unresolved_accounts=accounts.unresolved,
             unresolved_account_details=accounts.unresolved_detail,
             unverified_accounts=accounts.unverified,
@@ -2691,6 +2707,10 @@ def build_normalized_snapshot(
                     redirect_message_to=_to_str_list(item.get("RedirectMessageTo")),
                     blind_copy_to=_to_str_list(item.get("BlindCopyTo")),
                     copy_to=_to_str_list(item.get("CopyTo")),
+                    add_to_recipients=_to_str_list(item.get("AddToRecipients")),
+                    recipient_actions_read=(
+                        exchange_protection.recipient_actions_read(item) if source_name == "transportRules" else None
+                    ),
                     state=scalar(item.get("State")),
                     priority=scalar(item.get("Priority")),
                     mode=scalar(item.get("Mode")),
@@ -2742,6 +2762,8 @@ def build_normalized_snapshot(
                     directory_scope_id=item.get("directoryScopeId"),
                     member_type=item.get("memberType"),
                     assignment_type=item.get("assignmentType"),
+                    expiration_type=_schedule_expiration(item).get("type"),
+                    end_date_time=_schedule_expiration(item).get("endDateTime"),
                 )
             )
     # PIM role policies of the directory roles. A rule id repeats across policies, so a rule is keyed by its policy too.
@@ -3127,6 +3149,7 @@ def build_normalized_snapshot(
             b2b_collaboration_inbound_access=item.get("b2b_collaboration_inbound_access"),
             b2b_direct_connect_outbound_access=item.get("b2b_direct_connect_outbound_access"),
             b2b_direct_connect_inbound_access=item.get("b2b_direct_connect_inbound_access"),
+            **{f"{key}_scope": item.get(f"{key}_scope") for key in _CROSS_TENANT_ACCESS_KEYS},
             inbound_trust_mfa_accepted=item.get("inbound_trust_mfa_accepted"),
             inbound_trust_compliant_device_accepted=item.get("inbound_trust_compliant_device_accepted"),
             inbound_trust_hybrid_aad_joined_accepted=item.get("inbound_trust_hybrid_aad_joined_accepted"),
@@ -3150,6 +3173,9 @@ def build_normalized_snapshot(
                 value = cross_tenant_default.get(key)
                 inherited.append(key)
             effective[key] = value
+            if key in _CROSS_TENANT_ACCESS_KEYS:
+                source = cross_tenant_default if key in inherited else item
+                effective[f"{key}_scope"] = source.get(f"{key}_scope")
         cross_tenant_partner_objects.append(
             _record(
                 "cross_tenant_partner",

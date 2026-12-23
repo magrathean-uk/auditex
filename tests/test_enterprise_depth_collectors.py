@@ -102,7 +102,7 @@ class _AppConsentClient:
                 {
                     "id": "sp-1",
                     "displayName": "Contoso App",
-                    "appId": "app-1",
+                    "appId": "00000003-0000-0000-c000-000000000000",
                     "servicePrincipalType": "Application",
                     "verifiedPublisher": {"displayName": "Contoso"},
                 }
@@ -474,7 +474,7 @@ def test_app_consent_collector_collects_grants_owners_and_app_role_assignments()
     assert result.payload["servicePrincipalAppRoleAssignments"]["value"][0]["assignments"][0]["id"] == "assignment-1"
     assert result.payload["delegatedPermissionClassifications"]["value"] == []
     assert result.payload["delegatedPermissionClassifications"]["status"] == "ok"
-    assert client.batch_calls == [["/servicePrincipals/sp-1/owners", "/servicePrincipals/sp-1/appRoleAssignedTo"]]
+    assert client.batch_calls == [["/servicePrincipals/sp-1/appRoleAssignedTo"], ["/servicePrincipals/sp-1/owners"]]
 
 
 def test_licensing_collector_collects_subscribed_skus_and_license_assignments() -> None:
@@ -762,7 +762,7 @@ def test_onedrive_posture_collector_distinguishes_personal_and_team_sites() -> N
 def test_exchange_policy_collector_collects_command_sections(monkeypatch) -> None:
     transport_command = (
         ",@(Get-TransportRule | Select-Object "
-        "Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,FromScope,PrependSubject)"
+        "Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,AddToRecipients,FromScope,PrependSubject)"
     )
     adapter = _FakeAdapter(
         {

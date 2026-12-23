@@ -43,7 +43,7 @@ def _row(result, name: str, **match: str) -> dict[str, Any]:
 def test_app_consent_keeps_its_evidence_when_a_fanout_next_page_fails() -> None:
     fake = _NextPageFails(
         "/servicePrincipals/sp-1/appRoleAssignedTo",
-        lists={"/servicePrincipals": [{"id": "sp-1", "appId": "app-1", "displayName": "One", "accountEnabled": True}],
+        lists={"/servicePrincipals": [{"id": "sp-1", "appId": "00000003-0000-0000-c000-000000000000", "displayName": "One", "accountEnabled": True}],
                "/oauth2PermissionGrants": [{"id": "g-1", "clientId": "sp-1", "resourceId": "sp-1", "scope": "User.Read"}],
                "/servicePrincipals/sp-1/owners": []},
     )

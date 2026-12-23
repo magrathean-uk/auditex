@@ -6,10 +6,11 @@ import math
 import os
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -21,17 +22,24 @@ from . import (
     os_lifecycle,
 )
 from .attack_graph import (
+    _FIRST_PARTY_TENANTS as _MICROSOFT_TENANTS,
+)
+from .attack_graph import (
     TIER0_GRAPH_PERMISSIONS,
     TIER0_ROLE_TEMPLATES,
     analyze_attack_graph,
 )
 from .autopilot import build_board_report_sections, completed_collector_count
 from .baselines import (
+    BROAD_GUEST_INVITE_SETTINGS,
     SECURE_SCORE_LOW_THRESHOLD_PERCENT,
+    application_permission_name,
     build_baseline_alignment,
     global_admin_group_without_members,
     intune_assignments_are_a_sample,
+    is_application_permission,
     latest_secure_score,
+    standing_privileged_assignments,
 )
 from .break_glass import SECTION as _BREAK_GLASS_SECTION
 from .distinct_records import rows_by_id
@@ -991,11 +999,13 @@ def _build_cross_tenant_partner_findings(item: dict[str, Any]) -> list[dict[str,
         return []
     findings: list[dict[str, Any]] = []
     evidence_refs = _normalized_evidence_refs("cross_tenant_partner_objects", item, "cross_tenant_access")
-    direct_inbound_allowed = str(item.get("b2b_direct_connect_inbound_access") or "").lower() == "allowed"
+    # A setting for some users or applications still lets some partner users in.
+    direct_inbound = str(item.get("b2b_direct_connect_inbound_access") or "").lower()
+    direct_inbound_allowed = direct_inbound in {"allowed", "scoped"}
     # Normalisation resolves inherited values from the default policy. A trust flag still None was not read,
-    # and a partner inheriting both values only repeats the default policy, whose own rule reports it.
+    # and a partner inheriting both values only repeats the default policy, whose own rule reports open access.
     inherited = set(item.get("inherited_from_default") or [])
-    inherits_both = {"b2b_direct_connect_inbound_access", "inbound_trust_mfa_accepted"} <= inherited
+    inherits_both = direct_inbound == "allowed" and {"b2b_direct_connect_inbound_access", "inbound_trust_mfa_accepted"} <= inherited
 
     if direct_inbound_allowed and item.get("inbound_trust_mfa_accepted") is False and not inherits_both:
         findings.append(
@@ -1242,6 +1252,9 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
         ]
         unregistered = _by_record_key(row for row in candidates if row.get("is_mfa_registered") is False)
         if not unregistered:
+            continue
+        # A disabled account cannot sign in: identity.global_admin_disabled reports it.
+        if user_rows and all(row.get("enabled") is False for row in user_rows):
             continue
         registration = unregistered[0]
         affected = (
@@ -1683,6 +1696,22 @@ def _unresolved_note(verdict: dict[str, Any]) -> str:
     )
 
 
+# Why a narrower reading of administrator MFA is unknown, as the end of "a policy the answer depends on ...".
+_UNDECIDED_CAUSES = {
+    "administrator_exclusion_unresolved": (
+        "excludes a group whose members were not read, or a user or guest type that may be an administrator"
+    ),
+    "authentication_strength_unverified": "uses an authentication strength that could not be checked",
+}
+
+
+def _undecided_cause(reasons: Collection[str], conditions: Collection[str]) -> str:
+    causes = [text for reason, text in _UNDECIDED_CAUSES.items() if reason in reasons]
+    if conditions:
+        causes.append(f"carries conditions that Auditex does not evaluate ({', '.join(conditions)})")
+    return "; ".join(causes) or "could not be evaluated in full"
+
+
 def _append_note(metadata: dict[str, Any], note: str) -> None:
     if note:
         metadata["description"] = f"{metadata.get('description') or ''}{note}".strip()
@@ -1984,11 +2013,11 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
         unknown_fields = [field for field in fields if admin_mfa.get(field) == "unknown"]
         if not unknown_fields:
             continue
+        details = [reason for field in unknown_fields for reason in (admin_mfa.get("undecided_reasons") or {}).get(field) or []]
         metadata = _metadata_for("ca.enforcement_unverified")
         metadata["description"] = (
             f"MFA is required of administrators, but Auditex could not establish whether {claim}: a policy the answer "
-            "depends on excludes a group whose members were not read, or uses an authentication strength that could not "
-            "be checked."
+            f"depends on {_undecided_cause(details, admin_mfa.get('undecided_conditions') or [])}."
         )
         findings.append(
             _finalize_finding(
@@ -2002,7 +2031,10 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                     "collector": "conditional_access",
                     "affected_objects": ["Administrator MFA enforcement"],
                     "evidence": admin_mfa,
-                    "returned_value": {"verdict": "unknown", "reasons": [f"{field}_unknown" for field in unknown_fields]},
+                    "returned_value": {
+                        "verdict": "unknown",
+                        "reasons": [*(f"{field}_unknown" for field in unknown_fields), *sorted(set(details))],
+                    },
                     "evidence_refs": _verdict_ref("administrator_mfa", "conditional_access"),
                     **metadata,
                 }
@@ -3575,6 +3607,129 @@ def _build_exchange_protection_findings(normalized_snapshot: dict[str, Any]) -> 
     return findings
 
 
+# Permissions that reach the directory, mail, sites or files of the whole tenant, on whichever resource they are granted.
+_RISKY_PERMISSIONS = frozenset(
+    {
+        "Directory.Read.All",
+        "RoleManagement.Read.Directory",
+        "Mail.Read",
+        "Mail.ReadWrite",
+        "Mail.Send",
+        "Sites.Read.All",
+        "Sites.ReadWrite.All",
+        "Sites.FullControl.All",
+        "Directory.ReadWrite.All",
+        "RoleManagement.ReadWrite.Directory",
+        "AppRoleAssignment.ReadWrite.All",
+        "Application.ReadWrite.All",
+        "User.ReadWrite.All",
+        "Group.ReadWrite.All",
+        "Policy.ReadWrite.ConditionalAccess",
+        "UserAuthenticationMethod.ReadWrite.All",
+        "Files.ReadWrite.All",
+        "full_access_as_app",
+        "AuditLog.Read.All",
+        "eDiscovery.Read.All",
+        "Exchange.ManageAsApp",
+    }
+    | breach.consent.EXTRA_HIGH_SCOPES
+    | TIER0_GRAPH_PERMISSIONS.keys()
+)
+_RISKY_PERMISSIONS_FOLDED = frozenset(name.casefold() for name in _RISKY_PERMISSIONS)
+# A delegated grant of these reaches only what its user can open; an application permission reaches every file and site.
+_RISKY_APPLICATION_PERMISSIONS = frozenset({"Files.Read.All", "Sites.Manage.All"})
+
+
+@lru_cache(maxsize=1)
+def _rated_permissions() -> dict[str, frozenset[str]]:
+    """Resource application id -> the permission names the shipped classification rates High or Critical there."""
+    path = resolve_resource_path(breach.consent.RISKY_PERMISSIONS_PATH)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return {
+        app_id.lower(): frozenset(
+            permission["Name"].casefold()
+            for permission in payload["permissions"][resource]["Delegated"].values()
+            if permission["RiskLevel"] in breach.consent.HIGH_RISK_LEVELS
+        )
+        for app_id, resource in payload["resources"].items()
+    }
+
+
+def _is_risky_permission(name: str, resource_app_id: str | None) -> bool:
+    """Whether a permission is risky on its resource.
+
+    A rated name counts only on the resource it is rated for: ``user_impersonation`` is Critical for Dataverse and the
+    default scope of many in-house APIs. When the resource is not known, every rated name counts.
+    """
+    folded = name.casefold()
+    if folded in _RISKY_PERMISSIONS_FOLDED:
+        return True
+    rated = _rated_permissions()
+    if resource_app_id is None:
+        return any(folded in names for names in rated.values())
+    return folded in rated.get(resource_app_id, frozenset())
+
+
+def _build_application_permission_findings(
+    normalized_snapshot: dict[str, Any], resource_app_ids: dict[str, str]
+) -> list[dict[str, Any]]:
+    """One finding per application that holds high-privilege application permissions (app roles), which need no user.
+
+    Microsoft's own principals are left out: Microsoft grants them, and the tenant does not manage them.
+    """
+    owner_tenants = {
+        str(item.get("id")): str(item["app_owner_organization_id"]).lower()
+        for item in _section_records(normalized_snapshot, "service_principals")
+        if item.get("app_owner_organization_id")
+    }
+    held: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for item in _section_records(normalized_snapshot, "application_consents"):
+        principal_id = str(item.get("principal_id") or "")
+        if not principal_id or not is_application_permission(item):
+            continue
+        name = application_permission_name(item)
+        if name and (
+            name in _RISKY_APPLICATION_PERMISSIONS
+            or _is_risky_permission(name, resource_app_ids.get(str(item.get("resource_id"))))
+        ):
+            held.setdefault(principal_id, {}).setdefault(name, []).append(item)
+    findings: list[dict[str, Any]] = []
+    for principal_id, permissions in held.items():
+        if owner_tenants.get(principal_id) in _MICROSOFT_TENANTS:
+            continue
+        names = sorted(permissions)
+        rows = [row for name in names for row in permissions[name]]
+        metadata = _metadata_for("app_consent.high_privilege")
+        metadata["description"] = (
+            "An application holds application permissions that reach the directory, mail, sites or files of the whole "
+            f"tenant without a signed-in user: {', '.join(names)}."
+        )
+        findings.append(
+            _finalize_finding(
+                {
+                    "id": f"app_consent:{principal_id}:application_permissions",
+                    "severity": "high",
+                    "category": "application",
+                    "title": "Application holds high-privilege application permissions",
+                    "status": "open",
+                    "collector": "app_consent",
+                    "affected_objects": [rows[0].get("principal_display_name") or principal_id],
+                    "evidence": {"principal_id": principal_id, "grants": rows[:_AGGREGATE_REF_LIMIT]},
+                    "rule_id": "app_consent.high_privilege",
+                    "returned_value": names,
+                    "recommendations": {"high_risk_application_permissions": names},
+                    "evidence_refs": [
+                        ref
+                        for row in rows[:_AGGREGATE_REF_LIMIT]
+                        for ref in _normalized_evidence_refs("application_consents", row, "app_consent")
+                    ],
+                    **metadata,
+                }
+            )
+        )
+    return findings
+
+
 def _normalized_findings(
     normalized_snapshot: dict[str, Any],
     *,
@@ -3679,34 +3834,18 @@ def _normalized_findings(
     findings.extend(_build_onedrive_sharing_findings(normalized_snapshot))
     findings.extend(_build_sharepoint_tenant_sharing_findings(normalized_snapshot))
 
-    risky_scopes = {
-        "Directory.Read.All",
-        "RoleManagement.Read.Directory",
-        "Mail.Read",
-        "Mail.ReadWrite",
-        "Mail.Send",
-        "Sites.Read.All",
-        "Sites.ReadWrite.All",
-        "Sites.FullControl.All",
-        "Directory.ReadWrite.All",
-        "RoleManagement.ReadWrite.Directory",
-        "AppRoleAssignment.ReadWrite.All",
-        "Application.ReadWrite.All",
-        "User.ReadWrite.All",
-        "Group.ReadWrite.All",
-        "Policy.ReadWrite.ConditionalAccess",
-        "UserAuthenticationMethod.ReadWrite.All",
-        "Files.ReadWrite.All",
-        "full_access_as_app",
-        "AuditLog.Read.All",
-        "eDiscovery.Read.All",
-        "Exchange.ManageAsApp",
+    resource_app_ids = {
+        str(item.get("id")): str(item["app_id"]).lower()
+        for item in _section_records(normalized_snapshot, "service_principals")
+        if item.get("app_id")
     }
     for item in ((normalized_snapshot.get("application_consents") or {}).get("records") or []):
         if item.get("source_name") not in (None, "oauth2PermissionGrants"):
             continue
-        scope_tokens = {str(token) for token in str(item.get("scope") or "").split() if token}
-        high_risk = sorted(scope_tokens & risky_scopes)
+        resource_app_id = resource_app_ids.get(str(item.get("resource_id")))
+        high_risk = sorted(
+            {token for token in str(item.get("scope") or "").split() if _is_risky_permission(token, resource_app_id)}
+        )
         owner_count = item.get("owner_count")
         # owner_count None means the owners were never read: only a read, empty owner list is weak ownership.
         if not high_risk and (owner_count is None or int(owner_count) > 0):
@@ -3733,6 +3872,7 @@ def _normalized_findings(
             }
             )
         )
+    findings.extend(_build_application_permission_findings(normalized_snapshot, resource_app_ids))
 
     exchange_records = ((normalized_snapshot.get("exchange_policy_objects") or {}).get("records") or [])
     for item in exchange_records:
@@ -3798,6 +3938,7 @@ def _normalized_findings(
             *_external_recipients(item.get("redirect_message_to"), accepted_exchange_domains),
             *_external_recipients(item.get("blind_copy_to"), accepted_exchange_domains),
             *_external_recipients(item.get("copy_to"), accepted_exchange_domains),
+            *_external_recipients(item.get("add_to_recipients"), accepted_exchange_domains),
         ]
         external_targets = list(dict.fromkeys(external_targets))
         if not external_targets:
@@ -3849,11 +3990,10 @@ def _normalized_findings(
         )
 
     external_identity_records = ((normalized_snapshot.get("external_identity_objects") or {}).get("records") or [])
-    broad_guest_invite_settings = {"everyone", "everyoneAndGuestInviters"}
     for item in external_identity_records:
         if item.get("source_name") != "authorizationPolicy":
             continue
-        if item.get("allow_invites_from") not in broad_guest_invite_settings:
+        if str(item.get("allow_invites_from") or "").lower() not in BROAD_GUEST_INVITE_SETTINGS:
             continue
         findings.append(
             _finalize_finding(
@@ -4196,11 +4336,24 @@ def _normalized_findings(
     governance_records = ((normalized_snapshot.get("governance_objects") or {}).get("records") or [])
     assignment_count = sum(1 for item in governance_records if item.get("kind") == "role_assignment_schedule")
     eligibility_count = sum(1 for item in governance_records if item.get("kind") == "role_eligibility_schedule")
-    # Standing privilege is only a finding when the eligibility read itself succeeded and was empty;
-    # a failed or gated eligibility read says nothing about what is eligible.
+    # A tenant whose eligibility read failed or was refused may not have Privileged Identity Management at all.
     eligibility_read = _read_in_full(_normalization_report(normalized_snapshot, "identity_governance.roleEligibilitySchedules"))
     assignment_read = _read_in_full(_normalization_report(normalized_snapshot, "identity_governance.roleAssignmentSchedules"))
-    if assignment_count and not eligibility_count and eligibility_read and assignment_read:
+    permanent, _undecided = standing_privileged_assignments(normalized_snapshot)
+    if permanent and eligibility_read and assignment_read:
+        names = {
+            str(item.get("id") or "").lower(): item.get("principal_name") or item.get("display_name")
+            for section in ("groups", "users")
+            for item in _section_records(normalized_snapshot, section)
+        }
+        holders = [
+            {
+                "role": role,
+                "principal_id": item["principal_id"],
+                "principal": names.get(str(item["principal_id"]).lower()) or item["principal_id"],
+            }
+            for role, item in permanent
+        ]
         findings.append(
             _finalize_finding(
                 {
@@ -4208,21 +4361,20 @@ def _normalized_findings(
                 "rule_id": "identity_governance.standing_privilege_only",
                 "severity": "medium",
                 "category": "governance",
-                "title": "Privileged standing assignments observed without eligibility schedules",
+                "title": "Privileged roles are assigned permanently",
                 "status": "open",
                 "collector": "identity_governance",
-                "affected_objects": ["role_assignment_schedules"],
+                "affected_objects": list(dict.fromkeys(holder["principal"] for holder in holders)),
+                "returned_value": {"permanent_assignment_count": len(holders), "permanent_assignments": holders},
                 "recommendations": {
                     "role_assignment_schedule_count": assignment_count,
                     "role_eligibility_schedule_count": eligibility_count,
                 },
-                # The standing assignments themselves, and the read that found no eligibility schedule.
+                # The permanent assignments themselves, and the read of the eligibility schedules.
                 "evidence_refs": [
                     *(
                         ref
-                        for item in [
-                            record for record in governance_records if record.get("kind") == "role_assignment_schedule"
-                        ][:_AGGREGATE_REF_LIMIT]
+                        for _role, item in permanent[:_AGGREGATE_REF_LIMIT]
                         for ref in _normalized_evidence_refs("governance_objects", item, "identity_governance")
                     ),
                     *_normalized_evidence_refs(

@@ -98,9 +98,10 @@ Other v1.0 reads with gating worth knowing:
   role-assignment evidence, including chunk rows, and expands at most 50
   distinct privileged or nested groups. Coverage records input completeness,
   expanded groups and remaining discovered groups.
-- App-consent relationship expansion covers the first ten collected service
-  principals plus Microsoft Graph wherever it appears within the collected
-  inventory. Coverage reports selected and omitted principals, collection
+- App-consent relationship expansion reads `GET /servicePrincipals/{id}/appRoleAssignedTo`
+  for each of the eight `RISKY_RESOURCE_APP_IDS` in the collected inventory, and
+  `GET /servicePrincipals/{id}/owners` for the first 1,000 service principals, those that
+  hold a grant first. Coverage reports selected and omitted principals, collection
   limits and unreadable evidence. Invalid chunk inputs retain raw evidence and
   produce a coverage gap. Derived fan-out summaries are coverage observations,
   not additional API calls.
@@ -121,7 +122,7 @@ Other v1.0 reads with gating worth knowing:
 - `consent_policy.defaultAppManagementPolicy` reads `GET /policies/defaultAppManagementPolicy` (v1.0, `Policy.Read.All`); one whole policy object, no `$select` or `$top`.
 - `consent_policy.appManagementPolicies` reads `GET /policies/appManagementPolicies` (v1.0, `Policy.Read.All`); whole custom policies, inline and paged without `$top`, subject to the operator row limit. An empty list is legal.
 - `consent_policy.appManagementPolicyAppliesTo` reads `GET /policies/appManagementPolicies/{id}/appliesTo?$select=id&$top=50` (v1.0, `Policy.Read.All`); at most 100 policies and the first 50 target IDs per policy. Extra rows or a next-page link set `appliesToTruncated`; caps and failures produce coverage gaps, and a failed policy has no derived row.
-- `app_consent.delegatedPermissionClassifications` resolves `GET /servicePrincipals` (v1.0, `Application.Read.All`) with a fixed OR `$filter` of exactly eight `RISKY_RESOURCE_APP_IDS` and `$select=id,appId,displayName`; this lookup is independent of the sampled service-principal inventory and operator row limit. A resource absent from the tenant is legal.
+- `app_consent.delegatedPermissionClassifications` resolves `GET /servicePrincipals` (v1.0, `Application.Read.All`) with a fixed OR `$filter` of exactly eight `RISKY_RESOURCE_APP_IDS` and `$select=id,appId,displayName,appRoles`; the app roles only name the application permissions that `appRoleAssignedTo` lists by id. This lookup is independent of the sampled service-principal inventory and operator row limit. A resource absent from the tenant is legal.
 - `app_consent.delegatedPermissionClassifications` then reads `GET /servicePrincipals/{id}/delegatedPermissionClassifications?$select=id,permissionId,permissionName,classification` (v1.0, `Application.Read.All`), paged for at most eight resolved resources. All classifications are retained without risk filtering; a failed resource has no derived row and leaves a coverage gap. New fan-outs use GET directly, without `$batch`.
 - `reports_usage` reads `/admin/reportSettings` (`ReportSettings.Read.All`) before the usage reports. When `displayConcealedNames` is true, per-user report rows are hashed and Auditex raises `reports_usage.concealed_names`.
 - `defender_cloud_apps` reads only `/identityGovernance/appConsent/appConsentRequests` (`ConsentRequest.Read.All`). Microsoft Graph has no documented endpoint for Defender for Cloud Apps app risk profiles.
@@ -219,7 +220,7 @@ cmdlets use, with the Global Reader role.
 | `exchange_policy` | `Get-CASMailbox -ResultSize Unlimited \| Where-Object { $_.SmtpClientAuthenticationDisabled -eq $false } \| Measure-Object \| Select-Object Count` | Count of mailboxes that switch SMTP AUTH back on (no address is kept) | Exchange Online, Global Reader |
 | `exchange_policy` | `Get-AcceptedDomain` | `Name`, `DomainName`, `DomainType`, `Default`, `IsCoexistenceDomain`; also supplies the same-run DNS raw-record universe | Exchange Online, Global Reader |
 | `exchange_policy` | `Get-DkimSigningConfig` | `Domain`, `Enabled`, `Status` per domain | Exchange Online, Global Reader |
-| `exchange_policy` | `Get-TransportRule` | `Name`, `State`, `Priority`, `Mode`, `RedirectMessageTo`, `BlindCopyTo`, `CopyTo`, `FromScope`, `PrependSubject` | Exchange Online, Global Reader |
+| `exchange_policy` | `Get-TransportRule` | `Name`, `State`, `Priority`, `Mode`, `RedirectMessageTo`, `BlindCopyTo`, `CopyTo`, `AddToRecipients`, `FromScope`, `PrependSubject` | Exchange Online, Global Reader |
 | `exchange_policy` | `Get-SharingPolicy` | `Name`, `Domains` (partner domain names and sharing actions) | Exchange Online; readable with Global Reader, the role ScubaGear's own prerequisites list for this cmdlet |
 | `exchange_policy` | `Get-EOPProtectionPolicyRule` | `Identity`, `State`, `SentTo`, `SentToMemberOf`, `RecipientDomainIs`, `ExceptIfSentTo`, `ExceptIfSentToMemberOf`, `ExceptIfRecipientDomainIs` | Exchange Online, Global Reader |
 | `exchange_policy` | `Get-ATPProtectionPolicyRule` | `Identity`, `State`, `SentTo`, `SentToMemberOf`, `RecipientDomainIs`, `ExceptIfSentTo`, `ExceptIfSentToMemberOf`, `ExceptIfRecipientDomainIs` | Exchange Online, Global Reader |

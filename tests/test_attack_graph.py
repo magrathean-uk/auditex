@@ -496,7 +496,7 @@ def test_app_credentials_collector_keeps_owner_ids_for_the_graph() -> None:
     assert edge["target_type"] == "application" and edge["owner_id"] == "owner-1"
 
 
-def test_app_consent_fanout_includes_microsoft_graph_beyond_first_ten() -> None:
+def test_app_consent_reads_role_grants_from_microsoft_graph_wherever_it_is_listed() -> None:
     from azure_tenant_audit.collectors.app_consent import AppConsentCollector
 
     principals = [{"id": f"sp-{index}", "displayName": f"App {index}", "appId": f"app-{index}"} for index in range(12)]
@@ -519,6 +519,7 @@ def test_app_consent_fanout_includes_microsoft_graph_beyond_first_ten() -> None:
     AppConsentCollector().run({"client": client, "top": 100, "audit_logger": None})
     assert "/servicePrincipals/sp-graph/appRoleAssignedTo" in client.paths
     assert "/servicePrincipals/sp-11/appRoleAssignedTo" not in client.paths
+    assert "/servicePrincipals/sp-11/owners" in client.paths
 
 
 HELPDESK = "729827e3-9c14-49f7-bb1b-9608f156bbb8"

@@ -281,7 +281,7 @@ The report pack lists privilege-escalation paths from footholds to tier-0 contro
 
 Each path names every hop, its MITRE ATT&CK technique, and the normalized record that proves it, plus the breakpoints: the single changes that remove the route. High and critical paths also appear as findings. Open the explorer's Attack paths tab or read `attack_paths` and `attack_graph` in `reports/report-pack.json`.
 
-The graph only sees what the run collected. Group membership is read for role-assignable groups and the groups nested in them, and app role assignments are read for Microsoft Graph and the first ten service principals. A missing collector or permission means fewer edges, so treat "no path found" as "no path in the collected evidence".
+The graph only sees what the run collected. Group membership is read for role-assignable groups and the groups nested in them, and app role assignments are read for Microsoft Graph and the other Microsoft services with risky permissions. A missing collector or permission means fewer edges, so treat "no path found" as "no path in the collected evidence".
 
 ### Detection coverage and public footprint
 

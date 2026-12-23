@@ -33,6 +33,7 @@ EXPECTED_FINDING_IDS = {
     "conditional_access:ca_break_glass_exclusion:tenant",
     # Applications: ShipTrack Sync consent and credential hygiene.
     "app_consent:shiptrack-graph-allprincipals:high_privilege",
+    "app_consent:0d3e1a7f-0000-4000-8000-000400000002:application_permissions",
     "app_credentials:0d3e1a7f-0000-4000-8000-000300000001:secret_expired",
     "app_credentials:0d3e1a7f-0000-4000-8000-000300000001:secret_long_validity",
     "app_credentials:0d3e1a7f-0000-4000-8000-000300000001:redirect_insecure",
