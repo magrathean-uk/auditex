@@ -358,8 +358,8 @@ def test_writer_derives_the_ledger_from_its_own_audit_log(tmp_path: Path) -> Non
 def test_teams_rest_run_writes_five_gets_and_statuses_without_token(monkeypatch, tmp_path: Path, statuses) -> None:
     from test_teams_admin_rest import TOKEN, Client, Response, command_reader, connect
 
+    from auditex.report_pack import _render_pack_readme
     from auditex.reporting import (
-        _render_pack_readme,
         enterprise_handoff,
         render_api_call_inventory_markdown,
         render_enterprise_handoff_markdown,
@@ -478,8 +478,8 @@ def test_teams_non_get_or_missing_method_cannot_claim_a_read(method) -> None:
 
 @pytest.mark.parametrize("selected,count,shown", [(False, 0, False), (True, 0, True), (False, 1, True)])
 def test_teams_summary_line_is_conditional_across_markdown_surfaces(tmp_path: Path, selected, count, shown) -> None:
+    from auditex.report_pack import _render_pack_readme
     from auditex.reporting import (
-        _render_pack_readme,
         enterprise_handoff,
         preview_report,
         render_api_call_inventory_markdown,

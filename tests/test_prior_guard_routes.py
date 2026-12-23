@@ -10,8 +10,8 @@ from support import RunBundleBuilder
 from auditex import cli, mcp_server
 from auditex.exporters import BUILTIN_EXPORTERS, run_exporter
 from auditex.mcp_registry import register_fastmcp_tools
+from auditex.report_pack import _copy_source_artifact
 from auditex.reporting import (
-    _copy_source_artifact,
     preview_report,
     render_report,
     write_enterprise_handoff_pack,

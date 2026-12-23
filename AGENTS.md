@@ -34,6 +34,7 @@ make test                                                     # the whole suite,
 make contract-smoke                                           # offline runs checked against the output contract
 python3 scripts/generate-rule-packs.py --check                # the generated rule pack matches its sources
 python3 scripts/generate-report-tokens.py --check             # the report stylesheet matches its design values
+.venv/bin/python scripts/generate-field-names.py --check      # the list of product field names is complete
 .venv/bin/auditex demo --no-pause --out outputs/demo          # runs the product on the synthetic demo tenant
 ```
 
@@ -92,6 +93,7 @@ weights or paths from your own machine. `outputs/`, `audit-output/` and `.secret
 | Any code | The focused tests for that area, then `make lint` |
 | Collectors, normalisation, findings, reports, schemas, evidence references, customer packs | Also `make contract-smoke` |
 | Rules, rule data, finding templates or framework mappings | Also `tests/test_value_rules_*.py`, `tests/test_gws_value_rules_*.py` and `python3 scripts/generate-rule-packs.py --check`. Without `--check` the script rewrites the pack |
+| A field, key or section name | Also `scripts/generate-field-names.py`: without `--check` it rewrites the list of names that the masking never renames |
 | Command-line options | Also `tests/test_cli_abbreviations.py` and `tests/test_parser_error_privacy.py` |
 | Documents | Read the whole changed page, then run `tests/test_docs_paths.py`, which fails on a path that does not exist |
 | Before a merge | `make test` |

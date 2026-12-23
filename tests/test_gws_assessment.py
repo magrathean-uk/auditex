@@ -18,7 +18,7 @@ from test_gws_scuba_projection import (
 
 from auditex.cli import main
 from auditex.google_workspace.scuba_projection import project_gws_run
-from auditex.reporting import _load_policy_explanations
+from auditex.report_policies import _load_policy_explanations
 from auditex.rule_assessment import assess_run
 from azure_tenant_audit.scuba_assessment import (
     derive_explainer,

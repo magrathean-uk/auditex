@@ -11,10 +11,9 @@ from typing import Any
 import pytest
 
 from auditex import notify
+from auditex.report_reader import _first_reader_lines, _first_reader_unavailable
 from auditex.reporting import (
     FindingsUnavailableError,
-    _first_reader_lines,
-    _first_reader_unavailable,
     csv_safe_cell,
     enterprise_handoff,
     preview_report,
@@ -123,7 +122,7 @@ def test_a_run_names_the_policies_that_no_finding_rule_judges(tmp_path: Path, fi
 
 
 def test_policies_that_the_rule_assessment_answered_are_not_called_unjudged() -> None:
-    from auditex.reporting import _unjudged_policies
+    from auditex.report_policies import _unjudged_policies
 
     summary = {"collectors": [{"name": "power_bi", "status": "ok"}, {"name": "power_platform", "status": "failed"}]}
     [row] = _unjudged_policies(summary, [], None)

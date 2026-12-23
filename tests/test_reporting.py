@@ -9,6 +9,16 @@ from pathlib import Path
 import pytest
 
 from auditex.exporters import list_exporters, run_exporter
+from auditex.report_html import (
+    _link_map,
+    _register_table,
+    _render_actions_table,
+    _render_html,
+    _render_proof_table,
+)
+from auditex.report_markdown import _render_markdown
+from auditex.report_reader import _first_reader_lines
+from auditex.report_text import _markdown_value
 from auditex.reporting import preview_report, render_report
 from azure_tenant_audit.output_redaction import ensure_pseudonym_key
 
@@ -585,7 +595,6 @@ def test_html_report_carries_the_same_first_reader_wording(tmp_path: Path) -> No
 
 
 # W17: the HTML report as a ruled register. Literal sections in, literal markup out.
-from auditex.reporting import _render_html  # noqa: E402
 
 _REGISTER_SECTIONS = {
     "summary": {
@@ -960,11 +969,8 @@ def test_report_without_provider_metadata_never_acquires_a_microsoft_label(tmp_p
 
 
 def test_missing_validation_reads_unavailable_and_explicit_results_stay_distinct(tmp_path: Path) -> None:
-    from auditex.reporting import (
-        _validation_summary,
-        enterprise_handoff,
-        render_enterprise_handoff_markdown,
-    )
+    from auditex.report_handoff import _validation_summary
+    from auditex.reporting import enterprise_handoff, render_enterprise_handoff_markdown
 
     assert _validation_summary({}, path="v.json")["status"] == "unavailable"
     assert _validation_summary({"valid": True}, path="v.json")["status"] == "pass"
@@ -981,7 +987,8 @@ def test_missing_validation_reads_unavailable_and_explicit_results_stay_distinct
 
 
 def test_run_integrity_names_the_run_manifest_of_hashes_and_pack_verification_names_the_pack_checksums() -> None:
-    from auditex.reporting import _integrity_line, _render_pack_readme
+    from auditex.report_handoff import _integrity_line
+    from auditex.report_pack import _render_pack_readme
 
     verified = _integrity_line({"status": "verified", "checked_count": 12, "unlisted_count": 2})
     assert "bundle-hashes.json" in verified and "12 artifact(s) listed in it" in verified
@@ -1088,7 +1095,7 @@ def test_finding_source_state_agrees_for_legacy_pack_only_empty_missing_and_unre
 
 
 def test_report_proof_section_headline_counts_reference_rows_by_status() -> None:
-    from auditex.reporting import _proof_rows_headline
+    from auditex.report_reader import _proof_rows_headline
 
     text = _proof_rows_headline([{"proof_status": "supported"}, {"proof_status": "unsupported"}, {"proof_status": ""}])
     assert "all rules (3; rows are not findings)" in text and "supported 1" in text and "unsupported 2" in text
@@ -1097,15 +1104,6 @@ def test_report_proof_section_headline_counts_reference_rows_by_status() -> None
 
 # ---------------------------------------------------------------------------------------------------------------
 # #217 identity and anchors, #219 purpose-built tables, #218 opening page
-from auditex.reporting import (  # noqa: E402
-    _first_reader_lines,
-    _link_map,
-    _markdown_value,
-    _register_table,
-    _render_actions_table,
-    _render_markdown,
-    _render_proof_table,
-)
 
 
 def _two_similar_findings() -> dict:
@@ -1484,7 +1482,7 @@ def test_the_permission_ledger_gives_a_plain_total_only_when_every_collector_was
 
 
 def test_a_code_span_shows_its_text_as_typed() -> None:
-    from auditex.reporting import _markdown_code
+    from auditex.report_text import _markdown_code
 
     assert _markdown_code("auditex report render <run-dir> --format md") == "`auditex report render <run-dir> --format md`"
     assert _markdown_code("a `b` c") == "``a `b` c``"
@@ -1526,20 +1524,20 @@ def test_markdown_counts_what_it_cuts_and_names_the_files_of_sections_it_does_no
 def test_only_the_json_report_loads_the_normalized_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str,
 ) -> None:
-    from auditex import reporting
+    from auditex import report_render
 
     run_dir = tmp_path / "run"
     _write_run(run_dir)
     (run_dir / "normalized" / "bounded_samples.json").write_text(json.dumps({"kind": "bounded_samples", "records": [
         {"collector": "security", "list": "signIns", "rows_collected": 500, "sample_limit": 500}]}), encoding="utf-8")
     loaded: dict[str, set[str]] = {}
-    real = reporting._select_sections
+    real = report_render._select_sections
 
     def select(bundle: dict, **kwargs: object) -> dict:
         loaded[fmt] = set(bundle["sections"]["normalized"])
         return real(bundle, **kwargs)
 
-    monkeypatch.setattr(reporting, "_select_sections", select)
+    monkeypatch.setattr(report_render, "_select_sections", select)
     for fmt in ("json", "md", "html", "csv", "sarif", "oscal"):
         content = preview_report(run_dir=str(run_dir), format_name=fmt, profile=profile)["content"]
         assert "signIns" in content.replace("\\", ""), fmt  # the list cut at its row limit is still named

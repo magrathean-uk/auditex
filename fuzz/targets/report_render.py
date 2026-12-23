@@ -30,8 +30,8 @@ from fuzz import common
 
 common.bootstrap()
 
+from auditex.report_render import _SECTION_ORDER  # noqa: E402
 from auditex.reporting import (  # noqa: E402
-    _SECTION_ORDER,
     FORMAT_EXTENSIONS,
     preview_report,
     render_report,

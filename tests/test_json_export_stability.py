@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 
-from auditex.reporting import _render_json
+from auditex.report_render import _render_json
 
 _SAMPLE_SECTIONS = {
     "findings": [

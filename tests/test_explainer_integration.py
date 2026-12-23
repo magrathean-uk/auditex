@@ -542,7 +542,7 @@ def test_runtime_replay_is_byte_identical_across_fresh_processes(tmp_path):
 
 def test_existing_report_writers_preserve_synthetic_identifiers(tmp_path, monkeypatch):
     """Local writers preserve these values; explainer output wiring remains separate."""
-    from auditex import reporting
+    from auditex import report_render
     from azure_tenant_audit.output import AuditWriter
     payload = {"explainer": {"explanation": "SYNTHETIC_SECRET alice@example.com 01234567-89ab-cdef-0123-456789abcdef",
                              "remediation_steps": [], "evidence_refs": ["e0"]}}
@@ -554,11 +554,11 @@ def test_existing_report_writers_preserve_synthetic_identifiers(tmp_path, monkey
     captured = {}
     def private_write(path, content):
         captured["content"] = content
-    monkeypatch.setattr(reporting, "write_private_text", private_write)
-    monkeypatch.setattr(reporting, "preview_report", lambda **kwargs: {
+    monkeypatch.setattr(report_render, "write_private_text", private_write)
+    monkeypatch.setattr(report_render, "preview_report", lambda **kwargs: {
         "content": json.dumps(payload), "sections": ["explainer"], "evidence_missing": [],
         "integrity": {"status": "verified", "summary": ""}})
-    reporting.render_report(run_dir=str(tmp_path), format_name="json", profile="local")
+    report_render.render_report(run_dir=str(tmp_path), format_name="json", profile="local")
     assert json.loads(captured["content"]) == payload
 
 

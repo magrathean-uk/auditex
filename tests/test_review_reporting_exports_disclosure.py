@@ -457,10 +457,8 @@ def test_l1_markdown_and_html_reports_carry_the_disclaimer(tmp_path: Path) -> No
 
 
 def test_l1_customer_pack_readme_and_handoff_carry_the_disclaimer() -> None:
-    from auditex.reporting import (
-        _render_pack_readme,
-        render_enterprise_handoff_markdown,
-    )
+    from auditex.report_pack import _render_pack_readme
+    from auditex.reporting import render_enterprise_handoff_markdown
 
     assert DISCLAIMER in _render_pack_readme({})
     assert DISCLAIMER in render_enterprise_handoff_markdown({})
@@ -476,7 +474,7 @@ def test_l1_l3_explorer_page_carries_the_disclaimer_and_run_checks_label() -> No
 
 
 def test_l2_pack_readme_does_not_call_the_report_client_ready() -> None:
-    from auditex.reporting import _render_pack_readme
+    from auditex.report_pack import _render_pack_readme
 
     readme = _render_pack_readme({})
     assert "client-ready" not in readme
@@ -491,7 +489,7 @@ def test_l4_report_header_says_evidence_coverage_not_assurance(tmp_path: Path) -
 
 
 def test_r088_m365_content_capable_limitation_names_an_m365_scope() -> None:
-    from auditex.reporting import _scope_risk_limitation
+    from auditex.report_ledgers import _scope_risk_limitation
 
     m365 = json.dumps(_scope_risk_limitation(platform="m365", scope_risk="content_capable_scope_present", write_capable_scopes=[]))
     google = json.dumps(

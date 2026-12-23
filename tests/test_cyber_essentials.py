@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from auditex import reporting
+from auditex import report_markdown
 from auditex.explorer import _baselines as explorer_baselines
 from auditex.google_workspace import findings as google_findings
 from auditex.rules import list_rule_packs
@@ -490,7 +490,7 @@ def test_the_markdown_report_lists_each_requirement_with_its_status_and_the_disc
     )
     lines: list[str] = []
 
-    reporting._append_baseline_alignment_markdown(lines, alignment)
+    report_markdown._append_baseline_alignment_markdown(lines, alignment)
     text = "\n".join(lines)
 
     assert "## Cyber Essentials Requirements" in text

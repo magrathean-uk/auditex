@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from support import RunBundleBuilder
 
-from auditex.reporting import _copy_source_artifact
+from auditex.report_pack import _copy_source_artifact
 from azure_tenant_audit import run_files
 from azure_tenant_audit.evidence_refs import file_sha256
 from azure_tenant_audit.sensitive_users import SensitiveUsers

@@ -14,7 +14,11 @@ from auditex.reporting import load_report_bundle, preview_report
 from auditex.rule_assessment import assess_run, build_case, precheck_case
 from azure_tenant_audit.cli import run_offline
 from azure_tenant_audit.explainer import ExplainerError
-from azure_tenant_audit.output_redaction import RedactionContext
+from azure_tenant_audit.output_redaction import (
+    REASON_CHANGED,
+    ContextIncompleteError,
+    RedactionContext,
+)
 from azure_tenant_audit.scuba_assessment import (
     ASSESSMENT_SCHEMAS,
     validate_assessment,
@@ -456,18 +460,18 @@ def test_report_loader_rejects_damaged_assessments(tmp_path, assessment, damage)
 
 
 def test_report_loader_suppresses_explanations_when_context_is_incomplete(tmp_path, assessment, monkeypatch):
-    import auditex.reporting as reporting
+    import auditex.report_policies as report_policies
     root, _ = make_report_run(tmp_path, assessment)
-    monkeypatch.setattr(reporting, "context_for_run", lambda _: RedactionContext(incomplete=True))
+    monkeypatch.setattr(report_policies, "context_for_run", lambda _: RedactionContext(incomplete=True))
     assert "policy_explanations" not in load_report_bundle(root)["sections"]
 
 
 def test_report_loader_suppresses_explanations_if_identity_snapshot_changes(tmp_path, assessment, monkeypatch):
-    import auditex.reporting as reporting
+    import auditex.report_policies as report_policies
     root, _ = make_report_run(tmp_path, assessment)
     def changed(*args):
-        raise reporting.ContextIncompleteError((("<run>", reporting.REASON_CHANGED),))
-    monkeypatch.setattr(reporting, "assert_snapshot_stable", changed)
+        raise ContextIncompleteError((("<run>", REASON_CHANGED),))
+    monkeypatch.setattr(report_policies, "assert_snapshot_stable", changed)
     assert "policy_explanations" not in load_report_bundle(root)["sections"]
 
 
@@ -526,7 +530,7 @@ def test_no_explainer_adds_no_section_but_the_report_says_so(tmp_path, assessmen
 
 
 def test_markdown_keeps_apostrophes_but_escapes_markup():
-    from auditex.reporting import _markdown_plain
+    from auditex.report_text import _markdown_plain
     text = _markdown_plain("(formerly 'All cloud apps') baseline's <b>x</b> & y")
     assert "'All cloud apps'" in text and "baseline's" in text
     assert "&#x27;" not in text and "&\\#" not in text
@@ -638,7 +642,7 @@ def test_fault_report_markdown_keeps_support_address_and_masks_personal_one(tmp_
 
 
 def test_markdown_plain_keeps_only_exact_public_addresses():
-    from auditex.reporting import _markdown_plain
+    from auditex.report_text import _markdown_plain
     assert _markdown_plain(f"Write to {SUPPORT}. Or {SUPPORT.upper()}, thanks") == (
         f"Write to {SUPPORT}\\. Or {SUPPORT.upper()}, thanks")
     for near in (f"x{SUPPORT}", f"my.{SUPPORT}", f"{SUPPORT}.evil.example", f"{SUPPORT}m", "contact@magrathean.uk",

@@ -150,7 +150,8 @@ def test_every_file_named_by_an_instruction_is_in_the_pack_and_validation_resolv
 
 
 def test_omitted_validation_is_explicitly_unavailable_and_listed_apart(tmp_path: Path) -> None:
-    from auditex.reporting import _render_pack_readme, enterprise_handoff
+    from auditex.report_pack import _render_pack_readme
+    from auditex.reporting import enterprise_handoff
 
     run = offline_run(tmp_path, "novalid")
     payload = enterprise_handoff(run)

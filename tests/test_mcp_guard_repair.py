@@ -154,7 +154,7 @@ def test_offline_finalization_ignores_reader_caps(tmp_path: Path, small_limits: 
 
 
 def test_customer_pack_skips_non_json_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from auditex.reporting import _copy_source_artifact
+    from auditex.report_pack import _copy_source_artifact
 
     run = tmp_path / "run"
     source = run / "normalized/users.json"
@@ -176,7 +176,7 @@ def test_customer_pack_skips_non_json_source(tmp_path: Path, monkeypatch: pytest
 
 
 def test_customer_pack_copy_refuses_hardlinked_source(tmp_path: Path) -> None:
-    from auditex.reporting import _copy_source_artifact
+    from auditex.report_pack import _copy_source_artifact
 
     run = tmp_path / "run"
     source = run / "normalized/users.json"
@@ -193,7 +193,7 @@ def test_customer_pack_copy_refuses_hardlinked_source(tmp_path: Path) -> None:
 def test_customer_pack_manifest_from_relative_run_is_transformed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from auditex.reporting import _copy_source_artifact
+    from auditex.report_pack import _copy_source_artifact
 
     monkeypatch.chdir(tmp_path)
     run = Path("run")

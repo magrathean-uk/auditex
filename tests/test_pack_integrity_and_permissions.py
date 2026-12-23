@@ -20,11 +20,11 @@ import pytest
 
 from auditex import cli as auditex_cli
 from auditex.explorer import write_explorer
+from auditex.report_ledgers import _scope_risk_limitation
+from auditex.report_pack import _copy_source_artifact
 from auditex.reporting import (
     BundleIntegrityError,
     PackOutputError,
-    _copy_source_artifact,
-    _scope_risk_limitation,
     enterprise_handoff,
     render_api_call_inventory_markdown,
     render_enterprise_handoff_markdown,
@@ -582,9 +582,9 @@ def test_a_pack_into_a_new_folder_next_to_a_refused_one_succeeds(bundle: Path, t
 
 def _after_the_pack_check(monkeypatch: pytest.MonkeyPatch, pack: Path, relative: str, text: str) -> Path:
     """Save an operator file at ``relative`` once the rebuild has checked the folder and before it changes anything."""
-    import auditex.reporting as reporting
+    import auditex.report_pack as report_pack
 
-    real = reporting._unlisted_pack_items
+    real = report_pack._unlisted_pack_items
     target = pack / relative
 
     def check_then_save(*args: Any, **kwargs: Any) -> list[str]:
@@ -593,7 +593,7 @@ def _after_the_pack_check(monkeypatch: pytest.MonkeyPatch, pack: Path, relative:
         target.write_text(text, encoding="utf-8")
         return result
 
-    monkeypatch.setattr(reporting, "_unlisted_pack_items", check_then_save)
+    monkeypatch.setattr(report_pack, "_unlisted_pack_items", check_then_save)
     return target
 
 
