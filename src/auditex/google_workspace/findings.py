@@ -2398,7 +2398,9 @@ def build_google_findings(
         policy = dmarc.get("policy")
         if dmarc.get("inherited") is True and dmarc.get("subdomain_policy") is not None:
             policy = dmarc["subdomain_policy"]
-        if "dmarc" not in unreadable and policy in (None, "", "none"):
+        if "dmarc" not in unreadable and (
+            policy is None or isinstance(policy, str) and policy.strip().lower() not in ("quarantine", "reject")
+        ):
             findings.append(
                 _finding(
                     rule_id="google.dns_dmarc_monitor_only",

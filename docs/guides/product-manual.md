@@ -301,7 +301,8 @@ findings. Exchange cmdlets need an Exchange Online PowerShell session, and
 assess risk detection.
 
 `public_footprint` lists what anyone can learn about each verified domain
-without credentials (tenant ID, region, federation). It is informational. A
+without credentials (tenant ID, region, federation). Discovery is read for the
+first 25 domains; the others show `not_looked_up`. It is informational. A
 federated domain raises the low-severity
 `exposure.federated_domain_metadata_public` finding. MTA-STS and TLS-RPT gaps
 raise `dns_posture.mta_sts_missing`, `dns_posture.mta_sts_testing_mode`,

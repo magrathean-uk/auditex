@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
@@ -17,6 +17,7 @@ from typing import Any
 
 from azure_tenant_audit.chunk_reader import _open_chunk
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
+from azure_tenant_audit.exposure_lookup import NOT_LOOKED_UP
 from azure_tenant_audit.external_sharing import ENUM_NAME_KEYS, annotate_enum_names
 from azure_tenant_audit.guarded_io import guarded_operation
 from azure_tenant_audit.output_redaction import (
@@ -328,7 +329,11 @@ PRIVILEGED_ROLES_READS = {"identity_governance": frozenset({"roleAssignmentSched
 # ``servicePrincipalFanout`` (owners and app role assignments) and ``sitePermissionsFanout`` are derived the same way: no section
 # that reads another operation of the collector (the delegated permission classifications, the site settings) is withheld by them,
 # while a section that reads the operation a fan-out names is.
+# ``posture`` and ``public_footprint`` are the DNS collector's reads of one domain each (``posture:<domain>``). A failed one
+# says nothing about the raw record operations, and each ``publicFootprint`` row states how its own lookup ended.
+DNS_DOMAIN_READS = frozenset({"posture", "public_footprint"})
 DERIVED_NAMES = {
+    "dns_posture": DNS_DOMAIN_READS,
     "identity_governance": frozenset({"privileged_roles"}),
     "identity": frozenset({"privilegedGroupFanout"}),
     "app_consent": frozenset({"servicePrincipalFanout"}),
@@ -350,9 +355,11 @@ def _scan_bound(field: str) -> Unavailable:
 
 
 def _names(name: Any) -> frozenset[str]:
-    """A coverage name, and the operation behind a derived ``<operation>Fanout`` row."""
+    """A coverage name, and the operation behind a derived ``<operation>Fanout`` or per-domain DNS row."""
     if not isinstance(name, str) or not name:
         return frozenset()
+    if name.partition(":")[0] in DNS_DOMAIN_READS:
+        return frozenset({name, name.partition(":")[0]})
     base = name[:-len("Fanout")] if name.endswith("Fanout") and len(name) > len("Fanout") else name
     return frozenset({name, base})
 
@@ -703,11 +710,13 @@ class Bundle:
     def operation(self, collector: str, operation: str, *, keep_malformed: bool = False) -> list[dict[str, Any]]:
         return list(self.scan(collector, operation, keep_malformed=keep_malformed))
 
-    def scan(self, collector: str, operation: str, *, keep_malformed: bool = False) -> Iterator[dict[str, Any]]:
+    def scan(self, collector: str, operation: str, *, keep_malformed: bool = False,
+             clean: Callable[[Any], Any] | None = None) -> Iterator[dict[str, Any]]:
         """Yield one operation's rows after its health checks, without keeping them.
 
         ``keep_malformed`` yields a row that is not an object (null, a string, a number, a list) as it is instead of
         withholding the whole operation, for an adapter that marks such a row unusable and still reads its siblings.
+        ``clean`` runs on each row before the health checks, for rows that state the outcome of their own lookup.
 
         The checks that need every row (the item count, an empty collection's completeness) run once the
         iterator is exhausted, so a caller must consume it fully before it trusts what it kept. Source reads
@@ -725,6 +734,8 @@ class Bundle:
             section = payload[operation]
         complete = self.coverage(collector, operation, frozenset(payload or ()) | DERIVED_NAMES.get(collector, frozenset()))
         _require(isinstance(section, dict))
+        if clean is not None and isinstance(section.get("value"), list):
+            section = {**section, "value": [clean(row) for row in section["value"]]}
         self.complete = complete or section.get("complete") is True or section.get("collection_status") == "collected" or section.get("status") in {"ok", "collected", "success"}
         try:
             _healthy(section)
@@ -783,7 +794,7 @@ class Bundle:
                                 raise _scan_bound("scan_max_rows")
                             row = json.loads(line, object_pairs_hook=_unique_pairs, parse_constant=_invalid_constant)
                             _require(_shallow(row), "chunk_files")
-                            row = valid(row)
+                            row = valid(row if clean is None else clean(row))
                             count += 1
                             self.scan_rows += 1
                             yield row
@@ -812,17 +823,24 @@ class Bundle:
                      or section.get("collection_status") == "collected" or section.get("status") in {"ok", "collected", "success"})
 
     def alternatives(self, operations: list[tuple[str, str]]) -> list[dict[str, Any]]:
+        """The rows of one Graph object that several collectors read. One complete read is enough, a failed duplicate is
+        recorded in ``ignored``, and two complete reads must agree."""
         found = []
+        complete = False
+        failure: Unavailable | None = None
         for collector, operation in operations:
             try:
                 rows = self.operation(collector, operation)
             except Unavailable as exc:
                 if exc.reason != "missing_artifact":
-                    raise
+                    failure = failure or exc
+                    self.ignored.add(f"{collector}.{operation}")
             else:
                 found.append(rows)
+                complete = self.complete
         if not found:
-            raise Unavailable("missing_artifact")
+            raise failure or Unavailable("missing_artifact")
+        self.complete = complete
         _require(all(rows == found[0] for rows in found))
         return found[0]
 
@@ -1276,7 +1294,15 @@ _EMPTY_ROLE = {"Groups": [], "Users": []}
 _US_GOV_SUB_SCOPES = {"DODCON": "gcchigh", "DOD": "dod"}
 # Every discovery_status the public-footprint lookup writes (azure_tenant_audit/exposure_lookup.py); any other value is
 # not a row the collector produced.
-_DISCOVERY_STATUSES = frozenset({"ok", "skipped", "unreachable", "not_found", "http_error", "invalid_document"})
+_DISCOVERY_FAILED = frozenset({"unreachable", "http_error", "invalid_document"})
+_DISCOVERY_STATUSES = frozenset({"ok", "skipped", "not_found", NOT_LOOKED_UP}) | _DISCOVERY_FAILED
+
+
+def _discovery_row(row: Any) -> Any:
+    """A public-footprint row without the error text of its own lookup: ``discovery_status`` already says it failed."""
+    if isinstance(row, dict) and row.get("discovery_status") in ("unreachable", "skipped"):
+        return {key: value for key, value in row.items() if key != "error"}
+    return row
 
 
 def _sku_environment(sku: str) -> str | None:
@@ -1299,11 +1325,13 @@ def _environment(bundle: Bundle) -> tuple[str | None, str]:
     Fail closed: discovery or licence evidence that exists but cannot be read (a scan bound, malformed rows), an
     ``ok`` discovery answer without cloud fields, an instance outside the global and US Government clouds, and
     signals that disagree all return None (``unreadable`` or ``ambiguous``), and the environment-gated policies
-    are withheld.
+    are withheld. A lookup that failed for one domain is passed over while another domain answered; when none
+    did, the cloud is ``unreadable``.
     """
     discovery: list[dict[str, Any]] | None
     try:
-        discovery = [row for row in bundle.scan("dns_posture", "publicFootprint") if isinstance(row, dict)]
+        discovery = [row for row in bundle.scan("dns_posture", "publicFootprint", clean=_discovery_row)
+                     if isinstance(row, dict)]
     except Unavailable as exc:
         if exc.reason != "missing_artifact":
             return None, "unreadable"
@@ -1336,6 +1364,8 @@ def _environment(bundle: Bundle) -> tuple[str | None, str]:
                 found.add("gcc" if sub == "GCC" else "commercial")
         if found:
             return (found.pop(), "openid_discovery") if len(found) == 1 and None not in found else (None, "ambiguous")
+        if any(row["discovery_status"] in _DISCOVERY_FAILED for row in discovery):
+            return None, "unreadable"
     skus: set[str | None] = set()
     try:
         for row in bundle.scan("licensing", "subscribedSkus"):

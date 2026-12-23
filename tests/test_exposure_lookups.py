@@ -1,7 +1,11 @@
 """MTA-STS policy, TLS-RPT, and public tenant-discovery lookups (no network)."""
 from __future__ import annotations
 
+import ssl
 from typing import Any
+
+import requests
+import urllib3
 
 from azure_tenant_audit.collectors.dns_posture import DnsPostureCollector
 from azure_tenant_audit.dns_lookup import collect_domain_posture, parse_tls_rpt
@@ -96,6 +100,48 @@ def test_fetch_mta_sts_policy_statuses() -> None:
     rejected = _Fetcher({})
     assert fetch_mta_sts_policy("bad host/../x", rejected)["fetch_status"] == "skipped"
     assert rejected.urls == []
+
+
+class _SequenceFetcher:
+    def __init__(self, *answers: tuple[int | None, str, str | None]) -> None:
+        self.answers = list(answers)
+        self.calls = 0
+
+    def get_text(self, url: str) -> tuple[int | None, str, str | None]:
+        self.calls += 1
+        return self.answers.pop(0)
+
+
+def test_a_failed_policy_fetch_is_tried_once_more_and_an_answer_is_not() -> None:
+    policy = "version: STSv1\nmode: enforce\nmx: mail.contoso.com\nmax_age: 86400\n"
+    for failure in ((None, "", "ReadTimeout: x"), (503, "", None), (429, "", None)):
+        fetcher = _SequenceFetcher(failure, (200, policy, None))
+        assert fetch_mta_sts_policy("contoso.com", fetcher)["fetch_status"] == "ok"
+        assert fetch_mta_sts_policy("contoso.com", _SequenceFetcher(failure, failure))["fetch_status"] in {
+            "unreachable", "http_error"}
+    for answer in ((404, "", None), (200, "junk", None), (None, "", "certificate_error: SSLError")):
+        fetcher = _SequenceFetcher(answer)
+        fetch_mta_sts_policy("contoso.com", fetcher)
+        assert fetcher.calls == 1
+
+
+def test_a_certificate_that_does_not_verify_is_told_apart_from_an_unreachable_host() -> None:
+    class _Session:
+        def __init__(self, error: Exception) -> None:
+            self.error = error
+
+        def get(self, url: str, **_kwargs: Any) -> Any:
+            raise self.error
+
+    def status(error: Exception) -> str:
+        return fetch_mta_sts_policy("contoso.com", RequestsHttpsFetcher(session=_Session(error)))["fetch_status"]
+
+    rejected = ssl.SSLCertVerificationError("certificate verify failed: Hostname mismatch")
+    wrapped = urllib3.exceptions.MaxRetryError(None, "/", urllib3.exceptions.SSLError(rejected))
+    assert status(requests.exceptions.SSLError(wrapped)) == "certificate_error"
+    assert status(requests.exceptions.SSLError("EOF occurred in violation of protocol")) == "unreachable"
+    assert status(requests.exceptions.ProxyError(wrapped)) == "unreachable"
+    assert status(requests.exceptions.ReadTimeout("slow")) == "unreachable"
 
 
 def test_openid_discovery_parsing_keeps_tenant_facts_only() -> None:
@@ -197,6 +243,34 @@ def test_failed_discovery_is_a_coverage_row_not_a_crash() -> None:
     assert result.status == "partial"
 
 
+def test_every_verified_domain_past_the_lookup_limit_has_a_row_that_says_so() -> None:
+    from azure_tenant_audit.collectors.dns_posture import MAX_PUBLIC_LOOKUP_DOMAINS
+
+    domains = [{"id": f"d{index:02d}.example", "isVerified": True, "authenticationType": "Managed"}
+               for index in range(MAX_PUBLIC_LOOKUP_DOMAINS)]
+    domains.append({"id": "late.example", "isVerified": True, "authenticationType": "Federated"})
+    fetcher = _Fetcher({})
+    result = DnsPostureCollector().run({"client": _Graph(domains), "dns_resolver": _Resolver({}), "https_fetcher": fetcher})
+
+    rows = result.payload["publicFootprint"]["value"]
+    assert len(rows) == MAX_PUBLIC_LOOKUP_DOMAINS + 1 == len(fetcher.urls) + 1
+    assert rows[-1] == {"domain": "late.example", "authentication_type": "Federated", "is_default": None,
+                        "discovery_status": "not_looked_up"}
+    limit = next(row for row in result.coverage if row["name"] == "public_footprint")
+    assert (limit["status"], limit["bounded_sample"], limit["result_limit"]) == ("ok", True, MAX_PUBLIC_LOOKUP_DOMAINS)
+
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme", run_id="r", collector_payloads={"dns_posture": result.payload}, coverage_rows=result.coverage)
+    (sample,) = snapshot["bounded_samples"]["records"]
+    assert (sample["list"], sample["rows_collected"], sample["sample_limit"]) == ("public_footprint", 25, 25)
+    finding = next(item for item in build_findings([], normalized_snapshot=snapshot)
+                   if item["rule_id"] == "exposure.federated_domain_metadata_public")
+    assert finding["affected_objects"] == ["late.example"] and finding["returned_value"]["tenant_id_public"] is None
+    summary = summarize_public_footprint(snapshot["public_footprint_objects"]["records"])
+    assert (summary["federated_domain_count"], summary["not_looked_up_count"]) == (1, 1)
+    assert "25 of 26 verified domains" in summary["method"]
+
+
 # ----- findings -----
 
 
@@ -232,6 +306,15 @@ def test_transport_security_findings() -> None:
     assert "dns_posture:contoso.com:mta_sts_policy_invalid" in _findings(
         _posture(mta_sts={"dns_present": True, "policy": {"fetch_status": "http_error", "http_status": 404}})
     )
+    for policy, fires in (
+        ({"fetch_status": "certificate_error"}, True),
+        ({"fetch_status": "invalid_policy", "http_status": 200}, True),
+        ({"fetch_status": "unreachable"}, False),
+        ({"fetch_status": "http_error", "http_status": 503}, False),
+        ({"fetch_status": "http_error", "http_status": 429}, False),
+    ):
+        ids = _findings(_posture(mta_sts={"dns_present": True, "policy": policy}))
+        assert ("dns_posture:contoso.com:mta_sts_policy_invalid" in ids) is fires, policy
     assert "dns_posture:contoso.com:tls_rpt_missing" in _findings(_posture(tls_rpt={"present": False}))
 
 

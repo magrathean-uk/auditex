@@ -89,9 +89,9 @@ def remediate(source: dict) -> tuple[dict, list[str]]:
     for posture in _values(data, "dns_posture", "domainPosture"):
         dmarc = posture.get("dmarc") or {}
         if dmarc.get("present") and dmarc.get("policy") == "none":
-            dmarc["policy"] = "quarantine"
-            dmarc["record"] = str(dmarc.get("record", "")).replace("p=none", "p=quarantine")
-            changes.append(f"Moved DMARC for {posture.get('domain')} from p=none to p=quarantine.")
+            dmarc["policy"] = "reject"
+            dmarc["record"] = str(dmarc.get("record", "")).replace("p=none", "p=reject")
+            changes.append(f"Moved DMARC for {posture.get('domain')} from p=none to p=reject.")
         dkim = posture.get("dkim")
         if isinstance(dkim, dict) and dkim.get("selectors_missing") and not posture.get("managed_by_microsoft"):
             dkim["selectors_present"] = sorted(set(dkim.get("selectors_present", [])) | set(dkim["selectors_missing"]))

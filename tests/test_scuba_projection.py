@@ -2284,6 +2284,57 @@ def test_scuba_config_m365_environment_derivation(complete_bundle, kwargs, envir
         assert case_config(p, 'MS.AAD.1.1v1') == AAD_DEFAULT
 
 
+UNREACHABLE = {'domain': 'b.invalid', 'discovery_status': 'unreachable', 'error': 'ReadTimeout: slow'}
+SKIPPED = {'domain': 'c.invalid', 'discovery_status': 'skipped', 'error': 'invalid_domain_name'}
+NOT_LOOKED_UP = {'domain': 'd.invalid', 'discovery_status': 'not_looked_up'}
+
+
+@pytest.mark.parametrize('rows,environment,basis', [
+    ([footprint(sub='GCC'), UNREACHABLE], 'gcc', 'openid_discovery'),
+    ([footprint(sub='GCC'), {'domain': 'b.invalid', 'discovery_status': 'http_error', 'http_status': 503}], 'gcc', 'openid_discovery'),
+    ([footprint(sub='GCC'), SKIPPED, NOT_LOOKED_UP], 'gcc', 'openid_discovery'),
+    ([UNREACHABLE], None, 'unreadable'),
+    ([UNREACHABLE, SKIPPED], None, 'unreadable'),
+    ([{**footprint(sub='GCC'), 'error': 'x'}], None, 'unreadable'),   # an answered row that carries an error is not health
+    ([footprint(sub='GCC'), {**UNREACHABLE, 'error_class': 'throttled'}], None, 'unreadable'),
+])
+def test_one_failed_discovery_lookup_does_not_hide_the_cloud_another_domain_states(complete_bundle, rows, environment, basis):
+    root = config_bundle(complete_bundle, footprint=rows)
+    failed = [r['domain'] for r in rows if r['discovery_status'] in ('unreachable', 'http_error')]
+    write(root, 'coverage.json', [
+        {'collector': 'dns_posture', 'name': f'public_footprint:{d}', 'status': 'failed', 'error_class': 'public_lookup_error',
+         'error': 'unreachable'} for d in failed])
+    write(root, 'normalized/coverage_ledger.json', {'records': [
+        {'collector': 'dns_posture', 'coverage_status': 'partial_success', 'actual_status': 'partial', 'diagnostics': [
+            {'item': f'public_footprint:{d}', 'error_class': 'public_lookup_error', 'error': 'unreachable'} for d in failed]}]}
+        if failed else {'records': []})
+    p = project_run(root)
+    synthesis = p.report['sections']['scuba_config']['synthesis']
+    assert synthesis['m365_environment'] == {'value': environment, 'basis': basis}
+    assert (synthesis['policies']['MS.TEAMS.4.1v1'] == 'projected') is (environment is not None)
+    # A failed discovery or posture lookup says nothing about the raw record operations.
+    assert p.report['sections']['spf_records']['status'] == 'projected'
+
+
+def test_a_failed_duplicate_read_keeps_the_healthy_copy(complete_bundle):
+    # consent_policy read the authorization policy in full; the external_identity read of the same object failed.
+    operation(complete_bundle, 'external_identity', 'authorizationPolicy', [], error='Forbidden', error_class='insufficient_permissions')
+    p = project_run(complete_bundle, redact=False)
+    assert p['authorization_policies'] == EXPECTED['authorization_policies']
+    assert 'external_identity.authorizationPolicy' in p.report['sections']['authorization_policies']['ignored_failures']
+
+
+def test_a_duplicate_read_that_disagrees_or_two_failed_reads_still_withhold(complete_bundle):
+    row = json.loads((complete_bundle / 'raw/consent_policy.json').read_text())['authorizationPolicy']['value'][0]
+    operation(complete_bundle, 'external_identity', 'authorizationPolicy', [{**row, 'allowInvitesFrom': 'everyone'}])
+    assert project_run(complete_bundle)['authorization_policies'] == NOT_COLLECTED
+    for collector in ('external_identity', 'consent_policy'):
+        operation(complete_bundle, collector, 'authorizationPolicy', [], error='Forbidden', error_class='insufficient_permissions')
+    p = project_run(complete_bundle)
+    assert p['authorization_policies'] == NOT_COLLECTED
+    assert p.report['sections']['authorization_policies']['reason'] == 'collector_error'
+
+
 def test_scuba_config_gov_cloud_closes_teams_gate_by_rule(complete_bundle):
     from auditex.rule_assessment import build_case
     p = project_run(config_bundle(complete_bundle, footprint=[footprint('USGov', 'DODCON', 'microsoftonline.us')]))

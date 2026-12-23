@@ -794,11 +794,11 @@ Each record section becomes fixed-vocabulary predicates marked `record_text: "wi
 
 | Record | Shareable, customer-pack and explainer output | Withheld |
 |---|---|---|
-| Posture | `domain`, `id` and `key` as keyed `Id` pseudonyms; `alias`, `is_primary`, `is_default`, `managed_by_microsoft`, `authentication_type` (`managed`, `federated`), `resolver_error` (a flag; its text can name the resolver host) | the domain name, any other field |
+| Posture | `domain`, `id` and `key` as keyed `Id` pseudonyms; `alias`, `is_primary`, `is_default`, `managed_by_microsoft`, `authentication_type` (`managed`, `federated`), `resolver_error` (a flag; its text can name the resolver host), `unresolved_records` (names of record sections) | the domain name, any other field |
 | SPF | `present`, `all_qualifier` (`+`, `-`, `~`, `?`), `multiple_records`, `mechanism_count`, `record_count` | `raw`, `records`, `mechanisms` |
 | DMARC | `present`, `policy` and `subdomain_policy` (`none`, `quarantine`, `reject`), `subdomain_policy_present`, `pct`, `pct_partial` (from a readable `pct` only), `rua_count`, `rua_invalid_count`, `ruf_count`, `ruf_invalid_count`, `cisa_rua_present` (a valid `mailto:` URI for the CISA address only), `inherited`, `multiple_records`, `record_count`, `query_domain` (a keyed `Id` pseudonym of the query name, or of any `query_domain` the input carried) | `raw`, `records`, report addresses, `query_name` |
 | DKIM | selector names (Auditex's fixed probe list), `selector_record_count` | `selectors` and `selector_details` record text |
-| MTA-STS, TLS-RPT, BIMI | `dns_present`, `id_present`, `policy_fetch_status`, `policy_mode`; `present`, `rua_count`; `present`, `logo_url_present`, `authority_url_present` and their `_is_https` flags | `raw`, `id`, policy URL and MX patterns, report addresses, URLs |
+| MTA-STS, TLS-RPT, BIMI | `dns_present`, `id_present`, `policy_fetch_status`, `policy_mode`; `present`, `rua_count`; `record_invalid`; `present`, `logo_url_present`, `authority_url_present` and their `_is_https` flags | `raw`, `id`, policy URL and MX patterns, report addresses, URLs |
 
 A flat Microsoft 365 `dns_posture` record, in the normalised section and as the `evidence` of a DNS finding, is built
 the same way: `spf_mechanism_count`, `dmarc_rua_count`, `dmarc_rua_invalid_count`, `dmarc_cisa_rua_present`,

@@ -27,6 +27,7 @@ from . import break_glass, endpoint_posture, exchange_protection
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
 from .collection_gaps import bounded_sample_gap
 from .cyber_essentials import CE_FRAMEWORK_KEY, build_cyber_essentials_section
+from .dns_lookup import DNS_RECORD_SECTIONS, dmarc_policy_valid, unresolved_sections
 from .effective_admins import (
     SECTION as _ADMIN_SET_SECTION,
 )
@@ -36,6 +37,7 @@ from .effective_admins import (
 from .effective_admins import (
     SUMMARY_KIND as _ADMIN_SUMMARY_KIND,
 )
+from .exposure_lookup import mta_sts_policy_answered
 from .external_sharing import FEDERATION_UNKNOWN, SETTING_RULES, setting_inputs_gap
 from .identity_controls import (
     CONTROL_ADMIN_MFA,
@@ -688,26 +690,76 @@ def _dmarc_pct_unreadable(record: Mapping[str, Any]) -> bool:
     return pct is not None
 
 
+_DMARC_POLICY_RULES = frozenset(
+    {"dns_posture.dmarc_monitor_only", "dns_posture.dmarc_policy_invalid", "dns_posture.dmarc_not_reject"}
+)
+_DMARC_REPORT_RULES = frozenset({"dns_posture.dmarc_rua_missing", "dns_posture.dmarc_rua_invalid"})
+
+
+def _dmarc_record_unreadable(record: Mapping[str, Any], rule_id: str) -> bool:
+    """Whether a domain's DMARC record leaves ``rule_id`` undecided: the publication flag is not a real ``True`` or
+    ``False``, or the record is published and the part the rule reads, its policy or its report addresses, was not read.
+    """
+    if record.get("managed_by_microsoft") is True:
+        return False
+    present = record.get("dmarc_present")
+    if present is not True:
+        return present is not False
+    if rule_id in _DMARC_POLICY_RULES:
+        return dmarc_policy_valid(record) is None
+    if rule_id in _DMARC_REPORT_RULES:
+        return type(record.get("dmarc_rua_count")) is not int
+    return False
+
+
+def _spf_all_unreadable(record: Mapping[str, Any]) -> bool:
+    """Whether a published SPF record shows neither its ``all`` qualifier, nor that it has none, nor a ``redirect=``."""
+    if record.get("managed_by_microsoft") is True or record.get("spf_present") is not True:
+        return False
+    if record.get("spf_all_qualifier") is not None or record.get("spf_all_missing") is True:
+        return False
+    terms = record.get("spf_mechanisms")
+    return not any(str(term).lower().startswith("redirect=") for term in (terms if isinstance(terms, list) else []))
+
+
 def _dns_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
     if snapshot is None:
         return "inputs_not_available"
     records = _records(snapshot, "dns_posture_objects")
     if not records:
         return "no_domain_records"
-    if any(record.get("resolver_error") for record in records):
+    section = next((name for name in DNS_RECORD_SECTIONS if rule_id.startswith(f"dns_posture.{name}_")), None)
+    if any(unresolved_sections(record) if section is None else section in unresolved_sections(record) for record in records):
         return "resolver_error"
+    if rule_id == "dns_posture.spf_passthrough" and any(_spf_all_unreadable(record) for record in records):
+        return "spf_all_unreadable"
     if rule_id == "dns_posture.tls_rpt_missing" and any(record.get("tls_rpt_present") is None for record in records):
         # None means the bundle predates TLS-RPT collection, so absence was never checked.
         return "tls_rpt_not_collected"
     if rule_id == "dns_posture.dmarc_pct_partial" and any(_dmarc_pct_unreadable(record) for record in records):
         return "dmarc_pct_unreadable"
+    if section == "dmarc" and any(_dmarc_record_unreadable(record, rule_id) for record in records):
+        return "dmarc_record_unreadable"
     if rule_id in _MTA_STS_POLICY_RULES:
         for record in records:
-            policy_fetched = str(record.get("mta_sts_policy_fetch_status") or "") not in {"", "skipped"}
+            policy_read = mta_sts_policy_answered(
+                record.get("mta_sts_policy_fetch_status"), record.get("mta_sts_policy_http_status")
+            )
             # A domain without an MTA-STS record has no policy to evaluate.
-            if record.get("mta_sts_dns_present") is not False and not policy_fetched:
+            if record.get("mta_sts_dns_present") is not False and not policy_read:
                 return "mta_sts_policy_not_fetched"
     return None
+
+
+def _public_footprint_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    if snapshot is None:
+        return "inputs_not_available"
+    footprint = {str(record.get("domain")) for record in _records(snapshot, "public_footprint_objects")}
+    if not footprint:
+        return "public_footprint_not_collected"
+    # A bundle from before every verified domain had a row stops at the lookup limit.
+    verified = {str(record.get("domain")) for record in _records(snapshot, "dns_posture_objects")}
+    return "public_footprint_incomplete" if verified - footprint else None
 
 
 def _detection_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
@@ -1238,9 +1290,7 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
     if namespace == "dns_posture":
         return _dns_inputs_gap(snapshot, rule_id)
     if rule_id.startswith("exposure."):
-        if snapshot is None:
-            return "inputs_not_available"
-        return None if _records(snapshot, "public_footprint_objects") else "public_footprint_not_collected"
+        return _public_footprint_inputs_gap(snapshot)
     # Event-log rules (security.*) judge the newest events only; a log cut at its sample bound is not_assessed.
     return bounded_sample_gap(rule_id, snapshot)
 
