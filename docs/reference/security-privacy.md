@@ -406,7 +406,8 @@ key before any send, and the run folder is checked unchanged before anything is 
 - In the text of a Teams or Slack message, names from the run are escaped, so that they cannot add a hidden link or a mention.
   The payload beside it is not escaped.
 - In that text and in the summary of a GitHub issue, web addresses and dotted names are written so that they do not
-  become links: `https[:]//contoso[.]example`, `Directory[.]Read[.]All`.
+  become links: `https[:]//contoso[.]example`, `Directory[.]Read[.]All`. In a GitHub issue `@name` is written
+  `[@]name`, so that it notifies nobody.
 - A ticket is cut to what the service accepts (32,767 characters in Jira, 65,536 in GitHub). The last action-plan rows
   are left out first, then the whole payload; the summary and `action_plan_rows_left_out` in the payload say so.
 - SMTP verifies the server certificate and host name against the system CA store. `AUDITEX_SMTP_ALLOW_SELF_SIGNED=1`

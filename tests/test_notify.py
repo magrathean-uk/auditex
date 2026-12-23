@@ -477,8 +477,9 @@ def test_names_from_the_tenant_carry_no_markup_into_a_chat_message() -> None:
     assert "&lt;at&gt;all" in slack and "&lt;at&gt;all" in teams
     # A chat client and a GitHub page make a link of an address by themselves, so none is left whole.
     assert "https[:]//bare[.]example/x www[.]bare[.]example bare[.]example/login v1.0" in slack
-    long = "https://bare.example/x www.bare.example bare.example/login"
+    long = "https://bare.example/x www.bare.example bare.example/login @some-account"
     ticket = _ticket_summary_text(_limited_payload(tenant_name="www.bare.example", action_plan=[{"title": long}]))
+    assert "[@]some-account" in ticket.replace("\\", "") and "@some" not in ticket
     for text in (slack, teams, ticket):
         assert "bare" in text and "://" not in text and "www." not in text and ".example" not in text
     for text in (slack, teams, mail):

@@ -36,6 +36,14 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 
 ### Things that now stop or fail
 
+- `auditex gate` and `gate-drift` block a run in which a collector read nothing at all, for example when no Teams token
+  was available. `--allow-partial` still accepts such a run.
+- `gate-drift` blocks when the current run is not newer than the baseline.
+- `auditex notify send --execute` exits 1 when the message did not reach everyone.
+- A Microsoft 365 live run refuses an unknown name in `--collectors` or `--exclude`, a `--since` or `--until` that is no
+  usable time window, a missing `--env` or `--config` file, a run name that is already used, a run folder that another
+  process is writing, and a run folder that was started with another tenant.
+- An offline replay refuses a sample that holds no collector of its provider.
 - `--include-exchange` is refused: it only added a collector that reads nothing.
 - `gate-drift` fails when a finding in both runs rose in severity to or above the threshold.
 - A waiver file with an unknown field does not load.
@@ -314,6 +322,14 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
   every read no longer counts as assessed.
 - Gaps of the SharePoint admin and directory relationships collectors appear under collaboration, data exposure and
   identity instead of `other`.
+- Shareable output masks every Drive ID that a Drive audit event names, under any parameter and in `resourceIds`, and
+  the IDs in any Drive or Docs address quoted in text, such as a waiver reason.
+- Teams and Slack messages and the summary of a GitHub issue write web addresses and dotted names so that they do not
+  become links (`https[:]//contoso[.]example`).
+- A Google sign-in that finishes after another run saved another customer's sign-in in the same token cache no longer
+  replaces it.
+- `auditex assessment compare` refuses a run when a file it read is not the one recorded in `bundle-hashes.json`, also
+  when the file was put back before the hash check.
 
 #### Notifications
 
@@ -361,6 +377,20 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
   exit status 2.
 - When the preflight blocks every collector, the command says so, and the run folder holds the blockers and coverage
   gaps.
+- `compare` and `gate-drift` judge and order a resumed run by its last session. A breach finding whose event only left
+  the look-back window is no longer called resolved, and a correct pair is no longer refused. When the resumed run can
+  hold evidence older than the baseline, no finding is called resolved (`run_evidence_overlaps`).
+- A log line cut off by a full disk or a power loss is no longer lost when the next resume meets a full disk too: it
+  is removed only once its copy is written.
+- An interrupted `GET` in the audit log is checked for a content read when its whole URL is still there, and the log
+  no longer reads as complete.
+- A collector that failed in a session that was itself interrupted no longer reads as complete after the next resume.
+- A run folder that an earlier version continued with another tenant is refused on resume, also when that tenant was
+  given as a domain name.
+- Resuming a run that an earlier version had already resumed gives it back the date of its oldest evidence.
+- Evidence kept from an earlier session because the new read failed keeps its original date.
+- A process killed while a private list was being replaced no longer leaves a run that cannot be opened: the next
+  resume finishes or undoes the replacement and removes the temporary files.
 
 ## [2026.12.1] - 2026-12-19
 

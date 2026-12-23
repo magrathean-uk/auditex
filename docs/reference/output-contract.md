@@ -745,6 +745,21 @@ Auditex treats completed run directories as product contracts, not incidental im
   file.
 - New refusals with exit status 2: a run folder in use by another process, a run folder started with another tenant
   ID, and a resume of a folder that records no tenant.
+- Additive: new `not_reassessed` reason `run_evidence_overlaps` in `compare` and `gate-drift`, given when the later
+  run was resumed and its `created_utc` is not later than the baseline's `resumed_utc`, else `created_utc`.
+- Changed meaning: `compare` orders a resumed run by `resumed_utc`, and `gate-drift` checks the run order by it.
+  Additive: `resumed_utc` on the run rows of `compare`, and `baseline_resumed_utc` and `current_resumed_utc` in a
+  `run_order_invalid` result. The compare markdown prints both times.
+- Changed meaning: the OSCAL result `end` of a resumed run is `resumed_utc` plus `duration_seconds`.
+- Additive: `observed_ledger.log.interrupted_requests` in `api-inventory.json`, present only when an interrupted line
+  was a `GET`. `safety.observed_log_complete` is false in that case, while `safety.read_only` can stay true. Until now
+  `read_only` true implied a complete log.
+- Additive: `collected_at` on a collector in `checkpoints/checkpoint-state.json`, and on the `summary.json` row of a
+  collector that was read again but kept earlier evidence.
+- `created_utc` of a resumed run is the earlier of the manifest's date and its earliest collector checkpoint.
+- A run folder that names more than one directory ID is refused on resume with exit status 2 and a message of its own.
+- `run.log_line.interrupted` is no longer written for `audit-debug.log`, whose unfinished line is ended in place, nor
+  for a row that only lacked its line break.
 
 
 ## Breach sweep block (optional, additive)

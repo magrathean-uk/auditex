@@ -655,8 +655,8 @@ def _ticket_summary_text(payload: dict[str, Any]) -> str:
     """The short summary for a Markdown destination (GitHub): the same facts as the plain text, labels in bold."""
     facts = _summary_facts(payload)
     lead = f"**{_INVALID_NOTICE}.** " if _run_invalid(payload) else ""
-    head = f"{lead}Auditex audit for **{_markdown_escape(_inert_addresses(facts['tenant']))}**."
-    body = " ".join(f"**{label}:** {_markdown_escape(_inert_addresses(value))}." for label, value in _summary_sentences(facts))
+    head = f"{lead}Auditex audit for **{_issue_text(facts['tenant'])}**."
+    body = " ".join(f"**{label}:** {_issue_text(value)}." for label, value in _summary_sentences(facts))
     return f"{head} {body}"
 
 
@@ -677,6 +677,11 @@ def _inert_addresses(text: str) -> str:
     client or a Markdown page turns a bare address into a link by itself. Permission names have the form of a host
     name too (``.directory`` is a public domain ending), so they get the brackets as well."""
     return _HOST_DOT.sub(r"[\1]", text.replace("://", "[:]//"))
+
+
+def _issue_text(text: str) -> str:
+    """A run value in a GitHub issue or comment: no markup, no link and no ``@name``, which would notify that account."""
+    return _markdown_escape(re.sub(r"@(?=\w)", "[@]", _inert_addresses(text)))
 
 
 _MARKDOWN_MARKS = re.compile(r"([\\`*_\[\]<>|#])")
