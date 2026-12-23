@@ -482,7 +482,7 @@ def test_baselines_pass_a_complete_collection_and_not_assess_a_cut_one(collector
         ledger, _row = _ledger_and_status(collector, name, {"top": top})
         # A user with sign-in data: the stale-account rule also needs the inputs it reads, not only its collector.
         snapshot = {
-            "users": {"records": [{"id": "u1", "enabled": True, "signin_data_available": True}]},
+            "users": {"records": [{"id": "u1", "enabled": True, "created_at": "2024-01-01T00:00:00Z", "signin_data_available": True}]},
             # The MFA registration rule also needs the report to cover the user.
             "auth_method_registration_objects": {"records": [{"id": "u1", "is_mfa_registered": True}]},
         }

@@ -15,8 +15,9 @@ from ..conditional_access_audit import (
     added_exclusion_ids,
     is_ca_update,
 )
-from . import register
+from . import register, register_coverage
 from ._build import (
+    AUDIT_SPAN_TOLERANCE,
     audit_span_contains,
     audit_streams_complete,
     audit_window_record,
@@ -64,6 +65,27 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     if any(_relevant(policy) and parse_time(policy.get("modified_date_time")) is None for policy in policies):
         return {RULE_ID: "modified_time_unavailable"}
     return {}
+
+
+def _stale_days(snapshot: dict[str, Any], now: datetime, window_days: int) -> int | None:
+    """Whole days of the rule window that ended before the saved audit read did; None when the evidence is current.
+
+    A policy record carries no read time. The end of the audit read in the same bundle says how old the evidence is, so
+    a replay long after collection is not read as covering the days since.
+    """
+    window = audit_window_record(records(snapshot, AUDIT_SECTION) or [])
+    end = parse_time(window.get("window_end")) if window is not None else None
+    if end is None or end + AUDIT_SPAN_TOLERANCE >= now:
+        return None
+    return max((end - (now - timedelta(days=window_days))).days, 0)
+
+
+@register_coverage
+def coverage(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> tuple[dict[str, str], dict[str, str]]:
+    # An empty section is left out of the snapshot, so the collector ledger decides whether it was read.
+    found = {rule_id: reason for rule_id, reason in gaps(snapshot).items() if reason != "section_absent"}
+    stale = _stale_days(snapshot, now, window_days)
+    return found, ({RULE_ID: f"audit_span_short:{stale}"} if stale is not None else {})
 
 
 def _covers_rule_window(window: dict[str, Any], start: datetime, end: datetime) -> tuple[datetime, datetime] | None:

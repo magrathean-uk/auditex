@@ -12,6 +12,9 @@ _MATCH_FIELDS = ("finding_id", "rule_id", "collector", "category")
 _IDENTIFYING_FIELDS = ("finding_id", "rule_id")
 _SPECIFICITY = {"finding_id": 8, "rule_id": 4, "collector": 2, "category": 1}
 _ACCOUNTABILITY_FIELDS = ("owner", "reason", "expires_on")
+# Every key a waiver row may carry. ``comment`` and ``expires`` are the older names of reason and expires_on; ``notes``
+# is free text. Any other key is refused: a misspelt narrowing field would waive more than the operator meant.
+_ROW_FIELDS = (*_MATCH_FIELDS, *_ACCOUNTABILITY_FIELDS, "comment", "expires", "notes")
 _STATUS_ACCEPTED_RISK = "accepted_risk"
 _ACCEPTED_STATUSES = frozenset({"accepted_risk", "accepted", "waived"})
 
@@ -68,6 +71,12 @@ def validate_waiver_rows(rows: list[Any]) -> list[str]:
         if not isinstance(row, Mapping):
             errors.append(f"waiver #{index} is not a JSON object")
             continue
+        unknown = sorted(str(key) for key in row if key not in _ROW_FIELDS)
+        if unknown:
+            errors.append(
+                f"waiver #{index}: unknown field {', '.join(repr(key) for key in unknown)} "
+                f"(allowed: {', '.join(_ROW_FIELDS)})"
+            )
         for field in _MATCH_FIELDS:
             value = row.get(field)
             if value is not None and not isinstance(value, str):

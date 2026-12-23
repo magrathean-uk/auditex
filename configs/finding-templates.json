@@ -1558,7 +1558,7 @@
   },
   "breach.ca_exclusion_recent": {
     "risk_rating": "medium",
-    "description": "An enforced Conditional Access policy that grants or blocks was modified within the breach window and excludes at least one user, group or role that is not an emergency-access account.",
+    "description": "An enforced Conditional Access policy that grants or blocks was modified within the breach window and excludes at least one user, group, role or guest scope that is not emergency access (an account on the operator's list or, without a list, one named as break-glass).",
     "impact": "An attacker with policy rights can exclude an account from MFA or blocking. A modification time cannot show whether the exclusion itself is new, so this is a prompt to check, not proof.",
     "remediation": "Review the policy's change history in the audit log, confirm each exclusion is approved and time-bound, and remove any that is not. Waive the finding id when the edit was planned.",
     "references": [

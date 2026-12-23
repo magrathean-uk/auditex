@@ -29,6 +29,7 @@ from .autopilot import build_board_report_sections, completed_collector_count
 from .baselines import (
     SECURE_SCORE_LOW_THRESHOLD_PERCENT,
     build_baseline_alignment,
+    global_admin_group_without_members,
     intune_assignments_are_a_sample,
     latest_secure_score,
 )
@@ -1286,7 +1287,22 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
         "routes": sorted({route for row in ga_rows.values() for route in row.get("routes") or []}),
     }
     singleton_bounds = _global_admin_bounds("identity.global_admin_singleton")
-    if complete and singleton_bounds and 0 < count < min(int(bound.get("minimum") or 0) for bound in singleton_bounds):
+    # A disabled account cannot sign in, so it does not count towards the minimum. It stays in ``returned_value``.
+    usable = sum(1 for row in ga_rows.values() if row.get("enabled") is not False)
+    if (
+        complete
+        and singleton_bounds
+        and usable < min(int(bound.get("minimum") or 0) for bound in singleton_bounds)
+        and not global_admin_group_without_members(normalized_snapshot)
+    ):
+        singleton_metadata = _metadata_for("identity.global_admin_singleton")
+        if usable != count or not usable:
+            singleton_metadata["description"] = (
+                f"{usable} enabled Microsoft Entra Global Administrator user{'' if usable == 1 else 's'} observed, counting "
+                "direct, PIM-eligible and group-inherited assignments once per user. "
+                f"Disabled accounts that hold the role and are not counted: {count - usable}. "
+                "Groups and service principals are not counted."
+            )
         findings.append(
             _finalize_finding(
                 {
@@ -1294,17 +1310,20 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
                     "rule_id": "identity.global_admin_singleton",
                     "severity": "high",
                     "category": "identity",
-                    "title": "Only one Global Administrator observed",
+                    "title": (
+                        "Only one Global Administrator observed" if usable else "No enabled Global Administrator observed"
+                    ),
                     "status": "open",
                     "collector": "identity",
-                    "affected_objects": principal_ids,
+                    "affected_objects": principal_ids or ["Tenant administrator set"],
                     "returned_value": count_evidence,
                     "framework_thresholds": _framework_thresholds(
-                        singleton_bounds, count, lambda bound: count < int(bound.get("minimum") or 0)
+                        singleton_bounds, usable, lambda bound: usable < int(bound.get("minimum") or 0)
                     ),
-                    "evidence_refs": assignment_refs(principal_ids),
+                    "evidence_refs": assignment_refs(principal_ids)
+                    or _normalized_evidence_refs(_ADMIN_SET_SECTION, summary, "identity"),
                     **{
-                        **_metadata_for("identity.global_admin_singleton"),
+                        **singleton_metadata,
                         "expected_value": f"Global Administrator users: {_bounds_text(singleton_bounds)}.",
                     },
                 }
@@ -1944,6 +1963,52 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
             )
         )
 
+    # MFA is enforced for administrators, but a narrower reading of it could not be established.
+    undecided_checks = (
+        (
+            "conditional_access:administrator_phishing_resistant_mfa:unverified",
+            "Phishing-resistant MFA for administrators could not be verified",
+            "a phishing-resistant method is required of every administrator",
+            ()
+            if resistant_gap or resistant_roles_gap
+            else ("phishing_resistant_verdict", "phishing_resistant_role_catalog_verdict"),
+        ),
+        (
+            "conditional_access:administrator_mfa_role_set:unverified",
+            "MFA for every administrator role could not be verified",
+            "the policies cover every administrator role the CIS 5.2.2.1 list names",
+            ("role_catalog_verdict",),
+        ),
+    )
+    for finding_id, title, claim, fields in undecided_checks if admin_enforced else ():
+        unknown_fields = [field for field in fields if admin_mfa.get(field) == "unknown"]
+        if not unknown_fields:
+            continue
+        metadata = _metadata_for("ca.enforcement_unverified")
+        metadata["description"] = (
+            f"MFA is required of administrators, but Auditex could not establish whether {claim}: a policy the answer "
+            "depends on excludes a group whose members were not read, or uses an authentication strength that could not "
+            "be checked."
+        )
+        findings.append(
+            _finalize_finding(
+                {
+                    "id": finding_id,
+                    "rule_id": "ca.enforcement_unverified",
+                    "severity": "medium",
+                    "category": "identity",
+                    "title": title,
+                    "status": "open",
+                    "collector": "conditional_access",
+                    "affected_objects": ["Administrator MFA enforcement"],
+                    "evidence": admin_mfa,
+                    "returned_value": {"verdict": "unknown", "reasons": [f"{field}_unknown" for field in unknown_fields]},
+                    "evidence_refs": _verdict_ref("administrator_mfa", "conditional_access"),
+                    **metadata,
+                }
+            )
+        )
+
     legacy = verdicts.get("legacy_authentication_block")
     if legacy and legacy.get("verdict") in {"not_blocked", "blocked_with_exclusions"}:
         with_exclusions = legacy["verdict"] == "blocked_with_exclusions"
@@ -2107,7 +2172,10 @@ def _privileged_role_names_by_principal(normalized_snapshot: dict[str, Any]) -> 
 
 
 def _is_stale_enabled_user(user: dict[str, Any], *, days: int = _STALE_ACCOUNT_DAYS) -> bool:
-    """Enabled account, created more than ``days`` ago, with no successful sign-in in ``days``.
+    """Enabled account with no successful sign-in in ``days``; one that never signed in must be older than that.
+
+    The creation date only spares a new account. Microsoft Graph leaves it empty for some old accounts, so an account
+    with a successful sign-in is judged on that sign-in alone.
 
     Requires signin_data_available=True so a missing licence or scope never reads as
     "never signed in".
@@ -2116,11 +2184,9 @@ def _is_stale_enabled_user(user: dict[str, Any], *, days: int = _STALE_ACCOUNT_D
         return False
     if user.get("enabled") is not True:
         return False
-    if not _is_stale_timestamp(user.get("created_at"), days=days):
-        return False
     last_success = user.get("last_successful_signin_at")
     if last_success in (None, ""):
-        return True
+        return _is_stale_timestamp(user.get("created_at"), days=days)
     return _is_stale_timestamp(last_success, days=days)
 
 
@@ -4783,4 +4849,8 @@ def apply_coverage_gaps_to_report_pack(report_pack: dict[str, Any], coverage_gap
         # The refresh has no snapshot or coverage ledger; keep the alignment
         # computed when the bundle was written.
         refreshed["baseline_alignment"] = payload["baseline_alignment"]
+    score = payload.get("auditor_score")
+    if isinstance(score, dict) and score.get("grade") == "blocked":
+        # The coverage ledger showed that no collector finished; the refresh cannot see that.
+        refreshed["auditor_score"] = {**refreshed["auditor_score"], "grade": "blocked"}
     return refreshed

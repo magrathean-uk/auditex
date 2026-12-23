@@ -1171,6 +1171,14 @@ def _build_conditional_access_graph(
             if item.get("groupId") and isinstance(item.get("members"), list)
         },
     )
+    # Accounts the breach rule accepts as excluded: the operator's list, or without one the accounts whose name says
+    # break-glass. An account inferred from the Global Administrator role is not exempt, nor is the role: excluding one
+    # is what that rule looks for.
+    exempt_from_breach_rule = (
+        accounts
+        if accounts.source == break_glass.SOURCE_OPERATOR
+        else break_glass.resolve_accounts((), users=users, groups=groups, role_assignments=[], role_definitions=[])
+    ).ids
     break_glass_flagged: list[dict[str, Any]] = []
     break_glass_unverified: list[dict[str, Any]] = []
     break_glass_in_scope = 0
@@ -1394,11 +1402,12 @@ def _build_conditional_access_graph(
             "groups": list(targeting.get("exclude_groups", [])),
             "roles": list(targeting.get("exclude_roles", [])),
         }
+        # A guest or external user scope has no object id, so its guest types stand for it.
+        guest_scope = targeting.get("exclude_guests_or_external_users")
+        excluded_guests = (guest_scope.get("types") or ["GuestsOrExternalUsers"]) if guest_scope else []
         non_break_glass_exclusions = sorted(
-            value
-            for values_ in exclusion_ids.values()
-            for value in values_
-            if value.lower() not in accounts.ids and value.lower() not in accounts.role_ids
+            [value for values_ in exclusion_ids.values() for value in values_ if value.lower() not in exempt_from_breach_rule]
+            + list(excluded_guests)
         )
         missing_break_glass = bool(assessment["missing"])
         if assessment["in_scope"]:
@@ -3329,7 +3338,10 @@ def build_normalized_snapshot(
     detection_signal_objects = (
         [
             _record("detection_signal", "detection_coverage", str(row["name"]), **row)
-            for row in build_detection_signals(sources.analysis_payloads(_DETECTION_SOURCE_COLLECTORS), diagnostics)
+            for row in build_detection_signals(
+                # The licence list backs the Defender signal; on its own it does not create the section.
+                sources.analysis_payloads((*_DETECTION_SOURCE_COLLECTORS, "licensing")), diagnostics
+            )
         ]
         if any(collector_payloads.get(name) for name in _DETECTION_SOURCE_COLLECTORS)
         else []

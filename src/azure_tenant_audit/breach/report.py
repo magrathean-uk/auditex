@@ -27,11 +27,7 @@ from typing import Any
 from . import (
     DEFAULT_WINDOW_DAYS,
     catalogue,
-    conditional_access,
-    consent,
     coverage_checks,
-    domains,
-    mail,
     partners,
 )
 from ._build import parse_time as _build_parse_time
@@ -73,9 +69,6 @@ SECTION_COLLECTORS: dict[str, dict[str, tuple[str, ...]]] = {
 AUDIT_SECTIONS = {"m365": "breach_audit_events", "gws": "google_breach_events"}
 GWS_READ_STATE = "google_breach_events_read_state"
 M365_WINDOW_RECORD = "breach_audit_window"
-# Rule modules that name, per rule, what they could not judge; their section_absent is the ledger's to decide because
-# an empty section is not written to the snapshot.
-_RULE_GAPS = (mail.gaps, conditional_access.gaps, consent.gaps)
 # A Gmail signal read as the delegated admin only is one mailbox, not the tenant (see normalize ``subject_scope``).
 SUBJECT_SCOPED = {"gws": {"google_mailbox_settings": "google_gmail_settings"}}
 SUBJECT_SCOPE_ADMIN = "admin"
@@ -219,14 +212,6 @@ def _rule_gaps(
     snap = dict(snapshot)
     gapped: dict[str, str] = {}
     soft_by_rule: dict[str, str] = {}
-    if signal["provider"] == "m365":
-        gapped.update(domains.gaps(snap))
-        for source in _RULE_GAPS:
-            for rule_id, reason in source(snap).items():
-                # Empty ordinary sections are omitted, so the ledger decides whether they were read.
-                if reason != "section_absent":
-                    gapped.setdefault(rule_id, reason)
-        soft_by_rule.update(domains.partials(snap, window_days=window, now=now))
     for check in coverage_checks(signal["provider"]):
         gaps, partials = check(snap, window_days=window, now=now)
         gapped.update(gaps)
@@ -400,7 +385,8 @@ def render_markdown_lines(block: Mapping[str, Any], *, inline: Callable[[Any], s
     span = block.get("audit_span")
     if isinstance(span, Mapping):
         lines.extend([
-            f"Audit log read: {inline(span.get('window_start'))} to {inline(span.get('window_end'))} "
+            f"Audit log {'read' if span.get('complete') is True else 'requested, not read in full'}: "
+            f"{inline(span.get('window_start'))} to {inline(span.get('window_end'))} "
             f"({inline(span.get('days'))} days).",
             "",
         ])
