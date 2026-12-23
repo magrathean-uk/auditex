@@ -548,7 +548,7 @@ _DIRECT_GET_JSON_ALLOWED = {
     "dns_posture.py": "the /domains read falls back to get_json only when the client cannot page",
     "domains_hybrid.py": "one federation configuration per domain; any continuation marks that domain malformed",
     "identity_protection.py": "a bounded riskyUsers sample (page size), summarised as counts",
-    "mailbox_forwarding.py": "per-user messageRules and mailboxSettings",
+    "mailbox_forwarding.py": "the next pages of one mailbox's inbox rules, after checking the link",
     "reports_usage.py": "one report settings object per call",
     "sharepoint_admin.py": "one root site object ($select=siteCollection) for the admin host",
 }

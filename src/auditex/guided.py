@@ -111,6 +111,9 @@ class ProgressRenderer:
                 f"{details.get('backoff_seconds', details.get('retry_after_sec', 0))}s"
             )
             return
+        if event == "graph.request.throttle_wait":
+            print(f"  wait: throttled {round(float(details.get('wait_seconds') or 0))}s")
+            return
         if event == "run.diagnostics.generated":
             print(f"Diagnostics: {details.get('count', 0)}")
             return
@@ -364,7 +367,7 @@ def build_guided_parser() -> argparse.ArgumentParser:
         "which stops at 250,000 users with a pagination_not_followed gap if more remain (also with --top 0 "
         "or a larger --top)."
     ))
-    parser.add_argument("--page-size", type=int, default=50)
+    parser.add_argument("--page-size", type=int, default=None)
     parser.add_argument("--collectors", default=None)
     parser.add_argument("--doh-endpoint", default=None, metavar="URL",
                         help="DNS-over-HTTPS resolver for dns_posture (else AUDITEX_DOH_ENDPOINT, else Cloudflare).")
@@ -446,13 +449,13 @@ def run_guided(args: argparse.Namespace) -> int:
         args.auditor_profile,
         "--out",
         args.out,
-        "--page-size",
-        str(args.page_size),
         "--throttle-mode",
         args.throttle_mode,
     ]
     if args.top:
         argv.extend(["--top", str(args.top)])
+    if args.page_size:
+        argv.extend(["--page-size", str(args.page_size)])
     argv.extend(["--client-id", client_id, *_certificate_argv(args)])
     if args.run_name:
         argv.extend(["--run-name", args.run_name])

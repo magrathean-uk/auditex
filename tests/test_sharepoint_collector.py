@@ -11,7 +11,7 @@ class _SharePointClient:
 
     def get_all(self, path, params=None):  # noqa: ANN001
         if path == "/sites":
-            assert params["$top"] == "150"
+            assert params["$top"] == "100"
             return [{"id": "site-1", "webUrl": "https://contoso.sharepoint.com/sites/site-1"}]
         raise AssertionError(f"unexpected path: {path}")
 

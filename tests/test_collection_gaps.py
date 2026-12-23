@@ -722,22 +722,54 @@ def test_unassigned_policies_need_both_reads_to_have_succeeded(overrides: dict[s
 def test_a_failed_assignment_read_does_not_open_the_unassigned_policy_finding_end_to_end() -> None:
     payload = {
         "deviceConfigurations": {"value": [{"id": "p-1", "displayName": "One"}]},
-        "deviceConfigurationAssignments": {"value": []},
     }
     failed = [{"collector": "intune_depth", "name": "deviceConfigurationAssignments", "endpoint": "/p-1/assignments",
                "status": "failed", "item_count": 0, "error_class": "insufficient_permissions"}]
     ok = [{"collector": "intune_depth", "name": "deviceConfigurationAssignments", "endpoint": "/p-1/assignments",
            "status": "ok", "item_count": 0}]
 
-    def rule_ids(coverage: list[dict[str, Any]]) -> set[str]:
+    def rule_ids(coverage: list[dict[str, Any]], rows: list[dict[str, Any]]) -> set[str]:
         snapshot = build_normalized_snapshot(
-            tenant_name="acme", run_id="r", collector_payloads={"intune_depth": payload}, coverage_rows=coverage,
-            result_rows=[{"name": "intune_depth", "status": "ok", "item_count": 1}],
+            tenant_name="acme", run_id="r",
+            collector_payloads={"intune_depth": {**payload, "deviceConfigurationAssignments": {"value": rows}}},
+            coverage_rows=coverage, result_rows=[{"name": "intune_depth", "status": "ok", "item_count": 1}],
         )
         return _rule_ids(snapshot)
 
-    assert "intune_depth.policies_without_assignments" not in rule_ids(failed)
-    assert "intune_depth.policies_without_assignments" in rule_ids(ok)
+    rule = "intune_depth.policies_without_assignments"
+    assert rule not in rule_ids(failed, [])
+    assert rule in rule_ids(ok, [{"policyId": "p-1", "displayName": "One", "assignments": []}])
+    # An older sample holds no coverage rows: a profile without its own row was not read.
+    assert rule not in rule_ids([], [])
+
+
+@pytest.mark.parametrize("refused", [1, 2])
+def test_a_replay_of_failed_assignment_reads_reports_no_unassigned_profile(refused: int) -> None:
+    from azure_tenant_audit.collectors.intune_depth import IntuneDepthCollector
+    from azure_tenant_audit.offline_replay import replay_coverage_rows
+
+    profiles = [{"id": f"p-{index}", "displayName": f"Profile {index}"} for index in range(2)]
+
+    class _Refused(_Fanout):
+        def get_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [
+                {"status": 429, "body": {"error": {"code": "TooManyRequests", "message": "slow down"}}}
+                if index < refused else {"status": 200, "body": {"value": []}}
+                for index, _item in enumerate(requests)
+            ]
+
+    result = IntuneDepthCollector().run({"client": _Refused({"/deviceManagement/deviceConfigurations": profiles}), "top": None})
+    section = result.payload["deviceConfigurationAssignments"]
+    assert section["failed_operation_count"] == refused
+    assert section.get("error_class") == ("graph_http_429" if refused == 2 else None)
+    coverage = replay_coverage_rows("intune_depth", result.payload)
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme", run_id="r", collector_payloads={"intune_depth": result.payload}, coverage_rows=coverage,
+        result_rows=[{"name": "intune_depth", "status": "ok", "item_count": 2}],
+    )
+    rule = "intune_depth.policies_without_assignments"
+    assert rule not in _rule_ids(snapshot)
+    assert rule_inputs_gap(rule, snapshot) is not None
 
 
 def _intune_snapshot(policy_count: int, expanded: int, *, gap: bool) -> dict[str, Any]:

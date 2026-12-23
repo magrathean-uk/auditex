@@ -81,7 +81,10 @@ class _Client:
         self.calls.append(str(args[0]) if args else "")
         return {"value": []}
 
-    get_json = get_all = iter_pages = iter_items = get_batch = _note
+    get_json = iter_pages = iter_items = get_batch = _note
+
+    def get_all(self, *args: Any, **kwargs: Any) -> list[Any]:
+        return self._note(*args, **kwargs)["value"]
 
 
 def _onedrive(monkeypatch: pytest.MonkeyPatch, root: Path | None, sites: dict[str, Any]) -> tuple[Any, list[tuple[str, list[dict[str, Any]]]]]:

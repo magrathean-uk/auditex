@@ -307,3 +307,115 @@ def test_a_failed_re_send_keeps_the_settled_answers_and_reads_nothing_twice() ->
     reads = read_endpoints(client, [item["path"] for item in paths(3)], rows=True)
     assert [method for method, _ in session.calls] == ["POST", "POST"]
     assert reads[0].status == STATUS_OK and reads[1].status != STATUS_OK and reads[2].status != STATUS_OK
+
+
+class OuterFailure(BatchSession):
+    """The ``$batch`` POST that carries ``path`` gets ``answer`` (a response or an exception); single GETs are recorded."""
+
+    def __init__(self, path: str, failure: Any) -> None:
+        super().__init__(lambda url, n: ok(url))
+        self.path, self.failure = path, failure
+        self.singles: list[str] = []
+
+    def request(self, method: str, url: str, **kwargs: Any) -> Any:
+        if method == "GET":
+            self.singles.append(url)
+            return graph_response(200, {"value": [{"id": "single"}]})
+        if any(self.path in item["url"] for item in kwargs["json"]["requests"]):
+            self.posts.append(kwargs["json"]["requests"])
+            if isinstance(self.failure, Exception):
+                raise self.failure
+            return self.failure
+        return super().request(method, url, **kwargs)
+
+
+def _reads_with(failure: Any, count: int = 50) -> tuple[list[Any], OuterFailure, GraphClient, FakeClock]:
+    from azure_tenant_audit.collectors._endpoint_reads import read_endpoints
+
+    client, _, clock, _ = client_for(lambda url, n: ok(url), mode="safe")
+    session = OuterFailure("/p45/", failure)
+    client.session = session  # type: ignore[assignment]
+    return read_endpoints(client, [item["path"] for item in paths(count)], rows=True), session, client, clock
+
+
+def test_a_throttled_third_chunk_keeps_the_first_two_and_is_not_read_again_item_by_item() -> None:
+    slow_down = graph_response(429, {"error": {"code": "TooManyRequests", "message": "slow down"}}, headers={"Retry-After": "600"})
+    reads, session, _, clock = _reads_with(slow_down)
+
+    assert [read.status for read in reads] == ["ok"] * 40 + ["failed"] * 10
+    assert {read.error_class for read in reads[40:]} == {"graph_http_429"} and "slow down" in str(reads[45].error)
+    assert session.singles == [] and len(session.posts) == 3
+    assert sum(clock.waits) < 1
+
+
+def test_a_chunk_lost_to_a_dropped_connection_or_a_server_error_is_not_read_again_item_by_item() -> None:
+    from requests.exceptions import ConnectionError as RequestsConnectionError
+
+    for failure in (RequestsConnectionError("reset"), graph_response(503, {"error": {"code": "x", "message": "down"}})):
+        reads, session, _, _ = _reads_with(failure)
+        assert [read.status for read in reads] == ["ok"] * 40 + ["failed"] * 10
+        assert {read.error_class for read in reads[40:]} == {"graph_transient"}
+        assert session.singles == []
+
+
+def test_only_the_items_of_an_unreadable_batch_answer_are_read_one_by_one() -> None:
+    for failure in (graph_response(200, {"unexpected": True}), graph_response(400, {"error": {"code": "BadRequest"}})):
+        reads, session, _, _ = _reads_with(failure)
+        assert {read.status for read in reads} == {"ok"}
+        assert len(session.singles) == 10 and reads[45].rows == [{"id": "single"}]
+
+
+def test_the_single_reads_after_an_unreadable_batch_share_one_wait_allowance() -> None:
+    client, _, clock, _ = client_for(lambda url, n: ok(url), mode="safe")
+
+    class AlwaysThrottled(OuterFailure):
+        def request(self, method: str, url: str, **kwargs: Any) -> Any:
+            if method == "GET":
+                self.singles.append(url)
+                return graph_response(429, {"error": {"code": "TooManyRequests"}}, headers={"Retry-After": "50"})
+            return super().request(method, url, **kwargs)
+
+    from azure_tenant_audit.collectors._endpoint_reads import read_endpoints
+
+    client.session = AlwaysThrottled("/p", graph_response(200, {}))  # type: ignore[assignment]
+    reads = read_endpoints(client, [item["path"] for item in paths(20)], rows=True)
+
+    assert {read.status for read in reads} == {"failed"}
+    assert sum(wait for wait in clock.waits if wait > 1) <= THROTTLE_POLICIES["safe"].max_retry_wait_seconds
+
+
+def test_an_item_with_a_long_retry_after_holds_the_later_chunks_of_its_service() -> None:
+    client, session, _, events = client_for(lambda url, n: throttled("600"), mode="safe")
+
+    results = client.get_batch(paths(45))
+
+    assert len(session.posts) == 1, "the later chunks are not sent into the announced wait"
+    assert {item["status"] for item in results} == {429}
+    assert {item["error_code"] for item in results[20:]} == {"ThrottleHold"}
+    assert [name for name, _ in events if name == "graph.request.throttle_hold"] == ["graph.request.throttle_hold"] * 2
+
+
+def test_every_reader_of_batched_lists_refuses_an_answer_without_its_list() -> None:
+    """One table of answers against each collector that reads one list per object through the shared reader."""
+    from graph_fakes import FakeGraph
+
+    from azure_tenant_audit.collectors.app_consent import AppConsentCollector
+    from azure_tenant_audit.collectors.intune_depth import IntuneDepthCollector
+
+    principals = [{"id": "sp-1", "appId": "00000003-0000-0000-c000-000000000000", "displayName": "One"}]
+    collectors = (
+        (AppConsentCollector, "/servicePrincipals", principals, "servicePrincipalOwners"),
+        (AppConsentCollector, "/servicePrincipals", principals, "servicePrincipalAppRoleAssignments"),
+        (IntuneDepthCollector, "/deviceManagement/deviceConfigurations", [{"id": "c-1"}], "deviceConfigurationAssignments"),
+    )
+    bodies: list[Any] = [{}, {"value": None}, {"error": {"code": "Oops", "message": "failed"}}, None]
+    for collector, endpoint, rows, section in collectors:
+        for body in bodies:
+            class Answer(FakeGraph):
+                def get_batch(self, requests, body=body):
+                    return [{"status": 200, "body": body} for _ in requests]
+
+            result = collector().run({"client": Answer(lists={endpoint: rows}), "top": None})
+            (row,) = [item for item in result.coverage if item["name"] == section]
+            assert (row["status"], row["error_class"], row["item_count"]) == ("failed", "incomplete_evidence", 0), (section, body)
+            assert result.payload[section]["value"] == [], (section, body)

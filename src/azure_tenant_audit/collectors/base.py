@@ -35,6 +35,10 @@ class _InvalidCollectionPage(ValueError):
 
 
 STRICT_MAX_PAGES = 5000
+# Rows asked for in one page when neither the operator nor the list's own spec names a page size.
+DEFAULT_PAGE_SIZE = 100
+# For lists of ``/users``, which returns at most 999 rows in one page, and 500 with ``signInActivity``.
+USER_PAGE_SIZE = 500
 
 
 def _validated_collection(client: GraphClient, endpoint: str, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -280,6 +284,8 @@ def run_graph_endpoints(
     complete. A spec may carry ``sample_limit`` for a list that is a sample by design; hitting
     that bound is not a gap. ``max_rows`` is a safety ceiling; a remaining next link is an
     explicit ``pagination_not_followed`` gap. ``max_empty_pages`` stops empty-page loops.
+    ``page_size`` is the operator's explicit page size. Without one a list asks for its spec's ``default_page_size``, or
+    for ``DEFAULT_PAGE_SIZE`` rows; ``max_top`` is the most the endpoint takes in one page.
     ``validate_collection`` opts a new list into atomic envelope validation;
     ``validate_object`` requires a non-empty object, optionally with ``required_key``.
     An observer in ``page_observers`` receives its endpoint's list envelopes and admitted rows before sampling into chunks.
@@ -303,10 +309,11 @@ def run_graph_endpoints(
         if isinstance(sample_limit, int) and sample_limit > 0 and (operator_limit is None or sample_limit <= operator_limit):
             collection_limit = sample_limit
             limit_is_sample = True
-        effective_top = page_size if page_size is not None else collection_limit
-        default_page_size = spec.get("default_page_size")
-        if page_size is None and isinstance(default_page_size, int) and default_page_size > 0:
-            effective_top = min(effective_top, default_page_size) if effective_top is not None else default_page_size
+        effective_top = page_size
+        if page_size is None:
+            effective_top = spec.get("default_page_size") or DEFAULT_PAGE_SIZE
+            if collection_limit is not None:
+                effective_top = min(effective_top, collection_limit)
         if not page or not apply_top:
             # Non-collection calls often do not accept $top.
             effective_top = None

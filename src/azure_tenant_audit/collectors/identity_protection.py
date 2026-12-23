@@ -13,6 +13,7 @@ from collections import Counter
 from typing import Any
 
 from ..collection_gaps import REASON_PAGINATION_FAILED, REASON_PAGINATION_NOT_FOLLOWED
+from ..graph import INCOMPLETE_EVIDENCE, GraphError
 from .base import Collector, CollectorResult, _classify_graph_error, record_truncation
 
 RISKY_USERS_ENDPOINT = "/identityProtection/riskyUsers"
@@ -45,8 +46,12 @@ class IdentityProtectionCollector(Collector):
             try:
                 response = client.get_json(RISKY_USERS_ENDPOINT, params=params)
                 values = response.get("value") if isinstance(response, dict) else None
-                rows = [item for item in values if isinstance(item, dict)] if isinstance(values, list) else []
-                next_link = response.get("@odata.nextLink") if isinstance(response, dict) else None
+                if not isinstance(values, list):
+                    # An answer without its list is a failed read, never "no user at risk".
+                    raise GraphError("The reply carried no list; evidence withheld.", request=RISKY_USERS_ENDPOINT,
+                                     error_code=INCOMPLETE_EVIDENCE)
+                rows = [item for item in values if isinstance(item, dict)]
+                next_link = response.get("@odata.nextLink")
                 if isinstance(next_link, str) and next_link:
                     if hasattr(client, "iter_items"):
                         try:

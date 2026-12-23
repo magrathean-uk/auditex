@@ -94,6 +94,9 @@ _UNRESOLVED_REQUESTS: dict[tuple[str, str], str] = {
     ("src/azure_tenant_audit/collectors/_endpoint_reads.py", "_read_one"): (
         "endpoint is the caller's object path; params are only {'$top': top}, judged here"
     ),
+    ("src/azure_tenant_audit/collectors/_endpoint_reads.py", "_read_batch"): (
+        "path is the caller's object path, judged as a literal where it is built; params are only {'$top': top}, judged here"
+    ),
 }
 
 # Closed: runner calls whose input is not fully visible in the source, each with why that is safe. The literal
@@ -1283,8 +1286,30 @@ def _endpoint_text(module: _Module, node: ast.AST) -> str | None:
     return text if _looks_like_endpoint(text) else None
 
 
-def _request_associations(module: _Module) -> Iterator[tuple[ast.AST, list[ast.AST], ast.AST | None]]:
-    """``(site, endpoint candidates, params)`` of every request: a ``params=`` call or an endpoint/params dict."""
+def _batch_items(module: _Module, expr: ast.AST) -> tuple[list[Value], bool]:
+    """The item dicts of a ``get_batch`` argument, list joins included, and whether every item is visible."""
+    items: list[Value] = []
+    values, complete = _RESOLVER.values(module, expr)
+    for owner, node in values:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            parts = [_batch_items(owner, node.left), _batch_items(owner, node.right)]
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            parts = [
+                _batch_items(owner, element.value) if isinstance(element, ast.Starred) else _RESOLVER.values(owner, element)
+                for element in node.elts
+            ]
+        else:
+            complete = False
+            continue
+        for found, ok in parts:
+            items += found
+            complete &= ok
+    return items, complete
+
+
+def _request_associations(module: _Module) -> Iterator[tuple[_Module, ast.AST, list[ast.AST], ast.AST | None]]:
+    """``(module, site, endpoint candidates, params)`` of every request: a ``params=`` call, an endpoint/params dict or a
+    path/params item of a ``get_batch`` call. A batch item the source does not show has no candidate: it is unresolved."""
     for node in ast.walk(module.tree):
         if isinstance(node, ast.Dict):
             entries = {
@@ -1293,12 +1318,26 @@ def _request_associations(module: _Module) -> Iterator[tuple[ast.AST, list[ast.A
                 if isinstance(key, ast.Constant) and isinstance(key.value, str)
             }
             if "endpoint" in entries and "params" in entries:
-                yield node, [entries["endpoint"]], entries["params"]
+                yield module, node, [entries["endpoint"]], entries["params"]
+        elif isinstance(node, ast.Call) and _callee_name(node) == "get_batch":
+            argument = node.args[0] if node.args else next((kw.value for kw in node.keywords), None)
+            items, complete = _batch_items(module, argument) if argument is not None else ([], False)
+            for owner, item in items:
+                keys = item.keys if isinstance(item, ast.Dict) else [None]
+                entries = {
+                    key.value: value for key, value in zip(keys, getattr(item, "values", ()), strict=False)
+                    if isinstance(key, ast.Constant)
+                }
+                complete &= None not in keys and "path" in entries
+                if "path" in entries:
+                    yield owner, node, [entries["path"]], entries.get("params")
+            if not (items and complete):
+                yield module, node, [], None
         elif isinstance(node, ast.Call):
             params = next((kw.value for kw in node.keywords if kw.arg == "params"), None)
             if params is not None:
                 candidates = [*node.args, *(kw.value for kw in node.keywords if kw.arg not in {"params", None})]
-                yield node, candidates, params
+                yield module, node, candidates, params
 
 
 def _endpoints_in(module: _Module) -> tuple[list[Read], list[tuple[str, str, int, dict[str, str]]]]:
@@ -1324,12 +1363,12 @@ def _endpoints_in(module: _Module) -> tuple[list[Read], list[tuple[str, str, int
         if (url := _endpoint_text(module, node)) is not None:
             reads.append((module.label, node.lineno, url, {}))
     unresolved: list[tuple[str, str, int, dict[str, str]]] = []
-    for site, candidates, params_expr in _request_associations(module):
-        params, params_complete = _resolved_params(module, params_expr)
+    for owner_module, site, candidates, params_expr in _request_associations(module):
+        params, params_complete = _resolved_params(owner_module, params_expr)
         endpoints: list[tuple[_Module, ast.AST]] = []
         endpoint_complete = False
         for candidate in candidates:
-            values, complete = _RESOLVER.values(module, candidate)
+            values, complete = _RESOLVER.values(owner_module, candidate)
             found = [(owner, node) for owner, node in values if _endpoint_text(owner, node) is not None]
             if found:
                 endpoints.extend(found)
@@ -1464,6 +1503,12 @@ def _synthetic_reasons(source: str) -> tuple[list[str], list[str]]:
         # A loop over a list of specs.
         'SPECS = [{"path": "/users", "params": {"$expand": "messages"}}]\n'
         'def run(client):\n    for spec in SPECS:\n        client.get_all(spec["path"], params=spec["params"])\n',
+        # The items of a batch: written in the call, built in a loop, or joined from two lists.
+        'def run(client, ids):\n'
+        '    client.get_batch([{"path": f"/users/{i}/mailFolders", "params": {"$expand": "messages"}} for i in ids])\n',
+        'def run(client):\n    items = []\n    items.append({"path": "/users", "params": {"$expand": "messages"}})\n'
+        '    client.get_batch(items)\n',
+        'def run(client):\n    client.get_batch([{"path": "/users"}] + [{"path": "/groups", "params": {"$expand": "threads"}}])\n',
     ],
 )
 def test_content_query_bound_away_from_the_call_is_still_judged(source: str) -> None:
@@ -1478,6 +1523,9 @@ def test_an_unresolved_request_is_reported_not_passed() -> None:
     assert unresolved == ["run"]
     judged, unresolved = _synthetic_reasons('def run(client):\n    return client.get_all("/users", params=build())\n')
     assert unresolved == ["run"]
+    for argument in ("build()", "items", '[{"path": "/users"}, build()]', '[{"path": "/users", **extra}]', '[{"url": "/users"}]'):
+        _, unresolved = _synthetic_reasons(f"def run(client, items, extra):\n    return client.get_batch({argument})\n")
+        assert unresolved == ["run"], argument
     # A visible content query on an unresolved endpoint is still refused.
     reads, open_requests = _endpoints_in(_synthetic('def run(client, path):\n    client.get_all(path, params={"$expand": "messages"})\n'))
     assert [_content_reason(_UNRESOLVED_ENDPOINT, params) for *_, params in open_requests] == ["$expand requests content"]

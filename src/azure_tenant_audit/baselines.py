@@ -1062,18 +1062,18 @@ def intune_assignments_are_a_sample(snapshot: Mapping[str, Any] | None) -> bool:
     The collector reads assignments one policy at a time and stops at its fan-out limit, recording a
     ``deviceConfigurationAssignmentsFanout`` gap. A profile it never expanded may well be assigned, so
     "no assignments" over a sample says nothing about the rest. The per-policy rows are checked too, for
-    a bundle that carries them but no gap record.
+    a bundle that carries them but no gap record; none at all means that no profile was read.
     """
     if snapshot is None:
         return False
     if any(record.get("source") in _INTUNE_ASSIGNMENT_FANOUT_SOURCES for record in _records(snapshot, "collection_gaps")):
         return True
     expanded = len(_records(snapshot, "intune_policy_assignment_objects"))
-    configurations = {str(record.get("source")): record for record in _records(snapshot, "normalization_coverage")}.get(
-        "intune_depth.deviceConfigurations"
-    )
+    reports = {str(record.get("source")): record for record in _records(snapshot, "normalization_coverage")}
+    configurations = reports.get("intune_depth.deviceConfigurations")
     total = configurations.get("record_count") if configurations else None
-    return bool(expanded) and isinstance(total, int) and not isinstance(total, bool) and expanded < total
+    none_expanded = (reports.get("intune_depth.deviceConfigurationAssignments") or {}).get("record_count") == 0
+    return bool(expanded or none_expanded) and isinstance(total, int) and not isinstance(total, bool) and expanded < total
 
 
 def _intune_assignment_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:

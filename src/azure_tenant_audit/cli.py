@@ -341,7 +341,10 @@ def build_parser() -> argparse.ArgumentParser:
             "A list cut by this limit is recorded as a coverage gap and the run is partial."
         ),
     )
-    parser.add_argument("--page-size", type=int, default=100, help="Per-request page size for paged Graph endpoints.")
+    parser.add_argument(
+        "--page-size", type=int, default=None,
+        help="Rows asked for in one page of every Graph list (default: 500 for lists of users, 100 for the others).",
+    )
     parser.add_argument(
         "--throttle-mode",
         choices=("fast", "safe", "ultra-safe"),

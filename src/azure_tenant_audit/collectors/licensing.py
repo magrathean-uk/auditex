@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..graph import GraphClient
-from .base import Collector, CollectorResult, run_graph_endpoints
+from .base import USER_PAGE_SIZE, Collector, CollectorResult, run_graph_endpoints
 
 
 class LicensingCollector(Collector):
@@ -30,6 +30,7 @@ class LicensingCollector(Collector):
                 },
                 "licensedUsers": {
                     "endpoint": "/users",
+                    "default_page_size": USER_PAGE_SIZE,
                     "params": {
                         "$select": "id,displayName,userPrincipalName,assignedLicenses,licenseAssignmentStates",
                     },

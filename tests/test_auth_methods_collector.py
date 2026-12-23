@@ -17,7 +17,7 @@ class _AuthMethodsClient:
         # Graph rejects the list endpoint; the configurations come inline in the policy.
         assert "authenticationMethodConfigurations" not in path
         if path == "/reports/authenticationMethods/userRegistrationDetails":
-            assert params["$top"] == "200"
+            assert params["$top"] == "100"
             self.registration_params = dict(params)
             return [{"id": "user-1", "userPrincipalName": "user1@example.invalid"}]
         raise AssertionError(f"unexpected path: {path}")

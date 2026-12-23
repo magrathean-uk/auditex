@@ -54,7 +54,7 @@ class RunConfig:
     sample_path: Path | None = None
     run_name: str | None = None
     top_items: int | None = None
-    page_size: int = 100
+    page_size: int | None = None
     auditor_profile: str = "auto"
     default_collectors: tuple[str, ...] = ()
     plane: str = "inventory"
