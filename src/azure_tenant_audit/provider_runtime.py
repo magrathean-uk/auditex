@@ -12,6 +12,7 @@ from .detection_coverage import summarize_detection_coverage
 from .exposure_lookup import summarize_public_footprint
 from .finalize import finalize_bundle_contract, seal_run_findings
 from .findings import build_report_pack
+from .rule_parameters import release_record
 
 PROVIDER_ADAPTER_VERSION = "2026-05-31"
 API_INVENTORY_RECORDER_VERSION = "2026-05-31"
@@ -110,6 +111,7 @@ def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[st
         writer=writer,
         bundle_metadata={
             **plan.bundle_metadata,
+            **release_record(plan.bundle_metadata.get("platform")),
             "tenant_id_requested": plan.tenant_id,
             "executed_by": plan.executed_by,
             "collectors": plan.selected_collectors,

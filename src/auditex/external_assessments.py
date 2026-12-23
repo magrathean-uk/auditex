@@ -122,7 +122,10 @@ def _timestamp(value: Any) -> str | None:
         raise ValueError("assessment timestamp must be ISO 8601") from exc
     if parsed.tzinfo is None:
         raise ValueError("assessment timestamp must include a timezone")
-    return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    try:
+        return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    except OverflowError as exc:
+        raise ValueError("assessment timestamp is outside the years 1 to 9999 in UTC") from exc
 
 
 def _pairs(pairs: list[tuple[str, Any]]) -> dict:

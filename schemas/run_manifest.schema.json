@@ -188,6 +188,15 @@
         "break_glass_accounts": { "type": "array", "items": { "type": "string" } }
       }
     },
+    "product_version": {
+      "type": "string",
+      "description": "The Auditex version that judged the run. Absent in a run written before it was recorded."
+    },
+    "rule_ids": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Every rule that version has for the run's platform. Run comparison uses it so that a finding of a rule the other run did not have is not read as a change of the tenant."
+    },
     "replay_source": {
       "type": "object",
       "description": "Offline replays only: the sample the evidence was replayed from. No tenant was contacted.",

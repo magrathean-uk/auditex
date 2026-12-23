@@ -52,6 +52,7 @@ from azure_tenant_audit.guarded_io import (
 from azure_tenant_audit.rule_parameters import (
     changed_rule_parameters,
     recorded_rule_parameters,
+    rule_only_in,
 )
 from azure_tenant_audit.run_files import read_run_file
 from azure_tenant_audit.waivers import (
@@ -63,11 +64,12 @@ from azure_tenant_audit.waivers import (
 )
 
 from .compare import (
-    NormalizedSections,
+    LaterRun,
+    _parse_utc,
     compare_customer_ids,
-    reassessment_gap,
+    match_renamed_findings,
+    product_versions,
     require_same_tenant_runs,
-    unevaluated_rules,
 )
 from .google_workspace.customer_id import CustomerIds
 from .run_bundle import RunBundle
@@ -646,6 +648,27 @@ def _index(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return index
 
 
+def _verify_run_order(baseline: RunBundle, current: RunBundle) -> None:
+    """Raise unless the current run was created after the baseline.
+
+    With the runs swapped, or one run given twice, a new finding reads resolved or persisting and the gate would pass.
+    Two runs may share a run id (a pipeline that reuses a run name), so only the creation times decide.
+    """
+    before, after = (_parse_utc(bundle.manifest().get("created_utc")) for bundle in (baseline, current))
+    if before is None or after is None:
+        label = "baseline run" if before is None else "current run"
+        raise GateInputError("run_order_invalid", f"{label} records no readable created_utc, so the order of the runs is unknown")
+    if after <= before:
+        same = after == before
+        raise GateInputError(
+            "run_order_invalid",
+            "the current run was created at the same time as the baseline; pass two different runs"
+            if same else "the current run is older than the baseline; check that the two run directories are not swapped",
+            baseline_created_utc=before.isoformat(),
+            current_created_utc=after.isoformat(),
+        )
+
+
 @guarded_operation
 def gate_drift(
     *,
@@ -687,6 +710,7 @@ def gate_drift(
         _, current_contract, current_rows, current_coverage, current_warnings = _verified_run(
             current_run_dir, "current run", bundle=current_bundle, expect_manifest_sha256=expect_current_manifest_sha256
         )
+        _verify_run_order(baseline_bundle, current_bundle)
         warnings = [
             *baseline_warnings,
             *current_warnings,
@@ -715,11 +739,13 @@ def gate_drift(
     except GateInputError as error:
         return ids.scrub_legacy_output(_blocked(error, **context))
 
-    current_collectors = current_bundle.collector_coverage()
-    current_sections = NormalizedSections(current_bundle)
+    baseline_manifest, current_manifest = baseline_bundle.manifest(), current_bundle.manifest()
+    versions = product_versions(baseline_manifest, current_manifest)
+    if versions["warning"]:
+        warnings.append(versions["warning"])
     # The windows each run's rules were judged with. A vanished finding is only resolved when the later
     # run used the same or a stricter window; a laxer window (or one nobody recorded) hides the same object.
-    parameters = (recorded_rule_parameters(baseline_bundle.manifest()), recorded_rule_parameters(current_bundle.manifest()))
+    parameters = (recorded_rule_parameters(baseline_manifest), recorded_rule_parameters(current_manifest))
     parameter_changes = changed_rule_parameters(*parameters)
     if parameter_changes:
         warnings.append(
@@ -727,20 +753,29 @@ def gate_drift(
             + ", ".join(f"{row['parameter']} {row['baseline']} -> {row['current']}" for row in parameter_changes)
             + "); findings that vanished under a larger window or a different emergency-access list are not resolved"
         )
-    baseline_index = _index(baseline_rows)
     current_index = _index(current_rows)
+    baseline_index = match_renamed_findings(_index(baseline_rows), current_index)
 
-    new_keys = [key for key in current_index if key not in baseline_index]
+    added_keys = [key for key in current_index if key not in baseline_index]
+    # The baseline's release did not have the rule, so its finding is no regression of the tenant.
+    newly_assessed_keys = [
+        key for key in added_keys
+        if rule_only_in(str(current_index[key].get("rule_id") or ""), current_manifest, baseline_manifest)
+    ]
+    new_keys = [key for key in added_keys if key not in newly_assessed_keys]
+    if newly_assessed_keys:
+        warnings.append(
+            f"{len(newly_assessed_keys)} finding(s) come from rules the baseline's Auditex version did not have; they are "
+            "listed under newly_assessed and do not fail the drift gate (auditex gate judges the current run on its own)"
+        )
     persisting_keys = [key for key in current_index if key in baseline_index]
     resolved_keys: list[str] = []
     not_reassessed: list[dict[str, object]] = []
-    unevaluated = unevaluated_rules(current_rows)
+    later = LaterRun(baseline_manifest, current_bundle, current_rows)
     for key in baseline_index:
         if key in current_index:
             continue
-        reason = reassessment_gap(
-            baseline_index[key], current_collectors, current_sections, parameters=parameters, unevaluated=unevaluated
-        )
+        reason = later.gap(baseline_index[key])
         if reason is None:
             resolved_keys.append(key)
         else:
@@ -832,7 +867,12 @@ def gate_drift(
             "current": parameters[1],
             "changed": parameter_changes,
         },
+        "product_versions": {"baseline": versions["baseline"], "current": versions["current"]},
         "collector_parity": parity,
+        "newly_assessed": [
+            {"id": key, **_summary_fields(current_index[key]), "reason": "rule_not_in_baseline"} for key in newly_assessed_keys
+        ],
+        "newly_assessed_count": len(newly_assessed_keys),
         "new": [{"id": key, **_summary_fields(current_index[key])} for key in new_keys],
         "resolved": [{"id": key, **_summary_fields(baseline_index[key])} for key in resolved_keys],
         "not_reassessed": not_reassessed,

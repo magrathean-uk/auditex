@@ -139,20 +139,27 @@ def _collect_changed_paths(before: Any, after: Any, *, prefix: str = "") -> list
     return []
 
 
-def _collector_coverage(run_dir: Path) -> dict[str, bool]:
-    """Whether each collector the run recorded completed: the coverage ledger, else the ``summary.json`` statuses."""
+def _collector_statuses(run_dir: Path) -> dict[str, tuple[bool, str]]:
+    """Whether each collector the run recorded completed, and its status: the coverage ledger, else ``summary.json``."""
     ledger = _load_json(run_dir, "normalized/coverage_ledger.json")
-    coverage: dict[str, bool] = {}
+    statuses: dict[str, tuple[bool, str]] = {}
     for row in ledger.get("records") if isinstance(ledger.get("records"), list) else []:
         if isinstance(row, dict) and row.get("collector"):
-            coverage[str(row["collector"])] = str(row.get("coverage_status") or "unknown").startswith("complete")
-    if coverage:
-        return coverage
+            status = str(row.get("coverage_status") or "unknown")
+            statuses[str(row["collector"])] = (status.startswith("complete"), status)
+    if statuses:
+        return statuses
     summary = _load_json(run_dir, "summary.json")
     for row in summary.get("collectors") if isinstance(summary.get("collectors"), list) else []:
         if isinstance(row, dict) and row.get("name"):
-            coverage[str(row["name"])] = str(row.get("status") or "unknown") == "ok"
-    return coverage
+            status = str(row.get("status") or "unknown")
+            statuses[str(row["name"])] = (status == "ok", status)
+    return statuses
+
+
+def _collector_coverage(run_dir: Path) -> dict[str, bool]:
+    """Whether each collector the run recorded completed."""
+    return {name: complete for name, (complete, _status) in _collector_statuses(run_dir).items()}
 
 
 def finding_status(finding: Mapping[str, Any]) -> str:
@@ -480,6 +487,69 @@ def _records_for_run(run_dir: Path) -> tuple[dict[str, str], dict[str, list[dict
     return files, records_by_kind
 
 
+# Sections whose rows name no read of their own -> the reads they are built from (``<collector>.<section>``).
+_DERIVED_KIND_SOURCES: dict[str, tuple[str, ...]] = {
+    "effective_admin_set": ("identity.roleAssignments", "identity.users"),
+    "identity_control_verdicts": ("conditional_access.conditionalAccessPolicies",),
+    "privileged_roles": ("identity.roleAssignments",),
+    "relationships": ("conditional_access.conditionalAccessPolicies",),
+}
+
+
+class _RowReads:
+    """Which run read the source of a row, so that a row missing from a run whose read failed is not called removed.
+
+    A row names its read as ``<collector>.<section>``. A read counts as done when its collector completed or, for a
+    collector that is only partial, when ``normalization_coverage`` says this section was collected whole. A run that
+    recorded no collector at all, and a row that names no collector either run knows, say nothing: such a row is
+    compared as it stands.
+    """
+
+    def __init__(self, runs: Mapping[str, Path], records: Mapping[str, Mapping[str, list[dict[str, Any]]]]) -> None:
+        self._statuses = {side: _collector_statuses(run_dir) for side, run_dir in runs.items()}
+        self._sections: dict[str, dict[str, dict[str, Any]]] = {}
+        self._kind_sources: dict[str, set[str]] = {}
+        self._section_names: dict[str, str] = {}
+        for side, by_kind in records.items():
+            rows = [row for row in by_kind.get("normalization_coverage", []) if row.get("source")]
+            self._sections[side] = {str(row["source"]): row for row in rows}
+            for row in rows:
+                self._section_names.setdefault(str(row.get("source_name")), str(row["source"]))
+            for kind, kind_rows in by_kind.items():
+                sources = self._kind_sources.setdefault(kind, set())
+                sources.update(str(row["source"]) for row in kind_rows if isinstance(row.get("source"), str))
+
+    def _sources(self, kind: str, row: Mapping[str, Any]) -> tuple[str, ...]:
+        if kind in _DERIVED_KIND_SOURCES:
+            return _DERIVED_KIND_SOURCES[kind]
+        name = row.get("source") or row.get("source_section")
+        if not isinstance(name, str):
+            return ()
+        if name in _DERIVED_KIND_SOURCES:
+            return _DERIVED_KIND_SOURCES[name]
+        # A friendly name cites the normalised section it was taken from, and a policy only the section of its read.
+        return tuple(sorted(self._kind_sources.get(name) or ())) or (self._section_names.get(name, name),)
+
+    def gap(self, side: str, kind: str, row: Mapping[str, Any]) -> str | None:
+        """Why the run on ``side`` could not have shown ``row``, or ``None``."""
+        return next((gap for source in self._sources(kind, row) if (gap := self._source_gap(side, source))), None)
+
+    def _source_gap(self, side: str, source: str) -> str | None:
+        collector = source.split(".", 1)[0]
+        statuses = self._statuses[side]
+        if not statuses or not any(collector in known for known in self._statuses.values()):
+            return None
+        if collector not in statuses:
+            return f"collector_not_run:{collector}"
+        complete, status = statuses[collector]
+        section = self._sections[side].get(source)
+        if complete:
+            return f"section_failed:{source}" if section and section.get("collection_status") == "failed" else None
+        if section and section.get("complete") is True and section.get("collection_status") == "collected":
+            return None
+        return f"collector_{status}:{collector}"
+
+
 def _run_metadata(run_dir: Path) -> dict[str, Any]:
     manifest = _load_json(run_dir, "run-manifest.json")
     snapshot = _load_json(run_dir, "normalized/snapshot.json")
@@ -585,6 +655,20 @@ def diff_run_directories(run_a: str | Path, run_b: str | Path, *, classic: bool 
     suppressed_changes: dict[str, list[dict[str, Any]]] = {}
     suppressed_reason_counts: Counter[str] = Counter()
     suppressed_path_counts: Counter[str] = Counter()
+    reads = _RowReads({"baseline": left, "current": right}, {"baseline": left_records, "current": right_records})
+    not_compared: Counter[tuple[str, str, str, str]] = Counter()
+
+    def shown(kind: str, direction: str, side: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The rows that are really added or removed. ``side`` is the run without them; when it did not read their
+        source, their absence says nothing, so they are counted under ``not_compared`` instead."""
+        kept = []
+        for row in rows:
+            gap = reads.gap(side, kind, row)
+            if gap is None:
+                kept.append(row)
+            else:
+                not_compared[(kind, direction, side, gap)] += 1
+        return kept
 
     for kind in sorted(set(left_records) | set(right_records)):
         before_rows, after_rows = left_records.get(kind, []), right_records.get(kind, [])
@@ -597,9 +681,11 @@ def diff_run_directories(run_a: str | Path, run_b: str | Path, *, classic: bool 
         changed, suppressed = _filter_changed_rows(
             kind, shared_keys, before_index, after_index, classic=classic, names=names
         )
+        added_rows = shown(kind, "added", "baseline", [after_index[key] for key in added_keys])
+        removed_rows = shown(kind, "removed", "current", [before_index[key] for key in removed_keys])
         changes[kind] = {
-            "added": [after_index[key] for key in added_keys],
-            "removed": [before_index[key] for key in removed_keys],
+            "added": added_rows,
+            "removed": removed_rows,
             "changed": changed,
         }
         if duplicate_keys:
@@ -613,8 +699,8 @@ def diff_run_directories(run_a: str | Path, run_b: str | Path, *, classic: bool 
                 for path in row.get("changed_paths") or []:
                     if isinstance(path, str) and path:
                         suppressed_path_counts[path] += 1
-        total_added += len(added_keys)
-        total_removed += len(removed_keys)
+        total_added += len(added_rows)
+        total_removed += len(removed_rows)
         total_changed += len(changed)
         raw_total_changed += len(changed) + len(suppressed)
         suppressed_total_changed += len(suppressed)
@@ -637,6 +723,11 @@ def diff_run_directories(run_a: str | Path, run_b: str | Path, *, classic: bool 
             "changed": total_changed,
             "object_kinds": len(changes),
         },
+        # Rows only one run holds because the other did not read their source: neither added nor removed.
+        "not_compared": [
+            {"kind": kind, "direction": direction, "count": count, "run_without_evidence": side, "reason": gap}
+            for (kind, direction, side, gap), count in sorted(not_compared.items())
+        ],
         "noise_suppression": {
             "enabled": not classic,
             "profile": "volatile_fields_v1",

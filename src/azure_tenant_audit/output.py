@@ -1027,6 +1027,8 @@ class AuditWriter:
             "sample_truncated",
             "truncated_sections",
             "rule_parameters",
+            "product_version",
+            "rule_ids",
             "replay_source",
             "as_of",
         ):

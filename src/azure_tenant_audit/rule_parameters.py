@@ -12,17 +12,25 @@ Most parameters here are a number of days, and a larger number is laxer. The eme
 Conditional Access verdicts exempt, so a later run that lists more of them (a staff group, say) judges the
 same policies as enforced and its findings vanish without anything having been fixed. The list is recorded,
 and a vanished finding of a rule that reads it is only resolved when both runs used the same list.
+The manifest also records which release judged the run (``product_version``) and the rules that release has
+(``rule_ids``), because a finding of a rule the other run did not have says nothing about the tenant's change.
 Nothing here reads a tenant.
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from . import break_glass, endpoint_posture
 from .breach import WINDOW_PARAMETER as BREACH_WINDOW_PARAMETER
 from .breach import is_breach_rule, window_days
+from .resources import resolve_resource_path
+from .versioning import package_version
 
+PRODUCT_VERSION_KEY = "product_version"
+RULE_IDS_KEY = "rule_ids"
 RULE_PARAMETERS_KEY = "rule_parameters"
 RULE_PARAMETERS_SCHEMA_VERSION = "2026-10-22"
 BREAK_GLASS_PARAMETER = "break_glass_accounts"
@@ -109,6 +117,43 @@ def recorded_rule_parameters(manifest: Mapping[str, Any] | None) -> dict[str, An
     """The parameters a manifest recorded, or ``None`` for a bundle written before they were recorded."""
     value = manifest.get(RULE_PARAMETERS_KEY) if isinstance(manifest, Mapping) else None
     return dict(value) if isinstance(value, Mapping) else None
+
+
+def release_record(platform: str | None) -> dict[str, Any]:
+    """The release that judges a run and the rules it has for the run's platform, for ``run-manifest.json``."""
+    record: dict[str, Any] = {PRODUCT_VERSION_KEY: package_version()}
+    try:
+        packs = json.loads(resolve_resource_path(Path("configs/rule-packs.json")).read_text(encoding="utf-8"))["packs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return record
+    rules = {
+        rule_id
+        for pack in packs
+        if pack.get("kind") == "area" and pack.get("platform") == (platform or "m365")
+        for rule_id in pack.get("rules") or []
+    }
+    return {**record, RULE_IDS_KEY: sorted(rules)} if rules else record
+
+
+def recorded_product_version(manifest: Mapping[str, Any] | None) -> str | None:
+    """The Auditex version a manifest recorded, or ``None`` for a bundle written before it was recorded."""
+    value = manifest.get(PRODUCT_VERSION_KEY) if isinstance(manifest, Mapping) else None
+    return value if isinstance(value, str) and value else None
+
+
+def rule_only_in(rule_id: str, having: Mapping[str, Any] | None, lacking: Mapping[str, Any] | None) -> bool:
+    """Whether the run of ``lacking`` was made by a release that does not have ``rule_id``.
+
+    The rule list of ``lacking`` decides. A rule that the list of ``having`` does not name either is not one of the
+    listed rules, so its absence says nothing.
+    """
+    listed, other = _rule_ids(lacking), _rule_ids(having)
+    return listed is not None and rule_id not in listed and (other is None or rule_id in other)
+
+
+def _rule_ids(manifest: Mapping[str, Any] | None) -> frozenset[str] | None:
+    value = manifest.get(RULE_IDS_KEY) if isinstance(manifest, Mapping) else None
+    return frozenset(str(item) for item in value) if isinstance(value, list) and value else None
 
 
 def _days(parameters: Mapping[str, Any] | None, name: str) -> int | None:

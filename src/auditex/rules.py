@@ -11,6 +11,8 @@ from azure_tenant_audit.resources import resolve_resource_path
 DEFAULT_RULE_PACKS_PATH = Path("configs/rule-packs.json")
 DEFAULT_FINDING_TEMPLATES_PATH = Path("configs/finding-templates.json")
 DEFAULT_CONTROL_MAPPINGS_PATH = Path("configs/control-mappings.json")
+# A rule with this tier applies whatever licence the tenant has, so it matches every requested tier.
+_ANY_LICENSE_TIER = "all"
 _RULE_METADATA_FIELDS = ("risk_rating", "impact", "remediation", "references", "control_ids", "expected_value")
 
 _M365_PRODUCT_FAMILIES = {
@@ -325,7 +327,7 @@ def _matches(
         return False
     if product_family and row.get("product_family") != product_family:
         return False
-    if license_tier and license_tier not in row.get("license_tiers", []):
+    if license_tier and not {license_tier, _ANY_LICENSE_TIER}.intersection(row.get("license_tiers", [])):
         return False
     if audit_level and audit_level not in row.get("audit_levels", []):
         return False
@@ -351,8 +353,14 @@ def list_rule_inventory(
     license_tier: str | None = None,
     audit_level: str | None = None,
 ) -> list[dict[str, Any]]:
+    all_rows = _all_rule_rows(path)
+    if license_tier:
+        known_tiers = sorted({tier for row in all_rows for tier in row.get("license_tiers", [])})
+        if license_tier not in known_tiers:
+            # No rule names the tier: an empty or short answer would read as "nothing applies to it".
+            raise ValueError(f"unknown license tier; the rules name: {', '.join(known_tiers) or 'none'}")
     rows: list[dict[str, Any]] = []
-    for row in _all_rule_rows(path):
+    for row in all_rows:
         if row is not None and _matches(
             row,
             tag=tag,
