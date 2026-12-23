@@ -345,7 +345,7 @@ Scopes, both under domain-wide delegation of the same service account client id:
 | cloud-identity.policies.readonly | yes | yes |
 | admin.directory.customer.readonly | yes | no |
 | cloud-identity.inboundsso.readonly | yes | no |
-| admin.directory.user.security, admin.reports.usage.readonly, apps.alerts, gmail.settings.basic, admin.directory.device.mobile.readonly, admin.directory.device.chromeos.readonly | no | yes |
+| admin.directory.user.security, apps.alerts, gmail.settings.basic, admin.directory.device.mobile.readonly, admin.directory.device.chromeos.readonly | no | yes |
 | apps.groups.settings, apps.licensing | delegated-admin service account (no domain-wide delegation): the Groups Reader role and a custom License Read role assigned to the service account | apps.groups.settings in the everything preset only |
 
 Needs a super admin at a keyboard (Admin console and Cloud console):

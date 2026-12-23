@@ -740,8 +740,9 @@ def test_a_user_who_enrolled_but_is_not_forced_is_reported_as_not_enforced() -> 
     (not_enforced,) = _by_rule(findings, "google.user_2sv_not_enforced")
     assert not_enforced["affected_objects"] == ["enrolled@example.com"] and not_enforced["severity"] == "medium"
     assert not_enforced["returned_value"] == {
-        "user": "enrolled@example.com",
-        "enrolled": True,
+        "object_count": 1,
+        "objects": ["enrolled@example.com"],
+        "objects_truncated": False,
         "enforced": False,
         "org_policy": "not_enforced",
     }
@@ -1032,6 +1033,33 @@ def test_a_privileged_account_stale_for_90_days_is_high_and_not_reported_twice()
     assert admin_stale["affected_objects"] == ["ancient@example.com"]
 
 
+def test_ordinary_users_share_one_finding_per_rule_and_an_administrator_keeps_a_finding_of_their_own() -> None:
+    gaps = {"isEnrolledIn2Sv": False, "isEnforcedIn2Sv": False}
+    snapshot = _snapshot(users=[
+        *(_user(f"u{number:03}@example.com", lastLoginTime=_ago(120), **gaps) for number in reversed(range(120))),
+        *(_user(f"never{number}@example.com", lastLoginTime="1970-01-01T00:00:00.000Z", **gaps) for number in range(3)),
+        *(_user(f"admin{number}@example.com", isDelegatedAdmin=True, lastLoginTime=_ago(120), **gaps) for number in range(2)),
+    ])
+
+    findings = build_google_findings(snapshot)
+
+    for rule_id, count in (("google.user_2sv_not_enrolled", 123), ("google.user_2sv_not_enforced", 123),
+                           ("google.never_logged_in_user", 3)):
+        (finding,) = _by_rule(findings, rule_id)
+        assert finding["id"] == f"{rule_id}:organisation"
+        assert finding["returned_value"]["object_count"] == count
+        assert finding["returned_value"]["objects_truncated"] is (count > 50)
+        assert len(finding["affected_objects"]) == len(finding["evidence_refs"]) == min(count, 50)
+        assert str(count) in finding["description"]
+    stale = {item["id"]: item for item in _by_rule(findings, "google.stale_user")}
+    assert set(stale) == {
+        "google.stale_user:organisation", "google.stale_user:id-admin0@example.com", "google.stale_user:id-admin1@example.com"}
+    users = stale["google.stale_user:organisation"]
+    assert users["returned_value"]["object_count"] == 120 and users["severity"] == "medium"
+    assert users["affected_objects"][0] == "u000@example.com"
+    assert len(_by_rule(findings, "google.admin_2sv_not_enforced")) == 2
+
+
 def test_never_logged_in_users_are_reported_unless_the_account_is_new() -> None:
     epoch = "1970-01-01T00:00:00.000Z"
     snapshot = _snapshot(
@@ -1045,9 +1073,9 @@ def test_never_logged_in_users_are_reported_unless_the_account_is_new() -> None:
 
     findings = build_google_findings(snapshot)
 
-    never = _by_rule(findings, "google.never_logged_in_user")
-    assert sorted(item["affected_objects"][0] for item in never) == ["unknown-age@example.com", "unused@example.com"]
-    assert {item["severity"] for item in never} == {"low"}
+    (never,) = _by_rule(findings, "google.never_logged_in_user")
+    assert never["affected_objects"] == ["unknown-age@example.com", "unused@example.com"]
+    assert never["severity"] == "low"
     # A never-signed-in admin is the existing admin rule's, not this one's, and never also counts as stale.
     assert [item["affected_objects"] for item in _by_rule(findings, "google.admin_stale_login")] == [["admin@example.com"]]
     assert "google.stale_user" not in _rules(findings)
@@ -1385,10 +1413,10 @@ def test_a_waiver_turns_a_google_finding_into_accepted_risk(tmp_path: Path) -> N
 
     findings = _findings(run_dir)
     assert code == 0
-    stale = findings["google.stale_user:u-user"]
+    stale = findings["google.stale_user:organisation"]
     assert stale["status"] == "accepted_risk" and stale["waiver_applied"] is True and stale["waiver"]["owner"] == "g@example.com"
     assert findings["google.drive_anyone_with_link:file-1"]["status"] == "accepted_risk"
-    assert findings["google.user_2sv_not_enforced:u-user"]["status"] == "open"
+    assert findings["google.user_2sv_not_enforced:organisation"]["status"] == "open"
     manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
     assert manifest["waiver_path"] == f"<local-path>/{waivers.name}"  # no absolute local path in the bundle
     assert json.loads((run_dir / "validation.json").read_text(encoding="utf-8"))["valid"] is True
@@ -1410,9 +1438,9 @@ def test_google_waivers_match_on_every_populated_field_and_ignore_expired_ones(t
 
     findings = _findings(run_dir)
     assert code == 0
-    assert findings["google.stale_user:u-user"]["status"] == "open"  # the collector does not match
-    assert findings["google.user_2sv_not_enforced:u-user"]["status"] == "open"  # expired
-    assert findings["google.never_logged_in_user:u-never"]["status"] == "accepted_risk"  # AND of rule and category
+    assert findings["google.stale_user:organisation"]["status"] == "open"  # the collector does not match
+    assert findings["google.user_2sv_not_enforced:organisation"]["status"] == "open"  # expired
+    assert findings["google.never_logged_in_user:organisation"]["status"] == "accepted_risk"  # AND of rule and category
 
 
 def test_a_waiver_with_no_finding_or_rule_id_fails_the_run_before_anything_is_written(tmp_path: Path) -> None:
@@ -1475,7 +1503,7 @@ def test_a_live_run_applies_the_waivers_it_loaded(tmp_path: Path, monkeypatch: p
 
     (run_dir,) = (tmp_path / "out").iterdir()
     assert code == 0
-    assert _findings(run_dir)["google.user_2sv_not_enforced:id-a@example.com"]["status"] == "accepted_risk"
+    assert _findings(run_dir)["google.user_2sv_not_enforced:organisation"]["status"] == "accepted_risk"
 
 
 def test_the_cli_accepts_waiver_file_and_stale_days_on_run_only(tmp_path: Path) -> None:
@@ -1505,7 +1533,7 @@ def test_the_cli_offline_run_applies_the_waiver_and_the_stale_threshold(tmp_path
     findings = _findings(tmp_path / "Cli-w")
     assert code == 0
     assert findings["google.org_2sv_policy_not_enforced:organisation"]["status"] == "accepted_risk"
-    assert "google.stale_user:u-user" not in findings
+    assert "google.stale_user:organisation" not in findings
 
     bad = auditex_cli.main(
         ["google", "run", "--offline", "--sample", str(SAMPLE), "--tenant-name", "Cli", "--run-name", "bad", "--out", str(tmp_path), "--waiver-file", str(tmp_path / "none.json")]
@@ -1595,11 +1623,8 @@ class _EverythingClient:
     def list_group_members(self, group_email: str, **_k: Any) -> list[dict[str, Any]]:
         return [{"id": "m1", "email": "me@example.net"}]
 
-    def list_user_aliases(self, user_key: str, **_k: Any) -> list[dict[str, Any]]:
-        raise RuntimeError(f"403 alias scope missing for {user_key}")
-
     def list_user_tokens(self, user_key: str, **_k: Any) -> list[dict[str, Any]]:
-        return []
+        raise RuntimeError(f"403 token scope missing for {user_key}")
 
     def list_policies(self, **_k: Any) -> list[dict[str, Any]]:
         return [_policy("two_step_verification_enforcement")]
@@ -1679,9 +1704,9 @@ def test_a_live_run_over_every_collector_writes_a_valid_bundle_with_scope_and_co
     assert findings["google.collector_issue:google_gmail_settings:mailboxSettingsFanout"]["severity"] == "medium"
     mailbox = findings["google.collector_issue:google_gmail_settings:mailbox-settings"]
     assert mailbox["returned_value"]["objects"] == ["b@example.com"] and mailbox["evidence_refs"][0]["record_key"] == "coverage_ledger:google_gmail_settings"
-    assert findings["google.collector_issue:google_directory:aliases"]["returned_value"]["object_count"] == 4
+    assert findings["google.collector_issue:google_directory:oauth-grants"]["returned_value"]["object_count"] == 4
     assert "google.org_2sv_policy_not_enforced:organisation" in findings
-    assert "google.user_2sv_not_enforced:id-a@example.com" in findings and "google.stale_user:id-a@example.com" in findings
+    assert "google.user_2sv_not_enforced:organisation" in findings and "google.stale_user:organisation" in findings
     assert "google.chromeos_device_past_aue:c1" in findings and "google.mobile_device_encryption_off:m1" in findings
     # me@example.net belongs to the alias domain from the Directory list, so it is not an external member.
     assert not [item for item in findings.values() if item["rule_id"] == "google.group_external_member"]

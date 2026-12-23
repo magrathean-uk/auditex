@@ -167,6 +167,7 @@ def build_google_setup_guide(
     token_cache: str | None = None,
 ) -> dict[str, Any]:
     from .google_workspace.collectors import PRESETS, REGISTRY
+    from .google_workspace.run import scopes_for_collectors
 
     if not token_cache:
         # One file for each customer: a sign-in kept for one must never be offered to a run for another.
@@ -181,6 +182,9 @@ def build_google_setup_guide(
     catalog = build_google_scope_catalog(registry=REGISTRY)
     aggregate = aggregate_catalog_rows(catalog, selected)
     required_scopes = aggregate["required_permissions"]
+    if auth == "oauth":
+        # One sign-in serves every read, so it also asks for the scope that only the shared drive list needs.
+        required_scopes = list(scopes_for_collectors(selected, auth_mode="oauth"))
     scope_warnings = aggregate["scope_warnings"]
     api_enablement = aggregate["api_enablement"]
     if auth not in {"domain-delegation", "oauth"}:
@@ -191,6 +195,8 @@ def build_google_setup_guide(
     # the API only its read uses is not needed.
     optional_rows: list[dict[str, str]] = []
     for scope in aggregate["optional_permissions"]:
+        if scope in required_scopes:
+            continue
         name = next(name for name in selected if scope in (_mapping(catalog.get(name)).get("optional_permissions") or []))
         notes = _mapping(_mapping(catalog.get(name)).get("optional_permission_notes"))
         optional_rows.append({"scope": scope, "collector": name, "note": str(notes.get(scope) or "")})

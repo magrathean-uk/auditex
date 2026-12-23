@@ -66,6 +66,7 @@ from .auth import (
 )
 from .client import (
     GMAIL_NOT_APPLICABLE_REASON,
+    CollectedRows,
     GoogleWorkspaceClient,
     classify_google_error,
     classify_page_error,
@@ -82,9 +83,12 @@ from .collectors import (
     SUBJECT_SCOPE_ADMIN,
     SUBJECT_SCOPE_USER,
     SUBJECT_SCOPED_COLLECTORS,
+    drop_descriptions,
     mark_incomplete_sections,
+    mark_shared_drives_read,
     policy_replay_rows,
     replay_policy_payload,
+    replay_report_payload,
     replay_scuba_payload,
     scuba_probe_rows,
 )
@@ -150,7 +154,9 @@ class GoogleRunConfig:
     collectors: str | None = None
     exclude: str | None = None
     top: int | None = None
-    page_size: int = 100
+    page_size: int | None = None
+    # Users whose OAuth grants are read (--oauth-user-limit); without it the collector's own bound applies.
+    oauth_user_limit: int | None = None
     since: str | None = None
     until: str | None = None
     offline: bool = False
@@ -289,10 +295,11 @@ def scopes_for_collectors(selected: list[str], *, auth_mode: str = "domain-deleg
     Under domain-wide delegation an optional scope (``optional_scopes``, such as the Drive collector's read-only
     Directory domains scope) is never on its collector's own token (``_collector_client`` narrows to
     ``required_scopes``): it is read on a token of its own, so a delegation that leaves it out fails only that read.
-    An OAuth sign-in asks only for the union of the required scopes (LIVE-FIX-7): every token comes from that one
-    sign-in, a grant must hold all of it, and no scope that is only optional is ever requested, cached or refreshed.
+    An OAuth sign-in asks only for the union of the required scopes (LIVE-FIX-7) and of ``oauth_scopes``, those of a
+    read that would otherwise always be missing (the shared drive list): every token comes from that one sign-in, a
+    grant must hold all of it, and no other optional scope is ever requested, cached or refreshed.
     """
-    attributes = ("required_scopes",) if auth_mode == "oauth" else ("required_scopes", "optional_scopes")
+    attributes = ("required_scopes", "oauth_scopes" if auth_mode == "oauth" else "optional_scopes")
     scopes: list[str] = []
     for attribute in attributes:
         for name in selected:
@@ -379,9 +386,12 @@ def _authenticated_google_read(row: dict[str, Any]) -> bool:
 
     Every collector reads through one token asking for all of its scopes (see ``_collector_client``), so a completed
     read proves that token carries them. A DNS lookup uses no Google token, and a row with no read behind it (a
-    skipped-mailbox note) proves nothing. Rows recorded before the explicit marker count only when they hold data.
+    skipped-mailbox note, a list taken from another collector) or read on another token proves nothing. Rows recorded
+    before the explicit marker count only when they hold data.
     """
     if str(row.get("type") or "google") != "google" or row.get("status") not in {"ok", "partial"}:
+        return False
+    if row.get("authenticated_read") is False:
         return False
     return bool(row.get("authenticated_read")) or int(row.get("item_count") or 0) > 0
 
@@ -547,7 +557,8 @@ def name_missing_scopes(client: Any, coverage_rows: list[dict[str, Any]]) -> Non
         return
     refused: dict[str, list[dict[str, Any]]] = {}
     for row in coverage_rows:
-        if row.get("status") == "failed" and is_token_refusal(row.get("error")):
+        # A read on a token of its own names its missing scope itself.
+        if row.get("status") == "failed" and is_token_refusal(row.get("error")) and not row.get("missing_permissions"):
             refused.setdefault(str(row.get("collector") or ""), []).append(row)
     for collector, rows in refused.items():
         required = tuple(getattr(REGISTRY.get(collector), "required_scopes", ()) or ())
@@ -704,6 +715,7 @@ def _collector_preflight_rows(client: Any, collector: str, *, domain: str | None
         rows.append(_preflight_call(collector, "driveFiles", lambda: client.list_drive_files(
             top=top, tenant_domains=lambda: read_tenant_domains(client))))
         rows.append(_preflight_call(collector, "sharedDrives", lambda: client.list_shared_drives(top=top)))
+        mark_shared_drives_read(rows[-1])
     elif collector == "google_groups_settings":
         def group_settings_check() -> list[dict[str, Any]]:
             groups = client.list_directory("groups", top=1)
@@ -1055,7 +1067,8 @@ def run_google_offline(
             value = _minimise_gmail_payload(
                 key, replay_scuba_payload(key, replay_policy_payload(key, value)), domains, domains_complete,
             )
-        safe_sample[safe_key], changed = ids.evidence(value)
+        value, changed = ids.evidence(value)
+        safe_sample[safe_key] = drop_descriptions(key, replay_report_payload(key, value))
         if changed or safe_key != key:
             withheld_collectors.add(safe_key)
     sample = safe_sample
@@ -1215,6 +1228,20 @@ def _interrupted_output(name: str) -> CollectorRunOutput:
     )
 
 
+def _directory_lists(output: CollectorRunOutput) -> dict[str, list[dict[str, Any]]]:
+    """The users and groups that ``google_directory`` read, for the collectors after it. A list that was cut or partly
+    read is passed on only as the rows that carry that state; a list that failed is left out, so that the next collector
+    tries its own read."""
+    status = {row.get("name"): row.get("status") for row in output.coverage_rows}
+    lists: dict[str, list[dict[str, Any]]] = {}
+    for name in ("users", "groups"):
+        section = output.result.payload.get(name)
+        rows = section.get("value") if isinstance(section, dict) else None
+        if isinstance(rows, CollectedRows if status.get(name) == "partial" else list) and status.get(name) != "failed":
+            lists[name] = rows
+    return lists
+
+
 def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None = None) -> int:
     ids = CustomerIds(config.customer_id)
     if not _validate_google_labels(config.tenant_name, config.run_name, ids):
@@ -1275,6 +1302,7 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         breach_window_days=config.breach_window_days,
     )
     outputs: list[CollectorRunOutput] = []
+    directory_lists: dict[str, list[dict[str, Any]]] = {}
     interrupted = False
     with collect_customer_ids(ids):
         for position, name in enumerate(selected, start=1):
@@ -1291,11 +1319,14 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
                         hooks=hooks,
                         extra={
                             "domain": config.domain, "customer_id": config.customer_id, "doh_endpoint": doh_endpoint,
-                            "rule_parameters": rule_parameters,
+                            "rule_parameters": rule_parameters, "oauth_user_limit": config.oauth_user_limit,
+                            **directory_lists,
                         },
                     ),
                     name=name,
                 )
+                if name == "google_directory":
+                    directory_lists = _directory_lists(output)
             except KeyboardInterrupt:
                 # What the earlier collectors read is worth keeping: the run ends as a partial bundle.
                 interrupted = True

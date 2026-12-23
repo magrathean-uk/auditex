@@ -27,7 +27,7 @@ from .auth import (
     user_delegated_credentials,
 )
 from .customer_id import learn_response_customer_ids, withhold_request_customer_ids
-from .drive_scope import owned_outside, owner_domains
+from .drive_scope import SHARED_DRIVES_SCOPE, owned_outside, owner_domains
 
 # Per-user services kept at once. The Gmail collector reads one user at a time, so a few are enough;
 # the bound keeps a 10,000-user run from holding 10,000 discovery clients.
@@ -154,7 +154,22 @@ _CHROMEOS_DEVICE_FIELDS = (
 _USER_FIELDS = (
     "nextPageToken,users("
     "id,primaryEmail,name/fullName,isAdmin,isDelegatedAdmin,suspended,archived,"
-    "isEnrolledIn2Sv,isEnforcedIn2Sv,lastLoginTime,creationTime,orgUnitPath)"
+    "isEnrolledIn2Sv,isEnforcedIn2Sv,lastLoginTime,creationTime,orgUnitPath,aliases,nonEditableAliases)"
+)
+
+
+# Groups, calendars and calendar resources: their free-text descriptions can hold phone numbers or access codes that no
+# rule reads, so they are never received.
+_GROUP_FIELDS = "nextPageToken,groups(id,email,name,directMembersCount)"
+_CALENDAR_LIST_FIELDS = "nextPageToken,items(id,summary,accessRole,primary,hidden,deleted)"
+_CALENDAR_RESOURCE_FIELDS = (
+    "nextPageToken,items("
+    "resourceId,resourceName,resourceEmail,resourceType,resourceCategory,capacity,buildingId,floorName)"
+)
+# Report activities: when, who and which event. Only the login rules read parameters, so only that log returns them.
+_ACTIVITY_FIELDS = "nextPageToken,items(id(time,uniqueQualifier),actor(email),events(name))"
+_LOGIN_ACTIVITY_FIELDS = (
+    "nextPageToken,items(id(time,uniqueQualifier),actor(email),events(name,parameters(name,value,boolValue)))"
 )
 
 
@@ -164,7 +179,7 @@ _DRIVE_PERMISSION_FIELDS = "id,type,role,emailAddress,domain,allowFileDiscovery,
 # Gmail settings masks omit vacation text and signatures. Filter query is used in memory for security-sender matching.
 GMAIL_VACATION_FIELDS = "enableAutoReply,restrictToContacts,restrictToDomain,startTime,endTime"
 GMAIL_SEND_AS_FIELDS = (
-    "sendAs(sendAsEmail,displayName,replyToAddress,isPrimary,isDefault,treatAsAlias,smtpMsa,verificationStatus)"
+    "sendAs(sendAsEmail,displayName,replyToAddress,isPrimary,isDefault,treatAsAlias,verificationStatus)"
 )
 GMAIL_FILTERS_FIELDS = (
     "filter(id,action(forward,addLabelIds,removeLabelIds),criteria(from,to,query,hasAttachment,excludeChats,size,sizeComparison))"
@@ -729,7 +744,7 @@ UNFOLLOWED_CURSOR_TEXT = (
 def _single_call_rows(payload: Any, field: str, limit: int | None) -> CollectedRows:
     """The rows of a Directory list Google answers in one call, with no paging (LIVE-FIX-6 B1c).
 
-    orgunits.list (``organizationUnits``), users.aliases.list (``aliases``) and tokens.list (``items``) are
+    orgunits.list (``organizationUnits``) and tokens.list (``items``) are
     discovery-based Directory API lists, whose JSON leaves a repeated field out when it is empty, so only an absent
     field is an empty list. A field that is present but not a list (null, false, 0, "", an object) holds rows that
     cannot be read, as does a row that is not an object, and any cursor means rows that were not read: each keeps the
@@ -764,7 +779,8 @@ class GoogleWorkspaceClient:
 
     credentials: Any
     customer_id: str | None = None
-    page_size: int = 100
+    # ``--page-size``. Without it each list asks for the largest page its API takes.
+    page_size: int | None = None
     delegated: bool = False
     # Whether the Drive collector may read the Directory domains list (drive_scope.read_tenant_domains): under
     # domain-wide delegation, or under OAuth only when the grant holds a scope another selected collector requires.
@@ -788,13 +804,16 @@ class GoogleWorkspaceClient:
         return bool(self.delegated) and hasattr(self.credentials, "with_subject")
 
     def _page_size(self, top: int | None, maximum: int) -> int:
-        """Rows to ask for in one page: ``--page-size``, but never more than ``top`` or than the API takes in one page."""
-        return max(1, min(self.page_size, top or maximum, maximum))
+        """Rows to ask for in one page: ``--page-size`` or else the API's maximum, but never more than ``top`` or than
+        the API takes in one page."""
+        return max(1, min(self.page_size or maximum, top or maximum, maximum))
 
     def _service(self, api: str, version: str, *, scopes: tuple[str, ...] | None = None) -> Any:
-        # Cloud Identity has two independently delegated reads. Keep their discovery clients on separate tokens,
-        # including when both methods are called directly on the same GoogleWorkspaceClient.
-        key = (api, version, INBOUND_SSO_SCOPE) if scopes == (INBOUND_SSO_SCOPE,) else (api, version)
+        # Cloud Identity has two independently delegated reads, and one Drive read has a scope of its own. Keep their
+        # discovery clients on separate tokens, including when both methods are called directly on the same
+        # GoogleWorkspaceClient.
+        own_token = scopes in ((INBOUND_SSO_SCOPE,), (SHARED_DRIVES_SCOPE,))
+        key = (api, version, *scopes) if scopes and own_token else (api, version)
         assert self._services is not None
         if key not in self._services:
             from googleapiclient.discovery import build
@@ -935,7 +954,9 @@ class GoogleWorkspaceClient:
         if resource == "groups":
             page_size = self._page_size(top, 200)
             return self._collect_pages(
-                lambda page_token: service.groups().list(customer=self.customer, maxResults=page_size, pageToken=page_token),
+                lambda page_token: service.groups().list(
+                    customer=self.customer, maxResults=page_size, pageToken=page_token, fields=_GROUP_FIELDS,
+                ),
                 "groups",
                 limit=top,
             )
@@ -985,11 +1006,6 @@ class GoogleWorkspaceClient:
             limit=top,
         )
 
-    def list_user_aliases(self, user_key: str, *, top: int | None = None) -> list[dict[str, Any]]:
-        service = self._service("admin", "directory_v1")
-        payload = _execute(lambda: service.users().aliases().list(userKey=user_key).execute())
-        return _single_call_rows(payload, "aliases", top)
-
     def list_user_tokens(self, user_key: str, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("admin", "directory_v1")
         payload = _execute(lambda: service.tokens().list(userKey=user_key).execute())
@@ -1016,6 +1032,7 @@ class GoogleWorkspaceClient:
                 "applicationName": application_name,
                 "maxResults": page_size,
                 "pageToken": page_token,
+                "fields": _LOGIN_ACTIVITY_FIELDS if application_name == "login" else _ACTIVITY_FIELDS,
             }
             if start_time:
                 kwargs["startTime"] = start_time
@@ -1027,7 +1044,7 @@ class GoogleWorkspaceClient:
 
     def list_alerts(self, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("alertcenter", "v1beta1")
-        page_size = min(self.page_size, top or self.page_size)
+        page_size = min(self.page_size or 100, top or self.page_size or 100)
         rows = self._collect_pages(
             lambda page_token: service.alerts().list(pageSize=page_size, pageToken=page_token, fields=ALERT_FIELDS),
             "alerts",
@@ -1171,7 +1188,9 @@ class GoogleWorkspaceClient:
         return files
 
     def list_shared_drives(self, *, top: int | None = None) -> list[dict[str, Any]]:
-        service = self._service("drive", "v3")
+        # drives.list takes no metadata scope, and the one it needs can also read file contents: it is asked for on a
+        # token of its own, so that the file and permission reads never carry it.
+        service = self._service("drive", "v3", scopes=(SHARED_DRIVES_SCOPE,))
         page_size = self._page_size(top, 100)
         return self._collect_pages(
             lambda page_token: service.drives().list(
@@ -1195,6 +1214,7 @@ class GoogleWorkspaceClient:
                 customer=self.customer,
                 maxResults=page_size,
                 pageToken=page_token,
+                fields=_CALENDAR_RESOURCE_FIELDS,
             ),
             "items",
             limit=top,
@@ -1204,7 +1224,9 @@ class GoogleWorkspaceClient:
         service = self._service("calendar", "v3")
         page_size = self._page_size(top, 250)
         return self._collect_pages(
-            lambda page_token: service.calendarList().list(maxResults=page_size, pageToken=page_token),
+            lambda page_token: service.calendarList().list(
+                maxResults=page_size, pageToken=page_token, fields=_CALENDAR_LIST_FIELDS,
+            ),
             "items",
             limit=top,
         )
@@ -1254,7 +1276,7 @@ class GoogleWorkspaceClient:
             rows = _collect_policy_pages(
                 lambda cursor: service.activities().list(
                     userKey="all", applicationName=application, eventName=event_name, pageToken=cursor,
-                    maxResults=min(self.page_size, cap, 1000),
+                    maxResults=self._page_size(cap, 1000),
                     fields=f"kind,nextPageToken,items(id(time),events(name,{parameters}){actor})",
                     **bounds,
                 ),
@@ -1276,7 +1298,7 @@ class GoogleWorkspaceClient:
             rows = _collect_policy_pages(
                 lambda token: service.inboundSsoAssignments().list(
                     filter=f'customer=="customers/{self.customer}"', pageToken=token,
-                    pageSize=min(self.page_size, limit or 100, 100),
+                    pageSize=self._page_size(limit, 100),
                     fields="nextPageToken,inboundSsoAssignments(targetOrgUnit,targetGroup,ssoMode)",
                 ),
                 cap=limit or POLICY_PAGE_BUDGET * 100, bounded=limit is not None,
@@ -1307,7 +1329,7 @@ class GoogleWorkspaceClient:
                     surface="policies",
                 )
             cap = limit or POLICY_SETTINGS_ROW_CAP
-            page_size = min(self.page_size, cap, 100)
+            page_size = self._page_size(cap, 100)
             policy_filter = f'customer == "customers/{self.customer}" && {_POLICY_SETTINGS_FILTER}'
             rows = _collect_policy_pages(
                 lambda page_token: policies().list(pageSize=page_size, pageToken=page_token, filter=policy_filter),

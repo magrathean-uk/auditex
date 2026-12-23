@@ -65,8 +65,10 @@ MFA behaviour, the signed-request flag and each certificate's SHA-1 thumbprint, 
 A token known to lack the grant makes no federation requests and the signal reads not assessed. `Domain.ReadWrite.All` and
 `Domain-InternalFederation.ReadWrite.All` are never requested.
 Google Workspace directory users are read through a field mask (ID, primary e-mail, full name, admin and 2-step
-verification flags, suspension, archive state, sign-in and creation times and organisational unit): recovery e-mail,
-recovery phone, phone numbers, addresses and notes are not received.
+verification flags, suspension, archive state, sign-in and creation times, organisational unit and alias addresses):
+recovery e-mail, recovery phone, phone numbers, addresses and notes are not received. Groups, calendars and calendar
+resources are read through field masks without their free-text descriptions, and Gmail send-as entries without the
+signature and the external mail server settings.
 Value-rule records carry policy, cell, code, section names and controlled reason
 text, not tenant evidence values. Serving rules read a separate in-memory view
 on both the run-bundle and internal ScubaGear export paths after source, ledger,
@@ -164,6 +166,14 @@ call, and the audit log records both what ran and what was refused.
 The Google Cloud Identity Policy API read uses the existing `cloud-identity.policies.readonly` scope. It asks for the audited settings and excludes DLP rule bodies. The collector, offline replay and bundle writer use the same per-setting field allow-list. Policy resource names, response customer IDs, raw CEL queries (only a fixed scope word parsed from each query is kept; licence SKU ids are not), custom messages, descriptions and notification recipients are discarded. Policy values retain typed evidence, including the pinned names of Google-built system alerts. Other system alert names and unrecognised requested settings outside 2SV use a fixed `unrecognised` marker. Gmail address lists retain opaque IDs and entry counts, with a separate count for domain-shaped entries. Rule and list references remain available for joining the audit evidence. Invalid required values leave the affected setting unusable.
 
 The read-only `cloud-identity.inboundsso.readonly` scope can read inbound SAML and OIDC profiles, their assignments and SAML public-key metadata. Auditex lists assignments and keeps only their OU or group target and mode. With domain-wide delegation the collector uses its own token, so a missing grant affects only the inbound SSO read.
+
+The Google report logs (`google_reports`) are read for seven applications: `admin`, `login`, `token`, `drive`, `mobile`,
+`groups` and `chrome`, up to 500 events each. Auditex asks for, and keeps, only the time, the actor's address and the
+event names. From the `login` log it also keeps the two parameters that the sign-in rule reads
+(`login_challenge_status` and `is_suspicious`); the other parameters of that log are dropped before `raw/`. IP
+addresses, document titles, visited addresses and old or new setting values are not received. No rule judges the
+`token`, `drive`, `mobile`, `groups` and `chrome` logs: they are kept as a short record of who did what and when. A
+replayed sample is reduced in the same way.
 
 The breach-sweep event read (`google_breach_events`) uses the same `admin.reports.audit.readonly` scope and the same
 read-only Reports call for four pinned admin events: API client authorise and remove (domain-wide delegation client id
@@ -892,9 +902,10 @@ shows as that person's pseudonym.
 Who is masked: every person in the run's directory records, not only privileged
 users. A record is a directory person when its normalised kind is `user` or
 `google_user`, its raw type is `#microsoft.graph.user` or `admin#directory#user`,
-it is a privileged-user record, or it carries a principal address and a display
+it is a privileged-user record, it carries a principal address and a display
 name (a user reference such as an audit-event initiator, which also finds people
-seen only in events). A principal type that is not a user (service principal,
+seen only in events), or it is the owner of a Google Drive file, who can be
+outside the organisation. A principal type that is not a user (service principal,
 group, device and similar) is not a person.
 
 Where: the shareable, customer-pack and explainer profiles, in every string the

@@ -241,6 +241,12 @@ _TEXT_EXPOSURES: tuple[dict[str, Any], ...] = (
      "fields": ("contentQuery",), "disposition": "discarded"},  # minimise_ediscovery_searches
     {"id": "G13", "file": "src/azure_tenant_audit/collectors/ediscovery.py", "needle": "/operations\"",
      "fields": ("exportFileMetadata",), "disposition": "discarded"},  # minimise_ediscovery_operations
+    {"id": "G14", "file": "src/auditex/google_workspace/client.py", "needle": "fields=_GROUP_FIELDS",
+     "fields": ("description",), "disposition": "removed at request level"},
+    {"id": "G15", "file": "src/auditex/google_workspace/client.py", "needle": "fields=_CALENDAR_LIST_FIELDS",
+     "fields": ("description", "location"), "disposition": "removed at request level"},
+    {"id": "G16", "file": "src/auditex/google_workspace/client.py", "needle": "fields=_CALENDAR_RESOURCE_FIELDS",
+     "fields": ("resourceDescription", "userVisibleDescription"), "disposition": "removed at request level"},
 )
 
 
@@ -3304,7 +3310,7 @@ def test_every_google_api_call_is_a_read_method() -> None:
     methods = {chain for _, _, chain, _ in calls}
     assert methods == {
         "users.list", "groups.list", "orgunits.list", "domains.list", "roles.list", "roleAssignments.list",
-        "members.list", "users.aliases.list", "tokens.list", "activities.list", "alerts.list",
+        "members.list", "tokens.list", "activities.list", "alerts.list",
         "getAutoForwarding", "filters.list", "forwardingAddresses.list", "sendAs.list", "getImap", "getPop",
         "getVacation", "delegates.list", "files.list", "permissions.list", "drives.list", "groups.get", "resources.calendars.list",
         "calendarList.list", "acl.list", "list", "inboundSsoAssignments.list", "mobiledevices.list", "chromeosdevices.list",
@@ -3594,7 +3600,12 @@ def test_text_exposure_table_matches_the_source(row: dict[str, Any]) -> None:
     assert row["disposition"] in {"removed at request level", "discarded", "accepted", "follow_up", "removed_at_request"}
     assert row["needle"] in (REPO_ROOT / row["file"]).read_text(encoding="utf-8")
     if row["disposition"] == "removed at request level":
-        assert "fields=GMAIL_" in row["needle"] or "fields=GMAIL_" in _gmail_call_line(row["needle"])
+        from auditex.google_workspace import client
+
+        mask = re.search(r"fields=([A-Z_]+)", _gmail_call_line(row["needle"]))
+        assert mask is not None
+        named = set(re.findall(r"\w+", getattr(client, mask[1])))
+        assert named.isdisjoint(row["fields"])
 
 
 def test_removed_at_request_fields_are_absent_from_shipped_command_text() -> None:

@@ -164,18 +164,18 @@ def test_live_fix_6_b1a_reviewer_scenario_replay_compare_and_drift_see_the_gap(
     ({"name": "users", "status": "failed", "error_class": "permission_denied", "error": "HTTP 403 for ada@example.com"},
      {"status": "partial", "error_class": "permission_denied",
       "error": "users: a read of this list failed or could not be read in full (permission_denied)."}),
-    ({"name": "aliases:ada@example.com", "status": "failed", "error_class": "client_error"},
+    ({"name": "oauthGrants:ada@example.com", "status": "failed", "error_class": "client_error"},
      {"status": "partial", "error_class": "client_error",
-      "error": "aliases: a read of this list failed or could not be read in full (client_error)."}),
+      "error": "oauthGrants: a read of this list failed or could not be read in full (client_error)."}),
 ])
 def test_live_fix_6_b1a_marker_literals(row: dict[str, Any], marker: dict[str, Any]) -> None:
-    section = "aliases" if row["name"].startswith("aliases") else "users"
-    payload = {"users": {"value": [{"id": "u1"}]}, "aliases": {"value": []}}
+    section = "oauthGrants" if row["name"].startswith("oauthGrants") else "users"
+    payload = {"users": {"value": [{"id": "u1"}]}, "oauthGrants": {"value": []}}
     marked = mark_incomplete_sections("google_directory", payload, [{"collector": "google_directory", **row}])
     assert marked[section] == {"value": payload[section]["value"], **marker}
-    other = "users" if section == "aliases" else "aliases"
+    other = "users" if section == "oauthGrants" else "oauthGrants"
     assert marked[other] == payload[other]
-    assert payload == {"users": {"value": [{"id": "u1"}]}, "aliases": {"value": []}}  # never changed in place
+    assert payload == {"users": {"value": [{"id": "u1"}]}, "oauthGrants": {"value": []}}  # never changed in place
 
 
 def test_live_fix_6_b1a_ok_reads_leave_the_section_unmarked_and_a_bounded_sample_is_named() -> None:
@@ -221,7 +221,7 @@ def test_live_fix_6_b1a_every_google_collector_marks_its_raw_sections() -> None:
     assert set(RAW_SECTION_READS) & self_marking == set()
     for collector, reads in RAW_SECTION_READS.items():
         planned = set(COLLECTOR_SECTIONS[collector])
-        extra = {"aliases"} if collector == "google_directory" else set()
+        extra: set[str] = set()
         if collector == "google_reports":  # every application's stream, not only the two the replay requires
             extra = {f"{app}Activities" for app in ("admin", "login", "token", "drive", "mobile", "groups", "chrome")}
         assert set(reads.values()) <= planned | extra, collector

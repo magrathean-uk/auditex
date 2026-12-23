@@ -1140,3 +1140,17 @@ def test_a_generic_mcp_marker_word_is_not_a_product_field_exemption() -> None:
     assert "pointers" not in redaction._D5_FIELD_NAMES
     assert "auditexrundirrecord" not in redaction._D5_FIELD_NAMES
     assert {"resultmorefields", "resultlongkeys", "rundirrefs", "pointersha256"} <= redaction._D5_FIELD_NAMES
+
+
+def test_the_name_of_a_drive_file_owner_outside_the_directory_is_masked() -> None:
+    owner = {"displayName": NAME, "emailAddress": "priya@partner.example"}
+    drive_file = {"kind": "google_drive_file", "name": "Plan", "owners": [owner]}
+    context = _context(drive_file)
+
+    masked = redact_output({"file": drive_file, "note": f"Shared by {NAME}"}, context=context)
+
+    assert masked["file"]["owners"][0]["displayName"] == _prose()
+    assert _no_tokens(json.dumps(masked))
+    # A label beside an address in another record is not a person.
+    label = {"display_name": "Room 4", "emailAddress": "room4@contoso.example", "role": "reader"}
+    assert redact_output(label, context=_context(label))["display_name"] == "Room 4"

@@ -221,6 +221,7 @@ def _client(
     client = GoogleWorkspaceClient(credentials=None, tenant_domain_read=tenant_domain_read)
     assert client._services is not None
     client._services[("drive", "v3")] = drive
+    client._services[("drive", "v3", "https://www.googleapis.com/auth/drive.readonly")] = drive
     client._services[("admin", "directory_v1")] = admin
     return client
 
@@ -440,22 +441,25 @@ def test_live_fix_5_m1_drive_alone_requests_and_inventories_the_domain_scope() -
 
     catalog = build_google_scope_catalog(registry=REGISTRY)
     drive = catalog["google_drive_posture"]
-    assert drive["required_permissions"] == [
-        "https://www.googleapis.com/auth/drive.metadata.readonly", "https://www.googleapis.com/auth/drive.readonly"]
-    assert drive["optional_permissions"] == ["https://www.googleapis.com/auth/admin.directory.domain.readonly"]
+    shared_drives = "https://www.googleapis.com/auth/drive.readonly"
+    assert drive["required_permissions"] == ["https://www.googleapis.com/auth/drive.metadata.readonly"]
+    assert drive["optional_permissions"] == [
+        shared_drives, "https://www.googleapis.com/auth/admin.directory.domain.readonly"]
     note = drive["optional_permission_notes"]["https://www.googleapis.com/auth/admin.directory.domain.readonly"]
     assert "read-only" in note and "blast radius" in note and "domain and alias names" in note
     assert aggregate_catalog_rows(catalog, ["google_drive_posture"])["optional_permissions"] == [
-        "https://www.googleapis.com/auth/admin.directory.domain.readonly"]
+        shared_drives, "https://www.googleapis.com/auth/admin.directory.domain.readonly"]
     # A collector that requires it lists it as required, not optional.
-    assert aggregate_catalog_rows(catalog, ["google_drive_posture", "google_dns_posture"])["optional_permissions"] == []
+    assert aggregate_catalog_rows(catalog, ["google_drive_posture", "google_dns_posture"])["optional_permissions"] == [
+        shared_drives]
 
     guide = build_google_setup_guide(collectors="google_drive_posture")
     assert guide["scopes_csv"].split(",") == list(scopes_for_collectors(["google_drive_posture"]))
     assert [(row["scope"], row["collector"]) for row in guide["optional_scopes"]] == [
+        (shared_drives, "google_drive_posture"),
         ("https://www.googleapis.com/auth/admin.directory.domain.readonly", "google_drive_posture")]
 
-    # The Drive reads' own token never carries it, so a delegation without it fails only the domains read.
+    # The token of the file and permission reads carries neither, so a delegation without one fails only its own read.
     asked: list[tuple[str, ...]] = []
 
     class _Client:
@@ -464,8 +468,49 @@ def test_live_fix_5_m1_drive_alone_requests_and_inventories_the_domain_scope() -
             return self
 
     _collector_client(_Client(), "google_drive_posture")
-    assert asked == [("https://www.googleapis.com/auth/drive.metadata.readonly",
-                      "https://www.googleapis.com/auth/drive.readonly")]
+    assert asked == [("https://www.googleapis.com/auth/drive.metadata.readonly",)]
+
+
+def test_only_the_shared_drive_list_uses_the_scope_that_can_read_file_contents(monkeypatch: pytest.MonkeyPatch) -> None:
+    discovery = pytest.importorskip("googleapiclient.discovery")
+    from auditex.google_workspace.client import GoogleWorkspaceClient
+    from auditex.google_workspace.run import _collector_client
+
+    class _Credentials:
+        def __init__(self, scopes: tuple[str, ...] = ()) -> None:
+            self.scopes = scopes
+
+        def with_scopes(self, scopes: list[str]) -> _Credentials:
+            return _Credentials(tuple(scopes))
+
+    used: dict[str, tuple[str, ...]] = {}
+
+    class _Service:
+        def __init__(self, scopes: tuple[str, ...], name: str = "") -> None:
+            self.scopes, self.name = scopes, name
+
+        def files(self) -> _Service:
+            return _Service(self.scopes, "files")
+
+        def drives(self) -> _Service:
+            return _Service(self.scopes, "drives")
+
+        def list(self, **_kwargs: Any) -> _Service:
+            used[self.name] = self.scopes
+            return self
+
+        def execute(self) -> dict[str, Any]:
+            return {}
+
+    monkeypatch.setattr(discovery, "build", lambda _api, _version, *, credentials, **_k: _Service(credentials.scopes))
+    client = _collector_client(GoogleWorkspaceClient(_Credentials()), "google_drive_posture")
+    client.list_drive_files()
+    client.list_shared_drives()
+
+    assert used == {
+        "files": ("https://www.googleapis.com/auth/drive.metadata.readonly",),
+        "drives": ("https://www.googleapis.com/auth/drive.readonly",),
+    }
 
 
 def test_live_fix_5_m1_a_drive_only_run_asks_for_the_domain_scope_in_its_one_sign_in() -> None:

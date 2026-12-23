@@ -489,18 +489,20 @@ def _is_group(record: Mapping[Any, Any]) -> bool:
 # D5: what marks a mapping as a directory person, and what is read from one (keys compared as ``_norm``).
 _D5_PERSON_KINDS = frozenset({"user", "google_user", "admin#directory#user"})
 _D5_PERSON_ODATA = "#microsoft.graph.user"
+_D5_DRIVE_OWNER_KEYS = frozenset({"kind", "displayname", "emailaddress", "photolink", "me", "permissionid"})
 _D5_NAME_FIELDS = ("displayname", "fullname")
 _D5_FAMILY_FIELDS = ("surname", "familyname")
 _D5_NAME_PART_FIELDS = frozenset({"givenname", "surname", "familyname"})
 _D5_ID_FIELDS = (
     "userprincipalname", "principalname", "primaryemail", "mail", "mailnickname", "onpremisessamaccountname",
+    "emailaddress",
 )
-_D5_ADDRESS_FIELDS = ("userprincipalname", "principalname", "primaryemail", "mail")
+_D5_ADDRESS_FIELDS = ("userprincipalname", "principalname", "primaryemail", "mail", "emailaddress")
 # A person's identity for the unmatched count: the directory object id (a role or assignment record names the user in
 # ``principalId``, so that comes before a record's own ``id``) is authoritative; the user principal name identifies a
 # person only for a record without an object id (see ``_unmatched_people``).
 _D5_OBJECT_ID_FIELDS = ("principalid", "userid", "objectid", "id")
-_D5_PRINCIPAL_FIELDS = ("userprincipalname", "principalname", "primaryemail")
+_D5_PRINCIPAL_FIELDS = ("userprincipalname", "principalname", "primaryemail", "emailaddress")
 
 # A discovered person record: ``(canonical, name strings, given name, family name, id strings, identity)``. The
 # identity is ``(object id, principal name)``, lower-cased, ``""`` for a missing one (or ``()`` for neither); it decides
@@ -511,7 +513,8 @@ _Person = tuple[str, tuple[str, ...], str, str, tuple[str, ...], tuple[str, ...]
 def _is_directory_person(keys: Mapping[str, Any]) -> bool:
     """A user record of either normaliser or raw API, a D3 privileged user, or a user reference (an address and a
     display name, such as an audit initiator). Groups, service principals, applications and devices never are, and
-    neither is an inbox rule: it carries its owner's address, but its display name is the name of the rule."""
+    neither is an inbox rule: it carries its owner's address, but its display name is the name of the rule. The owner of
+    a Drive file, who can be outside the directory, is one: a record with nothing but the members of a Drive user."""
     if str(keys.get("principaltype", "")).lower() in _NOT_USER_TYPES:
         return False
     kind = keys.get("kind")
@@ -522,6 +525,8 @@ def _is_directory_person(keys: Mapping[str, Any]) -> bool:
     if keys.get("odatatype") == _D5_PERSON_ODATA or _privileged_keys(keys):
         return True
     address = keys.get("userprincipalname", keys.get("principalname"))
+    if keys.keys() <= _D5_DRIVE_OWNER_KEYS:
+        address = keys.get("emailaddress")
     shown = keys.get("displayname")
     return isinstance(address, str) and "@" in address and isinstance(shown, str) and bool(shown)
 

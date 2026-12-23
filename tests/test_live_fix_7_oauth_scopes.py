@@ -69,7 +69,7 @@ def test_delegation_drive_alone_keeps_the_optional_domain_scope(tmp_path: Path) 
 def test_oauth_everything_asks_for_the_domain_scope_once_because_directory_requires_it(tmp_path: Path) -> None:
     scopes = _auth(tmp_path, auth="oauth", preset="everything").scopes
     assert scopes.count(DOMAIN) == 1 and DRIVE_META in scopes and DRIVE_RO in scopes
-    assert len(scopes) == 20
+    assert len(scopes) == 19
     assert _auth(tmp_path, auth="domain-delegation", preset="everything").scopes == scopes
 
 
@@ -190,7 +190,7 @@ def test_oauth_everything_consent_with_the_domain_scope_lets_drive_read_the_doma
 ) -> None:
     config = _auth(tmp_path, auth="oauth", preset="everything")
     credentials = google_auth.build_google_credentials(config)
-    assert DOMAIN in oauth["flow_scopes"][0] and len(oauth["flow_scopes"][0]) == 20
+    assert DOMAIN in oauth["flow_scopes"][0] and len(oauth["flow_scopes"][0]) == 19
     assert DOMAIN in _saved(tmp_path)[google_auth.VERIFIED_SCOPES_KEY]
     assert tenant_domain_read_allowed(config, credentials) is True
 
@@ -288,6 +288,7 @@ def _drive_client(calls: list[str], *, tenant_domain_read: bool) -> GoogleWorksp
     client = GoogleWorkspaceClient(credentials=None, tenant_domain_read=tenant_domain_read)
     assert client._services is not None
     client._services[("drive", "v3")] = drive
+    client._services[("drive", "v3", "https://www.googleapis.com/auth/drive.readonly")] = drive
     client._services[("admin", "directory_v1")] = admin
     return client
 
@@ -360,7 +361,8 @@ def test_oauth_drive_only_setup_guide_does_not_ask_for_the_optional_scope_or_its
 def test_delegation_drive_only_setup_guide_keeps_the_optional_scope_and_its_api() -> None:
     guide = build_google_setup_guide(collectors=DRIVE_ONLY, auth="domain-delegation")
     assert guide["scopes_csv"] == f"{DRIVE_META},{DRIVE_RO},{DOMAIN}"
-    assert [(row["scope"], row["collector"]) for row in guide["optional_scopes"]] == [(DOMAIN, DRIVE_ONLY)]
+    assert [(row["scope"], row["collector"]) for row in guide["optional_scopes"]] == [
+        (DRIVE_RO, DRIVE_ONLY), (DOMAIN, DRIVE_ONLY)]
     assert guide["oauth_unrequested_scopes"] == []
     assert [row["api"] for row in guide["optional_api_enablement"]] == ["Admin SDK API"]
 
