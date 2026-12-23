@@ -228,3 +228,29 @@ def test_smtp_blocks_when_env_missing(
     result = notify_module.send_notification(run_dir=str(run_dir), sink="smtp", dry_run=False)
     assert result["status"] == "blocked"
     assert "AUDITEX_SMTP_HOST" in result["reason"]
+
+
+@pytest.mark.parametrize("port", ["58x7", "", "0", "65536"])
+def test_smtp_blocks_on_a_port_that_is_not_a_port_number(
+    run_dir: Path, monkeypatch: pytest.MonkeyPatch, port: str
+) -> None:
+    import auditex.notify as notify_module
+
+    _smtp_env(monkeypatch)
+    monkeypatch.setenv("AUDITEX_SMTP_PORT", port)
+    _patch_fake_smtp(monkeypatch)
+    result = notify_module.send_notification(run_dir=str(run_dir), sink="smtp", dry_run=False)
+    assert result["status"] == "blocked" and "AUDITEX_SMTP_PORT" in result["reason"]
+    assert _FakeSMTP.instances == []
+
+
+def test_smtp_names_how_many_recipients_were_refused(run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import auditex.notify as notify_module
+
+    _smtp_env(monkeypatch)
+    monkeypatch.setenv("AUDITEX_SMTP_TO", "one@example.com, two@example.com")
+    _patch_fake_smtp(monkeypatch)
+    monkeypatch.setattr(_FakeSMTP, "send_message", lambda _self, _message: {"two@example.com": (550, b"no such user")})
+    result = notify_module.send_notification(run_dir=str(run_dir), sink="smtp", dry_run=False)
+    assert result["status"] == "partially_sent" and result["refused_recipient_count"] == 1
+    assert "two@example.com" not in str(result)
