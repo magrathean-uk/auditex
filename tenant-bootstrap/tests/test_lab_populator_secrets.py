@@ -6,6 +6,7 @@ import json
 import shutil
 import stat
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -321,6 +322,8 @@ def test_create_app_appends_secret_and_stores_it_owner_only(populator_config, di
     assert result == 0
     add = [c for c in directory["graph_writes"]() if c["url"].endswith("/addPassword")]
     assert add and add[0]["tid"] == LAB_TENANT
+    expires = datetime.fromisoformat(add[0]["json"]["passwordCredential"]["endDateTime"])
+    assert expires - datetime.now(UTC) < timedelta(days=31)
     assert not any(c["method"] == "POST" and "removePassword" in c["url"] for c in directory["graph"])
     secrets_dir = populator_config.parent.parent / ".secrets"
     secret_file = secrets_dir / "lab-populator-app-secret.json"

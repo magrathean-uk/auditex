@@ -440,3 +440,316 @@ def test_powershell_exchange_dry_run_makes_no_tenant_call(tmp_path):
     result = json.loads(proc.stdout.strip().splitlines()[-1])
     assert result["error"] == ""
     assert result["calls"] == []
+
+
+# ---- what a run may claim about its own result ---------------------------------------------------------------------
+
+
+class LabGraph:
+    """A lab tenant that has every group; `refuse(policy)` decides which Conditional Access policies it takes."""
+
+    def __init__(self, refuse=lambda policy: False) -> None:
+        self.refuse, self.patches, self.created = refuse, [], []
+
+    def __call__(self, session, method, url, json=None, timeout=None, **_):  # noqa: A002
+        if method == "PATCH":
+            self.patches.append(json)
+            return FakeResponse(204, {})
+        if method == "POST":
+            if self.refuse(json):
+                return FakeResponse(403, {"error": {"code": "AccessDenied"}})
+            self.created.append(json["displayName"])
+            return FakeResponse(201, {"id": "new"})
+        if "/organization" in url:
+            return FakeResponse(200, {"value": [{"id": LAB_TENANT}]})
+        if "identitySecurityDefaultsEnforcementPolicy" in url:
+            return FakeResponse(200, {"isEnabled": True})
+        if "/groups?" in url:
+            cfg = load_example_config()
+            names = [*cfg["groupNames"].values(), "DG-GUEST-ACCOUNTS", "DG-HIGH-RISK-IT-ADMIN", "SG-RISK-OVERSHARE-01", "MG-RISK-MISSHARE-02"]
+            return FakeResponse(200, {"value": [{"id": f"id-{name}", "displayName": name} for name in names]})
+        return FakeResponse(200, {"value": []})
+
+
+def load_example_config() -> dict:
+    return json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(("refused", "patches", "action", "status"), [
+    (None, [False], "disable-requested", "completed"),
+    ("enabledForReportingButNotEnforced", [], "kept", "failed"),
+    ("enabled", [False, True], "restored", "failed"),
+])
+def test_security_defaults_stay_on_unless_an_enforced_policy_replaces_them(
+        refused, patches, action, status, tmp_path, monkeypatch, az_calls):
+    lab = LabGraph(lambda policy: policy["state"] == refused)
+    monkeypatch.setattr(requests.Session, "request", lambda session, *a, **k: lab(session, *a, **k))
+    module = load_module(ROOT / "scripts" / "seed-workload-az.py")
+    config = lab_config(tmp_path, LAB_TENANT)
+
+    result = module.main(["--config", str(config), "--run-name", "guard", "--steps", "security", "--disable-security-defaults"])
+
+    manifest = json.loads((tmp_path / "runs" / "guard" / "workload-seed-az-manifest.json").read_text(encoding="utf-8"))
+    assert [patch["isEnabled"] for patch in lab.patches] == patches
+    assert manifest["security"]["securityDefaultsAction"] == action
+    assert manifest["security"]["securityDefaultsFinalState"] is (status == "failed")
+    assert manifest["status"] == status and result == (0 if status == "completed" else 1)
+    assert bool(manifest["security"]["failedPolicies"]) is (status == "failed")
+
+
+@pytest.mark.parametrize(("status", "runs"), [
+    ({"connectedAs": "op@other.example", "appTenant": OTHER_TENANT}, False),
+    ({"connectedAs": "op@other.example", "appTenant": "common"}, False),
+    ("Logged out", False),
+    ({"connectedAs": "op@contoso.onmicrosoft.com", "appTenant": "common"}, True),
+    ({"connectedAs": "op@other.example", "appTenant": LAB_TENANT}, True),
+])
+def test_m365_commands_run_only_in_a_session_of_the_lab_tenant(status, runs, tmp_path, monkeypatch):
+    module = load_module(ROOT / "scripts" / "seed-workload-az.py")
+    commands: list[list[str]] = []
+
+    def fake_run(argv, **kwargs):
+        if argv[0] != "/bin/m365":
+            raise FileNotFoundError(argv[0])
+        commands.append(argv[1:])
+        return SimpleNamespace(returncode=0, stdout=json.dumps(status), stderr="")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    monkeypatch.setattr(module.shutil, "which", lambda name: "/bin/m365" if name == "m365" else None)
+    cfg = load_example_config()
+    cfg["tenant"]["tenantId"] = LAB_TENANT
+    log = tmp_path / "log.jsonl"
+
+    module.seed_exchange_baseline(module.JsonlLogger(log), None, cfg, tmp_path, dry_run=False)
+
+    assert commands[0] == ["status", "--output", "json"]
+    assert (len(commands) > 1) is runs
+    if not runs:
+        assert "op@other.example" not in log.read_text(encoding="utf-8")
+        plans = json.loads((tmp_path / "exchange-baseline-manifest.json").read_text(encoding="utf-8"))["commandSummary"]["commandPlans"]
+        assert "ok" not in {plan["status"] for plan in plans}
+
+
+def test_interactive_sign_in_wins_over_a_stored_token(tmp_path, monkeypatch):
+    module = load_module(ROOT / "scripts" / "seed-workload-az.py")
+    monkeypatch.setenv("AZURE_ACCESS_TOKEN", "stored-app-token")
+    monkeypatch.setattr(module.GraphClient, "_interactive_access_token", lambda self: "delegated-token")
+    client = module.GraphClient(module.JsonlLogger(tmp_path / "log.jsonl"), False, auth_mode="interactive", client_id="app")
+    assert client.access_token() == "delegated-token"
+
+
+def test_a_membership_counts_only_when_the_user_is_in_the_group(tmp_path):
+    module = load_module(ROOT / "scripts" / "identity_seed_az.py")
+    cfg = load_example_config()
+    users = module.build_users(cfg)
+    records = {user.alias: {"id": f"id-{user.alias}"} for user in users}
+    added: list[str] = []
+
+    class Client:
+        logger = module.JsonlLogger(tmp_path / "log.jsonl")
+
+        def iter_pages(self, path):
+            return iter(())  # nothing that was just created is listed yet
+
+        def request(self, method, path, *, payload=None):
+            added.append(path)
+            return {}
+
+    break_glass = cfg["groupNames"]["breakGlass"]
+    counts = module.seed_group_memberships(Client(), cfg, records, users, {break_glass: "bg"})
+
+    assert added == ["/groups/bg/members/$ref"] * 2
+    assert counts[break_glass] == counts["totalMembers"] == 2
+    assert counts["totalOwners"] == 0 and counts["skippedMembers"] > 0
+    assert cfg["groupNames"]["admins"] not in counts
+
+
+@pytest.fixture
+def verify_lab(tmp_path):
+    """Run the verifier over a complete lab that the caller may damage, and return its checks by name."""
+    module = load_module(ROOT / "scripts" / "verify-population-az.py")
+    cfg = load_example_config()
+    expected = module._load_expected_definitions(cfg, ROOT / "scripts", ROOT / "policies")
+    domain = cfg["tenant"]["tenantDomain"]
+    pages = {
+        "/users": [{"userPrincipalName": f"{user.alias}@{domain}", "userType": "Guest" if user.is_guest else "Member"}
+                   for user in expected["plannedUsers"]],
+        "/groups": [{"id": name, "displayName": name} for name in (
+            *(group.display_name for group in expected["plannedStaticGroups"]),
+            *(group["displayName"] for group in expected["plannedDynamicGroups"]))],
+        "/identity/conditionalAccess/policies": [
+            {"displayName": name, "state": "enabled" if name in expected["enforcedCaDisplayNames"] else "enabledForReportingButNotEnforced"}
+            for name in expected["expectedCaDisplayNames"]],
+        f"/groups/{cfg['groupNames']['breakGlass']}/members": [
+            {"userPrincipalName": f"{alias}@{domain}"} for alias in cfg["actors"]["breakGlassUsers"]],
+        f"/groups/{cfg['groupNames']['admins']}/members": [{"userPrincipalName": f"{cfg['actors']['namedAdmin']}@{domain}"}],
+    }
+    plans = {"policies": {"exchange": 27, "entra": 26, "intune": 23}, "events": expected["expectedCounts"]["scenarioEvents"]}
+
+    class Client:
+        def request(self, method, path, **_):
+            return {"isEnabled": False} if "identitySecurityDefaults" in path else {"value": []}
+
+        def iter_pages(self, path):
+            return iter(pages.get(path.split("?", 1)[0], []))
+
+    def run() -> tuple[dict, int]:
+        (tmp_path / "enterprise-policy-artifact-plan.json").write_text(json.dumps({"counts": plans["policies"]}), encoding="utf-8")
+        (tmp_path / "enterprise-scenario-plan.json").write_text(json.dumps({"plannedEvents": [{}] * plans["events"]}), encoding="utf-8")
+        manifest, failing = module.verify(cfg, tmp_path, ROOT, dry_run=False, logger=module.JsonlLogger(tmp_path / "log.jsonl"), client=Client())
+        return {check["name"]: check["status"] for check in manifest["checks"]}, failing
+
+    return SimpleNamespace(run=run, pages=pages, plans=plans, cfg=cfg)
+
+
+def test_verifier_fails_a_lab_without_defaults_policies_or_break_glass_members(verify_lab):
+    names = ("security.defaults", "groups.breakGlass.members", "groups.admins.members")
+    checks, failing = verify_lab.run()
+    assert failing == 0 and {checks[name] for name in names} == {"pass"}
+
+    for policy in verify_lab.pages["/identity/conditionalAccess/policies"]:
+        policy["state"] = "enabledForReportingButNotEnforced"
+    verify_lab.pages[f"/groups/{verify_lab.cfg['groupNames']['breakGlass']}/members"].pop()
+    verify_lab.pages.pop(f"/groups/{verify_lab.cfg['groupNames']['admins']}/members")
+    checks, failing = verify_lab.run()
+    assert failing == 3 and {checks[name] for name in names} == {"fail"}
+
+
+def test_verifier_compares_the_planned_artifacts_with_the_expected_numbers(verify_lab):
+    names = [f"artifacts.{name}" for name in ("exchangePolicies", "entraPolicies", "intunePolicies", "scenarioEvents")]
+    checks, _ = verify_lab.run()
+    assert {checks[name] for name in names} == {"pass"}
+
+    verify_lab.plans.update(policies={"exchange": 24, "entra": 24, "intune": 19}, events=verify_lab.plans["events"] - 1)
+    checks, failing = verify_lab.run()
+    assert failing == 4 and {checks[name] for name in names} == {"fail"}
+
+
+# ---- PowerShell steps against a stand-in for Microsoft Graph --------------------------------------------------------
+
+PWSH_LAB = r"""
+$ErrorActionPreference = "Stop"
+$global:Writes = @()
+$global:DefaultsOn = $true
+function global:Connect-MgGraph { }
+function global:az { "fake-token" }
+function global:Get-MgGroup { param($Filter, $ConsistencyLevel, $CountVariable, $ErrorAction)
+  $name = $Filter -replace "^displayName eq '", "" -replace "'$", ""
+  if ($name -ne $env:NO_GROUP) { [pscustomobject]@{ Id = "id-$name"; DisplayName = $name } } }
+function global:Get-MgGroupMember { [pscustomobject]@{ Id = "user-1" }; [pscustomobject]@{ Id = "user-2" } }
+function global:Get-MgUser { [pscustomobject]@{ UserPrincipalName = "user@lab.example" } }
+function global:Invoke-MgGraphRequest { param($Method, $Uri, $Body, $OutputType, $ErrorAction, $ContentType)
+  if ($Method -eq "GET") {
+    if ($Uri -like "*/organization*") { return [pscustomobject]@{ value = @([pscustomobject]@{ id = $env:LAB_TENANT; displayName = "Lab" }) } }
+    if ($Uri -like "*/me*") { return [pscustomobject]@{ userPrincipalName = "op@lab.example" } }
+    if ($Uri -like "*identitySecurityDefaults*") { return [pscustomobject]@{ isEnabled = $global:DefaultsOn } }
+    if ($Uri -like "*/team") { return @{ id = "team-1" } }
+    return [pscustomobject]@{ value = @() }
+  }
+  $state = if ($Uri -like "*conditionalAccess*") { ($Body | ConvertFrom-Json).state } else { "" }
+  if ($state -and $state -eq $env:REFUSED_STATE) { throw "Forbidden" }
+  if ($Uri -like "*identitySecurityDefaults*") { $state = $Body; $global:DefaultsOn = ($Body | ConvertFrom-Json).isEnabled }
+  $global:Writes += [ordered]@{ uri = $Uri; state = $state; body = "$Body" }
+}
+$err = ""
+$options = $env:STEP_OPTIONS | ConvertFrom-Json -AsHashtable
+try { & $env:STEP_SCRIPT -ConfigPath $env:KIT_CONFIG -RunName lab -RunDirectory $env:RUN_DIR @options | Out-Null } catch { $err = $_.Exception.Message }
+[ordered]@{ error = $err; writes = @($global:Writes); defaultsOn = $global:DefaultsOn } | ConvertTo-Json -Compress -Depth 5
+"""
+
+
+@pytest.fixture
+def pwsh_step(tmp_path):
+    import os
+    import subprocess
+
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh is not installed")
+    driver = tmp_path / "lab-driver.ps1"
+    driver.write_text(PWSH_LAB, encoding="utf-8")
+    config = lab_config(tmp_path, LAB_TENANT)
+    cfg = json.loads(config.read_text(encoding="utf-8"))
+    cfg["counts"]["daysOfHistory"] = 1
+    config.write_text(json.dumps(cfg), encoding="utf-8")
+
+    def run(step: str, options: dict | None = None, **env: str) -> dict:
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-NonInteractive", "-File", str(driver)], capture_output=True, text=True, timeout=120,
+            env={**os.environ, "STEP_SCRIPT": str(ROOT / "scripts" / step), "KIT_CONFIG": str(config), "LAB_TENANT": LAB_TENANT,
+                 "RUN_DIR": str(tmp_path / "run"), "STEP_OPTIONS": json.dumps(options or {}), "NO_GROUP": "", "REFUSED_STATE": "", **env})
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+
+    return run
+
+
+def test_powershell_sample_data_reaches_the_users_of_the_all_users_group(pwsh_step):
+    result = pwsh_step("07-seed-sample-data.ps1")
+    assert result["error"] == ""
+    assert any("/sendMail" in write["uri"] for write in result["writes"])
+
+
+@pytest.mark.parametrize(("refused", "defaults_on"), [("", False), ("enabledForReportingButNotEnforced", True), ("enabled", True)])
+def test_powershell_baseline_never_leaves_the_tenant_without_defaults_or_policies(refused, defaults_on, pwsh_step):
+    result = pwsh_step("08-secure-baseline.ps1", {"DisableSecurityDefaults": True}, REFUSED_STATE=refused)
+    patches = [write["body"] for write in result["writes"] if "identitySecurityDefaults" in write["uri"]]
+    assert result["defaultsOn"] is defaults_on and bool(result["error"]) is bool(refused)
+    assert len(patches) == {"": 1, "enabledForReportingButNotEnforced": 0, "enabled": 2}[refused]
+    assert not [write for write in result["writes"] if "{{" in write["body"]]
+
+
+def test_powershell_baseline_does_not_post_a_policy_with_a_missing_group(pwsh_step):
+    result = pwsh_step("08-secure-baseline.ps1", {"DisableSecurityDefaults": True}, NO_GROUP="DG-GUEST-ACCOUNTS")
+    assert "ca-guest-risk-controls.json" in result["error"] and result["defaultsOn"] is True
+    assert result["writes"] and not [write for write in result["writes"] if "{{" in write["body"]]
+
+
+def test_powershell_steps_of_one_run_share_one_manifest(pwsh_step, tmp_path):
+    pwsh_step("08-secure-baseline.ps1", REFUSED_STATE="enabledForReportingButNotEnforced")
+    pwsh_step("07-seed-sample-data.ps1", {"DryRun": True})
+    manifest = json.loads((tmp_path / "run" / "run-manifest.json").read_text(encoding="utf-8"))
+    assert manifest["errors"] == 1
+    assert {"security", "data"} <= {entry["step"] for entry in manifest["stepLog"]}
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_powershell_evidence_step_passes_the_certificate_and_reports_a_failed_collector(exit_code, pwsh_step, tmp_path, monkeypatch):
+    import os
+
+    argv, bash = tmp_path / "argv", tmp_path / "bin" / "bash"
+    bash.parent.mkdir()
+    bash.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{argv}"\nexit {exit_code}\n', encoding="utf-8")
+    bash.chmod(0o755)
+    result = pwsh_step(
+        "09-collect-evidence.ps1",
+        {"AuditClientId": "app", "AuditCertificatePath": "/keys/reader.pem", "AuditCertificateThumbprint": "AB12",
+         "AuditRoot": os.path.relpath(tmp_path / "evidence", ROOT)},
+        PATH=f"{bash.parent}:{os.environ['PATH']}")
+    passed = argv.read_text(encoding="utf-8").splitlines()
+    assert passed[passed.index("--certificate-path") + 1] == "/keys/reader.pem" and passed[passed.index("--top") + 1] == "500"
+    log = (tmp_path / "run" / "bootstrap-log.jsonl").read_text(encoding="utf-8")
+    assert ("evidence.complete" in log) is (exit_code == 0) and bool(result["error"]) is (exit_code != 0)
+    assert "/keys/reader.pem" not in log and "AB12" not in log
+
+
+def test_powershell_bootstrap_plans_the_security_step_before_the_tenant_is_filled(tmp_path):
+    import os
+    import subprocess
+
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh is not installed")
+    kit = tmp_path / "kit"
+    for folder in ("scripts", "policies"):
+        shutil.copytree(ROOT / folder, kit / folder)
+    shutil.copy(ROOT / "run-bootstrap.ps1", kit)
+    proc = subprocess.run(
+        [pwsh, "-NoProfile", "-NonInteractive", "-File", str(kit / "run-bootstrap.ps1"), "-ConfigPath", str(lab_config(tmp_path, LAB_TENANT)),
+         "-RunName", "plan", "-RunEvidence", "-DryRun"],
+        capture_output=True, text=True, timeout=300, env={**os.environ})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    manifest = json.loads((kit / "runs" / "plan" / "run-manifest.json").read_text(encoding="utf-8"))
+    steps = list(dict.fromkeys(entry["step"] for entry in manifest["stepLog"]))
+    assert steps.index("identity") < steps.index("security") < min(steps.index(name) for name in ("licensing", "exchange", "teams", "data"))
+    assert steps[-1] == "evidence"

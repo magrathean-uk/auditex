@@ -32,6 +32,10 @@ function Initialize-BootstrapSession {
   if (-not (Test-Path $RunDirectory)) {
     New-Item -Path $RunDirectory -ItemType Directory -Force | Out-Null
   }
+  # The logs name the tenant's users, so other local accounts get no access where the file system has modes.
+  if (Get-Command chmod -CommandType Application -ErrorAction SilentlyContinue) {
+    chmod 700 $RunDirectory
+  }
 
   $bootstrapManifest = @{
     runName = $RunName
@@ -44,6 +48,15 @@ function Initialize-BootstrapSession {
     errors = 0
   }
   $manifestPath = Join-Path $RunDirectory "run-manifest.json"
+  # The steps of run-bootstrap.ps1 share this folder: each one goes on with the log and error count of the steps before.
+  if (Test-Path $manifestPath) {
+    $earlier = Get-Content -Path $manifestPath -Raw | ConvertFrom-Json
+    if ($earlier.PSObject.Properties["stepLog"]) {
+      $bootstrapManifest.startedAt = $earlier.startedAt
+      $bootstrapManifest.stepLog = @($earlier.stepLog)
+      $bootstrapManifest.errors = [int]$earlier.errors
+    }
+  }
   $bootstrapManifest | ConvertTo-Json -Depth 10 | Set-Content -Path $manifestPath -NoNewline
 
   $logPath = Join-Path $RunDirectory "bootstrap-log.jsonl"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077  # the logs and evidence name the tenant's users
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG="${ROOT_DIR}/config.enterprise-lab-max.json"
@@ -24,6 +25,7 @@ Usage: ./run-enterprise-lab-max.sh [options]
   --days N            Limit sample-data days for this run.
   --disable-security-defaults
                      Disable Entra security defaults before enforced CA policy creation.
+                     They stay on, or are switched on again, when no enforced policy can be created.
   --steps CSV         Workload steps (default: licenses,windows365,teams,intune,security,devices,exchange,sample).
   --interactive-workload
                      Use delegated interactive Graph auth for workload seeding.

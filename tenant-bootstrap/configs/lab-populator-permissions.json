@@ -1,7 +1,7 @@
 {
   "appDisplayName": "Example Lab Tenant Populator",
   "applicationPermissions": [
-    "Application.ReadWrite.All",
+    "Application.Read.All",
     "Calendars.ReadWrite",
     "Channel.Create",
     "Channel.ReadBasic.All",

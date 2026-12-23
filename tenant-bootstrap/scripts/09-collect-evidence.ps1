@@ -3,7 +3,12 @@ param(
   [string]$RunName,
   [string]$RunDirectory,
   [switch]$DryRun,
-  [string]$AuditRoot = "audit-output"
+  [string]$AuditRoot = "audit-output",
+  [string]$AuditClientId = "",
+  [string]$AuditCertificatePath = "",
+  [string]$AuditCertificateThumbprint = "",
+  [string]$AuditCertificatePasswordEnv = "",
+  [string]$AuditCertificatePasswordFile = ""
 )
 
 . "$PSScriptRoot/00-shared.ps1" -ConfigPath $ConfigPath -RunName $RunName -RunDirectory $RunDirectory
@@ -23,6 +28,10 @@ if ($DryRun) {
   return
 }
 
+if (-not $AuditClientId -or -not $AuditCertificatePath -or -not $AuditCertificateThumbprint) {
+  throw "The evidence step needs the reader app with its certificate: pass -AuditClientId, -AuditCertificatePath and -AuditCertificateThumbprint."
+}
+
 $tenantBootstrapRoot = (Resolve-Path (Split-Path $PSScriptRoot -Parent)).Path
 $auditOutput = Join-Path $tenantBootstrapRoot $AuditRoot
 Ensure-Folder -Path $auditOutput
@@ -38,7 +47,7 @@ Invoke-BootstrapCommand -Name "collect-audit" -Module "audit" -Step "evidence" -
     throw "run-audit-collector.sh is missing at $collectorScript."
   }
 
-  $top = 500
+  $top = "500"
   $collectors = "identity,security,intune,teams,exchange"
   $collectorArgs = @(
     "--tenant-name", $cfg.tenant.tenantName,
@@ -49,6 +58,14 @@ Invoke-BootstrapCommand -Name "collect-audit" -Module "audit" -Step "evidence" -
     "--run-name", "$($global:BootstrapSession.RunName)-evidence",
     "--include-exchange"
   )
+  # The certificate options stay out of the log below.
+  $certificateArgs = @(
+    "--client-id", $AuditClientId,
+    "--certificate-path", $AuditCertificatePath,
+    "--certificate-thumbprint", $AuditCertificateThumbprint
+  )
+  if ($AuditCertificatePasswordEnv) { $certificateArgs += @("--certificate-password-env", $AuditCertificatePasswordEnv) }
+  if ($AuditCertificatePasswordFile) { $certificateArgs += @("--certificate-password-file", $AuditCertificatePasswordFile) }
   $quotedCollectorArgs = $collectorArgs | ForEach-Object {
     if ($_.Contains(" ")) { "'$_'" } else { $_ }
   }
@@ -60,11 +77,9 @@ Invoke-BootstrapCommand -Name "collect-audit" -Module "audit" -Step "evidence" -
     collectors = $collectors
   }
 
-  Push-Location $tenantBootstrapRoot
-  try {
-    & $python.Source $collectorScript @collectorArgs | Out-Null
-  } finally {
-    Pop-Location
+  & $python.Source $collectorScript @collectorArgs @certificateArgs | Out-Host
+  if ($LASTEXITCODE -ne 0) {
+    throw "The audit collector ended with exit code $LASTEXITCODE, so the evidence in $outDir is missing or incomplete."
   }
 } | Out-Null
 

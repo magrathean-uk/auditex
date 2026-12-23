@@ -11,19 +11,29 @@ param(
   [switch]$RunSecurity = $true,
   [switch]$RunEvidence = $false,
   [switch]$DryRun,
-  [string]$RunName = ""
+  [string]$RunName = "",
+  [string]$AuditClientId = "",
+  [string]$AuditCertificatePath = "",
+  [string]$AuditCertificateThumbprint = "",
+  [string]$AuditCertificatePasswordEnv = "",
+  [string]$AuditCertificatePasswordFile = ""
 )
+
+if ($RunEvidence -and -not $DryRun -and (-not $AuditClientId -or -not $AuditCertificatePath -or -not $AuditCertificateThumbprint)) {
+  throw "-RunEvidence needs the reader app with its certificate: pass -AuditClientId, -AuditCertificatePath and -AuditCertificateThumbprint. Nothing was written."
+}
 
 $scripts = @()
 
 if ($RunApps) { $scripts += "01-create-workload-apps.ps1" }
 if ($RunIdentity) { $scripts += "02-seed-identities-groups.ps1" }
+# The security step needs the groups of the identity step and comes before the steps that fill the tenant.
+if ($RunSecurity) { $scripts += "08-secure-baseline.ps1" }
 if ($RunLicensing) { $scripts += "03-seed-licenses.ps1" }
 if ($RunExchange) { $scripts += "04-seed-exchange.ps1" }
 if ($RunTeams) { $scripts += "05-seed-teams.ps1" }
 if ($RunSharepoint) { $scripts += "06-seed-sharepoint-intune.ps1" }
 if ($RunSampleData) { $scripts += "07-seed-sample-data.ps1" }
-if ($RunSecurity) { $scripts += "08-secure-baseline.ps1" }
 if ($RunEvidence) { $scripts += "09-collect-evidence.ps1" }
 
 $sharedConfig = Get-Content -Path $ConfigPath -Raw | ConvertFrom-Json
@@ -45,7 +55,17 @@ if ($TenantName) {
 
 foreach ($script in $scripts) {
   $path = Join-Path $PSScriptRoot "scripts/$script"
+  $options = @{}
+  if ($script -eq "09-collect-evidence.ps1") {
+    $options = @{
+      AuditClientId = $AuditClientId
+      AuditCertificatePath = $AuditCertificatePath
+      AuditCertificateThumbprint = $AuditCertificateThumbprint
+      AuditCertificatePasswordEnv = $AuditCertificatePasswordEnv
+      AuditCertificatePasswordFile = $AuditCertificatePasswordFile
+    }
+  }
   if (Test-Path $path) {
-    & $path -ConfigPath $runtimeConfigPath -RunName $runName -RunDirectory $runDirectory -DryRun:$DryRun
+    & $path -ConfigPath $runtimeConfigPath -RunName $runName -RunDirectory $runDirectory -DryRun:$DryRun @options
   }
 }

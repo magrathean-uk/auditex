@@ -57,6 +57,8 @@ def test_lab_populator_permissions_include_team_create():
     permissions = json.loads((ROOT / "configs" / "lab-populator-permissions.json").read_text(encoding="utf-8"))
 
     assert "Team.Create" in permissions["applicationPermissions"]
+    # With this one, the stored secret could add credentials to every other app in the lab tenant.
+    assert "Application.ReadWrite.All" not in permissions["applicationPermissions"]
     assert "CloudPC.ReadWrite.All" in permissions["delegatedPermissions"]
     assert "DeviceManagementServiceConfig.ReadWrite.All" in permissions["applicationPermissions"]
 
