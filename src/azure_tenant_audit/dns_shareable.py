@@ -548,7 +548,7 @@ def _returned(rule: str, value: Any, pseudonymise: Pseudonymise) -> Any:
         return _vocab(value, _SPF_QUALIFIERS | {"absent"})
     if rule == "dns_posture.mta_sts_testing_mode":
         return _vocab(value, _MTA_STS_MODES)
-    if rule == "dns_posture.dmarc_pct_partial":
+    if rule in ("dns_posture.dmarc_pct_partial", "google.dns_dmarc_pct_partial"):
         return _pct(value)
     if rule == "dns_posture.dmarc_multiple_records":
         return _count_value(value)

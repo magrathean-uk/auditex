@@ -753,3 +753,22 @@ def test_a_null_empty_or_incomplete_google_dmarc_section_asserts_no_dns_violatio
     assert dns_rules({**base, "dmarc": {"present": False}}) == {"google.dns_dmarc_monitor_only"}
     assert dns_rules({**base, "dmarc": {"present": True, "policy": "none"}}) == {"google.dns_dmarc_monitor_only"}
     assert dns_rules({**base, "dmarc": {"present": True, "policy": "reject"}}) == set()
+
+
+@pytest.mark.parametrize(("record", "expected"), [
+    ("v=DMARC1; p=reject; pct=0", 0), ("v=DMARC1; p=Quarantine; pct=50", 50),
+    ("v=DMARC1; p=reject; pct=100", None), ("v=DMARC1; p=reject", None), ("v=DMARC1; p=reject; pct=x", None),
+    ("v=DMARC1; p=none; pct=0", None),  # already the monitor-only finding
+])
+def test_a_google_domain_with_partial_dmarc_enforcement_gets_a_finding(record: str, expected: int | None) -> None:
+    from auditex.google_workspace.findings import build_google_findings
+    from azure_tenant_audit.dns_lookup import _summarize_dmarc
+    from azure_tenant_audit.dns_shareable import shareable_dns_record
+
+    posture = {"kind": "google_domain_posture", "id": "pct-google.test", "domain": "pct-google.test", "alias": True,
+               "resolver_error": False, "dmarc": _summarize_dmarc([record])}
+    findings = [row for row in build_google_findings({"snapshot": {}, "google_dns_posture": {"records": [posture]}})
+                if row["rule_id"] == "google.dns_dmarc_pct_partial"]
+    assert [row["returned_value"] for row in findings] == ([] if expected is None else [expected])
+    for row in findings:
+        assert shareable_dns_record(row, lambda name: "domain")["returned_value"] == expected

@@ -23,7 +23,8 @@ values are text an admin typed (a custom user message, a rule name, a descriptio
 policy's CEL query can name units and groups. A policy is projected onto the fields the audit reads: its type, its
 targets and order, the parsed scope of its query (``query_scope``, never the query) and its setting's type and
 value. Each setting has a field allow-list with typed fields and fixed enum membership. Administrator text and
-unrecognised fields are discarded. An unreadable allow-listed value remains marked as unknown.
+unrecognised fields are discarded; a value that held an unrecognised field keeps a fixed marker, never its name. An
+unreadable allow-listed value remains marked as unknown.
 Each Gmail address list becomes its id, its entry count and its count of domain-shaped entries
 (``^[^@]+\\.[^@]+$``, ScubaGoggles' own test). A list whose entries or id cannot be read keeps ``None`` counts
 (unknown), never zero.
@@ -48,6 +49,7 @@ from .google_policy_schema import (
     CUSTOMER_ID,
     POLICY_VALUE_SCHEMAS,
     TAKEOUT_SETTING_TYPES,
+    UNRECOGNISED_POLICY_FIELD,
     RequiredPolicyField,
     policy_reference,
     policy_scalar,
@@ -509,7 +511,20 @@ def minimise_policy_value(setting_type: Any, value: Any) -> Any:
     if schema is not None and setting_type == "settings/rule.system_defined_alerts" and isinstance(value, dict) and "rules" in value:
         # Older widened samples can carry the alert entries in a single list.
         schema = {"rules": schema["rules"]}
-    return _project_policy_field(value, schema) if schema is not None else None
+    if schema is None:
+        return None
+    projected = _project_policy_field(value, schema)
+    # A field outside the schema may be a schema field under a new name, so the value keeps a fixed marker for it. A
+    # setting without schema fields and the system alerts hold administrator text that is dropped by design; an alert
+    # without its name or state is unreadable already.
+    if (
+        schema
+        and setting_type != "settings/rule.system_defined_alerts"
+        and isinstance(projected, dict)
+        and not {*schema, *map(_snake_policy_field, schema)}.issuperset(value)
+    ):
+        projected[UNRECOGNISED_POLICY_FIELD] = True
+    return projected
 
 
 # What a Google policies section may carry besides its rows: the outcome markers of the read, with fixed values only.

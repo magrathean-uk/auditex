@@ -285,6 +285,25 @@ def test_b4_an_unrecognised_scope_group_never_confirms_not_met():
     assert _answer("GWS.COMMONCONTROLS.10.1v1", _c101(C101_MET[1:])) == ("not_met", "unit_violates")
 
 
+def test_the_top_unit_and_every_own_list_must_restrict_every_service():
+    section = "api_controls_google_services"
+
+    def judge(policy: str, *lists: tuple) -> tuple:
+        rows = [(unit, section, {"services": services}) for unit, services in lists]
+        return _answer(policy, _sections(rows, TWO_OUS))
+
+    restricted, broken = ("met", "no_unit_violates"), ("not_met", "unit_violates")
+    absent = ("not_assessed", "setting_absent")
+    policy = "GWS.COMMONCONTROLS.10.1v1"
+    # A restriction for a pilot OU never stands for the rest of the tenant.
+    assert judge(policy, ("ou:root", []), ("ou:a", C101_MET)) == broken
+    assert judge(policy, ("ou:root", C101_MET), ("ou:a", C101_MET[1:])) == broken
+    assert judge(policy, ("ou:root", C101_MET), ("ou:a", C101_MET)) == restricted
+    # Without the top unit's list the rest of the tenant is unknown, for the high-risk check too.
+    assert judge(policy, ("ou:a", C101_MET)) == absent
+    assert judge("GWS.COMMONCONTROLS.10.2v1", ("ou:a", C101_MET)) == absent
+
+
 def _alerts(rows: list) -> dict:
     return _sections([("ou:root", "rule_system_defined_alerts", row) for row in rows])
 

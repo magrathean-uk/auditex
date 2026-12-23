@@ -2500,6 +2500,35 @@ def test_t6_an_enum_value_outside_the_schema_marks_only_that_field(tmp_path: Pat
     assert verdict(projection, "GWS.GMAIL.1.1v1")[0] == "not_assessed"  # the unknown state stays unknown
 
 
+def test_a_field_outside_the_schema_is_marked_and_never_filled_with_the_default(tmp_path: Path) -> None:
+    """Google may rename a field: the dropped one must not read as the setting at its default."""
+    from azure_tenant_audit.data_minimisation import minimise_policy_settings
+
+    renamed = _policy("security.less_secure_apps", {"lessSecureAppsAllowedInTenant": True})
+    for name in ("empty", "renamed"):
+        (tmp_path / name).mkdir()
+    empty = project_gws_run(replay(tmp_path / "empty", [ENROLLED, _policy("security.less_secure_apps", {})]))
+    assert verdict(empty, "GWS.COMMONCONTROLS.10.5v1") == ("met", "no_unit_violates")  # the setting at its default
+    projection = project_gws_run(replay(tmp_path / "renamed", [ENROLLED, renamed]))
+    assert projection["gws_policies"]["complete"] is True
+    assert verdict(projection, "GWS.COMMONCONTROLS.10.5v1") == ("not_assessed", "data_unusable_setting_value")
+    minimised = minimise_policy_settings([renamed])
+    assert minimised[0]["setting"]["value"] == {"unrecognised_field": True}
+    assert minimise_policy_settings(minimised) == minimised
+
+
+@pytest.mark.parametrize("value,expected", [
+    ({"option": "REPLACE_CONFLICTING_ACCOUNT"}, ("met", "no_unit_violates")),
+    ({"conflictingAccountsManagement": "REPLACE_CONFLICTING_ACCOUNT"}, ("met", "no_unit_violates")),
+    ({"conflictingAccountsManagement": "PRESERVE_CONFLICTING_ACCOUNT"}, ("not_met", "unit_violates")),
+    ({"option": "REPLACE_CONFLICTING_ACCOUNT", "conflictingAccountsManagement": "PRESERVE_CONFLICTING_ACCOUNT"},
+     ("not_assessed", "data_unusable_setting_value")),
+])
+def test_both_spellings_of_the_conflicting_accounts_field_reach_the_rule(tmp_path: Path, value, expected) -> None:
+    policy = _policy("provisioning.conflicting_accounts_management", value)
+    assert verdict(project_gws_run(replay(tmp_path, [ENROLLED, policy])), "GWS.COMMONCONTROLS.7.1v1") == expected
+
+
 def test_t6_a_malformed_two_step_row_is_attributed_to_its_own_scope_on_replay(tmp_path: Path) -> None:
     """Defect 2: the replay wrote a partial row for the 2-step verification list too, which the live read never
     writes, and the projection then withheld every policy setting; the policySettings row attributes the bad row."""

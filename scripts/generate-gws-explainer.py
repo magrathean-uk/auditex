@@ -64,6 +64,7 @@ CHECKS = {
     ("setting_event", "section_shape_unusable"): "Run the collection again; if the topology, setting-change events or policy evidence is still malformed, report it as an Auditex problem.",
     ("setting_event", "service_off_everywhere"): "Check the service is meant to stay off in every unit.",
     ("setting_event", "service_status_absent"): "Run the collection again so the top-level unit's service status is read, or set the service on or off explicitly in the Admin console.",
+    ("setting_event", "unit_without_event"): "Check the setting on each organisational unit below the top level in the Admin console; the log shows a unit's value only after a change is saved there.",
     ("setting_event", "unit_violates"): "In the Admin console, change the setting on each unit whose last logged change set a value the baseline forbids.",
     **{("settings_multi", cell): line for cell, line in {
         **_SETTING,

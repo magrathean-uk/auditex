@@ -105,11 +105,12 @@ row: a failed prerequisite is not a documented rule difference.
   D10 and the 25 Nov 2026 addendum rows D11 to D22, with a one-line summary of each under `rows`. Policy scope
   comes from the design's per-policy table (rule kind and not_assessed reasons). D10 (Error against
   `section_not_collected`) has no entries: both sides are undecided, so it is `neither_decided` by construction.
-- `output-contract Dn`: rows D23 (GMAIL.14.1 applies with Gmail on in any unit) and D24 (the CC.6.1 privileged
-  set) of the ScubaGoggles divergence table in `docs/reference/output-contract.md`, added after the design
-  addendum, with their summaries under `rows`. Their entries carry the verdicts and reason codes the shipped rules
+- `output-contract Dn`: rows D23 (GMAIL.14.1 applies with Gmail on in any unit), D24 (the CC.6.1 privileged
+  set), D26 (an organisational unit without a setting event) and D27 (CC.10.1 judges each list on its own) of the
+  ScubaGoggles divergence table in `docs/reference/output-contract.md`, added after the design addendum, with their summaries under `rows`. Their entries carry the verdicts and reason codes the shipped rules
   give in those cases: D23 `not_met` (`unit_violates`) or `not_assessed` (`data_unusable_setting_value`) against
-  `pass`; D24 `not_met` (`admin_uses_external_sso`) against `pass`. D24's `not_assessed` answers have no entry: an
+  `pass`; D24 `not_met` (`admin_uses_external_sso`) against `pass`; D26 `not_assessed`
+  (`data_unavailable_unit_without_event`) against `pass`; D27 `not_met` (`unit_violates`) against `pass`. D24's `not_assessed` answers have no entry: an
   unprovable role holder gives `data_unavailable_user_read_incomplete`, which any incomplete user or role read also
   gives, and an unplaceable named admin gives `data_unavailable_org_unit_lineage`, so a D24 label on either pair would
   call an unrelated data gap documented; neither carries one. `parity-triage-commoncontrols D3002` covers a
