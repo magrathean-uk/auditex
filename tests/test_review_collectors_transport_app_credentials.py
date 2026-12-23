@@ -16,12 +16,12 @@ class _Throttled:
         self.failing = failing
 
     def get_all(self, path: str, params: Any = None) -> list[dict[str, Any]]:
-        return {"/applications": APPS, "/servicePrincipals": SPS}.get(path, [])
-
-    def get_json(self, path: str, params: Any = None, full_url: bool = False) -> dict[str, Any]:
+        path = path.partition("?")[0]
         if path in self.failing:
             raise GraphError("Too many requests", status=429, request=path)
-        return {"value": [{"id": "owner-1"}] if path.endswith("/owners") else []}
+        if path.endswith("/owners"):
+            return [{"id": "owner-1"}]
+        return {"/applications": APPS, "/servicePrincipals": SPS}.get(path, [])
 
 
 def _row(result, name: str) -> dict[str, Any]:
@@ -40,6 +40,7 @@ def test_failed_owner_and_federated_reads_make_the_collector_partial() -> None:
         row = _row(result, name)
         assert row["status"] == "failed" and row["failed_operation_count"] == failed
         assert row["error_class"] == "graph_http_429"
+        assert result.payload[name]["error_class"] == "graph_http_429"
 
 
 def test_clean_fanouts_stay_ok() -> None:

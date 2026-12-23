@@ -12,7 +12,6 @@ class TeamsCollector(Collector):
     name = "teams"
     description = "Teams inventory and messaging entities."
     required_permissions = [
-        "Team.ReadBasic.All",
         "Channel.ReadBasic.All",
         "Group.Read.All",
     ]

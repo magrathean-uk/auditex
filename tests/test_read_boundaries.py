@@ -124,10 +124,6 @@ _UNRESOLVED_RUNNER_INPUTS: dict[tuple[str, str], str] = {
     ("src/azure_tenant_audit/adapters/powershell_graph.py", "_run_bounded"): _ADAPTER_ENTRY,
     ("src/azure_tenant_audit/collectors/exchange_policy.py", "ExchangePolicyCollector.run"): _LITERAL_FSTRINGS,
     ("src/azure_tenant_audit/collectors/exchange_policy.py", "_run_anti_phish"): _LITERAL_FSTRINGS,
-    ("src/azure_tenant_audit/collectors/purview.py", "PurviewCollector._run_command"): (
-        "commands are the literal command_collectors variants, each scanned; the variant list is also handed inside "
-        "a payload to the export-summary hook, which only writes it as JSON (AuditWriter.write_export_summary)"
-    ),
     ("src/azure_tenant_audit/evidence_db.py", "_encrypted_internal_storage"): _RUNTIME_ARGV,
     ("src/azure_tenant_audit/probe.py", "_subprocess_probe"): _CALLER_ARGV,
     ("src/azure_tenant_audit/response.py", "run_response"): (
@@ -228,13 +224,23 @@ _TEXT_EXPOSURES: tuple[dict[str, Any], ...] = (
      "disposition": "removed_at_request"},
     {"id": "G10", "file": "src/azure_tenant_audit/collectors/intune.py",
      "needle": "\"endpoint\": \"/deviceManagement/deviceConfigurations\",\n                \"params\": {},",
-     "fields": ("payload",), "disposition": "discarded"},  # discarded after receipt by minimise_device_configurations
+     "fields": ("payload", "omaSettings", "productKey"),
+     "disposition": "discarded"},  # discarded after receipt by minimise_device_configurations
     {"id": "G10", "file": "src/azure_tenant_audit/collectors/intune_depth.py",
      "needle": "\"endpoint\": \"/deviceManagement/deviceConfigurations\",\n                    \"params\": {},",
-     "fields": ("payload",), "disposition": "discarded"},  # discarded after receipt by minimise_device_configurations
+     "fields": ("payload", "omaSettings", "productKey"),
+     "disposition": "discarded"},  # discarded after receipt by minimise_device_configurations
     {"id": "G11", "file": "src/auditex/google_workspace/client.py", "needle": "policies().list(",
      "fields": ("name", "customer", "policyQuery.query", "setting.value.errorText", "setting.value.description"),
      "disposition": "discarded"},  # typed policy projection in data_minimisation.py and test_google_policy_settings.py
+    {"id": "G12", "file": "src/azure_tenant_audit/collectors/defender.py", "needle": "\"endpoint\": \"/security/alerts_v2\"",
+     "fields": ("description", "evidence"), "disposition": "discarded"},  # minimise_security_alerts
+    {"id": "G12", "file": "src/azure_tenant_audit/collectors/sentinel_xdr.py", "needle": "\"/security/alerts_v2\"",
+     "fields": ("description", "evidence"), "disposition": "discarded"},  # minimise_security_alerts
+    {"id": "G13", "file": "src/azure_tenant_audit/collectors/ediscovery.py", "needle": "/searches\"",
+     "fields": ("contentQuery",), "disposition": "discarded"},  # minimise_ediscovery_searches
+    {"id": "G13", "file": "src/azure_tenant_audit/collectors/ediscovery.py", "needle": "/operations\"",
+     "fields": ("exportFileMetadata",), "disposition": "discarded"},  # minimise_ediscovery_operations
 )
 
 
@@ -2905,7 +2911,7 @@ def test_local_setup_install_is_not_reachable_from_an_audit_runner() -> None:
 
 def test_config_command_fields_are_reads() -> None:
     sites = _config_command_sites()
-    assert len(sites) > 50
+    assert len(sites) > 35
     violations: list[str] = []
     for where, command in sites:
         if command.startswith("m365"):
@@ -2993,12 +2999,24 @@ def _m365_commands() -> list[tuple[str, str]]:
     return commands
 
 
-def test_every_collector_m365_command_passes_the_guard_and_a_write_verb_is_refused() -> None:
-    commands = _m365_commands()
-    assert len(commands) > 20
-    for where, command in commands:
+def test_no_collector_declares_an_m365_command() -> None:
+    """The CLI for Microsoft 365 is no longer run, so a command in the catalogue would describe a read nobody makes."""
+    assert _m365_commands() == []
+
+
+def test_a_write_verb_in_place_of_an_m365_read_is_refused() -> None:
+    commands = (
+        "m365 status --output json",
+        "m365 tenant info get --output json",
+        "m365 purview retentionlabel list --output json",
+        "m365 purview ediscovery case search list --output json",
+        "m365 purview auditlog list --output json --top 100",
+        "m365 outlook report mailboxusagedetail --period D30 --output json",
+        "m365 outlook roomlist list --output json",
+    )
+    for command in commands:
         words = read_guard.check_command("m365_cli", command)
-        assert api_inventory.words_are_read("m365_cli", list(words)), where
+        assert api_inventory.words_are_read("m365_cli", list(words)), command
         argv = command.split()
         # argv[0] is m365, so argv[len(words)] is the last command word; a usage report swaps its ``report`` word.
         target = 2 if tuple(word.lower() for word in words[:2]) == read_guard.M365_REPORT_PREFIX else len(words)
@@ -3006,7 +3024,7 @@ def test_every_collector_m365_command_passes_the_guard_and_a_write_verb_is_refus
             written = [*argv[:target], verb, *argv[target + 1 :]]
             with pytest.raises(CommandRefused):
                 read_guard.check_command("m365_cli", written)
-            assert not api_inventory.words_are_read("m365_cli", written[1 : len(words) + 1]), where
+            assert not api_inventory.words_are_read("m365_cli", written[1 : len(words) + 1]), command
 
 
 # ---------------------------------------------------------------------------------------------------------

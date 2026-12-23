@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..data_minimisation import minimise_security_alerts, minimising_chunk_writer
 from ..graph import GraphClient
 from .base import Collector, CollectorResult, run_graph_endpoints
 
@@ -66,10 +67,11 @@ class DefenderCollector(Collector):
             queries,
             top=top,
             page_size=page_size,
-            chunk_writer=context.get("chunk_writer"),
+            chunk_writer=minimising_chunk_writer(context.get("chunk_writer"), "securityAlerts", minimise_security_alerts),
             log_event=context.get("audit_logger"),
         )
 
+        payload["securityAlerts"] = minimise_security_alerts(payload["securityAlerts"])
         total = sum(item.get("item_count", 0) for item in coverage)
         partial = any(item.get("status") != "ok" for item in coverage)
         return CollectorResult(

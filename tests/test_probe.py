@@ -98,6 +98,41 @@ def test_probe_live_writes_capability_and_toolchain_artifacts(tmp_path: Path, mo
     assert (run_dir / "index" / "evidence.sqlite").exists()
 
 
+@pytest.mark.parametrize(("status", "surface_status", "score"), [("supported", "complete", 100), ("blocked", "blocked", 50)])
+def test_toolchain_checks_score_as_read_or_failed_not_as_unknown(
+    tmp_path: Path, monkeypatch, status: str, surface_status: str, score: int
+) -> None:
+    use_fake_certificate(monkeypatch)
+    monkeypatch.setattr("azure_tenant_audit.probe.GraphClient", _FakeClient)
+    monkeypatch.setattr("azure_tenant_audit.probe._probe_toolchain_statuses", lambda **_: [
+        {"collector": "toolchain", "surface": "toolchain", "type": "toolchain", "name": "pwsh", "toolchain": "pwsh",
+         "status": status, "item_count": 1, "message": "PowerShell",
+         **({"error_class": "command_not_found"} if status == "blocked" else {})},
+    ])
+    monkeypatch.setattr("azure_tenant_audit.probe.REGISTRY", {"identity": _FakeCollector()})
+    run_live_probe(ProbeConfig(
+        tenant_name="contoso", output_dir=tmp_path, tenant_id="tenant-id", surface="identity", run_name="tools", **CERTIFICATE,
+    ))
+
+    summary = json.loads((tmp_path / "contoso-tools" / "summary.json").read_text(encoding="utf-8"))
+    surfaces = {row["surface"]: row["status"] for row in summary["surface_coverage"]}
+    assert surfaces == {"identity": "complete", "other": surface_status}
+    assert summary["provider_scorecard"]["score"] == score
+    assert [gap["error_classes"] for gap in summary["coverage_gaps"]] == ([] if score == 100 else [["command_not_found"]])
+
+
+@pytest.mark.parametrize(("mode", "surface"), [("app", "identity,identiy"), ("app", "all,identiy"), ("response", "identiy")])
+def test_a_mistyped_surface_stops_the_probe_before_its_folder_exists(tmp_path: Path, capsys, mode: str, surface: str) -> None:
+    rc = run_live_probe(ProbeConfig(
+        tenant_name="contoso", output_dir=tmp_path, tenant_id="tenant-id", mode=mode, surface=surface,
+        auditor_profile="exchange-reader", run_name="typo", **CERTIFICATE,
+    ))
+
+    assert rc == 2 and list(tmp_path.iterdir()) == []
+    message = capsys.readouterr().err
+    assert "identiy" in message and ("exchange" in message if mode == "response" else "app_credentials" in message)
+
+
 def test_windows365_probe_carries_successful_empty_read_into_trust(tmp_path: Path, monkeypatch) -> None:
     use_fake_certificate(monkeypatch)
     monkeypatch.setattr("azure_tenant_audit.probe.GraphClient", _FakeClient)

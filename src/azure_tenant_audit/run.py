@@ -14,10 +14,12 @@ from .capability_gate import (
 )
 from .collection_gaps import (
     NON_FATAL_COLLECTORS,
+    REASON_M365_CLI_NOT_USED,
     collector_gap_reason,
     is_expected_skip,
     sample_only,
 )
+from .collectors._retired_cli import RETIRED_COLLECTORS
 from .config import CollectorConfig, RunConfig
 from .evidence_gates import capability_status
 from .profiles import AuditProfile, get_profile
@@ -137,7 +139,10 @@ def build_capability_matrix_rows(
         if definition and getattr(definition, "command_collectors", None) and not required:
             status = "supported_effective_role"
             reason = "command_toolchain_required"
-        if collector_name in {"purview", "ediscovery"} and has_global_reader:
+        if collector_name in RETIRED_COLLECTORS:
+            # It reads nothing whatever is granted: neither supported nor blocked by a missing permission.
+            status, reason, missing = "not_applicable", REASON_M365_CLI_NOT_USED, []
+        elif collector_name == "ediscovery" and has_global_reader:
             status = "blocked_by_role"
             reason = "global_reader_limit"
         elif collector_name == "reports_usage" and has_global_reader and "Reports.Read.All" not in available:
@@ -200,7 +205,7 @@ def reconcile_capability_matrix_rows(
         if actual_status == "ok":
             if missing_permissions:
                 item["status"] = "supported_effective_role" if delegated_roles else "supported_equivalent_scope"
-            elif item.get("status") not in {"supported_effective_role"}:
+            elif collector not in RETIRED_COLLECTORS and item.get("status") not in {"supported_effective_role"}:
                 item["status"] = "supported_exact_scope"
         elif actual_status == "partial":
             item["status"] = "partial"

@@ -16,7 +16,6 @@ from azure_tenant_audit.adapters.read_guard import (
     classify_command,
     words_are_read,
 )
-from azure_tenant_audit.collectors.exchange import ExchangeCollector
 from azure_tenant_audit.collectors.exchange_policy import ExchangePolicyCollector
 from azure_tenant_audit.collectors.teams_policy import TeamsPolicyCollector
 from azure_tenant_audit.response import RESPONSE_ACTIONS
@@ -33,17 +32,11 @@ def _shipped_powershell_commands() -> list[str]:
 
 
 def _shipped_m365_commands() -> list[str]:
-    from azure_tenant_audit.collectors.ediscovery import EDiscoveryCollector
-    from azure_tenant_audit.collectors.purview import PurviewCollector
+    from azure_tenant_audit.collectors import REGISTRY
 
-    # The retired CLI for Microsoft 365 Exchange collector declares no command (DEC-108 D2); the Purview and
-    # eDiscovery command variants stay declared, so the read allowlist and the replay classifier still judge them.
-    assert ExchangeCollector.command_collectors is None
+    # No collector declares a command of the retired CLI for Microsoft 365 (DEC-108 D2).
+    assert all(REGISTRY[name].command_collectors is None for name in ("exchange", "purview", "ediscovery"))
     commands: list[str] = []
-    for collector in (PurviewCollector, EDiscoveryCollector):
-        for entry in collector.command_collectors:
-            variants = entry.get("commands") if isinstance(entry, dict) else None
-            commands += list(variants or [entry.get("command", "")] if isinstance(entry, dict) else [])
     for action in RESPONSE_ACTIONS.values():
         if action.adapter == "m365_cli":
             commands += list(action.commands)

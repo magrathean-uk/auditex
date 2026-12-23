@@ -10,12 +10,16 @@ from __future__ import annotations
 
 import csv
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from io import StringIO
 from typing import Any
 
-from ..collection_gaps import REASON_PAGINATION_NOT_FOLLOWED
-from ..graph import GraphError
+from ..collection_gaps import (
+    REASON_NEXT_LINK_REFUSED,
+    REASON_PAGINATION_FAILED,
+    REASON_PAGINATION_NOT_FOLLOWED,
+)
+from ..graph import INCOMPLETE_EVIDENCE, GraphError
 from .base import Collector, CollectorResult, _classify_graph_error, record_truncation
 
 
@@ -57,8 +61,13 @@ def run_capability_gated_endpoints(
     log_event: Callable[[str, str, dict[str, Any] | None], None] | None = None,
     skip_reason: str = "no Graph client available; service likely unlicensed in this tenant",
     csv_rows: dict[str, Callable[[list[dict[str, str]]], list[dict[str, Any]]]] | None = None,
+    objects: Collection[str] = (),
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Run each endpoint once; ``csv_rows`` maps endpoint names that return CSV reports to a row mapper."""
+    """Run each endpoint once; ``csv_rows`` maps endpoint names that return CSV reports to a row mapper.
+
+    ``objects`` names the endpoints that answer one object. Every other endpoint answers a list, and a reply without
+    its list is a failed read, never one collected row.
+    """
     payload: dict[str, Any] = {}
     coverage: list[dict[str, Any]] = []
 
@@ -86,35 +95,37 @@ def run_capability_gated_endpoints(
         status = "ok"
         error_class: str | None = None
         error: str | None = None
-        link_dropped = False
+        cut: str | None = None
         try:
             if csv_rows and name in csv_rows:
                 rows = csv_rows[name](_parse_csv(client.get_content(endpoint)))
-                response = None
+            elif name in objects:
+                response = client.get_json(endpoint)
+                if not isinstance(response, dict) or not response:
+                    raise GraphError(f"No object in the reply from {endpoint}", request=endpoint, error_code=INCOMPLETE_EVIDENCE)
+                rows = [response["value"] if isinstance(response.get("value"), dict) else response]
             else:
                 response = client.get_json(endpoint)
-                next_link = response.get("@odata.nextLink") if isinstance(response, dict) else None
-                if next_link and isinstance(response.get("value"), list):
+                values = response.get("value") if isinstance(response, dict) else None
+                if not isinstance(values, list):
+                    raise GraphError(f"Non-list response from {endpoint}", request=endpoint, error_code=INCOMPLETE_EVIDENCE)
+                rows = [item for item in values if isinstance(item, dict)]
+                if next_link := response.get("@odata.nextLink"):
                     if hasattr(client, "iter_items"):
-                        # The shared paging path follows the rest of the list (and refuses a link off Graph).
-                        response = {"value": [*response["value"], *client.iter_items(next_link)]}
+                        # The shared paging path follows the rest of the list (and refuses a link off Graph). Rows are
+                        # taken one by one, so those read before a failed later page are kept.
+                        for item in client.iter_items(next_link):
+                            rows.append(item)
                     else:
                         # Without paging the rows after this page were not read: a gap, never a clean read.
-                        link_dropped = True
-            if isinstance(response, dict):
-                values = response.get("value") if "value" in response else response
-                if isinstance(values, list):
-                    rows = [item for item in values if isinstance(item, dict)]
-                elif isinstance(values, dict):
-                    rows = [values]
-                elif response:
-                    rows = [response]
-        except GraphError as exc:
-            status = "failed"
-            error_class, error = _classify_graph_error(exc)
+                        cut = REASON_PAGINATION_NOT_FOLLOWED
         except Exception as exc:  # noqa: BLE001
             status = "failed"
             error_class, error = _classify_graph_error(exc)
+            if error_class == "incomplete_evidence":
+                rows = []  # a malformed page or a paging loop: what came before it is withheld, as in the shared runner
+            elif rows:
+                cut = REASON_NEXT_LINK_REFUSED if error_class == "next_link_refused" else REASON_PAGINATION_FAILED
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
         payload[name] = {"value": rows}
         if status == "failed":
@@ -131,9 +142,9 @@ def run_capability_gated_endpoints(
             error_class=error_class,
             error=error,
         )
-        if link_dropped:
-            record_truncation(row, list_name=name, rows=len(rows), limit=None, reason=REASON_PAGINATION_NOT_FOLLOWED)
-            payload[name].update({"collection_truncated": True, "truncation_reason": REASON_PAGINATION_NOT_FOLLOWED})
+        if cut:
+            record_truncation(row, list_name=name, rows=len(rows), limit=None, reason=cut)
+            payload[name].update({"collection_truncated": True, "truncation_reason": cut})
         coverage.append(row)
         if log_event:
             log_event(

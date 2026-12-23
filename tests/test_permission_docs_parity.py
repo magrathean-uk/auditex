@@ -6,6 +6,9 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+from graph_fakes import FakeGraph
+
 ROOT = Path(__file__).resolve().parents[1]
 WRITE_CAPABLE = re.compile(r"\.(ReadWrite|FullControl|Write)\b|\.ReadWrite\.|\.Send\b")
 def _load(name: str) -> dict:
@@ -179,7 +182,7 @@ def test_reader_guide_lists_exactly_what_the_check_run_needs() -> None:
     text = READER_GUIDE.read_text(encoding="utf-8")
     assert _reader_findings(text) == []
     rows = reader_grant(text)
-    assert len(rows) == 30
+    assert len(rows) == 29
     collectors = reader_check_collectors(text)
     assert set(PROFILES["global-reader"].default_collectors) <= set(collectors)
     assert {"power_bi", "power_platform", "sharepoint_admin"} <= set(collectors)
@@ -245,3 +248,39 @@ def test_federation_permission_docs_describe_list_roles_and_retained_data() -> N
     assert "subject hash" in next(line for line in admin.splitlines() if line.startswith("- `Domain-InternalFederation.Read.All`"))
     assert "subject hash" in next(line for line in reader.splitlines() if line.startswith("| domains_hybrid (federation settings)"))
     assert "`domains_hybrid` is a default collector" in reader
+
+
+# The permission each Graph read needs, for the collectors whose reads the test below replays.
+READ_PERMISSIONS = {
+    "/deviceManagement/deviceCompliancePolicies": "DeviceManagementConfiguration.Read.All",
+    "/deviceManagement/deviceCompliancePolicies/o1/assignments": "DeviceManagementConfiguration.Read.All",
+    "/deviceManagement/deviceConfigurations": "DeviceManagementConfiguration.Read.All",
+    "/deviceManagement/managedDevices": "DeviceManagementManagedDevices.Read.All",
+    "/deviceManagement/managedDevices/o1/windowsProtectionState": "DeviceManagementManagedDevices.Read.All",
+    "/groups": "Group.Read.All",
+    "/policies/authenticationFlowsPolicy": "Policy.Read.All",
+    "/policies/authorizationPolicy": "Policy.Read.All",
+    "/policies/crossTenantAccessPolicy": "Policy.Read.All",
+    "/security/alerts_v2": "SecurityAlert.Read.All",
+    "/security/cases/ediscoveryCases": "eDiscovery.Read.All",
+    "/security/cases/ediscoveryCases/o1/operations": "eDiscovery.Read.All",
+    "/security/cases/ediscoveryCases/o1/searches": "eDiscovery.Read.All",
+    "/security/incidents": "SecurityIncident.Read.All",
+    "/security/secureScoreControlProfiles": "SecurityEvents.Read.All",
+    "/security/secureScores": "SecurityEvents.Read.All",
+    "/teams/o1/channels": "Channel.ReadBasic.All",
+}
+
+
+@pytest.mark.parametrize("name", ["teams", "intune", "ediscovery", "defender", "sentinel_xdr", "external_identity"])
+def test_a_collector_asks_for_exactly_the_permissions_its_reads_need(name: str) -> None:
+    from azure_tenant_audit.collectors import REGISTRY
+
+    one_object = [{"id": "o1", "operatingSystem": "Windows"}]
+    client = FakeGraph(lists=dict.fromkeys(READ_PERMISSIONS, one_object))
+    REGISTRY[name].run({"client": client})
+    needed = {READ_PERMISSIONS[call.split(" ", 1)[1]] for call in client.calls}
+
+    assert needed == set(REGISTRY[name].required_permissions)
+    assert needed == set(_load("collector-definitions.json")["collectors"][name]["required_permissions"])
+    assert needed == set(_load("collector-permissions.json")["collector_permissions"][name]["graph_scopes"])

@@ -59,6 +59,7 @@ class CopilotGovernanceCollector(Collector):
             log_event=context.get("audit_logger"),
             skip_reason="no Graph client; Copilot likely unlicensed",
             csv_rows={"copilotUsageReports": _user_count_summary_rows},
+            objects={"copilotAdminSettings"},
         )
         return build_collector_result(
             self,
