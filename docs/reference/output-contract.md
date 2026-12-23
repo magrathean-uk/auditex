@@ -749,7 +749,7 @@ Auditex treats completed run directories as product contracts, not incidental im
   time.
 - `auditex report customer-pack` and the MCP pack tool refuse a run whose `bundle-hashes.json` would have to be masked
   (exit status 2). Such a pack was written before and could not be verified.
-- `configs/report-sections.json` is no longer shipped; nothing read it.
+- The package no longer holds the file `report-sections.json` in `configs/`; nothing read it.
 - Raw `security.directoryAudits` rows lose the old and new values of properties that no rule reads, and
   `additionalDetails`. The property names stay.
 - Shareable output: `ip_address`, `ipAddress`, `serial_number` and `serialNumber` hold a pseudonym, and the name
