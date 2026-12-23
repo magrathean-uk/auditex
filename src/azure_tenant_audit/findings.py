@@ -2828,7 +2828,9 @@ def _attack_path_rule_id(path: dict[str, Any]) -> str:
     return route_rule_id(path.get("foothold"), (hop.get("edge") for hop in path.get("hops") or [] if isinstance(hop, dict)))
 
 
-def _build_attack_path_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+def _build_attack_path_findings(
+    normalized_snapshot: dict[str, Any], attack_graph: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
     """One finding per high or critical privilege-escalation graph path.
 
     A no-MFA path records the state of the effective administrator set: a route found is real
@@ -2837,7 +2839,9 @@ def _build_attack_path_findings(normalized_snapshot: dict[str, Any]) -> list[dic
     """
     findings: list[dict[str, Any]] = []
     admin_set_summary, _admin_rows = _effective_admins(normalized_snapshot)
-    for path in analyze_attack_graph(normalized_snapshot, now=_utc_now()).get("paths") or []:
+    if attack_graph is None:
+        attack_graph = analyze_attack_graph(normalized_snapshot, now=_utc_now())
+    for path in attack_graph.get("paths") or []:
         if not path.get("finding_id"):
             continue
         rule_id = _attack_path_rule_id(path)
@@ -3802,6 +3806,7 @@ def _normalized_findings(
     stale_sync_days: int | None = None,
     breach_window_days: int | None = None,
     now: datetime | None = None,
+    attack_graph: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
     now = now or _utc_now()
@@ -4565,7 +4570,7 @@ def _normalized_findings(
             )
         )
 
-    findings.extend(_build_attack_path_findings(normalized_snapshot))
+    findings.extend(_build_attack_path_findings(normalized_snapshot, attack_graph))
 
     for item in ((normalized_snapshot.get("ca_findings") or {}).get("records") or []):
         finding_id = item.get("finding_type") or item.get("id")
@@ -4786,9 +4791,11 @@ def build_findings(
     stale_sync_days: int | None = None,
     breach_window_days: int | None = None,
     now: datetime | None = None,
+    attack_graph: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     # ``now`` pins every date-derived finding (credential expiry, stale sign-in and password age,
     # stale sync, end of life); without it each read takes the wall clock as before.
+    # ``attack_graph`` is the snapshot's ``analyze_attack_graph`` result when the caller already has it.
     token = _AS_OF.set(now) if now is not None else None
     try:
         return _build_findings(
@@ -4799,6 +4806,7 @@ def build_findings(
             stale_sync_days=stale_sync_days,
             breach_window_days=breach_window_days,
             now=now,
+            attack_graph=attack_graph,
         )
     finally:
         if token is not None:
@@ -4814,6 +4822,7 @@ def _build_findings(
     stale_sync_days: int | None,
     breach_window_days: int | None,
     now: datetime | None,
+    attack_graph: dict[str, Any] | None,
 ) -> list[dict[str, Any]]:
     findings: list[dict[str, Any]] = []
 
@@ -4916,6 +4925,7 @@ def _build_findings(
                 stale_sync_days=stale_sync_days,
                 breach_window_days=breach_window_days,
                 now=now,
+                attack_graph=attack_graph,
             )
         )
         findings.extend(_build_detection_findings(normalized_snapshot))
@@ -5079,6 +5089,7 @@ def build_report_pack(
             coverage_ledger=coverage_ledger,
             breach_window=breach_window,
             breach_as_of=breach_as_of,
+            attack_graph=attack_graph,
         ),
     }
 

@@ -14,6 +14,7 @@ from typing import Any
 
 from . import run as run_core
 from .ai_context import build_privacy_block
+from .attack_graph import analyze_attack_graph
 from .auth_runtime import (
     build_auth_context_payload as _build_auth_context_payload,
 )
@@ -561,12 +562,14 @@ def run_offline(
         result_rows=result_rows,
         diagnostics=diagnostics,
     )
+    attack_graph = analyze_attack_graph(normalized_snapshot, now=as_of)
     findings = build_findings(
         diagnostics,
         normalized_snapshot=normalized_snapshot,
         stale_sync_days=stale_sync_days,
         breach_window_days=breach_window_days,
         now=as_of,
+        attack_graph=attack_graph,
     )
     writer.write_normalized("capability_matrix", {"kind": "capability_matrix", "records": capability_rows})
     writer.write_normalized("coverage_ledger", {"kind": "coverage_ledger", "records": coverage_ledger})
@@ -632,6 +635,7 @@ def run_offline(
                 "as_of": as_of.astimezone(UTC).isoformat().replace("+00:00", "Z") if as_of is not None else None,
             },
             as_of=as_of,
+            attack_graph=attack_graph,
         ),
     )
     LOG.info("Offline sample written to %s", writer.run_dir)
@@ -1331,11 +1335,13 @@ def run_live(
     )
     # Waivers are the last step build_findings would take; applying the rows read at the start of
     # the run keeps the file from being read a second time after the tenant calls.
+    attack_graph = analyze_attack_graph(normalized_snapshot)
     findings = build_findings(
         diagnostics,
         normalized_snapshot=normalized_snapshot,
         stale_sync_days=getattr(args, "stale_sync_days", None),
         breach_window_days=getattr(args, "breach_window_days", None),
+        attack_graph=attack_graph,
     )
     if waiver_rows:
         findings = apply_waivers(findings, waiver_rows)
@@ -1405,6 +1411,7 @@ def run_live(
             privacy=privacy,
             trust_selected_collectors=selected_before_preflight,
             doh_endpoint=doh_endpoint,
+            attack_graph=attack_graph,
             bundle_metadata={
                 "collector_preset": args.collector_preset,
                 "waiver_path": args.waiver_file,

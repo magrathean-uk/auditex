@@ -1814,4 +1814,6 @@ def main(argv: list[str] | None = None) -> int:
             allow_command_override=args.allow_command_override,
         )
         return run_response(cfg, command_line=argv)
-    return tenant_audit_main(argv)
+    # The word is not repeated: a mistyped line can carry a secret.
+    print("auditex: unknown command; run auditex --help for the list", file=sys.stderr)
+    return 2

@@ -354,6 +354,51 @@ def sanitise_audit_row(item: Any) -> dict[str, Any] | None:
     return out
 
 
+# The role and app-permission properties ``security.privilege_change_event`` reads (``findings``).
+_PRIVILEGE_VALUE_PROPERTIES = frozenset(
+    {"role.displayname", "roledefinition.displayname", "role.templateid", "approle.value"}
+)
+
+
+def minimise_directory_audit_row(item: Mapping[str, Any]) -> dict[str, Any]:
+    """A directory-audit row of the ordinary event sample, cut to the fields the audit reads.
+
+    Old and new values can hold a changed phone number, address or other profile value, so they are kept only for the
+    role, app-permission, domain and partner properties a rule reads. Every other modified property keeps its name.
+    Additional details are dropped.
+    """
+    out = {
+        key: item[key]
+        for key in ("id", "activityDateTime", "activityDisplayName", "category", "result", "loggedByService", "initiatedBy")
+        if key in item
+    }
+    raw_targets = item.get("targetResources")
+    targets: list[dict[str, Any]] = []
+    for target in raw_targets if isinstance(raw_targets, list) else ():
+        if not isinstance(target, Mapping):
+            continue
+        entry = {key: target[key] for key in ("id", "type", "displayName", "userPrincipalName", "groupType") if key in target}
+        raw_properties = target.get("modifiedProperties")
+        props: list[dict[str, Any]] = []
+        for prop in raw_properties if isinstance(raw_properties, list) else ():
+            if not isinstance(prop, Mapping) or not prop.get("displayName"):
+                continue
+            name = str(prop["displayName"])
+            kept: dict[str, Any] = {"displayName": name}
+            if name.lower() in _PRIVILEGE_VALUE_PROPERTIES or name.replace(" ", "").lower() in BREACH_AUDIT_VALUE_PROPERTIES:
+                kept.update({field: prop[field] for field in ("oldValue", "newValue") if field in prop})
+            elif name == "tenantId" and item.get("activityDisplayName") == CROSS_TENANT_PARTNER_ADD:
+                if (partner_id := cross_tenant_partner_audit_value(prop.get("newValue"))) is not None:
+                    kept["newValue"] = partner_id
+            props.append(kept)
+        if props:
+            entry["modifiedProperties"] = props
+        targets.append(entry)
+    if "targetResources" in item:
+        out["targetResources"] = targets
+    return out
+
+
 # Section-level fields a breach-audit section may carry, by type; everything else is dropped before a raw write.
 _SECTION_TEXT_FIELDS = (
     "window_start", "window_end", "covered_start", "retention_basis", "not_assessed_reason", "error_class",
