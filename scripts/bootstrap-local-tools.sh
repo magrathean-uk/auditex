@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Always this checkout's own .venv: the folder may be removed below, so it is never taken from the environment.
+# Always this checkout's own .venv: the folder may be emptied below, so it is never taken from the environment.
 VENV_DIR="${ROOT_DIR}/.venv"
 # The Security & Compliance reads need 3.8.0 or later; a missing or older module is replaced by this exact version.
 EXCHANGE_MODULE_MINIMUM="3.8.0"
@@ -180,14 +180,17 @@ done
 detect_package_manager
 ensure_python
 
-venv_python="${VENV_DIR}/bin/python"
-if [[ -x "${venv_python}" ]] && ! ensure_supported_python_version "${venv_python}"; then
-  echo "Recreating ${VENV_DIR}: its Python does not start or is older than 3.11."
-  rm -rf "${VENV_DIR}"
-fi
+# venv writes the activate script last, so a creation that stopped half way leaves a Python and no activate script.
+venv_usable() {
+  [[ -f "${VENV_DIR}/bin/activate" && -x "${VENV_DIR}/bin/python" ]] && ensure_supported_python_version "${VENV_DIR}/bin/python"
+}
 
-if [[ ! -d "${VENV_DIR}" ]]; then
-  "${PYTHON_BIN}" -m venv "${VENV_DIR}"
+if ! venv_usable; then
+  if [[ -d "${VENV_DIR}" ]]; then
+    echo "Recreating ${VENV_DIR}: it is incomplete, or its Python does not start or is older than 3.11."
+  fi
+  # --clear, not a removal beforehand: PYTHON_BIN can be the Python of this same folder.
+  "${PYTHON_BIN}" -m venv --clear "${VENV_DIR}"
 fi
 
 # shellcheck disable=SC1091

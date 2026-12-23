@@ -572,7 +572,7 @@ The guard does not contain a writer running as the same user, an earlier rename,
 replacement or writable ancestors, ACL grants, privilege, or restored modes.
 Shipped resources, including `AUDITEX_RESOURCE_ROOT` and import-time rule
 configuration, remain outside it. So do token files, OAuth and service-account
-files, token caches, `AUDITEX_AUTH_CONTEXTS_PATH`,
+files, token caches
 and inherited descriptors other than standard input. Child processes, external exporters given run paths, and
 Transformers/Datasets reads are trusted code and are outside this boundary.
 

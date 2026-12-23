@@ -135,6 +135,44 @@ def test_guided_run_after_setup_needs_only_the_tools_the_run_uses(monkeypatch, t
     assert "argv" in seen
 
 
+# An installed package cannot install tools, so guided run offers what is possible: the manual steps, and a run without.
+
+@pytest.mark.parametrize(("answer", "rc"), [("", 0), ("n", 2)])
+def test_guided_run_in_an_installed_package_asks_whether_to_run_without_the_exchange_checks(  # noqa: ANN201
+        monkeypatch, tmp_path, capsys, answer, rc) -> None:  # noqa: ANN001
+    setup_calls = _setup_spy(monkeypatch, _doctor(exchange=False))
+    monkeypatch.setattr(guided, "is_source_checkout", lambda: False)
+    seen = _engine_spy(monkeypatch)
+    prompts: list[str] = []
+    answers = iter([answer, "contoso.onmicrosoft.com", "ACME", "app-id", "reader.key.pem", _THUMBPRINT])
+    monkeypatch.setattr(guided, "_read_prompt", lambda prompt: prompts.append(prompt) or next(answers))
+
+    assert guided.run_guided(build_guided_parser().parse_args(["--out", str(tmp_path)])) == rc
+
+    assert setup_calls == [{"with_mcp": False}], "the manual steps are shown"
+    assert "without the Exchange checks" in prompts[0] and not [text for text in prompts if "Run setup now" in text]
+    # The question comes before the prompts for the tenant and the certificate, so a "no" loses no typed answers.
+    assert len(prompts) == (1 if rc else 6)
+    assert ("argv" in seen) is (rc == 0)
+
+
+@pytest.mark.parametrize(("doctor", "extra"), [
+    (_doctor(exchange=False), ("--non-interactive",)),
+    (_doctor(exchange=False), ("--non-interactive", "--install-tools")),
+    (_doctor(core=False), ()),
+])
+def test_guided_run_in_an_installed_package_stops_when_nobody_can_answer_or_the_core_is_missing(  # noqa: ANN201
+        monkeypatch, tmp_path, capsys, doctor, extra) -> None:  # noqa: ANN001
+    _setup_spy(monkeypatch, doctor)
+    monkeypatch.setattr(guided, "is_source_checkout", lambda: False)
+    monkeypatch.setattr(guided, "_read_prompt", lambda prompt: pytest.fail(prompt))
+    seen = _engine_spy(monkeypatch)
+
+    assert guided.run_guided(build_guided_parser().parse_args(_guided_args(tmp_path, *extra))) == 2
+    assert "argv" not in seen
+    assert "Nothing was installed" in capsys.readouterr().out
+
+
 # R062: the report is rendered into the run folder this run wrote, and only when the run wrote a bundle.
 
 def test_r062_report_goes_into_the_folder_this_run_wrote(monkeypatch, tmp_path) -> None:  # noqa: ANN001
@@ -754,6 +792,30 @@ def test_guided_report_line_names_the_returned_file_and_none_is_claimed_without_
     _ending_engine(monkeypatch, {"overall_status": "ok", "contract_status": "valid"}, rc=2)
     _, out = _guided_output(tmp_path, capsys, "--report-format", "html")
     assert "Report: none written" in out
+
+
+@pytest.mark.parametrize(("error", "shown"), [
+    (OSError(28, "No space left on device", "/private/run/report.html"), "No space left on device"),
+    (ValueError("the findings are missing"), "the findings are missing"),
+    (KeyError("Ada Constructed"), "KeyError"),
+])
+@pytest.mark.parametrize("engine_rc", [0, 1])
+def test_guided_ending_is_shown_when_the_report_cannot_be_written(  # noqa: ANN201
+        monkeypatch, tmp_path, capsys, error, shown, engine_rc) -> None:  # noqa: ANN001
+    status = "partial" if engine_rc else "ok"
+    _ending_engine(monkeypatch, {"overall_status": status, "contract_status": "valid", "run_id": "r-saved"}, rc=engine_rc)
+
+    def _fails(**_):  # noqa: ANN003
+        raise error
+
+    monkeypatch.setattr("auditex.reporting.render_report", _fails)
+    code, out = _guided_output(tmp_path, capsys, "--report-format", "html")
+
+    assert code == 2
+    assert f"Outcome: {'PARTIAL' if engine_rc else 'COMPLETE'} (exit code {engine_rc})" in out
+    assert "Run ID: r-saved" in out and "Run folder: " in out and "auditex report render " in out
+    assert f"Report: none written ({shown}; guided-run exits with status 2)" in out
+    assert "/private/run" not in out and "Ada Constructed" not in out
 
 
 def test_guided_recovery_route_includes_the_selected_format_when_the_folder_is_ambiguous(monkeypatch, tmp_path, capsys) -> None:  # noqa: ANN001

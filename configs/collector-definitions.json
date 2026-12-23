@@ -235,7 +235,9 @@
     "power_platform": {
       "enabled": false,
       "description": "Microsoft Power Platform admin posture: environments, DLP policies, and tenant settings (capability-gated; requires admin token).",
-      "required_permissions": [],
+      "required_permissions": [
+        "Directory.Read.All"
+      ],
       "query_plan": [
         "environments",
         "dlpPolicies",
@@ -677,7 +679,8 @@
       "description": "Mailbox forwarding settings and inbox rules per licensed user (BEC indicator: external forwarding, hide-from-user patterns).",
       "required_permissions": [
         "User.Read.All",
-        "MailboxSettings.Read"
+        "MailboxSettings.Read",
+        "Directory.Read.All"
       ],
       "query_plan": [
         "users",
@@ -689,7 +692,9 @@
     "exchange_policy": {
       "enabled": true,
       "description": "Exchange transport, connector, domain, mailbox forwarding, malware filter, SMTP AUTH and DKIM signing, and audit/alerting (detection coverage) policy posture, plus Security & Compliance alert and DLP policies (app-only certificate mode)",
-      "required_permissions": [],
+      "required_permissions": [
+        "Directory.Read.All"
+      ],
       "query_plan": [
         "transportRules",
         "inboundConnectors",

@@ -69,6 +69,31 @@ def test_setup_never_touches_a_folder_named_by_an_inherited_venv_dir(tmp_path: P
     assert (other / "notes.txt").read_text(encoding="utf-8") == "keep"
 
 
+@pytest.mark.parametrize("left_over", ["no activate script", "Python that does not start"])
+def test_setup_builds_an_unusable_venv_again(tmp_path: Path, left_over: str) -> None:
+    script, env = _stub_checkout(tmp_path)
+    venv = script.parents[1] / ".venv"
+    if left_over == "no activate script":
+        (venv / "bin" / "activate").unlink()
+    else:
+        (venv / "bin" / "python").unlink()
+        (venv / "bin" / "python").symlink_to(tmp_path / "removed-python")
+    # Stands in for "python -m venv": it notes its arguments and writes a complete environment.
+    base = _script(tmp_path / "bin" / "base-python", f"""#!/bin/sh
+[ "$2" = venv ] || exit 0
+printf '%s\\n' "$*" >> {shlex.quote(str(tmp_path / 'venv.log'))}
+rm -f "$4/bin/python"
+printf '#!/bin/sh\\nexit 0\\n' > "$4/bin/python"
+chmod 755 "$4/bin/python"
+printf 'PATH="%s:$PATH"\\n' "$4/bin" > "$4/bin/activate"
+""")
+    for _ in range(2):  # the second run finds a usable environment and keeps it
+        result = subprocess.run(["bash", str(script)], env={**env, "PYTHON_BIN": str(base)}, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=60, check=False)
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "venv.log").read_text(encoding="utf-8").splitlines() == [f"-m venv --clear {venv}"]
+
+
 @pytest.mark.parametrize("terminal", [True, False])
 def test_setup_replaces_an_old_exchange_module_only_where_the_gallery_question_can_be_asked(
         tmp_path: Path, terminal: bool) -> None:

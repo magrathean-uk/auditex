@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from support import FakeDoctorToolchain
 
 from auditex import bootstrap
@@ -140,3 +141,38 @@ def test_exchange_doctor_reports_advice_without_affecting_readiness(monkeypatch)
     assert 'PowerShell 7.6' in bootstrap.format_doctor_report(report)
     assert 'Sort-Object Version -Descending' in commands[0][-1]
     assert 'Install-Module' not in commands[0][-1] and 'Update-Module' not in commands[0][-1]
+
+
+def _venv(tmp_path, monkeypatch, *, python: str | None, activate: bool = True) -> dict:
+    folder = tmp_path / ".venv" / "bin"
+    folder.mkdir(parents=True)
+    if python is not None:
+        (folder / "python").write_text(python, encoding="utf-8")
+        (folder / "python").chmod(0o755)
+    if activate:
+        (folder / "activate").write_text("", encoding="utf-8")
+    monkeypatch.setattr(bootstrap, "is_source_checkout", lambda: True)
+    monkeypatch.setattr(bootstrap, "DEFAULT_VENV_DIR", tmp_path / ".venv")
+    return bootstrap._venv_status()
+
+
+@pytest.mark.parametrize(("python", "activate", "status", "error"), [
+    ("#!/bin/sh\necho Python 3.12.3\n", True, "supported", None),
+    ("#!/bin/sh\necho Python 3.12.3\n", False, "blocked", "venv_incomplete"),
+    ("#!/bin/sh\necho Python 3.10.1\n", True, "blocked", "python_too_old"),
+    ("#!/bin/sh\nexit 1\n", True, "blocked", "version_check_failed"),
+    ("#!/nonexistent/python\n", True, "blocked", "command_not_found"),
+    (None, True, "blocked", "venv_python_missing"),
+])
+def test_doctor_calls_a_venv_ready_only_when_it_is_complete_and_its_python_runs(
+        tmp_path, monkeypatch, python, activate, status, error) -> None:
+    venv = _venv(tmp_path, monkeypatch, python=python, activate=activate)
+    assert (venv["status"], venv["error"]) == (status, error)
+
+
+def test_the_manual_steps_name_the_module_version_that_set_up_installs(monkeypatch, capsys) -> None:
+    script = bootstrap.BOOTSTRAP_SCRIPT.read_text(encoding="utf-8")
+    assert f'EXCHANGE_MODULE_VERSION="{bootstrap.EXCHANGE_MODULE_VERSION}"' in script
+    monkeypatch.setattr(bootstrap, "is_source_checkout", lambda: False)
+    assert bootstrap.run_setup() == 0
+    assert f"ExchangeOnlineManagement {bootstrap.EXCHANGE_MODULE_VERSION} from PSGallery" in capsys.readouterr().out

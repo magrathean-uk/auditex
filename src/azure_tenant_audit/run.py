@@ -134,7 +134,10 @@ def build_capability_matrix_rows(
         if missing:
             status = "blocked_by_scope"
             reason = "missing_required_permissions"
-        if definition and getattr(definition, "command_collectors", None) and not required:
+        # The one Graph permission of exchange_policy only finds the tenant's domain: with it, the role and the local
+        # tools still decide what the commands can read.
+        commands_decide = not required or (collector_name == "exchange_policy" and not missing)
+        if definition and getattr(definition, "command_collectors", None) and commands_decide:
             status = "supported_effective_role"
             reason = "command_toolchain_required"
         if collector_name in {"purview", "ediscovery"} and has_global_reader:

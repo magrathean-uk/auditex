@@ -191,3 +191,50 @@ def test_real_adapter_empty_lists_keep_exchange_collector_ok(monkeypatch, list_s
     assert all(row['status'] == 'ok' or row.get('section_scoped') for row in result.coverage)
     # The Security & Compliance reads open no session without a certificate credential and are never invoked.
     assert len(calls) == len(ExchangePolicyCollector.command_collectors) - len(IPPS_OPERATIONS)
+
+
+@pytest.mark.parametrize(("answer", "error_class"), [
+    ("refused", "insufficient_permissions"), ([{"id": "halcyon.example", "isInitial": False}], "incomplete_evidence"),
+])
+def test_a_missing_initial_domain_is_a_coverage_row_of_its_own(monkeypatch, answer, error_class) -> None:  # noqa: ANN001
+    from azure_tenant_audit.diagnostics import build_diagnostics, load_permission_hints
+    from azure_tenant_audit.graph import GraphError
+
+    class Client(_Client):
+        auth = SimpleNamespace(certificate=object())
+
+        def get_all(self, path: str, params=None):  # noqa: ANN001
+            if answer == "refused":
+                raise GraphError("Insufficient privileges to complete the operation.", status=403,
+                                 error_code="Authorization_RequestDenied")
+            return answer
+
+    _capture_run(monkeypatch, stderr="Get-TransportRule: The term 'Get-TransportRule' is not recognized", returncode=1)
+    # Both sessions ask for the domain; the row is written once.
+    monkeypatch.setattr("azure_tenant_audit.collectors.exchange_policy.compliance_certificate_token", lambda token: True)
+    result = ExchangePolicyCollector().run({"client": Client("token-value", [])})
+
+    assert result.status == "partial"
+    (row,) = [row for row in result.coverage if row["type"] == "graph"]
+    assert (row["name"], row["endpoint"], row["status"], row["error_class"]) == (
+        "initialDomain", "/domains", "failed", error_class)
+    diagnostics = build_diagnostics([{"name": "exchange_policy", "status": "partial"}], result.coverage,
+                                    load_permission_hints("configs/collector-permissions.json"), "global-reader")
+    (blocker,) = [item for item in diagnostics if item["item"] == "initialDomain"]
+    assert blocker["recommendations"]["required_graph_scopes"] == ["Directory.Read.All"]
+
+
+def test_the_graph_permission_of_the_session_does_not_make_the_exchange_reads_look_proven() -> None:
+    from azure_tenant_audit.config import CollectorConfig
+    from azure_tenant_audit.diagnostics import load_permission_hints
+    from azure_tenant_audit.run import build_capability_matrix_rows
+
+    def row(*app_roles: str) -> dict:
+        return build_capability_matrix_rows(
+            auth_context={"token_claims": {"app_roles": list(app_roles)}}, selected_collectors=["exchange_policy"],
+            auditor_profile="global-reader", collector_config=CollectorConfig.from_path("configs/collector-definitions.json"),
+            permission_hints=load_permission_hints("configs/collector-permissions.json"))[0]
+
+    granted, refused = row("Directory.Read.All"), row()
+    assert (granted["status"], granted["reason"]) == ("supported_effective_role", "command_toolchain_required")
+    assert (refused["status"], refused["missing_permissions"]) == ("blocked_by_scope", ["Directory.Read.All"])

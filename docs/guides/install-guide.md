@@ -399,7 +399,8 @@ If PyPI is mirrored internally, add `--index-url https://your-mirror/simple`.
 ### `Core ready: no`
 
 `auditex doctor` names what is missing. Run `auditex doctor --json` and look at `readiness.core_missing`. A broken
-install is usually fixed by `pipx reinstall auditex`.
+install is usually fixed by `pipx reinstall auditex`. In a source checkout, `venv` there means that `.venv` is missing,
+incomplete or without a working Python: run `make bootstrap`, which builds it again.
 
 ### The `local-answer` extra fails to install
 

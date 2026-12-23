@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -8,9 +9,15 @@ from typing import Any
 from .collection_gaps import collector_gap_reason
 from .profiles import get_profile
 
+LOG = logging.getLogger(__name__)
 
-class PermissionHintsNotFoundError(FileNotFoundError, ValueError):
-    """An explicit --permission-hints path that does not exist. A ValueError too, so run callers exit 2."""
+
+class PermissionHintsError(ValueError):
+    """An explicit --permission-hints file that cannot be used. A ValueError, so run callers exit 2."""
+
+
+class PermissionHintsNotFoundError(FileNotFoundError, PermissionHintsError):
+    """An explicit --permission-hints path that does not exist."""
 
 
 _DEFAULT_PERMISSION_HINTS = "configs/collector-permissions.json"
@@ -20,8 +27,13 @@ def load_permission_hints(path: Path) -> dict[str, dict[str, Any]]:
     from .guarded_io import UnsafeRunFileError
     from .resources import read_selected_resource
 
+    raw: Any = None
     try:
         payload = json.loads(read_selected_resource(path, default=_DEFAULT_PERMISSION_HINTS, field="permission-hints"))
+        raw = payload.get("collector_permissions") if isinstance(payload, dict) else None
+        reason = None if isinstance(raw, dict) else 'it holds no "collector_permissions" object'
+        if reason is None and not all(isinstance(value, dict) for value in raw.values()):
+            reason = 'an entry of "collector_permissions" is not an object'
     except UnsafeRunFileError:
         raise
     except FileNotFoundError:
@@ -29,12 +41,19 @@ def load_permission_hints(path: Path) -> dict[str, dict[str, Any]]:
             # An explicit path the operator typed must exist: a silent {} would drop role hints and tool requirements.
             raise PermissionHintsNotFoundError(f"The --permission-hints file was not found: {path}") from None
         return {}
-    except (OSError, ValueError):
+    except json.JSONDecodeError as exc:
+        reason = f"it is not valid JSON ({exc.msg}, line {exc.lineno} column {exc.colno})"
+    except UnicodeDecodeError:
+        reason = "it is not UTF-8 text"
+    except OSError as exc:
+        reason = f"it could not be read ({exc.strerror or type(exc).__name__})"
+    if reason is not None:
+        # The same for a file that is there but damaged: read as empty, it would lose the hints without a word.
+        if str(path) != _DEFAULT_PERMISSION_HINTS:
+            raise PermissionHintsError(f"The --permission-hints file cannot be used: {path}: {reason}")
+        LOG.warning("The shipped permission hints cannot be used, so blockers name no roles or tools: %s", reason)
         return {}
-    raw = payload.get("collector_permissions") or {}
-    if not isinstance(raw, dict):
-        return {}
-    return {str(name): dict(value) if isinstance(value, dict) else {} for name, value in raw.items()}
+    return {str(name): dict(value) for name, value in raw.items()}
 
 
 def reader_roles(roles: Any) -> list[str]:

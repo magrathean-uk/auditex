@@ -23,6 +23,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BOOTSTRAP_SCRIPT = REPO_ROOT / "scripts" / "bootstrap-local-tools.sh"
 SELECT_PYTHON_SCRIPT = REPO_ROOT / "scripts" / "select-python.sh"
 DEFAULT_VENV_DIR = REPO_ROOT / ".venv"
+# The version scripts/bootstrap-local-tools.sh installs; a test checks that both say the same.
+EXCHANGE_MODULE_VERSION = "3.10.1"
 
 
 def is_source_checkout() -> bool:
@@ -183,6 +185,12 @@ def _run_json_command(command: list[str]) -> dict[str, Any]:
             "command": command,
             "error": "command_not_found",
         }
+    except OSError:
+        return {
+            "status": "blocked",
+            "command": command,
+            "error": "command_not_started",
+        }
     except subprocess.TimeoutExpired:
         return {
             "status": "blocked",
@@ -320,14 +328,14 @@ def format_doctor_report(report: dict[str, Any]) -> str:
 
 def run_setup(*, with_exchange: bool = False, with_pwsh: bool = False, with_mcp: bool = False) -> int:
     if not is_source_checkout():
-        # Nothing to bootstrap in an installed package; print the manual steps instead of failing, so guided-run
-        # carries on and doctor still reports any missing optional pack.
+        # Nothing to bootstrap in an installed package; print the manual steps instead of failing. doctor still
+        # reports any missing optional pack, and guided-run asks whether to go on without it.
         print(
             "auditex setup prepares a source checkout; this Auditex is an installed package, so its Python is ready.\n"
             "Optional packs are installed by hand:\n"
             f"  MCP server:      {extra_install_command('mcp')}\n"
-            "  Exchange checks: install PowerShell 7, then the ExchangeOnlineManagement module\n"
-            "                   for the current user (from PSGallery, without trusting the gallery)\n"
+            f"  Exchange checks: install PowerShell 7, then ExchangeOnlineManagement {EXCHANGE_MODULE_VERSION} from PSGallery\n"
+            "                   for the current user (that exact version, without trusting the gallery)\n"
             "Run auditex doctor to check."
         )
         return 0

@@ -2,7 +2,7 @@
 
 Focused audit for Exchange Online configuration and mail flow evidence.
 
-- Role hints in the runtime: Exchange Reader, Global Reader
+- Role hints in the runtime: Global Reader
 - Default collectors: `exchange_policy`, `security`, `identity`.
 - Audit planes: inventory, full, export.
 

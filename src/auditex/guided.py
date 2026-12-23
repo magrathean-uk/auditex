@@ -13,9 +13,9 @@ from typing import Any
 from azure_tenant_audit import cli as tenant_cli
 from azure_tenant_audit.output_redaction import PROFILE_LOCAL
 from azure_tenant_audit.profiles import get_profile, profile_choices
-from azure_tenant_audit.secret_hygiene import build_argument_parser
+from azure_tenant_audit.secret_hygiene import build_argument_parser, redact_output
 
-from .bootstrap import build_doctor_report, run_setup
+from .bootstrap import build_doctor_report, is_source_checkout, run_setup
 from .operator_flow import flow_choices, flow_plan
 
 REPORT_FORMAT_CHOICES = ("json", "md", "csv", "html", "sarif", "oscal")
@@ -294,6 +294,8 @@ def _ensure_local_tools(args: argparse.Namespace, readiness: dict[str, Any]) -> 
     if not missing:
         return 0
     print(f"Local tools missing: {', '.join(missing)}")
+    if not is_source_checkout():
+        return _continue_without_setup(args, core_missing=bool(_missing_tools(readiness, needs_exchange=False)))
     if args.install_tools:
         install = True
     elif args.non_interactive:
@@ -311,14 +313,26 @@ def _ensure_local_tools(args: argparse.Namespace, readiness: dict[str, Any]) -> 
     rc = run_setup(**setup_kwargs)
     if rc != 0:
         return rc
-    # Setup can succeed without installing anything (an installed package only prints the manual steps), so check
-    # again and never start the engine without the tools this run needs.
+    # Setup can end well and still leave a tool missing, so check again and never start the engine without the tools
+    # this run needs.
     still_missing = _missing_tools(build_doctor_report().get("readiness") or {}, needs_exchange=needs_exchange)
     if still_missing:
         print(f"Local tools still missing after setup: {', '.join(still_missing)}. Install them and run auditex doctor, "
               "or pass --skip-tool-check to run without them.")
         return 2
     return 0
+
+
+def _continue_without_setup(args: argparse.Namespace, *, core_missing: bool) -> int:
+    """An installed package cannot install tools: print the manual steps and ask whether to run without them."""
+    run_setup(with_mcp=args.with_mcp)
+    if core_missing or args.non_interactive:
+        print("Nothing was installed. Install the missing tools and run auditex doctor, or pass --skip-tool-check to "
+              "run without them.")
+        return 2
+    if _confirm("Run without the Exchange checks? They are then recorded as coverage gaps", default=True):
+        return 0
+    return 2
 
 
 def _run_folder_marks(base: Path) -> dict[str, tuple[Path, tuple[int, ...]]]:
@@ -375,9 +389,9 @@ def build_guided_parser() -> argparse.ArgumentParser:
                         help="Never prompt; missing local tools stop the run unless --install-tools is given.")
     parser.add_argument("--skip-tool-check", action="store_true")
     parser.add_argument("--install-tools", action="store_true", help=(
-        "Install missing local tools without the setup prompt (scripts/bootstrap-local-tools.sh: may use sudo with "
-        "the system package manager; PowerShell itself still asks before it installs ExchangeOnlineManagement from "
-        "PSGallery, so that install needs a terminal)."
+        "Install missing local tools without the setup prompt, in a source checkout only "
+        "(scripts/bootstrap-local-tools.sh: may use sudo with the system package manager; PowerShell itself "
+        "still asks before it installs ExchangeOnlineManagement from PSGallery, so that install needs a terminal)."
     ))
     parser.add_argument("--report-format", choices=REPORT_FORMAT_CHOICES, default=None)
     parser.add_argument("--probe-first", dest="probe_first", action="store_true", default=True)
@@ -410,6 +424,14 @@ def run_guided(args: argparse.Namespace) -> int:
     certificate_path = args.certificate_path
     certificate_thumbprint = args.certificate_thumbprint
 
+    # The tools come before the prompts, so that a missing one never costs the operator the answers they typed.
+    doctor = build_doctor_report()
+    print(f"Machine: {doctor['system']['os']} {doctor['system']['machine']}")
+    if not args.skip_tool_check:
+        tool_rc = _ensure_local_tools(args, doctor.get("readiness") or {})
+        if tool_rc != 0:
+            return tool_rc
+
     if not args.non_interactive:
         tenant_id = tenant_id or _prompt("Tenant id or domain")
         tenant_name = tenant_name or _prompt("Tenant label", default=_default_tenant_name(tenant_id))
@@ -429,13 +451,6 @@ def run_guided(args: argparse.Namespace) -> int:
         return 2
     args.certificate_path = certificate_path
     args.certificate_thumbprint = certificate_thumbprint
-
-    doctor = build_doctor_report()
-    print(f"Machine: {doctor['system']['os']} {doctor['system']['machine']}")
-    if not args.skip_tool_check:
-        tool_rc = _ensure_local_tools(args, doctor.get("readiness") or {})
-        if tool_rc != 0:
-            return tool_rc
 
     argv = [
         "--tenant-name",
@@ -486,22 +501,36 @@ def run_guided(args: argparse.Namespace) -> int:
     folder = written[0] if len(written) == 1 else None
     report_path: str | None = None
     report_error: str | None = None
+    report_failed = False
     if args.report_format and rc in (0, 1):  # 1 is a partial run: it still wrote a bundle
         from .reporting import render_report
 
         if folder is not None:
-            result = render_report(run_dir=str(folder), format_name=args.report_format, profile=PROFILE_LOCAL)
-            written_to = result.get("output_path") if isinstance(result, dict) else None
-            if written_to:
-                report_path = str(written_to)
+            try:
+                result = render_report(run_dir=str(folder), format_name=args.report_format, profile=PROFILE_LOCAL)
+            except Exception as exc:  # noqa: BLE001 - the audit is saved; its outcome is shown whatever the report does
+                report_failed = True
+                report_error = f"{_report_failure(exc)}; guided-run exits with status 2"
             else:
-                report_error = "the renderer returned no file name"
+                written_to = result.get("output_path") if isinstance(result, dict) else None
+                if written_to:
+                    report_path = str(written_to)
+                else:
+                    report_error = "the renderer returned no file name"
     print("\n".join(_closing_block(
         rc=rc, duration=duration, renderer=renderer, folder=folder, out_dir=out_dir,
         report_format=args.report_format, report_path=report_path, report_error=report_error,
         ambiguous=len(written) > 1 or (len(written) == 0 and rc in (0, 1)),
     )))
-    return rc
+    return 2 if report_failed else rc
+
+
+def _report_failure(exc: Exception) -> str:
+    """Why the report could not be written, in one masked line; an unexpected error is named by its type only."""
+    text = ""
+    if isinstance(exc, (OSError, ValueError)):
+        text = getattr(exc, "strerror", None) or str(exc)
+    return redact_output(_one_line(text)) or type(exc).__name__
 
 
 def _interrupted(renderer: ProgressRenderer) -> ProgressRenderer:

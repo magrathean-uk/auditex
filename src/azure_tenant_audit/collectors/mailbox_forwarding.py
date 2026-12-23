@@ -52,6 +52,7 @@ class MailboxForwardingCollector(Collector):
     required_permissions = [
         "User.Read.All",
         "MailboxSettings.Read",
+        "Directory.Read.All",
     ]
     # Folder metadata for inbox-rule move targets (R006); without it those rules read unknown, never clean.
     optional_permissions = ["Mail.ReadBasic.All"]

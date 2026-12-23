@@ -39,6 +39,8 @@ def collector_gap_reason(collector: str, error_class: Any, error: Any = None, *,
             return _COLLECTOR_FAILURE_REASON_TEXT["license_required"]
         if error_class in {"command_not_found", "module_not_found", "toolchain_unavailable"}:
             return _COLLECTOR_FAILURE_REASON_TEXT[error_class]
+        if error_class == "insufficient_permissions":  # only its one Graph read, the initial domain, gives this class
+            return _COLLECTOR_FAILURE_REASON_TEXT["exchange_initial_domain_refused"]
         return _COLLECTOR_FAILURE_REASON_TEXT["exchange_policy_failed"]
     if collector in DNS_POSTURE_COLLECTORS and error_class == "dns_resolver_error":
         origin = doh_resolver_display(doh_endpoint)
@@ -115,6 +117,10 @@ _COLLECTOR_FAILURE_REASON_TEXT = {
         ("command_not_found", "module_not_found", "toolchain_unavailable"),
         "Not assessed: Exchange Online PowerShell is unavailable (pwsh, ExchangeOnlineManagement "
         "or the required cmdlet is missing). Install the tooling and rerun the selected collector.",
+    ),
+    "exchange_initial_domain_refused": (
+        "Not assessed: Microsoft Graph refused to name the tenant's initial domain, without which no Exchange Online "
+        "session opens. Grant the reader app Directory.Read.All with admin consent and rerun exchange_policy."
     ),
     "exchange_policy_failed": (
         "Not assessed: the Exchange Online policy read or session failed. Check Exchange.ManageAsApp "

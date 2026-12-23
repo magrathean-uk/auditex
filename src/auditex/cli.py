@@ -343,7 +343,8 @@ def _build_probe_parser() -> argparse.ArgumentParser:
     live.add_argument("--auditor-profile", default="global-reader", help="Audit profile for escalation guidance.", choices=profile_choices())
     live.add_argument("--mode", default="app", choices=_probe_mode_choices(),
                       help="app probes the tenant as the reader app with its certificate; response is lab only.")
-    live.add_argument("--surface", default="all", help="Surface family to probe, or comma-separated list.")
+    live.add_argument("--surface", default="all", help=(
+        "Surface to probe, or comma-separated list; 'all' leaves out windows365, which needs CloudPC.Read.All."))
     live.add_argument("--out", default="outputs/probes", help="Base output directory.")
     live.add_argument("--run-name", default=None, help="Optional probe run name.")
     live.add_argument("--since", default=None, help="Optional ISO8601 lower bound for time-windowed surfaces.")

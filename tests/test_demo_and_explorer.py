@@ -36,7 +36,10 @@ def test_demo_walkthrough_runs_offline_end_to_end(tmp_path: Path) -> None:
     assert "No Microsoft 365 tenant is contacted" in output
     for heading in ("Plan read-only access", "Collect evidence", "Read the risk summary", "Open one finding", "attack path", "checksum-verified"):
         assert heading in output
-    assert "with write access" in output and "(0 with write access)" in output
+    assert "(0 with write access)" in output
+    flat = " ".join(output.split())
+    for api in ("Office 365 Exchange Online", "Microsoft Exchange Online Protection"):
+        assert f"Exchange.ManageAsApp on {api} (write-capable, used only for reading)" in flat
     assert "Edit one line of handoff.md, verify again: INVALID (checksum_mismatch)" in output
     assert "Restore the file, verify again: valid" in output
     assert (out_dir / "explorer.html").is_file()
@@ -437,7 +440,9 @@ def test_demo_shows_examples_as_examples_and_qualifies_missing_coverage(tmp_path
 
     assert "Examples only: replace each <placeholder>" in text
     assert "first mapping, examples of where it lands, not a compliance result" in " ".join(text.split())
-    assert re.search(r"Coverage: (\d+ gap\(s\) before, \d+ after\.|no gaps recorded in either run\.|not recorded)", text)
+    # Both bundled runs are complete, so the fix is not shown with a doubt about its coverage.
+    assert "Coverage: no gaps recorded in either run." in text
+    assert re.search(r"(\d+) proof rows for (\d+) findings: \1 supported\.", text)
 
 
 def test_demo_before_after_coverage_is_not_read_as_zero_when_unrecorded() -> None:
@@ -459,9 +464,9 @@ def test_demo_proof_line_separates_mixed_proof_accepted_risk_and_missing_rows() 
     ]}
     stream = io.StringIO()
     _step_evidence(_console(100, stream), Path("."), pack, findings)
-    text = stream.getvalue()
+    text = " ".join(stream.getvalue().split())
 
-    assert "1 partially supported, 2 supported, 1 unsupported, 1 with no proof row" in text
+    assert "4 proof rows for 5 findings: 1 partially supported, 2 supported, 1 unsupported, 1 with no proof row" in text
     assert "1 are accepted risk" in text and "not proof they are safe" in text
 
 

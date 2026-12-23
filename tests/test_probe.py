@@ -371,7 +371,11 @@ def test_probe_dns_accepted_domain_handoff(tmp_path: Path, monkeypatch) -> None:
 def test_app_probe_all_includes_default_workloads_and_only_app_and_response_modes_exist():
     from azure_tenant_audit.probe import _resolve_requested_surfaces, probe_mode_choices
 
-    assert {"exchange_policy", "dns_posture"} <= set(_resolve_requested_surfaces("all", "app"))
+    default = _resolve_requested_surfaces("all", "app")
+    assert {"exchange_policy", "dns_posture"} <= set(default)
+    # No guide asks for the permission of the Windows 365 reads, so they are made only when named.
+    assert "windows365" not in default and "windows365" not in _resolve_requested_surfaces("", "app")
+    assert _resolve_requested_surfaces("all,windows365,identity", "app") == [*default, "windows365"]
     assert probe_mode_choices() == ("app", "response")
 
 
@@ -430,6 +434,24 @@ def test_exchange_readiness_advice(monkeypatch, module, powershell, advice):
     command = commands[0][-1]
     assert 'Sort-Object Version -Descending' in command
     assert 'Install-Module' not in command and 'Update-Module' not in command
+
+
+@pytest.mark.parametrize('stdout', ['', 'null', 'A profile banner', 'banner\n{"Name": null}', '[]', '{"Version": "3.10.1"}'])
+def test_an_unreadable_module_answer_is_never_an_installed_module(monkeypatch, stdout):
+    from types import SimpleNamespace
+
+    from auditex import auth_runtime
+    from azure_tenant_audit import probe
+
+    monkeypatch.setattr(probe.shutil, 'which', lambda _: '/usr/bin/pwsh')
+    monkeypatch.setattr(probe, '_subprocess_probe', lambda command: (0, stdout, ''))
+    row = probe._probe_toolchain_statuses()[1]
+    monkeypatch.setattr(auth_runtime.subprocess, 'run',
+                        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=stdout, stderr=''))
+    doctor = auth_runtime.exchange_module_status()
+    for answer in (row, doctor):
+        assert (answer['status'], answer['error_class']) == ('blocked', 'toolchain_unavailable')
+        assert answer['error'] == probe.EXCHANGE_ANSWER_UNREADABLE
 
 
 def test_exchange_readiness_without_pwsh(monkeypatch):

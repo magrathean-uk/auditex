@@ -25,7 +25,9 @@ permission and the Global Reader role are in [Reader app permissions](reader-app
 `Exchange.ManageAsApp` is a write-capable-named permission used read-only. Its blast radius is
 tenant-wide Exchange policy visibility under Global Reader: read-only Get-* cmdlets
 only; no mutating cmdlet is issued. A write-capable scope does not authorise tenant
-writes. No additional Graph permission is introduced by these defaults.
+writes. Opening the session needs the tenant's initial domain, one Microsoft Graph read (`GET /domains`) with
+`Directory.Read.All`, which the default grant already holds. If that read is refused, no Exchange session opens and the
+coverage row `initialDomain` names the missing permission.
 
 Alert and DLP policies are read in a Security & Compliance (IPPS) session: a token
 minted silently from the certificate for Microsoft Exchange Online Protection is passed to
@@ -66,7 +68,7 @@ Add the usual tenant/auth/output arguments. These flags also work on
 The guided `app-audit` flow keeps both default policy collectors and honours an explicitly
 named or profile-selected `exchange` collector. Guided flows add no Exchange exclusion of their own.
 Generated setup plans carry the permissions, tooling and collection notices of their command.
-Generated probes name their surfaces and leave out `windows365`, whose permission the guide does not ask for; add it to
+Probes, generated ones included, leave out `windows365`, whose permission no guide asks for; add it to
 `--surface` yourself after granting `CloudPC.Read.All`.
 
 Real Exchange/DNS failures leave dependent policies **not assessed**, with a clear
@@ -77,7 +79,8 @@ failures retain their non-zero exit behaviour. Missing tooling, consent and real
 Exchange session failures retain the tooling or app-consent remediation.
 The CLI writes a collector-only notice to stderr and records it as `partial_workload_notice` in the summary.
 
-`auditex probe live --surface all` includes Exchange policy and DNS posture.
+`auditex probe live --surface all` includes Exchange policy and DNS posture and leaves out `windows365`
+(`--surface all,windows365` adds it).
 The standalone probe prints the Exchange session and DNS resolver notices
 before its reads (it takes the resolver from `AUDITEX_DOH_ENDPOINT`); use `--surface` to limit probe surfaces.
 `--probe-first` defers these two collectors to the collection phase, so it does not
@@ -197,8 +200,9 @@ other sovereign clouds, whose Graph is elsewhere, are not supported. A certifica
 thumbprint is not on the reader app, or the tenant ID is wrong) stops the run before collection with exit status 2 and
 "A certificate app token could not be acquired. Check that the thumbprint is on the reader app registration and the
 tenant ID is right." An explicit `--permission-hints` file that does not exist stops `auditex run`,
-`azure-tenant-audit` and `auditex probe live` with exit status 2 (the probe before it writes any folder): "The
---permission-hints file was not found: <path>".
+`azure-tenant-audit`, `auditex setup-guide` and `auditex probe live` with exit status 2 (the probe before it writes any folder): "The
+--permission-hints file was not found: <path>". So does one that is not valid JSON or has no `collector_permissions`
+object: "The --permission-hints file cannot be used: <path>: <reason>".
 
 `auditex guided-run --flow app-audit` takes the same four options. `--mode app` on `auditex setup-guide m365` is accepted
 for old scripts and changes nothing. The Teams admin policies (`teams_policy`, selected by the `global-reader` profile and

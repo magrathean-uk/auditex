@@ -4,7 +4,7 @@ The exact list of what the reader app needs (API permissions, role, certificate,
 
 See [default Exchange and public DNS collection](setup-guide.md#default-exchange-and-public-dns-collection) for app-mode selection, external requests, deselection and failure semantics.
 
-`Exchange.ManageAsApp` is an Office 365 Exchange Online application permission, not Graph. It is write-capable-named and used read-only: read-only Get-* cmdlets only; no mutating cmdlet is issued; the Exchange.ManageAsApp role assignment gives Global Reader only. Its blast radius is tenant-wide Exchange policy visibility under that reader role. Install `pwsh` and `ExchangeOnlineManagement`, grant tenant admin consent to this Exchange permission and assign Global Reader to the service principal before app-mode collection. A write-capable scope does not authorise tenant writes.
+`Exchange.ManageAsApp` is an application permission of two Exchange APIs, Office 365 Exchange Online and Microsoft Exchange Online Protection, not of Graph; the reader app needs it on both, each with its own admin consent. It is write-capable-named and used read-only: read-only Get-* cmdlets only; no mutating cmdlet is issued; the Exchange.ManageAsApp role assignment gives Global Reader only. Its blast radius is tenant-wide Exchange policy visibility under that reader role. Install `pwsh` and `ExchangeOnlineManagement`, grant tenant admin consent to both and assign Global Reader to the service principal before app-mode collection. A write-capable scope does not authorise tenant writes.
 
 This guide tells a tenant administrator what access Auditex needs and why. Auditex is audit-only: requested access is for evidence collection and report generation, not production fixes.
 
@@ -15,7 +15,7 @@ auditex setup-guide m365 --auditor-profile global-reader --collector-preset full
 auditex setup-guide google --auth domain-delegation --collector-preset everything --format md
 ```
 
-Use the generated plan as the admin request. It includes selected collectors, required scopes or Graph permissions, setup steps, verification commands, and read-only assertions.
+Use the generated plan as the admin request. It includes selected collectors, required scopes or Graph permissions, for Microsoft 365 the Exchange permissions with their API names and the one directory role (Global Reader), setup steps, verification commands, and read-only assertions.
 
 ## Microsoft 365 Access Models
 

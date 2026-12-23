@@ -44,6 +44,33 @@ def test_r123_engine_missing_explicit_permission_hints_is_an_error(tmp_path) -> 
         load_permission_hints(tmp_path / "collector-permision.json")
 
 
+def test_a_damaged_explicit_permission_hints_file_is_an_error_and_never_read_as_empty(tmp_path, capsys) -> None:  # noqa: ANN001
+    import pytest
+
+    from auditex.setup_guide import build_m365_setup_guide
+    from azure_tenant_audit.diagnostics import load_permission_hints
+    from azure_tenant_audit.probe import ProbeConfig, run_live_probe
+
+    hints = tmp_path / "hints.json"
+    for text, reason in (
+        ('{"collector_permissions": {"identity": }', "not valid JSON"),
+        ("[]", 'no "collector_permissions" object'),
+        ('{"collector_permision": {}}', 'no "collector_permissions" object'),
+        ('{"collector_permissions": ["identity"]}', 'no "collector_permissions" object'),
+        ('{"collector_permissions": {"identity": ["Directory.Read.All"]}}', "not an object"),
+    ):
+        hints.write_text(text, encoding="utf-8")
+        for load in (load_permission_hints, lambda path: build_m365_setup_guide(permission_hints_path=path)):
+            with pytest.raises(ValueError, match="--permission-hints file cannot be used") as raised:
+                load(hints)
+            assert reason in str(raised.value)
+    out = tmp_path / "out"
+    assert run_live_probe(ProbeConfig(tenant_name="acme", output_dir=out, tenant_id="contoso.onmicrosoft.com",
+                                      client_id="app-id", permission_hints_path=hints)) == 2
+    assert "--permission-hints file cannot be used" in capsys.readouterr().err
+    assert not out.exists() or not any(out.iterdir())
+
+
 def test_r123_engine_run_with_a_missing_permission_hints_file_exits_2(monkeypatch, tmp_path, caplog) -> None:  # noqa: ANN001
     from support import FAKE_CERTIFICATE_ARGS, use_fake_certificate
 

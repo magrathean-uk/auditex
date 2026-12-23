@@ -2,7 +2,7 @@
 
 Focused audit for Intune devices, compliance, and configuration.
 
-- Role hints in the runtime: Intune Reader, Global Reader
+- Role hints in the runtime: Global Reader
 - Default collectors: `intune`, `intune_depth`.
 - Audit planes: inventory, full.
 
