@@ -182,6 +182,9 @@ def _announce_written_report(command: str, result: object, *, profile: str, form
     meaning = ("local profile: unmasked, for the operator only, not for sharing" if profile == PROFILE_LOCAL
                else "shareable profile: identifiers masked; check it before it leaves your hands")
     print(f"auditex {command}: wrote {format_name} to {path or 'the output file'} ({meaning}).", file=sys.stderr)
+    integrity = result.get("integrity")
+    if isinstance(integrity, dict) and integrity.get("status") in {"mismatch", "invalid"}:
+        print(f"auditex {command}: warning: the run folder fails its integrity check: {integrity.get('summary')}", file=sys.stderr)
     sections = result.get("sections")
     if format_name == "csv" and isinstance(sections, list) and "findings" not in sections:
         print(f"auditex {command}: this CSV holds action plan rows, not findings (the findings section was not "
@@ -238,6 +241,7 @@ def verify_customer_pack(
     *,
     expect_manifest_sha256: str | None = None,
     expect_checksums_sha256: str | None = None,
+    expect_pack_manifest_sha256: str | None = None,
 ) -> dict[str, object]:
     from .reporting import verify_enterprise_handoff_pack
 
@@ -245,6 +249,7 @@ def verify_customer_pack(
         pack_dir,
         expect_manifest_sha256=expect_manifest_sha256,
         expect_checksums_sha256=expect_checksums_sha256,
+        expect_pack_manifest_sha256=expect_pack_manifest_sha256,
     )
 
 
@@ -343,7 +348,8 @@ def _build_probe_parser() -> argparse.ArgumentParser:
     live.add_argument("--auditor-profile", default="global-reader", help="Audit profile for escalation guidance.", choices=profile_choices())
     live.add_argument("--mode", default="app", choices=_probe_mode_choices(),
                       help="app probes the tenant as the reader app with its certificate; response is lab only.")
-    live.add_argument("--surface", default="all", help="Surface family to probe, or comma-separated list.")
+    live.add_argument("--surface", default="all", help=(
+        "Surface to probe, or comma-separated list; 'all' leaves out windows365, which needs CloudPC.Read.All."))
     live.add_argument("--out", default="outputs/probes", help="Base output directory.")
     live.add_argument("--run-name", default=None, help="Optional probe run name.")
     live.add_argument("--since", default=None, help="Optional ISO8601 lower bound for time-windowed surfaces.")
@@ -412,7 +418,8 @@ def _add_google_selection_args(parser: argparse.ArgumentParser) -> None:
             "A list cut by this limit is recorded as a coverage gap and the run is partial."
         ),
     )
-    parser.add_argument("--page-size", type=_google_page_size, default=100)
+    parser.add_argument("--page-size", type=_google_page_size, default=None,
+                        help="Rows asked for in one page (default: the most each Google list takes).")
     parser.add_argument("--since", default=None)
     parser.add_argument("--until", default=None)
 
@@ -425,6 +432,16 @@ def _google_page_size(value: str) -> int:
     if size < 1:
         raise argparse.ArgumentTypeError("page size must be at least 1")
     return size
+
+
+def _google_user_limit(value: str) -> int:
+    try:
+        limit = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number") from exc
+    if limit < 1:
+        raise argparse.ArgumentTypeError("the user limit must be at least 1")
+    return limit
 
 
 def _add_google_run_args(parser: argparse.ArgumentParser, *, offline: bool = True) -> None:
@@ -500,6 +517,9 @@ def _build_google_parser() -> argparse.ArgumentParser:
     run.add_argument("--doh-endpoint", default=None, metavar="URL", help=(
         "DNS-over-HTTPS resolver for google_dns_posture, a plain https:// URL "
         "(else AUDITEX_DOH_ENDPOINT, else https://cloudflare-dns.com/dns-query)."))
+    run.add_argument("--oauth-user-limit", type=_google_user_limit, default=None, metavar="N", help=(
+        "Read the OAuth grants of at most N users, administrators and active users first (default 20000). The read "
+        "takes one call per user; users left out are recorded as a coverage gap. --top does not change this limit."))
     run.add_argument("--as-of", type=parse_as_of, default=None, metavar="YYYY-MM-DD", help=AS_OF_HELP)
     return parser
 
@@ -520,7 +540,8 @@ def _google_config_from_args(args: argparse.Namespace) -> GoogleRunConfig:
         collectors=getattr(args, "collectors", None),
         exclude=getattr(args, "exclude", None),
         top=getattr(args, "top", None),
-        page_size=getattr(args, "page_size", 100),
+        page_size=getattr(args, "page_size", None),
+        oauth_user_limit=getattr(args, "oauth_user_limit", None),
         since=getattr(args, "since", None),
         until=getattr(args, "until", None),
         offline=getattr(args, "offline", False),
@@ -697,6 +718,11 @@ def _build_report_parser() -> argparse.ArgumentParser:
         "--expect-checksums-sha256",
         default=None,
         help="SHA-256 of the pack's checksums.sha256, received separately.",
+    )
+    verify_pack.add_argument(
+        "--expect-pack-manifest-sha256",
+        default=None,
+        help="SHA-256 of the pack's pack-manifest.json, received separately.",
     )
     explorer = subparsers.add_parser(
         "explorer", allow_abbrev=False,
@@ -967,7 +993,7 @@ def _notice(text: str) -> None:
 def _explain_run(run_dir: str, model: str, *, assess_first: bool) -> int:
     """Write the local answer into a finished run and print it; 2 when the run cannot be answered."""
     from .answer_digest import DigestError
-    from .local_answer import LocalAnswerError, explain_run
+    from .local_answer import AnswerNotSavedError, LocalAnswerError, explain_run
 
     try:
         if assess_first or not (Path(run_dir) / "model_assessment.json").exists():
@@ -976,6 +1002,10 @@ def _explain_run(run_dir: str, model: str, *, assess_first: bool) -> int:
 
             assess_run(run_dir)
         answer = explain_run(run_dir, model, notice=_notice, progress=_notice)
+    except AnswerNotSavedError as exc:
+        print(exc.answer["text"], end="")
+        _notice(f"auditex explain: {exc}")
+        return 2
     except (DigestError, LocalAnswerError, OSError, ValueError, TypeError) as exc:
         _notice(f"auditex explain: {exc}")
         return 2
@@ -1482,10 +1512,20 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             return 0
         if args.report_command == "verify-pack":
+            from azure_tenant_audit.bundle_integrity import normalize_digest
+
+            for name in ("expect_manifest_sha256", "expect_checksums_sha256", "expect_pack_manifest_sha256"):
+                if getattr(args, name) is not None:  # an empty value is a digest that did not arrive, not "none given"
+                    try:
+                        normalize_digest(getattr(args, name))
+                    except ValueError:
+                        parser.error_prevalidated(
+                            f"--{name.replace('_', '-')}: expected a 64-character hexadecimal digest")
             result = verify_customer_pack(
                 args.pack_dir,
                 expect_manifest_sha256=args.expect_manifest_sha256,
                 expect_checksums_sha256=args.expect_checksums_sha256,
+                expect_pack_manifest_sha256=args.expect_pack_manifest_sha256,
             )
             print(json.dumps(result, indent=2))
             return 0 if result.get("valid") else 1

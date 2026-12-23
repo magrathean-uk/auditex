@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import run as run_core
+from .adapters.powershell_graph import child_environment
 from .auth_runtime import (
     build_auth_context_payload as _build_auth_context_payload,
 )
@@ -35,7 +36,7 @@ from .collectors import REGISTRY
 from .collectors.base import run_graph_endpoints
 from .config import AUTH_MODE, CERTIFICATE_WAY, AuthConfig
 from .data_handling import collector_activity_notices
-from .diagnostics import PermissionHintsNotFoundError
+from .diagnostics import PermissionHintsError
 from .diagnostics import build_diagnostics as _build_diagnostics
 from .diagnostics import load_permission_hints as _load_permission_hints
 from .findings import build_findings
@@ -103,8 +104,30 @@ def _resolve_requested_surfaces(surface: str, mode: str) -> list[str]:
     if not requested or "all" in requested:
         if mode == "response":
             return ["response", "toolchain"]
-        return [*DEFAULT_COLLECTOR_SURFACES, *(["exchange_policy", "dns_posture"] if mode == "app" else []), "windows365"]
+        # windows365 is probed only by name: it needs CloudPC.Read.All, which no guide asks a customer to grant.
+        surfaces = [*DEFAULT_COLLECTOR_SURFACES, *(["exchange_policy", "dns_posture"] if mode == "app" else [])]
+        return [*surfaces, *(name for name in dict.fromkeys(requested) if name != "all" and name not in surfaces)]
     return requested
+
+
+def _unknown_surfaces(surface: str, mode: str) -> tuple[list[str], list[str]]:
+    """The names in ``--surface`` this mode does not probe, and the names it does."""
+    available = ["response", "toolchain", "exchange"] if mode == "response" else [*REGISTRY, "windows365"]
+    requested = {item.strip() for item in (surface or "all").split(",") if item.strip()}
+    return sorted(requested - {"all", *available}), available
+
+
+def _tool_summary_row(row: dict[str, Any]) -> dict[str, Any]:
+    """A toolchain or guard check in the run summary, in the status words of a collector: the surface scores know no other."""
+    summary = {
+        "name": row["name"],
+        "status": "ok" if row["status"] == "supported" else "failed",
+        "item_count": row["item_count"],
+        "message": row["message"],
+    }
+    if row.get("error_class"):
+        summary["error_class"] = row["error_class"]
+    return summary
 
 
 def _toolchain_for_row(row: dict[str, Any]) -> str:
@@ -144,7 +167,8 @@ def _subprocess_probe(command: list[str], *, timeout: int = 120) -> tuple[int | 
     """Return code, stdout and stderr; the code is None when the command ran past ``timeout`` (a slow pwsh start or a
     stuck module path), so the caller records a blocked row instead of the probe dying mid-run."""
     try:
-        completed = subprocess.run(command, text=True, capture_output=True, check=False, timeout=timeout)
+        completed = subprocess.run(command, text=True, capture_output=True, check=False, timeout=timeout,
+                                   env=child_environment())
     except subprocess.TimeoutExpired:
         return None, "", f"command_timeout:{timeout}s"
     return completed.returncode, completed.stdout, completed.stderr
@@ -248,6 +272,19 @@ def exchange_version_advice(module_version: object, powershell_version: object, 
     return "current", "ExchangeOnlineManagement and PowerShell versions meet the current readiness advice."
 
 
+EXCHANGE_ANSWER_UNREADABLE = "PowerShell's answer about the ExchangeOnlineManagement module could not be read."
+
+
+def exchange_module_name(stdout: str) -> str | None:
+    """The module name in the answer to EXCHANGE_METADATA_COMMAND; None when it names none or cannot be read."""
+    try:
+        payload = json.loads(stdout)
+    except (ValueError, TypeError):
+        return None
+    name = payload.get("Name") if isinstance(payload, dict) else None
+    return name if isinstance(name, str) and name else None
+
+
 def exchange_metadata(stdout: str) -> dict[str, Any]:
     try:
         payload = json.loads(stdout)
@@ -291,7 +328,8 @@ def _probe_toolchain_statuses(
         ]
         code, stdout, stderr = _subprocess_probe(module_command)
         metadata = exchange_metadata(stdout)
-        if code == 0 and stdout.strip() and stdout.strip() != "null" and metadata["advice"] != "absent":
+        unreadable = code == 0 and metadata["advice"] != "absent"
+        if code == 0 and exchange_module_name(stdout):
             results.append(
                 _toolchain_row(
                     name="exchange_online_module",
@@ -310,8 +348,10 @@ def _probe_toolchain_statuses(
                     status="blocked",
                     message="ExchangeOnlineManagement module is not available.",
                     command=" ".join([Path(pwsh_exe).name, *module_command[1:]]),
-                    error_class="command_timeout" if code is None else "module_not_found",
-                    error=_module_lookup_error((stderr or stdout).strip()) or f"return_code:{code}",
+                    error_class="command_timeout" if code is None else "toolchain_unavailable" if unreadable
+                    else "module_not_found",
+                    error=EXCHANGE_ANSWER_UNREADABLE if unreadable
+                    else _module_lookup_error((stderr or stdout).strip()) or f"return_code:{code}",
                     details=metadata,
                 )
             )
@@ -553,11 +593,18 @@ def run_live_probe(cfg: ProbeConfig) -> int:
     except ValueError as exc:
         print(f"auditex probe: {exc}", file=sys.stderr)
         return 2
-    # A mistyped explicit --permission-hints stops the probe before its run folder exists (the shipped default
-    # still falls back silently).
+    # A mistyped surface would read nothing and still end as a successful probe.
+    unknown, available = _unknown_surfaces(cfg.surface, cfg.mode)
+    if unknown:
+        print(
+            f"auditex probe: unknown name in --surface: {', '.join(unknown)}. Available: all, {', '.join(available)}.",
+            file=sys.stderr,
+        )
+        return 2
+    # A missing or damaged explicit --permission-hints file stops the probe before its run folder exists.
     try:
         permission_hints = _load_permission_hints(cfg.permission_hints_path)
-    except PermissionHintsNotFoundError as exc:
+    except PermissionHintsError as exc:
         print(f"auditex probe: {exc}", file=sys.stderr)
         return 2
     certificate, certificate_blocker = _probe_certificate(cfg) if cfg.mode == "app" else (None, None)
@@ -613,14 +660,7 @@ def run_live_probe(cfg: ProbeConfig) -> int:
                 "message": f"Audit profile '{cfg.auditor_profile}' is not allowed to run response probes.",
             }
             capability_matrix.append(profile_row)
-            writer.write_summary(
-                {
-                    "name": profile_row["name"],
-                    "status": profile_row["status"],
-                    "item_count": profile_row["item_count"],
-                    "message": profile_row["message"],
-                }
-            )
+            writer.write_summary(_tool_summary_row(profile_row))
             blockers.append(
                 {
                     "collector": "response",
@@ -637,14 +677,7 @@ def run_live_probe(cfg: ProbeConfig) -> int:
             guard_row, guard_blockers = _lab_guard_probe(cfg)
             lab_guard_state = "allowed" if not guard_blockers else "disabled" if not cfg.allow_lab_response else "blocked"
             capability_matrix.append(guard_row)
-            writer.write_summary(
-                {
-                    "name": guard_row["name"],
-                    "status": guard_row["status"],
-                    "item_count": guard_row["item_count"],
-                    "message": guard_row["message"],
-                }
-            )
+            writer.write_summary(_tool_summary_row(guard_row))
             blockers.extend(guard_blockers)
             if not guard_blockers:
                 include_response_toolchains = any(
@@ -745,14 +778,7 @@ def run_live_probe(cfg: ProbeConfig) -> int:
         blockers.extend(_toolchain_blockers(toolchain_rows, response=False))
 
     for row in toolchain_rows:
-        writer.write_summary(
-            {
-                "name": row["name"],
-                "status": row["status"],
-                "item_count": row["item_count"],
-                "message": row["message"],
-            }
-        )
+        writer.write_summary(_tool_summary_row(row))
 
     claims = (auth_context_payload or {}).get("token_claims") or {}
     observed_permissions = sorted(set(claims.get("delegated_scopes", []) + claims.get("app_roles", [])))

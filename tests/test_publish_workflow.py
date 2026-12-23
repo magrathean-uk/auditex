@@ -30,7 +30,7 @@ def _run_bodies() -> list[str]:
 
 def test_every_action_is_pinned_to_a_full_commit_sha() -> None:
     uses = [line.strip() for line in LINES if re.match(r"^\s*(?:- )?uses: ", line)]
-    assert len(uses) == 8, uses
+    assert len(uses) == 10, uses
     for line in uses:
         assert re.fullmatch(r"(?:- )?uses: [\w.-]+/[\w.-]+@[0-9a-f]{40} # v\d+(?:\.\d+)*", line), line
 
@@ -54,19 +54,23 @@ def test_permissions_start_empty_and_each_job_asks_only_for_what_it_uses() -> No
     granted = {}
     for job in jobs:
         name = job.split(":", 1)[0].strip()
+        if "\n    permissions: {}\n" in job:
+            granted[name] = {}
+            continue
         block = job.split("    permissions:\n", 1)[1]
         granted[name] = {m.group(1): m.group(2) for m in re.finditer(r"^      ([a-z-]+): (\w+)", block, re.M)
                          if not m.group(1).startswith(("name", "url"))}
     assert granted == {
         "gate": {"id-token": "write"},
         "build": {"contents": "read", "id-token": "write", "attestations": "write"},
+        "install": {},
         "publish": {"id-token": "write"},
     }
 
 
 def test_it_publishes_through_trusted_publishing_only_after_the_gate() -> None:
     assert "secrets." not in WORKFLOW and "password:" not in WORKFLOW
-    assert WORKFLOW.count("if: needs.gate.outputs.ready == 'true'") == 2
+    assert WORKFLOW.count("if: needs.gate.outputs.ready == 'true'") == 3
     assert "https://pypi.org/_/oidc/mint-token" in WORKFLOW
     assert "invalid-publisher" in WORKFLOW
     publish = WORKFLOW.split("\n  publish:\n", 1)[1]
@@ -86,6 +90,28 @@ def test_it_builds_with_make_dist_checks_reproducibility_and_attests_the_sboms()
     assert "subject-checksums: dist/SHA256SUMS" in build
     assert build.count("actions/attest-sbom@") == 2 and build.count(".cdx.json") == 2
     assert "is not an annotated tag" in build and "is not on main" in build
+
+
+def test_nothing_is_uploaded_before_the_wheel_ran_on_both_ends_of_the_python_range() -> None:
+    install, publish = WORKFLOW.split("\n  install:\n", 1)[1].split("\n  publish:\n", 1)
+    assert "    needs: [gate, build]\n" in install and "    needs: [gate, build, install]\n" in publish
+    assert 'python: ["3.11", "3.15"]' in install
+    assert "--only-binary :all: dist/auditex-*.whl" in install
+    for command in ("doctor --json", "run --offline", "demo --no-pause"):
+        assert f'"${{RUNNER_TEMP}}/venv/bin/auditex" {command}' in install, command
+    assert "continue-on-error" not in install
+
+
+def test_both_workflows_use_the_same_pinned_actions_and_dependabot_watches_them() -> None:
+    pins: dict[str, set[str]] = {}
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for action, pin in re.findall(r"uses: ([\w./-]+)@(\S+ # \S+)", path.read_text(encoding="utf-8")):
+            pins.setdefault(action, set()).add(pin)
+    assert {"actions/checkout", "actions/setup-python", "actions/upload-artifact"} <= set(pins)
+    for action, found in pins.items():
+        assert len(found) == 1 and re.fullmatch(r"[0-9a-f]{40} # v\d+\.\d+\.\d+", *found), (action, found)
+    dependabot = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    assert '- package-ecosystem: "github-actions"\n    directories:\n      - "/"\n' in dependabot
 
 
 def test_it_makes_no_github_release_and_interpolates_nothing_into_scripts() -> None:

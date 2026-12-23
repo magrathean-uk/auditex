@@ -195,4 +195,4 @@ def test_other_tools_keep_operator_input_environment(
     assert result["returncode"] == 0
     assert expected_arg in observed["command"]
     assert all(observed["env"][name] == value for name, value in operator_inputs.items())
-    assert observed["stdin"] is None
+    assert observed["stdin"] == subprocess.DEVNULL  # the server's own input carries the client's next requests

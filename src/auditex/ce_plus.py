@@ -82,7 +82,8 @@ _ID_MAX_LENGTH = 128
 # (``output_redaction._D5_FIELD_NAMES``): a person with one of these names is still masked wherever it is a key.
 _KNOWN_RULE_REASONS = frozenset(
     """
-    admin_set_not_collected break_glass_accounts_not_identified break_glass_accounts_unresolved
+    accepted_domain_type_not_returned admin_set_not_collected
+    break_glass_accounts_not_identified break_glass_accounts_unresolved
     break_glass_exclusion_unverified compliance_policies_not_collected default_malware_policy_not_identified
     defender_state_not_collected device_configurations_not_collected device_configurations_not_read_in_full
     device_posture_not_collected dkim_state_not_returned_for_domain dmarc_pct_unreadable federation_allow_list_not_read
@@ -95,6 +96,7 @@ _KNOWN_RULE_REASONS = frozenset(
     sharepoint_settings_not_collected signal_not_collected signin_activity_unavailable site_permissions_not_read
     smtp_auth_setting_not_returned status_unreadable subject_scoped tenant_domains_unknown tls_rpt_not_collected
     transport_config_not_returned update_managed_by_other_means update_management_not_collected
+    update_ring_mode_not_returned update_ring_only_notifies
     """.split()
 )
 # Engine reasons of the form ``code:detail``. Only two details are kept, and only when they hold what the engine
@@ -117,6 +119,8 @@ _COUNTED_RULE_REASON = re.compile(
             *(f"defender_{field}_unknown_for_" for field in _DEFENDER_RULE_FIELDS.values()),
             "os_edition_dependent_for_",
             "defender_state_unavailable_for_",
+            "defender_state_out_of_date_for_",
+            "platform_unknown_for_",
         })
     )
     + ")[0-9]{1,9}_devices"

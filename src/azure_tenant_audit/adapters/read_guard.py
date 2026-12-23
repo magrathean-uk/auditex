@@ -15,8 +15,9 @@ Allowed:
   read-shaping pipeline cmdlets (``Select-Object``, ``Where-Object``, ``Sort-Object``,
   ``Measure-Object``, ``ConvertTo-Json`` and so on) or ``Search-UnifiedAuditLog``. Comments,
   backtick escapes, redirection, here-strings, static member access (``::``), the call operator
-  on anything but a script block, subexpressions inside double-quoted strings, and method calls
-  other than a few string helpers are refused, because each can hide or run another command.
+  on anything but a script block, subexpressions inside double-quoted strings, method calls
+  other than a few string helpers and a member name set apart from its dot are refused, because each
+  can hide or run another command. ``foreach`` is only the loop, never the ``ForEach-Object`` alias.
   ``CONTENT_CMDLET_DENY`` then refuses the ``Get-*`` cmdlets that return message, chat, event,
   attachment or file content (Microsoft Graph, Exchange, PnP and the local file system), with Graph
   pattern rules: any ``Get-Mg*Attachment*``, any ``Get-Mg*Content`` and one noun rule per REST content path
@@ -70,6 +71,8 @@ POWERSHELL_READ_COMMANDS = frozenset(
 )
 DSC_READ_COMMANDS = frozenset({"export-m365dscconfiguration"})
 POWERSHELL_LANGUAGE_WORDS = frozenset({"if", "elseif", "else", "foreach"})
+# What must follow each of them. After a pipe, or before anything else, PowerShell reads the word as a command name.
+_LANGUAGE_WORD_FOLLOWERS = {"if": "(", "elseif": "(", "else": "{", "foreach": "("}
 
 # Cmdlets that return message, chat, event, attachment or file content. The verb allow-list accepts
 # every ``Get-<noun>``, so these are refused by name, case-insensitively and after any module prefix
@@ -433,26 +436,47 @@ def _graph_property_parameter(word: str) -> bool:
 def _graph_property_values(tokens: list[_Token], index: int) -> tuple[list[str], bool]:
     """Property names given to the parameter at ``tokens[index]``, and whether any value is not a literal.
 
-    Handles ``-P a,b``, ``-P:a``, ``-P:'a'``, ``-P 'a'`` and ``-P @('a')``; a nested OData projection such as
-    ``items($expand=fields)`` yields every name in it. A variable value cannot be judged, so it is reported.
+    Handles ``-P a,b``, ``-P:a,b``, ``-P:'a'``, ``-P 'a'`` and ``-P @('a')``; a nested OData projection such as
+    ``items($expand=fields)`` yields every name in it. A variable, a double-quoted string that holds one, an
+    expression in brackets and a value put together from several parts cannot be judged, so they are reported.
     """
     values: list[str] = []
     unresolved = False
-    _, colon, inline = tokens[index].text.partition(":")
+    depth = 0
+    _, _, inline = tokens[index].text.partition(":")
     if inline:
         values.append(inline)
-    if not inline or not colon:
-        for token in tokens[index + 1 :]:
-            if token.kind == "word" and token.text.startswith("-"):
-                break
-            if token.kind == "op" and token.text not in {",", "@(", "(", ")"}:
-                break
-            if token.kind == "var":
+    previous = tokens[index]
+    value_before = bool(inline)
+    for token in tokens[index + 1 :]:
+        if token.kind == "op":
+            if token.text in {"@(", "("}:
+                depth += 1
+            elif token.text == ")":
+                if not depth:
+                    break
+                depth -= 1
+            elif token.text == "\n" and previous.text == ",":
+                continue  # the list goes on after a comma at the end of a line
+            elif token.text in {"{", "@{", "$(", "["} or (depth and token.text not in {",", ";", "\n"}):
                 unresolved = True
-            elif token.kind in {"word", "string"}:
-                values.append(token.text)
-            if colon and token.kind in {"word", "string", "var"} and not inline:
                 break
+            elif not depth and token.text != ",":
+                break
+            value_before = False
+        else:
+            if token.kind == "word" and not depth and token.text.startswith("-"):
+                break
+            if value_before and token.start == previous.end:
+                unresolved = True
+            if token.kind == "var" or (token.text.startswith('"') and "$" in token.text):
+                unresolved = True
+            elif depth and token.kind == "word":
+                unresolved = True  # a bare word in brackets is an operator or a command, never a name
+            else:
+                values.append(token.text)
+            value_before = True
+        previous = token
     names = [name.lower() for value in values for name in _PROPERTY_NAME.findall(value)]
     return names, unresolved
 
@@ -469,32 +493,59 @@ def _allowed_word(word: str, extra: frozenset[str]) -> bool:
     return bool(separator) and verb == POWERSHELL_READ_VERB and _NOUN.fullmatch(noun) is not None
 
 
+def _language_word_in_place(tokens: list[_Token], index: int) -> bool:
+    """Whether the language word at ``tokens[index]`` opens its statement: not after a pipe, and before its bracket."""
+    def text(step: int) -> str:
+        at = index + step
+        while 0 <= at < len(tokens) and tokens[at].text == "\n":
+            at += step
+        return tokens[at].text if 0 <= at < len(tokens) else ""
+
+    return text(-1) != "|" and text(1) == _LANGUAGE_WORD_FOLLOWERS[tokens[index].text.lower()]
+
+
+def _after_foreach_in(tokens: list[_Token], index: int) -> bool:
+    """Whether ``tokens[index]`` follows ``foreach ($name in``, where PowerShell runs a command as it does after a pipe."""
+    before = [token for token in tokens[:index] if token.text != "\n"][-4:]
+    return (len(before) == 4 and before[3].text.lower() == "in" and before[2].kind == "var" and before[1].text == "("
+            and before[0].text.lower() == "foreach")
+
+
 def _command_words(script: str, adapter: str, extra: frozenset[str]) -> list[str]:
     """Words at a command position; raises CommandRefused for the first one that is not a read."""
     tokens = _tokenize(script, adapter)
     commands: list[str] = []
     # Open brackets, innermost last: a word before '=' is a key only directly inside an @{ } hashtable literal.
     brackets: list[str] = []
+    # The command each open bracket level belongs to, outermost first: a command nested in an argument does not replace
+    # the one whose argument it is.
+    running = [""]
     for index, token in enumerate(tokens):
         previous = tokens[index - 1] if index else None
         following = tokens[index + 1] if index + 1 < len(tokens) else None
         if token.kind == "op" and token.text in _OPENERS:
             brackets.append(token.text)
+            running.append(running[-1])
         elif token.kind == "op" and token.text in _CLOSERS and brackets:
             brackets.pop()
+            running.pop()
         if token.kind == "op" and token.text == "(" and previous is not None:
             # A method call is a word containing "." glued to "("; only a few string helpers are reads.
             if previous.kind == "word" and "." in previous.text and previous.end == token.start:
                 method = previous.text.rsplit(".", 1)[1].lower()
                 if method not in POWERSHELL_READ_METHODS:
                     raise CommandRefused(f"method call .{method or '()'} is not a read", adapter=adapter)
-        current = commands[-1].lower().rsplit("\\", 1)[-1] if commands else ""
+        current = running[-1]
         if token.kind == "var" and token.text.startswith("@") and current.startswith(_GRAPH_PREFIX):
             # A splat can carry -ExpandProperty or -Property values the guard cannot see.
             raise CommandRefused("a splatted argument to a Graph cmdlet is not allowed", adapter=adapter)
         if token.kind != "word":
             continue
-        at_command = previous is None or (previous.kind == "op" and previous.text in _SEPARATORS)
+        if token.text.endswith("."):
+            # PowerShell allows white space after the dot, so the member named next would be judged as a plain word.
+            raise CommandRefused("a member name must follow its dot directly", adapter=adapter)
+        at_command = (previous is None or (previous.kind == "op" and previous.text in _SEPARATORS)
+                      or _after_foreach_in(tokens, index))
         if not at_command:
             if current.startswith(_GRAPH_PREFIX) and _graph_property_parameter(token.text):
                 names, unresolved = _graph_property_values(tokens, index)
@@ -514,8 +565,12 @@ def _command_words(script: str, adapter: str, extra: frozenset[str]) -> list[str
         # target is always a $variable, never a word.
         if not _allowed_word(token.text, extra):
             raise CommandRefused(f"{token.text} is not on the read allowlist", adapter=adapter)
-        if token.text.lower() not in POWERSHELL_LANGUAGE_WORDS and not _NUMBER.fullmatch(token.text):
-            commands.append(token.text)  # a bare number is an expression, not a cmdlet
+        if token.text.lower() in POWERSHELL_LANGUAGE_WORDS:
+            if not _language_word_in_place(tokens, index):
+                raise CommandRefused(f"{token.text} is not a statement here", adapter=adapter)
+        elif not _NUMBER.fullmatch(token.text):  # a bare number is an expression, not a cmdlet
+            commands.append(token.text)
+            running[-1] = token.text.lower().rsplit("\\", 1)[-1]
     return commands
 
 

@@ -329,7 +329,8 @@ def test_the_normalized_policy_keeps_platform_settings_and_assignments() -> None
 
 
 def _ring(ring_id: str, deferral: int | None = 3, paused: bool | None = False, **fields: Any) -> dict[str, Any]:
-    row = {"id": ring_id, "displayName": ring_id, "qualityUpdatesDeferralPeriodInDays": deferral, "qualityUpdatesPaused": paused, **fields}
+    row = {"id": ring_id, "displayName": ring_id, "qualityUpdatesDeferralPeriodInDays": deferral, "qualityUpdatesPaused": paused,
+           "automaticUpdateMode": "autoInstallAtMaintenanceTime", **fields}
     return {key: value for key, value in row.items() if value is not None}
 
 
@@ -445,6 +446,25 @@ def test_the_deferral_rule_is_not_assessed_without_an_assigned_ring_or_with_unre
     assert rule_inputs_gap("intune_depth.update_ring_deferral_excessive", unread) == "ring_settings_not_returned"
 
 
+def test_a_ring_that_only_notifies_the_user_is_a_finding_and_no_evidence_of_automatic_updates() -> None:
+    notify = _updates([_ring("r1", 0, automaticUpdateMode="notifyDownload")], _assignments(("r1", [ALL_DEVICES])))
+    (item,) = _by_rule(_findings(notify), "intune_depth.update_ring_deferral_excessive")
+    assert item["evidence"]["reasons"] == ["update_ring_only_notifies"] and "only notifies" in item["title"]
+    assert item["returned_value"]["automatic_update_mode"] == "notifyDownload"
+    assert rule_inputs_gap("intune_depth.update_ring_not_assigned", notify) == "update_ring_only_notifies"
+
+    # A deadline installs the update whatever the mode is.
+    forced = _updates([_ring("r1", 0, automaticUpdateMode="notifyDownload", deadlineForQualityUpdatesInDays=5)], _assignments(("r1", [ALL_DEVICES])))
+    assert not _by_rule(_findings(forced), "intune_depth.update_ring_deferral_excessive")
+    assert rule_inputs_gap("intune_depth.update_ring_not_assigned", forced) is None
+
+    for mode in (None, "userDefined"):
+        unknown = _updates([_ring("r1", 0, automaticUpdateMode=mode)], _assignments(("r1", [ALL_DEVICES])))
+        assert not _by_rule(_findings(unknown), "intune_depth.update_ring_deferral_excessive")
+        for rule in ("intune_depth.update_ring_not_assigned", "intune_depth.update_ring_deferral_excessive"):
+            assert rule_inputs_gap(rule, unknown) == "update_ring_mode_not_returned", (mode, rule)
+
+
 def test_quality_and_feature_update_profiles_are_recorded_with_their_assignments_and_api_version() -> None:
     snapshot = _updates(
         [_ring("r1")],
@@ -468,7 +488,7 @@ def test_quality_and_feature_update_profiles_are_recorded_with_their_assignments
 
 
 def _protection(*rows: dict[str, Any], **section: Any) -> dict[str, Any]:
-    states = [{"read_status": "ok", **row} for row in rows]
+    states = [{"read_status": "ok", "lastReportedDateTime": _ago(1), **row} for row in rows]
     return {"value": states, "collection_truncated": False, **section}
 
 
@@ -518,6 +538,55 @@ def test_a_field_missing_from_a_read_state_is_unknown_for_that_rule_only() -> No
     assert rule_inputs_gap("intune.defender_av_off", snapshot) is None
     assert rule_inputs_gap("intune.defender_realtime_protection_off", snapshot) == "defender_realtime_state_unknown_for_1_devices"
     assert rule_inputs_gap("intune.defender_signatures_stale", snapshot) == "defender_signature_state_unknown_for_1_devices"
+
+
+_HEALTHY = {"deviceId": "w1", "deviceName": "W1", "malwareProtectionEnabled": True, "realTimeProtectionEnabled": True, "signatureUpdateOverdue": False}
+_DEFENDER_RULES = ("intune.defender_av_off", "intune.defender_realtime_protection_off", "intune.defender_signatures_stale")
+
+
+@pytest.mark.parametrize("reported", [_ago(15), None])
+def test_a_healthy_state_that_is_old_or_undated_is_not_current_protection(reported: str | None) -> None:
+    snapshot = _av(_protection({**_HEALTHY, "lastReportedDateTime": reported}))
+    assert not [item for item in _findings(snapshot) if item["rule_id"] in _DEFENDER_RULES]
+    assert {rule_inputs_gap(rule, snapshot) for rule in _DEFENDER_RULES} == {"defender_state_out_of_date_for_1_devices"}
+    # What an old report says is wrong still raises its finding.
+    off = _av(_protection({**_HEALTHY, "malwareProtectionEnabled": False, "lastReportedDateTime": reported}))
+    assert _by_rule(_findings(off), "intune.defender_av_off")
+    current = _av(_protection({**_HEALTHY, "lastReportedDateTime": _ago(14)}))
+    assert {rule_inputs_gap(rule, current) for rule in _DEFENDER_RULES} == {None}
+
+
+@pytest.mark.parametrize("platform", [None, "Unknown"])
+def test_a_device_without_a_platform_keeps_the_platform_rules_open(platform: str | None) -> None:
+    policy = {"id": "p1", "@odata.type": "#microsoft.graph.windows10CompliancePolicy"}
+
+    def snapshot(*devices: dict[str, Any]) -> dict[str, Any]:
+        return _snapshot(intune={
+            "managedDevices": {"value": list(devices)}, "windowsProtectionStates": _protection(_HEALTHY),
+            "deviceCompliancePolicies": {"value": [policy]},
+            "deviceCompliancePolicyAssignments": _assignments(("p1", [ALL_DEVICES])),
+        })
+
+    rules = (*_DEFENDER_RULES, "intune.compliance_policy_missing_platform")
+    unknown = snapshot(_device("w1"), _device("x", operatingSystem=platform))
+    assert {rule_inputs_gap(rule, unknown) for rule in rules} == {"platform_unknown_for_1_devices"}
+    assert rule_inputs_gap("intune.device_jailbroken", unknown) == "jailbreak_unknown_for_1_devices"
+    # A platform known to be outside these checks is no unknown.
+    known = snapshot(_device("w1"), _device("x", "Linux", "6.1"))
+    assert {rule_inputs_gap(rule, known) for rule in (*rules, "intune.device_jailbroken")} == {None}
+
+
+def test_a_waived_device_finding_does_not_hide_the_devices_that_could_not_be_judged() -> None:
+    snapshot = _snapshot(**_devices(_device("old", lastSyncDateTime=_ago(40)), _device("silent", lastSyncDateTime=None)))
+    waived = [{**item, "status": "accepted_risk"} for item in _findings(snapshot) if item["rule_id"] == "intune.device_stale_sync"]
+    row = _ce(snapshot, waived)["ce.sum.vulnerability_fixes_14_days"]
+    (rule,) = [item for item in row["rule_statuses"] if item["rule_id"] == "intune.device_stale_sync"]
+    assert (rule["status"], rule["evaluated"], rule["reason"]) == ("accepted_risk", False, "last_sync_unknown_for_1_devices")
+    assert row["status"] == "accepted_risk" and "last_sync_unknown_for_1_devices" in row["not_assessed_reasons"]
+
+    judged = _snapshot(**_devices(_device("old", lastSyncDateTime=_ago(40)), _device("w1")))
+    (rule,) = [item for item in _ce(judged, waived)["ce.sum.vulnerability_fixes_14_days"]["rule_statuses"] if item["rule_id"] == "intune.device_stale_sync"]
+    assert rule["evaluated"] is True and "reason" not in rule
 
 
 def test_a_cut_blocked_or_absent_defender_read_is_not_assessed() -> None:

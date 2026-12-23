@@ -13,11 +13,12 @@ from .graph import token_only_session
 POWER_PLATFORM_ROOT = "https://api.bap.microsoft.com"
 POWER_PLATFORM_DEFAULT_API_VERSION = "2020-10-01"
 POWER_PLATFORM_DEFAULT_TIMEOUT = 15.0
-# A throttled (429) or unavailable (503) answer is re-sent at most twice after its Retry-After, capped like the
-# SharePoint admin client's, or a short back-off when it has none (R110).
+# A throttled (429) or unavailable (503) answer is re-sent at most twice after its whole Retry-After, or a short
+# back-off when it has none. A longer wait than the bound is not slept and nothing more is sent: a repeat inside the
+# throttle window only adds load.
 RETRY_STATUSES = frozenset({429, 503})
 MAX_ATTEMPTS = 3
-MAX_RETRY_AFTER_SECONDS = 30.0
+MAX_RETRY_AFTER_SECONDS = 120.0
 DEFAULT_BACKOFF_SECONDS = 2.0
 BAP_SCOPE = "https://service.powerapps.com//.default"
 ALLOWED_METHODS = frozenset({"GET"})
@@ -44,6 +45,20 @@ def same_origin(path: str, root: str = POWER_PLATFORM_ROOT) -> bool:
         )
     except ValueError:
         return False
+
+
+def send_with_retry(send: Callable[[], Any], sleep: Callable[[float], None]) -> Any:
+    """Send once, re-sending a 429 or 503 answer within MAX_ATTEMPTS; the last answer is returned."""
+    attempt = 0
+    while True:
+        attempt += 1
+        response = send()
+        if response.status_code not in RETRY_STATUSES or attempt >= MAX_ATTEMPTS:
+            return response
+        delay = _retry_after(response, attempt)
+        if delay > MAX_RETRY_AFTER_SECONDS:
+            return response
+        sleep(delay)
 
 
 def power_platform_client_from(context: dict[str, Any]) -> PowerPlatformClient | None:
@@ -84,17 +99,10 @@ class PowerPlatformClient:
         )))
 
     def _send(self, send: Callable[[], Any]) -> Any:
-        """Send once, re-sending a 429 or 503 answer within MAX_ATTEMPTS; the last answer is returned."""
-        attempt = 0
-        while True:
-            attempt += 1
-            try:
-                response = send()
-            except Exception:  # Transport exceptions can contain headers; never retain their text.
-                raise PowerPlatformError("Power Platform transport error") from None
-            if response.status_code not in RETRY_STATUSES or attempt >= MAX_ATTEMPTS:
-                return response
-            self.sleep(_retry_after(response, attempt))
+        try:
+            return send_with_retry(send, self.sleep)
+        except Exception:  # Transport exceptions can contain headers; never retain their text.
+            raise PowerPlatformError("Power Platform transport error") from None
 
     def _target(self, path: str, api_version: str | None) -> tuple[str, dict[str, str] | None]:
         if not self.token:
@@ -130,7 +138,7 @@ def _retry_after(response: Any, attempt: int) -> float:
         seconds = math.nan  # an HTTP date is not used; the back-off applies
     if not math.isfinite(seconds):
         seconds = DEFAULT_BACKOFF_SECONDS * attempt
-    return min(MAX_RETRY_AFTER_SECONDS, max(0.0, seconds))
+    return max(0.0, seconds)
 
 
 def http_error_class(status: int | None) -> str:

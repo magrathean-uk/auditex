@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import json
 import os
 import re
 import shutil
@@ -8,11 +9,15 @@ import signal
 import subprocess
 import tempfile
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from azure_tenant_audit.output import RUN_DIR_RECORD_ENV
+from azure_tenant_audit.run_files import read_run_file
 from azure_tenant_audit.secret_hygiene import (
     collect_sensitive_argv_values,
     redact_argv,
@@ -146,6 +151,38 @@ class ShuttingDown(RuntimeError):
     """The server is stopping its commands; no new command starts."""
 
 
+class CommandScope:
+    """The commands one client request starts, so that a request the client gives up on stops them.
+
+    The request waits for its command in a worker thread; ``stop`` is called from another one. After it, the request
+    starts no further command, and the process group of the one it started is killed as at a timeout.
+    """
+
+    def __init__(self) -> None:
+        self.processes: set[Any] = set()
+        self.stopped = False
+
+    def stop(self) -> None:
+        with _RUNNING_LOCK:
+            self.stopped = True
+            running = list(self.processes)
+        for process in running:
+            _kill_process_group(process)
+
+
+_SCOPE: ContextVar[CommandScope | None] = ContextVar("auditex_command_scope", default=None)
+
+
+@contextmanager
+def command_scope(scope: CommandScope) -> Iterator[None]:
+    """Commands started inside, in this thread, belong to ``scope``."""
+    token = _SCOPE.set(scope)
+    try:
+        yield
+    finally:
+        _SCOPE.reset(token)
+
+
 def stop_running_commands() -> None:
     """Kill the process group of every command started and not yet finished; the server is going away and nothing
     will collect their results (R063).
@@ -166,20 +203,28 @@ def stop_running_commands() -> None:
 
 def _start_process(command: list[str], **kwargs: Any) -> Any:
     """Start ``command`` and register it, so a stop at any moment either refuses it or stops it."""
+    scope = _SCOPE.get()
     with _RUNNING_LOCK:
         if _STOP_REQUESTED:
             raise ShuttingDown("the MCP server is shutting down; the command was not started")
+        if scope is not None and scope.stopped:
+            raise ShuttingDown("the request was cancelled; the command was not started")
         process = subprocess.Popen(command, **kwargs)
         _RUNNING.add(process)
+        if scope is not None:
+            scope.processes.add(process)
     return process
 
 
 def _forget_process(process: Any) -> None:
     """Drop a command whose own process has been reaped, unless a stop is requested: the stop must still kill its
     group, where a process it started may be running."""
+    scope = _SCOPE.get()
     with _RUNNING_LOCK:
         if not _STOP_REQUESTED:
             _RUNNING.discard(process)
+        if scope is not None:
+            scope.processes.discard(process)
 
 
 # How long the stop thread gives the main thread to end the process by the signal before it exits directly.
@@ -216,13 +261,15 @@ def install_signal_stop(signal_names: tuple[str, ...] = ("SIGTERM", "SIGHUP")) -
         first.append(signum)
         stop_running_commands()
         stopped.set()
-        # To the main thread by name: a signal sent to the process can land on this thread and leave the main one asleep.
-        if hasattr(signal, "pthread_kill"):
-            signal.pthread_kill(threading.main_thread().ident or 0, signum)
-        else:
-            os.kill(os.getpid(), signum)
-        # The main thread ends the process from the handler; if it cannot run the handler, end it here.
-        threading.Event().wait(_SIGNAL_EXIT_GRACE_SECONDS)
+        # The main thread ends the process from the handler. A signal that reaches it just before it goes to sleep does
+        # not wake it, so the signal is sent again; if the handler cannot run at all, the process is ended here.
+        for _ in range(_SIGNAL_EXIT_GRACE_SECONDS * 10):
+            # To the main thread by name: sent to the process, it can land on this thread and leave the main one asleep.
+            if hasattr(signal, "pthread_kill"):
+                signal.pthread_kill(threading.main_thread().ident or 0, signum)
+            else:
+                os.kill(os.getpid(), signum)
+            threading.Event().wait(0.1)
         os._exit(128 + signum)
 
     threading.Thread(target=stop_on_signal, name="auditex-signal-stop", daemon=True).start()
@@ -293,6 +340,23 @@ def _recorded_run_dirs(record: Path, cwd: str | None) -> list[str]:
     return found
 
 
+def _run_outcome(run_dir: str) -> dict[str, Any]:
+    """What the run folder says about how complete the run is: ``run_status`` (the run's ``overall_status``, null when
+    its summary cannot be read) and the ``partial_workload_notice`` the summary carries. A run can exit 0 and be
+    partial, and the command prints that on its last line only."""
+    try:
+        summary = json.loads(read_run_file(run_dir, "summary.json").decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        summary = None
+    if not isinstance(summary, dict):
+        return {"run_status": None}
+    status, notice = summary.get("overall_status"), summary.get("partial_workload_notice")
+    outcome: dict[str, Any] = {"run_status": status if isinstance(status, str) else None}
+    if isinstance(notice, str) and notice:
+        outcome["partial_workload_notice"] = notice
+    return outcome
+
+
 def run_cli_command(
     command: list[str], cwd: str | None = None, *, timeout_seconds: int | None = None,
     scrub_operator_inputs: bool = False, resumable: bool = False,
@@ -304,7 +368,7 @@ def run_cli_command(
     marks a command whose run folder ``--resume-from`` can complete (the Microsoft 365 certificate audit); only its
     timeout says so, naming the partial run folder (``partial_run_dir``) when its writer reported exactly one. A
     command whose writer reported exactly one run folder names it as ``run_dir``, whatever its exit status; a
-    command that made none names none.
+    command that made none names none. With ``run_dir`` come the run's own status and notice (``_run_outcome``).
     """
     if any("\0" in value for value in (*command, cwd or "")):
         # An OS argv or working directory cannot carry NUL (an MCP tool refuses it earlier); refuse before any value is
@@ -362,7 +426,8 @@ def _run_recorded(
             check=False,
             timeout=timeout_seconds,
             env=child_env,
-            stdin=subprocess.DEVNULL if scrub_operator_inputs else None,
+            # The server's own input is the client's requests, which keep arriving while the command runs.
+            stdin=subprocess.DEVNULL,
         )
     except ShuttingDown as exc:
         return {
@@ -411,4 +476,6 @@ def _run_recorded(
     }
     if run_dir is not None:
         result["run_dir"] = _redact_text(run_dir, sensitive_values, operator_values)
+        for name, value in _run_outcome(run_dir).items():
+            result[name] = _redact_text(value, sensitive_values, operator_values) if value else value
     return result

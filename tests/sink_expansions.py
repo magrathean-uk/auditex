@@ -38,7 +38,7 @@ WILDCARD_EXPANSIONS: dict[str, tuple[str, ...]] = {
     ),
     'azure_tenant_audit.evidence_db:*': (
         'azure_tenant_audit.evidence_db:_copy_index_descriptor',
-        'azure_tenant_audit.evidence_db:build_run_evidence_index',
+        'azure_tenant_audit.evidence_db:_publish_index',
     ),
     'azure_tenant_audit.exposure_lookup:*': (
         'azure_tenant_audit.exposure_lookup:RequestsHttpsFetcher.get_text',
@@ -53,6 +53,7 @@ WILDCARD_EXPANSIONS: dict[str, tuple[str, ...]] = {
         'azure_tenant_audit.output:AuditLogger.log',
         'azure_tenant_audit.output:AuditWriter._write_operator_pair',
         'azure_tenant_audit.output:AuditWriter._write_text_atomic',
+        'azure_tenant_audit.output:AuditWriter.append_collector_progress',
         'azure_tenant_audit.output:AuditWriter.write_chunk_records',
         'azure_tenant_audit.output:AuditWriter.write_export_records',
         'azure_tenant_audit.output:AuditWriter.write_index_records',

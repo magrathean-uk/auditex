@@ -402,21 +402,45 @@ def test_mcp_drift_keeps_its_newly_assessed_keys_when_a_person_has_that_name(tmp
     assert len(drift["newly_assessed"]) == 1
 
 
+@pytest.mark.parametrize("tool", ["diff", "compare", "handoff"])
+def test_a_tool_looks_for_the_names_in_a_run_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    """All normalised evidence was read twice: once to refuse a damaged run early, once more to redact the result."""
+    from auditex.mcp_server import compare_many_runs, enterprise_handoff
+    from azure_tenant_audit import output_redaction
+
+    run_a, run_b = map(str, _pair(tmp_path))
+    scanned: list[str] = []
+    scan = output_redaction._run_context
+
+    def counting(run_dir: Any, *args: Any, **kwargs: Any) -> Any:
+        scanned.append(str(run_dir))
+        return scan(run_dir, *args, **kwargs)
+
+    monkeypatch.setattr(output_redaction, "_run_context", counting)
+    if tool == "handoff":
+        assert enterprise_handoff(run_a)["handoff_status"]
+        assert scanned == [run_a]
+    else:
+        result = diff_runs(run_a, run_b) if tool == "diff" else compare_many_runs([run_a, run_b])
+        assert result["left_run" if tool == "diff" else "runs"]
+        assert scanned == [run_a, run_b]
+
+
 # Wave-2 bot review fixes, group K: diff and compare correctness
 
 
 def test_cli_diff_runs_the_engine_comparison_once(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    from azure_tenant_audit import diffing
+    from auditex import compare
 
     run_a, run_b = _pair(tmp_path, later_identity="complete")
-    calls: list[Path] = []
-    original = diffing._posture_drift_summary
+    calls: list[Any] = []
+    original = compare.diff_run_directories
 
-    def counting(left: Path, right: Path) -> dict[str, Any]:
+    def counting(left: Any, right: Any, **options: Any) -> dict[str, Any]:
         calls.append(right)
-        return original(left, right)
+        return original(left, right, **options)
 
-    monkeypatch.setattr(diffing, "_posture_drift_summary", counting)
+    monkeypatch.setattr(compare, "diff_run_directories", counting)
 
     code, result = _cli_diff(run_a, run_b, capsys)
 

@@ -92,7 +92,8 @@ class _Adapter(PowerShellGraphAdapter):
         if command.startswith("Get-AntiPhishPolicy"):
             type(self).anti_phish_calls += 1
             extra = {"response_transform": response_transform} if response_transform is not None else {}
-            return super().run(command, log_event=log_event, session=session, **extra)
+            # The fake client opens no Exchange session, and with a session that cannot connect no child would start.
+            return super().run(command, log_event=log_event, **extra)
         for cmdlet, response in type(self).responses.items():
             if cmdlet in command:
                 if isinstance(response, BaseException):

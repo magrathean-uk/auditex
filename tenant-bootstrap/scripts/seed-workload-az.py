@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import importlib.util
 import json
 import os
 import re
@@ -26,22 +25,6 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import identity_seed_az as tenant_guard  # noqa: E402
 import windows365_workload as windows365_workload  # noqa: E402
-
-
-def _m365_subprocess_kwargs(command: list[str]) -> dict:
-    """Run m365 with the private HOME that scripts/tenant-audit-login signs it in under.
-
-    The rule lives in src/azure_tenant_audit/m365_home.py. It is loaded by path because importing the
-    azure_tenant_audit package would pull in the whole audit runtime. Without that file, m365 runs unchanged.
-    """
-    helper = Path(__file__).resolve().parents[2] / "src" / "azure_tenant_audit" / "m365_home.py"
-    if not helper.is_file():
-        return {}
-    spec = importlib.util.spec_from_file_location("auditex_m365_home", helper)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.m365_subprocess_kwargs(command)
-
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
 GRAPH_RESOURCE = "https://graph.microsoft.com"
@@ -127,7 +110,7 @@ def _drop_empty_values(value):
 class JsonlLogger:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def event(self, message: str, status: str, **details: object) -> None:
         entry = {
@@ -143,7 +126,7 @@ class JsonlLogger:
 class DebugLogger:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def event(self, stage: str, **details: object) -> None:
         entry = {
@@ -307,7 +290,6 @@ def _run_command_capture(
             timeout=timeout,
             check=False,
             cwd=str(cwd) if cwd else None,
-            **_m365_subprocess_kwargs(command),
         )
     except FileNotFoundError as exc:
         logger.event("command.failed", "warn", name=name, step=step, command=command_repr, reason=str(exc))
@@ -410,7 +392,8 @@ class GraphClient:
         )
 
     def _access_token(self) -> str:
-        env_token = os.environ.get("AZURE_ACCESS_TOKEN")
+        # The wrappers export a stored app token; an operator who asked for a delegated sign-in gets that sign-in.
+        env_token = None if self.auth_mode == "interactive" else os.environ.get("AZURE_ACCESS_TOKEN")
         if env_token:
             if self.debug_logger:
                 self.debug_logger.event("auth.token.source", source="AZURE_ACCESS_TOKEN")
@@ -1755,6 +1738,16 @@ def disable_security_defaults(client: GraphClient, logger: JsonlLogger, dry_run:
         return False
 
 
+def restore_security_defaults(client: GraphClient, logger: JsonlLogger) -> bool:
+    try:
+        client.request("PATCH", "/policies/identitySecurityDefaultsEnforcementPolicy", payload=build_security_defaults_payload(True))
+        logger.event("security.defaults.restored", "success", reason="no-enforced-policy-in-place")
+        return True
+    except (RuntimeError, requests.RequestException) as exc:
+        logger.event("security.defaults.restore.failed", "error", reason=str(exc)[:360])
+        return False
+
+
 def ca_policy_requires_defaults_off(policy: dict) -> bool:
     return str(policy.get("state", "")).lower() not in {"", "disabled", "enabledforreportingbutnotenforced"}
 
@@ -1956,54 +1949,82 @@ def seed_security(
     if requires_defaults_off and defaults_initial is True:
         if disable_security_defaults_flag:
             defaults_action = "disable-requested"
-            if disable_security_defaults(client, logger, dry_run):
-                defaults_final = False
-            else:
-                defaults_action = "disable-failed"
         else:
             defaults_action = "blocked"
             logger.event("security.defaults.blocking", "warn", reason="enabled-ca-policies-require-security-defaults-off")
 
-    for policy_file, payload in loaded_policies:
-        display_name = payload.get("displayName", policy_file.stem)
-        if not display_name:
-            logger.event("security.policy.skip", "warn", reason="missing-display-name", file=policy_file.name)
-            skipped_count += 1
-            continue
-
-        if defaults_initial is True and defaults_final is not False and ca_policy_requires_defaults_off(payload):
-            logger.event("security.policy.skipped.securityDefaultsEnabled", "warn", policy=display_name, file=policy_file.name)
-            skipped_count += 1
-            continue
-
-        escaped_name = _safe_graph_filter_value(display_name)
-        try:
-            existing = first_value(client, f"/identity/conditionalAccess/policies?$filter=displayName eq '{escaped_name}'&$select=id,displayName")
-        except RuntimeError as exc:
-            existing = None
-            logger.event("security.policy.lookup.failed", "warn", policy=display_name, reason=str(exc)[:360])
-        if existing:
-            logger.event("security.policy.exists", "success", policy=display_name)
-            skipped_count += 1
-            continue
-
-        if dry_run:
-            logger.event("security.policy.wouldCreate", "success", policy=display_name, file=policy_file.name)
-            continue
-
-        try:
-            client.request("POST", "/identity/conditionalAccess/policies", payload=payload)
-            logger.event("security.policy.created", "success", policy=display_name, file=policy_file.name)
-            seeded_count += 1
-        except RuntimeError as exc:
-            msg = str(exc).lower()
-            if "conflict" in msg or "already exists" in msg:
-                logger.event("security.policy.exists", "success", policy=display_name)
-            else:
-                logger.event("security.policy.create.failed", "warn", policy=display_name, file=policy_file.name, reason=msg[:240])
+    # The policies that work beside the security defaults go first: one that cannot be created shows that this tenant
+    # or token takes no Conditional Access policy, before the defaults are switched off for the enforced ones.
+    loaded_policies.sort(key=lambda item: ca_policy_requires_defaults_off(item[1]))
+    failed: list[str] = []
+    switched_off = False
+    enforced_in_place = False
+    try:
+        for policy_file, payload in loaded_policies:
+            display_name = payload.get("displayName", policy_file.stem)
+            if not display_name:
+                logger.event("security.policy.skip", "warn", reason="missing-display-name", file=policy_file.name)
                 skipped_count += 1
+                continue
 
-    logger.event("security.seed.complete", "error" if unresolved else "success", seeded=seeded_count, skipped=skipped_count, file_count=len(policy_files))
+            enforced = ca_policy_requires_defaults_off(payload)
+            escaped_name = _safe_graph_filter_value(display_name)
+            try:
+                existing = first_value(client, f"/identity/conditionalAccess/policies?$filter=displayName eq '{escaped_name}'&$select=id,displayName,state")
+            except RuntimeError as exc:
+                existing = None
+                logger.event("security.policy.lookup.failed", "warn", policy=display_name, reason=str(exc)[:360])
+            if existing:
+                logger.event("security.policy.exists", "success", policy=display_name)
+                skipped_count += 1
+                enforced_in_place = enforced_in_place or (enforced and existing.get("state") == "enabled")
+                continue
+
+            if enforced and defaults_action == "disable-requested" and not switched_off:
+                if unresolved or failed:
+                    defaults_action = "kept"
+                    logger.event("security.defaults.kept", "error", reason="policies-could-not-be-created", policies=[*unresolved, *failed])
+                else:
+                    # Set before the call: a request that times out may still have switched them off.
+                    switched_off = True
+                    switched_off = disable_security_defaults(client, logger, dry_run)
+                    if switched_off:
+                        defaults_final = False
+                    else:
+                        defaults_action = "disable-failed"
+            if enforced and defaults_final is True:
+                logger.event("security.policy.skipped.securityDefaultsEnabled", "warn", policy=display_name, file=policy_file.name)
+                skipped_count += 1
+                if disable_security_defaults_flag:
+                    failed.append(display_name)
+                continue
+
+            if dry_run:
+                logger.event("security.policy.wouldCreate", "success", policy=display_name, file=policy_file.name)
+                continue
+
+            try:
+                client.request("POST", "/identity/conditionalAccess/policies", payload=payload)
+                logger.event("security.policy.created", "success", policy=display_name, file=policy_file.name)
+                seeded_count += 1
+                enforced_in_place = enforced_in_place or enforced
+            except RuntimeError as exc:
+                msg = str(exc).lower()
+                if "conflict" in msg or "already exists" in msg:
+                    logger.event("security.policy.exists", "success", policy=display_name)
+                else:
+                    logger.event("security.policy.create.failed", "warn", policy=display_name, file=policy_file.name, reason=msg[:240])
+                    skipped_count += 1
+                    failed.append(display_name)
+    finally:
+        if switched_off and not enforced_in_place and not dry_run:
+            if restore_security_defaults(client, logger):
+                defaults_action = "restored"
+                defaults_final = True
+            else:
+                defaults_action = "restore-failed"
+
+    logger.event("security.seed.complete", "error" if unresolved or failed else "success", seeded=seeded_count, skipped=skipped_count, file_count=len(policy_files))
     return {
         "seeded": seeded_count,
         "skipped": skipped_count,
@@ -2011,6 +2032,7 @@ def seed_security(
         "securityDefaultsFinalState": defaults_final,
         "securityDefaultsAction": defaults_action,
         "unresolvedPolicies": unresolved,
+        "failedPolicies": failed,
     }
 
 
@@ -2520,7 +2542,7 @@ def _exchange_command_type(command: str) -> str:
     front = _extract_command_front(command).lower()
     if front == "m365":
         return "m365"
-    if re.match(r"^(New|Set|Get|Remove|Enable|Disable)-", front):
+    if re.match(r"^(new|set|get|remove|enable|disable)-", front):
         return "powershell"
     return "other"
 
@@ -2572,6 +2594,7 @@ def _run_exchange_policy_commands(
     policy_specs: list[dict],
     *,
     dry_run: bool,
+    m365_blocked: str | None = None,
 ) -> tuple[int, int, int, list[dict]]:
     m365_executable = shutil.which("m365")
     pwsh_executable = shutil.which("pwsh")
@@ -2589,13 +2612,13 @@ def _run_exchange_policy_commands(
             planned += 1
             command = _policy_command_template(str(raw_command), cfg)
             command_type = _exchange_command_type(command)
-            if command_type == "m365" and not m365_executable:
+            if command_type == "m365" and (m365_blocked or not m365_executable):
                 command_results.append(
                     {
                         "policy": policy_name,
                         "command": command,
                         "status": "skipped",
-                        "reason": "m365-cli-missing",
+                        "reason": m365_blocked or "m365-cli-missing",
                     }
                 )
                 continue
@@ -2663,6 +2686,35 @@ def _run_exchange_policy_commands(
                 command_entry["reason"] = reason
             command_results.append(command_entry)
     return planned, executed, failed, command_results
+
+
+def _m365_session_in_lab_tenant(m365_executable: str, cfg: dict, logger: JsonlLogger) -> str | None:
+    """Return None when `m365 status` shows a sign-in to the configured tenant, else the reason it is not proven.
+
+    The CLI holds the operator's own sign-in, so neither the account name nor the raw answer is logged.
+    """
+    try:
+        proc = subprocess.run([m365_executable, "status", "--output", "json"], capture_output=True, text=True, timeout=180, check=False)
+        status = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        status = None
+    account = str(status.get("connectedAs") or "").lower() if isinstance(status, dict) else ""
+    if not account:
+        reason = "m365-cli-not-authenticated-or-network-issue"
+    else:
+        # appTenant is the tenant the CLI's app signs in to; "common" or "organizations" leaves the choice to the account.
+        tenant = cfg.get("tenant", {})
+        domain = str(tenant.get("tenantDomain") or "").lower()
+        app_tenant = str(status.get("appTenant") or "").lower()
+        proven = app_tenant in {str(tenant.get("tenantId") or "").lower(), domain} - {""}
+        if app_tenant in {"", "common", "organizations"}:
+            proven = bool(domain) and account.endswith(f"@{domain}")
+        reason = None if proven else "m365-session-not-in-lab-tenant"
+    if reason:
+        logger.event("exchange.m365.skipped", "warn", reason=reason)
+    else:
+        logger.event("exchange.m365.tenant_verified", "success")
+    return reason
 
 
 def _build_exchange_command(command: str, *, m365_executable: str | None, pwsh_executable: str | None) -> list[str]:
@@ -3083,31 +3135,10 @@ def seed_exchange_baseline(
         logger.event("exchange.command_summary", "success", planned=0, executed=0, failed=0, mode="artifact-only")
         return policy_specs
 
-    status_rc = 127
-    if m365_executable:
-        status_rc = run_command(
-            logger,
-            [m365_executable, "status", "--output", "json"],
-            name="exchange.readiness.status",
-            step="exchange",
-            dry_run=dry_run,
-            allow_failure=True,
-            timeout=180,
-            debug_logger=debug_logger,
-        )
-        if status_rc != 0:
-            logger.event(
-                "exchange.connectivity.skipped",
-                "warn",
-                reason="m365-cli-not-authenticated-or-network-issue",
-                path=str(m365_executable),
-            )
-    else:
-        logger.event("exchange.connectivity.skipped", "warn", reason="m365-cli-missing")
+    m365_blocked = None if dry_run else _m365_session_in_lab_tenant(m365_executable, cfg, logger)
 
     # Collect a small mailbox count hint when available; failures here should not block tenant build.
-    status_mailbox = 127
-    if m365_executable:
+    if not m365_blocked:
         status_mailbox = run_command(
             logger,
             [m365_executable, "outlook", "report", "mailboxusagemailboxcount", "--period", "D30", "--output", "json"],
@@ -3125,6 +3156,7 @@ def seed_exchange_baseline(
         cfg,
         policy_specs,
         dry_run=dry_run,
+        m365_blocked=m365_blocked,
     )
     command_plans.extend(
         {
@@ -3142,12 +3174,14 @@ def seed_exchange_baseline(
             {
                 "name": "mailboxUsage",
                 "command": "outlook report mailboxusagemailboxcount --period D30",
-                "status": "ok" if status_mailbox == 0 else "failed",
+                "status": "skipped" if m365_blocked else "would-run" if dry_run else "ok" if status_mailbox == 0 else "failed",
+                **({"reason": m365_blocked} if m365_blocked else {}),
             },
             {
                 "name": "m365-status",
                 "command": "m365 status --output json",
-                "status": "ok" if status_rc == 0 else "failed",
+                "status": "failed" if m365_blocked else "would-run" if dry_run else "ok",
+                **({"reason": m365_blocked} if m365_blocked else {}),
             },
         ]
     )
@@ -3199,7 +3233,7 @@ def main(argv: list[str]) -> int:
 
     cfg = json.loads(args.config.read_text(encoding="utf-8"))
     run_dir = args.config.parent / "runs" / args.run_name
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     logger = JsonlLogger(run_dir / "workload-seed-az-log.jsonl")
     debug_logger = DebugLogger(run_dir / "workload-seed-az-debug.log")
     manifest_path = run_dir / "workload-seed-az-manifest.json"
@@ -3341,6 +3375,8 @@ def main(argv: list[str]) -> int:
             "securityDefaultsAction": "not-run",
         }
     unresolved_policies = security_summary.pop("unresolvedPolicies", [])
+    failed_policies = security_summary.get("failedPolicies", [])
+    security_failed = bool(unresolved_policies or failed_policies or security_summary["securityDefaultsAction"] == "restore-failed")
     planned_devices = []
     mdm_artifact_path = None
     if "devices" in selected_steps:
@@ -3374,7 +3410,7 @@ def main(argv: list[str]) -> int:
             "scenarioPlan": "enterprise-scenario-plan.json",
             **readiness_artifacts,
         },
-        "status": "failed" if unresolved_policies else "completed",
+        "status": "failed" if security_failed else "completed",
         "startedAt": utc_now(),
         "completedAt": utc_now(),
         "teamIds": team_ids,
@@ -3406,7 +3442,7 @@ def main(argv: list[str]) -> int:
         "windows365": windows365_summary,
     }
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-    logger.event("workload_seed.completed", "error" if unresolved_policies else "success", runName=args.run_name)
+    logger.event("workload_seed.completed", "error" if security_failed else "success", runName=args.run_name)
     print(json.dumps(manifest, indent=2, sort_keys=True))
     if unresolved_policies:
         print(
@@ -3414,9 +3450,21 @@ def main(argv: list[str]) -> int:
             f"found and were not created: {', '.join(unresolved_policies)}",
             file=sys.stderr,
         )
-        return 1
-    return 0
+    if failed_policies:
+        print(
+            "seed-workload-az: the security step failed: these Conditional Access policies were not created: "
+            f"{', '.join(failed_policies)}",
+            file=sys.stderr,
+        )
+    if security_summary["securityDefaultsAction"] == "restore-failed":
+        print(
+            "seed-workload-az: the security defaults are off, no enforced policy replaces them and they could not be "
+            "switched on again. Switch them on in the Entra admin center.",
+            file=sys.stderr,
+        )
+    return 1 if security_failed else 0
 
 
 if __name__ == "__main__":
+    os.umask(0o077)  # the logs and manifests name the tenant's users
     raise SystemExit(main(sys.argv[1:]))

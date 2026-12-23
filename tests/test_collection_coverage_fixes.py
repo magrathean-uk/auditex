@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from azure_tenant_audit import exchange_protection
-from azure_tenant_audit.adapters.m365_cli import M365CLIAdapter
 from azure_tenant_audit.adapters.read_guard import check_command
 from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
 from azure_tenant_audit.collection_gaps import (
@@ -28,6 +27,7 @@ from azure_tenant_audit.collectors.base import run_graph_endpoints
 from azure_tenant_audit.collectors.defender import DefenderCollector
 from azure_tenant_audit.collectors.dns_posture import DnsPostureCollector
 from azure_tenant_audit.collectors.ediscovery import EDiscoveryCollector
+from azure_tenant_audit.collectors.exchange import ExchangeCollector
 from azure_tenant_audit.collectors.exchange_policy import (
     FORWARDING_MAILBOX_LIMIT,
     MAILBOX_FORWARDING_COMMAND,
@@ -35,6 +35,7 @@ from azure_tenant_audit.collectors.exchange_policy import (
 )
 from azure_tenant_audit.collectors.intune_depth import IntuneDepthCollector
 from azure_tenant_audit.collectors.onedrive_posture import OneDrivePostureCollector
+from azure_tenant_audit.collectors.purview import PurviewCollector
 from azure_tenant_audit.collectors.security import LOG_SAMPLE_LIMIT, SecurityCollector
 from azure_tenant_audit.dns_lookup import DohClient, DohError, collect_domain_posture
 from azure_tenant_audit.endpoint_posture import UPDATE_SECTION, UPDATE_SUMMARY_KIND
@@ -542,13 +543,12 @@ def test_secure_score_control_profiles_are_paged_to_the_last_row(tmp_path: Path)
 _DIRECT_GET_JSON_ALLOWED = {
     "_capability_gated.py": "follows @odata.nextLink through iter_items, or records pagination_not_followed",
     "_endpoint_reads.py": "ObjectRead: one object per call",
-    "app_credentials.py": "per-object owners ($select=id) and federated credentials of one application",
     "consent_policy.py": "per-policy appliesTo, first page with $top=50; a next link sets appliesToTruncated and a coverage gap",
     "cross_tenant_access.py": "tenant-level policy objects; the partners list uses get_all",
     "dns_posture.py": "the /domains read falls back to get_json only when the client cannot page",
     "domains_hybrid.py": "one federation configuration per domain; any continuation marks that domain malformed",
     "identity_protection.py": "a bounded riskyUsers sample (page size), summarised as counts",
-    "mailbox_forwarding.py": "per-user messageRules and mailboxSettings",
+    "mailbox_forwarding.py": "the next pages of one mailbox's inbox rules, after checking the link",
     "reports_usage.py": "one report settings object per call",
     "sharepoint_admin.py": "one root site object ($select=siteCollection) for the admin host",
 }
@@ -715,79 +715,18 @@ def test_a_bundle_from_before_the_profile_lists_were_collected_has_no_stated_gap
     assert summary["quality_profiles_read_state"] == "absent" and "update_profiles_gap" not in summary
 
 
-# ---- #28/#44 eDiscovery: every spelling the collector may run is declared ------------------------------------------
+# ---- the collector catalogue offers no command of the retired CLI for Microsoft 365 --------------------------------
 
 
-def test_every_ediscovery_command_row_names_the_variants_it_may_run() -> None:
-    class _Adapter:
-        def run(self, command: str, log_event: Any = None) -> dict[str, Any]:  # noqa: ANN401
-            return {"error": f"command_not_found:{command}", "error_class": "command_not_found", "command": command}
+def test_the_shipped_catalogue_lists_no_retired_command_and_every_section_it_plans() -> None:
+    text = (REPO / "configs" / "collector-definitions.json").read_text(encoding="utf-8")
+    definitions = json.loads(text)["collectors"]
+    assert '"m365 ' not in text
 
-    class _Client:
-        def iter_pages(self, *_a: Any, **_k: Any):
-            return iter(())
-
-        def get_all(self, *_a: Any, **_k: Any) -> list[Any]:
-            return []
-
-    collector = EDiscoveryCollector()
-    import azure_tenant_audit.collectors.ediscovery as module
-
-    original = module.get_adapter
-    module.get_adapter = lambda _name: _Adapter()  # type: ignore[assignment]
-    try:
-        result = collector.run({"client": _Client(), "top": None, "plane": "full", "audit_logger": None})
-    finally:
-        module.get_adapter = original  # type: ignore[assignment]
-
-    rows = {row["name"]: row for row in result.coverage if row.get("type") == "command"}
-    assert set(rows) == {entry["name"] for entry in collector.command_collectors}
-    for entry in collector.command_collectors:
-        assert rows[entry["name"]]["command_variants"] == entry["commands"]
-        # Both spellings were tried, so the first is as declared as the last.
-        assert rows[entry["name"]]["command"] in entry["commands"]
-
-
-def test_checkpoint_resume_rows_keep_their_command_variants(monkeypatch: pytest.MonkeyPatch) -> None:
-    class _Adapter:
-        def run(self, command: str, log_event: Any = None) -> dict[str, Any]:
-            return {"error": "constructed refusal", "error_class": "command_not_found", "command": command}
-
-    # Inventory commands are not checkpointed. Keep those fallback reads offline too.
-    monkeypatch.setattr("azure_tenant_audit.collectors.ediscovery.get_adapter", lambda _name: _Adapter())
-
-    class _Client:
-        def get_all(self, *_a: Any, **_k: Any) -> list[Any]:
-            return []
-
-    collector = EDiscoveryCollector()
-    state = {entry["name"]: {"status": "ok", "item_count": 2, "command": entry["commands"][0]} for entry in collector.command_collectors if entry.get("plane") == "export"}
-    result = collector.run({"client": _Client(), "top": None, "plane": "full", "audit_logger": None, "operation_checkpoint_state": state})
-
-    resumed = [row for row in result.coverage if row.get("checkpoint_resume")]
-    assert resumed and all(row["command_variants"] for row in resumed)
-
-
-def test_the_shipped_ediscovery_catalogue_matches_the_commands_the_collector_runs() -> None:
-    definitions = json.loads((REPO / "configs" / "collector-definitions.json").read_text(encoding="utf-8"))["collectors"]
-    shipped = {entry["name"]: entry["commands"] for entry in definitions["ediscovery"]["command_collectors"]}
-
-    assert shipped == {entry["name"]: entry["commands"] for entry in EDiscoveryCollector.command_collectors}
-
-
-def test_a_cli_help_dump_that_exits_zero_is_classified_as_an_error_not_ok() -> None:
-    """The adapter no longer runs ``m365`` (DEC-108 D2); its output classifier stays for replaying old answers."""
-    help_text = "CLI for Microsoft 365 v11.11.0\n\nCommands:\n  purview  ...\n"
-    response = M365CLIAdapter()._classify_output(0, help_text, "", "m365 purview hold list --output json", set())
-
-    assert response["error_class"] == "command_parse_error"
-
-
-def test_a_json_answer_is_still_classified_as_rows() -> None:
-    response = M365CLIAdapter()._classify_output(0, '[{"id": "1"}]', "", "m365 purview hold list --output json", set())
-
-    assert response["value"] == [{"id": "1"}]
-    assert "error" not in response
+    for collector in (PurviewCollector(), EDiscoveryCollector(), ExchangeCollector()):
+        operations = {getattr(item, "name", None) or item[0] for item in collector.operations}
+        graph_reads = {"cases", "searches", "operations"} if collector.name == "ediscovery" else set()
+        assert set(definitions[collector.name]["query_plan"]) == operations | graph_reads
 
 
 # ---- #29 fan-out totals and OneDrive sites come from the whole list, not the 20-row sample -------------------------

@@ -12,11 +12,18 @@ The words an owner chose for an inbox rule or a Gmail filter are dropped. Graph 
 Graph sender address predicates are dropped. Forwarding targets still support forwarding classification.
 
 These functions run on live collection, on the offline replay path (the normalizers) and in the
-bundle writer, so the statement holds however a bundle was produced. Intune custom-profile records (``/deviceManagement/deviceConfigurations``) carry ``payload``, the
-base64 ``.mobileconfig`` bytes an admin uploaded. No rule or finding reads it, nor the ``payloadName``
-and ``payloadFileName`` labels, so ``payload`` becomes ``payloadLength`` and ``hasPayload`` and the two
-labels are dropped, from every record of the section and before any chunk callback sees the rows
-(``minimise_device_configurations``).
+bundle writer, so the statement holds however a bundle was produced.
+
+Intune configuration profiles (``/deviceManagement/deviceConfigurations``) carry the settings of their type, and some
+of those are secrets: the values of a custom Windows or Android profile, a product key, a Wi-Fi key, the base64
+``.mobileconfig`` bytes of a custom Apple profile (``payload``). Each profile is projected onto the fields the audit
+reads (``DEVICE_CONFIGURATION_FIELDS``) before any chunk callback sees it; ``payload`` leaves ``payloadLength`` and
+``hasPayload`` (``minimise_device_configurations``).
+
+A security alert carries an evidence list with message subjects, people and process command lines, and an eDiscovery
+search carries the search query. Alerts, cases, searches and case operations are projected onto the fields below as well
+(``minimise_security_alerts``, ``minimise_ediscovery_cases``, ``minimise_ediscovery_searches`` and
+``minimise_ediscovery_operations``).
 
 Cloud Identity Policy API settings (``minimise_policy_settings``) are admin configuration, but some setting
 values are text an admin typed (a custom user message, a rule name, a description, Gmail address lists) and a
@@ -37,6 +44,7 @@ from __future__ import annotations
 import math
 import re
 import sys
+from collections.abc import Callable
 from typing import Any, Literal
 
 from .application_audit import (
@@ -45,6 +53,7 @@ from .application_audit import (
 )
 from .collection_gaps import REASON_UNKNOWN, TRUNCATION_REASONS, section_was_cut
 from .conditional_access_audit import is_ca_update, minimise_ca_audit_row
+from .endpoint_posture import UPDATE_RING_FIELDS, project
 from .google_policy_schema import (
     CUSTOMER_ID,
     POLICY_VALUE_SCHEMAS,
@@ -56,7 +65,8 @@ from .google_policy_schema import (
 )
 
 VACATION_TEXT_FIELDS = ("responseSubject", "responseBodyPlainText", "responseBodyHtml")
-SEND_AS_TEXT_FIELDS = ("signature",)
+# The signature, and the server and login name of an external mail account.
+SEND_AS_TEXT_FIELDS = ("signature", "smtpMsa")
 AUTO_REPLY_TEXT_FIELDS = ("internalReplyMessage", "externalReplyMessage")
 # Graph messageRule predicates holding words the owner chose (arrays of strings).
 RULE_CONDITION_WORD_FIELDS = (
@@ -71,8 +81,23 @@ GMAIL_FILTER_TEXT_FIELDS = ("query", "negatedQuery", "subject")
 INBOX_SECURITY_SENDER_SIGNAL = "m365.inbox_rule_deletes_security_sender"
 SECURITY_SENDER_SUPPRESSED = "suppresses_security_sender"
 DEVICE_CONFIGURATION_PAYLOAD_FIELDS = ("payload",)
-DEVICE_CONFIGURATION_LABEL_FIELDS = ("payloadName", "payloadFileName")
 DEVICE_CONFIGURATION_SECTION_KEYS = ("deviceConfigurations", "deviceConfigurationProfiles")
+DEVICE_CONFIGURATION_FIELDS = tuple(dict.fromkeys((
+    "id", "displayName", "description", "@odata.type", "state", "version", "createdDateTime", "lastModifiedDateTime",
+    "payloadLength", "hasPayload", *UPDATE_RING_FIELDS,
+)))
+# Fields that only a deviceConfiguration record carries, which mark one outside its section (a chunk row).
+_DEVICE_CONFIGURATION_SECRET_FIELDS = ("omaSettings", "productKey")
+SECURITY_ALERT_SECTION_KEYS = ("securityAlerts", "xdrAlerts")
+SECURITY_ALERT_FIELDS = (
+    "id", "title", "severity", "status", "category", "serviceSource", "detectionSource", "createdDateTime",
+    "lastUpdateDateTime", "firstActivityDateTime", "lastActivityDateTime", "resolvedDateTime",
+)
+EDISCOVERY_CASE_FIELDS = ("id", "displayName", "status", "createdDateTime")
+EDISCOVERY_SEARCH_FIELDS = ("id", "displayName", "status")
+EDISCOVERY_OPERATION_FIELDS = ("id", "@odata.type", "action", "status", "createdDateTime", "completedDateTime")
+# What a search or an export operation holds beyond its state, dropped wherever it appears.
+_EDISCOVERY_DETAIL_FIELDS = ("contentQuery", "exportFileMetadata")
 
 
 def strip_text_fields(item: dict[str, Any], fields: tuple[str, ...], *, keep_presence: bool = True) -> dict[str, Any]:
@@ -242,37 +267,61 @@ def prepare_graph_inbox_rule_replay(sample: dict[str, Any]) -> dict[str, Any]:
     return {**sample, "mailbox_forwarding": {**mailbox, "messageRules": {**section, "value": rows}}}
 
 
-def _strip_custom_profile(item: dict[str, Any]) -> dict[str, Any]:
-    result = strip_text_fields(item, DEVICE_CONFIGURATION_PAYLOAD_FIELDS)
-    for name in DEVICE_CONFIGURATION_LABEL_FIELDS:
-        result.pop(name, None)
-    return result
+def _project_rows(value: Any, project_row: Callable[[dict[str, Any]], dict[str, Any]]) -> Any:
+    """Copy of a list section with every row projected: a list of rows, or a section that holds one under any key.
+
+    A section's own markers (its error, counts and chunk files) stay. A lone object with an id is a row too.
+    """
+    if isinstance(value, list):
+        return [project_row(item) if isinstance(item, dict) else item for item in value]
+    if not isinstance(value, dict):
+        return value
+    if "value" not in value and ("id" in value or "@odata.type" in value):
+        return project_row(value)
+    return {key: _project_rows(item, project_row) for key, item in value.items()}
 
 
-def _is_custom_profile(item: dict[str, Any]) -> bool:
+def _minimise_device_configuration(item: dict[str, Any]) -> dict[str, Any]:
+    return project(strip_text_fields(item, DEVICE_CONFIGURATION_PAYLOAD_FIELDS), DEVICE_CONFIGURATION_FIELDS)
+
+
+def _is_device_configuration(item: dict[str, Any]) -> bool:
     odata_type = item.get("@odata.type")
-    return "payload" in item and (
+    return any(name in item for name in _DEVICE_CONFIGURATION_SECRET_FIELDS) or ("payload" in item and (
         "payloadFileName" in item
         or "payloadName" in item
         or (isinstance(odata_type, str) and odata_type.lower().endswith("customconfiguration"))
-    )
+    ))
 
 
 def minimise_device_configurations(value: Any) -> Any:
-    """Copy of an Intune deviceConfigurations section (or any nesting of it) without custom-profile payload.
+    """Copy of an Intune deviceConfigurations section, or of its rows, with only the fields the audit reads."""
+    return _project_rows(value, _minimise_device_configuration)
 
-    Inside the known deviceConfigurations boundary every ``payload`` is removed, whatever optional hints the
-    record carries, along with the ``payloadName`` and ``payloadFileName`` labels, at any position (``value``
-    rows, accumulator samples, chunk rows).
-    """
-    if isinstance(value, list):
-        return [minimise_device_configurations(item) for item in value]
-    if not isinstance(value, dict):
-        return value
-    result = {key: minimise_device_configurations(item) for key, item in value.items()}
-    if "payload" in result or any(name in result for name in DEVICE_CONFIGURATION_LABEL_FIELDS):
-        result = _strip_custom_profile(result)
-    return result
+
+def minimise_security_alerts(value: Any) -> Any:
+    """Copy of a ``/security/alerts_v2`` section, or of its rows, without the alert evidence and descriptions."""
+    return _project_rows(value, lambda item: project(item, SECURITY_ALERT_FIELDS))
+
+
+def minimise_ediscovery_cases(value: Any) -> Any:
+    return _project_rows(value, lambda item: project(item, EDISCOVERY_CASE_FIELDS))
+
+
+def minimise_ediscovery_searches(value: Any) -> Any:
+    """Copy of a case's searches without the search query."""
+    return _project_rows(value, lambda item: project(item, EDISCOVERY_SEARCH_FIELDS))
+
+
+def minimise_ediscovery_operations(value: Any) -> Any:
+    """Copy of a case's operations without the export file names and addresses."""
+    return _project_rows(value, lambda item: project(item, EDISCOVERY_OPERATION_FIELDS))
+
+
+_EDISCOVERY_CASE_READS: dict[str, Callable[[Any], Any]] = {
+    "searches": minimise_ediscovery_searches,
+    "operations": minimise_ediscovery_operations,
+}
 
 
 # The mailbox a Gmail settings row names: the signed-in mailbox (``me``, OAuth) or one Google account address
@@ -736,6 +785,19 @@ def minimise_mailbox_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _minimise_ediscovery_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """The ediscovery payload: a ``cases`` list and one ``case_<id>`` section per case read."""
+    result = dict(payload)
+    for name, section in payload.items():
+        if isinstance(name, str) and name.startswith("case_") and isinstance(section, dict):
+            result[name] = {
+                **section,
+                **{key: minimise(section[key]) for key, minimise in _EDISCOVERY_CASE_READS.items() if key in section},
+            }
+            result["cases"] = minimise_ediscovery_cases(payload["cases"])
+    return result
+
+
 def minimise_user_text(value: Any) -> Any:
     """Copy of any JSON-shaped value with the mailbox text fields removed wherever they appear.
 
@@ -760,11 +822,20 @@ def minimise_user_text(value: Any) -> Any:
         result = strip_text_fields(result, SEND_AS_TEXT_FIELDS, keep_presence=False)
     if any(name in result for name in AUTO_REPLY_TEXT_FIELDS):
         result = strip_text_fields(result, AUTO_REPLY_TEXT_FIELDS)
-    if _is_custom_profile(result):
-        result = _strip_custom_profile(result)
+    if _is_device_configuration(result):
+        result = _minimise_device_configuration(result)
     for section in DEVICE_CONFIGURATION_SECTION_KEYS:
         if isinstance(result.get(section), (dict, list)):
             result[section] = minimise_device_configurations(result[section])
+    for section in SECURITY_ALERT_SECTION_KEYS:
+        if isinstance(result.get(section), (dict, list)):
+            result[section] = minimise_security_alerts(result[section])
+    if isinstance(result.get("evidence"), list) and ("serviceSource" in result or "detectionSource" in result):
+        result = project(result, SECURITY_ALERT_FIELDS)  # an alert outside its section (a chunk row)
+    if any(name in result for name in _EDISCOVERY_DETAIL_FIELDS):
+        result = {key: item for key, item in result.items() if key not in _EDISCOVERY_DETAIL_FIELDS}
+    if isinstance(result.get("cases"), dict):
+        result = _minimise_ediscovery_payload(result)
     if "conditions" in result and "actions" in result:
         result = minimise_graph_inbox_rule(result)
     if _is_policy(result):
@@ -785,13 +856,14 @@ def minimise_user_text(value: Any) -> Any:
 class _MinimisingChunkWriter:
     """Chunk callback that minimises one section's rows and forwards rollback to the wrapped writer."""
 
-    def __init__(self, chunk_writer: Any, section_key: str) -> None:
+    def __init__(self, chunk_writer: Any, section_key: str, minimise: Callable[[Any], Any]) -> None:
         self._chunk_writer = chunk_writer
         self._section_key = section_key
+        self._minimise = minimise
 
     def __call__(self, collector: Any, key: Any, page_number: Any, rows: Any, meta: Any) -> Any:
         if key == self._section_key:
-            rows = minimise_device_configurations(rows)
+            rows = self._minimise(rows)
         return self._chunk_writer(collector, key, page_number, rows, meta)
 
     def __getattr__(self, name: str) -> Any:
@@ -801,12 +873,14 @@ class _MinimisingChunkWriter:
         return getattr(self._chunk_writer, name)
 
 
-def minimising_chunk_writer(chunk_writer: Any, section_key: str) -> Any:
-    """Wrap a chunk callback so rows of the deviceConfigurations section are minimised before it sees them.
+def minimising_chunk_writer(
+    chunk_writer: Any, section_key: str, minimise: Callable[[Any], Any] = minimise_device_configurations
+) -> Any:
+    """Wrap a chunk callback so the rows of one section are minimised before it sees them.
 
     The wrapper keeps the wrapped writer's other attributes, so a safety stop can still roll back stored chunks
     through ``discard``; a writer without ``discard`` stays without it.
     """
     if chunk_writer is None:
         return None
-    return _MinimisingChunkWriter(chunk_writer, section_key)
+    return _MinimisingChunkWriter(chunk_writer, section_key, minimise)

@@ -11,7 +11,6 @@ import pytest
 
 from auditex import command_runner
 from auditex.command_runner import run_cli_command
-from azure_tenant_audit.adapters.m365_cli import M365CLIAdapter
 from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
 from azure_tenant_audit.output import AuditWriter
 from azure_tenant_audit.secret_hygiene import redact_output
@@ -106,27 +105,6 @@ def test_toolchain_parser_nonstring_version_is_coerced_and_masked(value) -> None
     assert error is None
     assert version == redact_output(str(value))
     _assert_private(version)
-
-
-@pytest.mark.parametrize("outcome", ["nonzero", "invalid_json", "empty", "auth", "not_found", "help"])
-def test_m365_cli_output_classifier_kept_for_replay_masks_diagnostics(outcome: str) -> None:
-    """The adapter no longer runs ``m365`` (DEC-108 D2); the classifier it keeps for old answers still masks."""
-    stdout, stderr, returncode = json.dumps([{"UserPrincipalName": UPN}]), DIAGNOSTIC, 0
-    if outcome == "nonzero":
-        returncode = 1
-    elif outcome == "invalid_json":
-        stdout = DIAGNOSTIC
-    elif outcome == "empty":
-        stdout = ""
-    elif outcome == "auth":
-        stderr = "please sign in; " + DIAGNOSTIC
-    elif outcome == "not_found":
-        stderr = "command not found; " + DIAGNOSTIC
-    elif outcome == "help":
-        stdout = "CLI for Microsoft 365 v1 Commands: " + DIAGNOSTIC
-    response = M365CLIAdapter()._classify_output(returncode, stdout, stderr, "m365 aad user list --output json", set())
-    assert response.get("error")
-    _assert_private(json.dumps(response))
 
 
 @pytest.mark.parametrize("adapter,command", [

@@ -27,7 +27,10 @@ GOOGLE_SCOPE_NOTES: dict[str, dict[str, str]] = {
     },
     "https://www.googleapis.com/auth/drive.readonly": {
         "risk": "content_capable",
-        "note": "Drive readonly can read file content; Auditex only uses metadata/list endpoints and records no content reads.",
+        "note": (
+            "Drive readonly can read file content; Auditex uses it only for the list of shared drives and records no "
+            "content reads."
+        ),
     },
     "https://www.googleapis.com/auth/cloud-identity.inboundsso.readonly": {
         "risk": "read_only",
@@ -163,7 +166,7 @@ def build_google_scope_catalog(
             "optional_commands": [],
             "scope_warnings": [
                 {"scope": scope, **GOOGLE_SCOPE_NOTES[scope]}
-                for scope in required_permissions
+                for scope in (*required_permissions, *optional_permissions)
                 if scope in GOOGLE_SCOPE_NOTES
             ],
             "api_enablement": list(GOOGLE_API_ENABLEMENT.get(collector_name, [])),

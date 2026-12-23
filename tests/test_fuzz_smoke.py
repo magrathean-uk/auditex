@@ -171,6 +171,24 @@ def test_stats_mark_the_end_of_startup_before_the_first_input(tmp_path: Path) ->
     assert (early["execs"], early["phase"], early["startup_seconds"]) == (0, "fuzzing", 3.2)
 
 
+def test_a_new_crash_is_in_the_stats_at_once(tmp_path: Path) -> None:
+    """The parent decides the exit code from stats.json, and under Atheris nothing runs after the last input."""
+    import json
+    import types
+
+    from fuzz import run
+
+    def fail(data: bytes) -> None:
+        raise ValueError("constructed")
+
+    stats = tmp_path / "stats.json"
+    runner = run.Runner(types.SimpleNamespace(NAME="constructed", TestOneInput=fail), tmp_path, True, stats, "atheris", set())
+    runner.started_fuzzing(0.0)
+    with pytest.raises(ValueError):
+        runner.call(b"x")
+    assert json.loads(stats.read_text(encoding="utf-8"))["new_crashes"] == 1
+
+
 def test_google_target_imports_the_m365_engine_before_instrumentation() -> None:
     """auditex/__init__ pulls in the whole M365 engine; instrumenting all of it cost google_normalise 36-53 s of CPU per
     worker (Atheris inserts with list.index, quadratic per code object), and on a full GH200 node no worker finished

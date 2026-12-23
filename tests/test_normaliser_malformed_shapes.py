@@ -6,10 +6,13 @@ skipped or read as unknown for the unit it affects; none confirms met or not_met
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from auditex.google_workspace.normalize import build_google_normalized_snapshot
+from auditex.google_workspace.run import run_google_offline
 from azure_tenant_audit import break_glass
 from azure_tenant_audit.effective_admins import _user_view
 from azure_tenant_audit.normalize import build_normalized_snapshot
@@ -31,7 +34,7 @@ def _azure(identity: dict[str, Any], **extra: Any) -> dict[str, Any]:
 # ---- Google: Reports activity with an events value that is not a list (google normalize.py event_names) -------
 
 
-def test_google_activity_with_a_non_list_events_value_is_skipped_not_raised() -> None:
+def test_google_activity_with_a_non_list_events_value_is_skipped_and_recorded(tmp_path: Path) -> None:
     payloads = {
         "google_reports": {
             "loginActivities": {
@@ -51,6 +54,16 @@ def test_google_activity_with_a_non_list_events_value_is_skipped_not_raised() ->
     assert [record["id"] for record in records] == ["4"]
     assert records[0]["event_names"] == ["login_success"]
     assert records[0]["events"] == [{"name": "login_success"}]
+
+    # A replay records the activities and events that were left out: the log is incomplete, not clear.
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps(payloads), encoding="utf-8")
+    code = run_google_offline(
+        sample_path=sample, out=tmp_path, tenant_name="acme", run_name="r", domain=None, customer_id=None)
+    coverage = json.loads((tmp_path / "acme-r" / "coverage.json").read_text(encoding="utf-8"))
+    (row,) = [row for row in coverage if row["name"] == "loginActivities"]
+    assert code == 1 and row["status"] != "ok" and row["error_class"] == "malformed_response"
+    assert "5 activities or events" in row["error"]
 
 
 def test_google_reports_that_are_not_a_mapping_read_as_no_activity() -> None:

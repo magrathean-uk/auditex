@@ -116,8 +116,9 @@ def test_optional_power_platform_setup_notes_are_selected_only_on_opt_in():
     optional = build_setup_guide(provider="m365", collector_preset="power-platform", plane="inventory")
     rows = {row["collector"]: row for row in optional["collector_permissions"]}
     assert optional["selected_collectors"] == ["identity", "licensing", "power_platform", "power_bi"]
+    assert rows["power_platform"]["required_permissions"] == ["Directory.Read.All"]  # the tenant's own ID
+    assert rows["power_bi"]["required_permissions"] == []
     for name in ("power_platform", "power_bi"):
-        assert rows[name]["required_permissions"] == []
         assert "off by default" in rows[name]["notes"]
         assert "write-capable admin role used read-only" in rows[name]["notes"]
         assert "no delegated token path" in rows[name]["notes"]
@@ -302,7 +303,7 @@ def test_extended_profile_guide_names_the_purview_and_ediscovery_gaps():
 
 @pytest.mark.parametrize(("collector", "permissions", "phrase"), [
     ("purview", ["AuditLog.Read.All"], "reads no Purview data"),
-    ("ediscovery", ["eDiscovery.Read.All", "SecurityIncident.Read.All"], "read through Microsoft Graph"),
+    ("ediscovery", ["eDiscovery.Read.All"], "read through Microsoft Graph"),
     ("exchange", [], "reads nothing"),
 ])
 def test_explicit_purview_and_ediscovery_guides_describe_certificate_reads(collector, permissions, phrase):
@@ -314,6 +315,20 @@ def test_explicit_purview_and_ediscovery_guides_describe_certificate_reads(colle
     assert phrase in row["notes"] and "m365_cli_not_used" in row["notes"]
     assert [step for step in guide["setup_steps"] if step.startswith(f"{collector}: ")] == [f"{collector}: {row['notes']}"]
     assert "--certificate-path" in guide["commands"]["run"] and f"--collectors {collector}" in guide["commands"]["run"]
+
+
+def test_the_exchange_plan_lists_both_consents_and_the_graph_read_its_session_needs():
+    guide = build_setup_guide(provider="m365", collectors="exchange_policy")
+    grants = [(row["api"], row["permission"]) for row in guide["exchange_permission_grants"]]
+    assert grants == [("Office 365 Exchange Online", "Exchange.ManageAsApp"),
+                      ("Microsoft Exchange Online Protection", "Exchange.ManageAsApp")]
+    section = render_setup_guide_markdown(guide).split("## Exchange Application Permissions", 1)[1].split("\n## ", 1)[0]
+    (step,) = [step for step in guide["setup_steps"] if step.startswith("For Exchange,")]
+    for api, _ in grants:
+        assert api in section and api in step
+    # GET /domains names the tenant's initial domain; without it no Exchange session opens.
+    assert guide["graph_permissions"] == ["Directory.Read.All"]
+    assert build_setup_guide(provider="m365", collectors="identity")["exchange_permission_grants"] == []
 
 
 def test_exchange_tooling_follows_explicit_selection_in_other_profiles():

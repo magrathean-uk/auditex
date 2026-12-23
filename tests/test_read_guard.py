@@ -16,7 +16,6 @@ from azure_tenant_audit.adapters.read_guard import (
     classify_command,
     words_are_read,
 )
-from azure_tenant_audit.collectors.exchange import ExchangeCollector
 from azure_tenant_audit.collectors.exchange_policy import ExchangePolicyCollector
 from azure_tenant_audit.collectors.teams_policy import TeamsPolicyCollector
 from azure_tenant_audit.response import RESPONSE_ACTIONS
@@ -33,17 +32,11 @@ def _shipped_powershell_commands() -> list[str]:
 
 
 def _shipped_m365_commands() -> list[str]:
-    from azure_tenant_audit.collectors.ediscovery import EDiscoveryCollector
-    from azure_tenant_audit.collectors.purview import PurviewCollector
+    from azure_tenant_audit.collectors import REGISTRY
 
-    # The retired CLI for Microsoft 365 Exchange collector declares no command (DEC-108 D2); the Purview and
-    # eDiscovery command variants stay declared, so the read allowlist and the replay classifier still judge them.
-    assert ExchangeCollector.command_collectors is None
+    # No collector declares a command of the retired CLI for Microsoft 365 (DEC-108 D2).
+    assert all(REGISTRY[name].command_collectors is None for name in ("exchange", "purview", "ediscovery"))
     commands: list[str] = []
-    for collector in (PurviewCollector, EDiscoveryCollector):
-        for entry in collector.command_collectors:
-            variants = entry.get("commands") if isinstance(entry, dict) else None
-            commands += list(variants or [entry.get("command", "")] if isinstance(entry, dict) else [])
     for action in RESPONSE_ACTIONS.values():
         if action.adapter == "m365_cli":
             commands += list(action.commands)
@@ -90,6 +83,13 @@ def test_every_shipped_m365_command_is_a_read(command: str) -> None:
         'Get-Mailbox -Identity "$(Remove-Mailbox alice)"',
         "Get-Mailbox | Where-Object { Remove-Mailbox $_ }",
         "Get-Mailbox | ForEach-Object Delete",
+        "Get-Mailbox | foreach Delete",
+        "Get-Mailbox | ForEach ('Delete')",
+        "Get-Mailbox |\n foreach ('Delete')",
+        "foreach Delete; Get-Mailbox",
+        "foreach ($u in Remove-Mailbox alice) { Get-Mailbox }",
+        "foreach (\n$u IN\nRemove-Mailbox alice) { Get-Mailbox }",
+        "Get-Mailbox; if Delete",
         "Invoke-Expression 'Remove-Mailbox alice'",
         "iex 'Remove-Mailbox alice'",
         "rm -rf /tmp/x",
@@ -444,6 +444,9 @@ def test_m365_reads_with_known_options_are_allowed(command: str) -> None:
         "$m.{x}",
         "$m.@x",
         "$m.($n)",
+        "$m = Get-Mailbox; $m. Kill()",
+        "$m = Get-Mailbox; $m.\nKill()",
+        "Get-Mailbox | Where-Object { $_. Delete() }",
     ],
 )
 def test_dynamic_member_access_is_refused(command: str) -> None:
@@ -457,6 +460,12 @@ def test_ordinary_member_access_and_string_helpers_are_still_allowed() -> None:
         "Get-Mailbox | Where-Object { $_.PrimarySmtpAddress.ToString().Trim().ToLower() -eq 'a@b.test' } | Select-Object Name",
     ) == ("Get-Mailbox", "Where-Object", "Select-Object")
     assert check_command("powershell_graph", "Get-Foo | Select-Object -First 1")
+
+
+def test_loops_and_conditions_are_still_allowed() -> None:
+    script = "foreach ($d in (Get-AcceptedDomain)) { if ($d.Default) { $d.Name } else { $null } }"
+    assert check_command("powershell_graph", script) == ("Get-AcceptedDomain",)
+    assert check_command("powershell_graph", "foreach ($d in Get-AcceptedDomain) { $d.Name }") == ("Get-AcceptedDomain",)
 
 
 def test_m365_adapter_refuses_a_stray_word_before_execution(monkeypatch) -> None:
@@ -696,7 +705,9 @@ def test_short_password_and_pin_names_never_reach_the_pwsh_child() -> None:
     from azure_tenant_audit.adapters.powershell_graph import child_environment
 
     source = {"PFX_PASS": "a", "CERT_PW": "b", "SMARTCARD_PIN": "c", "PW": "d", "PATH": "/bin", "PWD": "/work", "SPINNER": "x"}
-    assert child_environment(source) == {"PATH": "/bin", "PWD": "/work", "SPINNER": "x"}
+    kept = child_environment(source)
+    assert not {"PFX_PASS", "CERT_PW", "SMARTCARD_PIN", "PW"} & set(kept)
+    assert {name: kept[name] for name in ("PATH", "PWD", "SPINNER")} == {"PATH": "/bin", "PWD": "/work", "SPINNER": "x"}
 
 
 def test_the_certificate_password_variable_is_consumed_before_any_child_starts(monkeypatch) -> None:
@@ -707,3 +718,30 @@ def test_the_certificate_password_variable_is_consumed_before_any_child_starts(m
     monkeypatch.setenv("PFX_PIN", "key-password")
     assert certificate_auth._password("PFX_PIN", None, __import__("os").environ) == b"key-password"
     assert "PFX_PIN" not in child_environment()
+
+
+@pytest.mark.parametrize("start", ["adapter", "probe", "doctor"])
+def test_every_pwsh_child_starts_without_telemetry_or_update_check(monkeypatch, start: str) -> None:
+    import subprocess
+
+    from auditex import auth_runtime
+    from azure_tenant_audit import probe
+
+    envs: list[dict[str, str]] = []
+
+    def _run(cmd, **kwargs):  # noqa: ANN001
+        envs.append(dict(kwargs["env"]))
+        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+
+    monkeypatch.setattr("subprocess.run", _run)
+    monkeypatch.setattr("shutil.which", lambda name, *a, **k: f"/usr/bin/{name}")
+    monkeypatch.setenv("POWERSHELL_TELEMETRY_OPTOUT", "0")
+    if start == "adapter":
+        PowerShellGraphAdapter().run("Get-AcceptedDomain")
+    elif start == "probe":
+        probe._subprocess_probe(["pwsh"])
+    else:
+        auth_runtime.exchange_module_status()
+
+    assert len(envs) == 1
+    assert (envs[0]["POWERSHELL_TELEMETRY_OPTOUT"], envs[0]["POWERSHELL_UPDATECHECK"]) == ("1", "Off")

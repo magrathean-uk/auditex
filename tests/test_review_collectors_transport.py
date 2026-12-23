@@ -132,3 +132,162 @@ def test_ordinary_read_retry_waits_share_one_bound(monkeypatch) -> None:
     retry_waits = [w for w in waits if w >= 50]
     assert retry_waits == [50.0, 50.0]
     assert sum(retry_waits) <= THROTTLE_POLICIES["safe"].max_retry_wait_seconds
+
+
+class _Script:
+    """Answers each request through ``answer(url, params)`` and records it with the bearer token it carried."""
+
+    def __init__(self, answer) -> None:
+        self.answer = answer
+        self.sent: list[str] = []
+        self.tokens: list[str] = []
+
+    def request(self, method, url, headers=None, timeout=None, params=None, **kwargs):  # noqa: ARG002
+        self.sent.append(url.removeprefix("https://graph.microsoft.com/v1.0"))
+        self.tokens.append(headers["Authorization"])
+        return self.answer(url, params or {})
+
+
+def _scripted(answer, *, mode: str = "safe"):
+    client = fake_graph_client(throttle_mode=mode)
+    clock = {"now": 0.0}
+    waits: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        clock["now"] += seconds
+
+    client.sleep, client.clock = sleep, lambda: clock["now"]
+    client.session = _Script(answer)
+    return client, client.session, waits, clock
+
+
+def _throttled(retry_after: str, status: int = 429):
+    return graph_response(status, {"error": {"code": "TooManyRequests", "message": "slow down"}}, headers={"Retry-After": retry_after})
+
+
+def test_a_read_after_a_long_retry_after_is_not_sent_until_the_window_passed() -> None:
+    client, session, _, clock = _scripted(lambda url, params: _throttled("600") if len(session.sent) == 1 else graph_response(200, {"value": []}))
+    with pytest.raises(GraphError):
+        client.get_json("/users")
+    with pytest.raises(GraphError) as held:
+        client.get_json("/users/u1/memberOf")
+    assert held.value.status == 429 and held.value.error_code == "ThrottleHold"
+    assert _classify_graph_error(held.value)[0] == "graph_http_429"
+    client.get_json("/groups")
+    assert session.sent == ["/users", "/groups"], "only the throttled service is held"
+    clock["now"] += 600
+    client.get_json("/users")
+    assert session.sent[-1] == "/users"
+
+
+def test_the_rest_of_a_retry_after_that_fits_is_waited_out_before_the_next_read() -> None:
+    client, session, waits, _ = _scripted(lambda url, params: _throttled("130") if len(session.sent) == 1 else graph_response(200, {"value": []}))
+    with pytest.raises(GraphError):
+        client.get_json("/users")
+    client.sleep(30)
+    client.get_json("/users")
+    assert session.sent == ["/users", "/users"] and waits == [30, 100.0]
+
+
+def test_waits_for_announced_windows_are_bounded_for_the_whole_run() -> None:
+    client, _, waits, _ = _scripted(lambda url, params: _throttled("110"))
+    for _ in range(50):
+        with pytest.raises(GraphError):
+            client.get_json("/users")
+    assert sum(waits) <= 120 + 5 * 120 + 50
+
+
+@pytest.mark.parametrize("status", [503, 504])
+def test_a_server_error_waits_for_its_retry_after(status: int) -> None:
+    client, _, waits, _ = _scripted(lambda url, params: _throttled("30", status) if not waits else graph_response(200, {"value": []}))
+    assert client.get_json("/users") == {"value": []}
+    assert waits == [30.0]
+
+
+def test_a_refused_permission_stops_only_the_reads_that_need_it() -> None:
+    denied = graph_response(403, {"error": {"code": "Authorization_RequestDenied", "message": "Insufficient privileges"}})
+
+    def answer(url, params):
+        refused = "signInActivity" in str(params.get("$select")) or url.endswith(("/issues", "/healthOverviews"))
+        return denied if refused else graph_response(200, {"value": []})
+
+    client, session, _, _ = _scripted(answer, mode="ultra-safe")
+    for _ in range(2):
+        with pytest.raises(GraphError):
+            client.get_json("/users", params={"$select": "id,signInActivity"})
+    assert len(session.sent) == 1, "the refused read itself is still stopped"
+    client.get_json("/users", params={"$select": "id"})
+    for path in ("healthOverviews", "issues"):
+        with pytest.raises(GraphError):
+            client.get_json(f"/admin/serviceAnnouncement/{path}")
+    client.get_json("/admin/serviceAnnouncement/messages")
+    assert session.sent[-1] == "/admin/serviceAnnouncement/messages"
+
+
+def _certificate_client(answer, monkeypatch):
+    client, session, _, _ = _scripted(answer)
+    client.auth.certificate = object()
+    minted: list[str] = []
+
+    def exchange(scope):  # noqa: ARG001
+        minted.append(f"token-{len(minted) + 1}")
+        return minted[-1], 3600.0, None
+
+    monkeypatch.setattr(client, "_certificate_exchange", exchange)
+    return client, session, minted
+
+
+def test_a_token_that_expired_while_the_computer_slept_is_minted_again(monkeypatch) -> None:
+    import time
+
+    client, _, minted = _certificate_client(lambda url, params: graph_response(200, {"value": []}), monkeypatch)
+    client.get_json("/users")
+    client.get_json("/users")
+    assert len(minted) == 1
+    woken = time.time() + 7200  # the monotonic clock did not move
+    monkeypatch.setattr("azure_tenant_audit.graph.time.time", lambda: woken)
+    client.get_json("/users")
+    assert len(minted) == 2
+
+
+def test_a_refused_token_is_replaced_once_and_the_read_sent_again(monkeypatch) -> None:
+    refused = graph_response(401, {"error": {"code": "InvalidAuthenticationToken", "message": "the token is expired."}})
+    client, session, minted = _certificate_client(
+        lambda url, params: refused if session.tokens[-1] == "Bearer token-1" else graph_response(200, {"value": []}), monkeypatch)
+    assert client.get_json("/users") == {"value": []}
+    assert session.tokens == ["Bearer token-1", "Bearer token-2"]
+
+    # A new token that is refused as well is not replaced again, by this read or a later one.
+    client, session, minted = _certificate_client(lambda url, params: refused, monkeypatch)
+    for path in ("/users", "/groups"):
+        with pytest.raises(GraphError):
+            client.get_json(path)
+    assert len(minted) == 2 and len(session.sent) == 3
+
+
+def test_an_intune_401_for_a_missing_scope_does_not_mint_a_new_token(monkeypatch) -> None:
+    forbidden = graph_response(401, {"error": {"code": "Unauthorized", "message": '{"ErrorCode":"Forbidden"}'}})
+    client, session, minted = _certificate_client(lambda url, params: forbidden, monkeypatch)
+    with pytest.raises(GraphError):
+        client.get_json("/deviceManagement/managedDevices")
+    assert len(minted) == 1 and len(session.sent) == 1
+
+
+def test_a_success_status_with_only_an_error_object_is_a_failed_read() -> None:
+    client, _, _, _ = _scripted(lambda url, params: graph_response(200, {"error": {"code": "Oops", "message": "not now"}}))
+    with pytest.raises(GraphError) as caught:
+        client.get_json("/admin/sharepoint/settings")
+    assert _classify_graph_error(caught.value)[0] == "incomplete_evidence"
+
+
+@pytest.mark.parametrize("body", [{}, {"value": None}, {"error": {"code": "Oops"}}])
+def test_a_risky_user_answer_without_its_list_is_not_zero_users_at_risk(body) -> None:
+    from azure_tenant_audit.collectors.identity_protection import (
+        IdentityProtectionCollector,
+    )
+
+    client, _, _, _ = _scripted(lambda url, params: graph_response(200, body))
+    result = IdentityProtectionCollector().run({"client": client})
+    assert result.status == "partial" and result.payload["riskyUserSummary"]["value"] == []
+    assert result.coverage[0]["error_class"] == "incomplete_evidence"

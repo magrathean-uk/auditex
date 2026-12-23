@@ -418,6 +418,7 @@ def _export_view(export_path: str | Path, output_dir: str | Path, *, results_pat
         load_results,
         project_export,
         resolve_output_directory,
+        results_binding,
         scubaresults_layout_ok,
     )
     target_dir = resolve_output_directory(output_dir)
@@ -426,14 +427,17 @@ def _export_view(export_path: str | Path, output_dir: str | Path, *, results_pat
     loaded = load_export(export_path)
     projection, extras = project_export(loaded, catalogue["policies"], redact=True,
                                         max_items=projection_max_items, max_chars=projection_max_chars)
-    verdict_error = False
+    verdict_error, results_file = False, None
     if results_path is not None:
         try:
-            verdict_rows, verdict_kind = load_results(results_path)
+            results = load_results(results_path)
         except UnsafeRunFileError:
             raise
         except (OSError, ValueError):
             verdict_rows, verdict_kind, verdict_error = None, "none", True
+        else:
+            verdict_rows, verdict_kind = results.rows, results.kind
+            results_file = {"sha256": results.sha256, "binding": results_binding(loaded, results)}
         verdict_source = "results_file"
     elif loaded.kind == "scubaresults":
         verdict_rows, verdict_kind = loaded.results, "scubaresults"
@@ -461,14 +465,15 @@ def _export_view(export_path: str | Path, output_dir: str | Path, *, results_pat
     return {"target_dir": target_dir, "catalogue": catalogue, "selected": selected, "loaded": loaded,
             "projection": projection, "extras": extras, "baseline": baseline, "reasons": reasons,
             "unmappable": unmappable, "verdict_source": verdict_source, "verdict_state": verdict_state,
-            "generated_at": datetime.now(UTC).isoformat()}
+            "results_file": results_file, "generated_at": datetime.now(UTC).isoformat()}
 
 
 def _export_sidecar(view: dict[str, Any], scope: Any, verdict_map: dict[str, str]) -> dict[str, Any]:
     from .scubagear_export import build_sidecar
     return build_sidecar(view["loaded"], view["projection"], view["extras"], view["catalogue"]["policies"],
                          view["selected"], view["baseline"], view["reasons"], view["unmappable"],
-                         view["verdict_source"], view["verdict_state"], verdict_map, view["generated_at"], scope)
+                         view["verdict_source"], view["verdict_state"], verdict_map, view["generated_at"], scope,
+                         view["results_file"])
 
 
 def _prepare_output_directory(target_dir: Path) -> None:

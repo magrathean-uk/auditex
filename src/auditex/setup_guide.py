@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 import shlex
 from collections.abc import Mapping
@@ -9,7 +8,7 @@ from typing import Any
 
 from azure_tenant_audit.config import CollectorConfig
 from azure_tenant_audit.data_handling import collector_activity_notices
-from azure_tenant_audit.diagnostics import reader_roles
+from azure_tenant_audit.diagnostics import load_permission_hints
 from azure_tenant_audit.presets import load_collector_presets
 from azure_tenant_audit.profiles import get_profile
 from azure_tenant_audit.scope_catalog import (
@@ -21,6 +20,15 @@ from azure_tenant_audit.selection import select_collectors
 
 # Every permission, role and setting of the reader app, for the tenant administrator (DEC-107).
 READER_APP_GUIDE = "docs/guides/reader-app-permissions.md"
+# The one directory role the reader app gets, whatever a permission hint names (the reader app guide says the same).
+READER_APP_ROLE = "Global Reader"
+# Microsoft publishes the permission once on each Exchange API, and each needs its own admin consent.
+EXCHANGE_PERMISSION_GRANTS = (
+    {"api": "Office 365 Exchange Online", "permission": "Exchange.ManageAsApp",
+     "note": "opens Exchange Online PowerShell"},
+    {"api": "Microsoft Exchange Online Protection", "permission": "Exchange.ManageAsApp",
+     "note": "opens Security & Compliance PowerShell for the alert and DLP policy reads, which are skipped without it"},
+)
 
 GOOGLE_PROVIDER_ALIASES = {"google", "google_workspace", "workspace"}
 M365_PROVIDER_ALIASES = {"m365", "entra", "microsoft365", "microsoft_365"}
@@ -159,6 +167,7 @@ def build_google_setup_guide(
     token_cache: str | None = None,
 ) -> dict[str, Any]:
     from .google_workspace.collectors import PRESETS, REGISTRY
+    from .google_workspace.run import scopes_for_collectors
 
     if not token_cache:
         # One file for each customer: a sign-in kept for one must never be offered to a run for another.
@@ -173,6 +182,9 @@ def build_google_setup_guide(
     catalog = build_google_scope_catalog(registry=REGISTRY)
     aggregate = aggregate_catalog_rows(catalog, selected)
     required_scopes = aggregate["required_permissions"]
+    if auth == "oauth":
+        # One sign-in serves every read, so it also asks for the scope that only the shared drive list needs.
+        required_scopes = list(scopes_for_collectors(selected, auth_mode="oauth"))
     scope_warnings = aggregate["scope_warnings"]
     api_enablement = aggregate["api_enablement"]
     if auth not in {"domain-delegation", "oauth"}:
@@ -183,6 +195,8 @@ def build_google_setup_guide(
     # the API only its read uses is not needed.
     optional_rows: list[dict[str, str]] = []
     for scope in aggregate["optional_permissions"]:
+        if scope in required_scopes:
+            continue
         name = next(name for name in selected if scope in (_mapping(catalog.get(name)).get("optional_permissions") or []))
         notes = _mapping(_mapping(catalog.get(name)).get("optional_permission_notes"))
         optional_rows.append({"scope": scope, "collector": name, "note": str(notes.get(scope) or "")})
@@ -330,7 +344,7 @@ def build_m365_setup_guide(
     )
     if not selected:
         raise ValueError("No collectors selected.")
-    hints = _load_permission_hints(permission_hints_path)
+    hints = load_permission_hints(Path(permission_hints_path))
     catalog = build_m365_scope_catalog(
         collector_config=config,
         permission_hints=hints,
@@ -339,7 +353,6 @@ def build_m365_setup_guide(
 
     collector_rows: list[dict[str, Any]] = []
     graph_permissions: list[str] = list(aggregate["required_permissions"])
-    role_hints: list[str] = reader_roles([*profile.delegated_role_hints, *aggregate["minimum_role_hints"]])
     optional_commands: list[str] = list(aggregate["optional_commands"])
     for name in selected:
         row = _mapping(catalog.get(name))
@@ -348,7 +361,7 @@ def build_m365_setup_guide(
                 "collector": name,
                 "description": row.get("description", ""),
                 "required_permissions": list(row.get("required_permissions") or []),
-                "minimum_role_hints": reader_roles(row.get("minimum_role_hints") or []),
+                "minimum_role_hints": [READER_APP_ROLE],
                 "tool_requirements": list(row.get("tool_requirements") or []),
                 "notes": str(row.get("notes") or ""),
             }
@@ -375,7 +388,8 @@ def build_m365_setup_guide(
         tool_requirements = _dedupe([*tool_requirements, "pwsh", "ExchangeOnlineManagement"])
     elif auditor_profile in {"auto", "global-reader"}:
         tool_requirements = [tool for tool in tool_requirements if tool not in {"pwsh", "ExchangeOnlineManagement"}]
-    exchange_permissions = ["Exchange.ManageAsApp"] if "exchange_policy" in selected else []
+    exchange_grants = [dict(row) for row in EXCHANGE_PERMISSION_GRANTS] if "exchange_policy" in selected else []
+    exchange_permissions = _dedupe(row["permission"] for row in exchange_grants)
     sharepoint_permissions: list[str] = list(aggregate.get("sharepoint_permissions") or [])
     exchange_blast_radius = (
         "Write-capable Exchange application permission used read-only: read-only Get-* cmdlets only; "
@@ -413,7 +427,8 @@ def build_m365_setup_guide(
     ]
     if "exchange_policy" in selected:
         setup_steps.append(
-            "For Exchange, grant admin consent to Exchange.ManageAsApp and assign Global Reader to the reader app; "
+            "For Exchange, add Exchange.ManageAsApp twice, once on Office 365 Exchange Online and once on Microsoft "
+            "Exchange Online Protection, and grant admin consent to both; assign Global Reader to the reader app; "
             "install pwsh and ExchangeOnlineManagement. " + exchange_blast_radius
         )
     if sharepoint_permissions:
@@ -475,8 +490,9 @@ def build_m365_setup_guide(
         "graph_permissions_csv": ",".join(graph_permissions),
         "optional_graph_permissions": optional_graph_permissions,
         "exchange_application_permissions": exchange_permissions,
+        "exchange_permission_grants": exchange_grants,
         "sharepoint_application_permissions": sharepoint_permissions,
-        "minimum_role_hints": role_hints,
+        "minimum_role_hints": [READER_APP_ROLE],
         "tool_requirements": tool_requirements,
         "optional_commands": optional_commands,
         "scope_warnings": broad_permissions,
@@ -549,15 +565,18 @@ def render_setup_guide_markdown(payload: Mapping[str, Any]) -> str:
             for row in optional:
                 note = f": {row['note']}" if row.get("note") else ""
                 lines.append(f"- `{row.get('permission')}` (only for `{row.get('collector')}`){note}")
-        if payload.get("exchange_application_permissions"):
-            lines.extend(["", "## Exchange Application Permissions", ""])
-            for permission in payload["exchange_application_permissions"]:
-                lines.append(f"- `{permission}` (Office 365 Exchange Online, not Microsoft Graph)")
+        exchange_grants = [_mapping(row) for row in payload.get("exchange_permission_grants") or []]
+        if exchange_grants:
+            lines.extend(["", "## Exchange Application Permissions", "",
+                          "Two permissions of the same name on two APIs, neither of them Microsoft Graph; each needs "
+                          "admin consent:", ""])
+            for row in exchange_grants:
+                lines.append(f"- `{row.get('permission')}` on {row.get('api')}: {row.get('note')}")
         if payload.get("sharepoint_application_permissions"):
             lines.extend(["", "## SharePoint Application Permissions", ""])
             for permission in payload["sharepoint_application_permissions"]:
                 lines.append(f"- `{permission}` (Office 365 SharePoint Online, not Microsoft Graph)")
-        lines.extend(["", "## Role Hints", ""])
+        lines.extend(["", "## Directory Role", "", "Assign this role to the reader app and no other:", ""])
         for role in payload.get("minimum_role_hints") or []:
             lines.append(f"- {role}")
         tools = payload.get("tool_requirements") or []
@@ -667,23 +686,6 @@ def _refuse_control_characters(**values: Any) -> None:
     for name, value in values.items():
         if isinstance(value, str) and any(ord(character) < 32 or ord(character) == 127 for character in value):
             raise ValueError(f"{name} must not contain a line break or control character.")
-
-
-def _load_permission_hints(path: str | Path) -> dict[str, Any]:
-    from azure_tenant_audit.resources import read_selected_resource
-
-    default = "configs/collector-permissions.json"
-    try:
-        payload = json.loads(read_selected_resource(path, default=default, field="permission-hints"))
-    except FileNotFoundError:
-        if str(path) != default:
-            # An explicit path the operator typed must exist: a silent {} would drop role hints and tool requirements.
-            raise FileNotFoundError(f"The --permission-hints file was not found: {path}") from None
-        return {}
-    if not isinstance(payload, dict):
-        return {}
-    rows = payload.get("collector_permissions")
-    return rows if isinstance(rows, dict) else {}
 
 
 def _split_values(value: str | list[str] | None) -> list[str]:

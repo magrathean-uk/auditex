@@ -324,6 +324,40 @@ _SHARING_GATE_EARLIER_TEXTS = [
 ]
 
 
+# The other cells whose reason text a release has written and the catalogue has reworded since. When the wording of a
+# released cell changes, its earlier text goes here, or every saved assessment that holds it is refused whole.
+_EMPTY_DNS_ANSWER_EARLIER_TEXT = (
+    "Data unavailable: a DNS answer (rdata) is empty and the export does not say whether the lookup succeeded or "
+    "failed; the policy was not assessed.")
+_EARLIER_TEXTS = {
+    # 1.3.0 to 1.5.0, which all wrote schema version 2026-11-05.
+    ("MS.EXO.3.1v1", "domain_unusable.dkim_rdata_empty"): ("2026-11-05", _EMPTY_DNS_ANSWER_EARLIER_TEXT),
+    **{(f"MS.EXO.4.{number}v1", "domain_unusable.rdata_empty"): ("2026-11-05", _EMPTY_DNS_ANSWER_EARLIER_TEXT)
+       for number in range(1, 5)},
+}
+# 2.1.0 to 2026.12.1: every Google Workspace policy that is answered from the admin log.
+_SETTING_EVENT_EARLIER_TEXT = (
+    "Requirement met: the top-level unit has a logged setting change for every setting this policy reads, and the last "
+    "change for every unit is compliant.")
+
+
+def cell_with_earlier_answers(version: str, policy_id: str, detail: dict[str, Any], value_row: dict[str, Any] | None,
+                              cell: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The catalogue cell of a saved answer, widened by what released writers of this schema version gave for it."""
+    cell = _legacy_safelinks_cell(version, policy_id, detail, value_row, cell)
+    if cell is None or value_row is None:
+        return cell
+    texts: list[str] = []
+    if policy_id == _SHARING_GATE_POLICY and detail["cell"] == "closed_gate":
+        texts = _SHARING_GATE_EARLIER_TEXTS
+    elif value_row.get("kind") == "setting_event" and detail["cell"] == "no_unit_violates":
+        texts = [_SETTING_EVENT_EARLIER_TEXT]
+    elif (policy_id, detail["cell"]) in _EARLIER_TEXTS:
+        written_in, text = _EARLIER_TEXTS[policy_id, detail["cell"]]
+        texts = [text] if version == written_in else []
+    return {**cell, "reason_texts": [*cell["reason_texts"], *texts]} if texts else cell
+
+
 def validate_assessment(payload: Any) -> None:
     version = payload.get("schema_version") if isinstance(payload, dict) else None
     if not isinstance(version, str) or version not in ASSESSMENT_SCHEMAS:
@@ -559,9 +593,7 @@ def validate_assessment(payload: Any) -> None:
                             "reason_texts": [shared["reason_text"]], "cited": list(value_row["sections"])}
                 else:
                     cell = cell_entry(row["policy_id"], detail["cell"], value_row) if value_row else None
-                cell = _legacy_safelinks_cell(version, row["policy_id"], detail, value_row, cell)
-                if cell is not None and row["policy_id"] == _SHARING_GATE_POLICY and detail["cell"] == "closed_gate":
-                    cell = {**cell, "reason_texts": [*cell["reason_texts"], *_SHARING_GATE_EARLIER_TEXTS]}
+                cell = cell_with_earlier_answers(version, row["policy_id"], detail, value_row, cell)
                 if (value_row is None or cell is None or detail["rule_id"] != value_row["rule_id"]
                         or not reason_matches(cell, detail["reason_code"], detail["reason_text"])
                         or detail["field"] is not None or detail["value"] is not None):

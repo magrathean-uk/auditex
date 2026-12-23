@@ -137,7 +137,7 @@ def test_success_with_the_collector_transform_returns_a_bound_summary(child):
     (ROWS, "Zebulon Quarkwright failed", 3, None, "command_failed:3", "command_error"),
     ("", "Access denied for zq-canary@unlisted-canary.invalid", 1, None, "command_failed:1", "command_not_authenticated"),
     ("", "The term 'Get-AntiPhishPolicy' is not recognized Zebulon", 1, {"kind": "none"},
-     "command_failed:1", "session_not_connected"),
+     "session_not_connected", "session_not_connected"),
     ("", "The term 'Get-AntiPhishPolicy' is not recognized Zebulon", 1, None, "command_failed:1", "command_not_found"),
 ])
 def test_failures_keep_their_class_and_no_text(child, stdout, stderr, exit_code, session, error, error_class):

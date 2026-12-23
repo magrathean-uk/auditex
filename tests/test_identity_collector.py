@@ -25,19 +25,19 @@ class _FakeClient:
             assert params["$top"] == "500"
             return [{"id": "user-1"}]
         if path == "/groups":
-            assert params["$top"] == "500"
+            assert params["$top"] == "100"
             return [{"id": "group-1"}]
         if path == "/applications":
-            assert params["$top"] == "500"
+            assert params["$top"] == "100"
             return [{"id": "app-1"}]
         if path == "/servicePrincipals":
-            assert params["$top"] == "500"
+            assert params["$top"] == "100"
             return [{"id": "sp-1"}]
         if path == "/roleManagement/directory/roleDefinitions":
             assert "$top" not in params
             return [{"id": "rd-1"}]
         if path == "/roleManagement/directory/roleAssignments":
-            assert params["$top"] == "500"
+            assert params["$top"] == "100"
             return [{"id": "ra-1"}]
         raise AssertionError(f"unexpected path: {path}")
 

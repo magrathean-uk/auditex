@@ -216,7 +216,7 @@ def _open_run(run_dir: str | Path, label: str) -> RunBundle:
         raise
     except FileNotFoundError:
         raise GateInputError("missing_manifest", f"{label} has no run-manifest.json: {run_dir}") from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise GateInputError("unreadable_manifest", f"{label} run-manifest.json is unreadable: {exc}") from exc
     if not isinstance(manifest, dict) or not manifest:
         raise GateInputError("unreadable_manifest", f"{label} run-manifest.json is empty or not a JSON object")
@@ -225,6 +225,15 @@ def _open_run(run_dir: str | Path, label: str) -> RunBundle:
 
 def _read_json_file(path: Path) -> Any:
     return json.loads(read_guarded_bytes(path, field="run-file"))
+
+
+def _unread_evidence(issue: Mapping[str, Any]) -> bool:
+    """Whether a contract error only says that an evidence file is missing or is not JSON."""
+    path = str(issue.get("path") or "")
+    if issue.get("code") == "missing_manifest_artifact":
+        return issue.get("details") in ("findings_path", "coverage_path")
+    return issue.get("code") == "invalid_json_artifact" and (
+        path == "coverage.json" or path.startswith(("findings/", "normalized/", "ai_safe/")))
 
 
 def _verify_contract(bundle: RunBundle, label: str) -> dict[str, Any]:
@@ -242,7 +251,7 @@ def _verify_contract(bundle: RunBundle, label: str) -> dict[str, Any]:
         recorded = _read_json_file(root / "validation.json")
     except UnsafeRunFileError:
         raise
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise GateInputError("contract_invalid", f"{label} validation.json is missing or unreadable: {exc}") from exc
     recorded_valid = isinstance(recorded, Mapping) and recorded.get("valid") is True
     if manifest.get("contract_status") != "valid" or not recorded_valid:
@@ -269,6 +278,10 @@ def _verify_contract(bundle: RunBundle, label: str) -> dict[str, Any]:
         "warning_count": int(report.get("warning_count") or 0),
     }
     if not summary["valid"]:
+        if errors and all(_unread_evidence(issue) for issue in errors):
+            # These checks name the same fault more exactly: a file edited since finalization, a lost findings file.
+            _verify_integrity(bundle, label)
+            _verify_findings(bundle, label)
         codes = sorted({str(issue.get("code")) for issue in errors})[:_ISSUE_CODE_LIMIT]
         # The gate fails closed either way. A legacy citation is named so that it reads as what it is:
         # a bundle written before references had to resolve, not one that was edited.
@@ -403,7 +416,7 @@ def _verify_findings(bundle: RunBundle, label: str) -> list[dict[str, Any]]:
             payload = _read_json_file(path)
         except UnsafeRunFileError:
             raise
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             raise GateInputError("unreadable_findings", f"{label} {relative} is empty or unreadable: {exc}") from exc
         if not isinstance(payload, list) or any(not isinstance(item, dict) for item in payload):
             raise GateInputError("unreadable_findings", f"{label} {relative} must be a JSON list of finding objects")

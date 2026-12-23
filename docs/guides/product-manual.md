@@ -112,14 +112,19 @@ auditex run \
   --out outputs/live
 ```
 
-`auditex guided-run --flow app-audit` asks for the same values step by step. It checks the local tools the run
+If the run is stopped, repeat the command with `--resume-from <run-folder>`. A resume works per collector: finished collectors are kept, and one that was still running starts again. The mailbox sweep (`mailbox_forwarding`) is the exception: it continues with the mailboxes it had not read in full.
+
+`auditex guided-run --flow app-audit` asks for the same values step by step. Before it asks, it checks the local tools the run
 needs (PowerShell 7 and `ExchangeOnlineManagement` only when `exchange_policy` or `targeted_users_coverage` is
 selected) and installs missing ones
 only on request: at its prompt, or without that prompt with `--install-tools`, which may use `sudo` with the system package
 manager and installs `ExchangeOnlineManagement` 3.10.1 from PSGallery when no version from 3.8.0 is present. PowerShell
-asks before it installs from that gallery, so this step needs a terminal. In an installed package it installs nothing: it prints
-the manual steps and continues. `--non-interactive` never prompts; missing tools then stop the run with exit status 2
-unless `--install-tools` (install the missing tools) or `--skip-tool-check` is given. `--doh-endpoint URL` names the DNS-over-HTTPS resolver, as on `auditex run`.
+asks before it installs from that gallery, so this step needs a terminal. In an installed package it installs nothing, also not
+with `--install-tools`: it prints the manual steps and asks whether to run without the Exchange checks, which are then
+recorded as coverage gaps. `--non-interactive` never prompts; missing tools then stop the run with exit status 2
+unless `--install-tools` (install the missing tools, in a source checkout only) or `--skip-tool-check` is given. If the
+audit was saved and only the report of `--report-format` could not be written, the closing block still gives the outcome
+and the run folder, and the command exits with status 2. `--doh-endpoint URL` names the DNS-over-HTTPS resolver, as on `auditex run`.
 
 ## Google Workspace Audit Flow
 
@@ -220,7 +225,7 @@ report command. Ctrl-C stops the collection and keeps what the finished collecto
 
 ## Row Limits And Coverage Gaps
 
-Without `--top`, Auditex reads every list to its last row except Microsoft 365 `identity.users`, which stops at 250,000 users; that ceiling also applies with `--top 0` and with a `--top` above 250,000. A remaining next-page link ends with an explicit `pagination_not_followed` gap because the safety ceiling was hit. Registration details, role assignments, Conditional Access policies, groups and applications, and Google Workspace users, groups, OAuth tokens and devices are paged to the end. `--top N` on `auditex run` and `auditex google run` caps each list at N rows for a very large tenant; `--top 0` removes the operator limit (not the `identity.users` ceiling), and `--page-size` sets the request size (at least 100 for the Microsoft 365 user inventory without an operator limit; a Google Workspace list never asks for more than its API takes in one page).
+Without `--top`, Auditex reads every list to its last row except Microsoft 365 `identity.users`, which stops at 250,000 users; that ceiling also applies with `--top 0` and with a `--top` above 250,000. A remaining next-page link ends with an explicit `pagination_not_followed` gap because the safety ceiling was hit. Registration details, role assignments, Conditional Access policies, groups and applications, and Google Workspace users, groups, OAuth tokens and devices are paged to the end. `--top N` on `auditex run` and `auditex google run` caps each list at N rows for a very large tenant, and the mailbox rules and settings at N mailboxes; `--top 0` removes the operator limit (not the `identity.users` ceiling), and `--page-size` sets the request size for every list (without it Microsoft 365 lists of users ask for 500 rows in one page, except the registration details, and other lists for 100; at least 100 for the Microsoft 365 user inventory without an operator limit; a Google Workspace list asks for the most its API takes in one page, and never for more).
 
 A list that `--top` cuts, a later page that cannot be read, or a next-page link outside Microsoft Graph that is refused is recorded as a coverage gap:
 
@@ -230,7 +235,7 @@ A list that `--top` cuts, a later page that cannot be read, or a next-page link 
 
 Use `--top` for a quick look, not for evidence you report as complete. A few reads are bounded samples by default and are not gaps: the Microsoft 365 sign-in and directory audit logs and the Google Reports event logs and Drive file crawl keep the most recent 500 rows (narrow them with `--since` and `--until`), and capability probes read only a few rows. Per-object reads are different: they open one call per object and read only the first ten sites, Intune policies, teams or service principals (and 50 privileged groups), so when more exist the collector reports a `fanout_limit` gap and the rules that read it are `not_assessed`; they are never a clean run.
 
-Large Google Workspace domains are slow because of those per-object calls: two directory calls per user (aliases and OAuth tokens), one per group, and eight Gmail settings calls per user (about 160,000 for 20,000 users). For a large domain run with `--top` for a first pass and expect the run to be recorded as `partial`, or schedule the full run for off-hours. [Output Contract](../reference/output-contract.md) lists the fields.
+Large Google Workspace domains are slow because of those per-object calls: one directory call per user (OAuth grants), one per group, and eight Gmail settings calls per user. Two of them have limits of their own: the grants of 20,000 users (`--oauth-user-limit`, administrators and active users first) and the settings of 500 mailboxes (`--top` above the number of users reads them all). Users left out are a `fanout_limit` gap. When ten reads in a row fail alike, because an API is not enabled or the service is down, the rest are not tried and are recorded as one gap. For a large domain run with `--top` for a first pass and expect the run to be recorded as `partial`, or schedule the full run for off-hours. [Output Contract](../reference/output-contract.md) lists the fields.
 
 ## Offline Smoke
 
@@ -279,6 +284,8 @@ A completed run directory contains the contract artifacts. Start with:
 The auditor score grade in the report pack and `auditex report analyze` is `blocked` when no collector completed, or
 when coverage gaps bring the coverage component to 0 (six gaps on a partial run, seven on an ok run); such a run has
 no score to read.
+A run that is partial or has a coverage gap is graded `usable` at most. The score is about the evidence, not about
+how secure the tenant is; findings that only record a failed read do not raise it.
 Accepted-risk findings with expired waiver dates are stale for handoff and should be treated like a review blocker until re-approved.
 
 ### Attack paths
@@ -346,10 +353,11 @@ The HTML report is one ruled sheet that reads with no script and prints as it sh
 risk score), each with its unit apart from the number and "Unavailable" where the bundle does not record the value,
 never a zero. The findings, proof, next-action, limitation and blocker registers follow, then the summary facts and
 the reference sections. The raw records (Attack Paths, Baseline Alignment, API Calls and Normalized Evidence) are not
-printed in the HTML report: each of those sections is one line naming the run-bundle file that holds it
-(`reports/report-pack.json` for attack paths and baseline alignment, `api-inventory.json`, `normalized/`). The JSON
+printed in the HTML report: each of those sections names the run-bundle file that holds it
+(`reports/report-pack.json` for attack paths and baseline alignment, `api-inventory.json`, `normalized/`). Baseline
+Alignment also counts the controls of each framework by status and lists those not assessed, with the reason. The JSON
 report keeps all four and the explorer shows attack paths and baselines; excluding one with `--exclude-section` drops
-its line. Each finding row shows its full ID and rule ID (one click selects either whole), severity
+its section. Each finding row shows its full ID and rule ID (one click selects either whole), severity
 and status as words, its evidence references (artifact and record key) and the time each source was collected. Web
 addresses appear as links whose text is the destination. The JSON, Markdown and CSV outputs keep their own layout.
 
@@ -389,7 +397,7 @@ auditex report customer-pack <run-dir> --output-dir customer-pack
 auditex report verify-pack customer-pack
 ```
 
-If `verify-pack` returns `valid: false`, do not send the pack. Recreate it from the run directory or investigate missing or tampered files. `verify-pack` also checks the pack's copy of `bundle-hashes.json` (its digest against `integrity.manifest_sha256`, and every copied source artifact against its row, whatever integrity status the pack's own manifest claims), reports files the pack does not list (`unexpected_file`) and prints `digests`; `--expect-manifest-sha256` and `--expect-checksums-sha256` take values you received through a separate channel. The issue codes added are `source_artifact_bundle_hash_mismatch`, `source_artifact_not_in_bundle_hashes`, `source_integrity_status_inconsistent`, `bundle_hashes_digest_mismatch`, `missing_bundle_hashes`, `invalid_bundle_hashes`, `expected_manifest_sha256_mismatch`, `expected_checksums_sha256_mismatch` and `unexpected_file`. Packs use paths relative to the pack and carry no absolute path of the machine that wrote them, including in `source-artifacts/run-manifest.json`. A run with a symbolic link, or with a file the hash manifest does not list where the product reads, reads `bundle_integrity_mismatch` and is refused.
+If `verify-pack` returns `valid: false`, do not send the pack. Recreate it from the run directory or investigate missing or tampered files. `verify-pack` also checks the pack's copy of `bundle-hashes.json` (its digest against `integrity.manifest_sha256`, and every copied source artifact against its row, whatever integrity status the pack's own manifest claims), reports files the pack does not list (`unexpected_file`) and prints `digests`; `--expect-manifest-sha256`, `--expect-checksums-sha256` and `--expect-pack-manifest-sha256` take values you received through a separate channel. The issue codes added are `source_artifact_bundle_hash_mismatch`, `source_artifact_not_in_bundle_hashes`, `source_integrity_status_inconsistent`, `bundle_hashes_digest_mismatch`, `missing_bundle_hashes`, `invalid_bundle_hashes`, `expected_manifest_sha256_mismatch`, `expected_checksums_sha256_mismatch`, `expected_pack_manifest_sha256_mismatch`, `file_not_in_checksums`, `manifest_source_mismatch` and `unexpected_file`. Packs use paths relative to the pack and carry no absolute path of the machine that wrote them, including in `source-artifacts/run-manifest.json`. A run with a symbolic link, or with a file the hash manifest does not list where the product reads, reads `bundle_integrity_mismatch` and is refused.
 `stale_accepted_risk` means the bundle still marks a finding as accepted even though its waiver expiry date has passed.
 
 For targeted review, render single artifacts outside the verified pack. Changing pack files invalidates its recorded hashes:
@@ -504,7 +512,7 @@ auditex-mcp
 
 MCP tools never accept a bearer token, client secret or auth context: the Microsoft 365 tools take the reader app's client ID (else `AZURE_CLIENT_ID`), its certificate thumbprint and confined paths to the certificate key and its password file. Every path argument (run directories, output directories, credential files, assessment files) is confined to `AUDITEX_MCP_ROOT`, which defaults to the server's working directory; paths with `..` or outside it are refused.
 
-By default the server lists only the offline read tools below. The tools that write local files or reach a service (`auditex_run_offline_validation`, `auditex_run_certificate_audit`, `auditex_run_google_workspace_audit`, `auditex_probe_live`, `auditex_google_probe`, `auditex_google_doctor`) are listed only when you start it with `auditex-mcp --enable-active-tools` or set `AUDITEX_MCP_ENABLE_ACTIVE_TOOLS=1`. Tool results mark tenant text (`tenant_text_paths`, and each tenant string fenced as `⟦tenant data: …⟧`) and are held to 48,000 bytes; a cut result says so in `result_truncated` and an offline read tool returns the rest with `result_page`; active tools reject paging arguments, including `page_size`, before they run (see [MCP contract surface](../reference/output-contract.md#mcp-contract-surface)).
+By default the server lists only the offline read tools below. The tools that write local files or reach a service (`auditex_run_offline_validation`, `auditex_run_certificate_audit`, `auditex_run_google_workspace_audit`, `auditex_probe_live`, `auditex_google_probe`, `auditex_google_doctor`) are listed only when you start it with `auditex-mcp --enable-active-tools` or set `AUDITEX_MCP_ENABLE_ACTIVE_TOOLS=1`. Tool results mark tenant text (`tenant_text_paths`, and each tenant string fenced as `⟦tenant data: …⟧`) and are held to 48,000 bytes; a cut result says so in `result_truncated` and an offline read tool returns the rest with `result_page`; active tools reject paging arguments, including `page_size`, before they run (see [MCP contract surface](../reference/output-contract.md#mcp-contract-surface)). The read tools keep answering while an audit runs; a second audit or probe is refused until the first has finished, and cancelling its request stops it.
 
 Use MCP tools for bundle-backed answers only. Every answer should cite bundle evidence or say evidence is missing. Key read-only review tools:
 

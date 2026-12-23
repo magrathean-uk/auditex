@@ -193,7 +193,7 @@ def test_m365_policy_section_renders_exactly_as_before() -> None:
 # --- Repair round (review M13-L16): admission, withheld evidence, redacted heading, coverage ----------------------
 
 WITHHELD_DNS = "Data unavailable: required evidence section(s) not collected: gws_dns."
-PARTIAL_REPORT = ("Partial: the rules assessed 1 of the 138 SCuBA Google Workspace checks in the shipped catalogue; "
+PARTIAL_REPORT = ("Partial: this report covers 1 of the 138 SCuBA Google Workspace checks in the shipped catalogue; "
                   "the other 137 are not in this report.")
 
 
@@ -454,7 +454,7 @@ def test_gws_partial_answer_names_the_google_catalogue(tmp_path: Path) -> None:
     assert digest["catalogue"] == {"policies": 138, "assessed": 1}
     answer = la.assemble_answer(digest, {}, None, model=None, runtime=None, reason="runtime_missing")
     assert answer["summary"]["text"].startswith(
-        "Partial: the rules assessed 1 of the 138 SCuBA Google Workspace checks in the shipped catalogue; the other "
+        "Partial: this answer covers 1 of the 138 SCuBA Google Workspace checks in the shipped catalogue; the other "
         "137 are not in this answer.\n")
 
 
@@ -466,7 +466,7 @@ def test_m365_digest_and_partial_note_are_unchanged(tmp_path: Path) -> None:
     assert digest["catalogue"] == {"policies": 102, "assessed": 1}
     answer = la.assemble_answer(digest, {}, None, model=None, runtime=None, reason="runtime_missing")
     assert answer["summary"]["text"].startswith(
-        "Partial: the rules assessed 1 of the 102 SCuBA checks in the shipped catalogue; the other 101 are not in "
+        "Partial: this answer covers 1 of the 102 SCuBA checks in the shipped catalogue; the other 101 are not in "
         "this answer.\n")
 
 

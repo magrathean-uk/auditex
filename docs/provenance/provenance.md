@@ -51,6 +51,7 @@ workspace's data and third-party areas.
 | Source | Licence | Vendored subset |
 | --- | --- | --- |
 | ScubaGear `2446ad723b7f55031cc02c8aca244d731d468cba` | CC0 1.0 Universal | `configs/risky-delegated-permissions.json`: the resource map and delegated risky permission ids with `Name` and `RiskLevel`, from `PowerShell/ScubaGear/schemas/RiskyAppPermissions.json`; application permissions omitted. `configs/risky-application-permissions.json`: the same resource map and the application permission ids of that file, for the breach sweep. |
+| ScubaGoggles v1.1.0, `08a08ce145178582284d81ab1f3625987f3ad66b` | CC0 1.0 Universal | `configs/scuba-gws-policy-sections.json`: the texts of the 138 Google Workspace policies, from `scubagoggles/baselines/*.md`; the file records the SHA-256 of each source file. `configs/explainer-gws-template.json` repeats the policy texts. `configs/scuba-gws-value-rules.json` and the `configs/scuba-gws-rules-*.json` files hold Auditex's own rules for the same policy ids. `tests/fixtures/gws-baselines/scubagoggles/baselines/gemini.md` and `sites.md` are two unchanged baseline files, used by the tests only. CISA does not endorse Auditex. |
 
 Oracle case builders, removed with the model layer, produced model-development
 cases whose labels are the deterministic output of CISA's ScubaGear policy engine, run offline.

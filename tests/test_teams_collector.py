@@ -9,7 +9,7 @@ class _FakeClient:
             assert params == {
                 "$select": "id,displayName,description,visibility,resourceProvisioningOptions,createdDateTime",
                 "$filter": "resourceProvisioningOptions/Any(x:x eq 'Team')",
-                "$top": "200",
+                "$top": "100",
             }
             return [{"id": "team-1", "displayName": "Team One"}]
         if path == "/teams/team-1/channels":

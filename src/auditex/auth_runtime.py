@@ -6,7 +6,6 @@ virtual environment, PowerShell 7 and the ExchangeOnlineManagement module that e
 """
 from __future__ import annotations
 
-import json
 import re
 import shutil
 import subprocess
@@ -15,7 +14,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from azure_tenant_audit.probe import EXCHANGE_METADATA_COMMAND, exchange_metadata
+from azure_tenant_audit.adapters.powershell_graph import child_environment
+from azure_tenant_audit.probe import (
+    EXCHANGE_ANSWER_UNREADABLE,
+    EXCHANGE_METADATA_COMMAND,
+    exchange_metadata,
+    exchange_module_name,
+)
 from azure_tenant_audit.secret_hygiene import redact_output
 
 JsonCommand = Callable[[list[str]], dict[str, Any]]
@@ -69,6 +74,12 @@ def _default_run_json_command(command: list[str]) -> dict[str, Any]:
             "command": command,
             "error": "command_not_found",
         }
+    except OSError:
+        return {
+            "status": "blocked",
+            "command": command,
+            "error": "command_not_started",
+        }
     except subprocess.TimeoutExpired:
         return {
             "status": "blocked",
@@ -107,6 +118,7 @@ def exchange_module_status() -> dict[str, Any]:
             capture_output=True,
             check=False,
             timeout=COMMAND_TIMEOUT_SECONDS,
+            env=child_environment(),
         )
     except subprocess.TimeoutExpired:
         return {
@@ -119,18 +131,20 @@ def exchange_module_status() -> dict[str, Any]:
     stdout = (completed.stdout or "").strip()
     stderr = (completed.stderr or "").strip()
     metadata = exchange_metadata(stdout)
-    if completed.returncode == 0 and stdout and stdout != "null" and metadata["advice"] != "absent":
-        payload: dict[str, Any] | None = None
-        try:
-            decoded = json.loads(stdout)
-            if isinstance(decoded, dict):
-                payload = decoded
-        except json.JSONDecodeError:
-            payload = None
+    module_name = exchange_module_name(stdout)
+    if completed.returncode == 0 and module_name:
         return {
             "status": "supported",
             "pwsh_path": pwsh_exe,
-            "module_name": (payload or {}).get("Name") or "ExchangeOnlineManagement",
+            "module_name": module_name,
+            **metadata,
+        }
+    if completed.returncode == 0 and metadata["advice"] != "absent":
+        return {
+            "status": "blocked",
+            "pwsh_path": pwsh_exe,
+            "error_class": "toolchain_unavailable",
+            "error": EXCHANGE_ANSWER_UNREADABLE,
             **metadata,
         }
     return {
@@ -248,8 +262,17 @@ class ToolchainRuntime:
     def venv_status(self) -> dict[str, Any]:
         assert self.venv_dir is not None
         python_path = self.venv_dir / "bin" / "python"
+        if not python_path.exists():
+            status, error = "blocked", "venv_python_missing"
+        elif not (self.venv_dir / "bin" / "activate").is_file():
+            # venv writes this script last: without it the creation stopped half way, and auditex setup starts again.
+            status, error = "blocked", "venv_incomplete"
+        else:
+            version, version_error = self.command_version([str(python_path), "--version"])
+            status, error = classify_python_version(version) if version else ("blocked", version_error)
         return {
-            "status": "supported" if python_path.exists() else "blocked",
+            "status": status,
             "path": str(self.venv_dir),
             "python_path": str(python_path),
+            "error": error,
         }

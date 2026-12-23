@@ -8,7 +8,9 @@ import pytest
 from support import with_effective_admin_set
 
 import azure_tenant_audit.findings as findings_module
+from azure_tenant_audit.baselines import rule_inputs_gap
 from azure_tenant_audit.findings import build_findings, build_report_pack
+from azure_tenant_audit.normalize import build_normalized_snapshot
 
 
 def _utc_days_ago(days: int) -> str:
@@ -951,3 +953,43 @@ def test_risk_score_tracks_remediation_and_grade_follows_worst_open_severity() -
     assert before["score"] > after["score"]
     assert build_risk_rollup(findings(0, 17, 24))["score"] <= after["score"]
     assert clean == {**clean, "score": 0, "grade": "clean"}
+
+
+@pytest.mark.parametrize(
+    ("status", "active"),
+    [
+        ("serviceDegradation", True), ("verifyingService", True), ("extendedRecovery", True), ("confirmed", True), ("reported", True),
+        ("aStatusOfTomorrow", True), ("serviceRestored", False), ("falsePositive", False), ("resolvedExternal", False),
+        ("postIncidentReviewPublished", False), ("investigationSuspended", False), (None, False), ("unknownFutureValue", False),
+    ],
+)
+def test_every_service_issue_that_is_not_closed_is_active(status: str | None, active: bool) -> None:
+    issue = {"id": "issue-1", "source_name": "serviceIssues", "status": status}
+    snapshot = {"service_health_objects": {"records": [issue]}}
+    raised = [item for item in build_findings([], normalized_snapshot=snapshot) if item["rule_id"] == "service_health.active_service_issue"]
+    assert bool(raised) is active
+    gap = rule_inputs_gap("service_health.active_service_issue", snapshot)
+    assert gap == ("service_issue_status_not_returned" if status in (None, "unknownFutureValue") else None)
+
+
+@pytest.mark.parametrize(
+    ("user", "external", "gap"),
+    [
+        ({"displayName": "Partner", "email": "ann@partner.example"}, True, None),
+        ({"displayName": "Partner", "userPrincipalName": "ann_partner.example#EXT#@contoso.onmicrosoft.com"}, True, None),
+        ({"displayName": "Partner", "loginName": "i:0#.f|membership|ann_partner.example#ext#@contoso.onmicrosoft.com"}, True, None),
+        ({"displayName": "Colleague", "email": "bob@contoso.com"}, False, None),
+        ({"displayName": "Someone"}, False, "site_principal_address_not_read"),
+    ],
+)
+def test_a_guest_is_recognised_by_address_or_guest_sign_in_name(user: dict, external: bool, gap: str | None) -> None:
+    permission = {"id": "perm-1", "roles": ["read"], "grantedToV2": {"user": {"id": "00000000-0000-4000-8000-000000000001", **user}}}
+    snapshot = build_normalized_snapshot(tenant_name="acme", run_id="run-1", collector_payloads={
+        "sharepoint_access": {"sitePermissionsBySite": {"value": [{"siteId": "site-1", "siteName": "One", "permissions": [permission]}]}},
+    })
+    snapshot["domain_hybrid_objects"] = {"records": [
+        {"id": "contoso.com", "is_verified": True}, {"id": "contoso.onmicrosoft.com", "is_verified": True},
+    ]}
+    raised = [item for item in build_findings([], normalized_snapshot=snapshot) if item["rule_id"] == "sharepoint.external_principal"]
+    assert bool(raised) is external
+    assert rule_inputs_gap("sharepoint.external_principal", snapshot) == gap

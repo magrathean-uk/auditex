@@ -31,6 +31,7 @@ GRAPH_RESOURCE = "https://graph.microsoft.com"
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
 PLACEHOLDER_TENANT_ID = "00000000-0000-0000-0000-000000000000"
 SECRET_DISPLAY_NAME = "codex-lab-populator"
+SECRET_LIFETIME_DAYS = 14
 
 
 def utc_now() -> str:
@@ -263,7 +264,7 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--admin-consent", action="store_true", help="Grant tenant-wide admin consent for the Graph permissions after adding them.")
-    parser.add_argument("--create-secret", action="store_true", help="Create a client secret and store it under .secrets for lab automation.")
+    parser.add_argument("--create-secret", action="store_true", help=f"Create a client secret that is valid for {SECRET_LIFETIME_DAYS} days and store it under .secrets for lab automation.")
     args = parser.parse_args(argv)
 
     tenant_id = named_tenant_id(args.tenant_id)
@@ -412,7 +413,7 @@ def populate(args: argparse.Namespace, directory: Directory | None, pending: dic
             {
                 "passwordCredential": {
                     "displayName": SECRET_DISPLAY_NAME,
-                    "endDateTime": (datetime.now(UTC) + timedelta(days=365)).isoformat(),
+                    "endDateTime": (datetime.now(UTC) + timedelta(days=SECRET_LIFETIME_DAYS)).isoformat(),
                 }
             },
         )

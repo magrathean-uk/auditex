@@ -200,7 +200,7 @@ def _excluded_reason(relative: str, root: Path | None = None) -> str | None:
 def _json_object(path: Path) -> Mapping[str, Any]:
     try:
         payload = json.loads(read_run_file(path.parent, path.name).decode("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return payload if isinstance(payload, Mapping) else {}
 
@@ -268,7 +268,7 @@ def manifest_digest_problem(integrity: Mapping[str, Any], expected: Any) -> str 
 def _run_manifest_lists_hashes(run_dir: Path) -> bool:
     try:
         manifest = json.loads(read_run_file(run_dir, "run-manifest.json").decode("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     artifacts = manifest.get("artifacts") if isinstance(manifest, Mapping) else None
     return isinstance(artifacts, list) and BUNDLE_HASHES_PATH in artifacts
@@ -408,7 +408,7 @@ def verify_bundle_hashes(run_dir: str | Path) -> dict[str, Any]:
             for row in rows
         ):
             raise ValueError("artifacts is not a list of path and sha256 rows")
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         result.update(status="invalid", message=f"bundle-hashes.json cannot be read: {exc}")
         return result
 
@@ -416,6 +416,16 @@ def verify_bundle_hashes(run_dir: str | Path) -> dict[str, Any]:
         # A manifest that lists a private input carries its digest and size: it is refused before any row is
         # hashed, with a fixed message that names neither the path nor the values.
         result.update(status="invalid", message=PRIVATE_ROW_MESSAGE)
+        return result
+
+    # Finalization never writes a repeated path or a malformed digest. A file listed many times would be hashed as often.
+    problem = None
+    if not all(_DIGEST.fullmatch(row["sha256"]) for row in rows):
+        problem = "a sha256 value is not a SHA-256 digest"
+    elif len({row["path"] for row in rows}) != len(rows):
+        problem = "a path is listed more than once"
+    if problem:
+        result.update(status="invalid", message=f"bundle-hashes.json cannot be read: {problem}")
         return result
 
     result["created_utc"] = payload.get("created_utc")
@@ -427,10 +437,15 @@ def verify_bundle_hashes(run_dir: str | Path) -> dict[str, Any]:
 
     modified: list[dict[str, str | None]] = []
     missing: list[str] = []
-    listed: set[str] = set()
+    listed = {str(row["path"]) for row in rows}
+    files = _bundle_files(root)
+    present = set(files)
     for row in rows:
         relative = str(row["path"])
-        listed.add(relative)
+        if relative not in present:
+            # Gone, or another spelling of a file (``a//b``), which finalization never writes.
+            missing.append(relative)
+            continue
         try:
             actual, _ = hash_run_file(root, relative, max_bytes=None)
         except OSError:
@@ -440,7 +455,7 @@ def verify_bundle_hashes(run_dir: str | Path) -> dict[str, Any]:
             modified.append({"path": relative, "expected": row["sha256"], "actual": actual})
     unlisted = [
         relative
-        for relative in _bundle_files(root)
+        for relative in files
         if relative not in listed and _excluded_reason(relative, root) is None
     ]
     unexpected = [

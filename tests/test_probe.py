@@ -98,6 +98,41 @@ def test_probe_live_writes_capability_and_toolchain_artifacts(tmp_path: Path, mo
     assert (run_dir / "index" / "evidence.sqlite").exists()
 
 
+@pytest.mark.parametrize(("status", "surface_status", "score"), [("supported", "complete", 100), ("blocked", "blocked", 50)])
+def test_toolchain_checks_score_as_read_or_failed_not_as_unknown(
+    tmp_path: Path, monkeypatch, status: str, surface_status: str, score: int
+) -> None:
+    use_fake_certificate(monkeypatch)
+    monkeypatch.setattr("azure_tenant_audit.probe.GraphClient", _FakeClient)
+    monkeypatch.setattr("azure_tenant_audit.probe._probe_toolchain_statuses", lambda **_: [
+        {"collector": "toolchain", "surface": "toolchain", "type": "toolchain", "name": "pwsh", "toolchain": "pwsh",
+         "status": status, "item_count": 1, "message": "PowerShell",
+         **({"error_class": "command_not_found"} if status == "blocked" else {})},
+    ])
+    monkeypatch.setattr("azure_tenant_audit.probe.REGISTRY", {"identity": _FakeCollector()})
+    run_live_probe(ProbeConfig(
+        tenant_name="contoso", output_dir=tmp_path, tenant_id="tenant-id", surface="identity", run_name="tools", **CERTIFICATE,
+    ))
+
+    summary = json.loads((tmp_path / "contoso-tools" / "summary.json").read_text(encoding="utf-8"))
+    surfaces = {row["surface"]: row["status"] for row in summary["surface_coverage"]}
+    assert surfaces == {"identity": "complete", "other": surface_status}
+    assert summary["provider_scorecard"]["score"] == score
+    assert [gap["error_classes"] for gap in summary["coverage_gaps"]] == ([] if score == 100 else [["command_not_found"]])
+
+
+@pytest.mark.parametrize(("mode", "surface"), [("app", "identity,identiy"), ("app", "all,identiy"), ("response", "identiy")])
+def test_a_mistyped_surface_stops_the_probe_before_its_folder_exists(tmp_path: Path, capsys, mode: str, surface: str) -> None:
+    rc = run_live_probe(ProbeConfig(
+        tenant_name="contoso", output_dir=tmp_path, tenant_id="tenant-id", mode=mode, surface=surface,
+        auditor_profile="exchange-reader", run_name="typo", **CERTIFICATE,
+    ))
+
+    assert rc == 2 and list(tmp_path.iterdir()) == []
+    message = capsys.readouterr().err
+    assert "identiy" in message and ("exchange" in message if mode == "response" else "app_credentials" in message)
+
+
 def test_windows365_probe_carries_successful_empty_read_into_trust(tmp_path: Path, monkeypatch) -> None:
     use_fake_certificate(monkeypatch)
     monkeypatch.setattr("azure_tenant_audit.probe.GraphClient", _FakeClient)
@@ -371,7 +406,11 @@ def test_probe_dns_accepted_domain_handoff(tmp_path: Path, monkeypatch) -> None:
 def test_app_probe_all_includes_default_workloads_and_only_app_and_response_modes_exist():
     from azure_tenant_audit.probe import _resolve_requested_surfaces, probe_mode_choices
 
-    assert {"exchange_policy", "dns_posture"} <= set(_resolve_requested_surfaces("all", "app"))
+    default = _resolve_requested_surfaces("all", "app")
+    assert {"exchange_policy", "dns_posture"} <= set(default)
+    # No guide asks for the permission of the Windows 365 reads, so they are made only when named.
+    assert "windows365" not in default and "windows365" not in _resolve_requested_surfaces("", "app")
+    assert _resolve_requested_surfaces("all,windows365,identity", "app") == [*default, "windows365"]
     assert probe_mode_choices() == ("app", "response")
 
 
@@ -430,6 +469,24 @@ def test_exchange_readiness_advice(monkeypatch, module, powershell, advice):
     command = commands[0][-1]
     assert 'Sort-Object Version -Descending' in command
     assert 'Install-Module' not in command and 'Update-Module' not in command
+
+
+@pytest.mark.parametrize('stdout', ['', 'null', 'A profile banner', 'banner\n{"Name": null}', '[]', '{"Version": "3.10.1"}'])
+def test_an_unreadable_module_answer_is_never_an_installed_module(monkeypatch, stdout):
+    from types import SimpleNamespace
+
+    from auditex import auth_runtime
+    from azure_tenant_audit import probe
+
+    monkeypatch.setattr(probe.shutil, 'which', lambda _: '/usr/bin/pwsh')
+    monkeypatch.setattr(probe, '_subprocess_probe', lambda command: (0, stdout, ''))
+    row = probe._probe_toolchain_statuses()[1]
+    monkeypatch.setattr(auth_runtime.subprocess, 'run',
+                        lambda *args, **kwargs: SimpleNamespace(returncode=0, stdout=stdout, stderr=''))
+    doctor = auth_runtime.exchange_module_status()
+    for answer in (row, doctor):
+        assert (answer['status'], answer['error_class']) == ('blocked', 'toolchain_unavailable')
+        assert answer['error'] == probe.EXCHANGE_ANSWER_UNREADABLE
 
 
 def test_exchange_readiness_without_pwsh(monkeypatch):

@@ -108,6 +108,22 @@ def test_a_google_finding_is_not_resolved_when_google_stopped_returning_its_fiel
     assert {row["rule_id"]: row["reason"] for row in drift["not_reassessed"]}["google.stale_user"] == want
 
 
+def test_the_findings_per_user_of_an_older_run_are_matched_to_the_one_finding() -> None:
+    from auditex.compare import match_renamed_findings
+
+    def finding(key: str, severity: str = "medium", privileged: bool = False) -> dict[str, Any]:
+        return {"id": key, "rule_id": "google.stale_user", "severity": severity, "returned_value": {"privileged": privileged}}
+
+    baseline = {key: finding(key) for key in ("google.stale_user:u-1", "google.stale_user:u-2")}
+    baseline["google.stale_user:u-admin"] = finding("google.stale_user:u-admin", "high", True)
+    one = "google.stale_user:organisation"
+
+    matched = match_renamed_findings(baseline, {one: finding(one)})
+
+    # The administrator's finding is one of its own, so it can still read as resolved.
+    assert set(matched) == {one, "google.stale_user:u-admin"} and matched[one]["severity"] == "medium"
+
+
 def test_accepting_the_missing_evidence_does_not_make_the_finding_resolved() -> None:
     from auditex.compare import unevaluated_rules
 

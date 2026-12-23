@@ -211,6 +211,73 @@ def test_documented_kinds_split_and_not_expressible_leaves_the_denominator() -> 
             compare.validate_divergence_entries([bad], {"gws-design": "x"})
 
 
+def _drive_tenant(top: str, units: dict[str, str], sharing: dict[str, str]) -> pmodel.TenantModel:
+    """A tenant with the Drive service state per unit and an external sharing mode on the named units."""
+    rows = [("drive_and_docs_service_status", unit, {"serviceState": state}) for unit, state in {"ou:root": top, **units}.items()]
+    rows += [("drive_and_docs_external_sharing", unit, {"externalSharingMode": mode}) for unit, mode in sharing.items()]
+    sections = {"gws_tenant": {"top_unit": "ou:root", "org_units": {"ou:root": None, "ou:a": "ou:root"}, "complete": True},
+                "gws_policies": {"complete": True, "policies": [
+                    {"unit": unit, "unit_kind": "org_unit", "section": section, "sort_order": 1, "value": value}
+                    for section, unit, value in rows]}}
+    return pmodel.TenantModel(1, 0, "gws", "2026-11-25", 10, "p", sections=sections)
+
+
+@pytest.mark.parametrize(("top", "units", "sharing", "category"), [
+    # The sub-unit turns the service on and takes the top unit's setting: ScubaGoggles does not judge it.
+    ("DISABLED", {"ou:a": "ENABLED"}, {"ou:root": "ALLOWED"}, "documented_divergence"),
+    ("DISABLED", {"ou:a": "ENABLED"}, {"ou:a": "ALLOWED"}, "disagreement"),
+    ("ENABLED", {"ou:a": "ENABLED"}, {"ou:root": "ALLOWED"}, "disagreement"),
+    ("ENABLED", {}, {"ou:root": "DISALLOWED"}, "disagreement")])
+def test_an_inherited_setting_explains_a_difference_only_where_the_tenant_has_one(top, units, sharing, category) -> None:
+    policy = "GWS.DRIVEDOCS.1.1v1"
+    entries = [e for e in cli.load_divergences() if e["policy_id"] == policy]
+    backends = sweep.Backends("gws", (policy,), None, None, None)
+    rows = sweep.judge(_drive_tenant(top, units, sharing), backends,
+                       {policy: {"verdict": "not_met", "reason_code": "unit_violates"}},
+                       {policy: sweep.Theirs("Pass", "pass", "t")}, entries, {}, summary.new_aggregate())
+    assert [row["category"] for row in rows] == [category]
+
+
+@pytest.mark.parametrize("policy", [f"GWS.COMMONCONTROLS.{n}v1" for n in ("1.1", "1.2", "1.3", "1.4", "1.5", "6.2")])
+def test_the_clock_and_break_glass_entries_explain_nothing_in_a_sweep(policy) -> None:
+    backends = sweep.Backends("gws", (policy,), None, None, None)
+    rows = sweep.judge(pmodel.TenantModel(1, 0, "gws", "2026-11-25", 10, "p"), backends,
+                       {policy: {"verdict": "met", "reason_code": "toy"}},
+                       {policy: sweep.Theirs("Fail", "fail", "t")}, cli.load_divergences(), {}, summary.new_aggregate())
+    assert [row["category"] for row in rows] == ["disagreement"]
+
+
+@pytest.mark.parametrize(("policy", "reason", "export", "real"), [
+    ("MS.POWERBI.1.1v1", "setting_disabled", {"powerbi_access_denied_reason": None}, {"powerbi_access_denied_reason": ""}),
+    ("MS.POWERPLATFORM.2.1v1", "default_environment_covered", {"tenant_id": " CF70E817-55f8-4753-b2fe-029453d13581"},
+     {"tenant_id": "cf70e817-55f8-4753-b2fe-029453d13581"}),
+    ("MS.AAD.5.3v1", "admin_consent_workflow_on",
+     {"directory_settings": [{"Values": [{"Name": "EnableAdminConsentRequests", "Value": "true"}]}]},
+     {"directory_settings": [{"DisplayName": "Consent Policy Settings",
+                              "Values": [{"Name": "EnableAdminConsentRequests", "Value": "true"}]}]})])
+def test_a_generated_state_explains_a_difference_only_when_the_export_holds_it(policy, reason, export, real) -> None:
+    backends = sweep.Backends("m365", (policy,), None, None, None)
+    found = [sweep.judge(pmodel.TenantModel(1, 0, "m365", "2026-11-25", 10, "p"), backends,
+                         {policy: {"verdict": "met", "reason_code": reason}}, {policy: sweep.Theirs("Fail", "fail", "t")},
+                         cli.load_divergences(), {}, summary.new_aggregate(), held)[0]["category"]
+             for held in (export, real, {}, None)]
+    assert found == ["documented_divergence", "disagreement", "disagreement", "disagreement"]
+
+
+@pytest.mark.parametrize("script", ["echo 'Version: 1.19.0'", "exit 1"])
+def test_a_sweep_refuses_an_opa_that_is_not_the_pinned_version(tmp_path, script) -> None:
+    from scuba_parity.opa_batch import require_pinned_opa
+    from scuba_parity.pins import OPA_VERSION
+    opa = tmp_path / "opa"
+    opa.write_text(f"#!/bin/sh\necho 'Version: {OPA_VERSION}'\n", encoding="utf-8")
+    opa.chmod(0o755)
+    require_pinned_opa(opa)
+    opa.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    for provider in ("m365", "gws"):
+        with pytest.raises(ValueError, match="OPA"):
+            sweep.real_backends(provider, SPEC, opa=opa, scubagear=tmp_path, scubagoggles=tmp_path, goggles_venv=tmp_path)
+
+
 def test_manual_and_neither_decided_are_counted_not_scored() -> None:
     model = pmodel.TenantModel(1, 0, "gws", "2026-11-25", 10, "p")
     aggregate = summary.new_aggregate()
@@ -651,7 +718,7 @@ def test_every_unreachable_cell_cites_a_rule_line_that_exists() -> None:
     from scuba_parity import coverage
     document = json.loads((ROOT / "scripts" / "scuba-parity-unreachable.json").read_text(encoding="utf-8"))
     cells = coverage.load_unreachable(document)
-    assert (len(cells), sum(c.startswith("GWS.") for c in cells), sum(c.startswith("MS.") for c in cells)) == (326, 177, 149)
+    assert (len(cells), sum(c.startswith("GWS.") for c in cells), sum(c.startswith("MS.") for c in cells)) == (324, 177, 147)
     sources = {path.name: [] for path in (ROOT / "src").rglob("*.py")}
     for path in (ROOT / "src").rglob("*.py"):
         sources[path.name].append(path)

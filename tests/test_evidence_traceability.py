@@ -712,6 +712,34 @@ def test_an_edited_artifact_is_a_mismatch_that_names_it(bundle: Path) -> None:
     assert result["modified"][0]["expected"] != result["modified"][0]["actual"]
 
 
+@pytest.mark.parametrize("defect", ["repeated path", "malformed digest"])
+def test_a_hash_manifest_finalization_cannot_have_written_is_invalid_before_anything_is_hashed(
+    bundle: Path, monkeypatch: pytest.MonkeyPatch, defect: str
+) -> None:
+    from azure_tenant_audit import bundle_integrity
+
+    manifest = _json(bundle / BUNDLE_HASHES_PATH)
+    if defect == "repeated path":
+        manifest["artifacts"].append(dict(manifest["artifacts"][0]))
+    else:
+        manifest["artifacts"][0]["sha256"] = "not a digest"
+    _write(bundle / BUNDLE_HASHES_PATH, manifest)
+    monkeypatch.setattr(bundle_integrity, "hash_run_file", lambda *_, **__: pytest.fail("a file was hashed"))
+
+    assert verify_bundle_hashes(bundle)["status"] == "invalid"
+
+
+def test_another_spelling_of_a_listed_path_is_not_hashed_again(bundle: Path) -> None:
+    manifest = _json(bundle / BUNDLE_HASHES_PATH)
+    row = next(item for item in manifest["artifacts"] if item["path"] == "summary.json")
+    manifest["artifacts"].append({**row, "path": "./summary.json"})
+    _write(bundle / BUNDLE_HASHES_PATH, manifest)
+
+    result = verify_bundle_hashes(bundle)
+
+    assert result["status"] == "mismatch" and result["missing"] == ["./summary.json"]
+
+
 def test_a_removed_artifact_is_a_mismatch(bundle: Path) -> None:
     (bundle / "normalized" / "devices.json").unlink()
 

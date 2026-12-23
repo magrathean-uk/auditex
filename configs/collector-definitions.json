@@ -117,8 +117,7 @@
       "enabled": true,
       "description": "Cross-tenant access, invitation policy, and authentication flow posture.",
       "required_permissions": [
-        "Policy.Read.All",
-        "Directory.Read.All"
+        "Policy.Read.All"
       ],
       "query_plan": [
         "crossTenantAccessPolicy",
@@ -190,8 +189,7 @@
       "description": "Intune/Endpoint Management posture, device state (encryption, jailbreak, ownership, enrolment, last sync, OS version), compliance policies with assignments, and Defender antivirus state read per Windows device (GET only)",
       "required_permissions": [
         "DeviceManagementManagedDevices.Read.All",
-        "DeviceManagementConfiguration.Read.All",
-        "DeviceManagementApps.Read.All"
+        "DeviceManagementConfiguration.Read.All"
       ],
       "query_plan": [
         "managedDevices",
@@ -235,7 +233,9 @@
     "power_platform": {
       "enabled": false,
       "description": "Microsoft Power Platform admin posture: environments, DLP policies, and tenant settings (capability-gated; requires admin token).",
-      "required_permissions": [],
+      "required_permissions": [
+        "Directory.Read.All"
+      ],
       "query_plan": [
         "environments",
         "dlpPolicies",
@@ -314,7 +314,6 @@
       "enabled": true,
       "description": "Teams and channel configuration",
       "required_permissions": [
-        "Team.ReadBasic.All",
         "Channel.ReadBasic.All",
         "Group.Read.All"
       ],
@@ -479,7 +478,7 @@
     },
     "purview": {
       "enabled": false,
-      "description": "Purview posture and export readiness (adapter-backed, optional on inventory)",
+      "description": "Named gap: retention labels, retention policies, DLP policies and the audit log are not collected; each operation is recorded as skipped",
       "required_permissions": [
         "AuditLog.Read.All"
       ],
@@ -490,67 +489,16 @@
         "dlpPolicies",
         "auditLogJobs",
         "auditLogExports"
-      ],
-      "command_collectors": [
-        {
-          "name": "purviewReadiness",
-          "category": "readiness",
-          "commands": [
-            "m365 purview auditlog list --output json --help"
-          ]
-        },
-        {
-          "name": "retentionLabels",
-          "category": "policy",
-          "commands": [
-            "m365 purview retentionlabel list --output json",
-            "m365 purview retention label list --output json"
-          ]
-        },
-        {
-          "name": "retentionPolicies",
-          "category": "policy",
-          "commands": [
-            "m365 purview retentionpolicy list --output json",
-            "m365 purview retention policy list --output json"
-          ]
-        },
-        {
-          "name": "dlpPolicies",
-          "category": "policy",
-          "commands": [
-            "m365 purview dlp policy list --output json",
-            "m365 purview dlppolicy list --output json"
-          ]
-        },
-        {
-          "name": "auditLogJobs",
-          "category": "export",
-          "plane": "export",
-          "commands": [
-            "m365 purview auditlog list --output json"
-          ]
-        },
-        {
-          "name": "auditLogExports",
-          "category": "export",
-          "plane": "export",
-          "commands": [
-            "m365 purview auditlog list --output json --top 100"
-          ]
-        }
       ]
     },
     "ediscovery": {
       "enabled": false,
-      "description": "eDiscovery case/search/operation inventory and export metadata (adapter + graph)",
+      "description": "eDiscovery case inventory, with each case's searches and operations, through Microsoft Graph. Named gap: exports, review sets and holds are not collected and are recorded as skipped",
       "required_permissions": [
-        "eDiscovery.Read.All",
-        "SecurityIncident.Read.All"
+        "eDiscovery.Read.All"
       ],
       "query_plan": [
         "cases",
-        "holdPackages",
         "searches",
         "operations",
         "caseOverview",
@@ -558,54 +506,11 @@
         "exportJobs",
         "reviewSets",
         "holdList"
-      ],
-      "command_collectors": [
-        {
-          "name": "caseOverview",
-          "category": "inventory",
-          "commands": [
-            "m365 purview ediscovery case list --output json"
-          ]
-        },
-        {
-          "name": "searchList",
-          "category": "inventory",
-          "commands": [
-            "m365 purview ediscovery search list --output json",
-            "m365 purview ediscovery case search list --output json"
-          ]
-        },
-        {
-          "name": "exportJobs",
-          "category": "export",
-          "plane": "export",
-          "commands": [
-            "m365 purview ediscoveryexport list --output json",
-            "m365 purview ediscovery export list --output json"
-          ]
-        },
-        {
-          "name": "reviewSets",
-          "category": "export",
-          "plane": "export",
-          "commands": [
-            "m365 purview reviewset list --output json",
-            "m365 purview ediscovery reviewset list --output json"
-          ]
-        },
-        {
-          "name": "holdList",
-          "category": "inventory",
-          "commands": [
-            "m365 purview hold list --output json",
-            "m365 purview legal hold list --output json"
-          ]
-        }
       ]
     },
     "exchange": {
       "enabled": false,
-      "description": "Optional Exchange posture and readiness checks through Microsoft 365 CLI command execution",
+      "description": "Retired: reads nothing and records each former operation as skipped; exchange_policy reads Exchange Online",
       "required_permissions": [],
       "query_plan": [
         "exchangeConnectivityCheck",
@@ -615,61 +520,6 @@
         "mailboxStorage",
         "mailActivityCounts",
         "roomLists"
-      ],
-      "command_collectors": [
-        {
-          "name": "exchangeConnectivityCheck",
-          "category": "readiness",
-          "commands": [
-            "m365 status --output json",
-            "m365 tenant info get --output json"
-          ]
-        },
-        {
-          "name": "exchangeTenantInfo",
-          "category": "posture",
-          "commands": [
-            "m365 tenant info get --output json"
-          ]
-        },
-        {
-          "name": "mailboxCount",
-          "category": "posture",
-          "commands": [
-            "m365 outlook report mailboxusagemailboxcount --period D30 --output json",
-            "m365 outlook report mailboxusagedetail --period D30 --output json",
-            "m365 outlook roomlist list --output json"
-          ],
-          "graph_fallback": "mailbox_count"
-        },
-        {
-          "name": "mailboxQuotaStatus",
-          "category": "posture",
-          "commands": [
-            "m365 outlook report mailboxusagequotastatusmailboxcounts --period D30 --output json"
-          ]
-        },
-        {
-          "name": "mailboxStorage",
-          "category": "posture",
-          "commands": [
-            "m365 outlook report mailboxusagestorage --period D30 --output json"
-          ]
-        },
-        {
-          "name": "mailActivityCounts",
-          "category": "posture",
-          "commands": [
-            "m365 outlook report mailactivitycounts --period D30 --output json"
-          ]
-        },
-        {
-          "name": "roomLists",
-          "category": "posture",
-          "commands": [
-            "m365 outlook roomlist list --output json"
-          ]
-        }
       ]
     },
     "mailbox_forwarding": {
@@ -677,7 +527,8 @@
       "description": "Mailbox forwarding settings and inbox rules per licensed user (BEC indicator: external forwarding, hide-from-user patterns).",
       "required_permissions": [
         "User.Read.All",
-        "MailboxSettings.Read"
+        "MailboxSettings.Read",
+        "Directory.Read.All"
       ],
       "query_plan": [
         "users",
@@ -689,7 +540,9 @@
     "exchange_policy": {
       "enabled": true,
       "description": "Exchange transport, connector, domain, mailbox forwarding, malware filter, SMTP AUTH and DKIM signing, and audit/alerting (detection coverage) policy posture, plus Security & Compliance alert and DLP policies (app-only certificate mode)",
-      "required_permissions": [],
+      "required_permissions": [
+        "Directory.Read.All"
+      ],
       "query_plan": [
         "transportRules",
         "inboundConnectors",

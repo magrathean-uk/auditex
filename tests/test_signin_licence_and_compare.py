@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
 from support import RunBundleBuilder
 
 from auditex import cli as auditex_cli
@@ -227,6 +228,25 @@ def test_intune_forbidden_without_intune_sku_is_classified_as_license() -> None:
     assert relabelled[0]["error_class"] == "license_required"
     assert relabelled[0]["original_error_class"] == "insufficient_permissions"
     assert _reconciled_blocker(payloads) == "license"
+
+
+@pytest.mark.parametrize("plan", ["INTUNE_O365", "Intune_Defender"])
+def test_a_plan_named_intune_without_intune_is_no_intune_licence(plan: str) -> None:
+    payloads = _licensing(
+        [{"skuPartNumber": "ENTERPRISEPACK", "capabilityStatus": "Enabled",
+          "servicePlans": [{"servicePlanName": plan, "provisioningStatus": "Success"}]}]
+    )
+    assert intune_license_state(payloads) == "absent"
+    assert _reconciled_blocker(payloads) == "license"
+
+
+def test_a_cut_licence_list_does_not_prove_that_intune_is_missing() -> None:
+    skus = [{"skuPartNumber": "FLOW_FREE", "capabilityStatus": "Enabled", "servicePlans": []}]
+    cut = {"licensing": {"subscribedSkus": {"value": skus, "collection_truncated": True}}}
+    assert intune_license_state(cut) == "unknown"
+    assert _reconciled_blocker(cut) == "auth_scope"
+    skus.append({"skuPartNumber": "SPE_E5", "capabilityStatus": "Enabled"})
+    assert intune_license_state(cut) == "present"
 
 
 def test_intune_forbidden_with_intune_sku_stays_auth_scope() -> None:

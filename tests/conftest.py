@@ -21,6 +21,7 @@ The fixture is ``autouse=True`` and ``session``-scoped so:
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -29,17 +30,14 @@ import pytest
 
 @pytest.fixture(autouse=True, scope="session")
 def _isolate_auditex_secrets():
-    """Redirect AUDITEX_LOCAL_AUTH_ENV, AUDITEX_AUTH_CONTEXTS_PATH and
-    AUDITEX_M365_HOME to a session-scoped tmp directory before any test
-    imports auditex code."""
+    """Redirect AUDITEX_LOCAL_AUTH_ENV and AUDITEX_M365_HOME to a
+    session-scoped tmp directory before any test imports auditex code."""
     tmp_dir = tempfile.mkdtemp(prefix="auditex-test-secrets-")
     auth_env_path = Path(tmp_dir) / "m365-auth.env"
-    contexts_path = Path(tmp_dir) / "auditex-auth-contexts.json"
 
     previous: dict[str, str | None] = {}
     for key, value in (
         ("AUDITEX_LOCAL_AUTH_ENV", str(auth_env_path)),
-        ("AUDITEX_AUTH_CONTEXTS_PATH", str(contexts_path)),
         ("AUDITEX_M365_HOME", str(Path(tmp_dir) / "m365-home")),
         ("AUDITEX_MODEL_DIR", str(Path(tmp_dir) / "model-cache")),
     ):
@@ -54,6 +52,7 @@ def _isolate_auditex_secrets():
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = prev
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 MODEL_HUBS = ("https://huggingface.co/", "http://huggingface.co/", "https://hf.co/", "http://hf.co/")

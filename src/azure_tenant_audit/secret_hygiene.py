@@ -53,12 +53,6 @@ SENSITIVE_ARG_FLAGS = frozenset(
     }
 )
 
-SENSITIVE_KEY_RE = re.compile(
-    r"(^|[_-])(access[_-]?token|refresh[_-]?token|token|secret|password|passphrase|credential|authorization|raw[_-]?claims"
-    r"|private[_-]?key|client[_-]?assertion)([_-]|$)",
-    re.IGNORECASE,
-)
-
 BEARER_RE = re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 # A PEM private key block (RSA, EC, ENCRYPTED or PKCS#8), including one cut off before its END line.
 PRIVATE_KEY_PEM_RE = re.compile(
@@ -104,13 +98,17 @@ _OUTPUT_SAMPLE_MARGIN = 2048
 # The credential words both redactors (this diagnostic one and the shareable ``output_redaction`` one) mask as
 # ``word=value``; a quoted value may hold backslash-escaped quotes.
 INLINE_SECRET_WORDS = (
-    r"access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|passwd|pwd|authorization"
+    r"access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|secret|password|passwd|pwd|(?P<authorization>authorization)"
     r"|api[_-]?key|client[_-]?assertion|private[_-]?key|passphrase|token"
     r"|certificate[_-]?(?:path|thumbprint|password(?:[_-]?(?:env|file))?)"
 )
 # A quoted value runs to its closing quote, or to the end of the text when it was cut off before one. A value that is
-# exactly a redaction marker (``***redacted-jwt***``), ending at a value boundary, is left as it is.
-INLINE_SECRET_VALUE = r"(?!\*\*\*redacted(?:-[a-z-]+)?\*\*\*(?![^\s,;]))(?:\"(?:[^\"\\]|\\.)*(?:\"|\\?\Z)|'(?:[^'\\]|\\.)*(?:'|\\?\Z)|[^\s,;]+)"
+# exactly a redaction marker (``***redacted-jwt***``), ending at a value boundary, is left as it is. An unquoted
+# ``authorization`` value is a scheme word and its credential (``Basic dXNlcjpwdw==``), or a scheme word and a comma
+# separated list of ``name=value`` (Digest): the value reads the group that INLINE_SECRET_WORDS sets for that word.
+_AUTH_PARAMETER = r"[\w-]+=(?:\"(?:[^\"\\]|\\.)*(?:\"|\\?\Z)|[^\s,;\"=][^\s,]*)"
+INLINE_SECRET_VALUE = r"(?!\*\*\*redacted(?:-[a-z-]+)?\*\*\*(?![^\s,;]))(?:\"(?:[^\"\\]|\\.)*(?:\"|\\?\Z)|'(?:[^'\\]|\\.)*(?:'|\\?\Z)|[^\s,;]+" \
+    rf"(?(authorization)(?:[ \t]+(?:{_AUTH_PARAMETER}(?:[ \t]*,[ \t]*{_AUTH_PARAMETER})*|[^\s,;]+))?))"
 INLINE_SECRET_RE = re.compile(
     rf"(?P<prefix>[\"']?(?:{INLINE_SECRET_WORDS})[\"']?\s*[=:]\s*)(?P<value>{INLINE_SECRET_VALUE})",
     re.IGNORECASE,
@@ -870,6 +868,10 @@ def _iso_to_datetime(value: Any) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
+# An app-only token is issued for about an hour, so only one that is about to expire counts as stale.
+TOKEN_STALE_SECONDS = 300
+
+
 def token_freshness(token_claims: Mapping[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
     expires_at = _iso_to_datetime(token_claims.get("expires_at_utc"))
     if expires_at is None:
@@ -880,7 +882,7 @@ def token_freshness(token_claims: Mapping[str, Any], *, now: datetime | None = N
     seconds = int((expires_at - current.astimezone(UTC)).total_seconds())
     if seconds <= 0:
         status = "expired"
-    elif seconds <= 3600:
+    elif seconds <= TOKEN_STALE_SECONDS:
         status = "stale"
     else:
         status = "fresh"
@@ -925,55 +927,3 @@ def sanitize_token_claims(token_claims: Mapping[str, Any] | None) -> dict[str, A
     freshness = token_freshness(sanitized)
     sanitized["freshness"] = freshness
     return {key: sanitized[key] for key in (*_ALLOWED_TOKEN_CLAIMS, "freshness") if key in sanitized}
-
-
-def validate_token_claims(
-    token_claims: Mapping[str, Any] | None,
-    *,
-    expected_audience: str = "https://graph.microsoft.com",
-    tenant_id: str | None = None,
-) -> dict[str, Any]:
-    claims = sanitize_token_claims(token_claims)
-    blockers: list[str] = []
-    warnings: list[str] = []
-    freshness = claims.get("freshness") or {}
-    if freshness.get("status") == "expired":
-        blockers.append("token_expired")
-    elif freshness.get("status") in {"stale", "unknown"}:
-        warnings.append(f"token_{freshness.get('status')}")
-    audience = claims.get("audience")
-    if audience and expected_audience and audience != expected_audience:
-        warnings.append("unexpected_audience")
-    if tenant_id and claims.get("tenant_id") and str(claims.get("tenant_id")) != str(tenant_id):
-        blockers.append("tenant_mismatch")
-    if not claims.get("tenant_id"):
-        warnings.append("missing_tenant_id")
-    if not claims.get("delegated_scopes") and not claims.get("app_roles"):
-        warnings.append("missing_scopes_or_roles")
-    return {
-        "status": "blocked" if blockers else "warning" if warnings else "ok",
-        "blockers": blockers,
-        "warnings": warnings,
-        "token_claims": claims,
-    }
-
-
-def deep_sanitize(value: Any, *, preserve_allowed_token_claims: bool = True) -> Any:
-    if isinstance(value, Mapping):
-        if preserve_allowed_token_claims and set(value.keys()).issubset(set(_ALLOWED_TOKEN_CLAIMS) | {"freshness"}):
-            return {str(key): deep_sanitize(item, preserve_allowed_token_claims=False) for key, item in value.items()}
-        output: dict[str, Any] = {}
-        for key, item in value.items():
-            key_text = str(key)
-            if key_text == "token_claims" and isinstance(item, Mapping):
-                output[key_text] = sanitize_token_claims(item)
-            elif SENSITIVE_KEY_RE.search(key_text):
-                output[key_text] = "***redacted***"
-            else:
-                output[key_text] = deep_sanitize(item)
-        return output
-    if isinstance(value, list):
-        return [deep_sanitize(item) for item in value]
-    if isinstance(value, str):
-        return redact_text(value)
-    return value

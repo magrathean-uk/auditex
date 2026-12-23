@@ -10,7 +10,9 @@ were tagged vX.Y.Z and keep those tags. `make release-tag` runs `make dist` and 
 the SHA256SUMS lines of the wheel, the sdist and both SBOMs between two marker lines, so the tag signature vouches
 for the file bytes: `auditex verify` checks downloads against that list. Before tagging, `create` checks that the dist folder holds exactly the four
 release files for the pyproject.toml version, that SHA256SUMS matches them, that both SBOMs name HEAD as their commit
-and that the working tree is clean. It signs with the operator's own git signing setup and pushes nothing.
+and that the working tree is clean. It signs with the operator's own git signing setup, then checks the new tag as
+`auditex verify` will and deletes it when the release key did not sign it. It pushes nothing. `create` and `check`
+take --allowed-signers FILE to trust another key than the built-in release key (a fork).
 
 The message format and the tag check come from src/auditex/release_verify.py, loaded by path so this runs with only
 the standard library (the publish workflow's builder has no Auditex dependencies installed). The arguments are read
@@ -88,7 +90,7 @@ def read_dist(dist: Path, version: str, head: str | None = None) -> str:
     return text
 
 
-def create(dist: Path) -> str:
+def create(dist: Path, allowed_signers: Path | None = None) -> str:
     version = project_version()
     tag = rv.release_tag(version)
     if _git("status", "--porcelain").strip():
@@ -102,12 +104,12 @@ def create(dist: Path) -> str:
         message_file = Path(scratch) / "message"
         message_file.write_text(message, encoding="utf-8")
         _git("tag", "--sign", "--annotate", "--cleanup=strip", "--file", str(message_file), tag, head)
-    body = _git("cat-file", "tag", f"refs/tags/{tag}")
-    written = body.partition("\n\n")[2].split("-----BEGIN SSH SIGNATURE-----", 1)[0]
-    if "-----BEGIN SSH SIGNATURE-----" not in body or rv.tag_file_list(written) != rv.parse_sums(sums_text):
+    row, listed = rv.check_tag(version, repo=ROOT, allowed_signers=allowed_signers)
+    if row["status"] != rv.VERIFIED or listed != rv.parse_sums(sums_text):
         _git("tag", "--delete", tag)
-        raise ReleaseTagError(f"{tag} came out unsigned or without the file list; it was deleted. Check git's SSH "
-                              "signing setup (gpg.format ssh, user.signingkey)")
+        problem = row["detail"] if row["status"] != rv.VERIFIED else "the tag does not carry the file list"
+        raise ReleaseTagError(f"{tag} was deleted, do not push it: {problem}. Check git's SSH signing setup "
+                              "(gpg.format ssh, user.signingkey set to the release key)")
     return tag
 
 
@@ -127,7 +129,7 @@ def check(tag: str, dist: Path, allowed_signers: Path | None = None) -> str:
     return f"{tag}: {row['detail']}; the build matches the {len(listed)} files the tag lists"
 
 
-USAGE = ("usage: release-tag.py message [--dist DIR] | create [--dist DIR] | "
+USAGE = ("usage: release-tag.py message [--dist DIR] | create [--dist DIR] [--allowed-signers FILE] | "
          "check TAG [--dist DIR] [--allowed-signers FILE]")
 
 
@@ -141,7 +143,7 @@ def parse_args(argv: list[str]) -> dict:
         if not rest or rest[0].startswith("-"):
             raise ReleaseTagError(USAGE)
         args["tag"], rest = rest[0], rest[1:]
-    flags = {"--dist": "dist"} | ({"--allowed-signers": "allowed_signers"} if command == "check" else {})
+    flags = {"--dist": "dist"} | ({"--allowed-signers": "allowed_signers"} if command != "message" else {})
     seen = set()
     while rest:
         flag = rest[0]
@@ -159,7 +161,7 @@ def main(argv: list[str]) -> int:
             version = project_version()
             sys.stdout.write(rv.release_tag_message(version, read_dist(args["dist"], version)))
         elif args["command"] == "create":
-            tag = create(args["dist"])
+            tag = create(args["dist"], args["allowed_signers"])
             print(f"created signed tag {tag} with the release SHA-256 list; push it with: git push origin {tag}")
         else:
             print(check(args["tag"], args["dist"], args["allowed_signers"]))

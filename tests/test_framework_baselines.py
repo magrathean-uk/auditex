@@ -294,7 +294,7 @@ def test_secure_score_reconciliation_from_synthetic_snapshot() -> None:
         {"id": "conditional_access:administrator_mfa_not_enforced", "rule_id": "ca.admin_mfa_not_enforced", "status": "open"},
         {"id": "identity:user_mfa:1", "rule_id": "identity.user_mfa_not_registered", "status": "open"},
     ]
-    result = build_secure_score_reconciliation(findings, snapshot)
+    result = build_secure_score_reconciliation(findings, snapshot, control_statuses={"OneAdmin": "pass"})
     assert result["available"] is True
     assert result["overall"]["id"] == "score-new"
     assert result["overall"]["percentage"] == 30.0
@@ -317,6 +317,24 @@ def test_secure_score_reconciliation_from_synthetic_snapshot() -> None:
         "IntegratedApps",
         "exo_SPF_records_for_all_domains",
     }
+
+
+def test_secure_score_reconciliation_does_not_confirm_what_was_not_checked() -> None:
+    def row(control_id: str, status: str) -> tuple[str, str]:
+        result = build_secure_score_reconciliation([], _secure_score_snapshot(), control_statuses={control_id: status})
+        (found,) = [item for item in result["controls"] if item["control_profile_id"] == control_id]
+        return found["auditex_state"], found["agreement"]
+
+    # Microsoft scores OneAdmin as implemented and AdminMFAV2 as not implemented.
+    assert row("OneAdmin", "pass") == ("no_finding", "agrees")
+    assert row("OneAdmin", "not_assessed") == ("not_assessed", "auditex_not_assessed")
+    assert row("AdminMFAV2", "not_assessed") == ("not_assessed", "microsoft_only")
+    assert row("OneAdmin", "accepted_risk") == ("accepted_risk", "auditex_only")
+    assert row("AdminMFAV2", "accepted_risk") == ("accepted_risk", "agrees")
+    # The report uses the statuses of the framework table: here no collector ran.
+    alignment = build_baseline_alignment([], normalized_snapshot=_secure_score_snapshot())
+    states = {item["control_profile_id"]: item["agreement"] for item in alignment["secure_score"]["controls"]}
+    assert states["OneAdmin"] == "auditex_not_assessed"
 
 
 def test_baseline_alignment_shape_in_report_pack() -> None:

@@ -72,14 +72,22 @@ Check collector status, permissions, service availability, and the data retentio
 
 ### Exchange coverage missing
 
-Install optional adapter tooling only when Exchange posture is in scope.
+Install optional adapter tooling only when Exchange posture is in scope. In a source checkout:
 
 ```bash
 auditex setup --exchange
-auditex setup --pwsh
 ```
 
-Then rerun probe and check adapter readiness.
+In an installed package (pipx or pip) `auditex setup` installs nothing and only prints the manual steps. Install
+PowerShell 7 with your package manager, then in PowerShell (`pwsh`):
+
+```powershell
+Install-Module ExchangeOnlineManagement -Scope CurrentUser -Repository PSGallery -RequiredVersion 3.10.1
+```
+
+Then run `auditex doctor`, rerun probe and check adapter readiness. If the diagnostics name an `initialDomain`
+read refused with `insufficient_permissions`, the tools are not the cause: the reader app lacks `Directory.Read.All`, without which no Exchange
+session opens.
 
 ## Google Workspace
 
@@ -123,6 +131,8 @@ Confirm the Drive collector is selected and scopes are present:
 https://www.googleapis.com/auth/drive.metadata.readonly,https://www.googleapis.com/auth/drive.readonly
 ```
 
+Only the list of shared drives needs `drive.readonly`. Under domain-wide delegation it is read on a token of its own, so without that scope the files and their sharing are still read and `sharedDrives` is a coverage gap.
+
 `https://www.googleapis.com/auth/admin.directory.domain.readonly` is optional for Drive: without it every file stays in scope and its sharing is read one by one. Under domain-wide delegation it is read on a token of its own. An OAuth sign-in asks for it only when another selected collector requires it (Directory, DNS posture); a Drive-only OAuth run neither asks for it nor reads the domains list (`drive_domain_read: not_requested` in `auth-context.json`).
 
 Auditex does not read Drive file content. Broad Drive scope risk is declared in the data-handling and API inventory artifacts.
@@ -139,6 +149,10 @@ Some Workspace editions or admin roles may still limit alert visibility.
 
 ## Reports And Contract
 
+### `Refusing output: the disk is full or its quota is used up.`
+
+The path is fine, but the disk did not take the data, so Auditex stopped with exit status 2. The message can also say that the disk is read-only, that it reported a read or write error, or that too many files are open. Remove the cause and run the command again; continue a stopped Microsoft 365 live run with `--resume-from <run-folder>`. `Refusing output: unsafe input.` is another matter: a link, another owner or open permissions on the path.
+
 ### `validation.json` is invalid
 
 Open `validation.json` and fix the specific issue. Common causes:
@@ -146,7 +160,7 @@ Open `validation.json` and fix the specific issue. Common causes:
 - missing required artifact,
 - malformed finding evidence reference,
 - evidence reference that does not resolve (`unresolved_evidence_ref`, `broken_evidence_ref`, `evidence_ref_hash_mismatch`),
-- missing normalized artifact,
+- missing normalized artifact, or an evidence file that was cut short (`invalid_json_artifact`),
 - API inventory reports a write or content read,
 - AI-safe artifact contains sensitive auth material.
 

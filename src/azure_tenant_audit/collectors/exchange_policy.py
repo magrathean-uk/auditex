@@ -87,11 +87,13 @@ No mailbox enumeration or message/file content reads are added:
 """
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Any
 
 from ..adapters import get_adapter
 from ..adapters.powershell_graph import (
+    SESSION_NOT_CONNECTED,
     PowerShellGraphAdapter,
     compliance_certificate_token,
 )
@@ -104,7 +106,7 @@ from ..collection_gaps import (
     SECTION_SCOPED,
     TRUNCATION_ERROR_CLASS,
 )
-from .base import Collector, CollectorResult
+from .base import Collector, CollectorResult, _classify_graph_error
 from .exchange_defender_commands import (
     DEFENDER_COMMANDS,
     minimise_recipients,
@@ -116,6 +118,9 @@ EXCHANGE_ONLINE_SCOPE = "https://outlook.office365.com/.default"
 # Unlimited read its longer timeout, and a timeout that still happens is named as a large-tenant gap.
 AGGREGATE_READS = frozenset({"casMailboxSmtpAuth", "mailboxAuditBypass"})
 REASON_LARGE_TENANT_AGGREGATE_TIMEOUT = "large_tenant_aggregate_timeout"
+# Every read connects again in a process of its own. Once this many Exchange Online reads in a row got no session or no
+# answer in time, the rest are not started: each could wait for its whole timeout. One failure alone can be passing.
+MAX_UNANSWERED_READS = 2
 # Security & Compliance PowerShell: the Microsoft Exchange Online Protection resource (Exchange.ManageAsApp on it).
 COMPLIANCE_SCOPE = "https://ps.compliance.protection.outlook.com/.default"
 
@@ -173,7 +178,7 @@ MAILBOX_FORWARDING_COMMAND = (
 )
 
 
-def _exchange_session(client: Any, log_event: Any) -> dict[str, Any]:
+def _exchange_session(client: Any, log_event: Any, coverage: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Exchange Online session (app-only token plus initial domain), or a marker that none is available.
 
     The token is minted from the reader app's certificate (DEC-107) and needs the Exchange.ManageAsApp application
@@ -182,26 +187,41 @@ def _exchange_session(client: Any, log_event: Any) -> dict[str, Any]:
     No token means no session; Auditex never signs in for Exchange.
     """
     token = client.app_token_for(EXCHANGE_ONLINE_SCOPE) if hasattr(client, "app_token_for") else None
-    organization = _initial_domain(client, log_event) if token else None
+    organization = _initial_domain(client, log_event, coverage) if token else None
     if token and organization:
         return {"kind": "exchange_online", "access_token": token, "organization": organization}
     return {"kind": "none"}
 
 
-def _initial_domain(client: Any, log_event: Any) -> str | None:
-    """The tenant's initial ``.onmicrosoft.com`` domain from Graph, or None."""
+def _initial_domain(client: Any, log_event: Any, coverage: list[dict[str, Any]] | None = None) -> str | None:
+    """The tenant's initial ``.onmicrosoft.com`` domain from Graph, or None.
+
+    Without it no session opens, so a read that gives none is a row of its own in ``coverage`` (once): the commands
+    that follow can only say that there was no session, not that Graph refused this read.
+    """
     if not hasattr(client, "get_all"):
         return None
     try:
         domains = client.get_all("/domains", params={"$select": "id,isInitial"})
-        return next((str(item["id"]) for item in domains if item.get("isInitial") and item.get("id")), None)
+        initial = next((str(item["id"]) for item in domains if item.get("isInitial") and item.get("id")), None)
+        if initial:
+            return initial
+        error_class, error = "incomplete_evidence", "Microsoft Graph named no initial domain for the tenant."
     except Exception as exc:  # noqa: BLE001
+        error_class, error = _classify_graph_error(exc)
         if log_event:
             log_event("collector.exchange_session.failed", "Could not read the tenant's initial domain", {"error": str(exc)})
-        return None
+    if coverage is not None and not coverage:
+        coverage.append({
+            "collector": "exchange_policy", "type": "graph", "name": "initialDomain", "endpoint": "/domains",
+            "status": "failed", "item_count": 0, "duration_ms": 0.0, "error_class": error_class, "error": error,
+        })
+    return None
 
 
-def _compliance_session(client: Any, organization: str | None, log_event: Any) -> dict[str, Any]:
+def _compliance_session(
+    client: Any, organization: str | None, log_event: Any, coverage: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Security & Compliance session (certificate token plus initial domain), or a marker that none is available.
 
     The token is minted silently from the run's certificate credential and must pass ``compliance_certificate_token``.
@@ -217,7 +237,7 @@ def _compliance_session(client: Any, organization: str | None, log_event: Any) -
             log_event("collector.compliance_session.unavailable", "No certificate token for the compliance session",
                       {"error_class": REASON_IPPS_SESSION_NOT_OPENED})
         return {"kind": "none"}
-    organization = organization or _initial_domain(client, log_event)
+    organization = organization or _initial_domain(client, log_event, coverage)
     if not organization:
         return {"kind": "none"}
     return {"kind": "security_compliance", "access_token": token, "organization": organization}
@@ -228,6 +248,19 @@ def _ipps_skip(command: str) -> dict[str, Any]:
         "command": command, "value": [], "status": "skipped", "reason": REASON_IPPS_SESSION_NOT_OPENED,
         "error_class": REASON_IPPS_SESSION_NOT_OPENED, "error": IPPS_SKIP_TEXT,
     }
+
+
+def _elapsed_ms(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 2)
+
+
+def _unanswered(name: str, response: dict[str, Any]) -> bool | None:
+    """Whether a read got no session or no answer in time; None when it does not tell, as a whole-tenant count can time
+    out on a working connection."""
+    error_class = response.get("error_class")
+    if error_class == "command_timeout" and name in AGGREGATE_READS:
+        return None
+    return error_class in {SESSION_NOT_CONNECTED, "command_timeout"}
 
 
 def _dlp_not_licensed(response: Any) -> bool:
@@ -282,7 +315,7 @@ class ExchangePolicyCollector(Collector):
         "Exchange transport, domain, connector, forwarding, malware filter, SMTP AUTH and DKIM signing policy posture, "
         "and Security & Compliance alert and DLP policies."
     )
-    required_permissions: list[str] = []
+    required_permissions = ["Directory.Read.All"]
     command_collectors = [
         (
             "transportRules",
@@ -332,9 +365,12 @@ class ExchangePolicyCollector(Collector):
         coverage: list[dict[str, Any]] = []
         total = 0
 
-        exchange_session = _exchange_session(context.get("client"), log_event)
-        compliance_session = _compliance_session(context.get("client"), exchange_session.get("organization"), log_event)
+        exchange_session = _exchange_session(context.get("client"), log_event, coverage)
+        compliance_session = _compliance_session(
+            context.get("client"), exchange_session.get("organization"), log_event, coverage)
         anti_phish = _anti_phish_boundary(context)
+        unanswered = 0
+        durations: dict[str, float] = {}
         for name, command in self.command_collectors:
             if name in IPPS_OPERATIONS:
                 if compliance_session["kind"] != "security_compliance":
@@ -348,21 +384,34 @@ class ExchangePolicyCollector(Collector):
                         "error": DLP_LICENCE_SKIP_TEXT,
                     }
                     continue
+                started = time.perf_counter()
                 response = adapter.run(command, log_event=log_event, session=compliance_session)
+                durations[name] = _elapsed_ms(started)
                 response.setdefault("command", command)
                 minimise_dlp(name, response)
                 payload[name] = response
                 if response.get("error_class") == REASON_IPPS_SESSION_NOT_OPENED:
                     compliance_session = {"kind": "none"}
                 continue
+            if unanswered >= MAX_UNANSWERED_READS:
+                payload[name] = {"command": command, "error": SESSION_NOT_CONNECTED, "error_class": SESSION_NOT_CONNECTED}
+                continue
+            started = time.perf_counter()
             if name == anti_phish.OPERATION:
                 response = _run_anti_phish(adapter, command, log_event, exchange_session, anti_phish, context)
-                payload[name] = response
-                continue
-            response = adapter.run(command, log_event=log_event, session=exchange_session)
-            response.setdefault("command", command)
-            minimise_recipients(name, response)
+            else:
+                response = adapter.run(command, log_event=log_event, session=exchange_session)
+                response.setdefault("command", command)
+                minimise_recipients(name, response)
+            durations[name] = _elapsed_ms(started)
             payload[name] = response
+            missed = _unanswered(name, response)
+            if missed is not None:
+                unanswered = unanswered + 1 if missed else 0
+            if unanswered == MAX_UNANSWERED_READS and log_event:
+                log_event("collector.exchange_session.stopped",
+                          "Exchange Online did not answer; the remaining Exchange Online reads are not started",
+                          {"error_class": response.get("error_class")})
 
         reclassify_licence_refusals(payload)
         for name, command in self.command_collectors:
@@ -386,7 +435,8 @@ class ExchangePolicyCollector(Collector):
                 "command": command,
                 "status": "failed" if response.get("error") else "ok",
                 "item_count": item_count,
-                "duration_ms": response.get("duration_ms", 0.0),
+                # A read that was never started took no time.
+                "duration_ms": response.get("duration_ms", durations.get(name, 0.0)),
                 "error_class": response.get("error_class"),
                 "error": response.get("error"),
             }

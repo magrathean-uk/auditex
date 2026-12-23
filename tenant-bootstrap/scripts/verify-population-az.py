@@ -15,6 +15,8 @@ from typing import Any
 import requests
 
 GRAPH_ROOT = "https://graph.microsoft.com/v1.0"
+# The smallest policy catalogue that still makes the lab an enterprise-sized one.
+MINIMUM_ARTIFACT_POLICIES = {"exchange": 25, "entra": 25, "intune": 20}
 
 
 def utc_now() -> str:
@@ -32,7 +34,7 @@ def _safe_set(value: Any) -> set[str]:
 class JsonlLogger:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def event(self, message: str, status: str, **details: object) -> None:
         payload = {
@@ -279,6 +281,11 @@ def _load_expected_definitions(cfg: dict, scripts_dir: Path, policy_root: Path) 
             for path in sorted(ca_files)
             if path.is_file()
         ],
+        "enforcedCaDisplayNames": [
+            policy.get("displayName", path.stem)
+            for path, policy in ((path, _read_json(path)) for path in sorted(ca_files))
+            if workload_module.ca_policy_requires_defaults_off(workload_module._normalize_ca_policy(policy))
+        ],
         "policyRoot": _to_path(policy_root),
     }
 
@@ -402,6 +409,53 @@ def _check(name: str, status: str, expected: object, observed: object, details: 
     return payload
 
 
+def _artifact_checks(expected: dict, run_dir: Path, dry_run: bool) -> list[dict[str, Any]]:
+    """Compare the plans that the workload step wrote with the lab's minimum catalogue and the configured scenario days.
+
+    A dry run compares the plans that the current configuration would give.
+    """
+    planned = expected["expectedCounts"]
+    observed: dict[str, int | None] = {
+        "exchange": planned["artifactExchangePolicies"],
+        "entra": planned["artifactEntraPolicies"],
+        "intune": planned["artifactIntunePolicies"],
+        "scenarioEvents": planned["scenarioEvents"],
+    }
+    if not dry_run:
+        policy_plan = _read_json(_resolve_child_manifest(run_dir, "enterprise-policy-artifact-plan.json", run_suffix="workload"))
+        scenario_plan = _read_json(_resolve_child_manifest(run_dir, "enterprise-scenario-plan.json", run_suffix="workload"))
+        observed = {name: (policy_plan.get("counts") or {}).get(name) for name in MINIMUM_ARTIFACT_POLICIES}
+        observed["scenarioEvents"] = len(scenario_plan["plannedEvents"]) if "plannedEvents" in scenario_plan else None
+
+    checks = []
+    for name, minimum in {**MINIMUM_ARTIFACT_POLICIES, "scenarioEvents": planned["scenarioEvents"]}.items():
+        label = f"artifacts.{name}" if name == "scenarioEvents" else f"artifacts.{name}Policies"
+        count = observed[name]
+        if count is None:
+            checks.append(_check(label, "warn", minimum, "missing", {"reason": "this run has no plan from the workload step"}))
+        else:
+            checks.append(_check(label, "pass" if count >= minimum else "fail", minimum, count))
+    return checks
+
+
+def _membership_check(client: GraphClient, logger: JsonlLogger, name: str, group_id: str | None, upns: set[str]) -> dict[str, Any]:
+    """Conditional Access exempts and targets these groups, so an empty one is as bad as a missing one."""
+    members: set[str] = set()
+    if group_id:
+        try:
+            members = {
+                str(member.get("userPrincipalName") or "").lower()
+                for member in client.iter_pages(f"/groups/{group_id}/members?$select=id,userPrincipalName&$top=999")
+            }
+        except RuntimeError as exc:
+            logger.event("verification.group_members.read.skipped", "warn", check=name, reason=str(exc)[:240])
+            return _check(name, "warn", len(upns), "unreadable", {"reason": "the group's members could not be read"})
+    missing = sorted(upn for upn in upns if upn.lower() not in members)
+    if missing:
+        return _check(name, "fail", len(upns), len(upns) - len(missing), {"missing": missing})
+    return _check(name, "pass", len(upns), len(upns))
+
+
 def _resolve_managed_device_count(client: GraphClient) -> int:
     payload = client.request("GET", "/deviceManagement/managedDevices?$select=id&$top=999", allow_failure=True)
     if not isinstance(payload, dict):
@@ -502,7 +556,8 @@ def verify(
             client,
             "/groups?$select=id,displayName,groupTypes,resourceProvisioningOptions&$top=999",
         )
-        group_names = {str(group.get("displayName", "")) for group in groups if group.get("displayName")}
+        group_ids = {str(group["displayName"]): group.get("id") for group in groups if group.get("displayName")}
+        group_names = set(group_ids)
 
         required_static_groups = {g.display_name for g in expected["plannedStaticGroups"]}
         required_dynamic_groups = {g["displayName"] for g in expected["plannedDynamicGroups"]}
@@ -522,11 +577,11 @@ def verify(
 
         ca_count, ca_policies = _count_and_collect(
             client,
-            "/identity/conditionalAccess/policies?$select=id,displayName&$top=999",
+            "/identity/conditionalAccess/policies?$select=id,displayName,state&$top=999",
         )
         try:
             security_defaults = client.request("GET", "/policies/identitySecurityDefaultsEnforcementPolicy")
-            security_defaults_enabled = bool(security_defaults.get("isEnabled"))
+            security_defaults_enabled = security_defaults.get("isEnabled")
         except RuntimeError as exc:
             security_defaults_enabled = None
             logger.event("verification.security_defaults.read.skipped", "warn", reason=str(exc)[:240])
@@ -536,6 +591,8 @@ def verify(
             for name in expected["expectedCaDisplayNames"]
             if name not in observed_ca_names
         ]
+        enforced_ca_names = {policy.get("displayName", "") for policy in ca_policies if policy.get("state") == "enabled"}
+        missing_enforced_ca = [name for name in expected["enforcedCaDisplayNames"] if name not in enforced_ca_names]
 
         try:
             compliance_count, _ = _count_and_collect(
@@ -633,6 +690,17 @@ def verify(
             checks.append(_check("groups.static.required", "fail", len(required_static_groups), len(required_static_groups) - len(missing_static), {"missing": missing_static}))
             failing += 1
 
+        for check_name, group_key, aliases in (
+            ("groups.breakGlass.members", "breakGlass", cfg["actors"]["breakGlassUsers"]),
+            ("groups.admins.members", "admins", [cfg["actors"]["namedAdmin"]]),
+        ):
+            members_check = _membership_check(
+                client, logger, check_name, group_ids.get(cfg["groupNames"][group_key]),
+                {f"{alias}@{expected['tenantDomain']}" for alias in aliases},
+            )
+            checks.append(members_check)
+            failing += members_check["status"] == "fail"
+
         if not missing_dynamic:
             checks.append(_check("groups.dynamic.required", "pass", len(required_dynamic_groups), len(required_dynamic_groups)))
         else:
@@ -651,10 +719,13 @@ def verify(
 
         if security_defaults_enabled is True and missing_ca:
             checks.append(_check("security.defaults", "warn", False, True, {"reason": "security defaults remain enabled and can block enforced conditional access policies"}))
+        elif security_defaults_enabled is False and missing_enforced_ca:
+            checks.append(_check("security.defaults", "fail", False, False, {"reason": "security defaults are off and enforced conditional access policies are missing", "missing": missing_enforced_ca}))
+            failing += 1
         elif security_defaults_enabled is False:
             checks.append(_check("security.defaults", "pass", False, False))
         else:
-            checks.append(_check("security.defaults", "warn", False, "unknown"))
+            checks.append(_check("security.defaults", "warn", False, security_defaults_enabled if security_defaults_enabled is True else "unknown"))
 
         if not compliance_visible:
             checks.append(_check("intune.compliance", "warn", expected["expectedCounts"]["intuneCompliancePolicies"], "forbidden", {"reason": "current token lacks Intune configuration read scope"}))
@@ -669,11 +740,6 @@ def verify(
             checks.append(_check("intune.configurations", "pass", expected["expectedCounts"]["intuneConfigurationPolicies"], config_count))
         else:
             checks.append(_check("intune.configurations", "warn", expected["expectedCounts"]["intuneConfigurationPolicies"], config_count))
-
-        checks.append(_check("artifacts.exchangePolicies", "pass", 25, expected["expectedCounts"]["artifactExchangePolicies"]))
-        checks.append(_check("artifacts.entraPolicies", "pass", 25, expected["expectedCounts"]["artifactEntraPolicies"]))
-        checks.append(_check("artifacts.intunePolicies", "pass", 20, expected["expectedCounts"]["artifactIntunePolicies"]))
-        checks.append(_check("artifacts.scenarioEvents", "pass", 500, expected["expectedCounts"]["scenarioEvents"]))
 
         if observed["teams"]["expectedTeamGroupsPresent"] == len(expected["expectedTeamSourceGroups"]):
             checks.append(_check("teams.seedGroups", "pass", len(expected["expectedTeamSourceGroups"]), observed["teams"]["expectedTeamGroupsPresent"]))
@@ -777,12 +843,12 @@ def verify(
                 _check("intune.configurations", "pass", expected["expectedCounts"]["intuneConfigurationPolicies"], expected["expectedCounts"]["intuneConfigurationPolicies"]),
                 _check("devices.directory", "pass", expected["expectedCounts"]["devices"], observed["devices"]["directory"]),
                 _check("devices.managed", "pass", expected["expectedCounts"]["managedDevicesPhase1"], observed["devices"]["managed"]),
-                _check("artifacts.exchangePolicies", "pass", 25, expected["expectedCounts"]["artifactExchangePolicies"]),
-                _check("artifacts.entraPolicies", "pass", 25, expected["expectedCounts"]["artifactEntraPolicies"]),
-                _check("artifacts.intunePolicies", "pass", 20, expected["expectedCounts"]["artifactIntunePolicies"]),
-                _check("artifacts.scenarioEvents", "pass", 500, expected["expectedCounts"]["scenarioEvents"]),
             ]
         )
+
+    artifact_checks = _artifact_checks(expected, run_dir, dry_run)
+    checks.extend(artifact_checks)
+    failing += sum(check["status"] == "fail" for check in artifact_checks)
 
     artifacts, warnings, _ = _collect_artifacts(run_dir, bootstrap_root, dry_run, logger)
     for warning in warnings:
@@ -840,7 +906,7 @@ def main(argv: list[str]) -> int:
     else:
         run_dir = args.run_dir
 
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     log_path = run_dir / "population-verification-log.jsonl"
     manifest_path = run_dir / "population-verification-manifest.json"
     logger = JsonlLogger(log_path)
@@ -874,4 +940,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    os.umask(0o077)  # the logs and manifests name the tenant's users
     raise SystemExit(main(__import__("sys").argv[1:]))

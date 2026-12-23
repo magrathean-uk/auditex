@@ -146,6 +146,9 @@ def test_bootstrap_dry_run_with_defaults_exits_zero(kit):
     assert "Dry-run complete; no tenant writes occurred." in proc.stdout
     manifest = json.loads((kit.root / "runs" / "dry" / "run-manifest.json").read_text(encoding="utf-8"))
     assert manifest["finalStatus"] == "completed"
+    # The logs name the tenant's users, so no other local account may read them.
+    written = list((kit.root / "runs").glob("dry*/**/*"))
+    assert written and not [path for path in written if path.stat().st_mode & 0o077]
 
 
 def test_bootstrap_dry_run_with_token_env_and_reader_app_runs_collector_dry_run(kit):

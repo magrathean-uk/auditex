@@ -11,7 +11,6 @@ class ExternalIdentityCollector(Collector):
     description = "Cross-tenant access, invitation policy, and authentication flow posture."
     required_permissions = [
         "Policy.Read.All",
-        "Directory.Read.All",
     ]
 
     def run(self, context: dict[str, Any]) -> CollectorResult:

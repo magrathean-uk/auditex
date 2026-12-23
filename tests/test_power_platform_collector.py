@@ -112,8 +112,8 @@ def test_collector_returns_environments_and_dlp_policies():
             "createdTime": "2024-01-01T00:00:00Z", "linkedEnvironmentMetadata": {"name": "drop@example.test"},
         }}],
         dlp_policies=[{"name": "policy-1", "displayName": "Tenant DLP", "environmentType": "AllEnvironments", "connectorGroups": [
-            {"classification": "Business", "connectors": [{"name": "shared_office365"}]},
-            {"classification": "NonBusiness", "connectors": []},
+            {"classification": "Confidential", "connectors": [{"name": "shared_office365"}]},
+            {"classification": "General", "connectors": [{"name": "shared_sql"}, {"name": "shared_rss"}]},
             {"classification": "Blocked", "connectors": [{"name": "shared_twitter"}]},
         ]}],
         tenant_settings={"isPowerAppsEnabled": True, "isPowerAutomateEnabled": False, "isDataverseEnabled": None,
@@ -130,7 +130,7 @@ def test_collector_returns_environments_and_dlp_policies():
     }]
     assert result.payload["dlpPolicies"]["value"] == [{
         "id": "policy-1", "display_name": "Tenant DLP", "environment_type": "AllEnvironments",
-        "business_connector_count": 1, "non_business_connector_count": 0, "blocked_connector_count": 1,
+        "business_connector_count": 1, "non_business_connector_count": 2, "blocked_connector_count": 1,
     }]
     assert result.payload["tenantSettings"]["value"] == [{
         "is_power_apps_enabled": True, "is_power_automate_enabled": False, "is_dataverse_enabled": None,
@@ -151,6 +151,71 @@ def test_collector_returns_environments_and_dlp_policies():
     assert TENANT_ID not in json.dumps(result.coverage)
     assert ("GET", module.TENANT_ISOLATION.replace("{TenantId}", TENANT_ID)) in client.calls
     _assert_retention(result.payload)
+
+
+@pytest.mark.parametrize("groups", [None, "invalid", [None], [{"classification": "Unknown", "connectors": []}],
+                                    [{"classification": "Blocked"}]])
+def test_connector_groups_that_cannot_be_counted_leave_the_counts_unknown(groups):
+    result = _run(_FakeBapClient(dlp_policies=[{"name": "policy-1", "connectorGroups": groups}]))
+    (row,) = result.payload["dlpPolicies"]["value"]
+    assert {row[f"{kind}_connector_count"] for kind in ("business", "non_business", "blocked")} == {None}
+
+
+@pytest.mark.parametrize("operation", ["environments", "dlpPolicies", "dlpPolicyScopes"])
+@pytest.mark.parametrize("item", [None, "text"])
+def test_a_list_with_an_item_that_is_no_object_is_not_read_in_full(operation, item):
+    client = _FakeBapClient()
+    client.responses[module.OPERATIONS[operation]] = {"value": [{"name": "first"}, item]}
+    result = _run(client)
+    row = _coverage(result)[operation]
+    assert (row["status"], row["error_class"]) == ("failed", "incomplete_evidence")
+    assert result.payload[operation] == {"value": [], "status": "failed"}
+    assert result.status == "partial"
+
+
+def test_tenant_settings_without_the_service_switches_are_a_named_gap():
+    result = _run(_FakeBapClient(tenant_settings={"disableEnvironmentCreationByNonAdminUsers": True}))
+    row = _coverage(result)["tenantSettings"]
+    assert row["status"] == "skipped" and row["section_scoped"] is True and row["item_count"] == 0
+    assert row["reason"] == "power_platform_service_switches_not_returned"
+    assert result.payload["tenantSettings"] == {"value": [], "status": "skipped"}
+    assert result.payload["environmentCreation"]["value"] == [{"disableEnvironmentCreationByNonAdminUsers": True}]
+    assert _coverage(result)["environmentCreation"]["status"] == result.status == "ok"
+
+
+def test_coverage_names_the_method_and_the_inventory_counts_the_post_as_a_read():
+    from azure_tenant_audit.api_inventory import build_api_call_inventory
+
+    result = _run(_FakeBapClient())
+    assert {row["name"] for row in result.coverage if row["method"] == "POST"} == {"tenantSettings", "environmentCreation"}
+    arguments = {"platform": "m365", "selected_collectors": ["power_platform"], "capability_rows": [], "data_handling": {}}
+    inventory = build_api_call_inventory(coverage_rows=result.coverage, **arguments)
+    calls = {call["name"]: call for call in inventory["observed_calls"]}
+    assert (calls["tenantSettings"]["method"], calls["tenantSettings"]["access_mode"]) == ("POST", "read")
+    assert inventory["safety"]["read_only"] is True and inventory["safety"]["mutating_calls"] == []
+    other = {**_coverage(result)["environments"], "method": "POST"}
+    assert build_api_call_inventory(coverage_rows=[other], **arguments)["safety"]["read_only"] is False
+
+
+def test_a_run_that_read_the_tenant_settings_still_meets_the_contract(tmp_path):
+    from azure_tenant_audit.api_inventory import build_api_call_inventory
+    from azure_tenant_audit.contracts import _validate_api_inventory
+
+    inventory = build_api_call_inventory(
+        coverage_rows=_run(_FakeBapClient()).coverage, platform="m365", selected_collectors=["power_platform"],
+        capability_rows=[], data_handling={})
+
+    def refused_calls():
+        issues = []
+        (tmp_path / "api-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+        _validate_api_inventory(tmp_path, {"api_inventory_path": "api-inventory.json"}, issues)
+        return [issue["details"]["observed_call_index"] for issue in issues if issue["code"] == "invalid_api_inventory_safety"]
+
+    assert refused_calls() == []
+    # The file's own word for a call is not believed: a POST anywhere else is a write.
+    settings = next(i for i, call in enumerate(inventory["observed_calls"]) if call["name"] == "tenantSettings")
+    inventory["observed_calls"][settings]["endpoint"] = "/providers/Microsoft.BusinessAppPlatform/other"
+    assert refused_calls() == [settings]
 
 
 @pytest.mark.parametrize("constraint,expected", [

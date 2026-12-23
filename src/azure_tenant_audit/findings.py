@@ -40,6 +40,8 @@ from .baselines import (
     intune_assignments_are_a_sample,
     is_application_permission,
     latest_secure_score,
+    service_issue_active,
+    sharepoint_principal_domain,
     standing_privileged_assignments,
 )
 from .break_glass import SECTION as _BREAK_GLASS_SECTION
@@ -656,22 +658,16 @@ _CERTIFICATE_EXPIRY_WARNING_DAYS = 30
 _SECRET_LONG_VALIDITY_DAYS = 730  # 2 years; Microsoft default cap is 24 months.
 
 
-def _build_app_credential_findings(item: dict[str, Any]) -> list[dict[str, Any]]:
-    if not isinstance(item, dict):
-        return []
+def _credential_hygiene_findings(
+    item: dict[str, Any], *, section: str, id_prefix: str, subject: str, secrets: list[Any]
+) -> list[dict[str, Any]]:
+    """Expired, expiring and long-lived credentials of one application or service principal, at most one per rule."""
     findings: list[dict[str, Any]] = []
-    object_id = str(item.get("id") or "").strip()
-    if not object_id:
-        return findings
-    affected = [item.get("display_name") or item.get("app_id") or object_id]
-    evidence_refs = _normalized_evidence_refs(
-        "application_credential_objects", item, "app_credentials"
-    )
+    affected = [item.get("display_name") or item.get("app_id") or item.get("id")]
+    evidence_refs = _normalized_evidence_refs(section, item, "app_credentials")
 
-    earliest_secret_expired = _earliest_state(item.get("password_credentials") or [], "expired")
-    earliest_secret_expiring = _earliest_state(
-        item.get("password_credentials") or [], "expiring"
-    )
+    earliest_secret_expired = _earliest_state(secrets, "expired")
+    earliest_secret_expiring = _earliest_state(secrets, "expiring")
     earliest_cert_expired = _earliest_state(item.get("key_credentials") or [], "expired")
     earliest_cert_expiring = _earliest_state(
         item.get("key_credentials") or [],
@@ -685,11 +681,11 @@ def _build_app_credential_findings(item: dict[str, Any]) -> list[dict[str, Any]]
         findings.append(
             _finalize_finding(
                 {
-                    "id": f"app_credentials:{object_id}:secret_expired",
+                    "id": f"{id_prefix}:secret_expired",
                     "rule_id": "app_credentials.secret_expired",
                     "severity": "low",
                     "category": "application",
-                    "title": "Application secret is expired",
+                    "title": f"{subject} secret is expired",
                     "status": "open",
                     "collector": "app_credentials",
                     "affected_objects": affected,
@@ -704,11 +700,11 @@ def _build_app_credential_findings(item: dict[str, Any]) -> list[dict[str, Any]]
         findings.append(
             _finalize_finding(
                 {
-                    "id": f"app_credentials:{object_id}:secret_expiring",
+                    "id": f"{id_prefix}:secret_expiring",
                     "rule_id": "app_credentials.secret_expiring",
                     "severity": "high",
                     "category": "application",
-                    "title": "Application secret is expiring soon",
+                    "title": f"{subject} secret is expiring soon",
                     "status": "open",
                     "collector": "app_credentials",
                     "affected_objects": affected,
@@ -724,11 +720,11 @@ def _build_app_credential_findings(item: dict[str, Any]) -> list[dict[str, Any]]
         findings.append(
             _finalize_finding(
                 {
-                    "id": f"app_credentials:{object_id}:certificate_expired",
+                    "id": f"{id_prefix}:certificate_expired",
                     "rule_id": "app_credentials.certificate_expired",
                     "severity": "low",
                     "category": "application",
-                    "title": "Application certificate is expired",
+                    "title": f"{subject} certificate is expired",
                     "status": "open",
                     "collector": "app_credentials",
                     "affected_objects": affected,
@@ -743,11 +739,11 @@ def _build_app_credential_findings(item: dict[str, Any]) -> list[dict[str, Any]]
         findings.append(
             _finalize_finding(
                 {
-                    "id": f"app_credentials:{object_id}:certificate_expiring",
+                    "id": f"{id_prefix}:certificate_expiring",
                     "rule_id": "app_credentials.certificate_expiring",
                     "severity": "medium",
                     "category": "application",
-                    "title": "Application certificate is expiring within 30 days",
+                    "title": f"{subject} certificate is expiring within 30 days",
                     "status": "open",
                     "collector": "app_credentials",
                     "affected_objects": affected,
@@ -759,16 +755,16 @@ def _build_app_credential_findings(item: dict[str, Any]) -> list[dict[str, Any]]
             )
         )
 
-    long_validity_secret = _first_long_validity_secret(item.get("password_credentials") or [])
+    long_validity_secret = _first_long_validity_secret(secrets)
     if long_validity_secret is not None:
         findings.append(
             _finalize_finding(
                 {
-                    "id": f"app_credentials:{object_id}:secret_long_validity",
+                    "id": f"{id_prefix}:secret_long_validity",
                     "rule_id": "app_credentials.secret_long_validity",
                     "severity": "high",
                     "category": "application",
-                    "title": "Application secret has long or open-ended validity",
+                    "title": f"{subject} secret has long or open-ended validity",
                     "status": "open",
                     "collector": "app_credentials",
                     "affected_objects": affected,
@@ -779,6 +775,62 @@ def _build_app_credential_findings(item: dict[str, Any]) -> list[dict[str, Any]]
                 }
             )
         )
+    return findings
+
+
+def _secrets_without_certificate_key(item: dict[str, Any]) -> list[dict[str, Any]]:
+    """The password credentials that are secrets. A SAML signing certificate brings one of its own, which protects its
+    private key: it has the certificate's key id or its exact dates, and it is judged as that certificate."""
+    keys = [row for row in item.get("key_credentials") or [] if isinstance(row, dict)]
+    key_ids = {row.get("key_id") for row in keys if row.get("key_id")}
+    periods = {(row.get("start_date_time"), row.get("end_date_time")) for row in keys if row.get("end_date_time")}
+    return [
+        row
+        for row in item.get("password_credentials") or []
+        if isinstance(row, dict)
+        and row.get("key_id") not in key_ids
+        and (row.get("start_date_time"), row.get("end_date_time")) not in periods
+    ]
+
+
+def _build_service_principal_credential_findings(item: dict[str, Any]) -> list[dict[str, Any]]:
+    """Credentials held by an enterprise application itself, SAML signing certificates included.
+
+    Left out: principals Microsoft owns, and managed identities, whose certificates Azure replaces by itself.
+    """
+    object_id = str(item.get("id") or "").strip()
+    if (
+        not object_id
+        or str(item.get("app_owner_organization_id") or "").strip().lower() in _MICROSOFT_TENANTS
+        or str(item.get("service_principal_type") or "").strip().lower() == "managedidentity"
+    ):
+        return []
+    return _credential_hygiene_findings(
+        item,
+        section="service_principal_credential_objects",
+        id_prefix=f"app_credentials:service_principal:{object_id}",
+        subject="Service principal",
+        secrets=_secrets_without_certificate_key(item),
+    )
+
+
+def _build_app_credential_findings(item: dict[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(item, dict):
+        return []
+    object_id = str(item.get("id") or "").strip()
+    if not object_id:
+        return []
+    affected = [item.get("display_name") or item.get("app_id") or object_id]
+    evidence_refs = _normalized_evidence_refs(
+        "application_credential_objects", item, "app_credentials"
+    )
+    findings = _credential_hygiene_findings(
+        item,
+        section="application_credential_objects",
+        id_prefix=f"app_credentials:{object_id}",
+        subject="Application",
+        secrets=item.get("password_credentials") or [],
+    )
 
     if _is_credential_dormant(item):
         findings.append(
@@ -3418,7 +3470,11 @@ def _build_update_management_findings(normalized_snapshot: dict[str, Any], *, no
                     "rule_id": "intune_depth.update_ring_deferral_excessive",
                     "severity": "medium",
                     "category": "device_management",
-                    "title": "An assigned update ring delays quality updates beyond 14 days",
+                    "title": (
+                        "An assigned update ring only notifies users and does not install updates"
+                        if reasons == [endpoint_posture.RING_NOTIFIES_ONLY]
+                        else "An assigned update ring delays quality updates beyond 14 days"
+                    ),
                     "status": "open",
                     "collector": "intune_depth",
                     "affected_objects": [ring.get("display_name") or ring.get("id")],
@@ -3428,7 +3484,11 @@ def _build_update_management_findings(normalized_snapshot: dict[str, Any], *, no
                         "deferral_limit_days": endpoint_posture.UPDATE_DEFERRAL_LIMIT_DAYS,
                         "install_delay_days": endpoint_posture.ring_install_delay_days(ring),
                     },
-                    "returned_value": {"quality_deferral_days": ring.get("quality_deferral_days"), "quality_paused": ring.get("quality_paused")},
+                    "returned_value": {
+                        "quality_deferral_days": ring.get("quality_deferral_days"),
+                        "quality_paused": ring.get("quality_paused"),
+                        **({"automatic_update_mode": ring.get("automatic_update_mode")} if endpoint_posture.RING_NOTIFIES_ONLY in reasons else {}),
+                    },
                     "evidence_refs": _normalized_evidence_refs(endpoint_posture.UPDATE_SECTION, ring, "intune_depth"),
                     **_metadata_for("intune_depth.update_ring_deferral_excessive"),
                 }
@@ -3791,7 +3851,7 @@ def _normalized_findings(
         target_type = str(item.get("target_type") or "").lower()
         if target_type not in {"user", "group", "siteuser"}:
             continue
-        target_domain = _email_domain(item.get("target_name")) or _email_domain(item.get("target_id"))
+        target_domain = sharepoint_principal_domain(item)
         if not target_domain or not tenant_domains or target_domain in tenant_domains:
             continue
         findings.append(
@@ -3970,11 +4030,8 @@ def _normalized_findings(
     findings.extend(_build_teams_federation_findings(normalized_snapshot))
 
     service_health_records = ((normalized_snapshot.get("service_health_objects") or {}).get("records") or [])
-    active_service_health_statuses = {"serviceDegradation", "serviceInterruption", "investigating", "restoringService"}
     for item in service_health_records:
-        if item.get("source_name") != "serviceIssues":
-            continue
-        if item.get("status") not in active_service_health_statuses:
+        if item.get("source_name") != "serviceIssues" or not service_issue_active(item):
             continue
         findings.append(
             _finalize_finding(
@@ -4018,22 +4075,23 @@ def _normalized_findings(
             )
         )
 
-    app_credential_records = (
-        (normalized_snapshot.get("application_credential_objects") or {}).get("records") or []
-    )
     # One set of findings per application: conflicting rows of one application id are one application, so the finding a
     # row raises is raised once and cites every row that raised it (M365-SUBJECT-DEDUPE).
-    applications_of: dict[str, list[dict[str, Any]]] = {}
-    for position, item in enumerate(app_credential_records):
-        if isinstance(item, dict):
-            applications_of.setdefault(str(item.get("id") or "").strip().lower() or f"#{position}", []).append(item)
-    for application_rows in applications_of.values():
-        built = [
-            finding
-            for item in (_by_record_key(application_rows) if len(application_rows) > 1 else application_rows)
-            for finding in _build_app_credential_findings(item)
-        ]
-        findings.extend(_one_finding_per_id(built) if len(application_rows) > 1 else built)
+    for section, build in (
+        ("application_credential_objects", _build_app_credential_findings),
+        ("service_principal_credential_objects", _build_service_principal_credential_findings),
+    ):
+        applications_of: dict[str, list[dict[str, Any]]] = {}
+        for position, item in enumerate((normalized_snapshot.get(section) or {}).get("records") or []):
+            if isinstance(item, dict):
+                applications_of.setdefault(str(item.get("id") or "").strip().lower() or f"#{position}", []).append(item)
+        for application_rows in applications_of.values():
+            built = [
+                finding
+                for item in (_by_record_key(application_rows) if len(application_rows) > 1 else application_rows)
+                for finding in build(item)
+            ]
+            findings.extend(_one_finding_per_id(built) if len(application_rows) > 1 else built)
 
     inbox_rule_records = (
         (normalized_snapshot.get("inbox_rule_objects") or {}).get("records") or []
@@ -4939,6 +4997,7 @@ def build_report_pack(
     coverage_ledger: list[dict[str, Any]] | None = None,
     breach_window: int = breach.DEFAULT_WINDOW_DAYS,
     breach_as_of: datetime | None = None,
+    platform: str | None = None,
 ) -> dict[str, Any]:
     coverage_gap_rows = [dict(item) for item in (coverage_gaps or []) if isinstance(item, dict)]
     active_coverage_gap_rows = _active_coverage_gaps(coverage_gap_rows, findings)
@@ -4956,6 +5015,7 @@ def build_report_pack(
             if coverage_ledger is not None
             else None
         ),
+        platform=platform,
     )
     enriched_findings = board_sections["findings"]
     severity_counts = Counter(str(item.get("severity") or "unknown") for item in findings)
@@ -5079,6 +5139,9 @@ def apply_coverage_gaps_to_report_pack(report_pack: dict[str, Any], coverage_gap
         # The refresh has no snapshot or coverage ledger; keep the alignment
         # computed when the bundle was written.
         refreshed["baseline_alignment"] = payload["baseline_alignment"]
+    if isinstance(payload.get("license_profile"), dict):
+        # The refresh is not told the platform; coverage gaps do not change how the run signs in.
+        refreshed["license_profile"] = payload["license_profile"]
     score = payload.get("auditor_score")
     if isinstance(score, dict) and score.get("grade") == "blocked":
         # The coverage ledger showed that no collector finished; the refresh cannot see that.

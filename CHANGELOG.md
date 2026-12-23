@@ -257,6 +257,31 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - Google login and admin events. Hijacked accounts, leaked passwords, government-backed attack warnings, suspicious
   session cookies, sign-ins Google marked suspicious, delegated admin grants, added role privileges and updated roles
   are now reported.
+- The Google rules on users without 2-step verification, users who never signed in and ordinary users who have not
+  signed in recently give one finding each, with the count and the first 50 users, instead of one finding for every
+  user. Their ids end in `:organisation`; a waiver for the finding of one user must name the new id or the rule.
+  Administrators keep a finding of their own.
+- A Google run reads the OAuth grants of at most 20,000 users, administrators and active users first.
+  `--oauth-user-limit` changes the number, and users left out are a coverage gap.
+- A Google run no longer makes one alias call per user; the aliases come with the users list.
+- Google runs no longer ask for the `admin.reports.usage.readonly` scope. You can remove it from an existing
+  delegation entry.
+- Google Drive files and their sharing are read with `drive.metadata.readonly` alone. `drive.readonly` is needed only
+  for the list of shared drives; under domain-wide delegation, leaving it out loses that list and nothing else.
+- Google report logs keep only the time, the actor's address and the event names, and for sign-ins the two parameters
+  that a rule reads. IP addresses, document titles, visited addresses and setting values are no longer in the bundle.
+- Descriptions of Google groups, calendars and calendar resources, and the external mail server settings of Gmail
+  send-as addresses, are no longer collected.
+- Google reads of one mailbox, group or user at a time stop after ten objects in a row fail alike, and record the rest
+  as one gap with the cause.
+- Google runs read the users and groups lists once, and ask for the largest page each list takes unless `--page-size`
+  is set.
+- Retired ChromeOS devices no longer raise a stale-sync finding, and devices without a last-sync time are reported as
+  unknown.
+- A damaged Google report log is an incomplete read on replay, not a clear one.
+- A Google login or administrator event finding that a run with `--since` or `--until` no longer shows is not
+  reassessed in a comparison, not resolved.
+- The names of outside owners of Google Drive files are masked in shareable output.
 
 #### Breach sweep
 
@@ -330,6 +355,27 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
   replaces it.
 - `auditex assessment compare` refuses a run when a file it read is not the one recorded in `bundle-hashes.json`, also
   when the file was put back before the hash check.
+- Reports show when a waiver ends or has ended, and a finding whose waiver has lapsed no longer counts as accepted
+  risk.
+- The CSV export has six more columns at the end: the value that was found, the description, the confidence, the
+  evidence, how the status counts today and the date the waiver ends.
+- OSCAL files rendered with `auditex report render` no longer give findings of different tenants the same UUIDs. The
+  UUIDs of such files change once.
+- The HTML report counts the controls of each framework by status, and HTML and Markdown list the controls that were
+  not assessed with the reason.
+- A report says when the run's policy assessment is there but could not be used.
+- The readable API ledger shows SharePoint admin requests, and its refused total includes them.
+- The permission ledger no longer says that no permission is missing when the permissions were not checked.
+- `verify-pack` finds a file added to a pack and changed figures in its manifest, also when the digests sent
+  separately match.
+- `verify-pack` refuses an empty or malformed expected digest, says which digests it compared and takes
+  `--expect-pack-manifest-sha256`.
+- Reports and exports of a run folder that fails its integrity check say so in the file and on stderr.
+- The commands in a customer pack's `handoff.md` show `<run-dir>` as typed.
+- A handoff no longer denies a content-reading request that the audit log recorded.
+- The reviewer summary of a handoff names changed files, failed validation and missing permissions beside the coverage
+  gaps.
+- The CE+ practice run names every list that was cut short, also one that feeds no Cyber Essentials requirement.
 
 #### Notifications
 
@@ -391,6 +437,230 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - Evidence kept from an earlier session because the new read failed keeps its original date.
 - A process killed while a private list was being replaced no longer leaves a run that cannot be opened: the next
   resume finishes or undoes the replacement and removes the temporary files.
+- A Microsoft 365 run that was stopped during the mailbox sweep continues with the mailboxes it had not read in full
+  when it is resumed with `--resume-from`, instead of starting again at the first user.
+- A full or read-only disk, a disk error and too many open files are reported by name instead of as `unsafe input`,
+  and stop the run instead of being recorded as a failed read of the tenant.
+- Contract validation reports a findings, coverage, normalized or AI-safe file that was cut short, and a findings or
+  coverage file that the manifest names and that is missing. Such a run passed before.
+- `bundle-hashes.json` with a repeated path or a malformed digest is `invalid` before any file is hashed.
+- An evidence index built to never finish a query can no longer hang the summary, handoff, explorer or compare; it is
+  treated as untrusted.
+- A run file with extremely nested JSON gives an invalid run or an unreadable source instead of a Python traceback.
+- A customer pack write that fails on storage without hard links no longer leaves a cut-off file under its final name.
+- A resumed run no longer seals the leftovers of an index build that was killed.
+- The run summary, the explorer and comparisons read each run's manifest, summary, report pack and findings once per
+  bundle, and on an encrypted Mac no longer copy the evidence index to read the summary.
+- Finishing a run builds the evidence index once and holds one normalized section in memory at a time.
+
+#### Devices, detection and scores
+
+- Enterprise applications. Secrets and certificates held by a service principal itself, SAML signing certificates
+  included, are checked for expiry and long validity. Principals that Microsoft owns and managed identities are left
+  out.
+- Secure Score comparison. A control that Auditex could not check no longer reads as agreeing with Microsoft's score,
+  and an accepted risk is shown as one.
+- Waivers. An accepted finding no longer hides that other devices, accounts or records could not be judged: the rule
+  keeps `accepted_risk` and gives the reason.
+- Device platforms. A device whose platform Intune did not report keeps the Defender, jailbreak and compliance policy
+  rules `not_assessed`.
+- Defender state. A state that is undated or that the device last reported more than 14 days before the run is no
+  longer evidence of current protection.
+- Update rings. An assigned ring that only notifies the user and sets no deadline is a finding and no longer counts as
+  automatic updates. A ring that does not say how it installs updates makes the ring rules `not_assessed`.
+- Operating system support. More than 180 days after the end-of-life table was last checked, a macOS, iOS, iPadOS or
+  Android version without an end date is unknown, not supported. Install a newer Auditex to get a newer table.
+- Service health. An issue in extended recovery, in verification, confirmed or reported counts as active, and so does
+  any status that does not close an issue.
+- Site sharing. In a saved bundle that holds site permissions, guests are recognised by their email address or guest
+  sign-in name, and a person without an address leaves the rule `not_assessed`.
+- Detection coverage. The signal 'No mailbox audit bypass' is now called 'Mailbox auditing applies to every account'.
+  A bypass count or an alert policy state that was not returned is unknown, not on.
+- Reports. The auditor score is titled 'Evidence quality score (not a security rating)' and says what it measures, and
+  the risk score says that higher is worse.
+- Auditor score. Failed reads no longer raise it, and a run that is partial or has a coverage gap is graded `usable`
+  at most.
+- A Google Workspace run without findings no longer names the Microsoft 365 sign-in in its licence profile.
+- Detection coverage no longer reads users, groups and applications an extra time, which should lower memory use for
+  large tenants.
+
+#### Microsoft 365 collection
+
+- The mailbox sweep reads twenty mailboxes in one request instead of one, so that 50,000 mailboxes need about 5,000
+  requests instead of 100,000. `--top N` now also limits it to N mailboxes, recorded as a cut list, and the preflight
+  reads only five.
+- Microsoft 365 lists of users are read in pages of 500 rows unless `--page-size` is given; before, the commands
+  always asked for 100, or 50 in the guided run. The registration details and all other lists ask for 100.
+- When Microsoft Graph asks for a long wait, Auditex no longer keeps sending requests to that service. The reads in
+  that time wait, or are recorded as throttled gaps.
+- A throttled or failed batch request no longer discards the answers already read, nor sends up to 100 single requests
+  in its place.
+- Single Graph reads honour Retry-After on server errors.
+- A run goes on with a new token after the computer slept, and a refused token is replaced once.
+- One missing permission no longer stops reads that need another one: without `AuditLog.Read.All`, the mailbox,
+  licence and synchronised-user reads still run in ultra-safe mode, and message center posts are read without
+  `ServiceHealth.Read.All`.
+- A success answer from Microsoft Graph that holds only an error, or lacks its list, is a failed read. Risky users and
+  Intune assignments no longer read as empty then.
+- The advice for a blocked collector names a missing permission as such, and no longer calls a temporary failure a
+  licence problem or a tenant policy.
+- An Office 365 plan with Basic Mobility and Security, or Defender for Endpoint alone, no longer counts as an Intune
+  licence, and a licence list cut by `--top` no longer proves that Intune is missing.
+- A replay of a sample whose Intune assignment reads all failed no longer reports that no profile is assigned.
+- Security incidents are read in pages of at most 50.
+- `app_credentials` honours `--top`, and reads owners and federated credentials in batches. The preflight and the
+  probe no longer read every application and service principal of the tenant.
+- `sentinel_xdr` honours `--top`, `--since` and `--until`, streams long lists to chunk files and keeps the rows read
+  before a failed page.
+- A replayed sample of an `app_credentials` run whose sign-in report, owner reads or federated-credential reads were
+  refused now ends partial, as the live run did.
+- Security alerts are stored without their description and evidence list, so message subjects, people and command
+  lines no longer reach the run folder.
+- eDiscovery cases, searches and operations are stored without search queries, export file names and download
+  addresses.
+- Intune configuration profiles are stored with a fixed list of fields. Values of custom settings, product keys and
+  Wi-Fi keys no longer reach the run folder.
+- An alert, incident or app consent request reply without its list is a failed read, no longer one collected row.
+- The collector catalogue, also over MCP, no longer lists commands of the CLI for Microsoft 365, which Auditex does
+  not run. The capability matrix shows `exchange` and `purview` as not applicable, because they read nothing.
+- The reader app no longer needs `Team.ReadBasic.All`. The `intune`, `ediscovery` and `external_identity` collectors
+  no longer ask for permissions that none of their reads use.
+- `auditex probe live` refuses an unknown name in `--surface` with exit code 2 and the list of valid names.
+- A probe scores its tool checks as read or failed. Installed tools no longer show up as a coverage gap.
+- Lab response reads never fall back to a read without the requested time window, refuse half a window, and are
+  partial when an answer reaches 5,000 rows.
+- When Exchange Online cannot be reached, an audit stops its Exchange reads after two in a row without a session or an
+  answer, instead of waiting for the time limit of all 28. The reads that were not started are recorded as
+  `session_not_connected`.
+- A PowerShell warning no longer costs a whole Exchange read.
+- Coverage shows how long each Exchange read took; it always said 0.0 ms.
+- The audit log keeps no output sample of the DLP and Defender rule reads, which could name users, groups and sites.
+- PowerShell's own usage data and update check are switched off in every PowerShell process that Auditex starts.
+- The PowerShell read guard refuses a method call with white space after the dot, the `foreach` alias after a pipe,
+  and three more ways to name message content in a Graph property list.
+- Power Platform DLP policy records count the connector groups that the service calls Confidential and General; they
+  always showed zero. A policy whose groups cannot be counted shows no count.
+- A Power Platform list with a damaged entry is a failed read, so MS.POWERPLATFORM.2.2v1 no longer passes without the
+  environment that was dropped.
+- Power Platform tenant settings without the Power Apps, Power Automate and Dataverse switches are a named gap instead
+  of one collected item.
+- The SharePoint admin, Power Platform and Power BI reads wait the whole time a throttled service asks for, up to 120
+  seconds, and send nothing more when it asks for longer. Power BI reads are now retried.
+- The API inventory lists the Power Platform tenant settings call as a POST that only reads, and says that Power
+  Platform and Power BI requests are not observed.
+- A hyphenated user name in a read command no longer marks a run as having written.
+- The DKIM signing check reads not assessed when Exchange did not return the type of an accepted domain.
+
+#### MCP server
+
+- The MCP server keeps answering while an audit or probe runs. Cancelling the request, or closing the connection,
+  stops the command. A second command is refused until the first has finished.
+- A stopped MCP server ends at once. A stop signal that arrived at the wrong moment left it waiting for five seconds.
+- The result of an MCP audit tool carries the run's own status and its partial-run notice, and a long log keeps its
+  last lines.
+- `auditex_summarize_run` gives the summary of an ordinary run in one response instead of about eleven pages, and
+  names what it left out.
+- Later pages of a cut MCP result no longer repeat the run summary, and they come from the result page 1 was cut from.
+  The proof table of the demo run takes 13 pages instead of 60.
+- MCP diff, compare and handoff read a run's evidence for names once instead of twice.
+- A run file that is damaged or cut short no longer reads as empty in `auditex blockers`, `auditex summarize`,
+  `auditex report api-calls`, `auditex report permissions` and the matching MCP tools: they name the file and report
+  the evidence as missing.
+- The MCP comparison tools show severity, status and the reason a finding was not reassessed as Auditex's own values,
+  and every finding id in the proof table and the handoff is marked as tenant text.
+- `auditex_local_answer` no longer returns every item's text twice.
+
+#### Set-up and guides
+
+- `auditex setup` and `make bootstrap` build an incomplete or broken `.venv` again instead of failing on it each time,
+  and `auditex doctor` no longer calls such an environment ready.
+- `auditex guided-run` checks the local tools before it asks for the tenant and certificate. In an installed package
+  it no longer offers a set-up it cannot do: it prints the manual steps and asks whether to run without the Exchange
+  checks, which are then recorded as gaps.
+- The manual steps for an installed package name the ExchangeOnlineManagement version to install, 3.10.1.
+- `auditex probe live` no longer reads Windows 365 Cloud PCs by default. Add `windows365` to `--surface` after
+  granting `CloudPC.Read.All`.
+- When the report of a finished guided run cannot be written, the outcome, run ID and run folder are still shown, and
+  the command exits with status 2.
+- `auditex doctor` and the probe no longer report the Exchange module as installed when PowerShell's answer cannot be
+  read.
+- The generated Microsoft 365 plan names Global Reader as the only role to assign; role names that Microsoft does not
+  offer are gone.
+- The generated Microsoft 365 plan lists `Exchange.ManageAsApp` on both Exchange APIs, each with its own admin
+  consent.
+- The setup plan for `exchange_policy`, `power_platform` or `mailbox_forwarding` alone now lists `Directory.Read.All`,
+  and a refused read of the tenant's initial domain is reported as a gap of its own with that permission as the
+  remedy.
+- An explicit `--permission-hints` file that is damaged stops the command with exit status 2 instead of being read as
+  empty.
+- The demo shows the write-capable Exchange permission in its access plan, no longer doubts the coverage of its two
+  complete runs, and names both the proof rows and the findings.
+- The operator skill's Google probe command shows the sign-in options it needs.
+
+#### SCuBA parity checks
+
+- Microsoft 365 assessments written by 1.3.0 to 1.5.0 validate again when a domain had an empty DNS answer; the whole
+  file was refused before.
+- Google Workspace assessments written by 2.1.0 to 2026.12.1 keep validating when a policy answered from the admin log
+  was met.
+- The output contract states the projection limits of Google Workspace assessments: 300,000 items and 134,217,728
+  characters per section, not the Microsoft 365 limits.
+
+#### Release checks and verification
+
+- `auditex verify --require sbom` needs an SBOM for every wheel and sdist it checks. A file that none of the SBOMs
+  describes is listed as `not checked`, and the command exits 2.
+- `auditex verify` reads the publishing environment from the signing certificate, so an attestation signed outside the
+  `pypi` environment is a mismatch, also when it is a bare `.publish.attestation` file.
+- `auditex verify` run inside another project's Git checkout reports the tag as `not checked` instead of comparing the
+  download with that project's tag.
+- `auditex verify` reports a malformed SBOM as `not checked` and still prints the results for the wheel and the sdist;
+  it used to stop with a traceback and exit 1.
+- The verify manual names the `pypi-attestations` range that the tests use, `>=0.0.32,<0.1`.
+- `make release-tag` deletes the new tag and says why when the Auditex release key did not sign it.
+- The publish workflow installs and runs the wheel on Python 3.11 and 3.15 before it uploads anything, and `make
+  release-check` includes the acceptance replays.
+- `make contract-smoke` compares its outputs with recorded digests and names each file that differs.
+- `scripts/oss-taint-scan.sh` exits 2 when it could not list or read the files, instead of printing `clean`.
+
+#### Lab kit
+
+- Lab kit: security defaults. The seeders switch the security defaults off only after the report-only Conditional
+  Access policies could be created, and switch them on again when no enforced policy is in place. A run that could not
+  create a policy ends as failed, and the verifier fails a lab without defaults and without the enforced policies.
+- Lab kit: PowerShell route. `run-bootstrap.ps1` sets up the security baseline straight after the identities, no
+  longer stops at the sample-data step, keeps one manifest for all steps, and collects evidence with the reader app's
+  certificate (`-AuditClientId`, `-AuditCertificatePath`, `-AuditCertificateThumbprint`). A failed collector is
+  reported as a failure.
+- Lab kit: sign-ins. The m365 commands run only when the m365 sign-in belongs to the configured lab tenant.
+  `--interactive` uses the delegated sign-in even when a stored token exists.
+- Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group
+  memberships count only when they were made, and the members of the break-glass and admin groups are checked.
+- Lab kit: populator app. It asks for `Application.Read.All` instead of `Application.ReadWrite.All`, and its client
+  secret lasts 14 days instead of a year. Remove the old permission and secrets from an existing app by hand.
+- Lab kit: logs. Run folders and logs can be read only by the account that made them.
+
+#### Local answer and secrets
+
+- `auditex explain`: a check that shows how to meet a requirement now shows every step of the baseline instructions,
+  not only the steps the model picked.
+- `auditex explain`: every check shows its severity and the rule's reason, whatever the model picked, so a caveat on a
+  met check is no longer left out.
+- `auditex explain`: the run summary always opens with the counts by verdict and says how many checks could not be
+  assessed.
+- The line on an answer or a Google Workspace report section over part of the catalogue now says how many checks it
+  covers. It used to call checks that could not be assessed "assessed".
+- `auditex explain` refuses a run that cannot take the answer before it downloads or runs a model, and prints the
+  finished answer if saving it fails at the end.
+- Two `auditex explain` commands that need the same model no longer write to one partial download: the second waits,
+  and the file on disk is hashed before it is used.
+- A local answer saved by an earlier version is refused as made by another Auditex version; run `auditex explain`
+  again.
+- On macOS a certificate key, its password file or a Google service-account key that an access control list shares is
+  refused, whatever its mode.
+- A PEM key with the `Bag Attributes` lines that OpenSSL writes now loads.
+- Logs and shareable output mask the whole value of an unquoted `Authorization` header, not only its scheme word.
+- A new one-hour access token is no longer recorded as `stale` in `normalized/auth_context.json`.
 
 ## [2026.12.1] - 2026-12-19
 

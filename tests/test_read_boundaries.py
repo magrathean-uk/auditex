@@ -94,6 +94,9 @@ _UNRESOLVED_REQUESTS: dict[tuple[str, str], str] = {
     ("src/azure_tenant_audit/collectors/_endpoint_reads.py", "_read_one"): (
         "endpoint is the caller's object path; params are only {'$top': top}, judged here"
     ),
+    ("src/azure_tenant_audit/collectors/_endpoint_reads.py", "_read_batch"): (
+        "path is the caller's object path, judged as a literal where it is built; params are only {'$top': top}, judged here"
+    ),
 }
 
 # Closed: runner calls whose input is not fully visible in the source, each with why that is safe. The literal
@@ -121,10 +124,6 @@ _UNRESOLVED_RUNNER_INPUTS: dict[tuple[str, str], str] = {
     ("src/azure_tenant_audit/adapters/powershell_graph.py", "_run_bounded"): _ADAPTER_ENTRY,
     ("src/azure_tenant_audit/collectors/exchange_policy.py", "ExchangePolicyCollector.run"): _LITERAL_FSTRINGS,
     ("src/azure_tenant_audit/collectors/exchange_policy.py", "_run_anti_phish"): _LITERAL_FSTRINGS,
-    ("src/azure_tenant_audit/collectors/purview.py", "PurviewCollector._run_command"): (
-        "commands are the literal command_collectors variants, each scanned; the variant list is also handed inside "
-        "a payload to the export-summary hook, which only writes it as JSON (AuditWriter.write_export_summary)"
-    ),
     ("src/azure_tenant_audit/evidence_db.py", "_encrypted_internal_storage"): _RUNTIME_ARGV,
     ("src/azure_tenant_audit/probe.py", "_subprocess_probe"): _CALLER_ARGV,
     ("src/azure_tenant_audit/response.py", "run_response"): (
@@ -225,13 +224,29 @@ _TEXT_EXPOSURES: tuple[dict[str, Any], ...] = (
      "disposition": "removed_at_request"},
     {"id": "G10", "file": "src/azure_tenant_audit/collectors/intune.py",
      "needle": "\"endpoint\": \"/deviceManagement/deviceConfigurations\",\n                \"params\": {},",
-     "fields": ("payload",), "disposition": "discarded"},  # discarded after receipt by minimise_device_configurations
+     "fields": ("payload", "omaSettings", "productKey"),
+     "disposition": "discarded"},  # discarded after receipt by minimise_device_configurations
     {"id": "G10", "file": "src/azure_tenant_audit/collectors/intune_depth.py",
      "needle": "\"endpoint\": \"/deviceManagement/deviceConfigurations\",\n                    \"params\": {},",
-     "fields": ("payload",), "disposition": "discarded"},  # discarded after receipt by minimise_device_configurations
+     "fields": ("payload", "omaSettings", "productKey"),
+     "disposition": "discarded"},  # discarded after receipt by minimise_device_configurations
     {"id": "G11", "file": "src/auditex/google_workspace/client.py", "needle": "policies().list(",
      "fields": ("name", "customer", "policyQuery.query", "setting.value.errorText", "setting.value.description"),
      "disposition": "discarded"},  # typed policy projection in data_minimisation.py and test_google_policy_settings.py
+    {"id": "G12", "file": "src/azure_tenant_audit/collectors/defender.py", "needle": "\"endpoint\": \"/security/alerts_v2\"",
+     "fields": ("description", "evidence"), "disposition": "discarded"},  # minimise_security_alerts
+    {"id": "G12", "file": "src/azure_tenant_audit/collectors/sentinel_xdr.py", "needle": "\"/security/alerts_v2\"",
+     "fields": ("description", "evidence"), "disposition": "discarded"},  # minimise_security_alerts
+    {"id": "G13", "file": "src/azure_tenant_audit/collectors/ediscovery.py", "needle": "/searches\"",
+     "fields": ("contentQuery",), "disposition": "discarded"},  # minimise_ediscovery_searches
+    {"id": "G13", "file": "src/azure_tenant_audit/collectors/ediscovery.py", "needle": "/operations\"",
+     "fields": ("exportFileMetadata",), "disposition": "discarded"},  # minimise_ediscovery_operations
+    {"id": "G14", "file": "src/auditex/google_workspace/client.py", "needle": "fields=_GROUP_FIELDS",
+     "fields": ("description",), "disposition": "removed at request level"},
+    {"id": "G15", "file": "src/auditex/google_workspace/client.py", "needle": "fields=_CALENDAR_LIST_FIELDS",
+     "fields": ("description", "location"), "disposition": "removed at request level"},
+    {"id": "G16", "file": "src/auditex/google_workspace/client.py", "needle": "fields=_CALENDAR_RESOURCE_FIELDS",
+     "fields": ("resourceDescription", "userVisibleDescription"), "disposition": "removed at request level"},
 )
 
 
@@ -1283,8 +1298,30 @@ def _endpoint_text(module: _Module, node: ast.AST) -> str | None:
     return text if _looks_like_endpoint(text) else None
 
 
-def _request_associations(module: _Module) -> Iterator[tuple[ast.AST, list[ast.AST], ast.AST | None]]:
-    """``(site, endpoint candidates, params)`` of every request: a ``params=`` call or an endpoint/params dict."""
+def _batch_items(module: _Module, expr: ast.AST) -> tuple[list[Value], bool]:
+    """The item dicts of a ``get_batch`` argument, list joins included, and whether every item is visible."""
+    items: list[Value] = []
+    values, complete = _RESOLVER.values(module, expr)
+    for owner, node in values:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            parts = [_batch_items(owner, node.left), _batch_items(owner, node.right)]
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            parts = [
+                _batch_items(owner, element.value) if isinstance(element, ast.Starred) else _RESOLVER.values(owner, element)
+                for element in node.elts
+            ]
+        else:
+            complete = False
+            continue
+        for found, ok in parts:
+            items += found
+            complete &= ok
+    return items, complete
+
+
+def _request_associations(module: _Module) -> Iterator[tuple[_Module, ast.AST, list[ast.AST], ast.AST | None]]:
+    """``(module, site, endpoint candidates, params)`` of every request: a ``params=`` call, an endpoint/params dict or a
+    path/params item of a ``get_batch`` call. A batch item the source does not show has no candidate: it is unresolved."""
     for node in ast.walk(module.tree):
         if isinstance(node, ast.Dict):
             entries = {
@@ -1293,12 +1330,26 @@ def _request_associations(module: _Module) -> Iterator[tuple[ast.AST, list[ast.A
                 if isinstance(key, ast.Constant) and isinstance(key.value, str)
             }
             if "endpoint" in entries and "params" in entries:
-                yield node, [entries["endpoint"]], entries["params"]
+                yield module, node, [entries["endpoint"]], entries["params"]
+        elif isinstance(node, ast.Call) and _callee_name(node) == "get_batch":
+            argument = node.args[0] if node.args else next((kw.value for kw in node.keywords), None)
+            items, complete = _batch_items(module, argument) if argument is not None else ([], False)
+            for owner, item in items:
+                keys = item.keys if isinstance(item, ast.Dict) else [None]
+                entries = {
+                    key.value: value for key, value in zip(keys, getattr(item, "values", ()), strict=False)
+                    if isinstance(key, ast.Constant)
+                }
+                complete &= None not in keys and "path" in entries
+                if "path" in entries:
+                    yield owner, node, [entries["path"]], entries.get("params")
+            if not (items and complete):
+                yield module, node, [], None
         elif isinstance(node, ast.Call):
             params = next((kw.value for kw in node.keywords if kw.arg == "params"), None)
             if params is not None:
                 candidates = [*node.args, *(kw.value for kw in node.keywords if kw.arg not in {"params", None})]
-                yield node, candidates, params
+                yield module, node, candidates, params
 
 
 def _endpoints_in(module: _Module) -> tuple[list[Read], list[tuple[str, str, int, dict[str, str]]]]:
@@ -1324,12 +1375,12 @@ def _endpoints_in(module: _Module) -> tuple[list[Read], list[tuple[str, str, int
         if (url := _endpoint_text(module, node)) is not None:
             reads.append((module.label, node.lineno, url, {}))
     unresolved: list[tuple[str, str, int, dict[str, str]]] = []
-    for site, candidates, params_expr in _request_associations(module):
-        params, params_complete = _resolved_params(module, params_expr)
+    for owner_module, site, candidates, params_expr in _request_associations(module):
+        params, params_complete = _resolved_params(owner_module, params_expr)
         endpoints: list[tuple[_Module, ast.AST]] = []
         endpoint_complete = False
         for candidate in candidates:
-            values, complete = _RESOLVER.values(module, candidate)
+            values, complete = _RESOLVER.values(owner_module, candidate)
             found = [(owner, node) for owner, node in values if _endpoint_text(owner, node) is not None]
             if found:
                 endpoints.extend(found)
@@ -1464,6 +1515,12 @@ def _synthetic_reasons(source: str) -> tuple[list[str], list[str]]:
         # A loop over a list of specs.
         'SPECS = [{"path": "/users", "params": {"$expand": "messages"}}]\n'
         'def run(client):\n    for spec in SPECS:\n        client.get_all(spec["path"], params=spec["params"])\n',
+        # The items of a batch: written in the call, built in a loop, or joined from two lists.
+        'def run(client, ids):\n'
+        '    client.get_batch([{"path": f"/users/{i}/mailFolders", "params": {"$expand": "messages"}} for i in ids])\n',
+        'def run(client):\n    items = []\n    items.append({"path": "/users", "params": {"$expand": "messages"}})\n'
+        '    client.get_batch(items)\n',
+        'def run(client):\n    client.get_batch([{"path": "/users"}] + [{"path": "/groups", "params": {"$expand": "threads"}}])\n',
     ],
 )
 def test_content_query_bound_away_from_the_call_is_still_judged(source: str) -> None:
@@ -1478,6 +1535,9 @@ def test_an_unresolved_request_is_reported_not_passed() -> None:
     assert unresolved == ["run"]
     judged, unresolved = _synthetic_reasons('def run(client):\n    return client.get_all("/users", params=build())\n')
     assert unresolved == ["run"]
+    for argument in ("build()", "items", '[{"path": "/users"}, build()]', '[{"path": "/users", **extra}]', '[{"url": "/users"}]'):
+        _, unresolved = _synthetic_reasons(f"def run(client, items, extra):\n    return client.get_batch({argument})\n")
+        assert unresolved == ["run"], argument
     # A visible content query on an unresolved endpoint is still refused.
     reads, open_requests = _endpoints_in(_synthetic('def run(client, path):\n    client.get_all(path, params={"$expand": "messages"})\n'))
     assert [_content_reason(_UNRESOLVED_ENDPOINT, params) for *_, params in open_requests] == ["$expand requests content"]
@@ -2857,7 +2917,7 @@ def test_local_setup_install_is_not_reachable_from_an_audit_runner() -> None:
 
 def test_config_command_fields_are_reads() -> None:
     sites = _config_command_sites()
-    assert len(sites) > 50
+    assert len(sites) > 35
     violations: list[str] = []
     for where, command in sites:
         if command.startswith("m365"):
@@ -2945,12 +3005,24 @@ def _m365_commands() -> list[tuple[str, str]]:
     return commands
 
 
-def test_every_collector_m365_command_passes_the_guard_and_a_write_verb_is_refused() -> None:
-    commands = _m365_commands()
-    assert len(commands) > 20
-    for where, command in commands:
+def test_no_collector_declares_an_m365_command() -> None:
+    """The CLI for Microsoft 365 is no longer run, so a command in the catalogue would describe a read nobody makes."""
+    assert _m365_commands() == []
+
+
+def test_a_write_verb_in_place_of_an_m365_read_is_refused() -> None:
+    commands = (
+        "m365 status --output json",
+        "m365 tenant info get --output json",
+        "m365 purview retentionlabel list --output json",
+        "m365 purview ediscovery case search list --output json",
+        "m365 purview auditlog list --output json --top 100",
+        "m365 outlook report mailboxusagedetail --period D30 --output json",
+        "m365 outlook roomlist list --output json",
+    )
+    for command in commands:
         words = read_guard.check_command("m365_cli", command)
-        assert api_inventory.words_are_read("m365_cli", list(words)), where
+        assert api_inventory.words_are_read("m365_cli", list(words)), command
         argv = command.split()
         # argv[0] is m365, so argv[len(words)] is the last command word; a usage report swaps its ``report`` word.
         target = 2 if tuple(word.lower() for word in words[:2]) == read_guard.M365_REPORT_PREFIX else len(words)
@@ -2958,7 +3030,7 @@ def test_every_collector_m365_command_passes_the_guard_and_a_write_verb_is_refus
             written = [*argv[:target], verb, *argv[target + 1 :]]
             with pytest.raises(CommandRefused):
                 read_guard.check_command("m365_cli", written)
-            assert not api_inventory.words_are_read("m365_cli", written[1 : len(words) + 1]), where
+            assert not api_inventory.words_are_read("m365_cli", written[1 : len(words) + 1]), command
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -3238,7 +3310,7 @@ def test_every_google_api_call_is_a_read_method() -> None:
     methods = {chain for _, _, chain, _ in calls}
     assert methods == {
         "users.list", "groups.list", "orgunits.list", "domains.list", "roles.list", "roleAssignments.list",
-        "members.list", "users.aliases.list", "tokens.list", "activities.list", "alerts.list",
+        "members.list", "tokens.list", "activities.list", "alerts.list",
         "getAutoForwarding", "filters.list", "forwardingAddresses.list", "sendAs.list", "getImap", "getPop",
         "getVacation", "delegates.list", "files.list", "permissions.list", "drives.list", "groups.get", "resources.calendars.list",
         "calendarList.list", "acl.list", "list", "inboundSsoAssignments.list", "mobiledevices.list", "chromeosdevices.list",
@@ -3528,7 +3600,12 @@ def test_text_exposure_table_matches_the_source(row: dict[str, Any]) -> None:
     assert row["disposition"] in {"removed at request level", "discarded", "accepted", "follow_up", "removed_at_request"}
     assert row["needle"] in (REPO_ROOT / row["file"]).read_text(encoding="utf-8")
     if row["disposition"] == "removed at request level":
-        assert "fields=GMAIL_" in row["needle"] or "fields=GMAIL_" in _gmail_call_line(row["needle"])
+        from auditex.google_workspace import client
+
+        mask = re.search(r"fields=([A-Z_]+)", _gmail_call_line(row["needle"]))
+        assert mask is not None
+        named = set(re.findall(r"\w+", getattr(client, mask[1])))
+        assert named.isdisjoint(row["fields"])
 
 
 def test_removed_at_request_fields_are_absent_from_shipped_command_text() -> None:

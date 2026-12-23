@@ -341,7 +341,10 @@ def build_parser() -> argparse.ArgumentParser:
             "A list cut by this limit is recorded as a coverage gap and the run is partial."
         ),
     )
-    parser.add_argument("--page-size", type=int, default=100, help="Per-request page size for paged Graph endpoints.")
+    parser.add_argument(
+        "--page-size", type=int, default=None,
+        help="Rows asked for in one page of every Graph list (default: 500 for lists of users, 100 for the others).",
+    )
     parser.add_argument(
         "--throttle-mode",
         choices=("fast", "safe", "ultra-safe"),
@@ -1249,6 +1252,7 @@ def run_live(
             writer.discard_unreferenced_chunks(name)
         kept_from = _kept_from_earlier(payload, retained_payloads.get(name), collector_checkpoint_state.get(name, {}),
                                        operation_checkpoint_state.get(name, {}))
+        kept_from = min((stamp for stamp in (kept_from, output.kept_since) if stamp), default=None)
         if kept_from:
             output.result_row["collected_at"] = kept_from
         # The window this collector was read over, so a resume under another window re-runs it (see _window_changed).

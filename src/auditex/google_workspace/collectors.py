@@ -16,6 +16,7 @@ from azure_tenant_audit.collection_gaps import (
     REASON_PAGINATION_FAILED,
     REASON_PAGINATION_NOT_FOLLOWED,
     REASON_UNKNOWN,
+    TIME_WINDOW_KEY,
     fanout_gap_row,
     section_was_cut,
 )
@@ -69,12 +70,25 @@ from .client import (
     classify_page_error,
     gmail_mail_service_not_enabled,
     gmail_settings_status,
+    is_token_refusal,
     minimise_gmail_settings,
     policy_malformed_error,
     token_authorize_vocabulary,
+    unreadable_rows_error,
 )
-from .customer_id import WITHHELD, CustomerIds, withheld_coverage_row
-from .drive_scope import DOMAIN_SCOPE, DOMAIN_SCOPE_NOTE, read_tenant_domains
+from .customer_id import (
+    WITHHELD,
+    CustomerIds,
+    valid_activity_id,
+    withheld_coverage_row,
+)
+from .drive_scope import (
+    DOMAIN_SCOPE,
+    DOMAIN_SCOPE_NOTE,
+    SHARED_DRIVES_SCOPE,
+    SHARED_DRIVES_SCOPE_NOTE,
+    read_tenant_domains,
+)
 from .identity import identity_key
 
 AuditLogger = Callable[[str, str, dict[str, Any] | None], None]
@@ -102,6 +116,57 @@ SUBJECT_SCOPED_COLLECTORS: dict[str, str] = {
 # delegated token, so an unbounded default would be 160,000 calls for 20,000 users. A domain larger
 # than this records a fan-out coverage gap; ``--top`` above the user count raises the bound.
 MAILBOX_FANOUT_LIMIT = 500
+
+# Users whose OAuth grants are read per run without ``--oauth-user-limit``: one call each, one after another, so about
+# 50 minutes at 150 ms a call. A larger domain records a fan-out coverage gap instead of outlasting the time limit of
+# whatever started the run.
+OAUTH_GRANT_USER_LIMIT = 20_000
+
+# Objects in a row that fail alike before a one-call-per-object read stops (see ``_RepeatedFailure``).
+REPEATED_FAILURE_LIMIT = 10
+
+
+class _RepeatedFailure:
+    """When to stop a read that makes one call per object: the last ``REPEATED_FAILURE_LIMIT`` objects failed with the
+    same error class and either none was read before them, or the service is down or limits the rate. Once an object was
+    read, a refusal is about the objects refused, however many follow each other."""
+
+    def __init__(self) -> None:
+        self.error_class = ""
+        self.count = 0
+        self.read = 0
+
+    def stop(self, row: dict[str, Any] | None) -> bool:
+        """Count one object's coverage row and say whether the objects after it are left unread."""
+        if not isinstance(row, dict) or row.get("status") != "failed":
+            self.read += 1
+            self.count = 0
+            return False
+        error_class = str(row.get("error_class") or "client_error")
+        self.count = self.count + 1 if error_class == self.error_class else 1
+        self.error_class = error_class
+        return self.count >= REPEATED_FAILURE_LIMIT and (
+            not self.read or error_class in {"rate_limited", "google_transient"}
+        )
+
+    def record(
+        self, coverage: list[dict[str, Any]], collector: str, name: str, *, total: int, attempted: int, scope: str,
+    ) -> None:
+        """One fan-out gap row for the objects left unread, with the error that stopped the read. It replaces the row
+        of a limit on the same read."""
+        if attempted >= total:
+            return
+        coverage[:] = [row for row in coverage if row.get("name") != name]
+        row = fanout_gap_row(collector, name, total=total, expanded=attempted, limit=attempted, scope=scope)
+        row.update(
+            rows_collected=self.read,
+            error_class=self.error_class,
+            error=(
+                f"{scope}: stopped because {self.count} reads in a row failed ({self.error_class}); "
+                f"{total - attempted} of {total} were not tried."
+            ),
+        )
+        coverage.append(row)
 
 
 def _context_limit(context: dict[str, Any]) -> int | None:
@@ -233,6 +298,32 @@ def _call(
     return rows
 
 
+def _directory_list(
+    collector: str,
+    name: str,
+    context: dict[str, Any],
+    coverage: list[dict[str, Any]],
+    read: Callable[[], list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """The Directory users or groups: the list that ``google_directory`` read in this run when the context holds it,
+    with the cut or page error it came with, else a read of its own."""
+    shared = context.get(name)
+    reused = isinstance(shared, list)
+    rows = _call(
+        collector=collector,
+        name=name,
+        coverage=coverage,
+        log_event=context.get("audit_logger"),
+        endpoint=f"admin.directory.{name}.list",
+        func=(lambda: shared) if reused else read,
+    )
+    if reused:
+        # Not a request on this collector's token, so it proves none of its scopes.
+        coverage[-1]["authenticated_read"] = False
+        coverage[-1]["note"] = "The list that google_directory read in this run was used."
+    return rows
+
+
 def _list_users(client: Any, top: int | None) -> list[dict[str, Any]]:
     """The Directory users. A tenant always has an administrator's account, so an answer that names no user was not
     read: it is a failed ``malformed_response`` read, never an empty tenant."""
@@ -316,7 +407,8 @@ class GoogleDirectoryCollector:
 
         group_members: list[dict[str, Any]] = []
         group_member_errors: list[dict[str, Any]] = []
-        for group in groups[:top]:
+        failures = _RepeatedFailure()
+        for position, group in enumerate(groups[:top], start=1):
             group_email = str(group.get("email") or group.get("id") or "")
             if not group_email:
                 continue
@@ -339,35 +431,39 @@ class GoogleDirectoryCollector:
                 )
             for member in members:
                 group_members.append({"groupEmail": group_email, **member})
+            if failures.stop(coverage_row):
+                failures.record(coverage, self.name, "groupMembersFanout", total=len(groups[:top]), attempted=position,
+                                scope="Group members, one read per group")
+                break
 
-        aliases: list[dict[str, Any]] = []
-        alias_errors: list[dict[str, Any]] = []
+        # Google returns each user's aliases with the user, in the users list. ``aliasesErrors`` stays for readers of the
+        # section: no read of its own is left that could fail.
+        aliases = [
+            {"userKey": user.get("primaryEmail") or user.get("email") or user.get("id"), "id": user.get("id"),
+             "primaryEmail": user.get("primaryEmail"), "alias": alias}
+            for user in users
+            for name in ("aliases", "nonEditableAliases")
+            for alias in (user.get(name) if isinstance(user.get(name), list) else [])
+            if isinstance(alias, str)
+        ]
         oauth_grants: list[dict[str, Any]] = []
         oauth_grant_errors: list[dict[str, Any]] = []
-        for user in users[:top]:
-            user_key = str(user.get("primaryEmail") or user.get("email") or user.get("id") or "")
-            if not user_key:
-                continue
-            if hasattr(client, "list_user_aliases"):
-                user_aliases = _call(
-                    collector=self.name,
-                    name=f"aliases:{user_key}",
-                    coverage=coverage,
-                    log_event=log_event,
-                    endpoint="admin.directory.users.aliases.list",
-                    func=lambda user_key=user_key: client.list_user_aliases(user_key, top=top),
-                )
-                coverage_row = next((row for row in reversed(coverage) if row.get("name") == f"aliases:{user_key}"), None)
-                if isinstance(coverage_row, dict) and coverage_row.get("status") != "ok":
-                    alias_errors.append(
-                        {
-                            "userKey": user_key,
-                            "error_class": coverage_row.get("error_class"),
-                            "error": coverage_row.get("error"),
-                        }
-                    )
-                for alias in user_aliases:
-                    aliases.append({"userKey": user_key, **alias})
+        token_users = [user for user in users if user.get("primaryEmail") or user.get("email") or user.get("id")]
+        token_total = len(token_users)
+        token_limit = context.get("oauth_user_limit") or OAUTH_GRANT_USER_LIMIT
+        if token_total > token_limit:
+            # The accounts that matter most are read first: administrators, then active users.
+            token_users = sorted(token_users, key=lambda user: (
+                not (user.get("isAdmin") is True or user.get("isDelegatedAdmin") is True),
+                bool(user.get("suspended") or user.get("archived")),
+            ))[:token_limit]
+            coverage.append(fanout_gap_row(
+                self.name, "oauthGrantsFanout", total=token_total, expanded=token_limit, limit=token_limit,
+                scope="OAuth grants, one read per user",
+            ))
+        failures = _RepeatedFailure()
+        for position, user in enumerate(token_users, start=1):
+            user_key = str(user.get("primaryEmail") or user.get("email") or user.get("id"))
             if hasattr(client, "list_user_tokens"):
                 tokens = _call(
                     collector=self.name,
@@ -388,11 +484,15 @@ class GoogleDirectoryCollector:
                     )
                 for token in tokens:
                     oauth_grants.append({"userKey": user_key, **token})
+                if failures.stop(coverage_row):
+                    failures.record(coverage, self.name, "oauthGrantsFanout", total=token_total, attempted=position,
+                                    scope="OAuth grants, one read per user")
+                    break
 
         payload = {
             "users": {"value": users},
             "aliases": {"value": aliases},
-            "aliasesErrors": {"value": alias_errors},
+            "aliasesErrors": {"value": []},
             "groups": {"value": groups},
             "groupMembers": {"value": group_members},
             "groupMembersErrors": {"value": group_member_errors},
@@ -414,13 +514,111 @@ class GoogleDirectoryCollector:
         )
 
 
+def _report_event(application: str, event: Any) -> tuple[dict[str, Any] | None, bool]:
+    """The part of one event that is kept, if any, and whether all of what a rule reads of it could be read."""
+    name = event.get("name") if isinstance(event, dict) else None
+    if not isinstance(name, str) or not name.strip():
+        return None, False
+    parameters = event.get("parameters", []) if application == "login" else []
+    if not isinstance(parameters, list):
+        return {"name": name}, False
+    judged = [
+        {field: item[field] for field in ("name", "value", "boolValue") if field in item}
+        for item in parameters
+        if isinstance(item, dict) and item.get("name") in ("login_challenge_status", "is_suspicious")
+    ]
+    return {"name": name, **({"parameters": judged} if judged else {})}, all(isinstance(item, dict) for item in parameters)
+
+
+def report_activities(application: str, rows: list[Any]) -> tuple[list[dict[str, Any]], int]:
+    """Report activities with only their id, time, actor address and event names, and the two parameters that the login
+    rules read; and how many activities or events could not be read, or not in full."""
+    kept: list[dict[str, Any]] = []
+    unreadable = 0
+    for row in rows:
+        events = row.get("events", []) if isinstance(row, dict) else None
+        if not isinstance(events, list):
+            unreadable += 1
+            continue
+        read = [_report_event(application, event) for event in events]
+        unreadable += sum(not whole for _, whole in read)
+        activity: dict[str, Any] = {}
+        if "id" in row:
+            identity = row["id"]
+            # An id of another shape is left for the customer id check, which withholds it.
+            activity["id"] = {
+                field: identity[field] for field in ("time", "uniqueQualifier") if field in identity
+            } if valid_activity_id(identity) else identity
+        actor = row.get("actor")
+        if isinstance(actor, dict) and isinstance(actor.get("email"), str):
+            activity["actor"] = {"email": actor["email"]}
+        kept.append({**activity, "events": [event for event, _ in read if event is not None]})
+    return kept, unreadable
+
+
+def _read_report_activities(client: Any, application: str, **bounds: Any) -> CollectedRows:
+    rows = client.list_report_activities(application, **bounds)
+    kept, unreadable = report_activities(application, rows)
+    result = CollectedRows(
+        kept,
+        truncated=bool(getattr(rows, "truncated", False)),
+        result_limit=getattr(rows, "result_limit", None),
+        page_error=getattr(rows, "page_error", None),
+    )
+    if unreadable and result.page_error is None:
+        result.page_error = unreadable_rows_error()
+    return result
+
+
+def replay_report_payload(collector: str, payload: Any) -> Any:
+    """A sample's report logs as the live collector keeps them. A log with an activity or event that cannot be read is
+    marked as the incomplete read it is."""
+    if collector != "google_reports" or not isinstance(payload, dict):
+        return payload
+    replayed = dict(payload)
+    for name, section in payload.items():
+        if not isinstance(section, dict) or "value" not in section:
+            continue
+        rows = section["value"]
+        kept, unreadable = report_activities(name.removesuffix("Activities"), rows) if isinstance(rows, list) else ([], 1)
+        replayed[name] = {**section, "value": kept}
+        if unreadable and not (section.get("error") or section.get("error_class")):
+            replayed[name].update(
+                status="partial",
+                error_class=POLICY_MALFORMED_ERROR_CLASS,
+                error=f"{name}: {unreadable} activities or events cannot be read in full.",
+            )
+    return replayed
+
+
+def drop_descriptions(collector: str, payload: Any) -> Any:
+    """A sample's groups, calendars and calendar resources without the free text that a live read never asks for."""
+    dropped = {
+        "google_directory": {"groups": ("description",)},
+        "google_calendar_posture": {
+            "calendars": ("description", "location"),
+            "calendarResources": ("resourceDescription", "userVisibleDescription"),
+        },
+    }.get(collector)
+    if dropped is None or not isinstance(payload, dict):
+        return payload
+    kept = dict(payload)
+    for name, fields in dropped.items():
+        section = payload.get(name)
+        if isinstance(section, dict) and isinstance(section.get("value"), list):
+            kept[name] = {**section, "value": [
+                {key: value for key, value in row.items() if key not in fields} if isinstance(row, dict) else row
+                for row in section["value"]
+            ]}
+    return kept
+
+
 class GoogleReportsCollector:
     name = "google_reports"
-    description = "Google Workspace Reports audit and usage events."
-    required_scopes = (
-        "https://www.googleapis.com/auth/admin.reports.audit.readonly",
-        "https://www.googleapis.com/auth/admin.reports.usage.readonly",
-    )
+    description = "Google Workspace Reports audit events."
+    required_scopes = ("https://www.googleapis.com/auth/admin.reports.audit.readonly",)
+    # The rules judge the login and admin logs. The other five are kept, without parameters, as a record of who did
+    # what and when for whoever investigates a finding.
     applications = ("admin", "login", "token", "drive", "mobile", "groups", "chrome")
 
     def run(self, context: dict[str, Any]) -> CollectorResult:
@@ -443,10 +641,14 @@ class GoogleReportsCollector:
                 coverage=coverage,
                 log_event=log_event,
                 endpoint=f"admin.reports.activities.{application}",
-                func=lambda application=application: client.list_report_activities(application, top=log_limit, start_time=since, end_time=until),
+                func=lambda application=application: _read_report_activities(
+                    client, application, top=log_limit, start_time=since, end_time=until),
                 bounded_sample=sampled,
             )
             payload[key] = {"value": rows}
+            if since or until:
+                # Events outside the window were not read, so a rule that finds nothing in the log has not passed.
+                payload[key][TIME_WINDOW_KEY] = {"since": since or None, "until": until or None}
         partial = any(row.get("status") != "ok" for row in coverage)
         return CollectorResult(self.name, "partial" if partial else "ok", payload, sum(len(v["value"]) for v in payload.values()), coverage=coverage)
 
@@ -491,20 +693,10 @@ class GoogleGmailSettingsCollector:
         client = context.get("client")
         top = _context_limit(context)
         coverage: list[dict[str, Any]] = []
-        log_event: AuditLogger | None = context.get("audit_logger")
         if client is None:
             row = _coverage(self.name, "client", status="failed", item_count=0, duration_ms=0, error_class="unauthenticated", error="google client unavailable")
             return CollectorResult(self.name, "partial", {}, 0, "Google client unavailable", coverage=[row])
-        users = context.get("users")
-        if not isinstance(users, list):
-            users = _call(
-                collector=self.name,
-                name="users",
-                coverage=coverage,
-                log_event=log_event,
-                endpoint="admin.directory.users.list",
-                func=lambda: _list_users(client, top),
-            )
+        users = _directory_list(self.name, "users", context, coverage, lambda: _list_users(client, top))
         # A client that cannot act as other users (OAuth) reads only the signed-in mailbox; a fake or a
         # delegated client reads every user's own settings.
         per_user = bool(getattr(client, "per_user_delegation", True))
@@ -594,7 +786,8 @@ class GoogleGmailSettingsCollector:
                     subject_scoped=subject_scope,
                 )
             )
-        for user_email in targets:
+        failures = _RepeatedFailure()
+        for position, user_email in enumerate(targets, start=1):
             start = time.perf_counter()
             try:
                 settings = minimise_gmail_settings(client.get_gmail_settings_for_user(user_email))
@@ -621,6 +814,10 @@ class GoogleGmailSettingsCollector:
                 # The user has no Gmail service: no mailbox to read, which is not a failed read.
                 row["not_applicable"] = GMAIL_NOT_APPLICABLE_REASON
             coverage.append(row)
+            if per_user and failures.stop(row):
+                failures.record(coverage, self.name, "mailboxSettingsFanout", total=len(emails), attempted=position,
+                                scope="Gmail settings, one delegated read per user")
+                break
         partial = any(row.get("status") != "ok" for row in coverage)
         return CollectorResult(self.name, "partial" if partial else "ok", {"mailboxSettings": {"value": rows}}, len(rows), coverage=coverage)
 
@@ -1893,20 +2090,29 @@ def _record_drive_permission_reads(collector: str, drive_files: Any, coverage: l
     coverage.append(row)
 
 
+def mark_shared_drives_read(row: dict[str, Any]) -> None:
+    """The shared drive list has a token of its own: it proves no scope of the other Drive reads, and a refused token
+    lacks exactly its own scope."""
+    row["authenticated_read"] = False
+    if row.get("status") == "failed" and is_token_refusal(row.get("error")):
+        row["missing_permissions"] = [SHARED_DRIVES_SCOPE]
+
+
 class GoogleDrivePostureCollector:
     name = "google_drive_posture"
     description = (
         "Google Drive metadata, shared drive inventory, and sharing exposure as the delegated admin subject "
         "sees it (not tenant-wide). Does not read file content."
     )
-    required_scopes = (
-        "https://www.googleapis.com/auth/drive.metadata.readonly",
-        "https://www.googleapis.com/auth/drive.readonly",
-    )
-    # Asked for in the one sign-in and listed in the scope inventory, but never on the Drive reads' token: the domains
-    # list is read on a token of its own (drive_scope.read_tenant_domains), so a refusal keeps every file in scope.
-    optional_scopes = (DOMAIN_SCOPE,)
-    optional_scope_notes = {DOMAIN_SCOPE: DOMAIN_SCOPE_NOTE}
+    required_scopes = ("https://www.googleapis.com/auth/drive.metadata.readonly",)
+    # Listed in the scope inventory, but never on the token of the file and permission reads: the shared drive list and
+    # the domains list are each read on a token of their own (client.list_shared_drives,
+    # drive_scope.read_tenant_domains). Without the first the shared drives are a coverage gap; without the second every
+    # file stays in scope.
+    optional_scopes = (SHARED_DRIVES_SCOPE, DOMAIN_SCOPE)
+    optional_scope_notes = {SHARED_DRIVES_SCOPE: SHARED_DRIVES_SCOPE_NOTE, DOMAIN_SCOPE: DOMAIN_SCOPE_NOTE}
+    # An OAuth sign-in has one token for every read, so it asks for the shared drive scope with the required ones.
+    oauth_scopes = (SHARED_DRIVES_SCOPE,)
 
     def run(self, context: dict[str, Any]) -> CollectorResult:
         client = context.get("client")
@@ -1937,6 +2143,7 @@ class GoogleDrivePostureCollector:
             func=lambda: client.list_shared_drives(top=top),
             subject_scoped=SUBJECT_SCOPE_ADMIN,
         )
+        mark_shared_drives_read(coverage[-1])
         partial = any(row.get("status") != "ok" for row in coverage)
         return CollectorResult(
             self.name,
@@ -1963,19 +2170,13 @@ class GoogleGroupsSettingsCollector:
         if client is None:
             row = _coverage(self.name, "client", status="failed", item_count=0, duration_ms=0, error_class="unauthenticated", error="google client unavailable")
             return CollectorResult(self.name, "partial", {}, 0, "Google client unavailable", coverage=[row])
-        groups = context.get("groups")
-        if not isinstance(groups, list):
-            groups = _call(
-                collector=self.name,
-                name="groups",
-                coverage=coverage,
-                log_event=log_event,
-                endpoint="admin.directory.groups.list",
-                func=lambda: client.list_directory("groups", top=top),
-            )
+        groups = _directory_list(
+            self.name, "groups", context, coverage, lambda: client.list_directory("groups", top=top)
+        )
         settings_rows: list[dict[str, Any]] = []
         settings_errors: list[dict[str, Any]] = []
-        for group in groups[:top]:
+        failures = _RepeatedFailure()
+        for position, group in enumerate(groups[:top], start=1):
             group_email = str(group.get("email") or group.get("id") or "")
             if not group_email:
                 continue
@@ -1998,6 +2199,10 @@ class GoogleGroupsSettingsCollector:
                 )
             for row in settings:
                 settings_rows.append({"email": group_email, **row})
+            if failures.stop(coverage_row):
+                failures.record(coverage, self.name, "groupSettingsFanout", total=len(groups[:top]), attempted=position,
+                                scope="Group settings, one read per group")
+                break
         partial = any(row.get("status") != "ok" for row in coverage)
         return CollectorResult(
             self.name,
@@ -2166,16 +2371,15 @@ class GoogleCalendarPostureCollector:
 
 
 # The list reads whose gap a collector's raw section must carry: ``collector -> {read: raw section}``, where a fan-out
-# read is named by its prefix (``aliases`` for every ``aliases:<user>`` read). A live run keeps the rows of a list that
+# read is named by its prefix (``oauthGrants`` for every ``oauthGrants:<user>`` read). A live run keeps the rows of a list that
 # failed, was cut or held rows it could not read, and records the gap on the coverage ledger; the raw section then
 # carries the same marker, so an offline replay, compare or drift of those raw sections sees the read as incomplete
 # (LIVE-FIX-6 B1a). The policies, SCuBA-read and DNS posture collectors write their own markers.
 RAW_SECTION_READS: dict[str, dict[str, str]] = {
     "google_directory": {
         name: name
-        for name in ("users", "groups", "domains", "orgUnits", "roles", "roleAssignments", "groupMembers", "aliases",
-                     "oauthGrants")
-    },
+        for name in ("users", "groups", "domains", "orgUnits", "roles", "roleAssignments", "groupMembers", "oauthGrants")
+    } | {"groupMembersFanout": "groupMembers", "oauthGrantsFanout": "oauthGrants"},
     "google_reports": {f"{app}Activities": f"{app}Activities" for app in GoogleReportsCollector.applications},
     "google_alert_center": {"alerts": "alerts"},
     # The users list is the set of mailboxes to read: a gap in it is a gap in the mailbox settings. So are the
@@ -2186,7 +2390,9 @@ RAW_SECTION_READS: dict[str, dict[str, str]] = {
     "google_devices": {"mobileDevices": "mobileDevices", "chromeosDevices": "chromeosDevices"},
     # A file whose permissions could not be read has unknown sharing: the file list is incomplete evidence.
     "google_drive_posture": {"driveFiles": "driveFiles", "drivePermissions": "driveFiles", "sharedDrives": "sharedDrives"},
-    "google_groups_settings": {"groups": "groupSettings", "groupSettings": "groupSettings"},
+    "google_groups_settings": {
+        "groups": "groupSettings", "groupSettings": "groupSettings", "groupSettingsFanout": "groupSettings",
+    },
     "google_calendar_posture": {
         "calendarResources": "calendarResources", "calendars": "calendars", "calendarAcls": "calendarAcls",
         "calendarAclsFanout": "calendarAcls",

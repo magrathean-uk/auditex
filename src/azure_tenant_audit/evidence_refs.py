@@ -248,7 +248,7 @@ class EvidenceIndex:
         if suffix == ".json":
             try:
                 document: Any = json.loads(data.decode("utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 for signature in items:
                     self._results[signature] = RefResolution(False, REASON_UNREADABLE, digest)
                 return
@@ -304,7 +304,7 @@ class EvidenceIndex:
                     continue
                 try:
                     rows.append(json.loads(text))
-                except ValueError:
+                except (ValueError, RecursionError):
                     rows.append(None)
         except UnicodeError:
             for signature in items:

@@ -11,6 +11,9 @@ spreadsheets and downstream pipelines. The contract:
 """
 from __future__ import annotations
 
+import csv
+import io
+
 from auditex.reporting import _render_csv
 
 _FINDINGS_UNSORTED = [
@@ -78,7 +81,8 @@ _FINDINGS_UNSORTED = [
 def test_csv_export_columns_match_canonical_order() -> None:
     csv_output = _render_csv({"findings": _FINDINGS_UNSORTED})
     header = csv_output.splitlines()[0]
-    assert header == "id,title,severity,status,rule_id,collector,affected_objects,impact,remediation,expected_value,framework_mappings"
+    assert header == ("id,title,severity,status,rule_id,collector,affected_objects,impact,remediation,expected_value,framework_mappings,"
+                      "returned_value,description,confidence,evidence,disposition,waiver_expires_on")
 
 
 def test_csv_export_includes_actionable_audit_fields() -> None:
@@ -159,3 +163,15 @@ def test_csv_export_stable_with_no_rule_id_or_record_key() -> None:
     csv_output = _render_csv({"findings": findings})
     titles = [line.split(",")[1] for line in csv_output.splitlines()[1:]]
     assert titles == ["A", "B"]
+
+
+def test_csv_export_holds_what_was_found_and_where_the_evidence_is() -> None:
+    [row] = csv.DictReader(io.StringIO(_render_csv({"findings": [{
+        "id": "f", "severity": "high", "status": "open", "expected_value": "at most 4", "returned_value": {"count": 6},
+        "description": "Six were found.", "confidence": "high",
+        "evidence_refs": [{"artifact_path": "normalized/roles.json", "record_key": "role:1"}, {"artifact_path": "summary.json"}],
+    }]})))
+
+    assert row["returned_value"] == '{"count": 6}' and row["description"] == "Six were found." and row["confidence"] == "high"
+    assert row["evidence"] == "normalized/roles.json (role:1); summary.json"
+    assert row["disposition"] == "open" and row["waiver_expires_on"] == ""

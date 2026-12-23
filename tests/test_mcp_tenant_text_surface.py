@@ -131,7 +131,7 @@ REPORT_FORMATS = ("json", "md", "html")
 NOTIFY_SINKS = ("teams", "slack")
 # Environment the sweep starts without: every product and tenant setting except the paths tests/conftest.py redirects.
 SCRUBBED_PREFIXES = ("AUDITEX_", "AUDIT_", "AZURE_")
-KEPT_ENV = {"AUDITEX_LOCAL_AUTH_ENV", "AUDITEX_AUTH_CONTEXTS_PATH", "AUDITEX_M365_HOME", "AUDITEX_MODEL_DIR"}
+KEPT_ENV = {"AUDITEX_LOCAL_AUTH_ENV", "AUDITEX_M365_HOME", "AUDITEX_MODEL_DIR"}
 
 
 # ----------------------------------------------------------------------------------------------------------- planting
@@ -492,9 +492,10 @@ def fresh_surface(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         mp.delenv(name)
     mp.setenv("AUDITEX_MCP_ROOT", str(root))
     # The map traces text forms over whole results; the response budget has its own test (test_mcp_response_budget).
-    from auditex import mcp_text
+    from auditex import mcp_server, mcp_text
 
     mp.setattr(mcp_text, "RESULT_BUDGET_BYTES", 10**9)
+    mp.setattr(mcp_server, "RESULT_BUDGET_BYTES", 10**9)  # the run summary is held to one response before it is shaped
 
     def no_network(self: socket.socket, address: Any) -> None:
         raise AssertionError(f"the surface sweep must stay offline, got a connect to {address!r}")

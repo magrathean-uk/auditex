@@ -73,8 +73,9 @@ def lab(tmp_path, monkeypatch):
         pytest.skip("git and ssh-keygen are needed")
     keys = tmp_path / "keys"
     keys.mkdir()
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", str(keys / "release")], check=True,
-                   stdin=subprocess.DEVNULL)
+    for name in ("release", "other"):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", str(keys / name)], check=True,
+                       stdin=subprocess.DEVNULL)
     config = tmp_path / "gitconfig"
     config.write_text(f"[user]\n\tname = Constructed\n\temail = c@example.invalid\n\tsigningkey = {keys / 'release.pub'}\n"
                       "[gpg]\n\tformat = ssh\n[gpg \"ssh\"]\n\tprogram = ssh-keygen\n[tag]\n\tgpgSign = false\n"
@@ -101,7 +102,7 @@ def lab(tmp_path, monkeypatch):
 
 def test_create_signs_the_list_into_the_tag_and_verify_accepts_the_files(lab, tmp_path, capsys) -> None:
     repo, dist, allowed = lab
-    assert release_tag.create(dist) == f"v{VERSION}"
+    assert release_tag.create(dist, allowed) == f"v{VERSION}"
     assert "the build matches the 4 files" in release_tag.check(f"v{VERSION}", dist, allowed)
     # A PyPI-style download: the wheel and sdist only, no SHA256SUMS, checked against the tag in the checkout.
     download = tmp_path / "download"
@@ -117,7 +118,7 @@ def test_create_signs_the_list_into_the_tag_and_verify_accepts_the_files(lab, tm
 
 def test_check_refuses_a_build_that_differs_from_the_signed_list(lab) -> None:
     repo, dist, allowed = lab
-    release_tag.create(dist)
+    release_tag.create(dist, allowed)
     (dist / f"auditex-{VERSION}.tar.gz").write_bytes(b"rebuilt differently")
     names = sorted(path.name for path in dist.iterdir() if path.name != "SHA256SUMS")
     (dist / "SHA256SUMS").write_text(
@@ -127,14 +128,28 @@ def test_check_refuses_a_build_that_differs_from_the_signed_list(lab) -> None:
 
 
 def test_create_refuses_a_dirty_tree_and_an_existing_tag(lab) -> None:
-    repo, dist, _ = lab
+    repo, dist, allowed = lab
     (repo / "stray.txt").write_text("x")
     with pytest.raises(release_tag.ReleaseTagError, match="uncommitted"):
         release_tag.create(dist)
     (repo / "stray.txt").unlink()
-    release_tag.create(dist)
+    release_tag.create(dist, allowed)
     with pytest.raises(release_tag.ReleaseTagError, match="already exists"):
         release_tag.create(dist)
+
+
+@pytest.mark.parametrize("trusted", ["other-key", "built-in-key"])
+def test_create_deletes_a_tag_the_release_key_did_not_sign(lab, tmp_path, capsys, trusted) -> None:
+    repo, dist, _ = lab
+    argv = ["create", "--dist", str(dist)]
+    if trusted == "other-key":
+        signers = tmp_path / "other_signers"
+        signers.write_text(f'release namespaces="git" {(tmp_path / "keys" / "other.pub").read_text()}')
+        argv += ["--allowed-signers", str(signers)]
+    assert release_tag.main(argv) == 1
+    captured = capsys.readouterr()
+    assert "git push" not in captured.out and "do not push it: signed by key SHA256:" in captured.err
+    assert subprocess.run(["git", "-C", str(repo), "tag"], check=True, capture_output=True, text=True).stdout == ""
 
 
 def test_a_calendar_version_is_tagged_without_v(lab, monkeypatch) -> None:
@@ -146,14 +161,14 @@ def test_a_calendar_version_is_tagged_without_v(lab, monkeypatch) -> None:
     head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True,
                           text=True).stdout.strip()
     dist = _dist(repo / "dist-calendar", head, version=calendar)
-    assert release_tag.create(dist) == calendar
+    assert release_tag.create(dist, allowed) == calendar
     assert "the build matches the 4 files" in release_tag.check(calendar, dist, allowed)
     with pytest.raises(release_tag.ReleaseTagError, match="is not the release tag 2026.12.0"):
         release_tag.check(f"v{calendar}", dist, allowed)
 
 
 @pytest.mark.parametrize("argv", [["check", "v1.2.3", "--allowed", "x"], ["create", "--di", "x"], ["message", "--dist"],
-                                  ["create", "--dist", "a", "--dist", "b"], ["create", "--allowed-signers", "x"],
+                                  ["create", "--dist", "a", "--dist", "b"], ["message", "--allowed-signers", "x"],
                                   ["check"], ["tag"], []])
 def test_arguments_are_exact(capsys, argv) -> None:
     assert release_tag.main(argv) == 2

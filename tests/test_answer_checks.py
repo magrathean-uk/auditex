@@ -173,6 +173,8 @@ BROKEN_FRAMES = {
     "unknown run count": lambda: _broken(lambda d: d["run"].append({"id": "run-x", "text": "Users: {users}."})),
     "unknown run bound": lambda: _broken(lambda d: d["run"].append({"id": "run-x", "text": "It is.",
                                                                     "min": {"users": 1}})),
+    "always that is not a boolean": lambda: _broken(lambda d: d["run"].append({"id": "run-x", "text": "It is.",
+                                                                               "always": "yes"})),
     "negative run bound": lambda: _broken(lambda d: d["run"].append({"id": "run-x", "text": "It is.",
                                                                      "min": {"met": -1}})),
     "catalogue name": lambda: _broken(lambda d: d["catalogue"].update(rationale={"verdicts": ["met"]})),
@@ -218,13 +220,30 @@ def test_valid_answers_pass_and_render_in_fixed_frames():
     answer = _a(["is-not-met", "step-2", "mandatory-not-met", "step-1", "reason-shown"], _ids(first, "requirement"))
     assert render_answer(answer, first, DIGEST).splitlines() == [
         'Check: "MS.AAD.1.1v1"', "Verdict: not met.", "This check is not met.", steps[0],
-        "This mandatory requirement is not met.", steps[1], "The rule's reason for this verdict is shown below.",
-        'Requirement: "Legacy authentication SHALL be blocked."',
+        *steps[1:], "This mandatory requirement is not met.", "The rule's reason for this verdict is shown below.",
+        'Severity: "Shall"', 'Requirement: "Legacy authentication SHALL be blocked."',
         'Reason: "Requirement not met: a policy would meet the condition, but its exclusions are not on the configured '
-        'exemption list."']                                         # steps keep the baseline order; frames add values
+        'exemption list."']                                         # one step brings every step in the baseline order; frames add values
     setting = _item("not_met", setting=True)
     assert render_answer(_a(["setting-shown"]), setting, DIGEST).splitlines()[-2:] == [
         'Field: "EmailAttestationReAuthDays"', 'Setting: "30"']
+
+
+def test_an_answer_never_shows_only_some_of_the_steps():
+    first, steps = ITEMS[0], list(_shipped_texts()["MS.AAD.1.1v1"]["steps"])
+    assert len(steps) == 4 and steps[1].endswith("following the steps below:")
+    for use in (["is-not-met", "step-1", "step-2"], ["is-not-met", "step-2"], ["is-not-met", "steps-follow"]):
+        lines = render_answer(_a(use), first, DIGEST).splitlines()
+        assert lines[lines.index(steps[0]):][:4] == steps and sum(line in steps for line in lines) == 4, use
+    assert not set(steps) & set(render_answer(_a(["is-not-met"]), first, DIGEST).splitlines())
+
+
+def test_a_catalogue_reason_and_severity_are_shown_whatever_the_model_selects():
+    caveat = _reason("MS.AAD.5.3v1", "met")
+    assert "were not checked" in caveat
+    digest, item = _single([_row("MS.AAD.5.3v1", "met")])
+    lines = render_answer(_a(["no-change-needed"]), item, digest).splitlines()
+    assert lines[2:] == ["No change is needed for this check.", 'Severity: "Shall"', f"Reason: {json.dumps(caveat)}"]
 
 
 def test_answer_form_exposes_the_schema_with_the_allowed_id_enums():
@@ -253,9 +272,12 @@ def _policy_items():
 def _expected_render(item, use, show):
     """The rendering the module docstring specifies, written out independently."""
     bank = item_bank(item)
-    steps = iter(sorted((sid for sid in use if sid.startswith("step-")), key=lambda sid: int(sid[5:])))
-    order = [next(steps) if sid.startswith("step-") else sid for sid in use]
+    steps = sorted((sid for sid in bank if sid.startswith("step-")), key=lambda sid: int(sid[5:]))
+    first = next((sid for sid in use if sid.startswith("step")), None)            # step-N or steps-follow
+    order = [entry for sid in use for entry in [*([] if sid.startswith("step-") else [sid]),
+                                                *(steps if sid == first else [])]]
     shown = set(show) | {ref_of(item, name) for sid in use for name in bank[sid]["shows"]}
+    shown |= {v["ref"] for v in item["values"] if v["name"] in ("severity", "reason") and v["source"] == "catalogue"}
     labels = {"severity": "Severity", "requirement": "Requirement", "reason": "Reason", "field": "Field",
               "setting": "Setting"}
     return "\n".join([f'Check: "{item["policy_id"]}"', f"Verdict: {item_values(item)[ref_of(item, 'verdict')]}.",
@@ -486,7 +508,7 @@ def test_wrong_roles_cannot_be_written():
         lines = render_answer(_a(["setting-shown"]), item, digest).splitlines()
         assert lines[:2] == ['Check: "MS.AAD.1.1v1"', "Verdict: not met."]
         assert [line for line in lines if line.startswith(("Verdict:", "Check:"))] == lines[:2]
-        assert lines[-1].startswith('Setting: "') and len(lines) == 5
+        assert lines[-1].startswith('Setting: "') and len(lines) == 7      # severity and reason are always shown
         for name in ("check", "verdict"):
             assert "reference" in _checks(_a(["is-not-met"], _ids(item, name)), item, digest)
         assert _checks(_a([payload]), item, digest) in ({"unknown"}, {"precondition"})
@@ -509,13 +531,22 @@ def test_the_summary_passes_renders_and_falls_back():
     assert highlightable(DIGEST) == [1, 2, 3]
     answer = {"summary": ["run-not-met-first", "run-counts"], "highlight": [3, 1]}
     assert check_summary(answer, DIGEST) == {"pass": True, "failures": []}
+    always = [bank["run-counts"], bank["run-total"], bank["run-not-assessed"]]
     assert render_summary(answer, DIGEST).splitlines() == [
-        "Checks that are not met come first, the most severe first.", bank["run-counts"], "Checks to look at first:",
+        *always, "Checks that are not met come first, the most severe first.", "Checks to look at first:",
         'Check: "MS.AAD.1.1v1". Verdict: not met.', 'Check: "MS.AAD.3.2v2". Verdict: not met.']
-    assert fallback_summary(DIGEST) == bank["run-counts"] + "\n" + bank["run-total"]
+    assert fallback_summary(DIGEST).splitlines() == always
     clean = digest_from_assessment({"policies": [_row("MS.AAD.7.1v1", "met")]})
     assert set(run_bank(clean)) == {"run-counts", "run-total", "run-none-not-met"} and highlightable(clean) == []
     assert check_summary(json.dumps({"highlight": [], "summary": ["run-none-not-met"]}), clean)["pass"]
+
+
+def test_a_summary_of_a_run_nothing_could_be_assessed_in_says_so():
+    digest = digest_from_assessment({"policies": [_row(pid, "not_assessed") for pid in ("MS.AAD.7.1v1", "MS.EXO.6.1v1")]})
+    answer = answer_summary({"summary": ["run-none-not-met"], "highlight": []}, digest)
+    assert not answer["fallback"] and answer["text"].splitlines() == [
+        "Not met: 0. Met: 0. Not assessed: 2. Not applicable: 0.", "Checks the rules answered in this run: 2.",
+        "Checks Auditex could not assess: 2. They count as neither met nor not met.", "No check in this run is not met."]
 
 
 SUMMARY_PROBES = {

@@ -8,7 +8,13 @@ from typing import Any
 from ..chunk_reader import iter_endpoint_records
 from ..collection_gaps import REASON_FANOUT_LIMIT, REASON_INPUT_LIMITED, section_was_cut
 from ..graph import GraphClient
-from .base import Collector, CollectorResult, _classify_graph_error, run_graph_endpoints
+from .base import (
+    USER_PAGE_SIZE,
+    Collector,
+    CollectorResult,
+    _classify_graph_error,
+    run_graph_endpoints,
+)
 
 # Bound on the number of privileged groups expanded for members and owners.
 _PRIVILEGED_GROUP_FANOUT_LIMIT = 50
@@ -18,13 +24,11 @@ _GROUP_RELATION_SELECT = "id,displayName,userPrincipalName"
 # the page size at 500 when it is selected. It is queried separately so a missing
 # licence or scope leaves a coverage gap instead of blocking the core user inventory.
 SIGNIN_ACTIVITY_SECTION = "userSignInActivity"
-SIGNIN_ACTIVITY_MAX_PAGE_SIZE = 500
 SIGNIN_ACTIVITY_GATED_ERRORS = {"license_required", "insufficient_permissions", "unauthenticated", "permission_stop"}
 # The full user read supplies administrator model input. Match the projection's row budget;
 # consecutive empty pages have a separate loop backstop. A remaining nextLink is a gap.
 USER_MAX_ROWS = 250_000
 USER_MAX_EMPTY_PAGES = 50
-USER_PAGE_SIZE = 500
 
 
 class IdentityCollector(Collector):
@@ -68,7 +72,8 @@ class IdentityCollector(Collector):
             SIGNIN_ACTIVITY_SECTION: {
                 "endpoint": "/users",
                 "params": {"$select": "id,signInActivity"},
-                "max_top": SIGNIN_ACTIVITY_MAX_PAGE_SIZE,
+                "default_page_size": USER_PAGE_SIZE,
+                "max_top": USER_PAGE_SIZE,
             },
             "groups": {
                 "endpoint": "/groups",

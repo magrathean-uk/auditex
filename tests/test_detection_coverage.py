@@ -8,6 +8,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from azure_tenant_audit import normalize
 from azure_tenant_audit.cli import run_offline
 from azure_tenant_audit.collectors.identity_protection import (
     IdentityProtectionCollector,
@@ -81,6 +84,32 @@ def test_mailbox_audit_default_and_bypass() -> None:
     # Measure-Object always yields a Count row, so empty output is not proof of zero.
     empty = _signals(_exchange(mailboxAuditBypass={"command": "Get-MailboxAuditBypassAssociation"}))
     assert empty["mailbox_audit_bypass_clear"]["status"] == "unknown"
+
+
+@pytest.mark.parametrize("row", [{}, {"Count": None}, {"Count": ""}, {"Count": -1}, {"Count": True}])
+def test_a_bypass_reply_without_a_count_is_unknown(row: dict[str, Any]) -> None:
+    signal = _signals(_exchange(mailboxAuditBypass={"value": [row]}))["mailbox_audit_bypass_clear"]
+    assert (signal["status"], signal["reason"]) == ("unknown", "property_missing")
+
+
+def test_alert_policies_without_a_readable_state_are_unknown() -> None:
+    def alerts(*values: Any) -> tuple[str, Any]:
+        rows = [{"Name": str(index), "Disabled": value} for index, value in enumerate(values)]
+        signal = _signals(_exchange(protectionAlerts={"value": rows}))["alert_policies"]
+        return signal["status"], signal["observed_value"]
+
+    assert alerts(None) == alerts(True, None) == ("unknown", None)
+    assert alerts(False, None) == ("on", {"policy_count": 2, "enabled_count": 1})
+
+
+def test_normalisation_loads_only_the_sections_a_signal_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(normalize, "build_detection_signals", lambda payloads, _diagnostics: seen.update(payloads) or [])
+    build_normalized_snapshot(tenant_name="acme", run_id="run-1", collector_payloads={
+        "identity": {"users": {"value": [{"id": "u1"}]}},
+        "security": {"signIns": {"value": []}, "other": {"value": [{"id": "x"}]}},
+    })
+    assert seen == {"identity": {}, "security": {"signIns": seen["security"]["signIns"]}}
 
 
 def test_alert_policies_enabled_disabled_and_missing_session() -> None:
@@ -292,6 +321,14 @@ def test_identity_protection_collector_classifies_license_error() -> None:
 
 
 # ----- report pack wiring -----
+
+
+def test_the_run_platform_decides_the_sign_in_the_licence_profile_names() -> None:
+    """A clean Google run has no finding that could say which platform it is."""
+    pack = build_report_pack(tenant_name="acme", overall_status="ok", findings=[], evidence_paths=[], platform="google_workspace")
+    refreshed = apply_coverage_gaps_to_report_pack(pack, [{"surface": "mail", "status": "partial", "collectors": ["google_gmail_settings"]}])
+    assert pack["license_profile"]["minimum_live_access"] == "delegated_read_login"
+    assert refreshed["license_profile"] == pack["license_profile"]
 
 
 def test_coverage_gap_refresh_keeps_detection_sections() -> None:

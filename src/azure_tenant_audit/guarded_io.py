@@ -55,6 +55,38 @@ class UnsafeRunFileError(OSError):
         super().__init__(f"Refusing {self.field}: unsafe input.")
 
 
+# Failures of the storage itself, which say nothing about the path. Any other error stays an ordinary refusal.
+_STORAGE_REASONS = {
+    errno.ENOSPC: "no_space", errno.EDQUOT: "no_space", errno.EROFS: "read_only", errno.EIO: "io",
+    errno.EMFILE: "open_files", errno.ENFILE: "open_files",
+}
+_STORAGE_MESSAGES = {
+    "no_space": "the disk is full or its quota is used up.",
+    "read_only": "the disk is read-only.",
+    "io": "the disk reported a read or write error.",
+    "open_files": "too many files are open.",
+}
+
+
+class OutputStorageError(UnsafeRunFileError):
+    """The storage, not the path, stopped a write; ``reason`` is a key of ``_STORAGE_MESSAGES``."""
+
+    def __init__(self, field: str = "output", reason: str = "io") -> None:
+        super().__init__(field, reason=reason)
+        self.args = (f"Refusing {self.field}: {_STORAGE_MESSAGES[reason]}",)
+
+    def __reduce__(self):
+        return type(self), (self.field, self.reason)
+
+
+def output_refusal(error: BaseException, field: str) -> UnsafeRunFileError:
+    """The path-free refusal for a failed write: a storage error by its own name, anything else as unsafe."""
+    if isinstance(error, OutputStorageError):
+        return error
+    reason = _STORAGE_REASONS.get(getattr(error, "errno", None))
+    return UnsafeRunFileError(field) if reason is None else OutputStorageError(field, reason)
+
+
 RUN_NOT_FOUND_REASON = "not_found"
 RUN_NOT_FOUND_CODE = "run_not_found"
 
@@ -1352,8 +1384,7 @@ def open_private_output(path: str | Path, *, field: str, context: GuardContext,
     """
     parent = None
     fd = None
-    failed = False
-    reason = None
+    refusal = None
     try:
         with context._lock:
             context.discover_run(path)
@@ -1383,19 +1414,23 @@ def open_private_output(path: str | Path, *, field: str, context: GuardContext,
                 os.ftruncate(fd, 0)
             context._pinned.pop(context._absolute(path), None)
     except UnsafeRunFileError as exc:
-        failed = True
-        reason = exc.reason
-    except (OSError, ValueError, TypeError):
-        failed = True
+        refusal = UnsafeRunFileError(field, reason=exc.reason)
+    except (OSError, ValueError, TypeError) as exc:
+        refusal = output_refusal(exc, field)
     if parent is not None:
         os.close(parent)
-    if failed:
+    if refusal is not None:
         if fd is not None:
             os.close(fd)
-        raise UnsafeRunFileError(field, reason=reason) from None
+        raise refusal from None
     try:
         assert fd is not None
         yield fd
+    except OSError as exc:
+        refusal = output_refusal(exc, field)
+        if not isinstance(refusal, OutputStorageError):
+            raise
+        raise refusal from None
     finally:
         os.close(fd)
 

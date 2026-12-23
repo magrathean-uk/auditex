@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from auditex.google_workspace.client import (
     GoogleWorkspaceClient,
     minimise_gmail_settings,
@@ -406,6 +408,34 @@ def test_custom_profile_payload_is_stripped_wherever_it_is_written() -> None:
     for section in ("deviceConfigurations", "deviceConfigurationProfiles"):
         written = minimise_user_text({section: {"value": [bare]}})[section]["value"][0]
         assert "payload" not in written and written["hasPayload"] is True
+
+
+@pytest.mark.parametrize("settings", [
+    {"@odata.type": "#microsoft.graph.windows10CustomConfiguration",
+     "omaSettings": [{"displayName": "Key", "omaUri": "./Vendor/Key", "value": "constructed-secret"}]},
+    {"@odata.type": "#microsoft.graph.editionUpgradeConfiguration", "productKey": "constructed-secret", "license": "constructed-secret"},
+    {"@odata.type": "#microsoft.graph.windowsWifiConfiguration", "preSharedKey": "constructed-secret"},
+])
+def test_a_configuration_profile_keeps_only_the_fields_the_audit_reads(settings: dict[str, Any]) -> None:
+    from azure_tenant_audit.collectors.intune import IntuneCollector
+    from azure_tenant_audit.data_minimisation import minimise_user_text
+
+    kept = {"id": "p1", "displayName": "Profile", "version": 3, "@odata.type": settings["@odata.type"]}
+    profile = {**kept, "qualityUpdatesPaused": False, **settings}
+
+    class _Client:
+        def iter_pages(self, path: str, params: Any = None) -> Any:
+            yield {"value": [profile] if path == "/deviceManagement/deviceConfigurations" else []}
+
+    chunks: dict[str, list[dict[str, Any]]] = {}
+    result = IntuneCollector().run({
+        "client": _Client(), "chunk_writer": lambda _c, name, _n, rows, _m: chunks.setdefault(name, rows) and None,
+    })
+    replayed = minimise_user_text({"deviceConfigurationProfiles": {"value": [profile]}})["deviceConfigurationProfiles"]
+    for rows in (chunks["deviceConfigurationProfiles"], result.payload["deviceConfigurationProfiles"]["value"], replayed["value"]):
+        assert rows == [{**kept, "qualityUpdatesPaused": False}]
+    if "preSharedKey" not in settings:  # a row outside its section is recognised by the field itself
+        assert "constructed-secret" not in json.dumps(minimise_user_text([profile]))
 
 
 def test_minimising_chunk_writer_sanitises_rows_before_the_callback() -> None:

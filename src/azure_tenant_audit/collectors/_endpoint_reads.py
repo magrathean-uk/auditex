@@ -1,6 +1,7 @@
-"""Per-object Graph reads shared by the Intune collectors: policy assignments and Defender state.
+"""Per-object Graph reads shared by the collectors, and the fan-outs of the Intune collectors: policy assignments and
+Defender state.
 
-Two reads need one request per object: the assignments of a policy and the ``windowsProtectionState`` of a
+Two Intune reads need one request per object: the assignments of a policy and the ``windowsProtectionState`` of a
 managed device. Both read the object ids from a list the collector already read (from its chunk files when
 the list was streamed to disk), expand at most ``limit`` of them, and say plainly when they stopped short:
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +30,7 @@ from ..chunk_reader import iter_endpoint_records
 from ..collection_gaps import (
     REASON_FANOUT_LIMIT,
     REASON_INPUT_LIMITED,
+    REASON_PAGINATION_FAILED,
     SECTION_SCOPED,
     TRUNCATION_ERROR_CLASS,
     section_was_cut,
@@ -39,8 +42,14 @@ from ..endpoint_posture import (
     READ_OK,
     project,
 )
-from ..graph import GraphError, graph_url
-from .base import _classify_graph_error
+from ..graph import (
+    BATCH_UNAVAILABLE,
+    INCOMPLETE_EVIDENCE,
+    GraphError,
+    error_only_body,
+    graph_url,
+)
+from .base import _classify_graph_error, record_truncation
 
 # Policies and profiles are few; the windows devices of a small tenant fit in one go. Beyond these bounds the
 # collector records a fan-out gap instead of reading on without limit.
@@ -71,35 +80,51 @@ def scoped_gap_message(label: str, coverage: Sequence[Mapping[str, Any]]) -> str
 
 @dataclass
 class ObjectRead:
-    """The outcome of one GET: ``status`` is ``ok``, ``not_found`` (HTTP 404) or ``failed``."""
+    """The outcome of one GET: ``status`` is ``ok``, ``not_found`` (HTTP 404) or ``failed``.
+
+    ``later_page_failed`` marks a failed read whose ``rows`` are the ones read before a later page failed.
+    """
 
     status: str
     body: Any = None
     rows: list[dict[str, Any]] | None = None
     error_class: str | None = None
     error: str | None = None
+    error_code: str | None = None
+    later_page_failed: bool = False
 
 
 def _failure(status: Any, message: Any, error_code: Any, request: str) -> ObjectRead:
-    exc = GraphError(
-        str(message or "Graph request failed."),
-        status=status if isinstance(status, int) else None,
-        request=request,
-        error_code=error_code if isinstance(error_code, str) else None,
+    return _failed_read(
+        GraphError(
+            str(message or "Graph request failed."),
+            status=status if isinstance(status, int) else None,
+            request=request,
+            error_code=error_code if isinstance(error_code, str) else None,
+        )
     )
+
+
+def _failed_read(exc: Exception) -> ObjectRead:
     error_class, error = _classify_graph_error(exc)
-    return ObjectRead(STATUS_NOT_FOUND if status == 404 else STATUS_FAILED, error_class=error_class, error=error)
+    status = STATUS_NOT_FOUND if getattr(exc, "status", None) == 404 else STATUS_FAILED
+    return ObjectRead(status, error_class=error_class, error=error, error_code=getattr(exc, "error_code", None))
+
+
+def _unreadable(endpoint: str, *, rows: bool) -> ObjectRead:
+    """A success status without the data that was asked for."""
+    return _failure(200, f"The reply carried no {'list' if rows else 'object'}; evidence withheld.", INCOMPLETE_EVIDENCE, endpoint)
 
 
 def _from_batch(result: Any, endpoint: str, *, rows: bool) -> ObjectRead:
     status = result.get("status") if isinstance(result, dict) else None
     body = result.get("body") if isinstance(result, dict) else None
     if status == 200 and isinstance(body, dict):
-        if not rows:
+        if not rows and not error_only_body(body):
             return ObjectRead(STATUS_OK, body=body)
         if not isinstance(body.get("value"), list):
-            # An answer without its list says nothing about the object: it is not an empty list.
-            return ObjectRead(STATUS_FAILED, body=body, error_class="incomplete_evidence", error="The reply carried no list; evidence withheld.")
+            # An answer without its list, or an error object, says nothing about the object: it is not an empty list.
+            return _unreadable(endpoint, rows=rows)
         return ObjectRead(STATUS_OK, body=body, rows=[row for row in body["value"] if isinstance(row, dict)])
     error_code = result.get("error_code") if isinstance(result, dict) else None
     message = result.get("error") if isinstance(result, dict) else None
@@ -110,6 +135,8 @@ def _from_batch(result: Any, endpoint: str, *, rows: bool) -> ObjectRead:
             message = message or error.get("message")
         elif isinstance(error, str):
             message = message or error
+    if status == 200:
+        return _unreadable(endpoint, rows=rows)
     return _failure(status, message, error_code, endpoint)
 
 
@@ -118,13 +145,14 @@ def _read_one(client: Any, endpoint: str, *, api_version: str, rows: bool, top: 
         if rows:
             target = graph_url(endpoint, api_version) if api_version != "v1.0" else endpoint
             values = client.get_all(target, params={"$top": top} if top else {})
-            return ObjectRead(STATUS_OK, rows=[row for row in values if isinstance(row, dict)] if isinstance(values, list) else [])
+            if not isinstance(values, list):
+                return _unreadable(endpoint, rows=True)
+            return ObjectRead(STATUS_OK, rows=[row for row in values if isinstance(row, dict)])
         if api_version != "v1.0":
             return ObjectRead(STATUS_OK, body=client.get_json(graph_url(endpoint, api_version), full_url=True))
         return ObjectRead(STATUS_OK, body=client.get_json(endpoint))
     except Exception as exc:  # noqa: BLE001
-        error_class, error = _classify_graph_error(exc)
-        return ObjectRead(STATUS_NOT_FOUND if getattr(exc, "status", None) == 404 else STATUS_FAILED, error_class=error_class, error=error)
+        return _failed_read(exc)
 
 
 def read_endpoints(
@@ -158,18 +186,55 @@ def _read_batch(client: Any, endpoints: list[str], *, rows: bool, top: str | Non
     except Exception:  # noqa: BLE001
         batch = None
     if not (isinstance(batch, list) and len(batch) == len(endpoints)):
-        return [_read_one(client, endpoint, api_version="v1.0", rows=rows, top=top) for endpoint in endpoints]
-    results = [_from_batch(item, endpoint, rows=rows) for item, endpoint in zip(batch, endpoints, strict=False)]
-    if rows:
-        for result in results:
-            link = result.body.get("@odata.nextLink") if isinstance(result.body, dict) else None
-            if result.status == STATUS_OK and isinstance(link, str) and link and hasattr(client, "iter_items"):
-                try:
-                    result.rows = (result.rows or []) + [row for row in client.iter_items(link) if isinstance(row, dict)]
-                except Exception as exc:  # noqa: BLE001
-                    result.status = STATUS_FAILED
-                    result.error_class, result.error = _classify_graph_error(exc)
+        batch = [{"error_code": BATCH_UNAVAILABLE}] * len(endpoints)
+    results: list[ObjectRead] = []
+    # Items are read alone only when batching itself did not work. A throttled or failing service is not asked again.
+    with client.shared_wait() if hasattr(client, "shared_wait") else nullcontext():
+        for item, endpoint in zip(batch, endpoints, strict=True):
+            if isinstance(item, dict) and item.get("error_code") == BATCH_UNAVAILABLE:
+                results.append(_read_one(client, endpoint, api_version="v1.0", rows=rows, top=top))
+                continue
+            result = _from_batch(item, endpoint, rows=rows)
+            if rows:
+                _read_later_pages(client, result)
+            results.append(result)
     return results
+
+
+def _read_later_pages(client: Any, result: ObjectRead) -> None:
+    """Add the rows behind the next-page link of a batched list. A failed page keeps the rows read so far and the error."""
+    link = result.body.get("@odata.nextLink") if isinstance(result.body, dict) else None
+    if result.status != STATUS_OK or result.rows is None or not isinstance(link, str) or not link:
+        return
+    try:
+        for row in client.iter_items(link):
+            if isinstance(row, dict):
+                result.rows.append(row)
+    except Exception as exc:  # noqa: BLE001
+        result.status, result.later_page_failed = STATUS_FAILED, True
+        result.error_class, result.error = _classify_graph_error(exc)
+
+
+def list_coverage_row(
+    collector: str, name: str, endpoint: str, result: ObjectRead, started: float, **object_ids: str
+) -> dict[str, Any]:
+    """The coverage row of one object's list read by :func:`read_endpoints`."""
+    row: dict[str, Any] = {
+        "collector": collector,
+        "type": "graph",
+        "name": name,
+        "endpoint": endpoint,
+        **object_ids,
+        "status": "ok" if result.status == STATUS_OK else "failed",
+        "item_count": len(result.rows or ()),
+        "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+        "error_class": result.error_class,
+        "error": result.error,
+    }
+    if result.later_page_failed:
+        # The rows read so far stay, marked cut: the object's read is a failed, truncated gap.
+        record_truncation(row, list_name=name, rows=row["item_count"], limit=None, reason=REASON_PAGINATION_FAILED)
+    return row
 
 
 def input_rows(source: Any, run_dir: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool, bool]:

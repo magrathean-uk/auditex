@@ -66,7 +66,8 @@ def test_demo_index_in_common_tmp_layouts(
 
     def inspect_copy(path: Path, *, immutable: bool = True) -> sqlite3.Connection:
         path = Path(path)
-        if expect_copy:
+        # The summary reads its few rows in place on every route; the validation takes a copy where it may.
+        if expect_copy and path != run / "index" / "evidence.sqlite":
             assert path.parent.parent == scratch
             assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
             assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -80,7 +81,10 @@ def test_demo_index_in_common_tmp_layouts(
     monkeypatch.setattr(evidence_db, "open_index_read_only", inspect_copy)
     summary = mcp_server.summarize_run(str(run))
     assert summary["metadata"]["item_count"] == 1191
-    assert sum(row["item_count"] for row in summary["metadata"]["section_stats"]) == 1191
+    # The one-response summary names the index's section rows as left out; the operator's summary holds them.
+    assert "section_stats" in summary["omitted_sections"]["metadata.fields"]["fields"]
+    section_stats = mcp_server.summarize_run_raw(str(run))["metadata"]["section_stats"]
+    assert sum(row["item_count"] for row in section_stats) == 1191
     validation = build_validation_report(run_dir=run, read_only=True)
     assert validation["valid"], validation["issues"]
     assert not {"invalid_evidence_sqlite", "tenant_identity_conflict"} & {issue["code"] for issue in validation["issues"]}

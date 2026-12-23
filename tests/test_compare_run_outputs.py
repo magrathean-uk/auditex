@@ -152,7 +152,8 @@ def test_changed_summary_text_is_named(tmp_path, capsys):
     (other / "ci-google/summary.md").write_text("different\n", encoding="utf-8")
     capsys.readouterr()
     assert cro.main(["--digests", str(digests), str(other)]) == 1
-    assert "ci-google/summary.md: differs" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "ci-google/summary.md: differs" in err and f"--write {digests}" in err
 
 
 def test_missing_artefact_and_run_fail(tmp_path, capsys):
@@ -190,6 +191,13 @@ def test_bad_digest_file_fails(tmp_path, capsys, content):
 def test_cli_rejects_abbreviated_flags(tmp_path):
     with pytest.raises(SystemExit):
         cro.main(["--dig", str(tmp_path / "x.json"), str(tmp_path)])
+
+
+def test_contract_smoke_ends_with_the_comparison():
+    makefile = (SCRIPT.parent.parent / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\ncontract-smoke: source-roots\n", 1)[1].split("\n.PHONY", 1)[0]
+    assert recipe.rstrip().splitlines()[-1] == (
+        "\t$(PYTHON) scripts/compare-run-outputs.py --digests tests/fixtures/contract-smoke-digests.json outputs/ci-contract")
 
 
 def test_recorded_fixture_is_complete():

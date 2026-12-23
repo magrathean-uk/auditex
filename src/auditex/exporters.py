@@ -53,7 +53,8 @@ def _run_builtin(
         output_path=output_path,
         profile=PROFILE_SHAREABLE,
     )
-    return {"name": name, "artifacts": [{"path": result["output_path"], "format": name}]}
+    return {"name": name, "artifacts": [{"path": result["output_path"], "format": name}],
+            "integrity": result.get("integrity")}
 
 
 def _invoke_plugin(plugin: Any, **kwargs: Any) -> dict[str, Any]:

@@ -6,7 +6,11 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from ..collection_gaps import REASON_PAGINATION_FAILED, REASON_PAGINATION_NOT_FOLLOWED
+from ..collection_gaps import (
+    REASON_PAGINATION_FAILED,
+    REASON_PAGINATION_NOT_FOLLOWED,
+    SECTION_SCOPED,
+)
 from ..power_platform import (
     POWER_PLATFORM_ROOT,
     PowerPlatformClient,
@@ -30,6 +34,20 @@ OPERATIONS = {
     "environments": ENVIRONMENTS, "dlpPolicies": DLP_POLICIES, "dlpPolicyScopes": DLP_SCOPES,
     "tenantSettings": TENANT_SETTINGS, "environmentCreation": TENANT_SETTINGS, "tenantIsolation": TENANT_ISOLATION,
 }
+# Microsoft Learn's description of the listTenantSettings answer does not name these switches. An answer without any of
+# them is a named gap of this section alone, not a failed read: the same answer feeds environmentCreation.
+REASON_SERVICE_SWITCHES_NOT_RETURNED = "power_platform_service_switches_not_returned"
+SERVICE_SWITCHES = {
+    "is_power_apps_enabled": "isPowerAppsEnabled",
+    "is_power_automate_enabled": "isPowerAutomateEnabled",
+    "is_dataverse_enabled": "isDataverseEnabled",
+}
+# The policy API calls the business data group Confidential and the non-business one General.
+CONNECTOR_GROUPS = {
+    "confidential": "business", "business": "business",
+    "general": "nonbusiness", "nonbusiness": "nonbusiness",
+    "blocked": "blocked",
+}
 _GUID = re.compile(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")
 
 
@@ -44,7 +62,7 @@ def _object(value: Any) -> dict[str, Any]:
 class PowerPlatformCollector(Collector):
     name = "power_platform"
     description = "Optional Power Platform environments, DLP policy scopes and tenant settings."
-    required_permissions: list[str] = []
+    required_permissions = ["Directory.Read.All"]
 
     def run(self, context: dict[str, Any]) -> CollectorResult:
         coverage: list[dict[str, Any]] = []
@@ -80,7 +98,10 @@ class PowerPlatformCollector(Collector):
                 api_version = parse_qs(urlsplit(path).query)["api-version"][0]
                 items, status, cut = self._safe_get_all(client, path, api_version=api_version)
                 try:
-                    rows = [shape(item) for item in items or [] if isinstance(item, dict)]
+                    # An entry that is no object could be an environment or a policy nobody looked at.
+                    if any(not isinstance(item, dict) for item in items or []):
+                        raise ValueError("list item is not an object")
+                    rows = [shape(item) for item in items or []]
                 except (TypeError, ValueError):
                     rows = []
                     status.update(status="failed", error_class="incomplete_evidence", error="list item structure unusable")
@@ -91,14 +112,18 @@ class PowerPlatformCollector(Collector):
                 status.update(status="failed", error_class="incomplete_evidence", error="tenant settings object missing")
             settings = []
             creation = []
+            settings_status = status
             if status["status"] == "ok":
-                settings = [{
-                    "is_power_apps_enabled": raw.get("isPowerAppsEnabled"),
-                    "is_power_automate_enabled": raw.get("isPowerAutomateEnabled"),
-                    "is_dataverse_enabled": raw.get("isDataverseEnabled"),
-                }]
+                if any(source in raw for source in SERVICE_SWITCHES.values()):
+                    settings = [{field: raw.get(source) for field, source in SERVICE_SWITCHES.items()}]
+                else:
+                    settings_status = {
+                        **status, "status": "skipped", SECTION_SCOPED: True,
+                        "reason": REASON_SERVICE_SWITCHES_NOT_RETURNED,
+                        "error": "the tenant settings answer names no Power Apps, Power Automate or Dataverse switch",
+                    }
                 creation = [self._environment_creation(raw)]
-            put("tenantSettings", settings, status)
+            put("tenantSettings", settings, settings_status)
             put("environmentCreation", creation, status)
 
             tenant_id = None
@@ -128,7 +153,7 @@ class PowerPlatformCollector(Collector):
                         status.update(status="failed", error_class="incomplete_evidence", error="tenant isolation object missing")
                 put("tenantIsolation", rows, status)
 
-        partial = any(row["status"] != "ok" for row in coverage)
+        partial = any(row["status"] != "ok" and not row.get(SECTION_SCOPED) for row in coverage)
         return CollectorResult(
             name=self.name, status="partial" if partial else "ok", payload=payload,
             item_count=sum(row["item_count"] for row in coverage), coverage=coverage,
@@ -146,12 +171,17 @@ class PowerPlatformCollector(Collector):
 
     @staticmethod
     def _dlp_policy(policy: dict[str, Any]) -> dict[str, Any]:
-        counts = {"business": 0, "nonbusiness": 0, "blocked": 0}
-        for group in policy.get("connectorGroups", []) or []:
-            if isinstance(group, dict):
-                classification = str(group.get("classification") or "").lower()
-                if classification in counts:
-                    counts[classification] += len(group.get("connectors") or [])
+        # A group that cannot be counted leaves every count unknown (null), never zero.
+        counts: dict[str, int | None] = {"business": 0, "nonbusiness": 0, "blocked": 0}
+        groups = policy.get("connectorGroups")
+        for group in groups if isinstance(groups, list) else [None]:
+            group = _object(group)
+            kind = CONNECTOR_GROUPS.get(str(group.get("classification")).lower())
+            connectors = group.get("connectors")
+            if kind is None or not isinstance(connectors, list):
+                counts = dict.fromkeys(counts)
+                break
+            counts[kind] += len(connectors)
         return {
             "id": policy.get("name") or policy.get("id"), "display_name": policy.get("displayName"),
             "environment_type": policy.get("environmentType"), "business_connector_count": counts["business"],
@@ -251,4 +281,5 @@ class PowerPlatformCollector(Collector):
 
     def _coverage_row(self, name: str, endpoint: str, status: dict[str, Any], item_count: int) -> dict[str, Any]:
         return {"collector": self.name, "type": "bap", "name": name, "endpoint": endpoint,
+                "method": TENANT_SETTINGS_METHOD if endpoint == TENANT_SETTINGS else "GET",
                 "item_count": item_count, **status}

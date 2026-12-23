@@ -39,7 +39,20 @@ def test_an_answer_over_part_of_the_catalogue_says_how_much_was_assessed() -> No
     digest, answer = _answer_for(["MS.AAD.8.1v1", "MS.AAD.7.1v1", "MS.AAD.2.1v1"])
 
     assert digest["catalogue"] == {"policies": total, "assessed": 3}
-    assert f"Partial: the rules assessed 3 of the {total} SCuBA checks in the shipped catalogue" in answer["text"]
+    assert f"Partial: this answer covers 3 of the {total} SCuBA checks in the shipped catalogue" in answer["text"]
+
+
+def test_the_partial_note_does_not_call_a_not_assessed_check_assessed() -> None:
+    from auditex import local_answer as la
+    from auditex.answer_digest import digest_from_assessment
+
+    row = _assessment_row("MS.AAD.8.1v1", True)
+    row["claims"][0].update(status="unknown", value=None)
+    digest = digest_from_assessment({"run_id": "synthetic", "policies": [row]})
+    answer = la.assemble_answer(digest, {}, None, model=None, runtime=None, reason="runtime_missing")
+    first = answer["summary"]["text"].split("\n")[0]
+    assert first.startswith("Partial: this answer covers 1 of the ") and "assessed" not in first
+    assert answer["counts"]["not_assessed"] == 1
 
 
 def test_the_structured_run_summary_also_says_the_answer_is_partial() -> None:
@@ -49,7 +62,7 @@ def test_the_structured_run_summary_also_says_the_answer_is_partial() -> None:
     total = len(catalogue()["policies"])
     _, answer = _answer_for(["MS.AAD.8.1v1", "MS.AAD.7.1v1", "MS.AAD.2.1v1"])
 
-    note = f"Partial: the rules assessed 3 of the {total} SCuBA checks in the shipped catalogue"
+    note = f"Partial: this answer covers 3 of the {total} SCuBA checks in the shipped catalogue"
     assert answer["summary"]["text"].startswith(note)
     assert answer["text"].count(note) == 1
 

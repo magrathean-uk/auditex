@@ -165,4 +165,6 @@ def test_the_places_that_state_the_range_follow_the_constant():
         assert phrase in (ROOT / name).read_text(encoding="utf-8"), name
     workflow = (ROOT / ".github/workflows/cleanroom.yml").read_text(encoding="utf-8")
     assert workflow.count('python: ["3.11", "3.15"]') == 2
+    publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+    assert publish.count('python: ["3.11", "3.15"]') == 1
     assert "python3.15 python3.14 python3.13" in (ROOT / "scripts/select-python.sh").read_text(encoding="utf-8")

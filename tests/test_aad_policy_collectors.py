@@ -27,11 +27,11 @@ from azure_tenant_audit.graph import (
     graph_url,
     read_only_violation,
 )
+from azure_tenant_audit.output_redaction import _secret_key
 from azure_tenant_audit.scuba_assessment import (
     COLLECTOR_ERROR_CLASSES,
     collector_error_class,
 )
-from azure_tenant_audit.secret_hygiene import SENSITIVE_KEY_RE
 
 SETTINGS = "https://graph.microsoft.com/beta/settings"
 CONFIGURATIONS = "/policies/authenticationMethodsPolicy/authenticationMethodConfigurations"
@@ -467,7 +467,7 @@ def test_new_raw_names_are_not_sensitive_keys_and_scope_membership_is_unchanged(
     names = ["passwordValidityPeriodInDays", "authenticationMethodConfigurations", "directorySettings", "defaultAppManagementPolicy",
              "appManagementPolicies", TARGETS, CLASSIFICATIONS, "policyId", "appliesTo", "appliesToTruncated", "servicePrincipalId",
              "permissionId", "permissionName", "classification", "EnableAdminConsentRequests", "servicePrincipalRestrictions", "maxLifetime"]
-    assert not [name for name in names if SENSITIVE_KEY_RE.search(name)]
+    assert not [name for name in names if _secret_key(name)]
     expected = {
         "identity": {"Directory.Read.All", "User.Read.All", "Group.Read.All", "Application.Read.All", "AuditLog.Read.All"},
         "auth_methods": {"Policy.Read.All", "Reports.Read.All"},

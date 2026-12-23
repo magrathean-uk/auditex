@@ -18,11 +18,12 @@ DENIED = {"error": {"code": "ErrorAccessDenied", "message": "Access is denied. C
 def _session(sent: list[str]):
     def _request(method, url, headers=None, timeout=None, params=None, json=None, **kwargs):  # noqa: ARG001
         path = urlparse(url).path.removeprefix("/v1.0")
-        sent.append(f"{method} {path}")
         if path == "/$batch":
+            answers = [(item["id"], _request("GET", item["url"])) for item in json["requests"]]
             return graph_response(200, {"responses": [
-                {"id": item["id"], "status": 403, "body": DENIED} for item in json["requests"]
+                {"id": key, "status": answer.status_code, "body": answer.json()} for key, answer in answers
             ]})
+        sent.append(f"{method} {path}")
         if path == "/users":
             return graph_response(200, {"value": USERS})
         if path == "/domains":
@@ -53,8 +54,8 @@ def test_a_refused_folder_lookup_leaves_the_users_other_reads_alone(monkeypatch,
     for user in USERS:
         assert by_name[f"mailboxSettings:{user['id']}"]["status"] == "ok", by_name[f"mailboxSettings:{user['id']}"]
     # One refused lookup is enough: later users' rules are unknown without sending the same refused read again.
-    folder_reads = [line for line in sent if ("/mailFolders" in line and "messageRules" not in line) or line.endswith("/$batch")]
-    assert len(folder_reads) == 1, folder_reads
+    folder_reads = [line for line in sent if "/mailFolders" in line and "messageRules" not in line]
+    assert {line.split("/")[2] for line in folder_reads} == {"u1"}, folder_reads
     gaps = [row for row in result.coverage if row["name"].startswith("mailFolders")]
     assert len(gaps) == 1 and gaps[0]["status"] == "failed"
     assert gaps[0]["error_class"] == "insufficient_permissions"

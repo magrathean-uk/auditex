@@ -211,7 +211,9 @@ def test_sarif_and_oscal_name_their_run_whichever_sections_are_selected(tmp_path
     sarif = json.loads(_content(run, "sarif", **selection))["runs"][0]
     assert sarif["properties"]["auditex.platform"] == "google_workspace"
     assert sarif["automationDetails"]["id"] == "run-1" and sarif["tool"]["driver"]["version"] == "2026-12-05"
-    assert sarif["automationDetails"]["description"]["text"] == "Auditex Google Workspace audit run for tenant Example"
+    # The fixture has no bundle-hashes.json, which its contract version requires, so the file also says that.
+    assert sarif["automationDetails"]["description"]["text"].startswith(
+        "Auditex Google Workspace audit run for tenant Example. The run folder behind this report fails its integrity check")
 
     first, second = (json.loads(_content(run, "oscal", **selection))["assessment-results"] for _ in range(2))
     assert first["metadata"]["title"] == "Auditex Google Workspace Assessment Results for Example"
@@ -482,7 +484,10 @@ def test_drive_ids_are_masked_in_every_shareable_output(tmp_path: Path) -> None:
     run = tmp_path / "out" / "Example-drive"
     assert f"google.drive_anyone_with_link:{file_id}" in _content(run, "csv")  # the operator keeps the real id
     secret = (file_id, drive_id, event_id, resource_id, copy_id, nested_id, linked_id)
-    assert drive_id in _content(run, "csv") and all(value in _content(run, "json") for value in secret)
+    assert drive_id in _content(run, "csv") and all(value in _content(run, "json") for value in (file_id, drive_id, linked_id))
+    # The Drive log is kept without the documents its events name.
+    stored = b"".join(path.read_bytes() for path in run.rglob("*") if path.is_file())
+    assert not any(value.encode() in stored for value in (event_id, resource_id, copy_id, nested_id))
 
     shared = tmp_path / "shared"
     for fmt in ("json", "md", "csv", "html", "sarif", "oscal"):
@@ -493,7 +498,6 @@ def test_drive_ids_are_masked_in_every_shareable_output(tmp_path: Path) -> None:
                and any(value.encode() in path.read_bytes() for value in secret)]
     assert holding == []
     assert "google.drive_anyone_with_link:Id " in (shared / "export.csv").read_text(encoding="utf-8")
-    assert "people_within_domain_with_link" in (shared / "export.json").read_text(encoding="utf-8")
 
 
 def test_the_id_in_a_drive_address_is_masked_in_any_text() -> None:

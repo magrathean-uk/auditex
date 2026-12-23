@@ -172,8 +172,8 @@ def test_scubagoggles_two_input_divergences_and_no_events(tmp_path, capsys):
     code, _, err = _run([GOGGLES, GWS_ASSESSMENT, "--out", out], capsys)
     assert (code, err) == (0, "")
     assert _rows(out) == {
-        "GWS.GMAIL.7.5v1": ("documented_divergence", ["D4", "D21"], "Pass", "pass", "not_met", "unlisted_reason_code"),
-        "GWS.COMMONCONTROLS.1.4v1": ("documented_divergence", ["D5", "D8"], "Pass", "pass", "not_met",
+        "GWS.GMAIL.7.5v1": ("documented_divergence", ["D4"], "Pass", "pass", "not_met", "unlisted_reason_code"),
+        "GWS.COMMONCONTROLS.1.4v1": ("documented_divergence", ["D5"], "Pass", "pass", "not_met",
                                      "unlisted_reason_code"),
         "GWS.CHAT.5.1v1": ("documented_divergence", ["D19"], "No events found", "no_events", "not_met",
                            "unlisted_reason_code"),
@@ -804,9 +804,42 @@ def test_output_directory_must_be_new_or_empty(tmp_path, capsys):
     assert _run([GEAR, M365_ASSESSMENT, "--out", link], capsys)[::2] == (2, FIXED["out"])
 
 
-def test_strict_exits_1_on_a_disagreement(tmp_path, capsys):
+def test_strict_exits_1_on_an_open_row(tmp_path, capsys):
     assert _run([GEAR, M365_ASSESSMENT, "--out", tmp_path / "o1", "--strict"], capsys)[0] == 1
-    assert _run([GOGGLES, GWS_ASSESSMENT, "--out", tmp_path / "o2", "--strict"], capsys)[0] == 0
+    # No disagreement here, but Auditex decided a policy on which ScubaGoggles gave conflicting rows.
+    assert _run([GOGGLES, GWS_ASSESSMENT, "--out", tmp_path / "o2", "--strict"], capsys)[0] == 1
+
+
+@pytest.mark.parametrize(("result", "answered", "category", "code"), [
+    ("Pass", True, "agree", 0), ("Pass", False, "auditex_not_assessed", 1), ("Fail", False, "auditex_not_assessed", 1),
+    ("Error", True, "auditex_decided", 1), ("Error", False, "neither_decided", 0)])
+def test_an_answer_only_one_side_gave_is_open(tmp_path, capsys, result, answered, category, code):
+    """Rules that stop answering must not look like agreement in the headline or in the exit code."""
+    policy_id = "MS.AAD.5.5v1"
+    cisa = _gear()
+    cisa["MetaData"]["ToolVersion"] = "2.0.0"
+    cisa["Results"] = {"AAD": [{"Controls": [{"Control ID": policy_id, "Result": result}]}]}
+    assessment = _assessment()
+    unanswered = next(row for row in assessment["policies"] if row["reason"] == "rule_not_implemented")
+    assessment["policies"] = [_rule_row(policy_id, "restrictions_compliant") if answered
+                              else {**unanswered, "policy_id": policy_id}]
+    got, stdout, _ = _two_input(tmp_path, capsys, cisa, assessment, "--strict")
+    assert _rows(tmp_path / "out")[policy_id][0] == category
+    assert (got, json.loads(stdout)["full_parity"]) == (code, code == 0)
+
+
+@pytest.mark.parametrize(("policy_id", "cell", "did"), [
+    ("MS.POWERBI.1.1v1", "setting_disabled", "D2604"), ("MS.POWERPLATFORM.2.1v1", "default_environment_covered", "D2610"),
+    ("MS.AAD.5.3v1", "admin_consent_workflow_on", "D2005")])
+def test_a_state_only_a_generated_export_holds_never_explains_a_real_difference(policy_id, cell, did):
+    """ScubaGear fails and Auditex passes: the row stays open and only names the entry to check."""
+    cisa = {"tool": "ScubaGear", "version": "2.0.0", "repaired": False,
+            "rows": {policy_id: {"result": "Fail", "verdict": "fail"}}}
+    report = parity.compare(cisa, {policy_id: {"verdict": "met", "reason_code": cell}}, parity.load_divergences(),
+                            mode="same-input")
+    row = report["rows"][0]
+    assert (row["category"], row["divergences"], row["unchecked_divergences"]) == ("disagreement", [], [did])
+    assert report["full_parity"] is False and f"| disagreement | check {did} |" in parity.render_markdown(report)
 
 
 @pytest.mark.parametrize("argv", [
@@ -860,7 +893,10 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     assert {e["cite"].split(" ")[0] for e in m365} == {"m365-spec"}
     # D10 (Error against section_not_collected) is neither_decided by construction and needs no entry.
     assert {e["id"] for e in gws} == {f"D{n}" for n in (*range(1, 25), 26, 27)} - {"D10"}
-    assert set(data["rows"]) - (set(data["sources"]) - legacy) == {"gws-design", "output-contract"}
+    assert set(data["rows"]) == set(data["sources"])
+    assert set(data["rows"]["m365-spec"]) == {e["id"] for e in m365}
+    assert all(isinstance(text, str) and text.strip() for block in data["rows"].values() for text in block.values())
+    assert set(data["conditions"]) == {e["condition"] for e in all_entries if "condition" in e} == set(parity.CONDITIONS)
     assert set(data["rows"]["gws-design"]) == {f"D{n}" for n in range(1, 23)}
     assert set(data["rows"]["output-contract"]) == {"D23", "D24", "D26", "D27"}
     for entry in gws:
@@ -944,6 +980,8 @@ def test_a_refused_role_read_against_a_scubagoggles_pass_is_not_the_zero_super_a
     {"policy_id": "GWS.GMAIL.7.5v1", "id": "D4", "cite": "gws-design 8.3 D4", "cisa": [], "auditex": ["met"]},
     {"policy_id": "GWS.GMAIL.7.5v1", "id": "D4", "cite": "gws-design 8.3 D4", "cisa": ["pass"], "auditex": ["met"],
      "note": "extra"},
+    {"policy_id": "GWS.GMAIL.7.5v1", "id": "D4", "cite": "gws-design 8.3 D4", "cisa": ["pass"], "auditex": ["met"],
+     "condition": "whatever"},
     # Review low finding: wrong item and container types raised TypeError instead of the fixed error.
     {"policy_id": "GWS.GMAIL.7.5v1", "id": "D4", "cite": "gws-design 8.3 D4", "cisa": [{}], "auditex": ["met"]},
     {"policy_id": "GWS.GMAIL.7.5v1", "id": "D4", "cite": "gws-design 8.3 D4", "cisa": ["pass"], "auditex": [[]]},

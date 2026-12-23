@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import errno
+import os
 from typing import Any
 
 import pytest
@@ -274,3 +276,53 @@ def test_optional_crash_diagnostics_are_redacted_on_every_surface():
     text = json.dumps([writer.raw, writer.coverage, writer.checkpoints, writer.events, output.result_row])
     assert "constructed-secret" not in text and "operator@" not in text
     assert "redacted" in text
+
+
+@pytest.mark.parametrize(("code", "message"), [
+    (errno.ENOSPC, "the disk is full"), (errno.EROFS, "the disk is read-only"), (errno.EIO, "read or write error"),
+    (errno.EMFILE, "too many files are open"),
+])
+@pytest.mark.parametrize("step", ["open", "write"])
+def test_a_full_or_failing_disk_stops_the_run_and_is_named(tmp_path, monkeypatch, capsys, code, message, step):
+    """A chunk that cannot be written is no answer of the tenant: it is never recorded as a failed read."""
+    from azure_tenant_audit import output
+    from azure_tenant_audit.cli_guard import guarded_cli
+    from azure_tenant_audit.collector_runner import AuditWriterCollectorAdapter
+    from azure_tenant_audit.collectors.base import run_graph_endpoints
+
+    class Client:
+        def iter_pages(self, path, params=None):  # noqa: ARG002
+            yield {"value": [{"id": "u1"}]}
+
+    class Collector:
+        name = "identity"
+
+        def run(self, context):
+            payload, coverage = run_graph_endpoints(
+                "identity", context["client"], {"users": {"endpoint": "/users", "params": {}}}, top=None,
+                chunk_writer=context["chunk_writer"])
+            return CollectorResult(name="identity", status="ok", payload=payload, item_count=0, coverage=coverage)
+
+    writer = output.AuditWriter(tmp_path, "acme", "disk")
+    adapter = AuditWriterCollectorAdapter(writer)
+    open_file = os.open
+
+    def failing_open(path, *args, **kwargs):
+        if str(path).startswith("users-"):
+            raise OSError(code, "injected")
+        return open_file(path, *args, **kwargs)
+
+    def failing_text(*_, **__):
+        raise OSError(code, "injected")
+
+    if step == "open":
+        monkeypatch.setattr(os, "open", failing_open)
+    else:
+        monkeypatch.setattr(output, "minimise_user_text", failing_text)
+
+    result = guarded_cli(lambda: CollectorRunner(adapter).run(
+        Collector(), CollectorRunContext(client=Client(), top=None, hooks=adapter.hooks())))()
+
+    assert result == 2
+    assert message in capsys.readouterr().err
+    assert writer.coverage == [] and writer.load_collector_checkpoint_state() == {}

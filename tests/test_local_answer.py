@@ -10,6 +10,7 @@ import os
 import random
 import re
 import stat
+import threading
 from pathlib import Path
 
 import pytest
@@ -484,6 +485,107 @@ def test_a_complete_partial_download_is_checked_and_renamed_without_a_request(mo
     assert la.ensure_model(spec).read_bytes() == data and calls == [{}]
 
 
+def _hub(monkeypatch, get) -> None:
+    import requests
+
+    monkeypatch.setattr(requests.Session, "get", staticmethod(get))
+
+
+def test_a_second_process_waits_for_the_download_and_uses_the_finished_file(monkeypatch):
+    data = b"pretend gguf bytes" * 3
+    spec, calls, lines, results = spec_for(data), [], [], []
+    downloading, waiting = threading.Event(), threading.Event()
+    monkeypatch.setattr(la, "LOCK_POLL", 0.01)
+
+    def get(url, headers=None, stream=False, timeout=None):
+        calls.append(headers)
+        downloading.set()
+        assert waiting.wait(10)
+        return FakeResponse(data)
+
+    def second_progress(line):
+        lines.append(line)
+        waiting.set()
+
+    _hub(monkeypatch, get)
+    first = threading.Thread(target=lambda: results.append(la.ensure_model(spec)))
+    first.start()
+    try:
+        assert downloading.wait(10)
+        path = la.ensure_model(spec, progress=second_progress)      # a second open file has a lock of its own
+    finally:
+        waiting.set()
+        first.join(10)
+    assert results == [path] and path.read_bytes() == data and calls == [{}]
+    assert lines == ["Waiting: another process is downloading or checking tiny.gguf.",
+                     "Checking the small model file (0.00 GB) against its pinned SHA-256."]
+
+
+@pytest.mark.parametrize("change", ["overwritten", "truncated", "replaced"])
+def test_a_partial_file_another_program_changed_never_gets_the_pinned_name(change, monkeypatch):
+    data = bytes(range(40))
+    spec = spec_for(data)
+    target = la.model_file(spec)
+    part = target.with_name("tiny.gguf.part")
+    original = la._seal
+
+    def seal(handle, *args):                     # every received byte is right; only the file on disk is not
+        handle.flush()
+        if change == "replaced":
+            part.rename(part.with_name("moved"))
+            part.write_bytes(bytes(40))
+        else:
+            with open(part, "r+b") as other:
+                other.truncate(8) if change == "truncated" else other.write(b"other")
+        return original(handle, *args)
+
+    _hub(monkeypatch, lambda *a, **k: FakeResponse(data))
+    monkeypatch.setattr(la, "_seal", seal)
+    with pytest.raises(la.ModelError) as exc:
+        la.ensure_model(spec)
+    assert exc.value.code == ("download_failed" if change == "replaced" else "model_unverified")
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("link", [os.symlink, os.link])
+def test_a_link_at_the_partial_file_is_never_written_through(link, monkeypatch, tmp_path):
+    data = b"pretend gguf bytes"
+    spec = spec_for(data)
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"keep")
+    target = la.model_file(spec)
+    target.parent.mkdir(parents=True)
+    link(victim, target.with_name("tiny.gguf.part"))
+    _hub(monkeypatch, lambda *a, **k: FakeResponse(data))
+    path = la.ensure_model(spec)
+    assert path.read_bytes() == data and not path.is_symlink() and victim.read_bytes() == b"keep"
+
+
+def test_the_partial_file_is_closed_before_it_gets_its_name(monkeypatch):
+    data = b"pretend gguf bytes"
+    handles, original, replace = [], la._open_part, os.replace
+    monkeypatch.setattr(la, "_open_part", lambda part: handles.append(original(part)) or handles[-1])
+
+    def closed_replace(source, target):
+        assert handles and all(handle.closed for handle in handles)
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", closed_replace)
+    _hub(monkeypatch, lambda *a, **k: FakeResponse(data))
+    assert la.ensure_model(spec_for(data)).read_bytes() == data
+
+
+def test_a_folder_without_file_locks_gives_the_remedy(monkeypatch):
+    def unsupported(descriptor):
+        raise OSError("no locks")
+
+    monkeypatch.setattr(la, "_lock_backend", lambda: ("fcntl", unsupported, unsupported))
+    _hub(monkeypatch, lambda *a, **k: pytest.fail("no download without the lock"))
+    with pytest.raises(la.ModelError, match=la.MODEL_DIR_ENV) as exc:
+        la.ensure_model(spec_for(b"0123456789"))
+    assert exc.value.code == "download_failed"
+
+
 def test_no_test_can_reach_the_model_hub(monkeypatch, tmp_path):
     """The suite's guard (tests/conftest.py): with the runtime check passing and no fake download, the answer would
     fetch the real pinned model; the guard fails the test before any byte is requested."""
@@ -609,6 +711,47 @@ def test_explain_writes_a_checked_artefact_that_every_read_checks_again(tmp_path
     assert la.load_answer(run)["text"] == answer["text"]
 
 
+def test_an_answer_of_an_earlier_frame_version_stays_valid_and_asks_for_a_rerun(tmp_path, ready):
+    run = assessed_run(tmp_path)
+    earlier = dict(la.explain_run(run, "small"), frames_version="answer-frames-v1")
+    la.validate_answer(earlier)
+    (run / la.ANSWER_PATH).write_text(json.dumps(earlier))
+    with pytest.raises(la.LocalAnswerError, match="run auditex explain again"):
+        la.load_answer(run)
+
+
+@pytest.mark.parametrize("problem", ["sealed", "link", "read-only"])
+def test_a_run_that_cannot_take_the_answer_is_refused_before_the_model_is_fetched(problem, tmp_path, ready, monkeypatch):
+    run = assessed_run(tmp_path)
+    if problem == "sealed":
+        (run / la.ANSWER_PATH).write_text("{}")
+        (run / "bundle-hashes.json").write_text(json.dumps({"artifacts": [{"path": la.ANSWER_PATH, "sha256": "0" * 64}]}))
+    elif problem == "link":
+        os.symlink("elsewhere.json", run / la.ANSWER_PATH)
+    else:
+        monkeypatch.setattr(la.os, "access", lambda path, mode: False)
+    monkeypatch.setattr(la, "ensure_model", lambda spec, **kwargs: pytest.fail("the model was fetched first"))
+    with pytest.raises(la.LocalAnswerError, match={"sealed": "already sealed", "link": "symbolic link",
+                                                   "read-only": "cannot be written"}[problem]):
+        la.explain_run(run, "small")
+
+
+def test_an_answer_that_cannot_be_saved_is_still_printed(tmp_path, ready, monkeypatch, capsys):
+    from auditex.cli import main
+
+    run = assessed_run(tmp_path)
+
+    def full(run_dir, answer):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(la, "write_answer", full)
+    assert main(["explain", str(run), "--model", "small"]) == 2
+    out = capsys.readouterr()
+    assert out.out.startswith('Auditex answer for run "synthetic"') and "What is wrong" in out.out
+    assert "the answer was not saved in the run: No space left on device" in out.err
+    assert not (run / la.ANSWER_PATH).exists()
+
+
 def test_a_sealed_answer_is_never_overwritten(tmp_path, ready):
     run = assessed_run(tmp_path)
     first = la.explain_run(run, "small")
@@ -705,6 +848,19 @@ def test_the_mcp_tool_reports_a_run_without_an_answer(tmp_path):
     run = assessed_run(tmp_path)
     result = tool_handlers()["auditex_local_answer"](str(run))
     assert result["status"] == "unavailable" and "auditex explain" in result["detail"]
+
+
+def test_the_mcp_tool_gives_each_item_text_once(tmp_path):
+    from auditex.answer_digest import build_digest
+    from auditex.mcp_server import tool_handlers
+
+    run = assessed_run(tmp_path)
+    answer = la.assemble_answer(build_digest(run), {}, None, model=None, runtime=None, reason="runtime_missing")
+    la.write_answer(run, answer)
+    result = tool_handlers()["auditex_local_answer"](str(run))
+    assert result["status"] == "fixed_text" and result["fields_omitted"] == ["text"] and "text" not in result
+    assert result["items"] and all(item["text"] for item in result["items"]) and result["summary"]["text"]
+    assert la.load_answer(run)["text"]  # the stored answer keeps it
 
 
 def test_nothing_but_the_model_download_reaches_the_network(tmp_path, monkeypatch, ready):

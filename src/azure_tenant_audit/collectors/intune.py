@@ -28,7 +28,6 @@ class IntuneCollector(Collector):
     required_permissions = [
         "DeviceManagementManagedDevices.Read.All",
         "DeviceManagementConfiguration.Read.All",
-        "DeviceManagementApps.Read.All",
     ]
 
     def run(self, context: dict[str, Any]) -> CollectorResult:
