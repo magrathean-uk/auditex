@@ -17,10 +17,10 @@ import pytest
 from support import FAKE_CERTIFICATE_ARGS, use_fake_certificate
 
 from azure_tenant_audit import cli
+from azure_tenant_audit.operator_lists import MAX_BYTES
 from azure_tenant_audit.partner_domains import (
     BUNDLE_PATH,
     KEY_PATH,
-    MAX_BYTES,
     PartnerDomains,
     PartnerDomainsError,
     load_partner_domains,

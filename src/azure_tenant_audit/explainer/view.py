@@ -2,11 +2,11 @@
 import re
 from copy import deepcopy
 
+from .baselines import instructions
 from .textkit import (
     FAULT,
     canonical,
     collection_lines,
-    resolved_units,
     shared_exceptions,
 )
 
@@ -82,7 +82,7 @@ def build_view(record, redacted_sections, section_order, *, baselines, collectio
             raise ValueError("shared exception requires collected evidence")
         remediation = list(shared["remediation_steps"])
     elif rec["verdict"] == "not_met":
-        remediation = [u["text"] for u in resolved_units(baselines, pid)]
+        remediation = [u["text"] for u in instructions(baselines, pid)]
     elif rec["verdict"] == "not_assessed":
         entry = next((e for e in entries if e["cell"] == rec["cell"]), None)
         if entry is None:

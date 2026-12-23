@@ -79,6 +79,7 @@ from .normalize import (
 from .offline_replay import (
     absent_section_rows,
     fixture_provenance_for_bundle,
+    merged_fixture_provenance,
     planned_sections,
     replay_collector_status,
     replay_coverage_rows,
@@ -124,22 +125,6 @@ def _contract_exit_code(finalized: Any, exit_code: int) -> int:
     codes = sorted({str(item.get("code")) for item in issues or [] if isinstance(item, dict)})
     LOG.error("The run bundle failed its contract validation (%s); see validation.json.", ", ".join(codes) or "unknown")
     return 1
-
-
-def _merged_fixture_provenance(
-    sample_fixture_provenance: dict[str, Any] | None,
-    fixture_provenance_override: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    merged: dict[str, Any] = {}
-    if isinstance(sample_fixture_provenance, dict):
-        merged.update(sample_fixture_provenance)
-    if isinstance(fixture_provenance_override, dict):
-        for key, value in fixture_provenance_override.items():
-            if isinstance(value, dict) and isinstance(merged.get(key), dict):
-                merged[key] = {**merged[key], **value}
-            else:
-                merged[key] = value
-    return fixture_provenance_for_bundle(merged) or None
 
 
 def _offline_item_count(payload: Any) -> int:
@@ -464,7 +449,7 @@ def run_offline(
     sample = sanitise_sample(sample, sensitive_users, sensitive_binding)
     # Provenance is persisted separately in the manifest and report pack. Derive it only from the sanitised
     # sample, and give an explicit override the same boundary before it can bypass the replay-copy boundary.
-    fixture_provenance = strip_targets(_merged_fixture_provenance(
+    fixture_provenance = strip_targets(merged_fixture_provenance(
         sample.get("_fixture_provenance") if isinstance(sample.get("_fixture_provenance"), dict) else None,
         fixture_provenance_override,
     ))

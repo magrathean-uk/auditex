@@ -48,9 +48,7 @@ EVIDENCE_STATES = (
     "evidence_observed_partial",
     "outside_tenant_evidence",
 )
-RULE_STATES = ("gap_found", "no_gap_found", "not_evaluated", "accepted_risk")
 EVIDENCE_FLAGS = ("missing", "truncated", "stale", "conflicting")
-RUN_FLAGS = (*EVIDENCE_FLAGS, "requirements_version_mismatch")
 PLATFORMS = ("m365", "google_workspace", "unknown")
 REQUIREMENT_STATUSES = ("automated", "partial", "manual", "ce_plus_assessor_test", "provider_responsibility")
 OUTSIDE_TENANT_STATUSES = frozenset({"manual", "ce_plus_assessor_test", "provider_responsibility"})

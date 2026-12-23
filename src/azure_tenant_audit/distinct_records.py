@@ -25,7 +25,7 @@ from collections.abc import Iterable
 from hashlib import sha256
 from typing import Any
 
-from .contracts import _record_key_for_check
+from .evidence_db import _record_key
 
 # Raw fields that name the object a row describes, in the order the normalisers read them. A row with none of them (a
 # usage report row, a fan-out wrapper) is never collapsed: its records are keyed by position and cannot collide.
@@ -128,7 +128,7 @@ def distinct_record_keys(
     The Microsoft 365 engine passes ``qualify_id=False``: a record's ``id`` is the provider's identifier, which other
     sections and findings join on, so only the record key is qualified.
     """
-    keys = [_record_key_for_check(record, section, index) for index, record in enumerate(records)]
+    keys = [_record_key(record, section, index) for index, record in enumerate(records)]
     if len(set(keys)) == len(keys):
         return records
     holders: dict[str, list[tuple[str, int]]] = {}

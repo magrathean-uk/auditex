@@ -21,9 +21,6 @@ from auditex.reporting import (
 )
 from azure_tenant_audit.output_redaction import TEMPORARY_KEY_NOTICE
 
-OPENING = 40  # lines
-
-
 # ------------------------------------------------------------------------------------------------ #221
 
 

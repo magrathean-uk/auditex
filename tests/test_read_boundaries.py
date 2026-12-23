@@ -112,7 +112,6 @@ _LITERAL_FSTRINGS = (
 _UNRESOLVED_RUNNER_INPUTS: dict[tuple[str, str], str] = {
     ("src/auditex/auth_runtime.py", "_default_run_json_command"): _CALLER_ARGV,
     ("src/auditex/auth_runtime.py", "exchange_module_status"): _RUNTIME_ARGV,
-    ("src/auditex/bootstrap.py", "_run_json_command"): _CALLER_ARGV,
     ("src/auditex/bootstrap.py", "run_setup"): _CALLER_ARGV,
     ("src/auditex/command_runner.py", "_start_process"): _CALLER_ARGV,
     ("src/auditex/release_verify.py", "_git"): (

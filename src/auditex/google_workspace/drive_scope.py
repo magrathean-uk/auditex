@@ -9,7 +9,6 @@ owners that are missing, empty, malformed, without an email or inside the tenant
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from typing import Any
 
 from azure_tenant_audit.exposure_lookup import is_safe_domain_name
@@ -32,9 +31,6 @@ SHARED_DRIVES_SCOPE_NOTE = (
     "asks for file content. Under domain-wide delegation it is on a token of its own, so without it only the shared "
     "drive list is missing, as a coverage gap. An OAuth sign-in asks for it with the other scopes."
 )
-
-
-TenantDomains = Callable[[], "frozenset[str] | None"]
 
 # An owner address proves a domain only in its plain form: an RFC 5322 dot-atom local part of ASCII atext (no
 # whitespace, control or quoted characters, no leading, trailing or doubled dot), exactly one "@", then a domain

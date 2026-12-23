@@ -13,6 +13,7 @@ from .bundle_integrity import evidence_index_is_hashed
 from .collection_gaps import list_truncations, section_gap_records
 from .evidence_db import (
     _FreshIndexProof,
+    _record_key,
     _verify_fresh_index,
     open_private_run_index,
     read_run_meta,
@@ -345,17 +346,6 @@ def _validate_evidence_refs(
             )
 
 
-def _record_key_for_check(record: Mapping[str, Any], section_name: str, index: int) -> str:
-    """Mirror of evidence_db._record_key for validation purposes — must stay in
-    sync so the contract layer flags the same collisions the evidence DB will hit.
-    """
-    for key in ("key", "id", "display_name", "name", "collector", "surface"):
-        value = record.get(key)
-        if value is not None and str(value).strip():
-            return f"{section_name}:{value}" if key != "key" else str(value)
-    return f"{section_name}:{index}"
-
-
 def _validate_record_key_uniqueness(run_dir: Path, issues: list[dict[str, Any]]) -> None:
     normalized_dir = run_dir / "normalized"
     if not normalized_dir.exists():
@@ -373,7 +363,7 @@ def _validate_record_key_uniqueness(run_dir: Path, issues: list[dict[str, Any]])
         for index, record in enumerate(records):
             if not isinstance(record, Mapping):
                 continue
-            key = _record_key_for_check(record, section_name, index)
+            key = _record_key(record, section_name, index)
             previous = seen.get(key)
             if previous is None:
                 seen[key] = index

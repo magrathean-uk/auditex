@@ -120,11 +120,6 @@ def _tag_run(match: re.Match[str]) -> str:
     return first if len(run) == 1 else f"{first}<+{len(run) - 1} tag characters>"
 
 
-def is_special_token(text: str) -> bool:
-    """Whether ``text`` as a whole is something ``shape_text`` escapes (a generated token, a numbered run or a marker)."""
-    return _SPECIAL_TOKEN.fullmatch(text) is not None
-
-
 def _escape_tokens(text: str) -> str:
     starts = [match.start() for match in _TOKEN_START.finditer(text) if _SPECIAL_TOKEN.match(text, match.start())]
     if not starts:

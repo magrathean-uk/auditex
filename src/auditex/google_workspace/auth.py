@@ -134,11 +134,6 @@ _AUTH_DEPENDENCY_LOGGERS: tuple[str, ...] = (
 _auth_dependency_hold = LoggerHold(_AUTH_DEPENDENCY_LOGGERS, logging.WARNING)
 
 
-def _auth_dependency_loggers() -> list[logging.Logger]:
-    """Each named dependency logger and every existing child with a level of its own (a host may set one directly)."""
-    return _auth_dependency_hold.loggers()
-
-
 def quiet_auth_dependency_logs() -> Any:
     """Hold the OAuth dependency loggers at WARNING or higher while sign-in, consent, token exchange and refresh run.
 

@@ -53,19 +53,19 @@ The default cap of 6,000 counts characters in the canonical JSON array of
 instruction text strings (sorted keys, compact separators, Unicode unescaped),
 including brackets, quotes, escapes and commas, as in S. It excludes provenance
 metadata. Only whole trailing units can be dropped; own units have priority.
-`cap_report` returns counts and canonical sizes on a cap hit, otherwise null.
 No pinned policy hits this cap. Synthetic tests check exact boundaries,
 including Unicode, quotes, backslashes and the two-character empty array.
 
 Runtime `load_baselines(read_text)` reads only
 `configs/explainer-baselines.json`; supply the existing
 `azure_tenant_audit.resources.open_text_resource` reader. Load resources once
-outside rendering. `requirement(index, policy_id)`, `criticality(index, policy_id)`,
-`instructions(index, policy_id, *, cap=6000)` and
-`cap_report(index, policy_id, *, cap=6000)` never mutate input data.
+outside rendering. `requirement(index, policy_id)`, `criticality(index, policy_id)`
+and `instructions(index, policy_id, *, cap=6000)` never mutate input data.
 Instructions return dictionaries, not strings; consumers use each unit's
 `text` and preserve its source metadata. The index stores only own instructions;
-the accessor appends resolved targets. This avoids accidental double expansion.
+`instructions` appends resolved targets, for the shown remediation steps
+(`view.py`) and for the generated template (`generate.py`) alike. This avoids
+accidental double expansion.
 
 Regenerate offline with the repository venv:
 

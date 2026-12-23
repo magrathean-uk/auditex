@@ -164,37 +164,3 @@ def load_collection(read_text: Callable[[str], str]) -> dict[str, Any]:
         if any(e["policy_id"] == _MANUAL_ENTRY[0] and e["cell"] != _MANUAL_ENTRY[1] for e in data["cells"]):
             raise ValueError("manual policy must have only the manual cell")
     return data
-
-
-def collection_steps(
-    data: dict[str, Any], policy_id: str, cell: str, cited_sections: list[str] | None,
-) -> list[str]:
-    """Return the collect and rerun lines, using only fixed section names.
-
-    Unknown ordinary keys (including shared-reason sentinels) raise KeyError.
-    Null citations mean the policy's full fixed section order; for a minimal
-    injected mapping, use its fixed collect sections. An explicit empty list is
-    invalid for a collection action. A manual check has fixed text and no citations.
-    """
-    matches = [e for e in data["cells"] if e["policy_id"] == policy_id and e["cell"] == cell]
-    if not matches:
-        raise KeyError((policy_id, cell))
-    if len(matches) != 1:
-        raise ValueError("duplicate collection policy/cell")
-    entry = matches[0]
-    _entry(entry, data["dependency_text"])
-    if not entry["applies"]:
-        return []
-    if (policy_id, cell) == _MANUAL_ENTRY:
-        if cited_sections is not None and _strings(cited_sections, "cited_sections"):
-            raise ValueError("manual wording cannot cite collection sections")
-        return [entry["text"], entry["rerun_text"]]
-    allowed = data.get("policy_sections", {}).get(policy_id)
-    if allowed is None:
-        allowed = [s for s in entry["collect"] if s in _SECTION_NAMES]
-    names = allowed if cited_sections is None else _strings(cited_sections, "cited_sections")
-    if not names or any(s not in _SECTION_NAMES or s not in allowed for s in names):
-        raise ValueError("citations must contain fixed sections for this policy")
-    sections = ", ".join(names)
-    return [entry["text"].replace("{sections}", sections),
-            entry["rerun_text"].replace("{sections}", sections)]
