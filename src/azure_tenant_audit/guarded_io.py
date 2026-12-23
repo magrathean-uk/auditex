@@ -17,9 +17,10 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar, Token
 from functools import wraps
+from itertools import product
 from pathlib import Path
 from weakref import WeakValueDictionary
 
@@ -38,6 +39,11 @@ _DIR_FLAGS = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOL
 _FILE_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
 _MAX_MANIFEST = 32 * 1024 * 1024
 _MAX_LIST = 256 * 1024
+# The operator's private lists: the manifest entry of each, and the name its list and its key have in the private folder.
+_OPERATOR_PAIRS = (("sensitive_users", "sensitive-users"), ("partner_domains", "partner-domains"))
+# A list or key that is being replaced has this name until the manifest that names the new pair is in place.
+_OPERATOR_TEMPORARY = re.compile(r"\.((?:sensitive-users|partner-domains)\.(?:txt|key))\.[0-9a-f]{24}\.tmp")
+_IGNORE_TEMPORARY = re.compile(r"\.\.gitignore\.[0-9a-f]{24}\.tmp")
 
 
 class UnsafeRunFileError(OSError):
@@ -247,6 +253,114 @@ def _parts(path: str | Path, *, allow_empty: bool = False) -> tuple[bool, tuple[
     return parsed.is_absolute(), tuple(part for part in parts if part not in ("", "."))
 
 
+def _verify_operator_pair(kind: str, data: bytes, key: bytes, meta: dict) -> tuple[str, ...]:
+    """The entries of a private list and key that the manifest entry ``meta`` names; ``UnsafeRunFileError`` otherwise."""
+    if kind == "sensitive_users":
+        from .sensitive_users import parse_sensitive_users, sensitive_users_digest
+
+        entries = parse_sensitive_users(data).addresses
+        expected_digest = sensitive_users_digest(entries, key)
+    else:
+        from .partner_domains import parse_partner_domains, partner_domains_digest
+
+        entries = parse_partner_domains(data).domains
+        expected_digest = partner_domains_digest(entries, key)
+    canonical = ("\n".join(entries) + "\n").encode("utf-8")
+    digest = meta.get("hmac_sha256")
+    if (len(key) != 32 or data != canonical or meta.get("supplied") is not True
+            or set(meta) != {"supplied", "count", "hmac_sha256"}
+            or type(meta.get("count")) is not int or meta.get("count") != len(entries)
+            or not isinstance(digest, str) or len(digest) != 64
+            or not hmac.compare_digest(expected_digest, digest)):
+        raise UnsafeRunFileError("private input")
+    return entries
+
+
+def settle_operator_pairs(run_dir: str | Path) -> None:
+    """Finish or undo a replacement of a private list that stopped half-way, so that the manifest and the pair agree.
+
+    A list and its key are swapped by several renames around the manifest's own. While that goes on, at least one file
+    of the pair has a temporary name; without one there is nothing to settle, and a pair that does not fit its
+    manifest stays refused. The manifest on disk decides: the pair it names is renamed into place, and when it names
+    none the files in place are removed. The temporary files go last, so a stop in here is settled the next time. When
+    no pair fits the manifest, nothing is changed. Call it before the run is bound, by the one process that writes it.
+    """
+    with guard_session() as context:
+        owned: list[int] = []
+
+        def read(name: str, folder: int, limit: int) -> bytes:
+            fd = os.open(name, _FILE_FLAGS, dir_fd=folder)
+            try:
+                context._check_file(os.fstat(fd), "private input", limit, private_verifier=True)
+                return _read_bounded(fd, limit)
+            finally:
+                os.close(fd)
+
+        try:
+            root = context._directory(run_dir)
+            owned.append(root)
+            try:
+                folder = os.open(PRIVATE_DIRECTORY, _DIR_FLAGS, dir_fd=root)
+                owned.append(folder)
+                listed = sorted(os.listdir(folder))
+                temporary = {name: found[1] for name in listed if (found := _OPERATOR_TEMPORARY.fullmatch(name))}
+                if not temporary:
+                    return
+                manifest = json.loads(read("run-manifest.json", root, _MAX_MANIFEST).decode("utf-8"))
+            except FileNotFoundError:
+                return
+            if not _safe_directory(os.fstat(root)) or not _safe_directory(os.fstat(folder)):
+                raise UnsafeRunFileError("private input", reason="owner")
+            operator = manifest.get("operator_inputs", {}) if isinstance(manifest, dict) else None
+            if not isinstance(operator, dict):
+                raise UnsafeRunFileError("manifest")
+            for name in filter(_IGNORE_TEMPORARY.fullmatch, listed):
+                with suppress(FileNotFoundError):
+                    os.unlink(name, dir_fd=folder)
+            for kind, stem in _OPERATOR_PAIRS:
+                names = (f"{stem}.txt", f"{stem}.key")
+                left = [name for name, target in temporary.items() if target in names]
+                if not left:
+                    continue
+                meta = operator.get(kind, {})
+                if not isinstance(meta, dict):
+                    raise UnsafeRunFileError("manifest")
+                moved = False
+                if meta in ({}, {"supplied": False}):
+                    for name in names:
+                        with suppress(FileNotFoundError):
+                            os.unlink(name, dir_fd=folder)
+                            moved = True
+                else:
+                    held: list[list[tuple[str, bytes]]] = [[], []]
+                    for name in (*names, *left):
+                        position = names.index(temporary.get(name, name))
+                        with suppress(OSError):
+                            held[position].append((name, read(name, folder, 32 if position else _MAX_LIST)))
+                    pair = None
+                    for (text_name, data), (key_name, key) in product(*held):
+                        with suppress(OSError, ValueError, TypeError):
+                            _verify_operator_pair(kind, data, key, meta)
+                            pair = (text_name, key_name)
+                            break
+                    if pair is None:
+                        continue
+                    for source, name in zip(pair, names, strict=True):
+                        if source != name:
+                            os.replace(source, name, src_dir_fd=folder, dst_dir_fd=folder)
+                            left.remove(source)
+                            moved = True
+                if moved:
+                    _sync_directory(folder)
+                for name in left:
+                    os.unlink(name, dir_fd=folder)
+        except (OSError, ValueError, TypeError, RecursionError):
+            raise UnsafeRunFileError("run") from None
+        finally:
+            for fd in reversed(owned):
+                os.close(fd)
+
+
 class GuardContext:
     """Pin known runs and private identities for the lifetime of one operation."""
 
@@ -411,12 +525,9 @@ class GuardContext:
                     if not _safe_directory(os.fstat(private_dir)):
                         raise UnsafeRunFileError("private input", reason="owner")
                 pairs: dict[str, list[int | None]] = {}
-                for kind, names in (
-                    ("sensitive_users", ("sensitive-users.txt", "sensitive-users.key")),
-                    ("partner_domains", ("partner-domains.txt", "partner-domains.key")),
-                ):
+                for kind, stem in _OPERATOR_PAIRS:
                     pair: list[int | None] = []
-                    for name in names:
+                    for name in (f"{stem}.txt", f"{stem}.key"):
                         fd = None
                         if private_dir is not None:
                             try:
@@ -447,6 +558,13 @@ class GuardContext:
                 pair_ids = {_identity(os.fstat(fd)) for pair in pairs.values() for fd in pair if fd is not None}
                 if key_identity is not None:
                     pair_ids.add(key_identity)
+                if private_dir is not None:
+                    # What a stopped replacement left under a temporary name is as private as the pair.
+                    for name in os.listdir(private_dir):
+                        if _OPERATOR_TEMPORARY.fullmatch(name):
+                            with suppress(OSError):  # held open, so that no later file gets its identity
+                                owned.append(os.open(name, _FILE_FLAGS, dir_fd=private_dir))
+                                pair_ids.add(_identity(os.fstat(owned[-1])))
                 if _identity(manifest_info) in pair_ids:
                     raise UnsafeRunFileError("manifest", reason="private")
                 payload = json.loads(_read_bounded(manifest, manifest_limit).decode("utf-8"))
@@ -455,14 +573,6 @@ class GuardContext:
                 operator = payload.get("operator_inputs", {})
                 if not isinstance(operator, dict):
                     raise UnsafeRunFileError("manifest")
-                from .partner_domains import (
-                    parse_partner_domains,
-                    partner_domains_digest,
-                )
-                from .sensitive_users import (
-                    parse_sensitive_users,
-                    sensitive_users_digest,
-                )
                 verified: dict[str, tuple[str, ...] | None] = {}
                 keys: dict[str, bytes | None] = {}
                 for kind, pair in pairs.items():
@@ -478,21 +588,7 @@ class GuardContext:
                     assert pair[1] is not None
                     data = _read_bounded(pair[0], _MAX_LIST)
                     key = _read_bounded(pair[1], 32)
-                    if kind == "sensitive_users":
-                        entries = parse_sensitive_users(data).addresses
-                        expected_digest = sensitive_users_digest(entries, key)
-                    else:
-                        entries = parse_partner_domains(data).domains
-                        expected_digest = partner_domains_digest(entries, key)
-                    canonical = ("\n".join(entries) + "\n").encode("utf-8")
-                    digest = meta.get("hmac_sha256")
-                    if (len(key) != 32 or data != canonical or meta.get("supplied") is not True
-                            or set(meta) != {"supplied", "count", "hmac_sha256"}
-                            or type(meta.get("count")) is not int or meta.get("count") != len(entries)
-                            or not isinstance(digest, str) or len(digest) != 64
-                            or not hmac.compare_digest(expected_digest, digest)):
-                        raise UnsafeRunFileError("private input")
-                    verified[kind] = entries
+                    verified[kind] = _verify_operator_pair(kind, data, key, meta)
                     keys[kind] = key
                 self._identities.update(pair_ids)
                 self._fds.extend(owned)

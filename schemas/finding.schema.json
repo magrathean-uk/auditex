@@ -116,7 +116,7 @@
               "string",
               "null"
             ],
-            "description": "When the cited record was collected: the record's own collected_at or observed_at, otherwise the run's created_utc."
+            "description": "When the cited record was collected: the record's own collected_at or observed_at, otherwise when its collector was read (a resumed run) or the run's created_utc."
           },
           "content_hash": {
             "type": [

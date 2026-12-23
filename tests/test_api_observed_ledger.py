@@ -1,6 +1,7 @@
 """api-inventory.json: read-only and no-content-read are observed from audit-log.jsonl, not declared."""
 from __future__ import annotations
 
+import errno
 import json
 from pathlib import Path
 from typing import Any
@@ -661,6 +662,95 @@ def test_a_log_line_cut_by_an_interrupted_session_is_set_aside_and_judged_on_wha
     inventory = json.loads(path.read_text(encoding="utf-8"))
     assert inventory["observed_ledger"]["log"]["interrupted_lines"] == 1
     assert inventory["safety"]["read_only"] is read_only
+
+
+def _torn_run(tmp_path: Path, tail: str) -> Path:
+    first = AuditWriter(tmp_path, "contoso", "torn")
+    first.log_event("graph.request.started", "x", {"method": "GET", "url": f"{GRAPH_ROOT}/users"})
+    with (first.run_dir / "audit-log.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(tail)
+    return first.run_dir
+
+
+def _safety_after_resume(run_dir: Path) -> dict[str, Any]:
+    AuditWriter(run_dir.parent, "contoso", run_dir=run_dir)
+    return with_observed_ledger(_inventory(), read_audit_events(run_dir / "audit-log.jsonl"))["safety"]
+
+
+@pytest.mark.parametrize("written", [0, 140])
+def test_a_full_disk_on_resume_does_not_lose_an_interrupted_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: int
+) -> None:
+    from contextlib import contextmanager
+
+    from azure_tenant_audit import output, private_io
+
+    tail = '{"event": "graph.request.refused", "message": "x", "details": {"method": "POST", "url": "/users/x/revokeSign'
+    run_dir = _torn_run(tmp_path, tail)
+    write_all, open_private = private_io._write_all, output._open_private
+
+    def full_write(fd: int, data: bytes) -> None:
+        write_all(fd, data[:written])
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    @contextmanager
+    def full_append(path: Path, mode: str = "w"):
+        with open_private(path, mode) as handle:
+            class Full:
+                def write(self, text: str) -> None:
+                    handle.write(text[:written])
+                    handle.flush()
+                    raise OSError(errno.ENOSPC, "No space left on device")
+
+            yield Full()
+
+    monkeypatch.setattr(private_io, "_write_all", full_write)
+    monkeypatch.setattr(output, "_open_private", full_append)
+    with pytest.raises(OSError):
+        AuditWriter(tmp_path, "contoso", run_dir=run_dir)
+    monkeypatch.undo()
+
+    safety = _safety_after_resume(run_dir)
+    assert "revokeSign" in (run_dir / "audit-log.jsonl").read_text(encoding="utf-8")
+    assert (safety["read_only"], safety["observed_log_complete"], safety["malformed_log_lines"]) == (False, False, 1)
+
+
+def test_an_index_line_is_cut_only_after_its_copy_is_logged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from azure_tenant_audit.output import AuditLogger
+
+    run_dir = _torn_run(tmp_path, "")
+    index = run_dir / "index" / "coverage.jsonl"
+    index.write_text('{"collector": "identity", "na', encoding="utf-8")
+
+    def full(self: AuditLogger, *_: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(AuditLogger, "log", full)
+    with pytest.raises(OSError):
+        AuditWriter(tmp_path, "contoso", run_dir=run_dir)
+    assert index.read_text(encoding="utf-8") == '{"collector": "identity", "na'
+
+
+def test_a_torn_copy_of_an_interrupted_line_counts_as_unreadable(tmp_path: Path) -> None:
+    run_dir = _torn_run(tmp_path, '{"event": "run.log_line.interrupted", "message": "x", "details": {"file": "audit-log.jsonl", "te')
+    assert _safety_after_resume(run_dir)["read_only"] is False
+
+
+@pytest.mark.parametrize(("tail", "content", "complete"), [
+    # The whole event, without its line break, is judged as any other.
+    ('{"event": "graph.request.started", "details": {"method": "GET", "url": "https://graph.microsoft.com/v1.0/users/x/messages/1/$value"}}', True, True),
+    ('{"event": "graph.request.started", "details": {"method": "GET", "url": "https://graph.microsoft.com/v1.0/users/x/messages/1/$value", "par', True, False),
+    # A URL or a query that is cut off could have asked for content: nothing is claimed about it.
+    ('{"event": "graph.request.started", "details": {"method": "GET", "url": "https://graph.microsoft.com/v1.0/users/x/mess', False, False),
+    ('{"event": "graph.request.started", "details": {"method": "GET", "url": "https://graph.microsoft.com/v1.0/users", "params": {"$sel', False, False),
+    ('{"event": "collector.finished", "mess', False, True),
+])
+def test_an_interrupted_get_is_checked_for_a_content_read(tmp_path: Path, tail: str, content: bool, complete: bool) -> None:
+    safety = _safety_after_resume(_torn_run(tmp_path, tail))
+
+    assert safety["read_only"] is True
+    assert (safety["content_reads"], safety["no_content_reads"]) == (content, not content)
+    assert safety["observed_log_complete"] is complete
 
 
 def test_the_writer_reports_malformed_lines_in_the_written_inventory(tmp_path: Path) -> None:

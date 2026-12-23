@@ -6098,11 +6098,12 @@ def render_oscal(
     collected = _oscal_timestamp(manifest_dict.get("created_utc") or summary_dict.get("created_utc"))
     time_basis = "run_manifest_created_utc" if collected else "export_time"
     collected = collected or now
-    ended = collected
+    # A resumed run ended with its last session, whose length ``duration_seconds`` is.
+    ended = (_oscal_timestamp(manifest_dict.get("resumed_utc")) or collected) if time_basis != "export_time" else collected
     duration = manifest_dict.get("duration_seconds")
     if isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration > 0:
         ended = (
-            datetime.strptime(collected, "%Y-%m-%dT%H:%M:%SZ") + timedelta(seconds=float(duration))
+            datetime.strptime(ended, "%Y-%m-%dT%H:%M:%SZ") + timedelta(seconds=float(duration))
         ).strftime("%Y-%m-%dT%H:%M:%SZ")
     assessment_uuid = _text(manifest_dict.get("run_id") or summary_dict.get("run_id"))
     if not assessment_uuid:

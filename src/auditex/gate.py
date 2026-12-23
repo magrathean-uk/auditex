@@ -67,6 +67,7 @@ from .compare import (
     LaterRun,
     _parse_utc,
     compare_customer_ids,
+    last_session_started,
     match_renamed_findings,
     product_versions,
     require_same_tenant_runs,
@@ -649,23 +650,28 @@ def _index(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def _verify_run_order(baseline: RunBundle, current: RunBundle) -> None:
-    """Raise unless the current run was created after the baseline.
+    """Raise unless the current run was created, or last resumed, after the baseline.
 
     With the runs swapped, or one run given twice, a new finding reads resolved or persisting and the gate would pass.
-    Two runs may share a run id (a pipeline that reuses a run name), so only the creation times decide.
+    Two runs may share a run id (a pipeline that reuses a run name), so only the times decide.
     """
-    before, after = (_parse_utc(bundle.manifest().get("created_utc")) for bundle in (baseline, current))
+    manifests = {"baseline": baseline.manifest(), "current": current.manifest()}
+    before, after = (last_session_started(manifest) for manifest in manifests.values())
     if before is None or after is None:
         label = "baseline run" if before is None else "current run"
-        raise GateInputError("run_order_invalid", f"{label} records no readable created_utc, so the order of the runs is unknown")
+        raise GateInputError("run_order_invalid", f"{label} records no readable created_utc or resumed_utc, so the order of the runs is unknown")
     if after <= before:
         same = after == before
         raise GateInputError(
             "run_order_invalid",
             "the current run was created at the same time as the baseline; pass two different runs"
             if same else "the current run is older than the baseline; check that the two run directories are not swapped",
-            baseline_created_utc=before.isoformat(),
-            current_created_utc=after.isoformat(),
+            **{
+                f"{side}_{field}": time.isoformat()
+                for side, manifest in manifests.items()
+                for field in ("created_utc", "resumed_utc")
+                if (time := _parse_utc(manifest.get(field))) is not None
+            },
         )
 
 
