@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Use synthetic labels. Remove tenant identities, local paths, credentials, and raw evidence.
-        Report suspected vulnerabilities using SECURITY.md, not this public form.
+        Report suspected vulnerabilities as the [security policy](https://github.com/magrathean-uk/auditex/security/policy) says, not in this public form.
   - type: dropdown
     id: provider
     attributes:

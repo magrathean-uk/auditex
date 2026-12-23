@@ -64,7 +64,10 @@ def test_no_teams_token_leaves_run_ok_and_customer_limitations_visible(monkeypat
     assert len(teams_rows) == 8 and all(row["status"] == "skipped" for row in teams_rows)
     ledger = {row["collector"]: row for row in load(run_dir, "normalized/coverage_ledger.json")["records"]}
     assert ledger["teams_policy"]["actual_status"] == "ok"
-    assert ledger["teams_policy"]["coverage_status"] != "not_applicable"
+    assert ledger["teams_policy"]["coverage_status"] == "not_run"
+    assert ledger["teams_policy"]["coverage_reason"] == "teams_token_unavailable"
+    assert manifest["assurance"]["score"] < 100 and manifest["assurance"]["grade"] != "complete"
+    assert "teams_policy" not in load(run_dir, "reports/report-pack.json")["baseline_alignment"]["assessed_collectors"]
     assert len(_section_gaps(run_dir)) == 8
     customer_text = "not collected: certificate token for the Teams admin API not available"
     from auditex.explorer import _collector_rows

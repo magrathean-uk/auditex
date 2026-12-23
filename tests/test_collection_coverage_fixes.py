@@ -316,6 +316,24 @@ def test_a_log_read_whole_is_not_a_bounded_sample_and_can_pass() -> None:
     assert rules["security.risky_signin"]["status"] == "pass"
 
 
+def test_a_log_read_only_over_a_time_window_is_not_a_pass() -> None:
+    result = SecurityCollector().run({"client": _LogClient(3, 3), "top": None, "audit_logger": None, "since": "2026-10-01T00:00:00Z"})
+    snapshot, _findings, rules = _pipeline("security", result)
+
+    assert result.status == "ok"
+    for rule, source in (("security.risky_signin", "security.signIns"), ("security.privilege_change_event", "security.directoryAudits")):
+        assert (rules[rule]["status"], rules[rule]["reason"]) == ("not_assessed", f"time_window_limited:{source}")
+        # Run comparison asks the same question, so a finding that a shorter window hides is not called resolved.
+        assert rule_inputs_gap(rule, snapshot) == f"time_window_limited:{source}"
+
+
+def test_a_risky_sign_in_found_inside_a_time_window_still_fails_the_rule() -> None:
+    result = SecurityCollector().run(
+        {"client": _LogClient(3, 3, risky_at=1), "top": None, "audit_logger": None, "since": "2026-10-01T00:00:00Z"}
+    )
+    assert _pipeline("security", result)[2]["security.risky_signin"]["status"] == "fail"
+
+
 def test_an_offline_section_marked_as_a_bounded_sample_is_not_assessed_without_a_coverage_row() -> None:
     payloads = {"security": {"signIns": {"value": [{"id": "s-1", "createdDateTime": "2026-10-21T10:00:00Z"}], "bounded_sample": True, "result_limit": 500, "item_count": 1}}}
     snapshot = build_normalized_snapshot(tenant_name="acme", run_id="run-1", collector_payloads=payloads, coverage_rows=[], result_rows=[])

@@ -20,7 +20,8 @@ OPERATIONS = {'remote_domains': 'remoteDomains', 'transport_rule': 'transportRul
 ROWS = {
     'remote_domains': [{'DomainName': 'Contoso.COM', 'AutoForwardEnabled': False}],
     'transport_rule': [{'State': 'Enabled', 'Mode': 'Enforce',
-                        'FromScope': 'NotInOrganization', 'PrependSubject': '[External]'}],
+                        'FromScope': 'NotInOrganization', 'PrependSubject': '[External]',
+                        'ConditionCount': 1, 'ExceptionCount': 0}],
     'sharing_policy': [{'Name': 'Default', 'Domains': ['contoso.com:CalendarSharingFreeBusySimple']}],
 }
 FIELDS = {'remote_domains': ('DomainName', 'AutoForwardEnabled'),
@@ -67,6 +68,10 @@ def make_bundle(root, rows=None, *, metadata=None):
 
 def normalise(section, rows):
     result = [{key: deepcopy(row[key]) for key in FIELDS[section]} for row in rows]
+    if section == 'transport_rule':
+        # Null, not absent, when the run did not read how many conditions and exceptions the rule has.
+        result = [{**item, **{key: row.get(key) for key in ('ConditionCount', 'ExceptionCount')}}
+                  for item, row in zip(result, rows, strict=True)]
     if section == 'remote_domains':
         for row in result:
             row['DomainName'] = row['DomainName'].lower()
@@ -282,3 +287,19 @@ def test_registration_does_not_change_other_sections(tmp_path, monkeypatch):
             assert after[section] == before[section]
             assert after.rule_sections[section] == before.rule_sections[section]
             assert after.report['sections'][section] == before.report['sections'][section]
+
+
+@pytest.mark.parametrize('counts,verdict', [
+    ({}, 'met'), ({'ConditionCount': 2}, 'not_assessed'), ({'ExceptionCount': 1}, 'not_assessed'),
+    # The counts were not read, or read as nothing although the rule has a sender condition.
+    ({'ConditionCount': None, 'ExceptionCount': None}, 'not_assessed'), ({'ConditionCount': 0}, 'not_assessed'),
+])
+def test_a_warning_rule_that_covers_only_some_external_mail_is_not_a_pass(tmp_path, counts, verdict):
+    from azure_tenant_audit.value_rules import assess
+    row = {**ROWS['transport_rule'][0], **counts}
+    make_bundle(tmp_path, {'transport_rule': [row]})
+    sections = projection.project_run(tmp_path).rule_sections
+    assert assess('MS.EXO.7.1v1', sections)['verdict'] == verdict
+    # A second rule for all external mail settles it.
+    make_bundle(tmp_path, {'transport_rule': [row, *ROWS['transport_rule']]})
+    assert assess('MS.EXO.7.1v1', projection.project_run(tmp_path).rule_sections)['verdict'] == 'met'

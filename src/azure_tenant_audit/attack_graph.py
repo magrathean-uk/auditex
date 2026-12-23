@@ -146,6 +146,14 @@ _FOOTHOLD_LABELS = {
     "long_lived_secret": "app with a long-lived secret",
     "ordinary_user": "ordinary user",
 }
+NO_MFA_ROUTE_RULE = "attack_path.no_mfa_to_tier0"
+
+
+def route_rule_id(foothold: Any, edges: Iterable[Any]) -> str:
+    """The rule a route belongs to: one that runs through an owned app, one that starts at a user without MFA, or any other."""
+    if "owns" in set(edges):
+        return "attack_path.app_owner_to_tier0"
+    return NO_MFA_ROUTE_RULE if foothold == "no_mfa" else "attack_path.privilege_escalation"
 
 
 @dataclass
@@ -508,20 +516,30 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
         for node_id, node in graph.nodes.items()
     )
 
-    def permission_node(name: str, *, delegated: bool) -> str | None:
+    administrators = _role_holders(graph)
+
+    def permission_node(name: str, *, delegated: bool, granted_by: str | None = None) -> str | None:
+        """The node of a tier-0 permission. A delegated grant one user made for themselves (``granted_by``) never exceeds
+        that user's own rights, so it gets a node of its own, which is tier-0 only when the user is an administrator."""
         weight = TIER0_GRAPH_PERMISSIONS.get(name)
         if weight is None or (name == "Group.ReadWrite.All" and not has_role_assignable_groups):
             return None
         prefix = "graph_delegated" if delegated else "graph_app_role"
+        node_id, qualifier, tier0 = f"{prefix}:{name}", " (delegated)" if delegated else "", True
+        if granted_by:
+            user = principal_index.get(granted_by.lower())
+            label = graph.nodes[user]["label"] if user else granted_by
+            node_id, qualifier = f"{node_id}@{granted_by}", f" (delegated, for {label} only)"
+            tier0 = user in administrators and graph.nodes[user].get("enabled") is not False
         node = graph.add_node(
-            f"{prefix}:{name}",
+            node_id,
             "graph_permission",
-            f"Microsoft Graph {name}" + (" (delegated)" if delegated else ""),
+            f"Microsoft Graph {name}{qualifier}",
             permission=name,
             delegated=delegated,
             weight=weight - (_DELEGATED_WEIGHT_PENALTY if delegated else 0),
         )
-        graph.nodes[node]["tier0"] = True
+        graph.nodes[node]["tier0"] = tier0
         return node
 
     for consent in _records(snapshot, "application_consents"):
@@ -547,17 +565,12 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
         client = principal_node(consent.get("service_principal_id"))
         if not client:
             continue
+        for_everyone = str(consent.get("consent_type") or "").lower() == "allprincipals"
+        granted_by = None if for_everyone else str(consent.get("principal_id") or "") or None
         for scope in _scopes(consent.get("scope")):
-            target = permission_node(scope, delegated=True)
+            target = permission_node(scope, delegated=True, granted_by=granted_by)
             if target:
-                graph.add_edge(
-                    client,
-                    target,
-                    "consented",
-                    ref,
-                    consent_type=consent.get("consent_type"),
-                    granted_for=consent.get("principal_id"),
-                )
+                graph.add_edge(client, target, "consented", ref, consent_type=consent.get("consent_type"))
 
     # Password / authentication-method reset over non-administrators. Entra
     # protects role holders and every (transitive) member or owner of a
@@ -787,6 +800,10 @@ def _hop(graph: AttackGraph, edge: Edge) -> dict[str, Any]:
     return hop
 
 
+# A route of one of these severities raises a finding.
+_FINDING_SEVERITIES = frozenset({"high", "critical"})
+
+
 def _severity(score: int) -> str:
     if score >= 13:
         return "critical"
@@ -811,6 +828,39 @@ def _summary_sentence(source_kind: str, source_label: str, target_label: str, ho
         f"{target_label} in {count} step{'s' if count != 1 else ''}: {steps}. "
         "Initial access and route execution have not been verified."
     )
+
+
+def _listed_routes(ranked: list[dict[str, Any]], max_paths: int) -> list[dict[str, Any]]:
+    """The highest-ranked routes, with a place kept for the best route of each rule, so that many routes of one kind
+    cannot push out the only route of another."""
+    best: dict[str, dict[str, Any]] = {}
+    for candidate in ranked:
+        best.setdefault(candidate["rule_id"], candidate)
+    kept = {candidate["source"] for candidate in list(best.values())[:max_paths]}
+    for candidate in ranked:
+        if len(kept) >= max_paths:
+            break
+        kept.add(candidate["source"])
+    return [candidate for candidate in ranked if candidate["source"] in kept]
+
+
+def _routes_without_finding(candidates: list[dict[str, Any]], listed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per rule, the footholds with a route that no finding of the rule covers: the route is rated medium or low, is not
+    listed, or starts at a user without MFA but is reported as an app owner's route."""
+    covered = {
+        source
+        for candidate in listed
+        if _severity(candidate["score"]) in _FINDING_SEVERITIES
+        for source in (candidate["source"], *candidate["also"])
+    }
+    counts: dict[str, int] = {}
+    for candidate in candidates:
+        rule_id = candidate["rule_id"]
+        if candidate["source"] not in covered:
+            counts[rule_id] = counts.get(rule_id, 0) + 1
+        if candidate["kinds"][0] == "no_mfa" and rule_id != NO_MFA_ROUTE_RULE:
+            counts[NO_MFA_ROUTE_RULE] = counts.get(NO_MFA_ROUTE_RULE, 0) + 1
+    return [{"rule_id": rule_id, "count": count} for rule_id, count in sorted(counts.items())]
 
 
 def analyze_attack_graph(
@@ -876,16 +926,18 @@ def analyze_attack_graph(
                 "entry": entry,
                 "score": score,
                 "eligible": eligible,
+                "rule_id": route_rule_id(primary_kind, (edge.edge for edge in chain)),
             }
         )
 
-    # Collapse footholds that share the same privilege route after their first hop.
+    # Collapse footholds that share the same privilege route after their first hop and belong to the same rule.
     grouped: dict[tuple[Any, ...], dict[str, Any]] = {}
     for candidate in sorted(candidates, key=lambda item: (-item["score"], len(item["chain"]), item["source"])):
         signature = (
             candidate["chain"][0].target,
             tuple(edge.signature for edge in candidate["chain"][1:]),
             candidate["chain"][0].edge,
+            candidate["rule_id"],
         )
         existing = grouped.get(signature)
         if existing is None:
@@ -893,7 +945,8 @@ def analyze_attack_graph(
             grouped[signature] = candidate
         else:
             existing["also"].append(candidate["source"])
-    selected = sorted(grouped.values(), key=lambda item: (-item["score"], len(item["chain"]), item["source"]))[:max_paths]
+    ranked = sorted(grouped.values(), key=lambda item: (-item["score"], len(item["chain"]), item["source"]))
+    selected = _listed_routes(ranked, max_paths)
 
     paths: list[dict[str, Any]] = []
     for candidate in selected:
@@ -919,7 +972,7 @@ def analyze_attack_graph(
         severity = _severity(candidate["score"])
         techniques = list(dict.fromkeys(hop["technique"] for hop in hops))
         also = [graph.nodes[item]["label"] for item in candidate["also"]]
-        emits_finding = severity in {"high", "critical"}
+        emits_finding = severity in _FINDING_SEVERITIES
         unmet_preconditions = ["Establish control of the starting principal."]
         if candidate["entry"]:
             entry = candidate["entry"]
@@ -996,6 +1049,9 @@ def analyze_attack_graph(
         "footholds": len(footholds),
         "foothold_counts": [{"foothold": name, "count": count} for name, count in sorted(foothold_counts.items())],
         "paths_found": len(candidates),
+        # ``paths_found`` counts footholds; ``routes_found`` counts them once per shared route, as ``path_count`` does.
+        "routes_found": len(ranked),
+        "routes_without_finding": _routes_without_finding(candidates, selected),
         "path_count": len(paths),
         "max_depth": max_depth,
         "max_paths": max_paths,

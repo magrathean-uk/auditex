@@ -24,9 +24,11 @@ from pathlib import Path
 from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection
+from .attack_graph import GRAPH_APP_ROLE_IDS, TIER0_ROLE_TEMPLATES, analyze_attack_graph
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
 from .collection_gaps import bounded_sample_gap
 from .cyber_essentials import CE_FRAMEWORK_KEY, build_cyber_essentials_section
+from .dns_lookup import DNS_RECORD_SECTIONS, dmarc_policy_valid, unresolved_sections
 from .effective_admins import (
     SECTION as _ADMIN_SET_SECTION,
 )
@@ -36,6 +38,7 @@ from .effective_admins import (
 from .effective_admins import (
     SUMMARY_KIND as _ADMIN_SUMMARY_KIND,
 )
+from .exposure_lookup import mta_sts_policy_answered
 from .external_sharing import FEDERATION_UNKNOWN, SETTING_RULES, setting_inputs_gap
 from .identity_controls import (
     CONTROL_ADMIN_MFA,
@@ -115,6 +118,7 @@ _RULE_COLLECTORS = {
     "breach.first_party_sp_credential": ("app_credentials",),
     "breach.sp_credential_added": ("app_credentials", "app_consent", "identity"),
     "breach.privileged_app_credential_added": ("app_credentials", "app_consent", "identity"),
+    "breach.app_credential_added": ("app_credentials", "security"),
     "breach.unverified_app_high_scope_consent": ("app_consent", "identity"),
     # Each of these reads one normalised section (see ``configs/breach-signals.json``). The domain rules judge the
     # filtered directory-audit read the security collector makes (``breach_audit_events``); the Conditional Access rule
@@ -688,26 +692,76 @@ def _dmarc_pct_unreadable(record: Mapping[str, Any]) -> bool:
     return pct is not None
 
 
+_DMARC_POLICY_RULES = frozenset(
+    {"dns_posture.dmarc_monitor_only", "dns_posture.dmarc_policy_invalid", "dns_posture.dmarc_not_reject"}
+)
+_DMARC_REPORT_RULES = frozenset({"dns_posture.dmarc_rua_missing", "dns_posture.dmarc_rua_invalid"})
+
+
+def _dmarc_record_unreadable(record: Mapping[str, Any], rule_id: str) -> bool:
+    """Whether a domain's DMARC record leaves ``rule_id`` undecided: the publication flag is not a real ``True`` or
+    ``False``, or the record is published and the part the rule reads, its policy or its report addresses, was not read.
+    """
+    if record.get("managed_by_microsoft") is True:
+        return False
+    present = record.get("dmarc_present")
+    if present is not True:
+        return present is not False
+    if rule_id in _DMARC_POLICY_RULES:
+        return dmarc_policy_valid(record) is None
+    if rule_id in _DMARC_REPORT_RULES:
+        return type(record.get("dmarc_rua_count")) is not int
+    return False
+
+
+def _spf_all_unreadable(record: Mapping[str, Any]) -> bool:
+    """Whether a published SPF record shows neither its ``all`` qualifier, nor that it has none, nor a ``redirect=``."""
+    if record.get("managed_by_microsoft") is True or record.get("spf_present") is not True:
+        return False
+    if record.get("spf_all_qualifier") is not None or record.get("spf_all_missing") is True:
+        return False
+    terms = record.get("spf_mechanisms")
+    return not any(str(term).lower().startswith("redirect=") for term in (terms if isinstance(terms, list) else []))
+
+
 def _dns_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
     if snapshot is None:
         return "inputs_not_available"
     records = _records(snapshot, "dns_posture_objects")
     if not records:
         return "no_domain_records"
-    if any(record.get("resolver_error") for record in records):
+    section = next((name for name in DNS_RECORD_SECTIONS if rule_id.startswith(f"dns_posture.{name}_")), None)
+    if any(unresolved_sections(record) if section is None else section in unresolved_sections(record) for record in records):
         return "resolver_error"
+    if rule_id == "dns_posture.spf_passthrough" and any(_spf_all_unreadable(record) for record in records):
+        return "spf_all_unreadable"
     if rule_id == "dns_posture.tls_rpt_missing" and any(record.get("tls_rpt_present") is None for record in records):
         # None means the bundle predates TLS-RPT collection, so absence was never checked.
         return "tls_rpt_not_collected"
     if rule_id == "dns_posture.dmarc_pct_partial" and any(_dmarc_pct_unreadable(record) for record in records):
         return "dmarc_pct_unreadable"
+    if section == "dmarc" and any(_dmarc_record_unreadable(record, rule_id) for record in records):
+        return "dmarc_record_unreadable"
     if rule_id in _MTA_STS_POLICY_RULES:
         for record in records:
-            policy_fetched = str(record.get("mta_sts_policy_fetch_status") or "") not in {"", "skipped"}
+            policy_read = mta_sts_policy_answered(
+                record.get("mta_sts_policy_fetch_status"), record.get("mta_sts_policy_http_status")
+            )
             # A domain without an MTA-STS record has no policy to evaluate.
-            if record.get("mta_sts_dns_present") is not False and not policy_fetched:
+            if record.get("mta_sts_dns_present") is not False and not policy_read:
                 return "mta_sts_policy_not_fetched"
     return None
+
+
+def _public_footprint_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    if snapshot is None:
+        return "inputs_not_available"
+    footprint = {str(record.get("domain")) for record in _records(snapshot, "public_footprint_objects")}
+    if not footprint:
+        return "public_footprint_not_collected"
+    # A bundle from before every verified domain had a row stops at the lookup limit.
+    verified = {str(record.get("domain")) for record in _records(snapshot, "dns_posture_objects")}
+    return "public_footprint_incomplete" if verified - footprint else None
 
 
 def _detection_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
@@ -733,6 +787,9 @@ def _verdict_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str
             return f"verdict_not_collected:{control}"
         if str(record.get("verdict") or "unknown") == "unknown":
             return f"verdict_unknown:{control}"
+        if rule_id in _RULE_VERDICT_FIELDS and record.get("verdict") == "not_enforced":
+            # The narrower question is moot, not met, while administrators need no MFA at all.
+            return "superseded_by:ca.admin_mfa_not_enforced"
         if any(record.get(field) == "unknown" for field in _RULE_VERDICT_FIELDS.get(rule_id, ())):
             return f"verdict_unknown:{control}"
     return None
@@ -923,15 +980,39 @@ def _sharepoint_external_inputs_gap(snapshot: Mapping[str, Any] | None) -> str |
 
 
 _SITE_OWNERSHIP_RULES = frozenset({"sharepoint.site_orphaned", "sharepoint.site_weak_ownership"})
-# Rules judged from the site permission reads: ownership, broad links and external principals.
+# Rules judged from the site permission reads: ownership, broad links and external principals. No current run makes those
+# reads (the reader app's certificate lists app grants there, not user sharing), so these rules judge only a bundle from a
+# version that did.
 _SITE_PERMISSION_RULES = _SITE_OWNERSHIP_RULES | {"sharepoint.broad_link", "sharepoint.external_principal"}
 _SITE_PERMISSION_SOURCES = frozenset(
     {"sharepoint_access.sitePermissions", "sharepoint_access.sitePermissionsFanout"}
 )
 
 
+def _has_site_permissions(snapshot: Mapping[str, Any]) -> bool:
+    return any(_records(snapshot, name) for name in ("sharepoint_site_posture_objects", "sharepoint_permission_edges"))
+
+
+def _rules_not_covered(evaluations: list[dict[str, Any]], snapshot: Mapping[str, Any] | None) -> list[str]:
+    """The site permission rules of a control, in a run that read no site permissions.
+
+    No run could judge them, so they do not keep the control from a verdict on its other rules; the control names them.
+    A finding, open or accepted, and a bundle whose site permissions were read in part still count.
+    """
+    if snapshot is None or _has_site_permissions(snapshot):
+        return []
+    return [
+        evaluation["rule_id"] for evaluation in evaluations
+        if evaluation["rule_id"] in _SITE_PERMISSION_RULES and evaluation["status"] == _NOT_ASSESSED
+    ]
+
+
 def _site_permission_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     """A skipped or cut site permission read is not evidence of no owner, broad link or external principal."""
+    if snapshot is None:
+        return "inputs_not_available"
+    if not _has_site_permissions(snapshot):
+        return "site_permissions_not_read"
     for record in _records(snapshot, "collection_gaps"):
         if record.get("source") in _SITE_PERMISSION_SOURCES:
             return "site_permissions_not_read"
@@ -949,8 +1030,23 @@ def _google_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str 
     list_name = _GOOGLE_RULE_LISTS.get((_GOOGLE_RULE_COLLECTORS.get(rule_id) or ("",))[0])
     if list_name and list_name in (state.get("truncated_sections") or []):
         return f"{list_name.split('.', 1)[1]}_truncated"
+    if list_name == "google_directory.users" and not _records(snapshot, "google_users"):
+        return "no_users"  # a tenant always has an administrator's account
     # A crawl read as a sample by design (the Drive files) and cut at its bound proves nothing about the files past it.
     return bounded_sample_gap(rule_id, snapshot)
+
+
+def _google_admin_view_only(snapshot: Mapping[str, Any] | None, rule_id: str) -> bool:
+    """Whether the rule's evidence is what one administrator can see (Drive, Calendar), not the tenant's.
+
+    Kept out of :func:`_google_inputs_gap`: run comparison can still call a finding resolved, because the later run
+    looked through the same administrator's view.
+    """
+    state = snapshot.get("snapshot") if isinstance(snapshot, Mapping) else None
+    scope = state.get("subject_scope") if isinstance(state, Mapping) else None
+    return isinstance(scope, Mapping) and any(
+        scope.get(collector) == "admin" for collector in _GOOGLE_RULE_COLLECTORS[rule_id]
+    )
 
 
 # Coverage row the intune_depth collector writes when it expanded only its first policies.
@@ -1151,6 +1247,9 @@ def _teams_federation_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | No
             return "federation_setting_not_read"
         if federated is True and row.get("allowed_domains_state") in (None, FEDERATION_UNKNOWN):
             return "federation_allow_list_not_read"
+        # User-level external access policies may then replace the organisation-wide list, and they are not read.
+        if row.get("customize_federation") is True:
+            return "federation_user_policies_not_read"
     return None
 
 
@@ -1191,6 +1290,150 @@ def _breach_domain_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     return None if state == "read" else f"breach_audit_{state or 'unknown'}"
 
 
+_GUEST_INVITE_RULE = "external_identity.broad_guest_invite_policy"
+# ``allowInvitesFrom``, lower-cased: the settings that let more people invite guests than the Guest Inviter role needs.
+BROAD_GUEST_INVITE_SETTINGS = frozenset({"everyone", "everyoneandguestinviters", "adminsguestinvitersandallmembers"})
+_LIMITED_GUEST_INVITE_SETTINGS = frozenset({"none", "adminsandguestinviters"})
+
+
+def _guest_invite_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    if snapshot is None:
+        return "inputs_not_available"
+    values = [
+        _lower(row.get("allow_invites_from"))
+        for row in _records(snapshot, "external_identity_objects")
+        if row.get("source_name") == "authorizationPolicy"
+    ]
+    if values and all(value in BROAD_GUEST_INVITE_SETTINGS | _LIMITED_GUEST_INVITE_SETTINGS for value in values):
+        return None
+    return "guest_invite_setting_not_read"
+
+
+_STANDING_PRIVILEGE_RULE = "identity_governance.standing_privilege_only"
+_PERMANENT_EXPIRATION = "noexpiration"
+_TIME_BOUND_EXPIRATIONS = frozenset({"afterdatetime", "afterduration"})
+
+
+def standing_privileged_assignments(snapshot: Mapping[str, Any]) -> tuple[list[tuple[str, dict[str, Any]]], str | None]:
+    """The permanent tenant-wide assignments of tier-0 roles as ``(role name, schedule)``, and why others are undecided.
+
+    Left out: a time-bound or activated assignment, one limited to an administrative unit, an emergency-access account
+    the operator listed, and a service principal, which Privileged Identity Management cannot make eligible
+    (``identity.service_principal_privileged_role`` reports it). A group without a standing member is undecided: its
+    members may be eligible through PIM for Groups, which the run does not read.
+    """
+    tier0 = {template.lower(): name for template, (name, _weight) in TIER0_ROLE_TEMPLATES.items()}
+    tier0_names = {name.lower() for name in tier0.values()}
+    for role in _records(snapshot, "role_definitions"):
+        if _lower(role.get("display_name")) in tier0_names:
+            tier0.setdefault(_lower(role.get("id")), str(role["display_name"]))
+    left_out = {_lower(row.get("id")) for row in _records(snapshot, "service_principals")}
+    for row in _records(snapshot, break_glass.SECTION):
+        left_out.update(_lower(item) for item in row.get("operator_account_ids") or [])
+    empty_groups = {
+        _lower(row.get("principal_id"))
+        for row in _records(snapshot, _ADMIN_SET_SECTION)
+        if row.get("principal_type") == "group" and not row.get("expanded_member_count")
+    }
+    permanent: list[tuple[str, dict[str, Any]]] = []
+    undecided: str | None = None
+    schedules = [row for row in _records(snapshot, "governance_objects") if row.get("kind") == "role_assignment_schedule"]
+    if not schedules:
+        # Every tenant has a Global Administrator, so an empty list is not an answer.
+        undecided = "role_assignment_schedules_not_returned"
+    for row in schedules:
+        role, principal = _lower(row.get("role_definition_id")), _lower(row.get("principal_id"))
+        if not role or not principal:
+            undecided = undecided or "role_assignment_schedule_incomplete"
+            continue
+        if role not in tier0 or principal in left_out or str(row.get("directory_scope_id") or "/") != "/":
+            continue
+        expiration = _lower(row.get("expiration_type"))
+        if _lower(row.get("assignment_type")) == "activated" or expiration in _TIME_BOUND_EXPIRATIONS:
+            continue
+        if expiration != _PERMANENT_EXPIRATION:
+            undecided = undecided or "role_assignment_end_date_not_read"
+        elif principal in empty_groups:
+            undecided = undecided or "role_group_members_not_known"
+        else:
+            permanent.append((tier0[role], row))
+    return permanent, undecided
+
+
+_APP_CONSENT_RULE = "app_consent.high_privilege"
+# The app role id Graph writes for an assignment that carries no role.
+_NO_APP_ROLE = "00000000-0000-0000-0000-000000000000"
+
+
+def is_application_permission(row: Mapping[str, Any]) -> bool:
+    """Whether an ``application_consents`` row is an app role that a service principal holds."""
+    return (
+        row.get("source_name") == "servicePrincipalAppRoleAssignments"
+        and _lower(row.get("principal_type")) in {"", "serviceprincipal"}
+        and _lower(row.get("app_role_id")) != _NO_APP_ROLE
+    )
+
+
+def application_permission_name(row: Mapping[str, Any]) -> str | None:
+    """The name of an assigned app role. Graph lists the role id alone; the collector adds the name when it can."""
+    return str(row.get("app_role_value") or "") or GRAPH_APP_ROLE_IDS.get(_lower(row.get("app_role_id")))
+
+
+def _app_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    if snapshot is None:
+        return "inputs_not_available"
+    for row in _records(snapshot, "application_consents"):
+        if is_application_permission(row):
+            if application_permission_name(row) is None:
+                return "application_permission_not_identified"
+        elif row.get("source_name") in (None, "oauth2PermissionGrants") and row.get("owner_count") is None:
+            return "consent_client_owners_not_read"
+    return None
+
+
+# Rule -> the setting of the default cross-tenant policy it judges.
+_CROSS_TENANT_DEFAULT_RULES = {
+    "cross_tenant_access.default_b2b_collaboration_inbound_open": "b2b_collaboration_inbound_access",
+    "cross_tenant_access.default_b2b_collaboration_outbound_open": "b2b_collaboration_outbound_access",
+    "cross_tenant_access.default_b2b_direct_connect_inbound_open": "b2b_direct_connect_inbound_access",
+    "cross_tenant_access.default_b2b_direct_connect_outbound_open": "b2b_direct_connect_outbound_access",
+}
+_CROSS_TENANT_PARTNER_RULE = "cross_tenant_access.partner_inbound_no_mfa"
+
+
+def _cross_tenant_access_gap(record: Mapping[str, Any], key: str) -> str | None:
+    """``blocked`` counts only with the targets it was read with: a block of one application leaves the others open."""
+    access = _lower(record.get(key))
+    if access == "scoped":
+        return "cross_tenant_access_scoped"
+    if access not in {"allowed", "blocked"}:
+        return "cross_tenant_access_not_read"
+    if access == "blocked" and not record.get(f"{key}_scope"):
+        return "cross_tenant_access_targets_not_recorded"
+    return None
+
+
+def _cross_tenant_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
+    if snapshot is None:
+        return "inputs_not_available"
+    if rule_id == _CROSS_TENANT_PARTNER_RULE:
+        for record in _records(snapshot, "cross_tenant_partner_objects"):
+            if record.get("is_service_provider"):
+                continue
+            gap = _cross_tenant_access_gap(record, "b2b_direct_connect_inbound_access")
+            if gap in {None, "cross_tenant_access_scoped"}:
+                blocked = _lower(record.get("b2b_direct_connect_inbound_access")) == "blocked"
+                gap = None if blocked or isinstance(record.get("inbound_trust_mfa_accepted"), bool) else "partner_mfa_trust_not_read"
+            if gap:
+                return gap
+        return None
+    records = _records(snapshot, "cross_tenant_default_objects")
+    if not records:
+        return "cross_tenant_default_policy_not_read"
+    key = _CROSS_TENANT_DEFAULT_RULES[rule_id]
+    return next((gap for record in records if (gap := _cross_tenant_access_gap(record, key))), None)
+
+
 def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
     """Why a rule's inputs were absent, or ``None`` when the evidence it reads is present."""
     namespace = rule_id.split(".", 1)[0]
@@ -1202,6 +1445,24 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return setting_inputs_gap(rule_id, snapshot)
     if rule_id == _TEAMS_FEDERATION_RULE:
         return _teams_federation_inputs_gap(snapshot)
+    if rule_id == _APP_CONSENT_RULE:
+        return _app_consent_inputs_gap(snapshot)
+    if rule_id == _GUEST_INVITE_RULE:
+        return _guest_invite_inputs_gap(snapshot)
+    if rule_id == _STANDING_PRIVILEGE_RULE:
+        if snapshot is None:
+            return "inputs_not_available"
+        permanent, undecided = standing_privileged_assignments(snapshot)
+        # The finding builder stays silent on permanent assignments only when a schedule read was not complete.
+        return "role_schedules_not_read_in_full" if permanent else undecided
+    if rule_id == "secure_score.low_overall":
+        if snapshot is None:
+            return "inputs_not_available"
+        return None if latest_secure_score(snapshot) else "secure_score_not_returned"
+    if rule_id in exchange_protection.MAIL_FLOW_RULES:
+        return exchange_protection.mail_flow_inputs_gap(rule_id, snapshot)
+    if rule_id in _CROSS_TENANT_DEFAULT_RULES or rule_id == _CROSS_TENANT_PARTNER_RULE:
+        return _cross_tenant_inputs_gap(snapshot, rule_id)
     if rule_id in _BREAK_GLASS_RULES:
         return _break_glass_inputs_gap(snapshot, rule_id)
     if rule_id in _DEVICE_UNKNOWN_FIELDS:
@@ -1238,11 +1499,16 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
     if namespace == "dns_posture":
         return _dns_inputs_gap(snapshot, rule_id)
     if rule_id.startswith("exposure."):
-        if snapshot is None:
-            return "inputs_not_available"
-        return None if _records(snapshot, "public_footprint_objects") else "public_footprint_not_collected"
+        return _public_footprint_inputs_gap(snapshot)
     # Event-log rules (security.*) judge the newest events only; a log cut at its sample bound is not_assessed.
     return bounded_sample_gap(rule_id, snapshot)
+
+
+def _attack_route_gaps(snapshot: Mapping[str, Any], *, now: datetime | None = None) -> dict[str, str]:
+    """Attack-path rules whose graph holds a route that raised no finding of the rule (rated medium or low, not listed, or
+    reported under another rule). The route exists, so the absence of a finding is not a pass."""
+    summary = analyze_attack_graph(dict(snapshot), now=now)["summary"]
+    return {row["rule_id"]: f"attack_routes_without_finding:{row['count']}" for row in summary["routes_without_finding"]}
 
 
 def rule_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
@@ -1253,7 +1519,10 @@ def rule_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | N
     collected. Run comparison and the gates use it so that a finding that vanished because its inputs
     went missing is never called resolved.
     """
-    return _inputs_gap(rule_id, snapshot)
+    gap = _inputs_gap(rule_id, snapshot)
+    if gap is None and rule_id.startswith("attack_path."):
+        return "inputs_not_available" if snapshot is None else _attack_route_gaps(snapshot).get(rule_id)
+    return gap
 
 
 def _rule_evaluation(
@@ -1297,6 +1566,8 @@ def _rule_evaluation(
         # The sign-in read itself was refused (no Microsoft Entra ID P1): even a tenant with no account to judge
         # has no sign-in data, so a stale-account rule is never a pass here.
         reason = "signin_activity_unavailable"
+    if reason is None and rule_id in _GOOGLE_RULE_COLLECTORS and _google_admin_view_only(snapshot, rule_id):
+        reason = "subject_scoped"
     if reason is None and unevaluated:
         reason = unevaluated.get(rule_id)
     if reason is not None:
@@ -1388,7 +1659,8 @@ def build_baseline_alignment(
     A control is ``fail`` when any mapped rule has an open finding,
     ``accepted_risk`` when the only findings are waived, ``pass`` when every
     mapped rule was evaluated (its collectors completed and its inputs were
-    present) without a finding, and ``not_assessed`` otherwise. Each rule status
+    present) without a finding, and ``not_assessed`` otherwise. Rules no current
+    run can judge are named in ``rules_not_covered`` and do not decide. Each rule status
     says whether the rule was ``evaluated`` and, if not, the ``reason``. Findings
     with no ``rule_id`` cannot reach a control and are counted in
     ``unmapped_findings``.
@@ -1413,6 +1685,8 @@ def build_baseline_alignment(
         for check in coverage_checks("m365"):
             gaps, partials = check(snapshot, window_days=breach_window, now=now)
             unevaluated.update({**partials, **gaps})
+    if platform != GOOGLE_PLATFORM and normalized_snapshot is not None:
+        unevaluated.update(_attack_route_gaps(normalized_snapshot, now=breach_as_of))
     basis_requirements = _shipped_verdict_basis_requirements() if mappings is None else {}
 
     frameworks: dict[str, Any] = {}
@@ -1479,7 +1753,8 @@ def build_baseline_alignment(
                 )
                 if gap:
                     evaluations[index] = {"rule_id": evaluation["rule_id"], "status": _NOT_ASSESSED, "evaluated": False, "reason": gap}
-            statuses = [evaluation["status"] for evaluation in evaluations]
+            not_covered = _rules_not_covered(evaluations, normalized_snapshot)
+            statuses = [evaluation["status"] for evaluation in evaluations if evaluation["rule_id"] not in not_covered]
             finding_ids = sorted({fid for rule_id in rule_ids for fid in open_by_rule.get(rule_id, [])})
             controls.append(
                 {
@@ -1491,6 +1766,7 @@ def build_baseline_alignment(
                     # ``app_credentials.*`` would trip the bundle's
                     # sensitive-key scan if used as object keys.
                     "rule_statuses": evaluations,
+                    **({"rules_not_covered": not_covered} if not_covered else {}),
                     "open_finding_count": len(finding_ids),
                     "finding_ids": finding_ids[:20],
                 }

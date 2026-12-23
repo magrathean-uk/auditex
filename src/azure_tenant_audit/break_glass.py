@@ -166,7 +166,8 @@ class BreakGlassAccounts:
         roles_unknown: bool = False,
         global_admin_role_ids: set[str] | None = None,
         group_members: Mapping[str, set[str]] | None = None,
-        unread_groups: Mapping[str, str] | None = None,
+        group_names: Mapping[str, str] | None = None,
+        read_groups: set[str] | None = None,
         active_roles_held: Mapping[str, set[str]] | None = None,
     ) -> None:
         self.source = source
@@ -194,9 +195,11 @@ class BreakGlassAccounts:
         self.global_admin_role_ids = global_admin_role_ids or set()
         # Lower-case group ID -> lower-case ids of the members the run read.
         self.group_members = {key: set(value) for key, value in (group_members or {}).items()}
-        # Lower-case group ID -> name, for the collected groups whose members the run did not read (not
-        # role-assignable): an exclusion of one might cover an account, and the run cannot tell.
-        self.unread_groups = dict(unread_groups or {})
+        # Lower-case group ID -> name, for the collected groups.
+        self.group_names = dict(group_names or {})
+        # Lower-case ids of the groups whose members the run read. An exclusion of any other group, collected or not,
+        # might cover an account, and the run cannot tell.
+        self.read_groups = set(read_groups or ())
 
     def held_roles(self) -> set[str]:
         """Every directory role one of the accounts holds."""
@@ -225,11 +228,12 @@ class BreakGlassAccounts:
         return hits
 
     def unverified_exclusions(self, targeting: Mapping[str, Any]) -> list[str]:
-        """Names of the excluded groups whose members the run did not read and that are not themselves a listed account."""
+        """Names (the id for a group that was not collected) of the excluded groups whose members the run did not read
+        and that are not themselves a listed account."""
         return [
-            self.unread_groups[group]
+            self.group_names.get(group, group)
             for group in sorted(set(_lower(targeting.get("exclude_groups", []))))
-            if group in self.unread_groups and group not in self.label_of
+            if group not in self.read_groups and group not in self.label_of
         ]
 
 
@@ -256,7 +260,7 @@ def resolve_accounts(
     user holds, so a role-targeted policy is judged only when it can reach an account. ``membership_edges``
     (members of role-assignable groups) let a group the policy excludes cover the accounts in it.
     ``read_member_groups`` names the groups whose member read succeeded, empty or not (by default the groups with
-    membership edges); any other collected group's membership is unknown, so excluding it is unverified.
+    membership edges); any other group's membership is unknown, so excluding it is unverified.
     """
     user_by_key: dict[str, Mapping[str, Any]] = {}
     for user in users:
@@ -321,10 +325,8 @@ def resolve_accounts(
                 global_admin_role_ids.add(str(role["role_definition_id"]).lower())
     # Only groups whose member read succeeded have known membership; a failed, skipped or unexpanded read is unknown.
     read_groups = set(group_members) if read_member_groups is None else {str(group).lower() for group in read_member_groups}
-    unread_groups = {
-        str(group["id"]).lower(): str(group.get("displayName") or group["id"])
-        for group in groups
-        if group.get("id") and str(group["id"]).lower() not in read_groups
+    group_names = {
+        str(group["id"]).lower(): str(group.get("displayName") or group["id"]) for group in groups if group.get("id")
     }
 
     def role_view(label_of: Mapping[str, str]) -> tuple[dict[str, set[str]], bool]:
@@ -380,7 +382,8 @@ def resolve_accounts(
             roles_unknown=unknown,
             global_admin_role_ids=global_admin_role_ids,
             group_members=group_members,
-            unread_groups=unread_groups,
+            group_names=group_names,
+            read_groups=read_groups,
             active_roles_held=active_held,
         )
 
@@ -414,7 +417,8 @@ def resolve_accounts(
         roles_unknown=unknown,
         global_admin_role_ids=global_admin_role_ids,
         group_members=group_members,
-        unread_groups=unread_groups,
+        group_names=group_names,
+        read_groups=read_groups,
         active_roles_held=active_held,
     )
 

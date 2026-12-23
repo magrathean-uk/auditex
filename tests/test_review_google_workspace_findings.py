@@ -90,10 +90,27 @@ def test_r012_failed_login_challenge_is_suspicious() -> None:
 
 @pytest.mark.parametrize(
     "event",
-    ["suspicious_login", "suspicious_login_activity", "suspicious_login_less_secure_app", "suspicious_programmatic_login"],
+    ["suspicious_login", "suspicious_login_activity", "suspicious_login_less_secure_app", "suspicious_programmatic_login",
+     "gov_attack_warning", "account_disabled_hijacked", "account_disabled_password_leak",
+     "user_signed_out_due_to_suspicious_session_cookie"],
 )
 def test_r012_google_suspicious_login_events_are_reported(event: str) -> None:
     assert len(_login_findings(_login(event))) == 1
+
+
+@pytest.mark.parametrize(("suspicious", "found"), [(True, 1), (False, 0)])
+def test_a_successful_login_google_marked_suspicious_is_reported(suspicious: bool, found: int) -> None:
+    login = _login("login_success")
+    login["events"][0]["parameters"] = [{"name": "is_suspicious", "boolValue": suspicious}]
+    assert len(_login_findings(login)) == found
+
+
+@pytest.mark.parametrize(("event", "found"), [
+    ("GRANT_DELEGATED_ADMIN_PRIVILEGES", 1), ("ADD_PRIVILEGE", 1), ("UPDATE_ROLE", 1), ("CHANGE_PASSWORD", 0),
+])
+def test_an_event_that_widens_admin_rights_is_reported(event: str, found: int) -> None:
+    findings = _findings({"google_reports": {"adminActivities": {"value": [_login(event)]}}})
+    assert _rule_ids(findings).count("google.admin_privilege_event") == found
 
 
 # ---- R013: the broad Gmail scopes are high-risk OAuth grants ------------------------------------------------
@@ -120,6 +137,9 @@ def _grant_findings(scopes: list[str]) -> list[dict[str, Any]]:
         "https://www.googleapis.com/auth/gmail.settings.basic",
         "https://www.googleapis.com/auth/gmail.modify",
         "https://www.googleapis.com/auth/gmail.settings.sharing",
+        "https://www.googleapis.com/auth/drive",
+        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive.metadata.readonly",
     ],
 )
 def test_r013_each_mail_scope_is_a_high_risk_grant(scope: str) -> None:
@@ -128,7 +148,9 @@ def test_r013_each_mail_scope_is_a_high_risk_grant(scope: str) -> None:
 
 @pytest.mark.parametrize(
     "scope",
-    ["https://www.googleapis.com/auth/userinfo.email", "openid", "https://mail.google.com.example.net/"],
+    ["https://www.googleapis.com/auth/userinfo.email", "openid", "https://mail.google.com.example.net/",
+     "https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/drive.appdata",
+     "https://www.googleapis.com/auth/drive.install"],
 )
 def test_r013_narrow_or_lookalike_scopes_are_not_high_risk(scope: str) -> None:
     assert _grant_findings([scope]) == []
@@ -160,7 +182,7 @@ def test_r116_pop_enabled_is_still_reported(access_window: str) -> None:
 def _admin_payload() -> dict[str, Any]:
     return {"google_directory": {"users": {"value": [
         {"id": "u1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": True, "isEnrolledIn2Sv": True},
-        {"id": "u2", "primaryEmail": "user@example.com", "isEnforcedIn2Sv": True, "isEnrolledIn2Sv": True},
+        {"id": "u2", "primaryEmail": "user@example.com", "isAdmin": False, "isEnforcedIn2Sv": True, "isEnrolledIn2Sv": True},
     ]}}}
 
 
@@ -180,3 +202,32 @@ def test_r117_singleton_is_not_asserted_from_a_cut_users_list() -> None:
 
 def test_r117_singleton_is_still_reported_from_a_complete_users_list() -> None:
     assert "google.super_admin_singleton" in _rule_ids(_findings(_admin_payload()))
+
+
+@pytest.mark.parametrize("state", ["suspended", "archived"])
+def test_a_super_admin_who_cannot_sign_in_is_no_second_super_admin_and_no_two_step_failure(state: str) -> None:
+    payload = _admin_payload()
+    payload["google_directory"]["users"]["value"].append(
+        {"id": "u3", "primaryEmail": "old@example.com", "isAdmin": True, state: True, "isEnforcedIn2Sv": False,
+         "isEnrolledIn2Sv": False})
+    findings = {item["rule_id"]: item for item in _findings(payload)}
+    assert findings["google.super_admin_singleton"]["returned_value"] == {
+        "active_super_admin": "admin@example.com", "inactive_super_admins": ["old@example.com"]}
+    assert findings["google.suspended_admin"]["affected_objects"] == ["old@example.com"]
+    assert not {"google.admin_2sv_not_enforced", "google.admin_2sv_not_enrolled"} & findings.keys()
+
+
+@pytest.mark.parametrize("flag", [None, "false", "absent"])
+def test_an_admin_flag_google_did_not_return_is_unknown_and_never_not_an_admin(flag: str | None) -> None:
+    payload = _admin_payload()
+    user = payload["google_directory"]["users"]["value"][1]
+    if flag == "absent":
+        del user["isAdmin"]
+    else:
+        user["isAdmin"] = flag
+    findings = _findings(payload)
+    assert "google.super_admin_singleton" not in _rule_ids(findings)
+    (unknown,) = [item for item in findings if item["id"] == "google.evidence_unknown:user_admin_flag"]
+    assert unknown["affected_objects"] == ["user@example.com"]
+    assert {"google.super_admin_sprawl", "google.admin_2sv_not_enforced"} <= set(
+        unknown["returned_value"]["rules_not_evaluated"])

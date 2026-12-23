@@ -125,7 +125,7 @@ def test_resume_notice_names_an_unselected_incomplete_workload(tmp_path: Path, m
     run_dir = tmp_path / "fixture-resume"
     checkpoint = run_dir / "checkpoints" / "checkpoint-state.json"
     checkpoint.parent.mkdir(parents=True)
-    checkpoint.write_text(json.dumps({"run_id": "resume", "collectors": {
+    checkpoint.write_text(json.dumps({"run_id": "resume", "tenant_id": "constructed", "collectors": {
         "dns_posture": {"status": "partial", "message": CANARY, "item_count": 0},
     }}))
     use_fake_certificate(monkeypatch)

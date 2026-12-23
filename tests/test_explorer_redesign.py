@@ -195,7 +195,9 @@ def test_run_payload_maps_views(halcyon_runs: tuple[Path, Path]) -> None:
     assert run["baselines"]["frameworks"] and run["baselines"]["secure"]["rows"]
     # The demo replays a subset of the collectors; the rest are listed as not selected.
     assert run["coverage"]["verified"] == run["coverage"]["selected"] < run["coverage"]["all"] == len(run["collectors"])
-    assert all(assertion["status"] == "pass" for assertion in run["assertions"])
+    # An offline replay used no token and observed no call: its answers are declarations, never passes.
+    assert {assertion["pill"] for assertion in run["assertions"]} == {"Declared", "Not recorded"}
+    assert not any(assertion["status"] in {"pass", "fail"} for assertion in run["assertions"])
     assert run["banners"][0]["kind"] == "synthetic"
 
 

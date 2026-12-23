@@ -247,7 +247,7 @@
       },
       "no_unit_violates": {
         "reason_texts": [
-          "Requirement met: the top-level unit has a logged setting change for every setting this policy reads, and the last change for every unit is compliant."
+          "Requirement met: the last logged change of every setting this policy reads is compliant at the top level and in every organisational unit in scope that can hold its own value; an override on a group older than the log would not show."
         ],
         "remediation_steps": "Check the setting again after any further change."
       },
@@ -284,6 +284,12 @@
           "Requirement not met: the last logged setting change for at least one unit sets a non-compliant value."
         ],
         "remediation_steps": "In the Admin console, change the setting on each unit whose last logged change set a value the baseline forbids."
+      },
+      "unit_without_event": {
+        "reason_texts": [
+          "Data unavailable: the admin logs hold no change of every setting this policy reads for at least one organisational unit below the top level; logs are kept about six months, so an older override there cannot be seen."
+        ],
+        "remediation_steps": "Check the setting on each organisational unit below the top level in the Admin console; the log shows a unit's value only after a change is saved there."
       }
     },
     "settings_multi": {

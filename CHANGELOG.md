@@ -36,6 +36,14 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 
 ### Things that now stop or fail
 
+- `auditex gate` and `gate-drift` block a run in which a collector read nothing at all, for example when no Teams token
+  was available. `--allow-partial` still accepts such a run.
+- `gate-drift` blocks when the current run is not newer than the baseline.
+- `auditex notify send --execute` exits 1 when the message did not reach everyone.
+- A Microsoft 365 live run refuses an unknown name in `--collectors` or `--exclude`, a `--since` or `--until` that is no
+  usable time window, a missing `--env` or `--config` file, a run name that is already used, a run folder that another
+  process is writing, and a run folder that was started with another tenant.
+- An offline replay refuses a sample that holds no collector of its provider.
 - `--include-exchange` is refused: it only added a collector that reads nothing.
 - `gate-drift` fails when a finding in both runs rose in severity to or above the threshold.
 - A waiver file with an unknown field does not load.
@@ -61,6 +69,328 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
   outside it.
 - Commands started by the MCP server, and `tenant-audit-full`, do not import modules from the working folder.
 - A stopped MCP server ends by the signal it was sent; under load it could wait five seconds and exit with code 143.
+
+### By area
+
+#### Microsoft 365 identity, consent and policy rules
+
+- Applications that hold high-privilege application permissions, such as Mail.Read or Directory.ReadWrite.All without
+  a user, now raise a high finding, one per application. Expect new findings in tenants with such applications.
+- The delegated consent rule reports every permission that the shipped classification rates High or Critical, for
+  example Directory.AccessAsUser.All and EWS.AccessAsUser.All.
+- The application consent rule can now pass: role grants are read from every Microsoft service with risky permissions,
+  and owners for up to 1,000 service principals instead of ten.
+- A cross-tenant default that blocks or allows only some users or applications is no longer reported as blocked or
+  allowed for everyone. The rule reads not assessed and the targets are kept.
+- A mail flow rule that adds an outside address to the To line is reported as an external redirect.
+- The mail-forwarding controls read not assessed when Exchange did not return the values behind them.
+- The guest invitation controls fail when every member may invite guests, and read not assessed when the setting was
+  not returned.
+- The Secure Score rule reads not assessed when Microsoft returns no usable score.
+- The standing privilege rule names each permanent holder of a privileged role; one eligible assignment no longer
+  clears it. Accounts listed with --break-glass-accounts are left out.
+- A disabled Global Administrator no longer gets a critical finding for missing MFA registration.
+- When it cannot be established whether administrators need phishing-resistant MFA, or MFA for every administrator
+  role, the finding now says why.
+- The rules on phishing-resistant MFA and on the full administrator role list read not assessed, not pass, when
+  administrators need no MFA at all.
+- The SCuBA role rules (MS.AAD.3.6 and 7.x) judge only the eight highly privileged roles of the baseline, not every
+  role named administrator, so 7.2 no longer passes on Teams Administrators and 3.6 accepts a policy for exactly those
+  roles.
+- MS.AAD.5.5 to 5.7 read not met when the default app management policy is switched off, and not assessed when the
+  switch was not read.
+- MS.AAD.7.7 to 7.9 no longer pass when an alert is limited to critical emails; older runs without the notification
+  level read not assessed.
+- MS.AAD.7.1 to 7.3 and 7.6 to 7.9 read not assessed when a group holds a highly privileged role, because its PIM for
+  Groups settings and eligible members are not read.
+- The PIM role evidence is withheld with a named reason when an active assignment instance names no role, or when the
+  role assignment list shows a holder that the instances do not.
+- Administrator MFA no longer counts a role-targeted policy for an administrator who holds the role only for an
+  administrative unit, because Conditional Access does not apply it to them.
+- An administrator who holds a role both tenant-wide and for an administrative unit is always shown as tenant-wide,
+  with both assignments.
+- MS.SECURITYSUITE.1.3 reads not met for a Safe Attachments policy that is switched off; older runs without the flag
+  read not assessed.
+- Safe Links answers no longer skip a weaker rule for another group because recipient names are stored as
+  placeholders, and a rule or preset with an unreadable state is not assessed instead of ignored.
+- MS.SECURITYSUITE.3.2 reads not assessed when a DLP location has exceptions, sender groups or administrative units,
+  or when a run did not count them.
+- MS.EXO.7.1 passes only on a warning rule that covers all external mail; a rule with further conditions or exceptions
+  reads not assessed.
+- MS.TEAMS.2.1 reads not assessed when user-level external access policies may replace the organisation-wide domain
+  list.
+- A met answer for MS.TEAMS.5.1 to 5.3 from a certificate sign-in says that the org-wide app setting was not read and
+  carries a limitation.
+
+#### DNS and mail records
+
+- A verified subdomain without a DMARC record of its own is judged by the policy it inherits from its parent domain,
+  and no longer reported as having no DMARC.
+- New high finding `dns_posture.dmarc_policy_invalid`: a published DMARC record whose `p=` is missing or misspelt
+  enforces nothing. It fails CIS 2.1.10, MS.EXO.4.1v1 and MS.EXO.4.2v1. The Google Workspace DMARC finding covers a
+  misspelt policy too.
+- A domain without one effective DMARC record no longer passes MS.EXO.4.2v1 and MS.EXO.4.4v1. New low findings
+  `dns_posture.dmarc_not_reject` (the policy is quarantine) and `dns_posture.dmarc_rua_missing` (no address for
+  aggregate reports) decide those controls for a published record.
+- An SPF record with neither an `all` term nor a `redirect=` raises `dns_posture.spf_passthrough` and fails
+  MS.EXO.2.2v3, because receivers treat it as `?all`.
+- One failed DNS lookup no longer discards the other records of a domain: each record type is read on its own with one
+  retry, and only the failed one stays unknown.
+- A failed OpenID discovery lookup for one domain no longer withholds MS.AAD.9.1v1, MS.TEAMS.2.2v2, MS.TEAMS.2.3v2 and
+  MS.TEAMS.4.1v1 when another domain states the tenant's cloud. A failed posture or discovery lookup no longer
+  withholds the raw SPF, DKIM and DMARC records either.
+- An MTA-STS policy file that could not be read (no connection, HTTP 429 or 5xx) is tried once more and then leaves
+  the rule not assessed instead of being reported as an invalid policy. A certificate that does not verify is still
+  reported.
+- The public footprint lists every verified domain. Those past the first 25 show `not_looked_up`, and a federated
+  domain among them raises its finding.
+- An MTA-STS record without a valid `id` and a TLS-RPT record without a usable `rua` are reported as invalid records
+  instead of counting as published.
+- When two collectors read the authorization policy or the SharePoint settings and one read fails, the complete copy
+  is used.
+
+#### SharePoint, mailboxes and Conditional Access
+
+- SharePoint and OneDrive findings and baselines use the settings the `sharepoint_admin` collector reads: OneDrive's
+  own sharing level, the default link type, and how long Anyone links last and what they allow.
+- `MS.SHAREPOINT.1.3v1` is judged when sharing is set to Existing guests; it used to read not applicable there.
+- A guest or external user exclusion that the audit log shows was added to a Conditional Access policy is high.
+- A Conditional Access policy that was never edited is judged on its creation date, so a new one with an exclusion is
+  reported and an old one no longer leaves the signal not assessed.
+- An excluded group that holds only the listed emergency access accounts no longer raises a finding.
+- A policy that excludes a group the run did not collect reads as an unverified emergency access exclusion, not a
+  missing one.
+- A failed domain read no longer turns internal inbox forwarding into critical findings, and a forward to a recipient
+  without a readable address reads not assessed instead of clean.
+- An inbox rule that deletes or files away mail of named senders only is medium; it used to be high like every other
+  hiding rule.
+- Framework controls that map to SharePoint site permission rules can pass on their other rules. The rules Auditex
+  cannot judge are named on the control.
+- Comparing two runs no longer reports every Conditional Access policy as changed because one user registered for MFA.
+- The AI-safe run summary names the rule of its top findings instead of their id and title, which could hold user
+  addresses and names.
+- A refused policy read is no longer counted as a collected object, and a cut or failed site list marks the OneDrive
+  and team lists as incomplete.
+- Conditional Access exports show MFA required through an authentication strength, and mark built-in values such as
+  AllTrusted and Office365 as built in instead of unresolved.
+
+#### Attack paths and the explorer
+
+- One user's own consent to an app was reported as a route to tenant control. A delegated grant counts as a tier-0
+  target only when it was given for everyone or by a user who holds a tier-0 role. Any other user's grant stays in the
+  graph and names the user, but raises no attack path or finding.
+- An attack-path rule could pass although a route existed. The best path of each attack-path rule always keeps a place
+  among the ten listed paths, and a user without MFA is no longer merged into an ordinary user's path. When a route
+  raised no finding of its rule, the rule reads `not_assessed` with `attack_routes_without_finding:<n>` instead of
+  `pass`.
+- The explorer's conclusion left out critical and high findings on runs that did not select every collector. The grade
+  and its action now come first, and the scope of the run follows.
+- The explorer named zero items when unread evidence set the risk grade. The conclusion now says that evidence could
+  not be read, names the surfaces and tells you to run the audit for them again.
+- The explorer's access answers show what they rest on. An answer is marked Observed when the run's audit log bears it
+  out, Declared when only the run's own statement does, and Audit log incomplete when the log could not be read in
+  full. Scopes read Not recorded when no token scopes were recorded, and refused calls are named.
+- The explorer's attack path figures. Footholds counts every account or app, shortened name lists end with 'and N
+  more', routes that share a break point are no longer reported as lacking one, and routes that are found but not
+  listed are counted.
+- The explorer's access page names the two reads that use POST (Microsoft Graph batches and the Power Platform tenant
+  settings).
+- A finding whose severity became unknown is shown as not comparable in the explorer's comparison, not as lowered.
+- Changing the run in the explorer drops the 'Back to' button and the filters of the other run, and an empty findings
+  page states how many collectors were verified.
+- The explorer's private print keeps its bars and score marker with default print settings, and switches to the light
+  theme without a colour transition.
+
+#### Google Workspace
+
+- A Google OAuth token cache is now used only for the `--domain` it was signed in for. A run for another domain opens
+  a new sign-in and leaves the cache as it is, and a cache written by an earlier version signs in once more. The
+  set-up guide names one cache file for each customer (`.secrets/google-token-<domain>.json`).
+- Google reads that fail on a DNS, TLS or token exchange network fault, or on a short-term quota (HTTP 403
+  `quotaExceeded`), are retried.
+- A Google quota refusal is reported as `rate_limited` and an API that is not enabled in the Cloud project as
+  `api_not_enabled`. Neither is reported as a missing scope any more.
+- Ctrl-C during a live Google run keeps what was read as a partial run. The output folder is checked before sign-in,
+  and a line is printed as each collector finishes.
+- `auditex google run` ends by saying whether the run is complete or partial, where it was written and how to read the
+  report.
+- A Microsoft 365 live run refuses a run name that is already used, unless it resumes that run with `--resume-from`.
+- An offline replay refuses a sample that holds no collector of its provider, and names the other command when the
+  sample belongs to the other provider.
+- The set-up guide refuses an unknown collector name in `--exclude`.
+- The Google probe also tries the Calendar API, and its Gmail check skips suspended and archived accounts.
+- A large `--page-size` no longer makes Google lists fail: each list asks for at most what its API takes in one page.
+  A value below 1 is refused.
+- A live Google run of a large domain needs less memory.
+- The log-based SCuBA policies (GMAIL.13.1 and 16.1, COMMONCONTROLS.3.1 and 3.2, CHAT.5.1 and 5.2, MEET.6.1 and 6.2,
+  GEMINI.1.1 and 2.1, ASSUREDCONTROLS.2.1) no longer answer met while an organisational unit below the top level has
+  no logged change of the setting. They answer `not_assessed`, because an override older than the log leaves no event.
+- COMMONCONTROLS.10.1 no longer passes a tenant that restricts Google API access for one organisational unit or group
+  only. The top unit's list, and each list a unit or group holds of its own, must cover every service.
+  COMMONCONTROLS.10.1 and 10.2 no longer answer met when the top unit's list was not returned.
+- SITES.1.1, COMMONCONTROLS.16.1 and 16.2 answer `not_assessed`, not met, when the top unit's service state was not
+  returned.
+- A policy value with a field that Auditex does not know is marked in the evidence (`unrecognised_field`), and the
+  rules no longer fill its missing fields with the default or an inherited value.
+- A domain whose DMARC policy is quarantine or reject but applies to less than all failing mail (`pct` below 100) now
+  gets the finding `google.dns_dmarc_pct_partial`.
+- COMMONCONTROLS.7.1 now also reads the setting when Google returns it as `conflictingAccountsManagement`.
+- Google Gmail breach signals. The forwarding signal no longer reads clear when suspended or archived mailboxes were
+  not read (`inactive_mailboxes_not_read:<n>`) or when mail is forwarded and the tenant's own domains are unknown
+  (`internal_domains_unknown`). Both Gmail signals read `no_mailbox_read` when a run holds no mailbox.
+- OAuth authorisation spread. A breach window longer than the saved log no longer hides a client that many users
+  authorised: the client is reported with a lower-bound count and the signal reads `partial`.
+- Google super admins in the breach sweep. The report points to each super admin grant in the window whose account has
+  since been renamed, demoted or deleted.
+- Empty Google users list. An answer that names no account is a failed read, so account rules no longer pass on it.
+- Google admin flags. An account for which Google did not return the admin flag is unknown, not an ordinary user: the
+  affected rules read `not_assessed`.
+- Google super admins. Suspended and archived super admins no longer count, so a tenant with a single working one gets
+  the finding. They raise no 2-step verification finding; `google.suspended_admin` reports them, archived accounts now
+  included.
+- Google OAuth grants. Scopes limited to an app's own files, such as `drive.file`, are no longer reported as high
+  risk.
+- Google Drive and Calendar rules no longer read `pass` from one administrator's view: without a finding they read
+  `not_assessed` with the reason `subject_scoped`.
+- Google SPF. New high findings `google.dns_spf_passthrough` (a record ending in `+all` or `?all`, or with neither an
+  `all` term nor a `redirect=`) and `google.dns_spf_multiple_records`.
+- Google login and admin events. Hijacked accounts, leaked passwords, government-backed attack warnings, suspicious
+  session cookies, sign-ins Google marked suspicious, delegated admin grants, added role privileges and updated roles
+  are now reported.
+
+#### Breach sweep
+
+- A new secret or certificate on any application is now reported (`breach.app_credential_added`, medium; low when it
+  looks like a rotation), not only on applications with tier-0 privileges. The finding lists the application
+  permissions the app holds.
+- Secrets and certificates added inside the window are also found through the directory audit log, whatever their
+  start date and even when they were removed again. The sweep reads three more activity filters (one activity under
+  two spellings, and `Add service principal credentials`) with the existing `AuditLog.Read.All` permission.
+- A credential whose start date is missing, unreadable or in the future no longer lets the credential signal read
+  clear (`credential_start_unusable`).
+- High-risk application permissions of an unverified third-party app are reported like delegated scopes. A permission
+  the shipped classification does not list leaves the signal not clear (`app_role_unresolved`).
+- An inbox rule that forwards mail outside makes the mail signal read `found`, also when the rule does not hide the
+  mail.
+- A signal whose findings were waived says so, with `accepted_finding_count` and the limit `waived_findings:<n>`.
+- Google Workspace: When every audit event a signal needs could not be read, the signal reads `not_assessed`
+  (`activity_read_failed`), and the report no longer claims that the log was read for 180 days.
+
+#### Comparison and the drift gate
+
+- `compare` and `gate-drift` called a breach finding resolved when its event had only left the window or the audit
+  read had failed. Such a finding is now `not_reassessed` (`breach_window_moved`, or `rule_inputs:<reason>` for the
+  read). It is resolved only when the later run's window still holds the event, or when the later run shows that the
+  credential, the policy exclusion or the super admin is gone.
+- `gate-drift` passed when its two runs were swapped or one run was given twice. It now blocks with
+  `run_order_invalid`, also when a run records no readable creation time.
+- `auditex assessment compare --run-dir` accepted a run whose report pack was edited after it was finalized. The run's
+  hash manifest is checked, a changed run is refused, and the result shows the integrity status.
+- `compare` counted every object of a collector that failed in one run as removed or added. Those rows are listed
+  under `not_compared` with the reason and are left out of the totals.
+- Without a Microsoft Entra ID P1 licence `compare` never called an identity finding resolved or new. It now follows
+  the licence rule of the baseline tables; only the sign-in rules stay not reassessed.
+- Comparing runs of two Auditex versions. The run manifest records `product_version` and `rule_ids`. `compare` and
+  `gate-drift` warn when the versions differ or one is not recorded, match three findings whose id an earlier release
+  changed, and list a finding of a rule the baseline's version did not have as newly assessed. That finding no longer
+  fails the drift gate.
+- `compare` with three or more runs names every pair that could not be compared, in the Markdown and on stderr, and
+  counts only the runs that were compared.
+- `compare` with two runs reads and compares them once instead of twice.
+- `auditex rules inventory --license-tier` hid the rules that apply to every tier. They are now listed, and a tier
+  that no rule names is refused with exit status 2 and the list of known tiers.
+- An external assessment whose timestamp cannot be expressed in UTC is refused with a message instead of a traceback.
+
+#### Reports and exports
+
+- Reports name only the collectors that were not read in full, also when the summary section is left out.
+- A run that read Power Platform or Power BI says that their 16 SCuBA policies were not judged until `auditex assess`
+  has run; it no longer reads as complete.
+- Google Workspace reports name the assessed policies without an explanation, with their verdict, as Microsoft 365
+  reports do.
+- JSON reports say whether the findings could be read and list the lists cut at a row limit, the policies nobody
+  judged and the policies without an explanation.
+- SARIF files hold what GitHub Code Scanning requires: a file location for each result, at most 20 tags for a rule and
+  a fingerprint for each alert.
+- SARIF results carry their own description, impact, remediation and returned value instead of those of the first
+  finding of the rule.
+- SARIF and OSCAL no longer show missing evidence as a failed control, and they say when a run was not complete.
+- SARIF and OSCAL name the right platform, run and date whichever report sections are selected.
+- A SARIF file stays valid when two affected objects have the same name.
+- Shareable output also masks the IDs of shared drives and the Drive IDs that appear only in audit events.
+- Evidence coverage no longer reads `complete / 100` when a collector skipped reads, and a collector that skipped
+  every read no longer counts as assessed.
+- Gaps of the SharePoint admin and directory relationships collectors appear under collaboration, data exposure and
+  identity instead of `other`.
+- Shareable output masks every Drive ID that a Drive audit event names, under any parameter and in `resourceIds`, and
+  the IDs in any Drive or Docs address quoted in text, such as a waiver reason.
+- Teams and Slack messages and the summary of a GitHub issue write web addresses and dotted names so that they do not
+  become links (`https[:]//contoso[.]example`).
+- A Google sign-in that finishes after another run saved another customer's sign-in in the same token cache no longer
+  replaces it.
+- `auditex assessment compare` refuses a run when a file it read is not the one recorded in `bundle-hashes.json`, also
+  when the file was put back before the hash check.
+
+#### Notifications
+
+- `auditex notify send --execute` exits 1 when the notification failed, was blocked or reached only some of the
+  recipients; it exited 0 before.
+- A notification shows a finding, open or blocker count as "not recorded" when the run never recorded it, instead of
+  0, and shows the date of the evidence.
+- A notification payload carries the contract result of the run (`contract_status`, `contract_issue_count`).
+- Jira and GitHub tickets are cut to the length the service accepts and say how many action-plan rows they hold; a
+  long action plan made the ticket too long before.
+- A Jira or GitHub ticket counts as sent only when the reply names the created issue or comment.
+- An e-mail that the server refused for some recipients is reported as `partially_sent` with the number of refused
+  recipients.
+- Names from the tenant are escaped in Teams and Slack messages, so that they cannot add a disguised link or a
+  mention.
+- An unknown notification sink is `blocked` in the preview too, and a wrong `AUDITEX_SMTP_PORT` gives a blocked result
+  instead of a traceback.
+
+#### Commands and runs
+
+- A Microsoft 365 run narrowed with `--since` or `--until` no longer passes the risky sign-in and privilege-change
+  rules when nothing was found in the window: they read `not_assessed` with `time_window_limited`, and `compare` and
+  `gate-drift` do not call an earlier finding resolved.
+- `--since` and `--until` that are not ISO 8601 dates, or whose start is not before the end, are refused with exit
+  status 2.
+- A resumed run keeps the date of its first session, so old evidence no longer reads as fresh. The manifest records
+  `resumed_utc`, and the summary says when each carried collector was read.
+- A run cannot be resumed with another tenant ID: the checkpoint records the tenant before the first read, and a
+  mismatch is refused before any request.
+- A second Auditex process that tries to write the same run folder is refused with a message and exit status 2.
+- After a resume, a collector whose earlier result no longer stands is reported as a gap instead of a complete
+  surface, and pages left by the earlier read are removed.
+- A log line cut off by a full disk or a power loss no longer damages the next session's first line, and no longer
+  makes the resumed run read as not read-only when what is left of it shows a read.
+- Resuming on a full disk no longer leaves a run that cannot be opened: the private lists and the manifest are swapped
+  together or not at all.
+- A Microsoft 365 replay with `--as-of` records that date in the manifest, and the report shows it.
+- The Cyber Essentials Plus practice run no longer dates a replayed export by the day it was replayed: without an
+  `--as-of` date the evidence date and age read as not established.
+- A misspelt name in `--collectors` or `--exclude` of a Microsoft 365 run is refused with exit status 2 instead of
+  being dropped.
+- `AUDIT_COLLECTORS` no longer overrides a typed `--collector-preset`, and a log line says when it decides what is
+  collected.
+- A tenant or run name with a slash, a missing `--config` file and a missing `--env` file now give a plain message and
+  exit status 2.
+- When the preflight blocks every collector, the command says so, and the run folder holds the blockers and coverage
+  gaps.
+- `compare` and `gate-drift` judge and order a resumed run by its last session. A breach finding whose event only left
+  the look-back window is no longer called resolved, and a correct pair is no longer refused. When the resumed run can
+  hold evidence older than the baseline, no finding is called resolved (`run_evidence_overlaps`).
+- A log line cut off by a full disk or a power loss is no longer lost when the next resume meets a full disk too: it
+  is removed only once its copy is written.
+- An interrupted `GET` in the audit log is checked for a content read when its whole URL is still there, and the log
+  no longer reads as complete.
+- A collector that failed in a session that was itself interrupted no longer reads as complete after the next resume.
+- A run folder that an earlier version continued with another tenant is refused on resume, also when that tenant was
+  given as a domain name.
+- Resuming a run that an earlier version had already resumed gives it back the date of its oldest evidence.
+- Evidence kept from an earlier session because the new read failed keeps its original date.
+- A process killed while a private list was being replaced no longer leaves a run that cannot be opened: the next
+  resume finishes or undoes the replacement and removes the temporary files.
 
 ## [2026.12.1] - 2026-12-19
 

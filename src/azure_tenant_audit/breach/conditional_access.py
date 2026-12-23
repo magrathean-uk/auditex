@@ -1,4 +1,5 @@
-"""Breach sweep, Conditional Access: an enforced policy edited within the window that excludes a non-emergency principal.
+"""Breach sweep, Conditional Access: an enforced policy edited or created within the window that excludes a
+non-emergency principal.
 
 ``modifiedDateTime`` moves on any edit, so an old exclusion on a recently edited policy matches; that is why the finding
 is medium. Wave 2 raises it to high when the audit diff shows the exclusion itself was added. Emergency-access
@@ -12,7 +13,7 @@ from typing import Any
 
 from ..conditional_access_audit import (
     CA_UPDATE_ACTIVITY,
-    added_exclusion_ids,
+    added_exclusions,
     is_ca_update,
 )
 from . import register, register_coverage
@@ -49,6 +50,13 @@ def _enforced(policy: dict[str, Any]) -> bool:
     )
 
 
+def _last_change(policy: dict[str, Any]) -> tuple[str, Any]:
+    """``modified`` or ``created``, and that time: Graph leaves ``modifiedDateTime`` null until the first edit."""
+    if policy.get("modified_date_time") in (None, "") and policy.get("created_date_time"):
+        return "created", policy["created_date_time"]
+    return "modified", policy.get("modified_date_time")
+
+
 def _relevant(policy: dict[str, Any]) -> bool:
     return _enforced(policy) and bool(policy.get("non_break_glass_exclusions"))
 
@@ -57,12 +65,12 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     """Rule id to the reason it was not assessed; absent means assessed.
 
     Recency is judged per policy: any enforced policy that excludes a non-emergency principal and has no readable
-    ``modifiedDateTime`` is a gap, whatever the other policies carry.
+    time of its last change is a gap, whatever the other policies carry.
     """
     policies = _policies(snapshot)
     if policies is None:
         return {RULE_ID: "section_absent"}
-    if any(_relevant(policy) and parse_time(policy.get("modified_date_time")) is None for policy in policies):
+    if any(_relevant(policy) and parse_time(_last_change(policy)[1]) is None for policy in policies):
         return {RULE_ID: "modified_time_unavailable"}
     return {}
 
@@ -121,7 +129,7 @@ def _audit_additions(
             continue
         for diff in event.get("ca_exclusion_diffs") or []:
             if isinstance(diff, dict) and isinstance(policy_id := diff.get("policy_id"), str):
-                if added := added_exclusion_ids(diff):
+                if added := added_exclusions(diff):
                     additions[policy_id.lower()].append((added, event))
     return additions
 
@@ -133,14 +141,16 @@ def ca_exclusion_recent(snapshot: dict[str, Any], *, now: datetime, window_days:
     for policy in _policies(snapshot) or []:
         if not _relevant(policy):
             continue
-        if not within_window(policy.get("modified_date_time"), now=now, window_days=window_days):
+        change, changed = _last_change(policy)
+        if not within_window(changed, now=now, window_days=window_days):
             continue
         excluded = policy.get("non_break_glass_exclusions") or []
         name = policy.get("display_name") or str(policy.get("id"))
         current = {str(value).lower() for value in excluded}
         audit = next((event for added, event in additions.get(str(policy.get("id")).lower(), []) if current & added), None)
         title = ("Conditional Access policy audit shows a non-emergency exclusion was added" if audit else
-                 "Conditional Access policy edited recently excludes a non-emergency principal")
+                 f"Conditional Access policy {'created' if change == 'created' else 'edited'} recently excludes a "
+                 "non-emergency principal")
         out.append(
             finding(
                 finding_id=f"breach:ca_exclusion_recent:{policy.get('id')}",
@@ -151,7 +161,7 @@ def ca_exclusion_recent(snapshot: dict[str, Any], *, now: datetime, window_days:
                 section=SECTION,
                 record=policy,
                 affected=[name],
-                returned_value={"modified": policy.get("modified_date_time"), "excluded": excluded},
+                returned_value={change: changed, "excluded": excluded},
                 supporting_evidence=(AUDIT_SECTION, audit, "security") if audit else None,
             )
         )

@@ -34,7 +34,7 @@ from .collection_gaps import (
     truncations_from_payloads,
 )
 from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
-from .conditional_access_audit import is_ca_update
+from .conditional_access_audit import ALL_GUESTS, is_ca_update
 from .contracts import ai_safe_key_is_sensitive
 from .data_minimisation import (
     SECURITY_SENDER_SUPPRESSED,
@@ -50,6 +50,7 @@ from .distinct_records import (
     conflicting_rows_issue,
     distinct_record_keys,
 )
+from .dns_lookup import dmarc_without_policy, spf_without_all, unresolved_sections
 from .effective_admins import (
     SECTION as EFFECTIVE_ADMIN_SECTION,
 )
@@ -72,6 +73,7 @@ from .identity_controls import (
     EVIDENCE_COLLECTED,
     EVIDENCE_TRUNCATED,
     Evidence,
+    _strength_class,
     compact_targeting,
     evaluate_administrator_mfa,
     evaluate_effective_mfa,
@@ -99,11 +101,14 @@ _DETECTION_SOURCE_COLLECTORS = (
 )
 
 # Cross-tenant partner settings that inherit the default policy when the partner leaves them null.
-_CROSS_TENANT_INHERITABLE_KEYS = (
+_CROSS_TENANT_ACCESS_KEYS = (
     "b2b_collaboration_outbound_access",
     "b2b_collaboration_inbound_access",
     "b2b_direct_connect_outbound_access",
     "b2b_direct_connect_inbound_access",
+)
+_CROSS_TENANT_INHERITABLE_KEYS = (
+    *_CROSS_TENANT_ACCESS_KEYS,
     "inbound_trust_mfa_accepted",
     "inbound_trust_compliant_device_accepted",
     "inbound_trust_hybrid_aad_joined_accepted",
@@ -584,6 +589,10 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
             {**target["federated_credential_diff"], **({"object_id": target["id"]} if "id" in target else {})}
             for target in targets if "federated_credential_diff" in target
         ]
+        key_diffs = [
+            {**target["key_credential_diff"], **({"object_id": target["id"]} if "id" in target else {})}
+            for target in targets if "key_credential_diff" in target
+        ]
         modified: list[dict[str, Any]] = []
         for target in targets:
             for prop in target.get("modifiedProperties") or []:
@@ -614,6 +623,7 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
                 ca_exclusion_diffs=ca_diffs,
                 consent_grants=consent_grants,
                 federated_credential_diffs=credential_diffs,
+                key_credential_diffs=key_diffs,
             )
         )
     events.sort(key=lambda row: (str(row.get("activity_time") or ""), str(row["id"])))
@@ -813,6 +823,13 @@ def _to_str_list(value: Any) -> list[str]:
     return [str(item) for item in value if isinstance(item, (str, int)) or item is not None]
 
 
+def _schedule_expiration(item: dict[str, Any]) -> dict[str, Any]:
+    """``scheduleInfo.expiration`` of a PIM role schedule: when the assignment ends, if it does."""
+    info = item.get("scheduleInfo")
+    expiration = info.get("expiration") if isinstance(info, dict) else None
+    return expiration if isinstance(expiration, dict) else {}
+
+
 def _ensure_placeholder_skipped(values: list[str]) -> list[str]:
     normalized: list[str] = []
     for value in values:
@@ -1003,6 +1020,14 @@ def _site_permission_summary(
     }
 
 
+# Values Conditional Access defines itself. They stand for a set, not for an object a read could return.
+_BUILT_IN_REFERENCES = {
+    "user": frozenset({"guestsorexternalusers"}),
+    "application": frozenset({"office365", "microsoftadminportals"}),
+    "named_location": frozenset({"alltrusted"}),
+}
+
+
 def _resolve_reference(
     reference_type: str,
     reference_id: str,
@@ -1016,7 +1041,8 @@ def _resolve_reference(
         if app_alt is not None:
             record = app_alt
     if record is None:
-        return None, "unresolved"
+        built_in = reference_id.lower() in _BUILT_IN_REFERENCES.get(reference_type, frozenset())
+        return None, "built_in" if built_in else "unresolved"
     return record, "resolved"
 
 
@@ -1156,7 +1182,12 @@ def _build_conditional_access_graph(
         },
     }
 
+    strength_evidence = Evidence(EVIDENCE_COLLECTED, tuple(auth_strengths)) if auth_strengths else Evidence()
     mfa_stats = _normalize_mfa_registration(values(auth_methods_payload, "userRegistrationDetails"))
+    member_reads = [
+        item for item in values(identity_payload, "roleAssignableGroupMembers")
+        if item.get("groupId") and isinstance(item.get("members"), list)
+    ]
     accounts = break_glass.resolve_accounts(
         break_glass_accounts,
         users=users,
@@ -1165,11 +1196,7 @@ def _build_conditional_access_graph(
         role_definitions=role_definitions,
         admin_rows=admin_rows,
         membership_edges=membership_edges,
-        read_member_groups={
-            str(item["groupId"])
-            for item in values(identity_payload, "roleAssignableGroupMembers")
-            if item.get("groupId") and isinstance(item.get("members"), list)
-        },
+        read_member_groups={str(item["groupId"]) for item in member_reads},
     )
     # Accounts the breach rule accepts as excluded: the operator's list, or without one the accounts whose name says
     # break-glass. An account inferred from the Global Administrator role is not exempt, nor is the role: excluding one
@@ -1179,6 +1206,16 @@ def _build_conditional_access_graph(
         if accounts.source == break_glass.SOURCE_OPERATOR
         else break_glass.resolve_accounts((), users=users, groups=groups, role_assignments=[], role_definitions=[])
     ).ids
+    # A group is exempt too when its members were read and every one of them is an exempt account.
+    exempt_from_breach_rule = exempt_from_breach_rule | {
+        str(item["groupId"]).lower()
+        for item in member_reads
+        if item["members"]
+        and all(
+            isinstance(member, dict) and str(member.get("id") or "").lower() in exempt_from_breach_rule
+            for member in item["members"]
+        )
+    }
     break_glass_flagged: list[dict[str, Any]] = []
     break_glass_unverified: list[dict[str, Any]] = []
     break_glass_in_scope = 0
@@ -1211,7 +1248,6 @@ def _build_conditional_access_graph(
 
         built_in_controls = _to_str_list(grant.get("builtInControls") if isinstance(grant, dict) else grant.get("builtInControls"))
         built_in_controls = [str(item).lower() for item in built_in_controls]
-        requires_mfa = "mfa" in built_in_controls
 
         for user_id in included_users:
             record, status = _resolve_reference("user", user_id, indices)
@@ -1238,7 +1274,7 @@ def _build_conditional_access_graph(
                         "direction": "include",
                         "target_type": "user",
                         "target_id": user_id,
-                        "resolution": "unresolved",
+                        "resolution": status,
                     }
                 )
 
@@ -1267,7 +1303,7 @@ def _build_conditional_access_graph(
                         "direction": "exclude",
                         "target_type": "user",
                         "target_id": user_id,
-                        "resolution": "unresolved",
+                        "resolution": status,
                     }
                 )
 
@@ -1330,7 +1366,7 @@ def _build_conditional_access_graph(
                     "direction": direction,
                     "target_type": "application",
                     "target_id": app_id,
-                    "resolution": "unresolved",
+                    "resolution": status,
                 }
             )
 
@@ -1357,7 +1393,7 @@ def _build_conditional_access_graph(
                     "direction": direction,
                     "target_type": "named_location",
                     "target_id": loc_id,
-                    "resolution": "unresolved",
+                    "resolution": status,
                 }
             )
 
@@ -1395,6 +1431,11 @@ def _build_conditional_access_graph(
         relationship_records = unique_relationship_records
 
         targeting = policy_targeting(policy)
+        requires_mfa: bool | None = "mfa" in built_in_controls
+        strength = targeting["grant"]["authentication_strength"]
+        if strength and not requires_mfa:
+            # Null when the run cannot tell which methods the strength accepts.
+            requires_mfa = {"mfa": True, "weak": False}.get(_strength_class(strength, strength_evidence))
         assessment = break_glass.assess_policy(targeting, policy_state.lower(), accounts)
         # Breach sweep: who the policy excludes and which of those are not emergency-access accounts, by object id.
         exclusion_ids = {
@@ -1404,10 +1445,12 @@ def _build_conditional_access_graph(
         }
         # A guest or external user scope has no object id, so its guest types stand for it.
         guest_scope = targeting.get("exclude_guests_or_external_users")
-        excluded_guests = (guest_scope.get("types") or ["GuestsOrExternalUsers"]) if guest_scope else []
+        excluded_guests = [
+            value for value in guest_scope.get("types") or [ALL_GUESTS] if value.lower() != "none"
+        ] if guest_scope else []
         non_break_glass_exclusions = sorted(
             [value for values_ in exclusion_ids.values() for value in values_ if value.lower() not in exempt_from_breach_rule]
-            + list(excluded_guests)
+            + excluded_guests
         )
         missing_break_glass = bool(assessment["missing"])
         if assessment["in_scope"]:
@@ -1455,6 +1498,7 @@ def _build_conditional_access_graph(
                 policy_id,
                 display_name=policy.get("displayName"),
                 state=policy_state,
+                created_date_time=policy.get("createdDateTime"),
                 modified_date_time=policy.get("modifiedDateTime"),
                 excluded_principals=exclusion_ids,
                 non_break_glass_exclusions=non_break_glass_exclusions,
@@ -1520,6 +1564,12 @@ def _build_conditional_access_graph(
             account_source=accounts.source,
             account_count=len(accounts.ids),
             accounts=accounts.labels,
+            # The accounts the operator listed, with the members the run read of the groups they listed.
+            operator_account_ids=(
+                sorted({*accounts.ids, *(member for item in accounts.ids for member in accounts.group_members.get(item, ()))})
+                if accounts.source == break_glass.SOURCE_OPERATOR
+                else None
+            ),
             unresolved_accounts=accounts.unresolved,
             unresolved_account_details=accounts.unresolved_detail,
             unverified_accounts=accounts.unverified,
@@ -2118,8 +2168,8 @@ def _update_profiles_gap(
 
 
 def _dns_presence(item: dict[str, Any], section: str) -> bool | None:
-    """Whether a DNS record section is published; ``None`` (unknown) when the resolver could not answer for the domain."""
-    if item.get("resolver_error"):
+    """Whether a DNS record section is published; ``None`` (unknown) when the resolver could not answer for it."""
+    if section in unresolved_sections(item):
         return None
     return bool((item.get(section) or {}).get("present"))
 
@@ -2140,7 +2190,7 @@ def _readable_dns_posture(item: dict[str, Any]) -> dict[str, Any]:
     )
     if not unreadable:
         return item
-    kept = {key: value for key, value in item.items() if key not in _DNS_RECORD_SECTIONS}
+    kept = {key: value for key, value in item.items() if key not in (*_DNS_RECORD_SECTIONS, "unresolved_records")}
     return {**kept, "resolver_error": item.get("resolver_error") or DNS_EVIDENCE_UNREADABLE}
 
 
@@ -2149,10 +2199,16 @@ def _dmarc_present(item: dict[str, Any]) -> bool | None:
     DMARC section is unreadable (``None``), never coerced. No section at all, or an unanswered resolver, is as for the
     other record sections."""
     section = item.get("dmarc")
-    if section is None or item.get("resolver_error"):
+    if section is None or "dmarc" in unresolved_sections(item):
         return _dns_presence(item, "dmarc")
     present = section.get("present") if isinstance(section, dict) else None
     return present if isinstance(present, bool) else None
+
+
+def _dmarc_rua_count(item: dict[str, Any]) -> int | None:
+    """How many aggregate report addresses a published DMARC record lists; ``None`` when that was not read."""
+    addresses = (item.get("dmarc") or {}).get("aggregate_addresses")
+    return len(addresses) if _dmarc_present(item) is True and isinstance(addresses, list) else None
 
 
 def build_normalized_snapshot(
@@ -2461,6 +2517,7 @@ def build_normalized_snapshot(
     sharepoint_site_posture_objects: list[dict[str, Any]] = []
     sharepoint_permission_edges: list[dict[str, Any]] = []
     sharepoint_sharing_findings: list[dict[str, Any]] = []
+    # Filled only in a bundle from a version that read site permissions; a current run leaves the section empty.
     for item in _values(collector_payloads.get("sharepoint_access", {}), "sitePermissionsBySite"):
         site_id = str(item.get("siteId") or "")
         site_name = item.get("siteName")
@@ -2691,6 +2748,10 @@ def build_normalized_snapshot(
                     redirect_message_to=_to_str_list(item.get("RedirectMessageTo")),
                     blind_copy_to=_to_str_list(item.get("BlindCopyTo")),
                     copy_to=_to_str_list(item.get("CopyTo")),
+                    add_to_recipients=_to_str_list(item.get("AddToRecipients")),
+                    recipient_actions_read=(
+                        exchange_protection.recipient_actions_read(item) if source_name == "transportRules" else None
+                    ),
                     state=scalar(item.get("State")),
                     priority=scalar(item.get("Priority")),
                     mode=scalar(item.get("Mode")),
@@ -2742,6 +2803,8 @@ def build_normalized_snapshot(
                     directory_scope_id=item.get("directoryScopeId"),
                     member_type=item.get("memberType"),
                     assignment_type=item.get("assignmentType"),
+                    expiration_type=_schedule_expiration(item).get("type"),
+                    end_date_time=_schedule_expiration(item).get("endDateTime"),
                 )
             )
     # PIM role policies of the directory roles. A rule id repeats across policies, so a rule is keyed by its policy too.
@@ -2807,6 +2870,7 @@ def build_normalized_snapshot(
             policy_assignments=policy_assignment_rows,
             policy_rules=policy_rule_rows,
             assignment_instances=assignment_instances,
+            role_assignments=role_assignments,
         )
     intune_assignment_objects: list[dict[str, Any]] = []
     # One row per policy the assignment read returned, with how many assignments it has. A policy with
@@ -2862,6 +2926,7 @@ def build_normalized_snapshot(
                     "allowed_domains_state": allowed_state,
                     "allowed_domain_count": allowed_count if allowed_state != external_sharing.FEDERATION_UNKNOWN else None,
                     "blocked_domain_count": external_sharing.federation_block_count(item.get("BlockedDomains")),
+                    "customize_federation": item.get("CustomizeFederation"),
                 }
             teams_policy_objects.append(
                 _record(
@@ -2945,11 +3010,17 @@ def build_normalized_snapshot(
         )
         for item in _values(collector_payloads.get("reports_usage", {}), "reportSettings")
     ]
+
+    def _policy_rows(section: dict[str, Any], source_name: str) -> list[dict[str, Any]]:
+        """Rows of a policy read that returns a list or one object. A failed read leaves only its error: no object."""
+        if sources.is_endpoint(value := section.get(source_name)):
+            return _values(section, source_name)
+        return [value] if isinstance(value, dict) and value and not value.get("error") else []
+
     external_identity_objects: list[dict[str, Any]] = []
     for source_name in ("crossTenantAccessPolicy", "authorizationPolicy", "authenticationFlowsPolicy"):
         section = collector_payloads.get("external_identity", {})
-        value = section.get(source_name)
-        rows = _values(section, source_name) if sources.is_endpoint(value) else [value] if isinstance(value, dict) else []
+        rows = _policy_rows(section, source_name)
         for item in rows:
             object_id = str(item.get("id") or item.get("displayName") or source_name)
             external_identity_objects.append(
@@ -2965,8 +3036,7 @@ def build_normalized_snapshot(
     consent_policy_objects: list[dict[str, Any]] = []
     for source_name in ("adminConsentRequestPolicy", "permissionGrantPolicies", "authorizationPolicy"):
         section = collector_payloads.get("consent_policy", {})
-        value = section.get(source_name)
-        rows = _values(section, source_name) if sources.is_endpoint(value) else [value] if isinstance(value, dict) else []
+        rows = _policy_rows(section, source_name)
         for item in rows:
             object_id = str(item.get("id") or item.get("displayName") or source_name)
             consent_policy_objects.append(
@@ -3032,11 +3102,19 @@ def build_normalized_snapshot(
                     )
                 )
     sharepoint_tenant_settings: list[dict[str, Any]] = []
-    for collector_name in ("onedrive_posture", "sharepoint_access"):
+    for collector_name, settings_name in (
+        ("onedrive_posture", "sharePointSettings"),
+        ("sharepoint_access", "sharePointSettings"),
+        # The opt-in SharePoint admin read carries the OneDrive level, the default link and the Anyone link settings.
+        (external_sharing.ADMIN_COLLECTOR, "tenantSettings"),
+    ):
         settings_payload = collector_payloads.get(collector_name)
-        if not isinstance(settings_payload, dict) or "sharePointSettings" not in settings_payload:
+        if not isinstance(settings_payload, dict) or settings_name not in settings_payload:
             continue
-        settings_evidence = sources.endpoint_evidence(settings_payload, "sharePointSettings", singleton=True)
+        settings_evidence = sources.endpoint_evidence(settings_payload, settings_name, singleton=True)
+        if collector_name == external_sharing.ADMIN_COLLECTOR and settings_evidence.state != EVIDENCE_COLLECTED:
+            # Opt-in: a skipped or refused read stands in the coverage, and the Graph reads still answer.
+            continue
         settings_fields = (
             external_sharing.tenant_settings_fields(settings_evidence.rows[0])
             if settings_evidence.state == EVIDENCE_COLLECTED and settings_evidence.rows
@@ -3045,10 +3123,10 @@ def build_normalized_snapshot(
         sharepoint_tenant_settings.append(
             _record(
                 external_sharing.KIND,
-                f"{collector_name}.sharePointSettings",
+                f"{collector_name}.{settings_name}",
                 collector_name,
                 collector=collector_name,
-                source_name="sharePointSettings",
+                source_name=settings_name,
                 read_state=settings_evidence.state,
                 **settings_fields,
             )
@@ -3127,6 +3205,7 @@ def build_normalized_snapshot(
             b2b_collaboration_inbound_access=item.get("b2b_collaboration_inbound_access"),
             b2b_direct_connect_outbound_access=item.get("b2b_direct_connect_outbound_access"),
             b2b_direct_connect_inbound_access=item.get("b2b_direct_connect_inbound_access"),
+            **{f"{key}_scope": item.get(f"{key}_scope") for key in _CROSS_TENANT_ACCESS_KEYS},
             inbound_trust_mfa_accepted=item.get("inbound_trust_mfa_accepted"),
             inbound_trust_compliant_device_accepted=item.get("inbound_trust_compliant_device_accepted"),
             inbound_trust_hybrid_aad_joined_accepted=item.get("inbound_trust_hybrid_aad_joined_accepted"),
@@ -3150,6 +3229,9 @@ def build_normalized_snapshot(
                 value = cross_tenant_default.get(key)
                 inherited.append(key)
             effective[key] = value
+            if key in _CROSS_TENANT_ACCESS_KEYS:
+                source = cross_tenant_default if key in inherited else item
+                effective[f"{key}_scope"] = source.get(f"{key}_scope")
         cross_tenant_partner_objects.append(
             _record(
                 "cross_tenant_partner",
@@ -3176,8 +3258,15 @@ def build_normalized_snapshot(
             display_name=_scalar_or_none(item.get("display_name")),
             is_enabled=_present_flag(item.get("is_enabled")),
             sequence=_scalar_or_none(item.get("sequence")),
-            forwards_externally=bool(item.get("forwards_externally")),
-            forwards_internally=bool(item.get("forwards_internally")),
+            # A recipient the run could not judge is unknown, never "does not forward" and never external.
+            forwards_externally=(
+                None if item.get("forwards_externally_state") == "unknown" else bool(item.get("forwards_externally"))
+            ),
+            forwards_internally=(
+                None if "forwards_externally_state" in item and item.get("forwards_internally") is None
+                else bool(item.get("forwards_internally"))
+            ),
+            forwards_externally_state="unknown" if item.get("forwards_externally_state") == "unknown" else None,
             external_recipients=_text_list(item.get("external_recipients")),
             internal_recipients=_text_list(item.get("internal_recipients")),
             move_to_folder=_scalar_or_none(item.get("move_to_folder")),
@@ -3185,6 +3274,7 @@ def build_normalized_snapshot(
             # An unresolved move target is unknown, never false (R006): the field is left out and the state named.
             hide_from_user=None if item.get("hide_from_user_state") == "unknown" else bool(item.get("hide_from_user")),
             hide_from_user_state="unknown" if item.get("hide_from_user_state") == "unknown" else None,
+            limited_to_named_senders=True if item.get("limited_to_named_senders") is True else None,
             suppresses_security_sender=(
                 item[SECURITY_SENDER_SUPPRESSED] if type(item.get(SECURITY_SENDER_SUPPRESSED)) is bool else None
             ),
@@ -3269,25 +3359,31 @@ def build_normalized_snapshot(
             authentication_type=item.get("authentication_type") or item.get("authenticationType"),
             is_default=item.get("isDefault"),
             resolver_error=item.get("resolver_error"),
+            unresolved_records=sorted(unresolved_sections(item)),
             spf_present=_dns_presence(item, "spf"),
             spf_all_qualifier=_scalar_or_none((item.get("spf") or {}).get("all_qualifier")),
             spf_mechanisms=(item.get("spf") or {}).get("mechanisms"),
+            spf_all_missing=spf_without_all(item.get("spf")),
             spf_multiple_records=bool((item.get("spf") or {}).get("multiple_records")),
             dmarc_present=_dmarc_present(item),
             dmarc_multiple_records=bool((item.get("dmarc") or {}).get("multiple_records")) or None,
             dmarc_record_count=_scalar_or_none((item.get("dmarc") or {}).get("record_count")),
+            dmarc_inherited=True if (item.get("dmarc") or {}).get("inherited") is True else None,
+            dmarc_policy_absent=dmarc_without_policy(item.get("dmarc")),
             dmarc_policy=_scalar_or_none((item.get("dmarc") or {}).get("policy")),
             dmarc_subdomain_policy=_scalar_or_none((item.get("dmarc") or {}).get("subdomain_policy")),
             dmarc_pct=_scalar_or_none((item.get("dmarc") or {}).get("pct")),
             dmarc_pct_partial=bool((item.get("dmarc") or {}).get("pct_partial")),
+            dmarc_rua_count=_dmarc_rua_count(item),
             dmarc_aggregate_addresses=(item.get("dmarc") or {}).get("aggregate_addresses"),
             dmarc_aggregate_invalid=(item.get("dmarc") or {}).get("aggregate_addresses_invalid") or [],
             dkim_selectors_present=(item.get("dkim") or {}).get("selectors_present") or [],
             dkim_selectors_missing=(item.get("dkim") or {}).get("selectors_missing") or [],
             dkim_selectors_unresolved=(item.get("dkim") or {}).get("selectors_unresolved") or [],
             mta_sts_dns_present=(
-                None if item.get("resolver_error") else bool((item.get("mta_sts") or {}).get("dns_present"))
+                None if "mta_sts" in unresolved_sections(item) else bool((item.get("mta_sts") or {}).get("dns_present"))
             ),
+            mta_sts_record_invalid=True if (item.get("mta_sts") or {}).get("record_invalid") is True else None,
             mta_sts_id=(item.get("mta_sts") or {}).get("id"),
             mta_sts_policy_fetch_status=((item.get("mta_sts") or {}).get("policy") or {}).get("fetch_status"),
             mta_sts_policy_mode=((item.get("mta_sts") or {}).get("policy") or {}).get("mode"),
@@ -3296,6 +3392,7 @@ def build_normalized_snapshot(
             tls_rpt_present=(
                 _dns_presence(item, "tls_rpt") if isinstance(item.get("tls_rpt"), dict) else None
             ),
+            tls_rpt_record_invalid=True if (item.get("tls_rpt") or {}).get("record_invalid") is True else None,
             tls_rpt_rua=(item.get("tls_rpt") or {}).get("rua") if isinstance(item.get("tls_rpt"), dict) else None,
             bimi_present=_dns_presence(item, "bimi"),
             bimi_logo_https=(item.get("bimi") or {}).get("logo_url_is_https"),
@@ -3919,13 +4016,9 @@ def build_ai_safe_summary(
         "contains_auth_claims": False,
         "safe_for_external_llm": True,
         "findings_count": len(findings),
+        # The rule, not the finding: an id or a title can hold a mailbox address, a user name or a domain.
         "top_findings": [
-            {
-                "id": item.get("id"),
-                "severity": item.get("severity"),
-                "category": item.get("category"),
-                "title": item.get("title"),
-            }
+            {"rule_id": item.get("rule_id"), "severity": item.get("severity"), "category": item.get("category")}
             for item in findings[:10]
         ],
     }

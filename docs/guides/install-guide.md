@@ -37,8 +37,9 @@ The Google Workspace equivalent also runs offline, on the built-in sample, and n
 auditex google run --offline
 ```
 
-It prints nothing on success and writes `outputs/google/google-workspace-run_<date>_<time>/` with `summary.md`
-and `validation.json`.
+It writes `outputs/google/google-workspace-run_<date>_<time>/` with `summary.md` and `validation.json`. Its last
+lines say whether the run is complete or partial, with the number of coverage gaps, and name the folder and the
+command that shows the report.
 
 A run can be incomplete: a partial run means some reads were blocked or skipped, and every rule that could not
 be judged from complete data is reported as `not_assessed`, never as a pass.
@@ -319,9 +320,10 @@ Every command writes below the current folder unless you pass `--out`:
 | `auditex guided-run` | `outputs/guided` |
 | `auditex probe live` | `outputs/probes` |
 
-For Microsoft 365 and Google Workspace offline replays, use a fresh run name or output folder each time.
-If a replay fails or is interrupted, keep the existing folder for review and retry with a different
-`--run-name` or `--out`.
+Use a fresh run name or output folder for each run, live or replayed: a run never writes into the folder of an
+earlier one and stops with exit status 2 instead. If a run fails or is interrupted, keep the existing folder for
+review and retry with a different `--run-name` or `--out`. Only `auditex run --resume-from <run-folder>` continues in
+an existing folder, that of a Microsoft 365 live run.
 
 A run folder from a real tenant holds personal data about its users (names, addresses, sign-in records). Keep run
 folders on an encrypted disk, in a folder only you can read, and delete them when the engagement ends; see the

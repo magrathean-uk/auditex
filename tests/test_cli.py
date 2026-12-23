@@ -8,6 +8,7 @@ from support import FAKE_CERTIFICATE_ARGS, use_fake_certificate
 
 from azure_tenant_audit import cli
 from azure_tenant_audit.collectors.base import CollectorResult
+from azure_tenant_audit.output import RunOutputExistsError
 
 # The reader app and its certificate for live runs; use_fake_certificate makes the certificate load.
 CERTIFICATE = ("--client-id", "constructed-app", *FAKE_CERTIFICATE_ARGS)
@@ -306,7 +307,9 @@ def test_live_run_does_not_trust_teams_when_every_read_is_skipped(tmp_path: Path
     assert all(row["status"] == "skipped" and row["error_class"] == "teams_token_unavailable" for row in teams_rows)
     assert next(row for row in summary["collectors"] if row["name"] == "teams_policy")["status"] == "ok"
     assert summary["overall_status"] == "ok"
-    assert gate_findings(run_dir=str(run_dir), fail_on="critical")["status"] == "pass"
+    # No Teams setting was read, so the gate does not vouch for the run unless it is told to accept a partial one.
+    assert gate_findings(run_dir=str(run_dir), fail_on="critical")["status"] == "blocked"
+    assert gate_findings(run_dir=str(run_dir), fail_on="critical", allow_partial=True)["status"] == "pass"
     assert readiness["trust_level"] == "partial"
     assert readiness["trusted_collectors"] == ["identity"]
     assert readiness["unverified_collectors"] == ["teams_policy"]
@@ -432,6 +435,11 @@ def test_resume_does_not_trust_stale_success_after_all_reads_are_skipped(tmp_pat
     assert readiness["trust_level"] == "setup_only"
     assert readiness["unverified_collectors"] == ["identity"]
     assert [row["status"] for row in coverage] == ["skipped"]
+    # Without --resume-from, a used run name would mix this run's evidence with the earlier run's.
+    before = (run_dir / "summary.json").read_bytes()
+    with pytest.raises(RunOutputExistsError):
+        cli.run_live(cli.build_parser().parse_args(argv))
+    assert (run_dir / "summary.json").read_bytes() == before
 
 
 def test_run_live_app_mode_uses_client_token_claims(tmp_path: Path, monkeypatch) -> None:
@@ -895,6 +903,7 @@ def test_run_live_resume_skips_completed_collectors(tmp_path: Path, monkeypatch)
         json.dumps(
             {
                 "run_id": "resume-run",
+                "tenant_id": "t-123",
                 "collectors": {
                     "identity": {
                         "status": "ok",
@@ -1166,7 +1175,7 @@ def test_run_live_dns_accepted_domain_handoff(tmp_path: Path, monkeypatch, resum
             {"name": "exchange_policy", "status": "ok", "item_count": 1, "message": "ok"}
         ]}))
         (run_dir / "checkpoints/checkpoint-state.json").write_text(json.dumps({
-            "run_id": "handoff", "collectors": {"exchange_policy": {
+            "run_id": "handoff", "tenant_id": "tenant-id", "collectors": {"exchange_policy": {
                 "status": "ok", "item_count": 1, "message": "ok",
             }},
         }))

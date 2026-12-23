@@ -479,6 +479,8 @@ def _teams_sample(sections: dict[str, Any]) -> dict[str, Any]:
         if section == "federation_configuration":
             rows = [{**r, "AllowedDomains": "AllowAllKnownDomains" if r.get("AllowedDomains") == [] else r.get("AllowedDomains")}
                     if "AllowedDomains" in r else dict(r) for r in rows]
+            # A run also reads whether user policies may replace the organisation-wide list; the model has none.
+            rows = [{"CustomizeFederation": False, **r} for r in rows]
         if section == "tenant_app_settings" and rows == [CERTIFICATE_AUTH_MARKER]:
             payload[operation] = dict(CERTIFICATE_SKIP)  # an app-only certificate run cannot read the org-wide app settings
             continue

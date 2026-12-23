@@ -52,6 +52,17 @@ ROLE_IDS = {
     "Conditional Access Administrator": "b1be1c3e-b65d-4f19-8427-f6fa0d97feb9",  # gitleaks:allow (a published role template id)
 }
 _ADMIN_ROLES = tuple(ROLE_IDS)
+# The eight highly privileged roles of the baseline; a test compares them with the engine's list.
+BASELINE_ROLE_IDS = {
+    "Global Administrator": "62e90394-69f5-4237-9190-012177145e10",
+    "Privileged Role Administrator": "e8611ab8-c189-46e8-94e1-60213ab1f814",
+    "User Administrator": "fe930be7-5e62-47db-91af-98c3a49a38b1",
+    "SharePoint Administrator": "f28a1f50-f6e7-4571-818b-6a12f2af6b6c",
+    "Exchange Administrator": "29232cdf-9323-42fd-ade2-1d097af3e4de",
+    "Hybrid Identity Administrator": "8ac3fc64-6eca-42ea-9e69-59f4c7b60eb2",
+    "Application Administrator": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+    "Cloud Application Administrator": "158c047a-c907-4556-b7ef-446551a6b5f7",
+}
 _FIRST = ("Amelia", "Bram", "Chiara", "Declan", "Elodie", "Farid", "Greta", "Hugo", "Isla", "Jonas", "Kira", "Leon")
 _LAST = ("Ashby", "Brennan", "Castell", "Dunmore", "Everard", "Fairley", "Garrick", "Holloway", "Ingram", "Jessop")
 _PLANS = (("AAD_PREMIUM_P2", "eec0eb4f-6444-4f95-aba0-50c24d67f998"), ("AAD_PREMIUM", "41781fb2-bc02-4b7c-bd55-b576c07bb09d"),
@@ -670,6 +681,31 @@ def export_fragment(sections: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def baseline_roles(sections: dict[str, Any]) -> dict[str, Any]:
+    """The sections with the eight highly privileged roles alone, each with a row, as ScubaGear's exporter writes them.
+
+    A real export never lists another administrator role, and a real tenant always defines all eight, so both views of a
+    tenant are compared on this form.
+    """
+    ids = BASELINE_ROLE_IDS
+    out = copy.deepcopy(sections)
+    users = out.get("privileged_users")
+    if isinstance(users, dict):
+        for key, entry in list(users.items()):
+            if isinstance(entry, dict) and isinstance(entry.get("roles"), list):
+                entry["roles"] = [role for role in entry["roles"] if role in ids]
+                if not entry["roles"]:
+                    del users[key]
+    roles = out.get("privileged_roles")
+    if isinstance(roles, list) and roles and all(isinstance(row, dict) for row in roles):
+        rows = [{**row, "RoleTemplateId": ids[row["DisplayName"]]} for row in roles if row.get("DisplayName") in ids]
+        present = {row["DisplayName"] for row in rows}
+        out["privileged_roles"] = rows + [
+            {"Assignments": [], "DisplayName": name, "RoleTemplateId": role_id, "Rules": _rules(name, 180)}
+            for name, role_id in ids.items() if name not in present]
+    return out
+
+
 def _role_name_ids(sections: dict[str, Any]) -> dict[str, str]:
     """Role name to definition id for every role either section names; a row's own template id wins."""
     ids: dict[str, str] = {}
@@ -762,6 +798,8 @@ def _governance_part(sections: dict[str, Any], tenant: str, names: dict[str, str
             instances.append(item)
         for rule in row.get("Rules") or []:
             graph = _lower_first(rule, frozenset({"Id", "RuleSource", "RuleSourceType"}))
+            if str(rule.get("Id")).startswith("Notification_"):
+                graph.setdefault("notificationLevel", "All")  # Graph always returns the level; the model leaves it out
             rules.append({"policyId": policy, "id": rule.get("Id"), "@odata.type": "#microsoft.graph.unifiedRoleManagementPolicyRule",
                           **graph})
     fanout = {"fanout_scope": "directory_role_policies", "fanout_limit": 250, "input_record_count": len(roles),

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
@@ -102,7 +103,7 @@ def build_setup_guide(
     subject: str = "admin@example.com",
     service_account_key: str = "/path/to/service-account.json",
     oauth_client: str = "/path/to/oauth-client.json",
-    token_cache: str = ".secrets/google-token.json",
+    token_cache: str | None = None,
     auditor_profile: str = "global-reader",
     plane: str = "full",
     config_path: str | Path = "configs/collector-definitions.json",
@@ -155,10 +156,13 @@ def build_google_setup_guide(
     subject: str = "admin@example.com",
     service_account_key: str = "/path/to/service-account.json",
     oauth_client: str = "/path/to/oauth-client.json",
-    token_cache: str = ".secrets/google-token.json",
+    token_cache: str | None = None,
 ) -> dict[str, Any]:
     from .google_workspace.collectors import PRESETS, REGISTRY
 
+    if not token_cache:
+        # One file for each customer: a sign-in kept for one must never be offered to a run for another.
+        token_cache = f".secrets/google-token-{re.sub(r'[^A-Za-z0-9.-]+', '-', domain)}.json"
     selected = _select_google_collectors(
         registry=REGISTRY,
         presets=PRESETS,
@@ -213,7 +217,7 @@ def build_google_setup_guide(
     oauth_steps = [
         "Create an OAuth desktop client in Google Cloud.",
         "Configure the OAuth consent screen for the listed scopes.",
-        "Run doctor/probe with --auth oauth and a local token cache.",
+        "Run doctor/probe with --auth oauth and a local token cache, one --token-cache file for each customer.",
         "Treat OAuth results as partial when domain-wide admin surfaces are blocked.",
     ]
 
@@ -605,14 +609,14 @@ def _select_google_collectors(
     exclude: str | list[str] | None,
 ) -> list[str]:
     explicit = _split_values(collectors)
-    excluded = set(_split_values(exclude))
+    excluded = _split_values(exclude)
     if explicit:
         base = explicit
     else:
         if collector_preset not in presets:
             raise ValueError(f"Unknown Google collector preset '{collector_preset}'.")
         base = list(presets[collector_preset])
-    unknown = [name for name in base if name not in registry]
+    unknown = [name for name in dict.fromkeys([*base, *excluded]) if name not in registry]
     if unknown:
         raise ValueError(f"Unknown Google collector(s): {', '.join(unknown)}")
     selected = [name for name in base if name not in excluded]

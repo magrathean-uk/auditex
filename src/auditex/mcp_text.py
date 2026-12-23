@@ -252,7 +252,9 @@ TENANT_TEXT_PATHS: dict[str, tuple[str, ...]] = {
         *("/coverage_gaps/*" + path for path in _PAIR), *("/coverage_gaps/*/check" + path for path in _CHECK),
         *("/coverage_gaps/*/assessments/*" + path for path in _SUPPORT), "/assessments/*/source_version",
     ),
-    "auditex_enterprise_handoff": ("/reviewer_summary/prove_this/*/finding_id", "/reviewer_summary/prove_this/*/record_key"),
+    "auditex_enterprise_handoff": (
+        "/reviewer_summary/prove_this/*/finding_id", "/reviewer_summary/prove_this/*/title", "/reviewer_summary/prove_this/*/record_key",
+    ),
     "auditex_normalize_external_assessment": (*("/checks/*" + path for path in _CHECK), "/source_version"),
     "auditex_notify_preview": ("/payload/action_plan/*/id", "/payload/action_plan/*/title"),
     "auditex_proof_table": (

@@ -4,7 +4,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Check SUPPORT.md first. Follow SECURITY.md for vulnerabilities.
+        Check [SUPPORT.md](https://github.com/magrathean-uk/auditex/blob/main/.github/SUPPORT.md) first. Follow the [security policy](https://github.com/magrathean-uk/auditex/security/policy) for vulnerabilities.
         Do not post credentials, tenant evidence, or customer reports.
   - type: textarea
     id: environment

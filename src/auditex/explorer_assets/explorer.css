@@ -434,7 +434,13 @@ select.input option { color: var(--text); background: var(--surface); }
 /* Live region helper */
 .ax-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
+/* The page is redrawn in the light theme before print rules apply; a colour still in transition outranks them. */
+#ax-root.ax-printing, #ax-root.ax-printing * { transition: none !important; }
+
 @media print {
+  #ax-root, #ax-root * { transition: none !important; }
+  /* Marks drawn only by a fill: browsers leave backgrounds off the paper unless they are asked to keep them. */
+  .ax-area-row .bar, .ax-sw, .ax-meter-bar span, .ax-scale-bands .mark, .ax-pair .a, .ax-ss-bar span, .ax-signals span, .ax-stack span, .bars i { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   [data-noprint] { display: none !important; }
   #ax-root, html, body { background: var(--bg) !important; color: var(--text) !important; }
   .ax-header { background: var(--bg) !important; color: var(--text) !important; border-bottom: 1px solid var(--text); }

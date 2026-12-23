@@ -58,16 +58,16 @@
       "MS.SHAREPOINT.1.2v1:value_compliant": 70,
       "MS.SHAREPOINT.1.2v1:value_noncompliant": 11,
       "MS.SHAREPOINT.1.2v1:value_outside_set": 2,
-      "MS.SHAREPOINT.1.3v1:closed_gate": 54,
-      "MS.SHAREPOINT.1.3v1:field_absent": 5,
+      "MS.SHAREPOINT.1.3v1:closed_gate": 31,
+      "MS.SHAREPOINT.1.3v1:field_absent": 8,
       "MS.SHAREPOINT.1.3v1:field_unusable": 3,
       "MS.SHAREPOINT.1.3v1:section_not_collected": 2,
       "MS.SHAREPOINT.1.3v1:slider_unusable": 15,
       "MS.SHAREPOINT.1.3v1:spo_empty": 2,
       "MS.SHAREPOINT.1.3v1:spo_not_singleton": 2,
       "MS.SHAREPOINT.1.3v1:spo_shape_unusable": 5,
-      "MS.SHAREPOINT.1.3v1:value_compliant": 8,
-      "MS.SHAREPOINT.1.3v1:value_noncompliant": 38,
+      "MS.SHAREPOINT.1.3v1:value_compliant": 11,
+      "MS.SHAREPOINT.1.3v1:value_noncompliant": 55,
       "MS.SHAREPOINT.1.3v1:value_outside_set": 3,
       "MS.SHAREPOINT.2.1v1:field_absent": 2,
       "MS.SHAREPOINT.2.1v1:field_unusable": 6,
@@ -142,14 +142,14 @@
       "pack-validation": 237
     },
     "by_verdict": {
-      "met": 492,
-      "not_applicable": 129,
-      "not_assessed": 346,
-      "not_met": 241
+      "met": 495,
+      "not_applicable": 106,
+      "not_assessed": 349,
+      "not_met": 258
     },
     "rows": 1208,
     "selection": "constructed and training-pack train/validation (licensed twins included); held-out test split and pilot rows (sealed AAD v2.1 freeze included) excluded",
-    "sha256": "76f6a652f68f2313524c4d72f67ba97e22d04df5573f77fff3ae3e3f03cd5511",
+    "sha256": "d40fed7ab36fa5d701d59a1184026c9abfe004e9e0db3c80f4c9f6913832dfdb",
     "source_sha256": "53b3175dba022cbe968d44b4245dd3518a381013a20c7c97610dcc46a2c52c28",
     "spec_version": "v3.9.1"
   }

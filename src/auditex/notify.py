@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import bisect
 import hashlib
 import json
 import os
 import re
 import smtplib
 import ssl
+from collections.abc import Callable
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
@@ -144,6 +146,32 @@ def _accepted(response: Any) -> bool:
     return response.status_code < 300
 
 
+def _reply_object(response: Any) -> dict[str, Any]:
+    """The JSON object of an accepted reply, or an empty one: a page from something other than the service has none."""
+    if not _accepted(response):
+        return {}
+    try:
+        data = response.json()
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _reply_number(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def _ticket_outcome(response: Any, reference: Any, done: str) -> dict[str, Any]:
+    """The status of a ticket send: ``done`` only when the reply names what was created, so that a sign-in page or a
+    gateway that answers 200 is never reported as a ticket."""
+    if reference is not None:
+        return {"status": done}
+    if not _accepted(response):
+        return {"status": "failed"}
+    return {"status": "failed",
+            "reason": "the reply does not name a created ticket or comment; check the service before sending again"}
+
+
 def _address_problem(sink: str, env_name: str, url: str, payload: dict[str, Any]) -> dict[str, Any] | None:
     """The blocked result for a destination that is not ``https`` or holds a login, which would not be sent, or None.
     The address itself is never repeated."""
@@ -218,6 +246,7 @@ WEBHOOK_ENV = {
     "teams": "AUDITEX_TEAMS_WEBHOOK_URL",
     "slack": "AUDITEX_SLACK_WEBHOOK_URL",
 }
+SINKS = (*WEBHOOK_ENV, "smtp", "jira", "github")
 
 
 def _relative_source(path: Path, run_path: Path) -> str:
@@ -237,13 +266,17 @@ def _build_payload(run_dir: str | Path) -> dict[str, Any]:
     action_plan_path, _ = bundle.action_plan()
     _, live_readiness_raw = bundle.live_readiness()
     live_readiness = dict(live_readiness_raw) if isinstance(live_readiness_raw, dict) else {}
-    open_count = sum(1 for item in findings_rows if isinstance(item, dict) and item.get("status") == "open")
-    accepted_count = sum(1 for item in findings_rows if isinstance(item, dict) and item.get("status") == "accepted_risk")
+    # Rows are counted only when a findings source could be read. Without one the count stays None: it was not recorded.
+    counted = bundle.finding_source_state() in {"empty", "recorded"}
+    open_count = sum(1 for item in findings_rows if item.get("status") == "open") if counted else None
+    accepted_count = sum(1 for item in findings_rows if item.get("status") == "accepted_risk") if counted else None
+    row_count = len(findings_rows) if counted else None
     coverage_gaps = [
         dict(item)
         for item in (report_summary.get("coverage_gaps") or manifest.get("coverage_gaps") or [])
         if isinstance(item, dict)
     ]
+    gaps_recorded = any(isinstance(source.get("coverage_gaps"), list) for source in (report_summary, manifest))
     provider_scorecard = (
         dict(report_summary.get("provider_scorecard"))
         if isinstance(report_summary.get("provider_scorecard"), dict)
@@ -257,18 +290,25 @@ def _build_payload(run_dir: str | Path) -> dict[str, Any]:
     invalid = manifest.get("contract_status") == _INVALID_STATUS or (
         isinstance(validation, dict) and validation.get("valid") is False
     )
+    contract_issue_count = manifest.get("contract_issue_count")
+    if contract_issue_count is None and isinstance(validation, dict):
+        contract_issue_count = validation.get("issue_count")
     return {
         "run_dir": str(run_dir),
         "tenant_name": report_summary.get("tenant_name") or manifest.get("tenant_name"),
         "overall_status": _INVALID_STATUS if invalid
         else report_summary.get("overall_status") or manifest.get("overall_status"),
-        "finding_count": report_summary.get("finding_count", manifest.get("findings_count", len(findings_rows))),
-        "blocker_count": report_summary.get("blocker_count", manifest.get("blocker_count", 0)),
+        "contract_status": _INVALID_STATUS if invalid else manifest.get("contract_status"),
+        "contract_issue_count": contract_issue_count,
+        "as_of": manifest.get("as_of"),
+        "created_utc": manifest.get("created_utc"),
+        "finding_count": report_summary.get("finding_count", manifest.get("findings_count", row_count)),
+        "blocker_count": report_summary.get("blocker_count", manifest.get("blocker_count")),
         "open_count": report_summary.get("open_count", open_count),
         "accepted_count": report_summary.get("accepted_count", accepted_count),
         "provider_scorecard": provider_scorecard,
         "live_readiness": live_readiness,
-        "coverage_gap_count": len(coverage_gaps),
+        "coverage_gap_count": len(coverage_gaps) if gaps_recorded else None,
         "coverage_gaps": coverage_gaps,
         "action_plan": action_plan,
         "report_pack_path": str(report_pack_path) if report_pack_path is not None else None,
@@ -344,9 +384,8 @@ def _count_label(value: int | None) -> str:
 
 
 def _gap_count(payload: dict[str, Any]) -> int | None:
-    recorded = _recorded_count(payload, "coverage_gap_count")
-    if recorded is not None:
-        return recorded
+    if "coverage_gap_count" in payload:
+        return _recorded_count(payload, "coverage_gap_count")
     gaps = payload.get("coverage_gaps")
     return len(gaps) if isinstance(gaps, list) else None
 
@@ -372,7 +411,7 @@ def _clean(value: Any, limit: int | None = None) -> str:
 def _gap_messages(payload: dict[str, Any], limit: int = 3) -> tuple[list[str], int]:
     """Up to ``limit`` gap messages and how many more the payload lists."""
     gaps = [gap for gap in payload.get("coverage_gaps") or [] if isinstance(gap, dict)]
-    shown = [_clean(gap.get("message") or gap.get("surface") or "coverage gap") for gap in gaps[:limit]]
+    shown = [_clean(gap.get("message") or gap.get("surface") or "coverage gap", 500) for gap in gaps[:limit]]
     return shown, max(len(gaps) - limit, 0)
 
 
@@ -424,39 +463,46 @@ def _ticket_title(payload: dict[str, Any], suffix: str = "") -> str:
 
 
 def _payload_text(payload: dict[str, Any], sink: str) -> str:
+    """The text summary for a webhook or an e-mail. Every value from the run is one line and, for a webhook, literal
+    text: an app publisher or a guest chooses some of these names and must not place a link or a mention in the chat."""
+    escape = _WEBHOOK_ESCAPE.get(sink, str)
+
+    def shown(value: Any) -> str:
+        return escape(_clean(value))
+
     facts = _summary_facts(payload)
     lines = [
         *([_INVALID_NOTICE] if _run_invalid(payload) else []),
         f"Auditex {sink} notification",
-        f"Tenant: {payload.get('tenant_name') or 'unknown'}",
-        f"Status: {payload.get('overall_status') or 'unknown'}",
+        f"Tenant: {shown(payload.get('tenant_name') or 'unknown')}",
+        f"Status: {shown(payload.get('overall_status') or 'unknown')}",
         f"Coverage: {facts['coverage']}",
-        *([f"Recorded: {facts['recorded']}"] if "recorded" in facts else []),
+        *([f"Recorded: {shown(facts['recorded'])}"] if "recorded" in facts else []),
         f"Findings: {facts['findings']}",
         f"Open: {facts['open']}",
         f"Blockers: {facts['blockers']}",
     ]
     provider_scorecard = payload.get("provider_scorecard") if isinstance(payload.get("provider_scorecard"), dict) else {}
     if provider_scorecard:
-        lines.append(f"Scorecard: {provider_scorecard.get('grade') or 'unknown'} / {provider_scorecard.get('score', 0)}")
+        lines.append(f"Scorecard: {shown(provider_scorecard.get('grade') or 'unknown')} / {shown(provider_scorecard.get('score', 0))}")
     live_readiness = payload.get("live_readiness") if isinstance(payload.get("live_readiness"), dict) else {}
     if live_readiness:
-        lines.append(f"Live readiness: {live_readiness.get('trust_level') or 'unknown'}")
+        lines.append(f"Live readiness: {shown(live_readiness.get('trust_level') or 'unknown')}")
         cannot_trust = live_readiness.get("cannot_trust") or []
         if cannot_trust:
             more = f" (and {len(cannot_trust) - 5} more not listed)" if len(cannot_trust) > 5 else ""
-            lines.append("Cannot trust: " + ", ".join(str(item) for item in cannot_trust[:5]) + more)
+            lines.append("Cannot trust: " + ", ".join(shown(item) for item in cannot_trust[:5]) + more)
     coverage_gaps = payload.get("coverage_gaps") or []
     if coverage_gaps:
         lines.append(f"Coverage gaps: {_count_label(_gap_count(payload))}")
         for gap in coverage_gaps[:3]:
             if isinstance(gap, dict):
-                lines.append(f"- {gap.get('message') or gap.get('surface') or 'coverage gap'}")
+                lines.append(f"- {shown(gap.get('message') or gap.get('surface') or 'coverage gap')}")
         if len(coverage_gaps) > 3:
             lines.append(f"- and {len(coverage_gaps) - 3} more not listed here")
     action_plan = payload.get("action_plan") or []
     if action_plan:
-        lines.append(f"Top action: {action_plan[0].get('title') or action_plan[0].get('id')}")
+        lines.append(f"Top action: {shown(action_plan[0].get('title') or action_plan[0].get('id'))}")
     if payload.get("pseudonym_notice"):
         lines.append(str(payload["pseudonym_notice"]))
     return "\n".join(lines)
@@ -535,7 +581,16 @@ def _send_smtp(payload: dict[str, Any]) -> dict[str, Any]:
             "reason": "AUDITEX_SMTP_HOST and AUDITEX_SMTP_TO are required",
             "payload": payload,
         }
-    port = int(os.environ.get("AUDITEX_SMTP_PORT", "25"))
+    try:
+        port = int(os.environ.get("AUDITEX_SMTP_PORT", "25"))
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        return {
+            "status": "blocked",
+            "reason": "AUDITEX_SMTP_PORT must be a number from 1 to 65535; nothing was sent",
+            "payload": payload,
+        }
     allow_self_signed = os.environ.get("AUDITEX_SMTP_ALLOW_SELF_SIGNED", "") == "1"
     smtp_user = os.environ.get("AUDITEX_SMTP_USER")
     smtp_password = os.environ.get("AUDITEX_SMTP_PASSWORD")
@@ -570,7 +625,7 @@ def _send_smtp(payload: dict[str, Any]) -> dict[str, Any]:
             starttls_used = True
             if smtp_user and smtp_password:
                 client.login(smtp_user, smtp_password)
-            client.send_message(message)
+            refused = client.send_message(message)
     except ssl.SSLError as exc:
         return {
             "status": "failed",
@@ -581,8 +636,14 @@ def _send_smtp(payload: dict[str, Any]) -> dict[str, Any]:
                 "AUDITEX_SMTP_ALLOW_SELF_SIGNED=1 if you understand the risk."
             ),
         }
+    # smtplib raises only when every recipient is refused; otherwise it returns the refused ones.
+    partly: dict[str, Any] = {
+        "refused_recipient_count": len(refused),
+        "reason": f"the mail server refused {len(refused)} of the recipients in AUDITEX_SMTP_TO; the others were accepted",
+    } if refused else {}
     return {
-        "status": "sent",
+        "status": "partially_sent" if refused else "sent",
+        **partly,
         "sink": "smtp",
         "payload": payload,
         "starttls_used": starttls_used,
@@ -594,8 +655,8 @@ def _ticket_summary_text(payload: dict[str, Any]) -> str:
     """The short summary for a Markdown destination (GitHub): the same facts as the plain text, labels in bold."""
     facts = _summary_facts(payload)
     lead = f"**{_INVALID_NOTICE}.** " if _run_invalid(payload) else ""
-    head = f"{lead}Auditex audit for **{_markdown_escape(facts['tenant'])}**."
-    body = " ".join(f"**{label}:** {_markdown_escape(value)}." for label, value in _summary_sentences(facts))
+    head = f"{lead}Auditex audit for **{_issue_text(facts['tenant'])}**."
+    body = " ".join(f"**{label}:** {_issue_text(value)}." for label, value in _summary_sentences(facts))
     return f"{head} {body}"
 
 
@@ -607,11 +668,68 @@ def _ticket_summary_plain(payload: dict[str, Any]) -> str:
     return f"{lead}Auditex audit for {facts['tenant']}. {body}"
 
 
+# A dot before a letter can be part of a host name (``www.contoso.example``, ``contoso.example/x``).
+_HOST_DOT = re.compile(r"(?<=\w)([.\u3002\uff0e\uff61])(?=[^\W\d_])")
+
+
+def _inert_addresses(text: str) -> str:
+    """``text`` with every web address in the usual unclickable spelling (``https[:]//contoso[.]example``): a chat
+    client or a Markdown page turns a bare address into a link by itself. Permission names have the form of a host
+    name too (``.directory`` is a public domain ending), so they get the brackets as well."""
+    return _HOST_DOT.sub(r"[\1]", text.replace("://", "[:]//"))
+
+
+def _issue_text(text: str) -> str:
+    """A run value in a GitHub issue or comment: no markup, no link and no ``@name``, which would notify that account."""
+    return _markdown_escape(re.sub(r"@(?=\w)", "[@]", _inert_addresses(text)))
+
+
 _MARKDOWN_MARKS = re.compile(r"([\\`*_\[\]<>|#])")
 
 
 def _markdown_escape(text: str) -> str:
     return _MARKDOWN_MARKS.sub(r"\\\1", text)
+
+
+def _entity_escape(text: str) -> str:
+    """The three characters that open links, mentions and tags in a chat message, as Slack asks for them."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+# Teams reads both HTML and Markdown in a message text, Slack its own ``<...>`` markup.
+_WEBHOOK_ESCAPE: dict[str, Callable[[str], str]] = {
+    "teams": lambda text: _markdown_escape(_entity_escape(_inert_addresses(text))),
+    "slack": lambda text: _entity_escape(_inert_addresses(text)),
+}
+
+
+# The longest description Jira Cloud and the longest issue or comment body GitHub accept, in characters. A longer one
+# is refused whole.
+_JIRA_DESCRIPTION_LIMIT = 32_767
+_GITHUB_BODY_LIMIT = 65_536
+
+
+def _fitted_ticket(payload: dict[str, Any], limit: int, render: Callable[[str, str | None], Any]) -> Any:
+    """``render(note, payload_json)`` with as much of the payload as ``limit`` allows: all of it, else the first
+    action-plan rows, else none. ``note`` says what was left out. The length is that of the JSON on the wire, which is
+    never shorter than the text the service counts."""
+    rows = payload.get("action_plan") or []
+
+    def fits(body: Any) -> bool:
+        return len(json.dumps(body)) <= limit
+
+    def with_rows(count: int) -> Any:
+        cut = {**payload, "action_plan": rows[:count], "action_plan_rows_left_out": len(rows) - count}
+        note = f" The payload below holds {count} of {len(rows)} action-plan rows: a ticket cannot hold them all."
+        return render(note, json.dumps(cut, indent=2))
+
+    whole = render("", json.dumps(payload, indent=2))
+    if fits(whole):
+        return whole
+    # How many of the sizes 1, 2, ... still fit.
+    count = bisect.bisect_left(range(len(rows)), True, key=lambda index: not fits(with_rows(index + 1)))
+    body = with_rows(count)
+    return body if fits(body) else render(" The payload is left out: it is too long for a ticket.", None)
 
 
 def _send_jira(payload: dict[str, Any]) -> dict[str, Any]:
@@ -658,27 +776,22 @@ def _send_jira(payload: dict[str, Any]) -> dict[str, Any]:
             "fingerprint": fingerprint,
         }
 
+    def description(note: str, payload_json: str | None) -> dict[str, Any]:
+        blocks: list[dict[str, Any]] = [
+            {"type": "paragraph", "content": [{"type": "text", "text": _ticket_summary_plain(payload) + note}]}
+        ]
+        if payload_json is not None:
+            blocks.append({"type": "codeBlock", "attrs": {"language": "json"},
+                           "content": [{"type": "text", "text": payload_json}]})
+        return {"type": "doc", "version": 1, "content": blocks}
+
     body = {
         "fields": {
             "project": {"key": project_key},
             "summary": summary[:250],
             "issuetype": {"name": issue_type},
             "labels": ["auditex", dedup_label],
-            "description": {
-                "type": "doc",
-                "version": 1,
-                "content": [
-                    {
-                        "type": "paragraph",
-                        "content": [{"type": "text", "text": _ticket_summary_plain(payload)}],
-                    },
-                    {
-                        "type": "codeBlock",
-                        "attrs": {"language": "json"},
-                        "content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
-                    },
-                ],
-            },
+            "description": _fitted_ticket(payload, _JIRA_DESCRIPTION_LIMIT, description),
         }
     }
     url = f"{base_url.rstrip('/')}/rest/api/3/issue"
@@ -690,14 +803,11 @@ def _send_jira(payload: dict[str, Any]) -> dict[str, Any]:
         timeout=15,
         allow_redirects=False,
     )
-    issue_key: str | None = None
-    if _accepted(response):
-        try:
-            issue_key = response.json().get("key")
-        except (ValueError, AttributeError):
-            issue_key = None
+    issue_key = _reply_object(response).get("key")
+    if not isinstance(issue_key, str) or not _JIRA_ISSUE_KEY_RE.fullmatch(issue_key):
+        issue_key = None
     return {
-        "status": "sent" if _accepted(response) else "failed",
+        **_ticket_outcome(response, issue_key, "sent"),
         "sink": "jira",
         "payload": payload,
         "http_status": response.status_code,
@@ -786,8 +896,14 @@ def _send_github(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
     title = _ticket_title(payload, f" ({fingerprint_token})")
-    body_lines = [_ticket_summary_text(payload), "", "```json", json.dumps(payload, indent=2), "```"]
-    issue_body_text = "\n".join(body_lines)
+
+    def issue_text(note: str, payload_json: str | None) -> str:
+        lines = [_ticket_summary_text(payload) + note]
+        if payload_json is not None:
+            lines += ["", "```json", payload_json, "```"]
+        return "\n".join(lines)
+
+    issue_body_text = _fitted_ticket(payload, _GITHUB_BODY_LIMIT, issue_text)
 
     # E2 dedup: search for an existing issue whose title contains the
     # fingerprint token. If found, append a comment instead of creating
@@ -807,21 +923,11 @@ def _send_github(payload: dict[str, Any]) -> dict[str, Any]:
             allow_redirects=False,
             auth=_keep_auth,
         )
-        if _accepted(comment_response):
-            return {
-                "status": "commented",
-                "sink": "github",
-                "payload": payload,
-                "http_status": comment_response.status_code,
-                "response_text": comment_response.text,
-                "issue_number": existing_number,
-                "issue_url": existing_url,
-                "fingerprint": fingerprint,
-            }
-        # Comment failed — return a structured failure rather than fall
-        # through and create a duplicate issue.
+        # A failed comment is a structured failure rather than a fall
+        # through that creates a duplicate issue.
+        comment_id = _reply_number(_reply_object(comment_response).get("id"))
         return {
-            "status": "failed",
+            **_ticket_outcome(comment_response, comment_id, "commented"),
             "sink": "github",
             "payload": payload,
             "http_status": comment_response.status_code,
@@ -845,23 +951,16 @@ def _send_github(payload: dict[str, Any]) -> dict[str, Any]:
         allow_redirects=False,
         auth=_keep_auth,
     )
-    issue_number: int | None = None
-    issue_url: str | None = None
-    if _accepted(response):
-        try:
-            data = response.json()
-            issue_number = data.get("number")
-            issue_url = data.get("html_url")
-        except (ValueError, AttributeError):
-            issue_number = None
+    reply = _reply_object(response)
+    issue_number = _reply_number(reply.get("number"))
     return {
-        "status": "sent" if _accepted(response) else "failed",
+        **_ticket_outcome(response, issue_number, "sent"),
         "sink": "github",
         "payload": payload,
         "http_status": response.status_code,
         "response_text": response.text,
         "issue_number": issue_number,
-        "issue_url": issue_url,
+        "issue_url": reply.get("html_url") if issue_number is not None else None,
         "fingerprint": fingerprint,
         **_dedup_fields(search_failure),
     }
@@ -895,6 +994,9 @@ def send_notification(*, run_dir: str, sink: str, dry_run: bool = True) -> dict[
         envelope["payload"] = {**envelope["payload"], "pseudonym_notice": envelope["pseudonym_notice"]}
     payload = envelope["payload"]
     base = envelope
+    if sink not in SINKS:
+        return {"status": "blocked", "dry_run": dry_run,
+                "reason": f"unsupported sink; the sinks are {', '.join(SINKS)}", **base}
     if dry_run:
         return {"status": "planned", "dry_run": True, **base}
     if sink in WEBHOOK_ENV:
@@ -903,10 +1005,8 @@ def send_notification(*, run_dir: str, sink: str, dry_run: bool = True) -> dict[
         send = lambda: _send_smtp(payload)  # noqa: E731
     elif sink == "jira":
         send = lambda: _send_jira(payload)  # noqa: E731
-    elif sink == "github":
-        send = lambda: _send_github(payload)  # noqa: E731
     else:
-        return {"status": "blocked", "dry_run": False, "reason": "unsupported sink", **base}
+        send = lambda: _send_github(payload)  # noqa: E731
     try:
         result = send()
     except (requests.RequestException, OSError, smtplib.SMTPException) as exc:

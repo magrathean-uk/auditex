@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from azure_tenant_audit.bundle_integrity import BUNDLE_HASHES_PATH
 from azure_tenant_audit.run_files import read_run_file
 from azure_tenant_audit.strict_json import key_label
 
@@ -122,7 +123,21 @@ def _external_assessment(path: Path, position: int) -> dict[str, Any]:
     }
 
 
+def _matches_hash_manifest(run_dir: Path, manifest_sha256: str | None, read: dict[str, str]) -> bool:
+    """Whether the bytes that were read (path to digest) are the ones the verified hash manifest lists.
+
+    The check hashes the files a second time, so by itself it says nothing about a file that was put back in between.
+    """
+    hashes, digest = _read_json(run_dir / BUNDLE_HASHES_PATH, run_dir=run_dir)
+    listed = {row["path"]: row["sha256"] for row in hashes["artifacts"]} if digest == manifest_sha256 else {}
+    return all(listed.get(path) == value for path, value in read.items())
+
+
 def _auditex_assessment(run_dir: Path) -> dict[str, Any]:
+    from azure_tenant_audit.bundle_integrity import (
+        integrity_failed,
+        verify_bundle_hashes,
+    )
     from azure_tenant_audit.contracts import (
         ROOT_REQUIRED_ARTIFACTS,
         build_validation_report,
@@ -139,15 +154,15 @@ def _auditex_assessment(run_dir: Path) -> dict[str, Any]:
                 read_run_file(run_dir, relative)
             except FileNotFoundError:
                 raise ValueError(f"Incomplete Auditex bundle: missing {relative}") from None
-    validation, _ = _read_json(run_dir / "validation.json", run_dir=run_dir)
+    validation, validation_digest = _read_json(run_dir / "validation.json", run_dir=run_dir)
     if manifest.get("contract_status") != "valid" or validation.get("valid") is not True:
         raise ValueError("Auditex bundle must have completed, valid contract validation")
     if manifest.get("platform", "m365") != "m365":
         raise ValueError("External Microsoft assessments require a Microsoft 365 Auditex bundle")
     tenant_id = _tenant_key(manifest.get("tenant_id"))
-    summary, _ = _read_json(run_dir / "summary.json", run_dir=run_dir)
+    summary, summary_digest = _read_json(run_dir / "summary.json", run_dir=run_dir)
     _check_explicit_tenant(summary, tenant_id, "summary.json")
-    context, _ = _read_json(run_dir / "ai_context.json", run_dir=run_dir)
+    context, context_digest = _read_json(run_dir / "ai_context.json", run_dir=run_dir)
     if "run" in context:
         if not isinstance(context["run"], dict):
             raise ValueError("Invalid Auditex bundle identity metadata at ai_context.json/run")
@@ -164,8 +179,20 @@ def _auditex_assessment(run_dir: Path) -> dict[str, Any]:
         raise ValueError("Auditex manifest and recorded validation contract versions disagree")
     if not build_validation_report(run_dir=run_dir, read_only=True).get("valid"):
         raise ValueError("Auditex bundle no longer passes contract validation")
+    # Validation does not judge the control statuses, so only the hash manifest shows an edited report pack.
+    integrity = verify_bundle_hashes(run_dir)
+    if integrity_failed(integrity) or (integrity["status"] == "verified" and not _matches_hash_manifest(
+        run_dir, integrity.get("manifest_sha256"),
+        {"run-manifest.json": manifest_digest, "validation.json": validation_digest, "summary.json": summary_digest,
+         "ai_context.json": context_digest, "reports/report-pack.json": digest},
+    )):
+        raise ValueError("Auditex bundle no longer matches the hashes recorded when it was finalized (bundle-hashes.json)")
     baseline = report.get("baseline_alignment")
     limitations = []
+    if integrity["status"] == "absent":
+        limitations.append(
+            "The Auditex bundle was finalized before bundle-hashes.json existed; whether its files were changed since could not be checked."
+        )
     if baseline is None:
         frameworks = {}
         limitations.append("Auditex bundle has no baseline_alignment controls; no Auditex control comparison is available.")
@@ -225,6 +252,7 @@ def _auditex_assessment(run_dir: Path) -> dict[str, Any]:
             "identity_ref": {"artifact_path": str(manifest_path), "input_sha256": manifest_digest, "json_pointer": "/tenant_id"},
         },
         "validation_mode": "fresh_read_only",
+        "integrity": {"status": integrity["status"], "manifest_sha256": integrity.get("manifest_sha256")},
         "limitations": limitations,
         "checks": checks,
     }

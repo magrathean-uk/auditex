@@ -50,22 +50,63 @@ class _FakeClient:
         raise AssertionError(f"unexpected path: {path}")
 
 
+def _access(access: str, *applications: str, users: str = "AllUsers") -> dict[str, Any]:
+    return {
+        "usersAndGroups": {"accessType": access, "targets": [{"target": users, "targetType": "user"}]},
+        "applications": {
+            "accessType": access,
+            "targets": [{"target": item, "targetType": "application"} for item in applications or ("AllApplications",)],
+        },
+    }
+
+
+@pytest.mark.parametrize(("section", "expected"), [
+    (_access("blocked"), "blocked"),
+    (_access("allowed"), "allowed"),
+    (_access("allowed", "app-1"), "scoped"),
+    (_access("allowed", users="group-1"), "scoped"),
+    (_access("blocked", "app-1", users="group-1"), "scoped"),
+    ({**_access("allowed"), "applications": _access("blocked")["applications"]}, "blocked"),
+    ({**_access("allowed"), "applications": _access("blocked", "app-1")["applications"]}, "scoped"),
+    ({"applications": _access("allowed")["applications"]}, "unknown"),
+    ({"applications": {"accessType": "blocked"}}, "unknown"),
+    (None, None),
+])
+def test_access_is_blocked_or_allowed_only_for_everyone_and_every_application(section: Any, expected: str | None) -> None:
+    client = _FakeClient(root={}, default_policy={"b2bCollaborationInbound": section}, partners=[])
+
+    default = CrossTenantAccessCollector().run({"client": client}).payload["defaultPolicy"]["value"][0]
+
+    assert default["b2b_collaboration_inbound_access"] == expected
+    if expected == "scoped":
+        assert default["b2b_collaboration_inbound_access_scope"] == {
+            "users_and_groups": {
+                "access_type": section["usersAndGroups"]["accessType"],
+                "targets": [row["target"] for row in section["usersAndGroups"]["targets"]],
+            },
+            "applications": {
+                "access_type": section["applications"]["accessType"],
+                "targets": [row["target"] for row in section["applications"]["targets"]],
+            },
+        }
+
+
 def test_collector_returns_root_default_and_partners() -> None:
     client = _FakeClient(
         root={"displayName": "Cross Tenant Access"},
         default_policy={
             "isServiceDefault": False,
-            "b2bCollaborationOutbound": {"applications": {"accessType": "allowed", "targets": [{"target": "AllApplications"}]}},
-            "b2bCollaborationInbound": {"applications": {"accessType": "blocked"}},
-            "b2bDirectConnectOutbound": {"applications": {"accessType": "blocked"}},
+            "b2bCollaborationOutbound": _access("allowed"),
+            "b2bCollaborationInbound": _access("blocked"),
+            "b2bDirectConnectOutbound": _access("blocked"),
             "inboundTrust": {"isMfaAccepted": True, "isCompliantDeviceAccepted": False, "isHybridAzureADJoinedDeviceAccepted": False},
         },
         partners=[
             {
                 "tenantId": "11111111-1111-1111-1111-111111111111",
                 "isServiceProvider": False,
-                "b2bDirectConnectInbound": {"applications": {"accessType": "allowed", "targets": [{"target": "AllApplications"}]}},
-                "b2bDirectConnectOutbound": {"applications": {"accessType": "blocked"}},
+                "b2bDirectConnectInbound": _access("allowed"),
+                "b2bDirectConnectOutbound": _access("blocked"),
                 "inboundTrust": {"isMfaAccepted": False, "isCompliantDeviceAccepted": False, "isHybridAzureADJoinedDeviceAccepted": False},
                 "identitySynchronization": {
                     "tenantId": PARTNER,

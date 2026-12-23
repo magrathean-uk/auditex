@@ -6,8 +6,15 @@ Only closed rule/config names can enter the constant reason templates.
 """
 from __future__ import annotations
 
-from .helpers import _p2_gate
+from .helpers import _p2_gate, _role_groups
 from .record import _A, BAD_SECTION_LIST, EMPTY_SECTION, ITEM_LABEL, ITEM_VALUE, _rec
+
+CRITICAL_ONLY = ("Data unusable: an alert rule the policy reads sends critical emails only, so the evidence does not show that its "
+                 "recipients get every alert; the policy was not assessed.")
+ROLE_GROUPS_UNREAD = ("Data unavailable: a group holds a role the policy covers and the PIM for Groups settings of that group are not read, "
+                      "so the requirement is not shown for people who get the role through the group; the policy was not assessed.")
+ROLE_GROUPS_UNKNOWN = ("Data unavailable: the run could not tell whether a group holds a role the policy covers, "
+                       "and the PIM for Groups settings of such a group are not read; the policy was not assessed.")
 
 
 def _roles_cfg(sections, key):
@@ -123,7 +130,7 @@ def _priv_roles(policy_id, sp, sections):
     # rule scans
     ids = {"ga_approval": ("Approval_EndUser_Assignment",), "assignment_alert": ("Notification_Admin_Admin_Assignment", "Notification_Admin_Admin_Eligibility"),
            "ga_activation_alert": ("Notification_Admin_EndUser_Assignment",), "other_activation_alert": ("Notification_Admin_EndUser_Assignment",)}[leaf]
-    bad = unl = seen = short = 0
+    bad = unl = seen = short = critical = 0
     unusable = len(lst) - len(roles)
     for r in roles:
         dn = r.get("DisplayName")
@@ -156,6 +163,12 @@ def _priv_roles(policy_id, sp, sections):
                 n = ru.get("NotificationRecipients", "absent")
                 n = [] if n is None else n                    # null is the empty list (the Rego's Count(null)); an absent key is unusable
                 st = "unusable" if not isinstance(n, list) else ("bad" if not n else "clear")
+                # A run states the level of every alert rule (null when it was not read); an export may leave it out.
+                if st == "clear" and ru.get("NotificationLevel", "All") != "All":
+                    if ru["NotificationLevel"] == "Critical":
+                        critical += 1
+                    else:
+                        st = "unusable"
             if st == "bad":
                 if _rule_label(ru):
                     bad += 1
@@ -169,12 +182,20 @@ def _priv_roles(policy_id, sp, sections):
         return _A(policy_id, ITEM_LABEL, "Data unusable: a rule that shows the condition the policy looks for carries no source name or type; the policy was not assessed.", "role_unlabelled", [name])
     if unusable:
         return _A(policy_id, ITEM_VALUE, "Data unusable: a role or rule the policy reads lacks a usable value; the policy was not assessed.", "role_field_unusable", [name])
+    if critical:
+        return _A(policy_id, ITEM_VALUE, CRITICAL_ONLY, "role_field_unusable", [name])
     if not seen:
         return _A(policy_id, "data_unavailable_rule_absent", "Data unavailable: no role carries the rule the policy reads (for Global Administrator, no such role); the policy was not assessed.",
                   "rule_absent", [name])
     if short:
         return _A(policy_id, "data_unavailable_rule_absent", "Data unavailable: a role lacks a rule the policy reads (a missing eligibility or assignment rule, or a role with no rules), so not every part of the requirement is shown; the policy was not assessed.",
                   "rule_absent", [name])
+    # The baseline asks for the same settings on every PIM group that holds the role, and those are not read.
+    groups = _role_groups(sections)
+    if groups is None:
+        return _A(policy_id, "data_unavailable_rule_absent", ROLE_GROUPS_UNKNOWN, "rule_absent", [name])
+    if {"ga_approval": groups.ga, "ga_activation_alert": groups.ga, "other_activation_alert": groups.other}.get(leaf, groups.ga or groups.other):
+        return _A(policy_id, "data_unavailable_rule_absent", ROLE_GROUPS_UNREAD, "rule_absent", [name])
     return _rec(policy_id, "met", "no_violation_found", "Requirement met: every rule the policy reads is set as required.", "all_clear", None)
 
 

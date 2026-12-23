@@ -203,6 +203,11 @@ class AdminScope:
     # Principal id -> the roles in ``principal_roles`` it is only eligible for. A role-targeted policy applies once the
     # role is active, so these never show that a policy reaches the principal.
     eligible_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    # Principal id -> the active roles it holds only for an administrative unit or another part of the directory.
+    # Conditional Access does not apply a role-targeted policy to such an assignment.
+    scoped_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    # The same for active roles whose scope the run did not read: a policy for the role may or may not apply.
+    unknown_scope_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -690,6 +695,8 @@ class _Directory:
     def __init__(self, scope: AdminScope | None, principals: Mapping[str, frozenset[str]] | None = None) -> None:
         self._roles: dict[str, frozenset[str]] = dict(principals if principals is not None else (scope.principal_roles if scope else {}))
         self._eligible: Mapping[str, frozenset[str]] = scope.eligible_roles if scope is not None else {}
+        self._scoped: Mapping[str, frozenset[str]] = scope.scoped_roles if scope is not None else {}
+        self._unknown_scope: Mapping[str, frozenset[str]] = scope.unknown_scope_roles if scope is not None else {}
         self._holders: dict[str, set[str]] = {}
         for principal, roles in self._roles.items():
             for role in roles:
@@ -708,8 +715,12 @@ class _Directory:
         return self._roles.get(principal, frozenset())
 
     def active_roles(self, principal: str) -> frozenset[str]:
-        """The roles the principal holds now, without those it is only eligible for."""
-        return self.roles(principal) - self._eligible.get(principal, frozenset())
+        """The roles the principal holds now for the whole tenant, or at a scope the run did not read."""
+        return self.roles(principal) - self._eligible.get(principal, frozenset()) - self._scoped.get(principal, frozenset())
+
+    def unknown_scope_roles(self, principal: str) -> frozenset[str]:
+        """The active roles of the principal whose scope the run did not read."""
+        return self._unknown_scope.get(principal, frozenset())
 
     def knows_principal(self, principal: str) -> bool:
         """Whether the set lists the principal as an administrator (so its roles are known)."""
@@ -1272,8 +1283,11 @@ def _administrator_reach(targeting: Mapping[str, Any], scope: AdminScope | None)
         return None, ["not_all_administrators"]
     if scope is None or not scope.complete:
         return None, ["administrator_set_unknown"]
-    if scope.held_role_ids - include_roles or _only_eligible(include_roles, scope):
+    if scope.held_role_ids - include_roles or _only_eligible(include_roles, scope) or _only_scoped(include_roles, scope):
         return None, ["covers_only_some_administrator_roles"]
+    directory = _Directory(scope)
+    if any(not include_roles & (directory.active_roles(principal) - unknown) for principal, unknown in scope.unknown_scope_roles.items()):
+        return None, ["administrator_set_unknown"]
     return "administrator_roles", []
 
 
@@ -1283,6 +1297,20 @@ def _only_eligible(roles: Collection[str], scope: AdminScope) -> bool:
         not (scope.principal_roles.get(principal, frozenset()) - eligible) & set(roles)
         for principal, eligible in scope.eligible_roles.items()
     )
+
+
+def _only_scoped(roles: Collection[str], scope: AdminScope) -> bool:
+    """Whether an administrator holds ``roles`` actively, but only for part of the directory, so a policy for them never applies."""
+    directory = _Directory(scope)
+    return any(not directory.active_roles(principal) & set(roles) for principal in scope.scoped_roles)
+
+
+def _scoped_only_note(policies: Iterable[Mapping[str, Any]], scope: AdminScope | None) -> str:
+    if scope is None or not any("covers_only_some_administrator_roles" in policy.get("reasons", []) for policy in policies):
+        return ""
+    if not _only_scoped(scope.held_role_ids, scope):
+        return ""
+    return " A policy for a role does not apply to an administrator who holds the role only for an administrative unit."
 
 
 def _eligible_only_note(policies: Iterable[Mapping[str, Any]], scope: AdminScope | None) -> str:
@@ -1354,16 +1382,25 @@ def _principal_excluded(
 
 
 def _reaches(
-    targeting: Mapping[str, Any], principal: str, directory: _Directory, activated: frozenset[str] = frozenset()
+    targeting: Mapping[str, Any],
+    principal: str,
+    directory: _Directory,
+    activated: frozenset[str] = frozenset(),
+    *,
+    unknown_scope: bool = True,
 ) -> bool:
     """Whether a policy includes ``principal``: all users, or a role the principal holds now.
 
-    Entra applies a role-targeted policy only to an active role, so a role the principal is only eligible for does not
-    count unless the question is about the time it is ``activated``.
+    Entra applies a role-targeted policy only to an active role held for the whole tenant, so a role the principal is
+    only eligible for does not count unless the question is about the time it is ``activated``, and a role held for an
+    administrative unit never does.
     """
     if _has_all(targeting["include_users"]):
         return True
-    return bool(set(_lower(targeting["include_roles"])) & (directory.active_roles(principal) | activated))
+    active = directory.active_roles(principal)
+    if not unknown_scope:
+        active -= directory.unknown_scope_roles(principal)
+    return bool(set(_lower(targeting["include_roles"])) & (active | activated))
 
 
 def _sanctioned_people(directory: _Directory, sanctioned: Collection[str]) -> set[str]:
@@ -1397,6 +1434,9 @@ def _coverage(
         elif coverer.unverified_reason:
             maybe.append(coverer)
             reasons.append(coverer.unverified_reason)
+        elif not _reaches(coverer.targeting, principal, directory, activated, unknown_scope=False):
+            maybe.append(coverer)
+            reasons.append("administrator_set_unknown")
         else:
             return "yes", [coverer], []
     return ("maybe" if maybe else "no"), maybe, reasons
@@ -1591,17 +1631,21 @@ def _administrator_outcome(
     return VERDICT_ENFORCED, [], used, []
 
 
-def _role_catalog(coverers: Iterable[_Coverer], roles: Mapping[str, str]) -> tuple[str, list[dict[str, Any]]]:
+def _role_catalog(
+    coverers: Iterable[_Coverer], roles: Mapping[str, str]
+) -> tuple[str, list[dict[str, Any]], list[str]]:
     """Whether the policies cover every role of a benchmark's list: ``enforced``, ``not_enforced`` or ``unknown``.
 
     A role is covered when a verified policy includes it (all users, or the role itself) and does not exclude it. A
-    role no policy includes, or one every policy that reaches it excludes, is uncovered, whoever holds it today.
+    role no policy includes, or one every policy that reaches it excludes, is uncovered, whoever holds it today. The
+    last value says why the reading is ``unknown``.
     """
     coverers = list(coverers)
     uncovered: list[dict[str, Any]] = []
-    undecided = False
+    undecided: list[str] = []
     for role_id, name in roles.items():
         state, why = "no", "not_included"
+        doubts: list[str] = []
         for coverer in coverers:
             targeting = coverer.targeting
             if not (_has_all(targeting["include_users"]) or role_id in set(_lower(targeting["include_roles"]))):
@@ -1611,16 +1655,17 @@ def _role_catalog(coverers: Iterable[_Coverer], roles: Mapping[str, str]) -> tup
                 continue
             if coverer.unverified_reason:
                 state = "maybe"
+                doubts.append(coverer.unverified_reason)
                 continue
             state = "yes"
             break
         if state == "no":
             uncovered.append({"id": role_id, "name": name, "reason": why})
         elif state == "maybe":
-            undecided = True
+            undecided.extend(doubts)
     if uncovered:
-        return VERDICT_NOT_ENFORCED, uncovered
-    return (VERDICT_UNKNOWN if undecided else VERDICT_ENFORCED), []
+        return VERDICT_NOT_ENFORCED, uncovered, []
+    return (VERDICT_UNKNOWN if undecided else VERDICT_ENFORCED), [], undecided
 
 
 def evaluate_administrator_mfa(
@@ -1710,7 +1755,7 @@ def evaluate_administrator_mfa(
     )
     resistant = [policy for policy in qualifying if policy["phishing_resistant"]]
     resistant_coverers = [coverer for coverer in coverers if coverer.phishing_resistant]
-    resistant_kind, _resistant_exclusions, _resistant_relied_on, _resistant_reasons = _administrator_outcome(
+    resistant_kind, _resistant_exclusions, _resistant_relied_on, resistant_reasons = _administrator_outcome(
         resistant, resistant_coverers, admin_scope, directory, principals, **outcome_kwargs
     )
     supplementary = {id(coverer): coverer.summary for coverer in relied_on if not coverer.full_reach}
@@ -1750,6 +1795,7 @@ def evaluate_administrator_mfa(
             "administrator role, on all cloud apps."
             + _exempt_locations_note(near_miss)
             + _eligible_only_note(near_miss, admin_scope)
+            + _scoped_only_note(near_miss, admin_scope)
         )
     else:
         verdict = VERDICT_UNKNOWN
@@ -1761,6 +1807,8 @@ def evaluate_administrator_mfa(
             reason for policy in unverified for reason in policy.get("reasons", []) if reason in _ADMIN_UNVERIFIED_REASONS
         )
         reasons.extend(outcome_reasons)
+    # Why a narrower reading is unknown while the main verdict is known. An unknown main verdict has its own ``reasons``.
+    undecided: dict[str, list[str]] = {}
     if verdict == VERDICT_UNKNOWN:
         resistant_verdict = VERDICT_UNKNOWN
         catalog_verdict, catalog_uncovered = VERDICT_UNKNOWN, []
@@ -1769,10 +1817,21 @@ def evaluate_administrator_mfa(
         resistant_verdict = VERDICT_UNKNOWN if resistant_kind == VERDICT_UNKNOWN else resistant_kind or VERDICT_NOT_ENFORCED
         if defaults_enabled is True:
             # Security defaults require MFA of every administrator role, but not a phishing-resistant method.
-            catalog_verdict, catalog_uncovered = VERDICT_ENFORCED, []
+            catalog_verdict, catalog_uncovered, catalog_reasons = VERDICT_ENFORCED, [], []
         else:
-            catalog_verdict, catalog_uncovered = _role_catalog(coverers, CIS_ADMINISTRATOR_ROLES)
-        resistant_catalog_verdict, resistant_catalog_uncovered = _role_catalog(resistant_coverers, SCUBA_PRIVILEGED_ROLES)
+            catalog_verdict, catalog_uncovered, catalog_reasons = _role_catalog(coverers, CIS_ADMINISTRATOR_ROLES)
+        resistant_catalog_verdict, resistant_catalog_uncovered, resistant_catalog_reasons = _role_catalog(
+            resistant_coverers, SCUBA_PRIVILEGED_ROLES
+        )
+        undecided = {
+            field: sorted(set(why))
+            for field, why in (
+                ("phishing_resistant_verdict", resistant_reasons),
+                ("phishing_resistant_role_catalog_verdict", resistant_catalog_reasons),
+                ("role_catalog_verdict", catalog_reasons),
+            )
+            if why
+        }
 
     excluded = _common_exclusions(qualifying, directory, sanctioned=sanctioned, lookups=lookups)
     return {
@@ -1800,6 +1859,10 @@ def evaluate_administrator_mfa(
         "phishing_resistant_role_catalog_verdict": resistant_catalog_verdict,
         "phishing_resistant_role_catalog_uncovered_roles": resistant_catalog_uncovered,
         "role_catalog_scope": _ROLE_CATALOG_SCOPE,
+        "undecided_reasons": {field: _published_reasons(why) for field, why in undecided.items()},
+        "undecided_conditions": (
+            sorted(set(unread_conditions)) if any(_CONDITIONS_UNREAD in why for why in undecided.values()) else []
+        ),
         "security_defaults": defaults_view,
         "policy_collection": policy_view,
         "authentication_strength_collection": authentication_strengths.summary(),

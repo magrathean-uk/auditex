@@ -128,6 +128,7 @@ def _credentials(scopes: list[str], granted: list[str]) -> Any:
 def _cache(tmp_path: Path, scopes: list[str]) -> Path:
     info = json.loads(_credentials(scopes, scopes).to_json())
     info[google_auth.VERIFIED_SCOPES_KEY] = sorted(scopes)
+    info[google_auth.WORKSPACE_DOMAIN_KEY] = "example.com"
     path = tmp_path / "cache" / "token.json"
     path.parent.mkdir(mode=0o700, exist_ok=True)
     path.write_text(json.dumps(info), encoding="utf-8")

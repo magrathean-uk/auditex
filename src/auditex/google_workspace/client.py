@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import ssl
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Callable
@@ -140,6 +141,8 @@ _MOBILE_DEVICE_FIELDS = (
     "resourceId,deviceId,email,model,os,type,status,lastSync,"
     "deviceCompromisedStatus,encryptionStatus,devicePasswordStatus,securityPatchLevel,releaseVersion)"
 )
+# Group members: only the fields the audit reads, since a large domain has hundreds of thousands of rows.
+_MEMBER_FIELDS = "nextPageToken,members(id,email,role,type,status)"
 _CHROMEOS_DEVICE_FIELDS = (
     "nextPageToken,chromeosdevices("
     "deviceId,serialNumber,status,lastSync,annotatedUser,model,osVersion,platformVersion,bootMode,"
@@ -387,6 +390,8 @@ def policy_read_error(exc: Exception, *, surface: str = "Cloud Identity policies
     status = getattr(getattr(exc, "resp", None), "status", None) or getattr(exc, "status_code", None)
     status = status if isinstance(status, int) and not isinstance(status, bool) else None
     # Structured reasons are API codes (``badRequest``, ``SERVICE_DISABLED``); anything else is not copied.
+    # A network fault has neither a status nor a reason to be classed by again, so its class is kept.
+    network = status is None and error_class == "google_transient"
     reasons = tuple(sorted(reason for reason in _error_reasons(exc) if reason in POLICY_ERROR_REASONS))
     if is_token_refusal(message):
         text = (
@@ -397,18 +402,13 @@ def policy_read_error(exc: Exception, *, surface: str = "Cloud Identity policies
         detail = f"HTTP {status}" if status is not None else error_class
         named = f"; reason {', '.join(reasons)}" if reasons else ""
         text = f"The {surface} read failed ({detail}{named})."
-    return PolicyReadError(text, status_code=status, reasons=reasons)
+    return PolicyReadError(text, status_code=status, reasons=reasons, error_class=error_class if network else None)
 
 
 class GoogleWorkspaceError(RuntimeError):
     def __init__(self, message: str, *, surface: str | None = None) -> None:
         super().__init__(message)
         self.surface = surface
-
-
-# Structured reasons on an HTTP 403 that mean a per-user or per-project rate limit, not a refusal: they are retried.
-# Daily quota (``quotaExceeded``, ``dailyLimitExceeded``) is left out, since waiting seconds cannot clear it.
-_RATE_LIMIT_403_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"})
 
 
 def _error_reasons(exc: Exception) -> set[str]:
@@ -431,6 +431,32 @@ def _error_reasons(exc: Exception) -> set[str]:
     return {str(entry["reason"]) for entry in entries if isinstance(entry, dict) and entry.get("reason")}
 
 
+def _refusal_class(reasons: set[str]) -> str:
+    """What an HTTP 403 means. Google also sends one for a used-up quota and for an API that is not enabled in the
+    Cloud project, and neither is a permission the customer has to grant."""
+    if reasons & {"rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED", "quotaExceeded", "dailyLimitExceeded"}:
+        return "rate_limited"
+    if reasons & {"accessNotConfigured", "SERVICE_DISABLED"}:
+        return "api_not_enabled"
+    return "insufficient_permissions"
+
+
+def _network_fault(exc: Exception) -> bool:
+    """A dropped or refused connection or a name that did not resolve, in an API call or the token exchange before it.
+
+    A certificate that does not verify is not one: waiting does not mend it. The Google libraries are an optional
+    extra, so their errors are told by class name.
+    """
+    if isinstance(exc, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(exc):
+        return False
+    if isinstance(exc, (TimeoutError, ConnectionError, ssl.SSLError)):
+        return True
+    names = {base.__name__ for base in type(exc).__mro__}
+    return bool(names & {"TransportError", "ServerNotFoundError"}) or (
+        "RefreshError" in names and getattr(exc, "retryable", False) is True
+    )
+
+
 def classify_google_error(exc: Exception) -> tuple[str, str]:
     """Class and text of a Google error. The library's text names the request URL, whose path or query holds the
     customer id: it is replaced by a marker, so no coverage row, blocker or log carries it (PRIV-CUSTOMER-ID)."""
@@ -449,15 +475,17 @@ def _classify_google_error(exc: Exception) -> tuple[str, str]:
         message = f"{exc.strerror or type(exc).__name__}: {filename}"
     if is_token_refusal(message):
         return "insufficient_permissions", message
-    if status == 403 and _error_reasons(exc) & _RATE_LIMIT_403_REASONS:
-        return "rate_limited", message
-    if status in {401, 403}:
-        return "insufficient_permissions" if status == 403 else "unauthenticated", message
+    if status == 403:
+        return _refusal_class(_error_reasons(exc)), message
+    if status == 401:
+        return "unauthenticated", message
     if status == 404:
         return "resource_not_found", message
     if status == 429:
         return "rate_limited", message
     if isinstance(status, int) and status >= 500:
+        return "google_transient", message
+    if status is None and _network_fault(exc):
         return "google_transient", message
     return "client_error", message
 
@@ -478,20 +506,21 @@ def is_token_refusal(error: str | None) -> bool:
 _token_request = token_request
 
 
-# Waits before each retry of a rate-limited (429) or transient (5xx, dropped connection) read; then the error stands.
+# Waits before each retry of a rate-limited (429, or a quota 403) or transient (5xx, network fault) read; then the
+# error stands.
 RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0)
 _RETRYABLE_ERROR_CLASSES = frozenset({"rate_limited", "google_transient"})
 _sleep = time.sleep
 
 
 def _retryable(exc: Exception) -> bool:
-    if isinstance(exc, (TimeoutError, ConnectionError)):
-        return True
+    if "dailyLimitExceeded" in _error_reasons(exc):
+        return False  # a daily quota: waiting seconds cannot clear it
     return classify_google_error(exc)[0] in _RETRYABLE_ERROR_CLASSES
 
 
 def _execute(call: Callable[[], Any]) -> Any:
-    """Run one API call, retrying 429 and 5xx answers with backoff; other errors are raised at once."""
+    """Run one API call, retrying rate limits, 5xx answers and network faults with backoff; other errors are raised at once."""
     for delay in (*RETRY_DELAYS, None):
         try:
             response = call()
@@ -758,6 +787,10 @@ class GoogleWorkspaceClient:
         """Whether per-user settings can be read as each user (domain-wide delegation)."""
         return bool(self.delegated) and hasattr(self.credentials, "with_subject")
 
+    def _page_size(self, top: int | None, maximum: int) -> int:
+        """Rows to ask for in one page: ``--page-size``, but never more than ``top`` or than the API takes in one page."""
+        return max(1, min(self.page_size, top or maximum, maximum))
+
     def _service(self, api: str, version: str, *, scopes: tuple[str, ...] | None = None) -> Any:
         # Cloud Identity has two independently delegated reads. Keep their discovery clients on separate tokens,
         # including when both methods are called directly on the same GoogleWorkspaceClient.
@@ -888,8 +921,8 @@ class GoogleWorkspaceClient:
 
     def list_directory(self, resource: str, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("admin", "directory_v1")
-        page_size = min(self.page_size, top or self.page_size)
         if resource == "users":
+            page_size = self._page_size(top, 500)
             # customer=my_customer lists every domain of the tenant, secondary and alias domains included.
             return self._collect_pages(
                 lambda page_token: service.users().list(
@@ -900,6 +933,7 @@ class GoogleWorkspaceClient:
                 limit=top,
             )
         if resource == "groups":
+            page_size = self._page_size(top, 200)
             return self._collect_pages(
                 lambda page_token: service.groups().list(customer=self.customer, maxResults=page_size, pageToken=page_token),
                 "groups",
@@ -921,12 +955,14 @@ class GoogleWorkspaceClient:
                                                   error_class=POLICY_MALFORMED_ERROR_CLASS)
             return rows
         if resource == "roles":
+            page_size = self._page_size(top, 100)
             return self._collect_pages(
                 lambda page_token: service.roles().list(customer=self.customer, maxResults=page_size, pageToken=page_token),
                 "items",
                 limit=top,
             )
         if resource == "roleAssignments":
+            page_size = self._page_size(top, 200)
             return self._collect_pages(
                 lambda page_token: service.roleAssignments().list(
                     customer=self.customer,
@@ -940,9 +976,11 @@ class GoogleWorkspaceClient:
 
     def list_group_members(self, group_email: str, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("admin", "directory_v1")
-        page_size = min(self.page_size, top or self.page_size)
+        page_size = self._page_size(top, 200)
         return self._collect_pages(
-            lambda page_token: service.members().list(groupKey=group_email, maxResults=page_size, pageToken=page_token),
+            lambda page_token: service.members().list(
+                groupKey=group_email, maxResults=page_size, pageToken=page_token, fields=_MEMBER_FIELDS,
+            ),
             "members",
             limit=top,
         )
@@ -955,7 +993,11 @@ class GoogleWorkspaceClient:
     def list_user_tokens(self, user_key: str, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("admin", "directory_v1")
         payload = _execute(lambda: service.tokens().list(userKey=user_key).execute())
-        return _single_call_rows(payload, "items", top)
+        rows = _single_call_rows(payload, "items", top)
+        # No ``fields`` mask here: it would also hide a continuation cursor. The two envelope fields of each row are
+        # dropped instead, since a large domain has hundreds of thousands of grants and nothing reads them.
+        rows[:] = [{key: value for key, value in row.items() if key not in {"kind", "etag"}} for row in rows]
+        return rows
 
     def list_report_activities(
         self,
@@ -966,7 +1008,7 @@ class GoogleWorkspaceClient:
         end_time: str | None = None,
     ) -> list[dict[str, Any]]:
         service = self._service("admin", "reports_v1")
-        page_size = min(self.page_size, top or self.page_size)
+        page_size = self._page_size(top, 1000)
 
         def request(page_token: str | None) -> Any:
             kwargs = {
@@ -1072,7 +1114,7 @@ class GoogleWorkspaceClient:
         read and it is only counted in ``permission_out_of_scope``.
         """
         service = self._service("drive", "v3")
-        page_size = min(self.page_size, top or self.page_size)
+        page_size = self._page_size(top, 1000)
         fields = (
             "nextPageToken,files("
             "id,name,mimeType,owners(emailAddress,displayName),webViewLink,shared,driveId,permissionIds,"
@@ -1130,7 +1172,7 @@ class GoogleWorkspaceClient:
 
     def list_shared_drives(self, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("drive", "v3")
-        page_size = min(self.page_size, top or self.page_size)
+        page_size = self._page_size(top, 100)
         return self._collect_pages(
             lambda page_token: service.drives().list(
                 pageSize=page_size,
@@ -1147,7 +1189,7 @@ class GoogleWorkspaceClient:
 
     def list_calendar_resources(self, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("admin", "directory_v1")
-        page_size = min(self.page_size, top or self.page_size)
+        page_size = self._page_size(top, 500)
         return self._collect_pages(
             lambda page_token: service.resources().calendars().list(
                 customer=self.customer,
@@ -1160,7 +1202,7 @@ class GoogleWorkspaceClient:
 
     def list_calendar_list(self, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("calendar", "v3")
-        page_size = min(self.page_size, top or self.page_size)
+        page_size = self._page_size(top, 250)
         return self._collect_pages(
             lambda page_token: service.calendarList().list(maxResults=page_size, pageToken=page_token),
             "items",
@@ -1169,7 +1211,7 @@ class GoogleWorkspaceClient:
 
     def list_calendar_acl(self, calendar_id: str, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("calendar", "v3")
-        page_size = min(self.page_size, top or self.page_size)
+        page_size = self._page_size(top, 250)
         return self._collect_pages(
             lambda page_token: service.acl().list(calendarId=calendar_id, maxResults=page_size, pageToken=page_token),
             "items",
@@ -1291,10 +1333,10 @@ class GoogleWorkspaceClient:
 
     def list_devices(self, resource: str, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("admin", "directory_v1")
-        page_size = min(self.page_size, top or self.page_size)
         # FULL projection carries the posture fields (encryption, password, patch level, auto-update
         # expiration); ``fields`` keeps the response to the ones the audit reads.
         if resource == "mobile":
+            page_size = self._page_size(top, 100)
             return self._collect_pages(
                 lambda page_token: service.mobiledevices().list(
                     customerId=self.customer,
@@ -1307,6 +1349,7 @@ class GoogleWorkspaceClient:
                 limit=top,
             )
         if resource == "chromeos":
+            page_size = self._page_size(top, 300)
             return self._collect_pages(
                 lambda page_token: service.chromeosdevices().list(
                     customerId=self.customer,

@@ -86,23 +86,23 @@ _KNOWN_RULE_REASONS = frozenset(
     break_glass_exclusion_unverified compliance_policies_not_collected default_malware_policy_not_identified
     defender_state_not_collected device_configurations_not_collected device_configurations_not_read_in_full
     device_posture_not_collected dkim_state_not_returned_for_domain dmarc_pct_unreadable federation_allow_list_not_read
-    federation_configuration_not_collected federation_setting_not_read inputs_not_available
+    federation_configuration_not_collected federation_setting_not_read federation_user_policies_not_read inputs_not_available
     mailbox_smtp_auth_count_not_returned malware_filter_settings_not_returned mta_sts_policy_not_fetched
     no_assigned_update_ring no_collector_mapping no_custom_domains no_device_configurations
-    no_devices_in_os_lifecycle_scope no_domain_records no_managed_devices no_windows_devices
+    no_devices_in_os_lifecycle_scope no_domain_records no_managed_devices no_users no_windows_devices
     policy_assignments_not_read_for_every_policy policy_assignments_not_read_in_full resolver_error
     ring_assignments_not_read_for_every_ring ring_settings_not_returned risk_detail_hidden
     sharepoint_settings_not_collected signal_not_collected signin_activity_unavailable site_permissions_not_read
-    smtp_auth_setting_not_returned status_unreadable tenant_domains_unknown tls_rpt_not_collected
+    smtp_auth_setting_not_returned status_unreadable subject_scoped tenant_domains_unknown tls_rpt_not_collected
     transport_config_not_returned update_managed_by_other_means update_management_not_collected
     """.split()
 )
 # Engine reasons of the form ``code:detail``. Only two details are kept, and only when they hold what the engine
-# writes there: a count for ``registration_report_incomplete`` and the rule's own collectors for
-# ``collector_not_complete``. Every other detail is dropped and the code alone is kept.
+# writes there: a count for ``registration_report_incomplete`` and ``attack_routes_without_finding``, and the rule's own
+# collectors for ``collector_not_complete``. Every other detail is dropped and the code alone is kept.
 _PREFIXED_RULE_REASONS = frozenset(
     """
-    admin_set_unknown collector_not_complete evidence_not_returned licence_data_unavailable
+    admin_set_unknown attack_routes_without_finding collector_not_complete evidence_not_returned licence_data_unavailable
     registration_report_incomplete reported_by sharing_setting_not_read verdict_not_collected verdict_unknown
     """.split()
 )
@@ -268,7 +268,7 @@ def _reason_code(rule_id: str, reason: str) -> str:
     code, separator, detail = reason.partition(":")
     if not separator or code not in _PREFIXED_RULE_REASONS:
         return REASON_UNRECOGNISED
-    if code == "registration_report_incomplete" and detail.isascii() and detail.isdigit():
+    if code in {"registration_report_incomplete", "attack_routes_without_finding"} and detail.isascii() and detail.isdigit():
         return reason
     if code == "collector_not_complete" and detail and set(detail.split(",")) <= set(rule_evidence_collectors(rule_id)):
         return reason
@@ -296,6 +296,19 @@ def _as_of_date(as_of: date | datetime | None) -> date | None:
     if isinstance(as_of, datetime):
         return as_of.astimezone(UTC).date() if as_of.tzinfo else as_of.date()
     return as_of if isinstance(as_of, date) else None
+
+
+def _evidence_collected(manifest: Mapping[str, Any]) -> datetime | None:
+    """The run's evidence date: ``as_of`` when recorded, else ``created_utc``; ``None`` when neither establishes it.
+
+    A replay's folder is made when an old export is replayed, so ``created_utc`` says nothing about its evidence. Its
+    ``as_of`` counts only when the operator gave it: a replay without ``--as-of`` records its own clock, which is
+    never before the folder was made.
+    """
+    as_of, created = _parse_utc(manifest.get("as_of")), _parse_utc(manifest.get("created_utc"))
+    if manifest.get("replay_source") or manifest.get("mode") == "offline":
+        return as_of if as_of is not None and created is not None and as_of < created else None
+    return as_of or created
 
 
 def evidence_age_days(created_utc: Any, as_of: date | datetime | None) -> int | None:
@@ -465,8 +478,8 @@ def build_practice_run(
     """The practice-run payload (``schemas/ce_plus_practice.schema.json``)."""
     manifest = manifest if isinstance(manifest, Mapping) else {}
     platform = _platform(manifest)
-    created = _parse_utc(manifest.get("created_utc"))
-    age = evidence_age_days(manifest.get("created_utc"), as_of)
+    collected = _evidence_collected(manifest)
+    age = evidence_age_days(collected.isoformat() if collected else None, as_of)
     stale = age is not None and age > int(catalogue["stale_after_days"])
     state_weights = {row["state"]: int(row["weight"]) for row in catalogue["state_weights"]}
     effort_weights = {row["id"]: int(row["weight"]) for row in catalogue["effort_bands"]}
@@ -636,7 +649,7 @@ def build_practice_run(
         "run": {
             "run_id": _text(manifest.get("run_id")),
             "platform": platform,
-            "evidence_collected_utc": created.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if created else None,
+            "evidence_collected_utc": collected.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if collected else None,
             "as_of": _as_of_date(as_of).isoformat() if _as_of_date(as_of) else None,
             "evidence_age_days": age,
         },

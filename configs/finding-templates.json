@@ -415,7 +415,7 @@
   },
   "mailbox_forwarding.hide_from_user": {
     "risk_rating": "high",
-    "description": "An inbox rule moves or deletes mail in a way that hides it from the user (RSS Feeds, Junk, Deleted Items, or delete action).",
+    "description": "An inbox rule moves or deletes mail in a way that hides it from the user (RSS Feeds, Junk, Deleted Items, Archive, Conversation History, or delete action). A rule limited to named senders is medium, unless it hides a security sender; any other rule is high.",
     "impact": "Hide-from-user inbox rules are a common BEC technique to suppress visibility of fraud, replies, or forensic alerts.",
     "remediation": "Disable the rule, audit the mailbox for compromise, and review recent inbox-rule mutations in the unified audit log.",
     "references": [
@@ -514,9 +514,9 @@
   },
   "dns_posture.spf_passthrough": {
     "risk_rating": "high",
-    "description": "SPF record terminates with a permissive '+all' or '?all' qualifier.",
+    "description": "The SPF record ends with a permissive '+all' or '?all' qualifier, or has neither an 'all' term nor a 'redirect=', which RFC 7208 section 4.7 treats as '?all'.",
     "impact": "Pass-through SPF accepts mail from any sender, defeating the purpose of SPF and enabling spoofing.",
-    "remediation": "Replace the trailing qualifier with '-all' (hard fail) or '~all' (soft fail) and revalidate.",
+    "remediation": "End the record with '-all' (hard fail) or '~all' (soft fail) and revalidate.",
     "references": [
       "RFC 7208"
     ],
@@ -527,7 +527,7 @@
   },
   "dns_posture.dmarc_missing": {
     "risk_rating": "high",
-    "description": "No DMARC record was discovered at the _dmarc subdomain of a verified tenant domain.",
+    "description": "No DMARC record was discovered at the _dmarc subdomain of a verified tenant domain, and no parent domain publishes one that applies to it.",
     "impact": "Without DMARC, receivers cannot enforce alignment between SPF/DKIM and the From header, leaving the domain spoofable.",
     "remediation": "Publish a DMARC record (start with 'v=DMARC1; p=none; rua=mailto:dmarc@<domain>'), monitor reports, and progress to 'p=quarantine' or 'p=reject'.",
     "references": [
@@ -551,6 +551,46 @@
       "AUDITEX-DNS-DMARC-MONITOR-ONLY"
     ],
     "expected_value": "DMARC 'p=quarantine' or 'p=reject'."
+  },
+  "dns_posture.dmarc_policy_invalid": {
+    "risk_rating": "high",
+    "description": "The DMARC record that applies to the domain has no 'p=' tag, or its value is not none, quarantine or reject.",
+    "impact": "Receivers cannot apply a policy they cannot read, so spoofed mail is neither quarantined nor rejected, although a record is published.",
+    "remediation": "Correct the 'p=' tag to the intended policy ('p=quarantine' or 'p=reject') and check the record for typing errors and missing semicolons.",
+    "references": [
+      "RFC 7489 §6.3",
+      "RFC 7489 §6.6.3"
+    ],
+    "control_ids": [
+      "AUDITEX-DNS-DMARC-POLICY-INVALID"
+    ],
+    "expected_value": "DMARC 'p=quarantine' or 'p=reject'."
+  },
+  "dns_posture.dmarc_not_reject": {
+    "risk_rating": "low",
+    "description": "The DMARC policy that applies to the domain is quarantine: receivers deliver mail that fails DMARC to the junk folder instead of refusing it.",
+    "impact": "Users can still open spoofed mail from the junk folder. The CISA SCuBA baseline (MS.EXO.4.2v1) asks for reject.",
+    "remediation": "When DMARC reports show no failures for legitimate senders, raise the policy to 'p=reject'. For a policy inherited from a parent domain, change the parent's record ('sp=' where it is set) or publish a record for the subdomain.",
+    "references": [
+      "RFC 7489 §6.3"
+    ],
+    "control_ids": [
+      "AUDITEX-DNS-DMARC-NOT-REJECT"
+    ],
+    "expected_value": "DMARC 'p=reject'."
+  },
+  "dns_posture.dmarc_rua_missing": {
+    "risk_rating": "low",
+    "description": "The DMARC record that applies to the domain has no 'rua=' address for aggregate reports.",
+    "impact": "Nobody receives the reports that show who sends mail in the domain's name, so spoofing and failing legitimate senders go unnoticed.",
+    "remediation": "Add a 'rua=' tag with a mailto: address to the DMARC record and monitor the reports.",
+    "references": [
+      "RFC 7489 §6.3"
+    ],
+    "control_ids": [
+      "AUDITEX-DNS-DMARC-RUA-MISSING"
+    ],
+    "expected_value": "At least one rua= address for aggregate reports."
   },
   "dns_posture.dkim_missing": {
     "risk_rating": "medium",
@@ -646,9 +686,9 @@
   },
   "external_identity.broad_guest_invite_policy": {
     "risk_rating": "medium",
-    "description": "Authorization policy allows guest invitations from anyone (including unauthenticated members).",
-    "impact": "Tenant-wide ``allowInvitesFrom=everyone`` lets any member invite arbitrary external identities into the tenant, expanding the attack surface and bypassing partner-specific governance.",
-    "remediation": "Restrict ``allowInvitesFrom`` to ``adminsAndGuestInviters`` (CIS-recommended) or ``adminsGuestInvitersAndAllMembers`` with reviewer rotation; document who can invite externals.",
+    "description": "Authorization policy lets every member, or anyone, invite guests.",
+    "impact": "``allowInvitesFrom`` set to ``everyone`` or ``adminsGuestInvitersAndAllMembers`` lets any member invite arbitrary external identities into the tenant, expanding the attack surface and bypassing partner-specific governance.",
+    "remediation": "Restrict ``allowInvitesFrom`` to ``adminsAndGuestInviters`` or ``none``, and document who can invite externals.",
     "references": [
       "Microsoft Entra authorization policy",
       "CIS Microsoft 365 Foundations v7.0.0 5.1.6.3"
@@ -1188,7 +1228,7 @@
   },
   "dns_posture.mta_sts_missing": {
     "risk_rating": "low",
-    "description": "No MTA-STS TXT record (v=STSv1) was found at _mta-sts.<domain> for a verified custom domain.",
+    "description": "No valid MTA-STS TXT record (v=STSv1 with an id) was found at _mta-sts.<domain> for a verified custom domain. Senders ignore a record without a valid id, and several records at once.",
     "impact": "Sending servers cannot require TLS or validate the receiving certificate for this domain, so inbound mail can be downgraded or intercepted in transit.",
     "remediation": "Host an MTA-STS policy at https://mta-sts.<domain>/.well-known/mta-sts.txt, publish the _mta-sts TXT record, start in testing mode, then move to enforce.",
     "references": [
@@ -1216,7 +1256,7 @@
   },
   "dns_posture.mta_sts_policy_invalid": {
     "risk_rating": "medium",
-    "description": "The _mta-sts TXT record exists, but https://mta-sts.<domain>/.well-known/mta-sts.txt could not be fetched or did not contain a valid STSv1 policy.",
+    "description": "The _mta-sts TXT record exists, but https://mta-sts.<domain>/.well-known/mta-sts.txt was not served, was served with a certificate that does not verify, or did not contain a valid STSv1 policy.",
     "impact": "Senders that honour MTA-STS cannot obtain a valid policy, which can cause delivery failures once a cached policy expires and leaves the domain without the intended transport protection.",
     "remediation": "Serve a valid STSv1 policy over HTTPS with a certificate for mta-sts.<domain>, without redirects, and update the TXT record id after each change.",
     "references": [
@@ -1230,7 +1270,7 @@
   },
   "dns_posture.tls_rpt_missing": {
     "risk_rating": "low",
-    "description": "No SMTP TLS Reporting record (v=TLSRPTv1) was found at _smtp._tls.<domain>.",
+    "description": "No valid SMTP TLS Reporting record (v=TLSRPTv1 with a rua address) was found at _smtp._tls.<domain>. Senders ignore a record without a usable rua, and several records at once.",
     "impact": "The domain owner receives no reports about failed or downgraded TLS sessions, so interception attempts and MTA-STS misconfiguration go unnoticed.",
     "remediation": "Publish a TXT record at _smtp._tls.<domain> such as 'v=TLSRPTv1; rua=mailto:tls-reports@<domain>' and monitor the reports.",
     "references": [
@@ -1337,9 +1377,9 @@
   },
   "identity_governance.standing_privilege_only": {
     "risk_rating": "medium",
-    "description": "Privileged role assignments exist without any eligibility schedules, so privileged access is permanent rather than time-bound.",
+    "description": "Privileged directory roles (Global Administrator and the other roles that can take over the tenant) are assigned permanently for the whole tenant. Accounts listed with --break-glass-accounts, service principals, time-bound assignments and activations are left out.",
     "impact": "Standing privilege widens the window in which a stolen administrator credential can be used.",
-    "remediation": "Move administrator roles to eligible assignments in Privileged Identity Management and activate them only when needed.",
+    "remediation": "Move administrator roles to eligible assignments in Privileged Identity Management and activate them only when needed. List the emergency access accounts that keep a permanent assignment with --break-glass-accounts.",
     "references": [
       "Microsoft Entra Privileged Identity Management"
     ],
@@ -1558,7 +1598,7 @@
   },
   "breach.ca_exclusion_recent": {
     "risk_rating": "medium",
-    "description": "An enforced Conditional Access policy that grants or blocks was modified within the breach window and excludes at least one user, group, role or guest scope that is not emergency access (an account on the operator's list or, without a list, one named as break-glass).",
+    "description": "An enforced Conditional Access policy that grants or blocks was created or modified within the breach window and excludes at least one user, group, role or guest scope that is not emergency access (an account on the operator's list or, without a list, one named as break-glass).",
     "impact": "An attacker with policy rights can exclude an account from MFA or blocking. A modification time cannot show whether the exclusion itself is new, so this is a prompt to check, not proof.",
     "remediation": "Review the policy's change history in the audit log, confirm each exclusion is approved and time-bound, and remove any that is not. Waive the finding id when the edit was planned.",
     "references": [
@@ -1568,7 +1608,7 @@
     "control_ids": [
       "AUDITEX-BREACH-CA-EXCLUSION-RECENT"
     ],
-    "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals.",
+    "expected_value": "Recently created or modified enforced policies exclude only emergency-access accounts or approved principals.",
     "severity_variants": {
       "high": {
         "description": "A successful directory audit event shows that an exclusion was added within the breach window. The enforced Conditional Access policy still excludes that principal, who is outside the emergency-access list.",
@@ -1619,9 +1659,23 @@
     ],
     "expected_value": "Privileged applications gain credentials only through planned rotation."
   },
+  "breach.app_credential_added": {
+    "risk_rating": "medium",
+    "description": "A secret or certificate was added inside the breach window: to an application that holds no tier-0 role, or, seen in the directory audit log, to any application or service principal whose credential has a start date outside the window or was removed again.",
+    "impact": "Whoever holds the credential can sign in as the application without a user or MFA and use every application permission it holds, which can include reading all mailboxes or files.",
+    "remediation": "Confirm with the application's owner that the credential was planned (a rotation shows another credential on the app ending close to the new start). If not, remove the credential, review the application's permissions and sign-ins, and check what else the initiator changed.",
+    "references": [
+      "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+      "MITRE ATT&CK T1098.001 Additional Cloud Credentials"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-APP-CREDENTIAL-ADDED"
+    ],
+    "expected_value": "Applications gain credentials only through planned changes."
+  },
   "breach.unverified_app_high_scope_consent": {
     "risk_rating": "high",
-    "description": "A third-party application with no verified publisher holds a delegated grant of a high-risk scope such as Mail.Send, Mail.ReadWrite, EWS.AccessAsUser.All or full_access_as_user.",
+    "description": "A third-party application with no verified publisher holds a high-risk delegated scope or application permission such as Mail.Send, Mail.ReadWrite, EWS.AccessAsUser.All or full_access_as_app.",
     "impact": "Illicit consent grants are a common breach technique: the application keeps mailbox, file or directory access with refresh tokens even after the user changes their password or MFA is enforced.",
     "remediation": "Review the grant and the application's publisher. If it is not a known business application, revoke the grant, delete the enterprise application and review the sign-ins of the users who consented.",
     "references": [

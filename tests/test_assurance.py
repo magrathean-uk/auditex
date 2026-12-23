@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 import azure_tenant_audit.assurance as assurance
 from azure_tenant_audit.assurance import (
     build_assurance_summary,
@@ -180,3 +182,50 @@ def test_required_collector_gap_groups_operation_errors_under_owner():
     )
     assert gaps[0]["collectors"] == ["identity"]
     assert gaps[0]["error_classes"] == ["unauthenticated"]
+
+
+def test_a_gap_names_the_collectors_that_were_not_read_apart_from_those_that_were() -> None:
+    collectors = [
+        {"name": "identity", "status": "ok"},
+        {"name": "auth_methods", "status": "skipped"},
+        {"name": "conditional_access", "status": "failed", "error_class": "insufficient_permissions"},
+        {"name": "identity_protection", "status": "skipped", "error_class": "preflight_blocked"},
+    ]
+    coverage = [{"collector": "identity", "name": "users", "status": "partial", "section_scoped": True,
+                 "error_class": "throttled"}]
+    surfaces = build_surface_coverage_map(collector_rows=collectors, coverage_rows=coverage)
+    gaps = {gap["surface"]: gap for gap in assurance.build_coverage_gap_summary(
+        surface_coverage=surfaces, collector_rows=collectors, coverage_rows=coverage)}
+
+    assert gaps["identity"]["unread_collectors"] == [
+        {"collector": "identity", "status": "ok", "error_classes": ["throttled"]},
+        {"collector": "conditional_access", "status": "failed", "error_classes": ["insufficient_permissions"]},
+        {"collector": "identity_protection", "status": "failed", "error_classes": ["preflight_blocked"]},
+    ]
+    assert gaps["identity"]["collectors"] == [row["name"] for row in collectors]
+    assert "affected collectors: conditional_access, identity_protection" in gaps["security"]["message"]
+
+
+@pytest.mark.parametrize("name", ["teams_policy", "sharepoint_admin"])
+def test_a_collector_that_skipped_every_read_is_not_complete_evidence(name: str) -> None:
+    from azure_tenant_audit.collectors import REGISTRY
+    from azure_tenant_audit.run import build_coverage_ledger
+
+    result = REGISTRY[name].run({})  # no certificate token
+    assert result.status == "ok" and {row["status"] for row in result.coverage} == {"skipped"}
+    rows = [{"name": name, "status": result.status}]
+    summary = build_assurance_summary(collector_rows=rows, coverage_rows=result.coverage)
+    assert summary["score"] < 100 and summary["grade"] != "complete"
+    [ledger] = build_coverage_ledger(capability_rows=[{"collector": name, "status": "supported_exact_scope"}],
+                                     result_rows=rows, diagnostics=[], coverage_rows=result.coverage)
+    assert ledger["coverage_status"] == "not_run"
+
+    read = build_coverage_ledger(capability_rows=[{"collector": name, "status": "supported_exact_scope"}], result_rows=rows,
+                                 diagnostics=[], coverage_rows=[*result.coverage, {"collector": name, "status": "ok"}])
+    assert read[0]["coverage_status"] == "complete_exact_scope"
+
+
+def test_every_registered_collector_has_a_surface() -> None:
+    from azure_tenant_audit.collectors import REGISTRY
+
+    assert [name for name in REGISTRY if assurance._collector_surfaces(name, "m365") == ("other",)] == []

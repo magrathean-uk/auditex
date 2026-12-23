@@ -117,7 +117,7 @@ def test_parity_spec_has_no_ten_thousand_cap_and_stays_apart_from_breach_specs()
 
 
 def test_gws_pools_load_from_the_fixtures_and_do_not_depend_on_row_order(gws_pools) -> None:
-    assert gws_pools.sources == ["gws-fixtures:1293"]
+    assert gws_pools.sources == ["gws-fixtures:1295"]
     assert "true" in gws_pools.values("gws_tenant", "complete")
     assert any("serviceState" in v for v in gws_pools.values("gws_policies", "policies[]"))
     flipped = pools.Pools()
@@ -284,6 +284,14 @@ def test_generator_imports_nothing_from_the_network_or_the_tenant_side() -> None
             for name in names:
                 top = name.split(".")[0]
                 assert top not in banned and not (top == "azure_tenant_audit" and file.name != "synth-tenants.py"), (file.name, name)
+
+
+def test_the_generator_and_the_engine_name_the_same_highly_privileged_roles() -> None:
+    from synth_tenants.parity.m365_aad import BASELINE_ROLE_IDS
+
+    from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
+
+    assert {role_id: name for name, role_id in BASELINE_ROLE_IDS.items()} == dict(SCUBA_PRIVILEGED_ROLES)
 
 
 def test_m365_boundary_draws_stay_in_the_focus_sections() -> None:

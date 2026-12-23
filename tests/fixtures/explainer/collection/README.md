@@ -20,7 +20,8 @@ runtime loader. Altering wording or dependency mappings requires review and an i
 updates: the ten AAD `union_possible` input conditions name the shared gaps a union cannot close (review R027).
 Review R003 adds `built_in_protection_rules` to the SS 7.1 to 7.3 section lists (the `section_not_a_list` and
 `section_not_collected` entries collect it), retires their `no_rules_configured` entries and adds product entries for
-`builtin_rule_unusable`, `no_policy_covers_all` and `partial_tier_may_cover` (171 product-only entries). The review status
+`builtin_rule_unusable`, `no_policy_covers_all` and `partial_tier_may_cover` (171 product-only entries). The input condition of `MS.SHAREPOINT.1.3v1/closed_gate` names
+only slider 0, because the baseline exempts no other setting. The review status
 is `pending_owner_review`: this data is not asserted to be product-approved.
 
 Optional `cell_inventory` and `policy_sections` metadata supplement the shared CollectionData fields. They let the loader

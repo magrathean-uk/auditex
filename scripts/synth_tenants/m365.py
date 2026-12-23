@@ -84,15 +84,19 @@ ACTIVITY_UPDATE_CA = "Update conditional access policy"
 ACTIVITY_CONSENT = "Consent to application"
 ACTIVITY_UPDATE_APP = "Update application"
 ACTIVITY_UPDATE_SP = "Update service principal"
+# Microsoft's reference writes the first; the log itself carries the second (en dash, trailing space).
+ACTIVITY_APP_SECRETS = "Update application - Certificates and secrets management"
+ACTIVITY_APP_SECRETS_LOGGED = "Update application \u2013 Certificates and secrets management "
+ACTIVITY_ADD_SP_CREDENTIAL = "Add service principal credentials"
 # https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities
 ACTIVITY_ADD_SYNC_PARTNER = "Add a partner to cross-tenant access setting"
 # Pinned directory-audit activity names the collector reads, one stream each (configs/breach-signals.json).
 AUDIT_STREAMS = (ACTIVITY_ADD_DOMAIN, "Add verified domain", ACTIVITY_VERIFY_DOMAIN, ACTIVITY_SET_AUTH, ACTIVITY_SET_FEDERATION,
                  "Add partner to company", ACTIVITY_UPDATE_CA, ACTIVITY_CONSENT, ACTIVITY_UPDATE_APP, ACTIVITY_UPDATE_SP,
-                 ACTIVITY_ADD_SYNC_PARTNER)
+                 ACTIVITY_APP_SECRETS, ACTIVITY_APP_SECRETS_LOGGED, ACTIVITY_ADD_SP_CREDENTIAL, ACTIVITY_ADD_SYNC_PARTNER)
 # Domain fixtures keep the collector's properties. Audit diffs also supply Graph's input to exercise replay minimisation.
 _AUDIT_VALUE_PROPERTIES = {"authenticationtype", "issueruri", "passivelogonuri", "activelogonuri", "federationbrandname",
-                           "conditionalaccesspolicy", "consentaction.permissions", "federatedidentitycredentials"}
+                           "conditionalaccesspolicy", "consentaction.permissions", "federatedidentitycredentials", "keydescription"}
 RETENTION_PREMIUM_DAYS = 30
 RETENTION_FREE_DAYS = 7
 

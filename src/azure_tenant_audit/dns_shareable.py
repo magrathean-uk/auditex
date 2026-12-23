@@ -36,7 +36,7 @@ _SPF_QUALIFIERS = frozenset({"+", "-", "~", "?"})
 _MTA_STS_MODES = frozenset({"enforce", "testing", "none"})
 # Values, never mapping keys: held as one string each so they stay out of the redaction field-name exemption
 # (``output_redaction._D5_FIELD_NAMES``), as ``ce_plus._KNOWN_RULE_REASONS`` does.
-_MTA_STS_FETCH = frozenset("ok skipped unreachable http_error invalid_policy".split())
+_MTA_STS_FETCH = frozenset("ok skipped unreachable http_error invalid_policy certificate_error".split())
 _AUTHENTICATION_TYPES = frozenset("managed federated".split())
 _KINDS = frozenset({"spf", "dmarc", "tls_rpt", "bimi"})
 _POSTURE_KINDS = frozenset("google_domain_posture dns_posture".split())
@@ -49,6 +49,7 @@ _RECORD_FIELDS = ("spf", "dmarc", "dkim", "mta_sts", "tls_rpt", "bimi")
 # is pseudonymised. A rule missing here still leaks nothing: its id becomes one pseudonym of ``<domain>:<rule>``.
 _M365_DNS_RULES = frozenset(
     "spf_missing spf_passthrough spf_multiple_records dmarc_missing dmarc_monitor_only dmarc_multiple_records "
+    "dmarc_policy_invalid dmarc_not_reject dmarc_rua_missing "
     "dmarc_pct_partial dmarc_rua_invalid dkim_missing bimi_logo_insecure mta_sts_missing mta_sts_policy_invalid "
     "mta_sts_testing_mode tls_rpt_missing".split()
 )
@@ -363,6 +364,8 @@ def _mta_sts(record: Mapping[Any, Any]) -> dict[str, Any]:
         out["id_present"] = _present_text(record["id"])
     elif "id_present" in record:
         out["id_present"] = _bool(record["id_present"])
+    if "record_invalid" in record:
+        out["record_invalid"] = _bool(record["record_invalid"])
     if "policy" in record:
         policy = record["policy"]
         if isinstance(policy, Mapping):
@@ -385,6 +388,8 @@ def _tls_rpt(record: Mapping[Any, Any]) -> dict[str, Any]:
     if "kind" in record:
         out["kind"] = _vocab(record["kind"], _KINDS)
     _put(out, "rua_count", _count(record, "rua", "rua_count"))
+    if "record_invalid" in record:
+        out["record_invalid"] = _bool(record["record_invalid"])
     return out
 
 
@@ -439,6 +444,8 @@ def _common(key: Any, value: Any, pseudonymise: Pseudonymise) -> Any:
         return _name(value, pseudonymise)
     if key == "resolver_error":
         return _resolver_error(value)
+    if key == "unresolved_records":
+        return [_vocab(item, frozenset(_RECORD_FIELDS)) for item in value] if isinstance(value, list) else UNUSABLE
     if key in ("alias", "is_primary", "isPrimary", "is_default", "isDefault", "managed_by_microsoft"):
         return _bool(value)
     if key in ("authentication_type", "authenticationType"):
@@ -458,7 +465,9 @@ def _nested(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[Any, 
 
 def _flat_field(record: Mapping[Any, Any], key: Any, value: Any, out: dict[Any, Any]) -> None:
     if key in ("spf_present", "spf_multiple_records", "dmarc_present", "dmarc_multiple_records", "mta_sts_dns_present",
-               "tls_rpt_present", "bimi_present", "bimi_logo_https", "dmarc_cisa_rua_present", "mta_sts_id_present"):
+               "tls_rpt_present", "bimi_present", "bimi_logo_https", "dmarc_cisa_rua_present", "mta_sts_id_present",
+               "spf_all_missing", "dmarc_inherited", "dmarc_policy_absent", "mta_sts_record_invalid",
+               "tls_rpt_record_invalid"):
         out[key] = _bool(value)
     elif key == "spf_all_qualifier":
         out[key] = _vocab(value, _SPF_QUALIFIERS)
@@ -528,11 +537,18 @@ def _returned(rule: str, value: Any, pseudonymise: Pseudonymise) -> Any:
     ``unusable``."""
     if rule in ("dns_posture.dmarc_monitor_only", "google.dns_dmarc_monitor_only"):
         return "" if value == "" else _vocab(value, _DMARC_POLICIES)
-    if rule == "dns_posture.spf_passthrough":
-        return _vocab(value, _SPF_QUALIFIERS)
+    if rule == "dns_posture.dmarc_policy_invalid":
+        # The published text is not a policy word; a missing ";" can fold a report address into it.
+        return _vocab(value, frozenset({"absent"}))
+    if rule == "dns_posture.dmarc_not_reject":
+        return _vocab(value, _DMARC_POLICIES)
+    if rule in ("dns_posture.mta_sts_missing", "dns_posture.tls_rpt_missing"):
+        return _vocab(value, frozenset({"invalid_record"}))
+    if rule in ("dns_posture.spf_passthrough", "google.dns_spf_passthrough"):
+        return _vocab(value, _SPF_QUALIFIERS | {"absent"})
     if rule == "dns_posture.mta_sts_testing_mode":
         return _vocab(value, _MTA_STS_MODES)
-    if rule == "dns_posture.dmarc_pct_partial":
+    if rule in ("dns_posture.dmarc_pct_partial", "google.dns_dmarc_pct_partial"):
         return _pct(value)
     if rule == "dns_posture.dmarc_multiple_records":
         return _count_value(value)
@@ -547,7 +563,7 @@ def _returned(rule: str, value: Any, pseudonymise: Pseudonymise) -> Any:
             return UNUSABLE
         return {"fetch_status": _vocab(value.get("fetch_status"), _MTA_STS_FETCH),
                 "http_status": _count_value(value.get("http_status"))}
-    if rule in ("google.dns_spf_missing", "google.dns_dkim_missing"):
+    if rule in ("google.dns_spf_missing", "google.dns_spf_multiple_records", "google.dns_dkim_missing"):
         return _name(value, pseudonymise)
     return None if value is None else UNUSABLE
 

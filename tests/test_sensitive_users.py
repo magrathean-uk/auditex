@@ -4,6 +4,7 @@ All vectors here are constructed canaries; no pack rows are used.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import json
@@ -543,6 +544,127 @@ def test_resume_replaces_or_removes_private_copy(tmp_path, umask_022):
     resumed.write_bundle({"collectors": [], "overall_status": "ok"})
     assert (resumed.run_dir / KEY_PATH).read_bytes() != key
     assert verify_sensitive_users(resumed.run_dir)
+
+
+@pytest.mark.parametrize("supplied", [(), CANARIES[:1]], ids=["no list", "another list"])
+@pytest.mark.parametrize("step", ["write", "rename"])
+def test_a_resume_that_cannot_write_the_manifest_leaves_a_run_that_still_opens(tmp_path, monkeypatch, supplied, step):
+    from azure_tenant_audit import private_io
+    from azure_tenant_audit.output import AuditWriter
+
+    writer = AuditWriter(tmp_path, "test", "full-disk")
+    writer.write_sensitive_users(SensitiveUsers(CANARIES))
+    before = {path.name: path.read_bytes() for path in (writer.run_dir / "operator-inputs").iterdir()}
+    resumed = AuditWriter(tmp_path, "test", run_dir=writer.run_dir)
+    write_all, replace = private_io._write_all, os.replace
+
+    def full_write(fd, data):
+        if b'"operator_inputs"' in data:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write_all(fd, data)
+
+    def full_replace(source, target, **kwargs):
+        if target == "run-manifest.json":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        replace(source, target, **kwargs)
+
+    if step == "write":
+        monkeypatch.setattr(private_io, "_write_all", full_write)
+    else:
+        monkeypatch.setattr(os, "replace", full_replace)
+    with pytest.raises(SensitiveUsersError):
+        resumed.write_sensitive_users(SensitiveUsers(supplied))
+    monkeypatch.undo()
+
+    assert {path.name: path.read_bytes() for path in (writer.run_dir / "operator-inputs").iterdir()} == before
+    assert verify_sensitive_users(writer.run_dir)
+
+
+def _killed_at(step, action):
+    """Run ``action`` in a child process that dies at its ``step``-th rename or removal; whether it got that far."""
+    child = os.fork()
+    if child == 0:
+        count = 0
+
+        def dying(original):
+            def call(*args, **kwargs):
+                nonlocal count
+                count += 1
+                if count == step:
+                    os._exit(9)
+                return original(*args, **kwargs)
+            return call
+
+        try:
+            for name in ("rename", "replace", "unlink"):
+                setattr(os, name, dying(getattr(os, name)))
+            action()
+        finally:
+            os._exit(0)
+    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 9
+
+
+@pytest.mark.parametrize(("first", "then"), [(CANARIES, ()), (CANARIES, CANARIES[:1]), ((), CANARIES)],
+                         ids=["list dropped", "list changed", "list added"])
+def test_a_run_killed_while_its_private_list_is_replaced_can_be_resumed(tmp_path, first, then):
+    from azure_tenant_audit.guarded_io import settle_operator_pairs
+    from azure_tenant_audit.output import AuditWriter
+
+    steps = 0
+    for step in range(1, 30):
+        writer = AuditWriter(tmp_path, "test", f"killed-{step}")
+        writer.write_sensitive_users(SensitiveUsers(first))
+        writer.write_bundle({"collectors": [], "overall_status": "ok"})
+        writer.release_run_lock()
+        run_dir, private = writer.run_dir, writer.run_dir / "operator-inputs"
+        resumed = AuditWriter(tmp_path, "test", run_dir=run_dir)
+        if not _killed_at(step, lambda: resumed.write_sensitive_users(SensitiveUsers(then))):  # noqa: B023
+            break
+        steps += 1
+        # A second kill, in the repair itself, is repaired as well.
+        for again in range(1, 4):
+            _killed_at(again, lambda: settle_operator_pairs(run_dir))  # noqa: B023
+
+        AuditWriter(tmp_path, "test", run_dir=run_dir)
+
+        entry = json.loads((run_dir / "run-manifest.json").read_text())["operator_inputs"]["sensitive_users"]
+        assert entry.get("count", 0) in (len(first), len(then))
+        assert verify_sensitive_users(run_dir) is entry["supplied"]
+        names = {path.name for path in private.iterdir()} if private.exists() else set()
+        assert names - {".gitignore"} == ({"sensitive-users.txt", "sensitive-users.key"} if entry["supplied"] else set())
+    assert steps >= 4
+
+
+def test_what_a_killed_replacement_left_behind_is_private_until_it_is_removed(tmp_path):
+    from azure_tenant_audit.output import AuditWriter
+    from azure_tenant_audit.run_files import read_run_file
+
+    writer = AuditWriter(tmp_path, "test", "left-behind")
+    writer.write_sensitive_users(SensitiveUsers(()))
+    writer.write_bundle({"collectors": [], "overall_status": "ok"})
+    private = writer.run_dir / "operator-inputs"
+    private.mkdir(mode=0o700)
+    for name in ("txt", "key"):
+        (private / f".sensitive-users.{name}.{'0' * 24}.tmp").write_text(CANARIES[0])
+
+    with pytest.raises(UnsafeRunFileError):
+        read_run_file(writer.run_dir, f"operator-inputs/.sensitive-users.txt.{'0' * 24}.tmp")
+    AuditWriter(tmp_path, "test", run_dir=writer.run_dir)
+    assert not list(private.iterdir())
+
+
+def test_a_damaged_pair_is_refused_and_kept_when_a_replacement_was_interrupted(tmp_path):
+    from azure_tenant_audit.output import AuditWriter
+
+    writer = AuditWriter(tmp_path, "test", "damaged")
+    writer.write_sensitive_users(SensitiveUsers(CANARIES))
+    (writer.run_dir / KEY_PATH).write_bytes(b"short")
+    left = writer.run_dir / "operator-inputs" / f".sensitive-users.key.{'0' * 24}.tmp"
+    left.write_bytes(b"x" * 32)
+
+    with pytest.raises(UnsafeRunFileError):
+        AuditWriter(tmp_path, "test", run_dir=writer.run_dir)
+    assert left.exists() and (writer.run_dir / BUNDLE_PATH).exists() and (writer.run_dir / KEY_PATH).exists()
 
 
 def test_same_list_has_different_hmac_per_run(tmp_path):

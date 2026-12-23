@@ -206,15 +206,21 @@ The answers need the `google_policies`, `google_setting_events` and `google_sso_
 auditex google run \
   --auth oauth \
   --oauth-client /path/to/oauth-client.json \
-  --token-cache .secrets/google-token.json \
+  --token-cache .secrets/google-token-example.com.json \
   --domain example.com \
   --tenant-name CLIENT-GOOGLE \
   --out outputs/google
 ```
 
+Use one `--token-cache` file for each customer, so that a sign-in for one is never offered to a run for another.
+
+A live Google run prints a line for each collector as it finishes, and at the end the outcome, the run folder and the
+report command. Ctrl-C stops the collection and keeps what the finished collectors read: the run is written as
+`partial`, and each collector that had not finished is recorded as failed with `interrupted`.
+
 ## Row Limits And Coverage Gaps
 
-Without `--top`, Auditex reads every list to its last row except Microsoft 365 `identity.users`, which stops at 250,000 users; that ceiling also applies with `--top 0` and with a `--top` above 250,000. A remaining next-page link ends with an explicit `pagination_not_followed` gap because the safety ceiling was hit. Registration details, role assignments, Conditional Access policies, groups and applications, and Google Workspace users, groups, OAuth tokens and devices are paged to the end. `--top N` on `auditex run` and `auditex google run` caps each list at N rows for a very large tenant; `--top 0` removes the operator limit (not the `identity.users` ceiling), and `--page-size` sets the request size (at least 100 for the Microsoft 365 user inventory without an operator limit).
+Without `--top`, Auditex reads every list to its last row except Microsoft 365 `identity.users`, which stops at 250,000 users; that ceiling also applies with `--top 0` and with a `--top` above 250,000. A remaining next-page link ends with an explicit `pagination_not_followed` gap because the safety ceiling was hit. Registration details, role assignments, Conditional Access policies, groups and applications, and Google Workspace users, groups, OAuth tokens and devices are paged to the end. `--top N` on `auditex run` and `auditex google run` caps each list at N rows for a very large tenant; `--top 0` removes the operator limit (not the `identity.users` ceiling), and `--page-size` sets the request size (at least 100 for the Microsoft 365 user inventory without an operator limit; a Google Workspace list never asks for more than its API takes in one page).
 
 A list that `--top` cuts, a later page that cannot be read, or a next-page link outside Microsoft Graph that is refused is recorded as a coverage gap:
 
@@ -279,9 +285,9 @@ Accepted-risk findings with expired waiver dates are stale for handoff and shoul
 
 The report pack lists privilege-escalation paths from footholds to tier-0 control. Auditex builds a read-only graph from the run's normalized evidence: users, groups, service principals, applications, directory roles, PIM schedules, app and service principal owners, Microsoft Graph application permissions, delegated grants, MFA registration, and app credentials. It then looks for the shortest routes (at most five privilege hops, ten paths) from ordinary users, guests, users without MFA, third-party or multi-tenant apps, and apps with long-lived or expired secrets to tier-0 roles such as Global Administrator or to Graph permissions such as `RoleManagement.ReadWrite.Directory`.
 
-Each path names every hop, its MITRE ATT&CK technique, and the normalized record that proves it, plus the breakpoints: the single changes that remove the route. High and critical paths also appear as findings. Open the explorer's Attack paths tab or read `attack_paths` and `attack_graph` in `reports/report-pack.json`.
+Each path names every hop, its MITRE ATT&CK technique, and the normalized record that proves it, plus the breakpoints: the single changes that remove the route. Listed high and critical paths also appear as findings. The best path of each attack-path rule is always listed; when a rule has a route without a finding, because it is rated lower or did not fit in the list, the rule reads not assessed instead of pass. Open the explorer's Attack paths tab or read `attack_paths` and `attack_graph` in `reports/report-pack.json`.
 
-The graph only sees what the run collected. Group membership is read for role-assignable groups and the groups nested in them, and app role assignments are read for Microsoft Graph and the first ten service principals. A missing collector or permission means fewer edges, so treat "no path found" as "no path in the collected evidence".
+The graph only sees what the run collected. Group membership is read for role-assignable groups and the groups nested in them, and app role assignments are read for Microsoft Graph and the other Microsoft services with risky permissions. A missing collector or permission means fewer edges, so treat "no path found" as "no path in the collected evidence".
 
 ### Detection coverage and public footprint
 
@@ -301,7 +307,8 @@ findings. Exchange cmdlets need an Exchange Online PowerShell session, and
 assess risk detection.
 
 `public_footprint` lists what anyone can learn about each verified domain
-without credentials (tenant ID, region, federation). It is informational. A
+without credentials (tenant ID, region, federation). Discovery is read for the
+first 25 domains; the others show `not_looked_up`. It is informational. A
 federated domain raises the low-severity
 `exposure.federated_domain_metadata_public` finding. MTA-STS and TLS-RPT gaps
 raise `dns_posture.mta_sts_missing`, `dns_posture.mta_sts_testing_mode`,
@@ -368,7 +375,7 @@ The explorer is one self-contained HTML file (default `<run-dir>/reports/explore
 - **Attack paths**: each route from a foothold to tier-0 control, every hop with its relationship, ATT&CK technique and evidence record, and the single change that breaks the route.
 - **Detection**: the detection signals with their status. Not verified signals are never counted as off; the score is withheld when most signals are not verified.
 - **Baselines**: per-framework control status (fail, accepted risk, pass, not assessed) with links to the findings, and the Microsoft Secure Score reconciliation.
-- **Access & data handling**: the assertions recorded in `data-handling.json`, and every collector with its status (verified, not verified with the reason, or not selected) and read permissions.
+- **Access & data handling**: whether the run wrote to the tenant, read content, held write-capable scopes or captured secrets. Each answer is marked observed (the audit log in `api-inventory.json` bears it out) or declared (`data-handling.json` alone). The view also lists every collector with its status (verified, not verified with the reason, or not selected) and read permissions.
 - **Before / after**: with `--compare`, the oldest run against the newest, naming both runs with their dates and bundle checks: grade change; resolved, not reassessed, new, newly assessed and severity- or status-changed findings (the same classification as `auditex compare`); evaluated routes and the detection share over known signals. Runs from different tenants or platforms are refused.
 
 The header switches between embedded runs, toggles light and dark themes, and prints a customer handoff PDF (all views in one flow, critical and high findings expanded). The file makes no network requests and uses no web fonts; a Content-Security-Policy pins its one inline script by hash, and the same runs always produce the same bytes. It contains tenant evidence: share it the way you would share the run folder.
@@ -444,10 +451,11 @@ A gate never reads missing evidence as "nothing found". Every run it reads must 
 | `no_completed_collectors` | No collector completed. `--allow-partial` does not override this. |
 | `collector_parity_lost` | (`gate-drift`) The current run completed fewer collectors than the baseline. |
 | `tenant_guard` | (`gate-drift`) The runs are not from the same tenant. |
+| `run_order_invalid` | (`gate-drift`) The current run is not newer than the baseline (the two are swapped, or one run was given twice), or a run records no readable creation time. A resumed run counts from its last resume. |
 
 A status counts only with a waiver behind it, and only while the waiver stands. The engine writes `accepted_risk` only together with the waiver that matched, so validation fails a run whose accepted finding has none (`contract_invalid`, `unwaived_accepted_status`), and a `closed` or `resolved` finding with no matching waiver stays open (`unbacked_status_count`, and a warning). A waiver past its `expires_on` date accepts nothing, whichever status value claims it (`accepted_risk`, `accepted`, `waived`, `closed` or `resolved`): the finding counts as open (`expired_waiver_status_count`, and a warning), and at or above the threshold it fails. `auditex gate` counts findings with the same accepted-status rule as the drift gate: `accepted_risk`, `accepted` and `waived` findings with their waiver do not fail the gate but are reported (`accepted_count`, `accepted_by_severity`, `accepted_risk_summary`) and never dropped from the counts. An accepted or closed finding whose waiver has expired fails the gate at or above the threshold (`stale_accepted_risk_count_at_or_above_threshold`; `reason` is `stale_accepted_risk` or `expired_waiver`). Accepted risks without an owner, reason or expiry appear under `warnings`.
 
-`auditex gate-drift` reports a baseline finding that is absent from the current run as `resolved` only when that finding's collector and every other collector its rule reads (for example `identity` for the Global Administrator MFA rule) completed in the current run. Otherwise it is listed under `not_reassessed` with a `reason` (`collector_not_run`, `collector_blocked_permission`, `collector_unknown`, `rule_collector_blocked_permission:identity`, and so on): lost coverage is not remediation. `collector_parity` lists the collectors completed in each run and which were lost or gained. A finding is also not resolved when the later run used a larger rule window than the baseline (`rule_parameters_laxer:<name>`) or either run did not record it (`rule_parameters_unrecorded:<name>`); `rule_parameters` lists both runs' windows and the differences. The emergency-access list (`--break-glass-accounts`) is recorded the same way (`break_glass_accounts`): a Conditional Access finding that vanished while the later run listed other emergency-access principals than the baseline (a staff group, say) is `not_reassessed` with `rule_parameters_changed:break_glass_accounts`, not `resolved`. A new finding that is already accepted does not fail the drift gate; it is listed under `new_accepted`.
+`auditex gate-drift` reports a baseline finding that is absent from the current run as `resolved` only when that finding's collector and every other collector its rule reads (for example `identity` for the Global Administrator MFA rule) completed in the current run. Otherwise it is listed under `not_reassessed` with a `reason` (`collector_not_run`, `collector_blocked_permission`, `collector_unknown`, `rule_collector_blocked_permission:identity`, and so on): lost coverage is not remediation. `collector_parity` lists the collectors completed in each run and which were lost or gained. A finding is also not resolved when the later run used a larger rule window than the baseline (`rule_parameters_laxer:<name>`) or either run did not record it (`rule_parameters_unrecorded:<name>`); `rule_parameters` lists both runs' windows and the differences. The emergency-access list (`--break-glass-accounts`) is recorded the same way (`break_glass_accounts`): a Conditional Access finding that vanished while the later run listed other emergency-access principals than the baseline (a staff group, say) is `not_reassessed` with `rule_parameters_changed:break_glass_accounts`, not `resolved`. A new finding that is already accepted does not fail the drift gate; it is listed under `new_accepted`. A breach finding whose event only left the later run's window is `not_reassessed` with `breach_window_moved`. When the current run was resumed and its first session is not later than the baseline, part of its evidence can be older than the baseline: no finding is called resolved then (`run_evidence_overlaps`). A finding of a rule that the baseline's Auditex version did not have is listed under `newly_assessed` with a warning and does not fail the drift gate; use `auditex gate` to judge the current run on its own.
 
 ### Waivers
 

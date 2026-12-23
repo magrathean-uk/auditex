@@ -17,7 +17,9 @@ import pytest
 from auditex.demo import DEMO_AS_OF
 from auditex.explorer import (
     _acceptance,
+    _assertions,
     _attack_paths,
+    _banners,
     _classify_pair,
     _collected_label,
     _compare,
@@ -91,6 +93,49 @@ def test_one_omitted_source_gives_actual_selected_and_verified_counts() -> None:
     assert "1 collector not selected (teams)" in verdict
     assert "most of the tenant" not in verdict and "Only 19 of 20" not in verdict
     assert "teams" in action
+
+
+def test_a_limited_run_still_leads_with_its_critical_findings_and_names_unverified_collectors() -> None:
+    counts = {"critical": 1, "high": 0, "medium": 0, "low": 0, "info": 0}
+    coverage = _coverage(18, 17, 20)
+    verdict, action = _verdict("critical", counts, [], [], coverage, None, [], not_selected_names=["teams", "intune"])
+
+    assert verdict.startswith("1 critical issue is open in this tenant.")
+    assert "18 of 20 collectors were selected and 17 of 18 selected collectors were verified" in verdict
+    assert action.startswith("1 critical issue needs action this week.") and "fuller preset" in action
+    titles = [banner["title"] for banner in _banners(False, {}, "live", coverage, "full")]
+    assert titles == ['Limited run · preset "full"', "Partial run · 1 of 18 selected collectors not verified"]
+
+
+@pytest.mark.parametrize(("grade", "gap_severity"), [("medium", "medium"), ("high", "high")])
+def test_a_grade_set_by_unread_evidence_says_so_and_names_the_surface(grade: str, gap_severity: str) -> None:
+    counts = {"critical": 0, "high": 0, "medium": 0, "low": 2, "info": 0}
+    gaps = [{"surface": "mail", "severity": gap_severity}, {"surface": "dns", "severity": "low"}]
+    verdict, action = _verdict(grade, counts, [], [], _coverage(20, 20, 20), None, [], coverage_gaps=gaps)
+
+    assert f"No {grade}-severity finding is open. Evidence that could not be read sets this grade: Mail flow." in verdict
+    assert "2 other findings are open" in verdict and "needs the most work" not in verdict
+    assert "Mail flow" in action and "0 " not in action
+    # An open finding of the grade's own severity stays the first thing to do.
+    _, action = _verdict(grade, {**counts, grade: 1}, [], [], _coverage(20, 20, 20), None, [], coverage_gaps=gaps)
+    assert action == f"Next: 1 {grade}-severity item."
+
+
+def test_a_recorded_section_gap_reaches_the_conclusion(three_runs: dict[str, Path], tmp_path: Path) -> None:
+    run = tmp_path / "gap-copy"
+    shutil.copytree(three_runs["before"], run)
+    _write_findings(run, [])
+    pack_path = run / "reports" / "report-pack.json"
+    pack = json.loads(pack_path.read_text(encoding="utf-8"))
+    pack["summary"].update(
+        risk={"score": 19, "grade": "medium"}, coverage_gaps=[{"surface": "devices", "status": "partial", "severity": "medium", "collectors": ["intune"]}]
+    )
+    pack_path.write_text(json.dumps(pack), encoding="utf-8")
+
+    data = build_explorer_data(run)
+
+    assert "Evidence that could not be read sets this grade: Devices." in data["verdict"]
+    assert "0 medium" not in data["action"] and "Devices" in data["action"]
 
 
 def test_a_configuration_finding_never_asserts_that_mail_was_sent() -> None:
@@ -233,6 +278,19 @@ def test_unclassified_comparison_describes_only_the_difference_and_both_severity
     assert by_sev["high"]["moved_in"] == 1 and by_sev["high"]["moved_out"] == 1 and by_sev["high"]["absent_later"] == 1
     assert by_sev["medium"]["moved_in"] == 1 and by_sev["medium"]["moved_out"] == 1
     assert all(row["reconciles"] for row in result["rows"]), "one finding entering and another leaving a band still adds up"
+
+
+@needs_node
+def test_a_severity_that_became_unknown_is_neither_raised_nor_lowered(tmp_path: Path, three_runs: dict[str, Path]) -> None:
+    bundle = _roundtrip(build_explorer_bundle([three_runs["before"], three_runs["after"]]))
+    before = _payload("a", [_finding("A", "critical"), _finding("B", "unknown")])
+    after = _payload("b", [_finding("A", "unknown"), _finding("B", "low")])
+    bundle["compare"] = _roundtrip(_compare(before, after))
+
+    text = _render(tmp_path, bundle, "compare")["view-compare"]
+
+    assert "0 higher, 0 lower, 2 not comparable" in text
+    assert "Raised" not in text and "Lowered" not in text and text.count("Not comparable") == 2
 
 
 @needs_node
@@ -394,6 +452,78 @@ def test_a_sequence_is_not_an_admin_route_in_the_verdict() -> None:
     assert "Routes to admin control were not evaluated." in high and "No route to admin control was found" not in high
 
 
+# ----------------------------------------------------------------------------------------------- access answers
+
+
+def _answers(declared: dict[str, Any], safety: dict[str, Any] | None = None) -> dict[str, tuple[str, str, str]]:
+    return {row["q"]: (row["a"], row["status"], row["pill"]) for row in _assertions(declared, safety)}
+
+
+def _declared(**values: Any) -> dict[str, Any]:
+    return {"mode": "live", "read_only": True, "write_actions": False, "content_reads": False, "write_capable_scopes": [],
+            "auth_scope_summary": {"total": 3}, "provider_assertions": {"raw_secret_capture": False}, **values}
+
+
+def test_access_answers_pass_only_where_the_audit_log_bears_them_out() -> None:
+    observed = {"observation_basis": "transport_audit_log", "observed_log_complete": True, "read_only": True,
+                "write_actions": False, "content_reads": False, "no_content_reads": True, "refused_calls": 0}
+    wrote, content, secrets = "Wrote to the tenant", "Read mail bodies or file contents", "Captured raw secrets"
+
+    seen = _answers(_declared(), observed)
+    assert seen[wrote] == seen[content] == ("No", "pass", "Observed")
+    assert seen[secrets] == ("No", "not_assessed", "Declared"), "no log observes this one"
+    for safety in ({}, {"observation_basis": "coverage_ledger_only", "write_actions": False}):
+        alone = _answers(_declared(), safety)
+        assert alone[wrote] == alone[content] == ("No", "not_assessed", "Declared")
+
+    contradicted = _answers(_declared(), {**observed, "write_actions": True, "content_reads": True, "no_content_reads": False})
+    assert contradicted[wrote] == contradicted[content] == ("Yes", "fail", "Check run")
+    cut = _answers(_declared(), {**observed, "observed_log_complete": False, "read_only": False})
+    assert cut[wrote] == ("No", "not_verified", "Audit log incomplete")
+
+
+def test_an_empty_scope_list_is_an_answer_only_when_a_token_was_used() -> None:
+    scopes = "Write-capable scopes held"
+    assert _answers(_declared())[scopes] == ("None", "pass", "Verified")
+    assert _answers(_declared(auth_scope_summary={"total": 0}))[scopes] == ("?", "not_verified", "Not recorded")
+    assert _answers({"mode": "offline", "write_capable_scopes": []})[scopes] == ("?", "not_verified", "Not recorded")
+
+
+@needs_node
+def test_the_page_follows_the_call_ledger_when_it_contradicts_the_declaration(three_runs: dict[str, Path], tmp_path: Path) -> None:
+    run = tmp_path / "ledger-copy"
+    shutil.copytree(three_runs["before"], run)
+    path = run / "api-inventory.json"
+    inventory = json.loads(path.read_text(encoding="utf-8"))
+    inventory["safety"].update(read_only=False, refused_calls=2)
+    path.write_text(json.dumps(inventory), encoding="utf-8")
+
+    refused = _roundtrip(build_explorer_bundle([run]))
+    assert refused["runs"][0]["data_handling"]["read_only"] is False
+    assert "2 calls refused before being sent" in _render(tmp_path, refused, "access")["view-access"]
+
+    inventory["safety"].update(write_actions=True)
+    path.write_text(json.dumps(inventory), encoding="utf-8")
+    text = _render(tmp_path, _roundtrip(build_explorer_bundle([run])), "access")
+    assert "Wrote to the tenant" in text["ax-guarantees"] and "Wrote nothing" not in text["ax-guarantees"]
+
+
+@needs_node
+def test_the_read_methods_name_the_two_reads_that_use_post(three_runs: dict[str, Path], tmp_path: Path) -> None:
+    bundle = _roundtrip(build_explorer_bundle([three_runs["before"]]))
+    bundle["runs"][0]["mode"] = "live"
+    text = _render(tmp_path, bundle, "access")["view-access"]
+    assert "/$batch" in text and "Power Platform tenant settings" in text
+
+
+@needs_node
+def test_an_empty_findings_page_states_what_was_verified_not_what_ran(three_runs: dict[str, Path], tmp_path: Path) -> None:
+    bundle = _roundtrip(build_explorer_bundle([three_runs["before"]]))
+    bundle["runs"][0].update(findings=[], coverage={"verified": 2, "not_verified": 2, "not_selected": 0, "all": 4, "selected": 4})
+    text = _render(tmp_path, bundle, "findings")["view-findings"]
+    assert "2 of 4 selected collectors verified" in text and "collectors ran" not in text
+
+
 def _collector(name: str, status: str) -> dict[str, str]:
     return {"collector": name, "status": status, "reason": "Missing permission"}
 
@@ -484,6 +614,44 @@ def test_a_route_without_a_breakpoint_promises_no_single_change() -> None:
 
 
 @needs_node
+def test_every_foothold_is_counted_and_a_cut_shortened_list_of_names_says_so(three_runs: dict[str, Path], tmp_path: Path) -> None:
+    names = [f"user{index}@example.com" for index in range(10)]
+    path = {**_route([{"from": "Ops group", "to": "Global Administrator", "edge": "has_role"}]), "foothold_count": 300, "also_reachable_from": names}
+    bundle = _roundtrip(build_explorer_bundle([three_runs["before"]]))
+    bundle["runs"][0]["attack_paths"] = _attack_paths([path])
+
+    text = _render(tmp_path, bundle, "paths")["view-paths"]
+
+    assert "Footholds 300 accounts or apps" in text
+    assert "user9@example.com and 289 more." in text
+
+
+@needs_node
+def test_routes_that_share_a_break_point_are_not_said_to_lack_one(three_runs: dict[str, Path], tmp_path: Path) -> None:
+    cut = [{"from": "Ops group", "to": "Global Administrator", "edge": "has_role"}]
+    bundle = _roundtrip(build_explorer_bundle([three_runs["before"]]))
+    run = bundle["runs"][0]
+    run["attack_paths"] = _attack_paths([{**_route(cut), "id": "one"}, {**_route(cut), "id": "two"}])
+    text = _render(tmp_path, bundle, "paths")["view-paths"]
+    assert "Recorded break points 1 covers 2 of 2 listed routes" in text and "without a recorded" not in text
+
+    run["attack_paths"] += _attack_paths([{**_route([]), "id": "three"}])
+    text = _render(tmp_path, bundle, "paths")["view-paths"]
+    assert "Recorded break points 1 covers 2 of 3 listed routes; 1 without a recorded single break point" in text
+
+
+@needs_node
+def test_routes_that_are_not_listed_are_counted(three_runs: dict[str, Path], tmp_path: Path) -> None:
+    row = _attack_paths([_route([])])
+    evaluation = _route_evaluation(row, [], {"node_count": 4, "edge_count": 3, "routes_found": 14, "path_count": 1})
+    assert evaluation["route_count"] == 14 and evaluation["listed_count"] == 1
+    bundle = _roundtrip(build_explorer_bundle([three_runs["before"]]))
+    bundle["runs"][0].update(attack_paths=row, route_evaluation=evaluation)
+    text = _render(tmp_path, bundle, "paths")["view-paths"]
+    assert "14 evaluated routes to tier-0 control, 1 listed" in text and "13 further routes to tier-0 control were found" in text
+
+
+@needs_node
 def test_a_route_without_a_breakpoint_renders_no_closing_promise(three_runs: dict[str, Path], tmp_path: Path) -> None:
     bundle = _roundtrip(build_explorer_bundle([three_runs["before"]]))
     run = bundle["runs"][0]
@@ -558,8 +726,8 @@ def test_run_without_recorded_dates_says_so(three_runs: dict[str, Path], tmp_pat
     bare = tmp_path / "halcyon-bare"
     shutil.copytree(three_runs["before"], bare)
     manifest = json.loads((bare / "run-manifest.json").read_text(encoding="utf-8"))
-    manifest.pop("created_utc", None)
-    manifest.pop("run_id", None)
+    for key in ("created_utc", "run_id", "as_of"):
+        manifest.pop(key, None)
     (bare / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
     data = build_explorer_data(bare)

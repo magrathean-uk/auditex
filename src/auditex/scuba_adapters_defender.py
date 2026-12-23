@@ -19,6 +19,7 @@ from auditex.scuba_projection import (
     _licence_refused,
     _require,
 )
+from azure_tenant_audit.collectors.exchange_policy import DLP_LOCATIONS
 from azure_tenant_audit.value_rules.defender_targeted_users import (
     COVERAGE_KEY,
     bound_coverage,
@@ -38,6 +39,11 @@ def _listing_adapter(operation: str, keys: tuple[str, ...]):
     return adapter
 
 
+def _safe_attachment_policies(bundle: Bundle) -> list[dict]:
+    """``Enable`` decides whether a policy scans at all: null, not absent, when this run did not read it."""
+    return [{"Enable": None, **row} for row in _listing_adapter(*SECTION_KEYS["safe_attachment_policies"])(bundle)]
+
+
 _SCOPE_KEYS = (
     "SentTo", "SentToMemberOf", "RecipientDomainIs",
     "ExceptIfSentTo", "ExceptIfSentToMemberOf", "ExceptIfRecipientDomainIs",
@@ -54,7 +60,7 @@ SECTION_KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
         "Identity", "ExceptIfSentTo", "ExceptIfSentToMemberOf", "ExceptIfRecipientDomainIs")),
     "anti_malware_policies": ("malwareFilterPolicy", ("Identity", "EnableFileFilter", "FileTypes", "ZapEnabled")),
     "anti_malware_rules": ("malwareFilterRules", ("Identity", "State", "Priority", "MalwareFilterPolicy", *_SCOPE_KEYS)),
-    "safe_attachment_policies": ("safeAttachmentPolicies", ("Identity", "Action")),
+    "safe_attachment_policies": ("safeAttachmentPolicies", ("Identity", "Enable", "Action")),
     "safe_attachment_rules": ("safeAttachmentRules", ("Identity", "State", "Priority", "SafeAttachmentPolicy", *_SCOPE_KEYS)),
     "anti_phish_policies": ("antiPhishPolicies", (
         "Identity", "Name", "IsDefault", "Enabled", "EnableTargetedUserProtection", "TargetedUserProtectionAction",
@@ -72,12 +78,15 @@ SECTION_KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
     "safe_links_rules": ("safeLinksRules", ("Identity", "State", "Priority", "SafeLinksPolicy", *_SCOPE_KEYS)),
 }
 
+# How many exceptions, sender groups or administrative units narrow each DLP location, as the collector counts them.
+DLP_LIMIT_KEYS = tuple(f"{name}LimitCount" for name in DLP_LOCATIONS)
+
 # Security & Compliance session reads (SS 3.1-3.4 and 4.1): the fields ScubaGear's rules read.
 IPPS_SECTION_KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
     "protection_alerts": ("protectionAlerts", ("Name", "Disabled")),
     "dlp_compliance_policies": ("dlpCompliancePolicies", (
         "Name", "Enabled", "Mode", "Workload", "ExchangeLocation", "SharePointLocation", "OneDriveLocation",
-        "TeamsLocation", "EndpointDlpLocation")),
+        "TeamsLocation", "EndpointDlpLocation", *DLP_LIMIT_KEYS)),
     "dlp_compliance_rules": ("dlpComplianceRules", (
         "Name", "ParentPolicyName", "Disabled", "IsAdvancedRule", "AdvancedRule", "ContentContainsSensitiveInformation",
         "BlockAccess", "BlockAccessScope", "NotifyUser", "NotifyUserType")),
@@ -146,13 +155,18 @@ def _dlp_listing(section: str):
                                     licence_optional=frozenset({operation}))
             bundle.complete = True
             return []
-        return listing(bundle)
+        rows = listing(bundle)
+        if section == "dlp_compliance_policies":
+            # Null, not absent: this run did not read whether the location is narrowed.
+            rows = [{**dict.fromkeys(DLP_LIMIT_KEYS), **row} for row in rows]
+        return rows
 
     return adapter
 
 
 ADAPTERS = {section: _listing_adapter(*SECTION_KEYS[section]) for section in SECTION_KEYS} | {
     "anti_phish_policies": _anti_phish_policies,
+    "safe_attachment_policies": _safe_attachment_policies,
     "defender_license": _defender_license,
     "protection_alerts": _listing_adapter(*IPPS_SECTION_KEYS["protection_alerts"]),
     "defender_dlp_license": _defender_dlp_license,

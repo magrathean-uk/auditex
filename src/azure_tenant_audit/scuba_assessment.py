@@ -314,6 +314,16 @@ def _legacy_safelinks_cell(version: str, policy_id: str, detail: dict[str, Any],
     return cell
 
 
+# MS.SHAREPOINT.1.3v1 also used to be not applicable at Existing guests (3), and its answer named both settings. A saved
+# assessment with that answer is still a valid file; a new run judges the domain restriction there.
+_SHARING_GATE_POLICY = "MS.SHAREPOINT.1.3v1"
+_SHARING_GATE_EARLIER_TEXTS = [
+    "Not applicable: the policy applies only when the external sharing slider is not set to Only people in your "
+    f"organization or Existing guests; the slider is set to {setting}."
+    for setting in ("Existing guests", "Only people in your organization")
+]
+
+
 def validate_assessment(payload: Any) -> None:
     version = payload.get("schema_version") if isinstance(payload, dict) else None
     if not isinstance(version, str) or version not in ASSESSMENT_SCHEMAS:
@@ -550,6 +560,8 @@ def validate_assessment(payload: Any) -> None:
                 else:
                     cell = cell_entry(row["policy_id"], detail["cell"], value_row) if value_row else None
                 cell = _legacy_safelinks_cell(version, row["policy_id"], detail, value_row, cell)
+                if cell is not None and row["policy_id"] == _SHARING_GATE_POLICY and detail["cell"] == "closed_gate":
+                    cell = {**cell, "reason_texts": [*cell["reason_texts"], *_SHARING_GATE_EARLIER_TEXTS]}
                 if (value_row is None or cell is None or detail["rule_id"] != value_row["rule_id"]
                         or not reason_matches(cell, detail["reason_code"], detail["reason_text"])
                         or detail["field"] is not None or detail["value"] is not None):
@@ -610,8 +622,9 @@ def validate_assessment(payload: Any) -> None:
                         detail["section"] != [rule["section"]] or detail["field"] != field_name(rule)):
                     raise ValueError("Unsupported rule pre-check gate")
                 if detail["class"] == "closed_gate":
+                    closed = [*rule["closed_values"], *([3] if row["policy_id"] == _SHARING_GATE_POLICY else [])]
                     if (type(detail["value"]) is not (int if rule["value_type"] == "integer" else str) or
-                            detail["value"] not in rule["closed_values"]):
+                            detail["value"] not in closed):
                         raise ValueError("Invalid closed-gate value")
                 elif detail["value"] is not None:
                     raise ValueError("Absent gate input must have null value")

@@ -110,8 +110,7 @@ def test_admin_guide_teams_section_matches_the_collector_and_adapter():
     # The adapter supplies ScubaGear's certificate marker on the certificate skip and decides TEAMS 5.1-5.3.
     assert "no certificate marker is synthesised" not in section
     assert "TEAMS 5.1-5.3 remain not assessed" not in section
-    (marker,) = CERTIFICATE_AUTH_MARKER
-    assert marker in section
+    assert "CertificateBasedAuth" in CERTIFICATE_AUTH_MARKER and "CertificateBasedAuth" in section
 
 
 # R076 ------------------------------------------------------------------------------------------------------------
@@ -199,7 +198,7 @@ def test_api_catalogue_lists_every_dns_posture_query_and_scopes_the_lookup_cap()
 
     source = _doc("src/azure_tenant_audit/dns_lookup.py")
     body = source[source.index("def collect_domain_posture") :]
-    prefixes = [p for p in re.findall(r'resolver\.query\(f"([^"{]*)\{domain\}"', body) if p]
+    prefixes = [p for p in re.findall(r'\bask\(f"([^"{]*)\{domain\}"', body) if p]
     assert {"_dmarc.", "_mta-sts.", "default._bimi."} <= set(prefixes), prefixes
     catalogue = _flat(_doc("docs/reference/api-call-catalog.md"))
     for prefix in prefixes:

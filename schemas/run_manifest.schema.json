@@ -77,10 +77,14 @@
     "created_utc": {
       "type": "string"
     },
+    "resumed_utc": {
+      "type": "string",
+      "description": "When the run was last resumed; created_utc stays the start of its first session."
+    },
     "as_of": {
       "type": "string",
       "format": "date-time",
-      "description": "Google Workspace assessment instant: the offline replay's evaluation time or the live collection end."
+      "description": "Google Workspace assessment instant: the offline replay's evaluation time or the live collection end. Microsoft 365: the --as-of date of a replay that was given one."
     },
     "overall_status": {
       "type": "string"
@@ -187,6 +191,15 @@
       "properties": {
         "break_glass_accounts": { "type": "array", "items": { "type": "string" } }
       }
+    },
+    "product_version": {
+      "type": "string",
+      "description": "The Auditex version that judged the run. Absent in a run written before it was recorded."
+    },
+    "rule_ids": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Every rule that version has for the run's platform. Run comparison uses it so that a finding of a rule the other run did not have is not read as a change of the tenant."
     },
     "replay_source": {
       "type": "object",

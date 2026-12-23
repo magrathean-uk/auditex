@@ -44,6 +44,7 @@ _M365_SURFACES = {
     "mailbox_forwarding": ("mail",),
     "sharepoint": ("collaboration",),
     "sharepoint_access": ("collaboration", "data_exposure"),
+    "sharepoint_admin": ("collaboration", "data_exposure"),
     "onedrive_posture": ("collaboration", "data_exposure"),
     "teams": ("collaboration",),
     "teams_policy": ("collaboration",),
@@ -51,6 +52,7 @@ _M365_SURFACES = {
     "app_credentials": ("apps",),
     "consent_policy": ("apps",),
     "external_identity": ("identity",),
+    "directory_relationships": ("identity",),
     "cross_tenant_access": ("identity", "external_access"),
     "identity_governance": ("governance",),
     "intune": ("devices",),
@@ -129,6 +131,8 @@ def build_assurance_summary(
     penalty += read_counts.get("partial", 0) * 15
     penalty += coverage_counts.get("failed", 0) * 5
     penalty += coverage_counts.get("partial", 0) * 3
+    # A skipped section leaves its collector "ok" and no failed or partial row, but its evidence is missing all the same.
+    penalty += sum(1 for gap in section_gap_records(coverage_rows) if gap["status"] == "skipped") * 3
     if sample_truncated:
         penalty += 10
     score = max(0, min(100, 100 - penalty))
@@ -273,27 +277,40 @@ def build_coverage_gap_summary(
             continue
         collectors = [str(item) for item in surface.get("collectors") or [] if str(item)]
         own_section_gaps = [item for item in section_gaps if item["collector"] in collectors]
-        error_classes = sorted(
-            {
+        truncated_lists = [item for item in truncations if item["collector"] in collectors]
+        classes_by_collector = {
+            collector: {
                 str(error_class)
-                for collector in collectors
                 for row in rows_by_collector.get(collector, [])
                 for error_class in (row.get("error_class"), row.get("cause_error_class"))
                 if error_class
             }
-            | {error_class for item in own_section_gaps for error_class in item.get("error_classes", [])}
-        )
+            | {error_class for item in own_section_gaps if item["collector"] == collector
+               for error_class in item.get("error_classes", [])}
+            for collector in collectors
+        }
+        error_classes = sorted(set().union(*classes_by_collector.values()))
+        statuses = {
+            _row_name(row): _read_status(row) for row in collector_rows if isinstance(row, Mapping)
+        }
+        cut = {item["collector"] for item in [*own_section_gaps, *truncated_lists]}
+        # A skipped collector does not apply here, unless no collector of the surface was read at all.
+        unread = [name for name in collectors if name in cut or statuses.get(name, "unknown") not in {"ok", "skipped"}] or [
+            name for name in collectors if statuses.get(name) != "ok"]
         surface_name = str(surface.get("surface") or "unknown")
-        message = f"{surface_name} coverage is {status}; affected collectors: {', '.join(collectors) if collectors else 'unknown'}"
+        message = f"{surface_name} coverage is {status}; affected collectors: {', '.join(unread or collectors) or 'unknown'}"
         gap: dict[str, Any] = {
             "surface": surface_name,
             "status": status,
             "severity": _gap_severity(status),
             "collectors": collectors,
             "error_classes": error_classes,
+            "unread_collectors": [
+                {"collector": name, "status": statuses.get(name, "unknown"), "error_classes": sorted(classes_by_collector[name])}
+                for name in unread
+            ],
         }
         # A list cut short (operator limit, failed or refused page) names itself: list, rows collected, reason.
-        truncated_lists = [item for item in truncations if item["collector"] in collectors]
         if truncated_lists:
             gap["truncated_lists"] = truncated_lists
             message += f"; truncated lists: {truncation_summary(truncated_lists)}"

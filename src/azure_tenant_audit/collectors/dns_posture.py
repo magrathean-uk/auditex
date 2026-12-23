@@ -29,10 +29,13 @@ from ..dns_lookup import (
 )
 from ..exchange_protection import domain_text
 from ..exposure_lookup import (
+    NOT_LOOKED_UP,
+    OIDC_AUTHORITY,
     HttpsFetcher,
     RequestsHttpsFetcher,
     fetch_mta_sts_policy,
     fetch_tenant_discovery,
+    mta_sts_policy_answered,
 )
 from ..graph import GraphClient, GraphError
 from .base import Collector, CollectorResult, _classify_graph_error
@@ -46,17 +49,6 @@ FALLBACK_DKIM_SELECTORS = ("s1", "s2", "google", "default", "k1", "mail")
 MAX_PUBLIC_LOOKUP_DOMAINS = 25
 # Bound only the new raw-record fanout; the existing posture loop is unchanged.
 MAX_RECORD_DOMAINS = 200
-
-
-def _policy_fetch_failed(policy: dict[str, Any]) -> bool:
-    """Whether the MTA-STS policy read itself failed: no answer at all, or a throttling or server error status.
-
-    A 404 or an unparseable file is an answer (the policy is not served, or is invalid) and stays a finding.
-    """
-    if policy.get("fetch_status") == "unreachable":
-        return True
-    status = policy.get("http_status")
-    return policy.get("fetch_status") == "http_error" and isinstance(status, int) and (status == 429 or status >= 500)
 
 
 class DnsPostureCollector(Collector):
@@ -183,8 +175,8 @@ class DnsPostureCollector(Collector):
                 error_class: str | None = None
                 error: str | None = None
                 if posture.get("resolver_error"):
-                    # collect_domain_posture reports a resolver that did not answer on the record; the coverage row says
-                    # so too, which makes the collector partial and raises a diagnostic with the resolver error.
+                    # collect_domain_posture reports on the record that a lookup failed, and which; the coverage row
+                    # says so too, which makes the collector partial and raises a diagnostic with the resolver error.
                     status = "failed"
                     error_class = "dns_resolver_error"
                     error = str(posture["resolver_error"])
@@ -203,15 +195,15 @@ class DnsPostureCollector(Collector):
                 error = posture["resolver_error"]
             if (
                 https_fetcher is not None
-                and status == "ok"
                 and (posture.get("mta_sts") or {}).get("dns_present")
                 and not posture.get("managed_by_microsoft")
             ):
                 policy = fetch_mta_sts_policy(domain_name, https_fetcher)
                 posture["mta_sts"]["policy"] = policy
-                if _policy_fetch_failed(policy):
-                    # The policy file could not be read (no answer, or a server error): whatever the findings say about
-                    # it, the read did not succeed, so its row fails and the collector is partial.
+                answered = mta_sts_policy_answered(policy["fetch_status"], policy.get("http_status"))
+                if status == "ok" and not answered and policy["fetch_status"] != "skipped":
+                    # The policy file could not be read (no answer, or a server error): the read did not succeed, so
+                    # its row fails and the collector is partial. An answer, a 404 included, is judged by the findings.
                     status = "failed"
                     error_class = "public_lookup_error"
                     error = str(policy.get("error") or f"mta-sts policy fetch {policy.get('fetch_status')}")
@@ -377,12 +369,13 @@ class DnsPostureCollector(Collector):
         fetcher: HttpsFetcher,
         coverage: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """Record what an outsider can learn about each verified domain without credentials."""
+        """Record what an outsider can learn about each verified domain without credentials.
+
+        Every domain has a row with what Graph says about it; those past the lookup limit read ``not_looked_up``.
+        """
         rows: list[dict[str, Any]] = []
-        for entry in verified_domains[:MAX_PUBLIC_LOOKUP_DOMAINS]:
-            domain_name = str(entry.get("id") or "").strip()
-            if not domain_name:
-                continue
+        named = [(name, entry) for entry in verified_domains if (name := str(entry.get("id") or "").strip())]
+        for domain_name, entry in named[:MAX_PUBLIC_LOOKUP_DOMAINS]:
             start = time.perf_counter()
             discovery = fetch_tenant_discovery(domain_name, fetcher)
             duration_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -406,6 +399,33 @@ class DnsPostureCollector(Collector):
                     "duration_ms": duration_ms,
                     "error_class": "public_lookup_error" if lookup_failed else None,
                     "error": discovery.get("error") or (discovery.get("discovery_status") if lookup_failed else None),
+                }
+            )
+        if len(named) > MAX_PUBLIC_LOOKUP_DOMAINS:
+            rows.extend(
+                {
+                    "domain": domain_name,
+                    "authentication_type": entry.get("authenticationType"),
+                    "is_default": entry.get("isDefault"),
+                    "discovery_status": NOT_LOOKED_UP,
+                }
+                for domain_name, entry in named[MAX_PUBLIC_LOOKUP_DOMAINS:]
+            )
+            # A limit this collector chose, not a failed read: the run records it and stays complete.
+            coverage.append(
+                {
+                    "collector": self.name,
+                    "type": "https",
+                    "name": "public_footprint",
+                    "endpoint": OIDC_AUTHORITY,
+                    "status": "ok",
+                    "item_count": 0,  # each domain read has its own row
+                    "rows_collected": MAX_PUBLIC_LOOKUP_DOMAINS,
+                    "duration_ms": 0.0,
+                    "error_class": None,
+                    "error": None,
+                    "bounded_sample": True,
+                    "result_limit": MAX_PUBLIC_LOOKUP_DOMAINS,
                 }
             )
         return rows

@@ -456,3 +456,8 @@ def test_exchange_lookup_sorts_versions_before_selecting_first(monkeypatch):
     row = probe._probe_toolchain_statuses()[1]
     assert row["details"]["module_version"] == "3.11.0"
     assert row["details"]["advice"] == "current"
+
+
+def test_a_probe_refuses_a_name_that_is_no_folder_name(tmp_path: Path) -> None:
+    assert run_live_probe(ProbeConfig(tenant_name="Contoso/UK", output_dir=tmp_path, tenant_id="tenant-id", mode="app")) == 2
+    assert not list(tmp_path.iterdir())

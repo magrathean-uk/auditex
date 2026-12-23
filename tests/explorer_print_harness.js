@@ -74,7 +74,7 @@ global.document = {
 let printCalls = 0;
 global.window = {
   matchMedia: () => ({ matches: false }),
-  location: { search: '?view=findings&run=0&theme=light' },
+  location: { search: `?view=${scenario === 'foothold' ? 'paths' : 'findings'}&run=0&theme=light` },
   scrollTo() { },
   addEventListener(t, f) { (winListeners[t] = winListeners[t] || []).push(f); },
   removeEventListener() { },
@@ -98,8 +98,15 @@ if (scenario === 'expanded_card') {
   const btn = all(findingsView(), 'button').filter((b) => b.className.includes('ax-card-btn')).pop();
   btn.listeners.click.forEach((f) => f({ currentTarget: btn }));
 }
+if (scenario === 'foothold') {
+  // Choose another hop's evidence in the open route, then narrow the list to the last kind of foothold.
+  const pathButtons = (cls) => all(get('view-paths'), 'button').filter((b) => b.className.split(' ').includes(cls));
+  const press = (btn) => btn.listeners.click.forEach((f) => f({ currentTarget: btn }));
+  press(pathButtons('ax-tech').find((b) => b.getAttribute('aria-pressed') === 'false'));
+  out.hopChosen = snap();
+  press(pathButtons('foot').pop());
+}
 out.before = snap();
-if (scenario === 'foothold') { /* foothold filter lives in the paths view */ }
 if (scenario === 'print_unavailable' || scenario === 'cancelled') {
   (get('ax-print').listeners.click || []).forEach((f) => f({}));
 } else {

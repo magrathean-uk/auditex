@@ -59,10 +59,17 @@ def test_zero_matches_or_expanded_card_print_the_same_scope_as_a_fresh_view(bund
 
 
 @needs_node
-def test_foothold_filter_does_not_narrow_the_printed_paths() -> None:
-    js = SCRIPT.read_text(encoding="utf-8")
-    assert "if (S.printing || !S.foot || p.foothold === S.foot)" in js  # the paths list ignores the chip while printing
-    assert "!S.printing && S.hop[p.id] !== undefined" in js  # and the selected hop falls back to the break point
+def test_foothold_filter_does_not_narrow_the_printed_paths(bundle_path: Path) -> None:
+    fresh = _drive(bundle_path, "fresh")["printing"]["paths"]
+    run = _drive(bundle_path, "foothold")
+    routes = json.loads(bundle_path.read_text(encoding="utf-8"))["runs"][0]["attack_paths"]
+    summaries = [route["headline"] for route in routes]
+    assert len({route["foothold"] for route in routes}) > 1 and all(summary in fresh for summary in summaries)
+    # On screen another hop was chosen and the chip left out a route; the print has every route at its break point.
+    assert run["hopChosen"]["paths"] != run["initial"]["paths"]
+    assert any(summary not in run["before"]["paths"] for summary in summaries)
+    assert run["printing"]["paths"] == fresh
+    assert run["after"]["paths"] == run["before"]["paths"]
 
 
 @needs_node

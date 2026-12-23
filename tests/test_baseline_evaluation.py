@@ -13,6 +13,7 @@ from azure_tenant_audit.baselines import (
     rule_evidence_collectors,
     unmapped_findings,
 )
+from azure_tenant_audit.findings import build_findings
 
 FRAMEWORK = "cis_m365_v7"
 
@@ -71,6 +72,7 @@ def _domain(**fields: Any) -> dict[str, Any]:
         "mta_sts_dns_present": True,
         "mta_sts_policy_fetch_status": "ok",
         "tls_rpt_present": True,
+        "dmarc_present": True,
         **fields,
     }
 
@@ -489,8 +491,22 @@ def test_a_verdict_rule_is_evaluated_for_a_negative_verdict_too(rule, controls, 
         "user_consent": "unrestricted",
     }
     snapshot = _verdict_snapshot(**{control: negative[control] for control in controls})
+    # Without the findings' own framework mappings, so that only the control of this test is listed.
+    findings = [
+        {key: finding[key] for key in ("id", "rule_id", "status")}
+        for finding in build_findings([], normalized_snapshot=snapshot)
+    ]
 
-    assert _rule(_alignment(rule, ledger=_ledger(collector), snapshot=snapshot), rule)["evaluated"] is True
+    row = _rule(_alignment(rule, findings=findings, ledger=_ledger(collector), snapshot=snapshot), rule)
+
+    if rule == "ca.admin_phishing_resistant_mfa_not_enforced":
+        assert row == {
+            "rule_id": rule, "status": "not_assessed", "evaluated": False,
+            "reason": "superseded_by:ca.admin_mfa_not_enforced",
+        }
+    else:
+        raised = any(finding["rule_id"] == rule for finding in findings)
+        assert row == {"rule_id": rule, "status": "fail" if raised else "pass", "evaluated": True}
 
 
 @pytest.mark.parametrize(
@@ -744,7 +760,18 @@ _CLEAN_RUN_SNAPSHOTS = {
             "records": [{"source_name": "tenantFederationConfiguration", "allow_federated_users": False}]
         }
     },
+    "identity_governance.standing_privilege_only": {
+        "governance_objects": {"records": [{
+            "kind": "role_assignment_schedule", "principal_id": "u1",
+            "role_definition_id": "62e90394-69f5-4237-9190-012177145e10", "expiration_type": "afterDateTime",
+        }]}
+    },
     "ca.break_glass_exclusion_missing": {"break_glass_assessment": {"records": [{"state": "assessed"}]}},
+    # A bundle from a version that read site permissions.
+    **dict.fromkeys(
+        ("sharepoint.site_orphaned", "sharepoint.site_weak_ownership"),
+        {"sharepoint_site_posture_objects": {"records": [{"id": "s1", "ownership_state": "sampled"}]}},
+    ),
 }
 
 
@@ -788,8 +815,6 @@ def test_a_formerly_ruleless_rule_with_an_open_finding_fails_and_an_accepted_one
 
 
 def test_each_formerly_ruleless_builder_reports_under_the_collector_its_namespace_maps_to() -> None:
-    from azure_tenant_audit.findings import build_findings
-
     snapshot = {
         "ca_findings": {"records": [
             {"id": "p1", "finding_type": "ca_reporting_only", "policy_id": "p1", "severity": "medium"},
@@ -806,7 +831,9 @@ def test_each_formerly_ruleless_builder_reports_under_the_collector_its_namespac
         "teams_policy_objects": {"records": [
             {"id": "t1", "source_name": "tenantFederationConfiguration", "allow_federated_users": True, "allowed_domains_state": "open"}
         ]},
-        "governance_objects": {"records": [{"kind": "role_assignment_schedule"}]},
+        "governance_objects": {"records": [{"kind": "role_assignment_schedule", "principal_id": "u1",
+                                           "role_definition_id": "62e90394-69f5-4237-9190-012177145e10",
+                                           "assignment_type": "Assigned", "expiration_type": "noExpiration"}]},
         "intune_assignment_objects": {"records": []},
         **_read_in_full(
             "identity_governance.roleAssignmentSchedules",
@@ -836,20 +863,49 @@ def test_every_shipped_rule_with_a_mapping_has_an_evidence_collector() -> None:
     assert missing == [], f"add these rules' namespaces to _NAMESPACE_COLLECTORS or list them in _RULE_COLLECTORS: {missing}"
 
 
-@pytest.mark.parametrize(("rule_id", "collector", "snapshot", "reason"), [
-    ("breach.consent_granted_recent", "security", {}, "collector_partial"),
-    ("breach.cross_tenant_sync_inbound", "cross_tenant_access", {}, "sync_section_absent"),
-    ("breach.federated_credential_added", "security", {}, "collector_partial"),
-    ("breach.federation_config_suspicious", "domains_hybrid", {}, "section_absent"),
-    ("breach.inbox_rule_deletes_security_sender", "mailbox_forwarding",
-     {"inbox_rule_objects": _section({"is_enabled": True})}, "inbox_rule_security_sender_unreadable"),
-    ("breach.partner_added_recent", "security", {}, "section_absent"),
-])
-def test_wave_two_breach_rules_need_readable_evidence_even_when_their_collector_completes(
-    rule_id: str, collector: str, snapshot: dict[str, Any], reason: str,
-) -> None:
-    assert rule_evidence_collectors(rule_id) == (collector,)
-    alignment = _alignment(rule_id, ledger=_ledger(collector), snapshot=snapshot)
+_UNDATED = {"id": "object", "app_id": "app", "password_credentials": [], "key_credentials": [{"key_id": "k"}]}
+_HIDDEN_RULE = {"is_enabled": True, "user_id": "u", "rule_id": "r", "forwards_externally": True, "display_name": ".",
+                "hide_from_user_state": "unknown"}
+# Per breach rule: evidence its collectors read in full and that still cannot answer it.
+_BREACH_GAPS: dict[str, tuple[dict[str, Any], str]] = {
+    "breach.first_party_sp_credential": ({"service_principal_credential_objects": _section(
+        {**_UNDATED, "app_owner_organization_id": "f8cdef31-a31e-4b4a-93e4-5f571e91255a"})}, "credential_start_unusable"),
+    "breach.sp_credential_added": ({"service_principal_credential_objects": _section(_UNDATED)}, "credential_start_unusable"),
+    "breach.privileged_app_credential_added": ({
+        "application_credential_objects": _section(_UNDATED), "service_principals": _section({"id": "sp", "app_id": "app"}),
+        "role_assignments": _section({"principal_id": "sp", "role_definition_id": "62e90394-69f5-4237-9190-012177145e10"}),
+    }, "credential_start_unusable"),
+    "breach.app_credential_added": ({}, "collector_partial"),
+    "breach.federated_credential_added": ({}, "collector_partial"),
+    "breach.unverified_app_high_scope_consent": (
+        {"application_consents": _section({"id": "g", "service_principal_id": "sp", "scope": "Mail.Send"})}, "own_tenant_unknown"),
+    "breach.consent_granted_recent": ({}, "collector_partial"),
+    "breach.inbox_rule_forward_and_hide": ({"inbox_rule_objects": _section(_HIDDEN_RULE)}, "hide_state_unknown"),
+    "breach.inbox_rule_obscure_name": ({"inbox_rule_objects": _section(_HIDDEN_RULE)}, "hide_state_unknown"),
+    "breach.inbox_rule_deletes_security_sender": (
+        {"inbox_rule_objects": _section({"is_enabled": True})}, "inbox_rule_security_sender_unreadable"),
+    "breach.domain_federation_changed": ({}, "breach_audit_not_collected"),
+    "breach.domain_added_recent": ({}, "breach_audit_not_collected"),
+    "breach.ca_exclusion_recent": ({"conditional_access_graph": _section({
+        "kind": "conditional_access_policy", "id": "p", "state": "enabled", "grant_controls": {"built_in_controls": ["mfa"]},
+        "non_break_glass_exclusions": ["user-1"]})}, "modified_time_unavailable"),
+    "breach.partner_added_recent": ({}, "section_absent"),
+    "breach.cross_tenant_sync_inbound": ({}, "sync_section_absent"),
+    "breach.federation_config_suspicious": ({}, "section_absent"),
+}
+
+
+def test_every_breach_rule_in_a_framework_table_has_a_gap_case() -> None:
+    from azure_tenant_audit.breach import catalogue
+
+    rules = {rule for signal in catalogue() for rule in signal["rule_ids"]}
+    assert set(_BREACH_GAPS) == rules & set(baselines._shipped_control_mappings())
+
+
+@pytest.mark.parametrize("rule_id", sorted(_BREACH_GAPS))
+def test_breach_rules_need_readable_evidence_even_when_their_collectors_complete(rule_id: str) -> None:
+    snapshot, reason = _BREACH_GAPS[rule_id]
+    alignment = _alignment(rule_id, ledger=_ledger(*rule_evidence_collectors(rule_id)), snapshot=snapshot)
     assert _rule(alignment, rule_id) == {
         "rule_id": rule_id, "status": "not_assessed", "evaluated": False, "reason": reason,
     }
@@ -872,3 +928,104 @@ def test_partner_addition_baseline_uses_the_report_window(days: int, status: str
     (identities,) = [control for control in controls if control["control_id"] == "identities"]
     (row,) = [rule for rule in identities["rule_statuses"] if rule["rule_id"] == "breach.partner_added_recent"]
     assert (row["status"], row.get("reason")) == (status, reason)
+
+
+# ---- the DMARC and SPF controls of a domain whose record enforces nothing --------------------------------
+
+
+def _email_controls(dmarc: dict[str, Any], spf: dict[str, Any] | None = None) -> dict[str, str]:
+    """The SCuBA e-mail control statuses for one domain, from its raw posture through the shipped mappings."""
+    from azure_tenant_audit.findings import build_findings
+    from azure_tenant_audit.normalize import build_normalized_snapshot
+
+    posture = {
+        "domain": "contoso.example", "managed_by_microsoft": False,
+        "spf": spf or {"present": True, "all_qualifier": "-", "mechanisms": ["-all"]}, "dmarc": dmarc,
+        "dkim": {"selectors_present": ["selector1"], "selectors_missing": []},
+        "mta_sts": {"dns_present": False}, "tls_rpt": {"present": False}, "bimi": {"present": False},
+    }
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme", run_id="r", collector_payloads={"dns_posture": {"domainPosture": {"value": [posture]}}})
+    alignment = build_baseline_alignment(
+        build_findings([], normalized_snapshot=snapshot), normalized_snapshot=snapshot, coverage_ledger=_ledger("dns_posture"))
+    controls = {row["control_id"]: row["status"] for row in alignment["frameworks"]["cisa_scuba"]["controls"]}
+    return {name: controls[f"MS.EXO.{name}"] for name in ("2.2v3", "4.1v1", "4.2v1", "4.4v1")}
+
+
+@pytest.mark.parametrize(("records", "expected"), [
+    ([], ("fail", "fail", "fail")),
+    (["v=DMARC1; p=reject; rua=mailto:d@contoso.example", "v=DMARC1; p=none"], ("fail", "fail", "fail")),
+    (["v=DMARC1; p=rejected; rua=mailto:d@contoso.example"], ("fail", "fail", "pass")),
+    (["v=DMARC1; rua=mailto:d@contoso.example"], ("fail", "fail", "pass")),
+    (["v=DMARC1; p=quarantine; rua=mailto:d@contoso.example"], ("pass", "fail", "pass")),
+    (["v=DMARC1; p=reject"], ("pass", "pass", "fail")),
+    (["v=DMARC1; p=reject; rua=mailto:d@contoso.example"], ("pass", "pass", "pass")),
+])
+def test_dmarc_controls_pass_only_on_what_the_record_enforces(records: list[str], expected: tuple[str, ...]) -> None:
+    from azure_tenant_audit.dns_lookup import _summarize_dmarc
+
+    controls = _email_controls(_summarize_dmarc(records))
+
+    assert (controls["4.1v1"], controls["4.2v1"], controls["4.4v1"]) == expected
+
+
+def test_dmarc_evidence_that_was_not_read_never_passes_a_control() -> None:
+    unread_policy = _email_controls({"present": True, "policy": ["reject"], "pct": 100, "aggregate_addresses": None})
+    assert (unread_policy["4.2v1"], unread_policy["4.4v1"]) == ("not_assessed", "not_assessed")
+    assert _email_controls({"present": "true", "policy": "reject", "pct": 100})["4.1v1"] == "not_assessed"
+
+
+@pytest.mark.parametrize(("record", "expected"), [
+    ("v=spf1 include:spf.protection.outlook.com", "fail"),
+    ("v=spf1", "fail"),
+    ("v=spf1 redirect=_spf.contoso.example", "pass"),
+    ("v=spf1 include:spf.protection.outlook.com ~all", "pass"),
+])
+def test_an_spf_record_without_an_all_term_fails_the_spf_control(record: str, expected: str) -> None:
+    from azure_tenant_audit.dns_lookup import _summarize_dmarc, _summarize_spf
+
+    dmarc = _summarize_dmarc(["v=DMARC1; p=reject; rua=mailto:d@contoso.example"])
+
+    assert _email_controls(dmarc, _summarize_spf([record]))["2.2v3"] == expected
+    assert _email_controls(dmarc, {"present": True})["2.2v3"] == "not_assessed"
+
+
+def test_an_unanswered_section_leaves_only_its_own_rules_unassessed() -> None:
+    from azure_tenant_audit.baselines import rule_inputs_gap
+
+    failed = _domain(resolver_error="SERVFAIL", unresolved_records=["bimi", "tls_rpt"], spf_present=True,
+                     spf_all_qualifier="-", tls_rpt_present=None)
+    snapshot = {"dns_posture_objects": _section(_domain(), failed)}
+
+    assert rule_inputs_gap("dns_posture.tls_rpt_missing", snapshot) == "resolver_error"
+    assert rule_inputs_gap("dns_posture.bimi_logo_insecure", snapshot) == "resolver_error"
+    assert rule_inputs_gap("dns_posture.spf_missing", snapshot) is None
+    assert rule_inputs_gap("dns_posture.dmarc_missing", snapshot) is None
+
+
+@pytest.mark.parametrize(("fields", "gap"), [
+    ({"mta_sts_policy_fetch_status": "unreachable"}, "mta_sts_policy_not_fetched"),
+    ({"mta_sts_policy_fetch_status": "http_error", "mta_sts_policy_http_status": 503}, "mta_sts_policy_not_fetched"),
+    ({"mta_sts_policy_fetch_status": "http_error", "mta_sts_policy_http_status": 429}, "mta_sts_policy_not_fetched"),
+    ({"mta_sts_policy_fetch_status": "http_error", "mta_sts_policy_http_status": 404}, None),
+    ({"mta_sts_policy_fetch_status": "certificate_error"}, None),
+])
+def test_a_failed_policy_fetch_is_a_gap_and_an_answer_is_not(fields: dict[str, Any], gap: str | None) -> None:
+    from azure_tenant_audit.baselines import rule_inputs_gap
+
+    snapshot = {"dns_posture_objects": _section(_domain(**fields))}
+
+    assert rule_inputs_gap("dns_posture.mta_sts_policy_invalid", snapshot) == gap
+
+
+def test_the_public_footprint_rule_needs_a_row_for_every_verified_domain() -> None:
+    from azure_tenant_audit.baselines import rule_inputs_gap
+
+    rule = "exposure.federated_domain_metadata_public"
+    rows = [{"domain": "contoso.com", "authentication_type": "Managed"}]
+    snapshot = {"public_footprint_objects": _section(*rows), "dns_posture_objects": _section(_domain(), _domain(domain="b.com"))}
+    assert rule_inputs_gap(rule, snapshot) == "public_footprint_incomplete"
+
+    rows.append({"domain": "b.com", "authentication_type": "Managed", "discovery_status": "not_looked_up"})
+    snapshot["public_footprint_objects"] = _section(*rows)
+    assert rule_inputs_gap(rule, snapshot) is None

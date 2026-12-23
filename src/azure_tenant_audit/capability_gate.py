@@ -196,6 +196,13 @@ def classify_capability_blocker(row: Mapping[str, Any] | None) -> dict[str, Any]
             "blocker_reason": reason or "tenant policy blocks this audit client",
             "next_step": "Review tenant app consent, DWD, or Conditional Access policy for the audit client.",
         }
+    classes = _endpoint_classes(row)
+    if not missing and status != "blocked_by_scope" and "api_not_enabled" in classes and not classes & _FORBIDDEN_CLASSES:
+        return {
+            "blocker_kind": "service_absent",
+            "blocker_reason": "a Google API this collector reads is not enabled in the Google Cloud project",
+            "next_step": "Enable the API named in the error in the Google Cloud project of the audit credentials, then rerun doctor/probe.",
+        }
     if not missing and status != "blocked_by_scope" and row.get("scopes_proven") is True:
         # A completed read on the same token proved its scopes, so a refusal beside it is the admin's role or
         # privileges, not a missing OAuth scope.

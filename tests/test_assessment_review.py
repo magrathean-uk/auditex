@@ -5,6 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from gate_support import rehash
 
 from auditex import mcp_server
 from auditex.assessment_review import compare_external_assessments
@@ -265,6 +266,7 @@ def test_matching_explicit_report_identity_and_partner_evidence_are_accepted(tmp
     pack["tenant_id"] = pack["summary"]["tenant_id"] = TENANT
     pack["public_footprint"] = {"partner_tenant_id": OTHER_TENANT}
     pack_path.write_text(json.dumps(pack))
+    rehash(run_dir)
     before = {str(path.relative_to(run_dir)): path.read_bytes() for path in run_dir.rglob("*") if path.is_file()}
 
     result = compare_external_assessments([assessment], run_dir=run_dir)
@@ -296,6 +298,43 @@ def test_stale_valid_marker_does_not_hide_contract_damage(tmp_path: Path) -> Non
         compare_external_assessments([assessment], run_dir=run_dir)
 
 
+def test_a_report_pack_edited_after_finalization_is_refused(tmp_path: Path) -> None:
+    run_dir = _auditex_bundle(tmp_path / "bundle")
+    assessment = _assessment(tmp_path, "scubagear", [_check("SC.1", control="MS.AAD.3.2v1")])
+    assert compare_external_assessments([assessment], run_dir=run_dir)["assessments"][1]["integrity"]["status"] == "verified"
+    pack_path = run_dir / "reports" / "report-pack.json"
+    pack = json.loads(pack_path.read_text())
+    pack["baseline_alignment"]["frameworks"]["cisa_scuba"]["controls"][1]["status"] = "pass"
+    pack_path.write_text(json.dumps(pack))
+    with pytest.raises(ValueError, match="no longer matches the hashes"):
+        compare_external_assessments([assessment], run_dir=run_dir)
+
+
+@pytest.mark.parametrize("relative", ["reports/report-pack.json", "run-manifest.json"])
+def test_an_edited_file_put_back_before_the_hash_check_is_refused(tmp_path: Path, monkeypatch, relative: str) -> None:
+    from azure_tenant_audit import contracts
+
+    run_dir = _auditex_bundle(tmp_path / "bundle")
+    assessment = _assessment(tmp_path, "scubagear", [_check("SC.1", control="MS.AAD.3.2v1")])
+    path = run_dir / relative
+    finalized = path.read_bytes()
+    payload = json.loads(finalized)
+    if relative == "run-manifest.json":
+        payload["created_utc"] = "2020-01-01T00:00:00Z"
+    else:
+        payload["baseline_alignment"]["frameworks"]["cisa_scuba"]["controls"][1]["status"] = "pass"
+    path.write_text(json.dumps(payload))
+    validate = contracts.build_validation_report
+
+    def _put_back(**kwargs):  # noqa: ANN003, ANN202
+        path.write_bytes(finalized)
+        return validate(**kwargs)
+
+    monkeypatch.setattr(contracts, "build_validation_report", _put_back)
+    with pytest.raises(ValueError, match="no longer matches the hashes"):
+        compare_external_assessments([assessment], run_dir=run_dir)
+
+
 def test_legacy_bundle_without_baselines_reports_comparison_gap(tmp_path: Path) -> None:
     run_dir = _auditex_bundle(tmp_path / "bundle")
     assessment = _assessment(tmp_path, "scubagear", [_check("SC.1")])
@@ -303,6 +342,7 @@ def test_legacy_bundle_without_baselines_reports_comparison_gap(tmp_path: Path) 
     pack = json.loads(pack_path.read_text())
     del pack["baseline_alignment"]
     pack_path.write_text(json.dumps(pack))
+    rehash(run_dir)
     result = compare_external_assessments([assessment], run_dir=run_dir)
     assert not result["agreements"] and not result["disagreements"]
     assert any("no baseline_alignment" in caveat for caveat in result["caveats"])

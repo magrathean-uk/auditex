@@ -522,6 +522,7 @@ def test_every_m365_dns_rule_suffix_is_split_from_the_domain_part() -> None:
     assert _M365_DNS_RULES == {
         "spf_missing", "spf_passthrough", "spf_multiple_records", "dmarc_missing", "dmarc_monitor_only",
         "dmarc_multiple_records", "dmarc_pct_partial", "dmarc_rua_invalid", "dkim_missing", "bimi_logo_insecure",
+        "dmarc_policy_invalid", "dmarc_not_reject", "dmarc_rua_missing",
         "mta_sts_missing", "mta_sts_policy_invalid", "mta_sts_testing_mode", "tls_rpt_missing"}
 
 
@@ -539,6 +540,9 @@ def test_a_wrong_typed_google_section_asserts_no_dns_violation(dmarc: object) ->
     # A readable section still asserts what it shows.
     assert dns_rules({**base, "alias": True, "dmarc": {"present": True, "policy": "none"}}) == {
         "google.dns_dmarc_monitor_only"}
+    assert dns_rules({**base, "alias": True, "dmarc": {"present": True, "policy": "rejected"}}) == {
+        "google.dns_dmarc_monitor_only"}
+    assert dns_rules({**base, "alias": True, "dmarc": {"present": True, "policy": {"p": "none"}}}) == set()
     assert dns_rules({**base, "spf": {"present": False}, "dmarc": {"present": True, "policy": "reject"},
                       "dkim": {"selectors_present": []}}) == {"google.dns_spf_missing", "google.dns_dkim_missing"}
 
@@ -548,6 +552,19 @@ def test_dmarc_monitor_only_finding_shows_only_a_policy_word() -> None:
     assert shareable_dns_record(finding, _name)["returned_value"] == "unusable"
     assert shareable_dns_record({**finding, "returned_value": "none"}, _name)["returned_value"] == "none"
     assert shareable_dns_record({**finding, "returned_value": None}, _name)["returned_value"] is None
+
+
+@pytest.mark.parametrize(("rule", "value", "shown"), [
+    ("dmarc_policy_invalid", f"rejected rua=mailto:{MAILBOX}", "unusable"),
+    ("dmarc_policy_invalid", "absent", "absent"),
+    ("dmarc_not_reject", "quarantine", "quarantine"),
+    ("spf_passthrough", "absent", "absent"),
+    ("mta_sts_missing", "invalid_record", "invalid_record"),
+    ("tls_rpt_missing", None, None),
+])
+def test_a_dns_finding_returns_only_words_of_its_own_vocabulary(rule: str, value: object, shown: object) -> None:
+    finding = {"rule_id": f"dns_posture.{rule}", "returned_value": value}
+    assert shareable_dns_record(finding, _name)["returned_value"] == shown
 
 
 # Every key the rewrite writes, as a person could be called: none is renamed by person redaction.
@@ -562,6 +579,8 @@ EMITTED_KEYS = (
     "dmarc_record_count", "spf_present", "spf_multiple_records", "dmarc_multiple_records", "mta_sts_dns_present",
     "mta_sts_policy_fetch_status", "mta_sts_policy_http_status", "tls_rpt_present", "bimi_present", "bimi_logo_https",
     "dkim_selectors_present", "dkim_selectors_missing", "dkim_selectors_unresolved", "rdata_count", "query_answer_count",
+    "unresolved_records", "record_invalid", "spf_all_missing", "dmarc_inherited", "dmarc_policy_absent",
+    "mta_sts_record_invalid", "tls_rpt_record_invalid",
 )
 
 
@@ -586,10 +605,12 @@ def _every_emitted_key() -> dict:
          "dkim": {"selectors_present": ["google"], "selectors_missing": [], "selectors_unresolved": [],
                   "selectors": {"google": [DKIM]}},
          "mta_sts": {"dns_present": True, "id": "x", "policy": {"fetch_status": "ok", "mode": "enforce"}},
-         "tls_rpt": {"present": True, "rua": []},
+         "tls_rpt": {"present": True, "rua": [], "record_invalid": True},
          "bimi": {"present": True, "logo_url": "https://review.test/l.svg", "logo_url_is_https": True,
                   "authority_url": None, "authority_url_is_https": None}},
-        {"kind": "dns_posture", "domain": "review.test", "spf_present": True, "spf_mechanisms": ["-all"],
+        {"kind": "dns_posture", "domain": "review.test", "unresolved_records": ["bimi"], "spf_all_missing": True,
+         "dmarc_inherited": True, "dmarc_policy_absent": True, "mta_sts_record_invalid": True,
+         "tls_rpt_record_invalid": True, "spf_present": True, "spf_mechanisms": ["-all"],
          "spf_multiple_records": False, "dmarc_present": True, "dmarc_multiple_records": False, "dmarc_record_count": 1,
          "dmarc_pct": 100, "dmarc_pct_partial": False, "dmarc_aggregate_addresses": [], "dmarc_aggregate_invalid": [],
          "dkim_selectors_present": [], "dkim_selectors_missing": [], "dkim_selectors_unresolved": [],
@@ -732,3 +753,22 @@ def test_a_null_empty_or_incomplete_google_dmarc_section_asserts_no_dns_violatio
     assert dns_rules({**base, "dmarc": {"present": False}}) == {"google.dns_dmarc_monitor_only"}
     assert dns_rules({**base, "dmarc": {"present": True, "policy": "none"}}) == {"google.dns_dmarc_monitor_only"}
     assert dns_rules({**base, "dmarc": {"present": True, "policy": "reject"}}) == set()
+
+
+@pytest.mark.parametrize(("record", "expected"), [
+    ("v=DMARC1; p=reject; pct=0", 0), ("v=DMARC1; p=Quarantine; pct=50", 50),
+    ("v=DMARC1; p=reject; pct=100", None), ("v=DMARC1; p=reject", None), ("v=DMARC1; p=reject; pct=x", None),
+    ("v=DMARC1; p=none; pct=0", None),  # already the monitor-only finding
+])
+def test_a_google_domain_with_partial_dmarc_enforcement_gets_a_finding(record: str, expected: int | None) -> None:
+    from auditex.google_workspace.findings import build_google_findings
+    from azure_tenant_audit.dns_lookup import _summarize_dmarc
+    from azure_tenant_audit.dns_shareable import shareable_dns_record
+
+    posture = {"kind": "google_domain_posture", "id": "pct-google.test", "domain": "pct-google.test", "alias": True,
+               "resolver_error": False, "dmarc": _summarize_dmarc([record])}
+    findings = [row for row in build_google_findings({"snapshot": {}, "google_dns_posture": {"records": [posture]}})
+                if row["rule_id"] == "google.dns_dmarc_pct_partial"]
+    assert [row["returned_value"] for row in findings] == ([] if expected is None else [expected])
+    for row in findings:
+        assert shareable_dns_record(row, lambda name: "domain")["returned_value"] == expected

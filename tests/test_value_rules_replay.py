@@ -139,6 +139,42 @@ REVIEW_RELABELS = {f"constructed:{policy}:{name}": (label, was, now)
                    for label, policies, name, was, now in _REVIEW_RELABELS for policy in policies}
 
 
+# The baseline exempts only "Only people in your organization" from SHAREPOINT.1.3v1. The kit closed the gate at Existing
+# guests as well (its divergence D52); the product goes on to the domain restriction test there, as the gold does.
+SP13 = "MS.SHAREPOINT.1.3v1"
+SP13_KIT_GATE = "is not set to Only people in your organization or Existing guests;"
+SP13_GATE = "is not set to Only people in your organization;"
+SP13_D16 = ("expected: D16 deciding field absent, null, the wrong type or outside its closed set of values (Rego: the "
+            "condition never fires, so met; null compares as a value; absent: no result; SharePoint: 'Setting Not Found' "
+            "not_met)")
+
+
+def sp13_relabel(vector: dict) -> tuple[dict, str | None, int]:
+    """A kit vector the SHAREPOINT.1.3v1 gate closed, as the product labels it; same return value as review_relabel."""
+    if vector["rule_cell"] != "closed_gate" or SP13_KIT_GATE not in vector["rule_reason_text"]:
+        return vector, None, 0
+    v = deepcopy(vector)
+    item, = v["sections"]["SPO_tenant"]
+    if item["SharingCapability"] == 0:
+        v["rule_reason_text"] = v["rule_reason_text"].replace(SP13_KIT_GATE, SP13_GATE)
+        return v, "SP13", 0
+    assert item["SharingCapability"] == 3 and v["divergence_id"] == "D52", v["vector_id"]
+    if "SharingDomainRestrictionMode" not in item:
+        name = "field_absent"
+    else:
+        name = {0: "value_noncompliant", 1: "value_compliant", 2: "value_noncompliant"}[item["SharingDomainRestrictionMode"]]
+    cell = row_for(SP13)["cells"][name]
+    text, = cell["reason_texts"]
+    v.update(rule_verdict=cell["verdict"], rule_cell=name, rule_reason_code=cell["reason_code"], rule_reason_text=text)
+    if cell["verdict"] == v["gold_verdict"]:
+        v["disagreement"] = None
+        del v["divergence_id"]
+        return v, "SP13", 1
+    assert cell["verdict"] == "not_assessed", v["vector_id"]
+    v["disagreement"], v["divergence_id"] = SP13_D16, "D16"
+    return v, "SP13", 0
+
+
 def review_relabel(vector: dict) -> tuple[dict, str | None, int]:
     """The kit vector as the product labels it after review lane rules-followup: (vector, class or None, change in
     agreement with the gold: -1, 0 or +1).
@@ -154,6 +190,8 @@ def review_relabel(vector: dict) -> tuple[dict, str | None, int]:
     has several reason texts, the reviewed text in ``REVIEW_RELABEL_TEXTS``. Every other vector keeps the kit's label,
     so any product difference fails the caller's own assertion."""
     policy = vector["policy"]
+    if policy == SP13:
+        return sp13_relabel(vector)
     override = REVIEW_RELABELS.get(vector["vector_id"])
     if policy not in REVIEW_BI_POLICIES and override is None:
         return vector, None, 0

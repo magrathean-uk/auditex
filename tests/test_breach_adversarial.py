@@ -154,6 +154,25 @@ ORACLE_CASES = [
      {"app_consent": {"servicePrincipals": {"value": [{"id": "sp-1", "appOwnerOrganizationId": "foreign", "verifiedPublisher": {}}]},
                       "oauth2PermissionGrants": {"value": [{"id": "grant-1", "clientId": "sp-1", "scope": "User.Read Mail.Send"}]}}},
      "/app_consent/servicePrincipals/value/0/verifiedPublisher", {"verifiedPublisherId": "verified"}),
+    ("m365.app_credential", "older_certificate", ["app-1", "key-1"],
+     _activity("Update application \u2013 Certificates and secrets management ", "app-1", modifiedProperties=[
+         {"displayName": "KeyDescription", "oldValue": "[]", "newValue": '["[KeyIdentifier=key-1,KeyType=AsymmetricX509Cert,KeyUsage=Verify,DisplayName=x]"]'},
+     ]), "/security/breachAudits/value/0/targetResources/0/modifiedProperties/0/newValue", "[]"),
+    ("m365.app_credential", "ordinary_app", ["app-1", "key-1"],
+     {"app_credentials": {"applicationCredentials": {"value": [
+         {"id": "app-1", "password_credentials": [{"key_id": "key-1", "start_date_time": "2026-11-02T01:00:00Z",
+                                                  "end_date_time": "2027-11-02T01:00:00Z"}]},
+     ]}}}, "/app_credentials/applicationCredentials/value/0/password_credentials/0/start_date_time", "2025-11-02T01:00:00Z"),
+    ("m365.consent_grant", "application_permission", ["sp-1", "role-1"],
+     {"app_consent": {"servicePrincipals": {"value": [{"id": "sp-1", "appOwnerOrganizationId": "foreign", "verifiedPublisher": {}}]},
+                      "servicePrincipalAppRoleAssignments": {"value": [{"servicePrincipalId": "graph", "assignments": [
+                          {"id": "role-1", "principalId": "sp-1", "appRoleId": "810c84a8-4a9e-49e6-bf7d-12d183f40d01"}]}]}}},
+     "/app_consent/servicePrincipals/value/0/verifiedPublisher", {"verifiedPublisherId": "verified"}),
+    ("m365.ca_exclusion", "guests_excluded", ["policy-1"],
+     {"conditional_access": {"conditionalAccessPolicies": {"value": [
+         {"id": "policy-1", "state": "enabled", "modifiedDateTime": "2026-10-15T01:00:00Z",
+          "conditions": {"users": {"excludeUsers": [], "excludeGuestsOrExternalUsers": {"guestOrExternalUserTypes": "b2bCollaborationGuest"}}}},
+     ]}}}, "/conditional_access/conditionalAccessPolicies/value/0/modifiedDateTime", "2026-01-15T01:00:00Z"),
     ("m365.mail_forwarding_rule", "forward_and_hide", ["rule-1", "marie"],
      _rule({"redirectTo": [{"emailAddress": {"address": "out@relay.example"}}], "permanentDelete": True}),
      "/mailbox_forwarding/messageRules/value/0/actions/permanentDelete", False),

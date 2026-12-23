@@ -773,7 +773,6 @@ def _product_field_names() -> set[str]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         # These constants describe internal state values and projection keys carried as values, not output fields.
         internal_constants = {
-            "src/azure_tenant_audit/collection_markers.py": {"ReadState"},
             "src/azure_tenant_audit/federation_evidence.py": {"_UNASSESSED_REASONS", "_ROW_ERRORS", "_REFUSAL_CLASSES"},
             "src/azure_tenant_audit/scuba_assessment.py": {"COLLECTOR_ERROR_CLASSES"},
             "src/auditex/reporting.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
@@ -782,6 +781,10 @@ def _product_field_names() -> set[str]:
             "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},
             # An environment variable name the MCP command runner sets, not an output field.
             "src/azure_tenant_audit/output.py": {"RUN_DIR_RECORD_ENV"},
+            # A key of the operator's own token cache file, which is never output.
+            "src/auditex/google_workspace/auth.py": {"WORKSPACE_DOMAIN_KEY"},
+            # Error classes: values, never keys.
+            "src/azure_tenant_audit/data_minimisation.py": {"POLICY_ERROR_CLASSES"},
         }.get(path.relative_to(root).as_posix(), set())
         tree.body = [statement for statement in tree.body if not ce_plus_renderer(statement)
                      and not (isinstance(statement, ast.Assign) and any(

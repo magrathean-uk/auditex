@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -18,15 +18,35 @@ _CONSENT_PROPERTY = "ConsentAction.Permissions"
 FIC_ACTIVITIES = ("Update application", "Update service principal")
 _FIC_PROPERTY = "FederatedIdentityCredentials"
 _UPDATED_PROPERTIES = "Included Updated Properties"
+# Microsoft's reference writes the secrets activity with a hyphen; the log itself has an en dash and a trailing space:
+# https://github.com/splunk/attack_data/tree/master/datasets/attack_techniques/T1098.001/azure_ad_service_principal_credentials
+# Both spellings are read, because the filter matches the name exactly.
+SECRETS_ACTIVITY = "Update application - Certificates and secrets management"
+SECRETS_ACTIVITY_LOGGED = "Update application \u2013 Certificates and secrets management "
+SP_CREDENTIAL_ACTIVITY = "Add service principal credentials"
+KEY_ACTIVITIES = (*FIC_ACTIVITIES, SECRETS_ACTIVITY, SECRETS_ACTIVITY_LOGGED, SP_CREDENTIAL_ACTIVITY)
+# https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20Entra%20ID/Analytic%20Rules/NewAppOrServicePrincipalCredential.yaml
+_KEY_PROPERTY = "KeyDescription"
 
-_ACTIVITY_NAMES = {name.casefold(): name for name in (CONSENT_ACTIVITY, *FIC_ACTIVITIES)}
+
+def _activity_key(value: str) -> str:
+    return " ".join(value.replace("\u2013", "-").split()).casefold()
+
+
+_ACTIVITY_NAMES = {
+    _activity_key(name): name for name in (CONSENT_ACTIVITY, *FIC_ACTIVITIES, SECRETS_ACTIVITY, SP_CREDENTIAL_ACTIVITY)
+}
 _GUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.ASCII | re.IGNORECASE)
 _PERMISSION = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*", re.ASCII)
+# One credential in KeyDescription: "[KeyIdentifier=<guid>,KeyType=Password,KeyUsage=Verify,DisplayName=<free text>]".
+_KEY_ENTRY = re.compile(r"\[KeyIdentifier=([^,\]]*),\s*KeyType=([A-Za-z0-9]{1,40}),.*\]", re.DOTALL)
+_KEY_TYPE = re.compile(r"[A-Za-z0-9]{1,40}", re.ASCII)
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
 
 
 def application_audit_activity(value: Any) -> str | None:
-    return _ACTIVITY_NAMES.get(value.casefold()) if isinstance(value, str) else None
+    """The pinned activity a logged name belongs to, whatever its case, dash or spacing; None for any other."""
+    return _ACTIVITY_NAMES.get(_activity_key(value)) if isinstance(value, str) else None
 
 
 def directory_object_id(value: Any) -> str | None:
@@ -195,44 +215,109 @@ def federated_credential_diff(value: Any) -> dict[str, Any]:
     )
 
 
-def _fic_target(target: Mapping[str, Any]) -> dict[str, Any]:
-    if "modifiedProperties" not in target:
-        return federated_credential_diff(target.get("federated_credential_diff"))
+def _changed_property(target: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
+    """The one modified property of that name; None when the event did not change it."""
     props = _properties(target)
-    matches = _matches(props, _FIC_PROPERTY)
+    matches = _matches(props, name)
     if not matches:
         # If Entra lists this property as updated but omits the diff, its contents are unknown.
         for summary in _matches(props, _UPDATED_PROPERTIES):
             value = _json(summary.get("newValue"))
-            if not isinstance(value, str) or not value.strip() or _FIC_PROPERTY.casefold() in value.casefold():
+            if not isinstance(value, str) or not value.strip() or name.casefold() in value.casefold():
                 raise ValueError("missing credential diff")
-        return {"state": "no_change"}
+        return None
     if len(matches) != 1:
         raise ValueError("ambiguous credential diff")
-    old = _credential_rows(_json(matches[0].get("oldValue")), saved=False)
-    new = _credential_rows(_json(matches[0].get("newValue")), saved=False)
+    return matches[0]
+
+
+def _fic_target(target: Mapping[str, Any]) -> dict[str, Any]:
+    if "modifiedProperties" not in target:
+        return federated_credential_diff(target.get("federated_credential_diff"))
+    changed = _changed_property(target, _FIC_PROPERTY)
+    if changed is None:
+        return {"state": "no_change"}
+    old = _credential_rows(_json(changed.get("oldValue")), saved=False)
+    new = _credential_rows(_json(changed.get("newValue")), saved=False)
     return _credential_diff(set(old), new)
+
+
+def _logged_keys(value: Any) -> dict[str, str]:
+    """Key id to key type from one side of a KeyDescription change; the display names are dropped."""
+    entries = _json(value)
+    if not isinstance(entries, list):
+        raise ValueError("unreadable key list")
+    keys = {}
+    for entry in entries:
+        match = _KEY_ENTRY.fullmatch(entry.strip()) if isinstance(entry, str) else None
+        key_id = directory_object_id(match[1].strip()) if match else None
+        if key_id is None:
+            raise ValueError("unreadable key")
+        keys[key_id] = match[2]
+    return keys
+
+
+def _key_diff(old: set[str], new: dict[str, str]) -> dict[str, Any]:
+    return {
+        "state": "read", "old_key_ids": sorted(old),
+        "new_keys": [{"key_id": key, "key_type": new[key]} for key in sorted(new)],
+    }
+
+
+def key_credential_diff(value: Any) -> dict[str, Any]:
+    """Validate and allowlist a projected secret or certificate diff read from a saved bundle."""
+    if isinstance(value, Mapping) and value.get("state") == "no_change":
+        return {"state": "no_change"}
+    if not isinstance(value, Mapping) or value.get("state") != "read" or not isinstance(value.get("new_keys"), list):
+        raise ValueError("unreadable key diff")
+    new = {}
+    for item in value["new_keys"]:
+        key_id = directory_object_id(item.get("key_id")) if isinstance(item, Mapping) else None
+        key_type = item.get("key_type") if isinstance(item, Mapping) else None
+        if key_id is None or key_id in new or not isinstance(key_type, str) or not _KEY_TYPE.fullmatch(key_type):
+            raise ValueError("unreadable or ambiguous key")
+        new[key_id] = key_type
+    return _key_diff(_saved_credential_ids(value.get("old_key_ids")), new)
+
+
+def _key_target(target: Mapping[str, Any], activity: str) -> dict[str, Any]:
+    if "modifiedProperties" not in target:
+        return key_credential_diff(target.get("key_credential_diff"))
+    changed = _changed_property(target, _KEY_PROPERTY)
+    if changed is None:
+        if activity not in FIC_ACTIVITIES:
+            raise ValueError("a credential activity without its key change")
+        return {"state": "no_change"}
+    return _key_diff(set(_logged_keys(changed.get("oldValue"))), _logged_keys(changed.get("newValue")))
+
+
+def _readable(project: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    try:
+        return project()
+    except (ValueError, RecursionError):
+        return {"state": "unparsable"}
 
 
 def _minimise_target(target: Any, activity: str, app_id: str | None) -> dict[str, Any]:
     target = target if isinstance(target, Mapping) else {}
     target_id = directory_object_id(target.get("id"))
-    consent = activity == CONSENT_ACTIVITY
-    field = "consent_grant" if consent else "federated_credential_diff"
-    projected: dict[str, Any] = {"state": "unparsable"}
-    try:
-        if consent:
-            projected = _consent_target(target, app_id)
-            target_id = projected["service_principal_id"]
-        elif target_id is not None:
-            projected = _fic_target(target)
-    except (ValueError, RecursionError):
-        pass
-    return {**({"id": target_id} if target_id else {}), field: projected}
+    if activity == CONSENT_ACTIVITY:
+        grant = _readable(lambda: _consent_target(target, app_id))
+        target_id = grant.get("service_principal_id", target_id)
+        return {**({"id": target_id} if target_id else {}), "consent_grant": grant}
+    if target_id is None:
+        fic = keys = {"state": "unparsable"}
+    else:
+        fic, keys = _readable(lambda: _fic_target(target)), _readable(lambda: _key_target(target, activity))
+    return {
+        **({"id": target_id} if target_id else {}),
+        **({"federated_credential_diff": fic} if activity in FIC_ACTIVITIES else {}),
+        "key_credential_diff": keys,
+    }
 
 
 def minimise_application_audit_row(item: Mapping[str, Any], activity: str) -> dict[str, Any]:
-    """Keep audit metadata and application IDs, permission names or credential IDs and issuer hosts."""
+    """Keep audit metadata and application IDs, permission names, or credential IDs, key types and issuer hosts."""
     targets = item.get("targetResources")
     target_rows = targets if isinstance(targets, list) and targets else [None]
     app_id = _consent_app_id(item.get("additionalDetails")) if activity == CONSENT_ACTIVITY else None

@@ -218,7 +218,7 @@ def test_a_failed_or_partial_breach_read_leaves_prior_domain_findings_unassessed
         return path
 
     fed = {"id": "breach:domain:e1:federation", "rule_id": FED, "severity": "high", "status": "open",
-           "title": "federation", "collector": "security"}
+           "title": "federation", "collector": "security", "evidence": {"activity_time": "2026-11-20T10:00:00Z"}}
     first = run("first", _snapshot(_event("e1", "Set federation settings on domain")), [fed])
     failed = run("later", _snapshot(error_class="graph_error", value=[]), [])
     delta = build_finding_delta({"path": str(first)}, {"path": str(failed)})
@@ -231,3 +231,29 @@ def test_a_failed_or_partial_breach_read_leaves_prior_domain_findings_unassessed
     whole = run("later3", _snapshot(), [])
     d = build_finding_delta({"path": str(first)}, {"path": str(whole)})
     assert [row["id"] for row in d["resolved"]] == [fed["id"]]
+
+
+def test_an_event_that_only_aged_out_of_the_later_window_is_not_resolved(tmp_path) -> None:
+    from support import RunBundleBuilder, write_json
+
+    from auditex.compare import build_finding_delta
+
+    def run(name: str, created: str, snapshot: dict, findings: list[dict]) -> Path:
+        path = (
+            RunBundleBuilder(tmp_path, name=name)
+            .manifest(run_id=name, rule_parameters={"breach_window_days": 30}, created_utc=created)
+            .summary(collectors=[{"name": "security", "status": "ok", "item_count": 1}])
+            .report_pack(summary={"tenant_name": "acme", "finding_count": len(findings)}, findings=findings)
+            .build()
+        )
+        write_json(path / "normalized" / "breach_audit_events.json", snapshot["breach_audit_events"])
+        return path
+
+    snapshot = _snapshot(_event("e1", "Set federation settings on domain"))
+    raised = [row for row in breach.run_rules(snapshot, now=NOW) if row["rule_id"] == FED]
+    first = run("first", "2026-11-29T00:00:00Z", snapshot, raised)
+    # 40 days later the window is as long and the read is whole, but the event of 20 November is out of its reach.
+    later = run("later", "2027-01-08T00:00:00Z", _snapshot(start="2026-12-09T00:00:00Z", end="2027-01-08T00:00:00Z"), [])
+    delta = build_finding_delta({"path": str(first)}, {"path": str(later)})
+    assert delta["resolved"] == []
+    assert [row["reason"] for row in delta["not_reassessed"]] == ["breach_window_moved"]

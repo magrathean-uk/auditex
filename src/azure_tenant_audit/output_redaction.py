@@ -710,11 +710,63 @@ def _parse_json_flat(text: str) -> Any:
             raise ValueError("expected , or a closing bracket")
 
 
-# The key of a normalised Drive file record, and the fields that carry it: the record's own and an evidence reference's.
-_DRIVE_FILE_KEY = "google_drive_file:"
-_DRIVE_FILE_KEY_FIELDS = frozenset({"key", "recordkey"})
+# The keys of a normalised Drive file and shared drive record, and the fields that carry them: the record's own and an
+# evidence reference's.
+_DRIVE_KEYS = ("google_drive_file:", "google_shared_drive:")
+_DRIVE_KEY_FIELDS = frozenset({"key", "recordkey"})
+# Where a Drive audit event names a file, a folder or a shared drive: parameters of the Reports API.
+_DRIVE_EVENT_PARAMETERS = frozenset({"docid", "shareddriveid", "teamdriveid", "destinationfolderid", "sourcefolderid"})
+# An event value shorter than any Drive ID (``unknown``) is a word, which is never masked in a whole report.
+_DRIVE_ID_RE = re.compile(r"[A-Za-z0-9_\-]{15,}")
+# The same in a parameter that is not on the list above. Every Drive ID holds a digit and a capital; the words that
+# parameters also carry (``people_within_domain_with_link``) do not.
+_DRIVE_ID_SHAPE_RE = re.compile(r"(?=[^0-9]*[0-9])(?=[^A-Z]*[A-Z])[A-Za-z0-9_\-]{15,}")
+# A Drive address in any text, to its end: a page, a download or the API, percent-encoded or not.
+_DRIVE_URL_RE = re.compile(
+    r"(?:(?:docs|sheets|slides|script|drive(?:\.usercontent)?)\.google\.com|googleapis\.com/(?:upload/)?drive/)[^\s\"'<>]*",
+    re.IGNORECASE,
+)
+# One part of such an address: an escape, which must not run into the ID after it, or a run of ID characters.
+_DRIVE_URL_PART_RE = re.compile(r"%[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|(?P<id>[A-Za-z0-9_\-]{15,})")
 # The working link of a Drive file, raw or normalised.
 _DRIVE_LINK_NORM = "webviewlink"
+
+
+def _drive_ids(normed: Mapping[str, Any]) -> set[str]:
+    """The Drive IDs a record names. The ID of a file or folder opens it when its link is shared, so it is masked
+    wherever it is quoted: a finding id, an affected object, a record key or a link."""
+    found = {
+        member.partition(":")[2] for member in (normed.get(key) for key in _DRIVE_KEY_FIELDS)
+        if isinstance(member, str) and member.startswith(_DRIVE_KEYS)
+    }
+    named: list[Any] = []
+    name = normed.get("name")
+    if isinstance(name, str) and len(name) <= 32 and _norm(name) in _DRIVE_EVENT_PARAMETERS:
+        several = normed.get("multivalue")
+        named = [normed.get("value"), *(several if isinstance(several, (list, tuple)) else ())]
+    if normed.get("type") == "DRIVE_ITEM":  # a resource that an audit event lists
+        named.append(normed.get("id"))
+    found.update(member for member in named if isinstance(member, str) and _DRIVE_ID_RE.fullmatch(member))
+    if normed.get("kind") == "google_activity" and normed.get("application") == "drive":
+        found.update(_drive_event_ids(normed.get("events")))
+    return {member for member in found if member and not _PSEUDONYM_RE.match(member)}
+
+
+def _drive_event_ids(events: Any) -> set[str]:
+    """The IDs anywhere in the events of a Drive activity: every member of ``resourceIds``, and every other value with
+    the shape of a Drive ID, whatever its parameter is called."""
+    found: set[str] = set()
+    stack = [(events, _DRIVE_ID_SHAPE_RE)]
+    while stack:
+        item, shape = stack.pop()
+        if isinstance(item, str):
+            if shape.fullmatch(item):
+                found.add(item)
+        elif isinstance(item, Mapping):
+            stack.extend((member, _DRIVE_ID_RE if _norm(key) == "resourceids" else shape) for key, member in item.items())
+        elif isinstance(item, (list, tuple)):
+            stack.extend((member, shape) for member in item)
+    return found
 
 
 def _collect(value: Any, found: _Found, *, names: bool) -> None:
@@ -750,6 +802,7 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
             if names:
                 normed = {_norm(k): v for k, v in item.items()}
                 privileged = _privileged_keys(normed)
+                found.ids.update(_drive_ids(normed))
                 if _is_directory_person(normed):
                     person = _person(normed)
                     if person is not None:
@@ -766,12 +819,6 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
                     # under its own key.
                     if norm in _CUSTOMER_ID_KEYS and google_customer_id(member):
                         found.ids.add(member)
-                    # The ID of a Drive file opens the file when its link is shared, so it is masked wherever it is
-                    # quoted: a finding id, an affected object, a record key or a link.
-                    if norm in _DRIVE_FILE_KEY_FIELDS and isinstance(member, str) and member.startswith(_DRIVE_FILE_KEY):
-                        file_id = member.removeprefix(_DRIVE_FILE_KEY)
-                        if file_id and not _PSEUDONYM_RE.match(file_id):
-                            found.ids.add(file_id)
                     if norm in _ROLE_KEYS or (_is_group(item) and norm == "displayname"):
                         if isinstance(member, str) and member:
                             found.vocabulary.add(member.lower())
@@ -2156,6 +2203,7 @@ class _Redactor:
             embedded = self._embedded_json(value)
             if embedded is not None:
                 return embedded
+        value = _DRIVE_URL_RE.sub(self._drive_url, value)
         if self.roots:
             value = scrub_run_paths(value, self.roots)
         # A DNS-derived id (``dns_posture:<domain>:...``) names its domain wherever it is quoted (DNS-SHAREABLE).
@@ -2236,6 +2284,17 @@ class _Redactor:
 
     def _identifier(self, match: re.Match[str]) -> str:
         return match["keep"] or _IMMUTABLE_PREFIX + pseudonym(self.key, self.id_canonical.get(match["hit"].lower(), match["hit"]))
+
+    def _drive_url(self, match: re.Match[str]) -> str:
+        """A Drive address without the IDs in it, whether or not the run's evidence names them. An ID always holds a
+        digit, which tells it from a long word such as a query parameter."""
+        def part(found: re.Match[str]) -> str:
+            drive_id = found["id"]
+            if drive_id is None or not any(char.isdigit() for char in drive_id):
+                return found[0]
+            return _IMMUTABLE_PREFIX + pseudonym(self.key, self.id_canonical.get(drive_id.lower(), drive_id))
+
+        return _DRIVE_URL_PART_RE.sub(part, match[0])
 
     def _dns_name(self, name: str) -> str:
         """The keyed pseudonym of a DNS name from DNS posture output (``dns_shareable``): one per name whatever its
@@ -2859,6 +2918,7 @@ previewnotification previewquarantinemessage previewreport previousstatus primar
 principalid principalids principalname principaltype printer priority priorityunusable privacy privacylevel private
 privatecatalogappstype privatekey privileged privilegedgroupfanout privilegedrole privilegedroles privilegedusers
 privroles privusers probe probemode probesurface problem productdependencies productfamily productionwrites
+productversion productversions activitytime licencelimited notcompared runwithoutevidence
 productivitylicence productstatus prof professor profile profiled profilenotallowed profilerolehints profiles
 profiletype project projected projectid projection promptconvention promptsha256 proof proofrows proofrowsbyrule proofrowsscope proofrowsunattributed proofrowsunrecognisedrule proofstatus prooftable
 prooftablecount proofversion properties property propertymissing propertyname props protectedids protectednames
@@ -3001,9 +3061,9 @@ truncationreason trustdomainownedoauth2apps trustedcollectors trustedgatecount t
 twostepverificationpolicies twosv type types typesmissing ultrasafe unassignedpolicycount unauthenticated unauthenticatedemailconsequence unauthenticatedemailquarantineid unauthorized unauthorizedclient
 unavailable unbackedstatuscount unblockallthirdpartyapiaccess uncataloguedrequirementids unclassified uncompromised unconsentedchildgroup uncoveredroles undecidable undefined
 unencrypted unexpandedgroupcount unexpected unexpectedcount unexpectedfield unexpectedpaths unexpectedshape unifiedauditlog
-unifiedauditlogingestionenabled unionpossible uniquebody uniqueitems units unitviolates unknown unknownaction unknownactivity unknownfuturevalue
+unifiedauditlogingestionenabled unionpossible uniquebody uniqueitems units unitviolates unitwithoutevent unknown unknownaction unknownactivity unknownfuturevalue
 unknownidentitycount unless unlisted unlistedcount unlistedpaths unmappable unmappedfindings unmet unmetpreconditions
-unreachable unreadconditions unreadable unreadablemanifest unreadablerule unreadableschedule unrecognised unrecognisedsettings
+unreachable unreadconditions unreadable unreadablemanifest unreadablerule unreadableschedule unrecognised unrecognisedfield unrecognisedsettings
 unrecognisedseverityrows unrecognisedvalues unresolved unresolvedaccounts unresolvedoperatoraccounts unresolvedreason unresolvedreference
 unresolvedusercount unrestrictedpolicies unsanctionedexclusioncount unsanctionedexclusions unseenenumvalue unseenshape
 unreadablednsevidence unsuccessful unsuccessfulcount unsupported unsupportedclaimcount unsupportedclaims unsupportedconditions
@@ -3033,6 +3093,8 @@ dmarcaggregateaddresses dmarcaggregateinvalid dmarccisaruapresent dmarcpolicy dm
 dmarcsubdomainpolicy idpresent mtastsid mtastsidpresent mtastspolicymode policymode queryanswercount querydomain
 rdatacount recordtext selectorrecordcount spfallqualifier spfmechanismcount spfmechanisms subdomainpolicypresent
 tlsrptrua tlsrptruacount withheld
+certificateerror dmarcinherited dmarcpolicyabsent mtastsrecordinvalid notlookedup notlookedupcount recordinvalid
+spfallmissing tlsrptrecordinvalid unresolvedrecords
 breachauditevents breachsweep breachwindowdays clientappid clientownertenantid consenttype credentialkind credentialname
 defaultwindowdays firstpartyexceptions fullaccessasuser googlebreachevents grantid lookslikerotation microsofttenantids
 plannedruleids requiredsections samlsigningcertificate supportingruleids verifiedpublisher
@@ -3045,9 +3107,31 @@ currentgrantstatus days dwdclientsnotlistableeventsonly entraretentiondays found
 inboxruleshiddenfromgraphnotvisible initiatedby keydisplayname modifiedproperties oauthgrantsunreadable
 removalstreamcomplete retentionbasis retentiondays retentionlimited supportingfindingids
 currentgrantstatusasof incompletereason malformedactivities malformedrows streams
+acceptedfindingcount activityreadfailed applicationpermissions decidingevents failedevents keycredentialdiff
+keycredentialdiffs keydescription keytype newkeys oldkeyids permissiontype stillpresent
 absentearlier absentlater acceptance acceptedcounts appaccess classified codes createdinstant dated dates detafternote
 detbeforenote edges mailexfiltration movedin movedout nodes opencounts pathsnote phishingresilience reconciles recorded
 routecount routeevaluation sequencecount stagelabel stages statuschanges
 contractstate findingssource aborted gaplist gaps ordinal proofowner
+accesstype addtorecipients administratorexclusionunresolved afterdatetime afterduration allapplications allusers approlevalue
+b2bcollaborationinbound b2bcollaborationoutbound b2bdirectconnectinbound b2bdirectconnectoutbound blindcopyto copyto
+everyoneandguestinviters fullaccessasapp highriskapplicationpermissions noexpiration permanentassignmentcount
+permanentassignments redirectmessageto rolegrantresourcecount targets transportrules undecidedconditions undecidedreasons
+usersandgroups
+artifactlocation destinationfolderid docid endcolumn endline executionsuccessful findingsavailable invocations physicallocation
+policieswithoutexplanation primarylocationlinehash sampledlists shareddriveid sourcefolderid startcolumn startline teamdriveid
+toolexecutionnotifications unjudgedpolicies unreadcollectors interruptedrequests
+accountdisabledhijacked accountdisabledpasswordleak actionplanrowsleftout activesuperadmin addprivilege alltrusted
+assignmentswithoutschedule b2bcollaborationguest b2bcollaborationmember b2bdirectconnectuser changeuseradminprivilege
+changeuserprivilege createrole customizefederation enable endpointdlpadaptivescopesexception
+endpointdlplocationexception exceptifonedrivesharedby exceptifonedrivesharedbymemberof exchangeadaptivescopesexception
+exchangesendermemberof exchangesendermemberofexception forwardsexternallystate github govattackwarning
+grantdelegatedadminprivileges inactivesuperadmins internalguest interruptedlines interruptedloglines jira limitcount
+limitedtonamedsenders listedcount logincomplete notificationlevel onedriveadaptivescopesexception
+onedrivelocationexception onedrivesharedby onedrivesharedbymemberof orgsettingsread otherexternaluser
+privilegedrolegroups recipient refusedrecipientcount resumedutc routesfound routeswithoutfinding rulesnotcovered
+serviceprovider sharepointadaptivescopesexception sharepointlocationexception smtp suspiciouslogin
+suspiciousloginactivity suspiciousloginlesssecureapp suspiciousprogrammaticlogin teamsadaptivescopesexception
+teamslocationexception timewindowlimited updaterole usersignedoutduetosuspicioussessioncookie
     """.split()
 )

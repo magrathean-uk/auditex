@@ -578,10 +578,10 @@ def test_lens_fixes_unknown_keys_addresses_outside_values_and_kept_siblings() ->
     # A container key the minimiser does not know is unreadable, never an empty list.
     assert renamed_out["setting"]["value"] == {"emailAddressList": [{"id": "x", "entry_count": None, "domain_entry_count": None}]}
     # Only the fields the audit reads are kept: a target holding text is a constant (still not a target), and a
-    # setting field other than its type and value is dropped.
+    # setting field other than its type and value is dropped. An unknown value field leaves only a fixed marker.
     assert odd_out == {
         "policyQuery": {"group": "redacted:text", "orgUnit": "orgUnits/root"},
-        "setting": {"type": "settings/chat.chat_file_sharing", "value": {}},
+        "setting": {"type": "settings/chat.chat_file_sharing", "value": {"unrecognised_field": True}},
     }
     # The writer's pass drops customer and name from a replayed policySettings section too.
     written = minimise_user_text({"policySettings": {"value": [odd]}})
@@ -838,7 +838,7 @@ def test_b5_no_customer_id_policy_id_or_local_path_in_either_raw_section_or_the_
     assert "C0example01" not in text and "sample-resource" not in text
     assert "/srv/" not in text and "D:\\\\example" not in text
     assert '"example.com"' not in text and '"example.org"' not in text
-    assert result.payload["policySettings"]["value"][1]["setting"]["value"] == {}
+    assert result.payload["policySettings"]["value"][1]["setting"]["value"] == {"unrecognised_field": True}
     assert result.payload["policySettings"]["value"][2]["setting"]["value"] == {"emailAddressList": None}
     assert result.payload["policySettings"]["value"][3]["setting"]["value"] == {
         "emailAddressList": [{"id": None, "entry_count": None, "domain_entry_count": None}]
@@ -1129,9 +1129,10 @@ def test_r2_b4_no_local_path_reaches_a_raw_or_normalised_policy_file(tmp_path: P
     assert "/srv/synthetic" not in _bundle_text(run_dir)
     raw = json.loads((run_dir / "raw" / "google_policies.json").read_text(encoding="utf-8"))
     assert [row["setting"]["value"] for row in raw["policySettings"]["value"]] == [
-        {}, {"allowedSignInFactorSet": "unrecognised"}]
+        {"unrecognised_field": True}, {"allowedSignInFactorSet": "unrecognised"}]
     records = json.loads((run_dir / "normalized" / "google_policy_settings.json").read_text(encoding="utf-8"))["records"]
-    assert [r["value"] for r in records if r["id"] != "read_state"] == [{}, {"allowedSignInFactorSet": "unrecognised"}]
+    assert [r["value"] for r in records if r["id"] != "read_state"] == [
+        {"unrecognised_field": True}, {"allowedSignInFactorSet": "unrecognised"}]
 
 
 def test_r2_b5_replayed_and_live_policy_errors_carry_fixed_text_only(tmp_path: Path) -> None:

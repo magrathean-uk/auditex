@@ -266,10 +266,12 @@ def test_defaults_need_a_complete_read():
     assert _answer("GWS.GMAIL.1.1v1", _sections([ON])) == ("met", "no_unit_violates")
 
 
-def test_explicit_only_never_uses_a_default_or_the_top_unit():
+def test_explicit_only_needs_the_top_unit_and_never_uses_a_default():
     section = "early_access_apps_service_status"
     assert _answer("GWS.COMMONCONTROLS.16.2v1", _sections([])) == ("not_assessed", "setting_absent")
     assert _answer("GWS.COMMONCONTROLS.16.2v1", _sections([_p("ou:a", section, {"serviceState": "DISABLED"})])) == (
+        "not_assessed", "setting_absent")
+    assert _answer("GWS.COMMONCONTROLS.16.2v1", _sections([_p("ou:root", section, {"serviceState": "DISABLED"})])) == (
         "met", "no_unit_violates")
     assert _answer("GWS.COMMONCONTROLS.16.2v1", _sections([_p("ou:a", section, {"serviceState": "ENABLED"})])) == (
         "not_met", "unit_violates")
@@ -277,6 +279,36 @@ def test_explicit_only_never_uses_a_default_or_the_top_unit():
                                                             _p("ou:root", section, {"serviceState": "ENABLED"})])) == (
         "not_met", "unit_violates")
     assert _answer("GWS.COMMONCONTROLS.16.2v1", _sections([_p("ou:a", section, {"other": 1})])) == (
+        "not_assessed", "setting_value_unusable")
+
+
+MARKED = {"unrecognised_field": True}
+
+
+@pytest.mark.parametrize(("pid", "section", "field", "good"), [
+    ("GWS.COMMONCONTROLS.10.5v1", "security_less_secure_apps", "allowLessSecureApps", False),
+    ("GWS.COMMONCONTROLS.8.1v1", "security_super_admin_account_recovery", "enableAccountRecovery", False),
+])
+def test_a_record_with_an_unknown_field_never_takes_a_default_or_an_inherited_value(pid, section, field, good):
+    unusable, met = ("not_assessed", "setting_value_unusable"), ("met", "no_unit_violates")
+    assert _answer(pid, _sections([])) == met  # the pinned default
+    assert _answer(pid, _sections([_p("ou:root", section, dict(MARKED))])) == unusable
+    # Nor the value of a lower-ranked policy or of the unit above.
+    assert _answer(pid, _sections([_p("ou:root", section, {field: good}, 1),
+                                   _p("ou:root", section, dict(MARKED), 2)])) == unusable
+    assert _answer(pid, _sections([_p("ou:root", section, {field: good}), _p("ou:a", section, dict(MARKED))])) == unusable
+    # A field the record holds is read as usual, and a violation elsewhere still decides.
+    assert _answer(pid, _sections([_p("ou:root", section, {field: good, **MARKED})])) == met
+    assert _answer(pid, _sections([_p("ou:root", section, dict(MARKED)), _p("ou:a", section, {field: not good})])) == (
+        "not_met", "unit_violates")
+
+
+def test_an_unknown_field_beside_one_spelling_of_cc_7_1_does_not_void_it():
+    section = "provisioning_conflicting_accounts_management"
+    for field in ("option", "conflictingAccountsManagement"):
+        assert _answer("GWS.COMMONCONTROLS.7.1v1", _sections([
+            _p("ou:root", section, {field: "REPLACE_CONFLICTING_ACCOUNT", **MARKED})])) == ("met", "no_unit_violates")
+    assert _answer("GWS.COMMONCONTROLS.7.1v1", _sections([_p("ou:root", section, dict(MARKED))])) == (
         "not_assessed", "setting_value_unusable")
 
 
@@ -428,7 +460,7 @@ def test_b2_the_rego_folds_ascii_case_only_for_cc_5_1_and_the_explicit_service_s
     section = "early_access_apps_service_status"
     assert _answer("GWS.COMMONCONTROLS.16.2v1", _sections([_p("ou:a", section, {"serviceState": "enabled"})])) == (
         "not_met", "unit_violates")
-    assert _answer("GWS.COMMONCONTROLS.16.2v1", _sections([_p("ou:a", section, {"serviceState": "disabled"})])) == (
+    assert _answer("GWS.COMMONCONTROLS.16.2v1", _sections([_p("ou:root", section, {"serviceState": "disabled"})])) == (
         "met", "no_unit_violates")
 
 

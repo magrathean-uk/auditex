@@ -651,7 +651,7 @@ def test_every_unreachable_cell_cites_a_rule_line_that_exists() -> None:
     from scuba_parity import coverage
     document = json.loads((ROOT / "scripts" / "scuba-parity-unreachable.json").read_text(encoding="utf-8"))
     cells = coverage.load_unreachable(document)
-    assert (len(cells), sum(c.startswith("GWS.") for c in cells), sum(c.startswith("MS.") for c in cells)) == (325, 176, 149)
+    assert (len(cells), sum(c.startswith("GWS.") for c in cells), sum(c.startswith("MS.") for c in cells)) == (326, 177, 149)
     sources = {path.name: [] for path in (ROOT / "src").rglob("*.py")}
     for path in (ROOT / "src").rglob("*.py"):
         sources[path.name].append(path)

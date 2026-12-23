@@ -5,6 +5,7 @@ from azure_tenant_audit.collectors.consent_policy import ConsentPolicyCollector
 from azure_tenant_audit.collectors.domains_hybrid import DomainsHybridCollector
 from azure_tenant_audit.collectors.exchange_policy import (
     MAILBOX_FORWARDING_COMMAND,
+    TRANSPORT_RULE_COMMAND,
     ExchangePolicyCollector,
 )
 from azure_tenant_audit.collectors.external_identity import ExternalIdentityCollector
@@ -22,9 +23,6 @@ from azure_tenant_audit.graph import GraphError
 
 
 class _SharePointAccessClient:
-    def __init__(self) -> None:
-        self.batch_calls: list[list[str]] = []
-
     def get_json(self, path, params=None, full_url=False):  # noqa: ANN001, ARG002
         if path == "/admin/sharepoint/settings":
             return {
@@ -45,50 +43,6 @@ class _SharePointAccessClient:
             ]
         raise AssertionError(f"unexpected path: {path}")
 
-    def get_batch(self, requests):  # noqa: ANN001
-        paths = [request["path"] for request in requests]
-        self.batch_calls.append(paths)
-        responses = []
-        for request in requests:
-            if request["path"] == "/sites/site-1/permissions":
-                responses.append(
-                    {
-                        "request": request,
-                        "status": 200,
-                        "body": {
-                            "value": [
-                                {
-                                    "id": "perm-1",
-                                    "roles": ["read"],
-                                    "grantedToIdentitiesV2": [
-                                        {"user": {"id": "user-1", "displayName": "Alice Example"}}
-                                    ],
-                                    "link": {"scope": "anonymous", "type": "view"},
-                                }
-                            ]
-                        },
-                    }
-                )
-                continue
-            if request["path"] == "/sites/site-2/permissions":
-                responses.append(
-                    {
-                        "request": request,
-                        "status": 403,
-                        "body": {
-                            "error": {
-                                "code": "Authorization_RequestDenied",
-                                "message": "Forbidden",
-                            }
-                        },
-                        "error_code": "Authorization_RequestDenied",
-                        "error": "Forbidden",
-                    }
-                )
-                continue
-            raise AssertionError(f"unexpected batch path: {request['path']}")
-        return responses
-
 
 class _AppConsentClient:
     def __init__(self) -> None:
@@ -102,7 +56,7 @@ class _AppConsentClient:
                 {
                     "id": "sp-1",
                     "displayName": "Contoso App",
-                    "appId": "app-1",
+                    "appId": "00000003-0000-0000-c000-000000000000",
                     "servicePrincipalType": "Application",
                     "verifiedPublisher": {"displayName": "Contoso"},
                 }
@@ -442,24 +396,14 @@ class _FakeAdapter:
         return payload
 
 
-def test_sharepoint_access_collector_collects_site_permissions_and_marks_partial_when_one_site_is_blocked() -> None:
+def test_sharepoint_access_collector_reads_the_settings_and_the_site_list() -> None:
     collector = SharePointAccessCollector()
     client = _SharePointAccessClient()
     result = collector.run({"client": client, "top": 100, "audit_logger": None})
 
-    assert result.status == "partial"
+    assert result.status == "ok"
     assert result.payload["sharePointSettings"]["sharingCapability"] == "externalUserAndGuestSharing"
-    permissions = result.payload["sitePermissionsBySite"]["value"]
-    assert permissions[0]["siteId"] == "site-1"
-    assert permissions[0]["siteKind"] == "personal"
-    assert permissions[0]["sharingCapability"] == "externalUserAndGuestSharing"
-    assert permissions[0]["principalCount"] == 1
-    assert permissions[0]["anonymousLinkCount"] == 1
-    assert permissions[0]["ownershipState"] == "weak"
-    assert permissions[0]["permissions"][0]["id"] == "perm-1"
-    failed_rows = [row for row in (result.coverage or []) if row["status"] != "ok"]
-    assert failed_rows[0]["error_class"] == "insufficient_permissions"
-    assert client.batch_calls == [["/sites/site-1/permissions", "/sites/site-2/permissions"]]
+    assert [site["id"] for site in result.payload["sites"]["value"]] == ["site-1", "site-2"]
 
 
 def test_app_consent_collector_collects_grants_owners_and_app_role_assignments() -> None:
@@ -474,7 +418,7 @@ def test_app_consent_collector_collects_grants_owners_and_app_role_assignments()
     assert result.payload["servicePrincipalAppRoleAssignments"]["value"][0]["assignments"][0]["id"] == "assignment-1"
     assert result.payload["delegatedPermissionClassifications"]["value"] == []
     assert result.payload["delegatedPermissionClassifications"]["status"] == "ok"
-    assert client.batch_calls == [["/servicePrincipals/sp-1/owners", "/servicePrincipals/sp-1/appRoleAssignedTo"]]
+    assert client.batch_calls == [["/servicePrincipals/sp-1/appRoleAssignedTo"], ["/servicePrincipals/sp-1/owners"]]
 
 
 def test_licensing_collector_collects_subscribed_skus_and_license_assignments() -> None:
@@ -760,13 +704,9 @@ def test_onedrive_posture_collector_distinguishes_personal_and_team_sites() -> N
 
 
 def test_exchange_policy_collector_collects_command_sections(monkeypatch) -> None:
-    transport_command = (
-        ",@(Get-TransportRule | Select-Object "
-        "Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,FromScope,PrependSubject)"
-    )
     adapter = _FakeAdapter(
         {
-            transport_command: {"value": [{"Name": "Block Forwarding", "RedirectMessageTo": ["external@example.invalid"]}]},
+            TRANSPORT_RULE_COMMAND: {"value": [{"Name": "Block Forwarding", "RedirectMessageTo": ["external@example.invalid"]}]},
             ",@(Get-InboundConnector | Select-Object Name,Enabled,ConnectorType)": {"value": [{"Name": "Inbound 1"}]},
             ",@(Get-OutboundConnector | Select-Object Name,Enabled,ConnectorType)": {"value": [{"Name": "Outbound 1"}]},
             "Get-AcceptedDomain | Select-Object Name,DomainName,DomainType,Default,IsCoexistenceDomain": {"value": [{"Name": "example.invalid"}]},
@@ -802,7 +742,7 @@ def test_exchange_policy_collector_collects_command_sections(monkeypatch) -> Non
             ",@(Get-ATPBuiltInProtectionRule | Select-Object Identity,ExceptIfSentTo,ExceptIfSentToMemberOf,ExceptIfRecipientDomainIs)": {"value": []},
             "Get-AtpPolicyForO365 | Select-Object Identity,EnableATPForSPOTeamsODB": {"value": []},
             ",@(Get-MalwareFilterRule | Select-Object Identity,State,Priority,MalwareFilterPolicy,SentTo,SentToMemberOf,RecipientDomainIs,ExceptIfSentTo,ExceptIfSentToMemberOf,ExceptIfRecipientDomainIs)": {"value": []},
-            ",@(Get-SafeAttachmentPolicy | Select-Object Identity,Action)": {"value": []},
+            ",@(Get-SafeAttachmentPolicy | Select-Object Identity,Enable,Action)": {"value": []},
             ",@(Get-SafeAttachmentRule | Select-Object Identity,State,Priority,SafeAttachmentPolicy,SentTo,SentToMemberOf,RecipientDomainIs,ExceptIfSentTo,ExceptIfSentToMemberOf,ExceptIfRecipientDomainIs)": {"value": []},
             "Get-AntiPhishPolicy | Select-Object Identity,Name,IsDefault,Enabled,EnableTargetedUserProtection,TargetedUserProtectionAction,TargetedUsersToProtect,EnableOrganizationDomainsProtection,TargetedDomainProtectionAction,EnableTargetedDomainsProtection,TargetedDomainsToProtect,EnableFirstContactSafetyTips,EnableSimilarUsersSafetyTips,EnableSimilarDomainsSafetyTips,EnableUnusualCharactersSafetyTips,EnableViaTag,EnableUnauthenticatedSender": {"value": []},
             ",@(Get-AntiPhishRule | Select-Object Identity,State,AntiPhishPolicy,SentTo,SentToMemberOf,RecipientDomainIs,ExceptIfSentTo,ExceptIfSentToMemberOf,ExceptIfRecipientDomainIs)": {"value": []},

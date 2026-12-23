@@ -1,6 +1,6 @@
 ## Change
 
-Describe the operator problem and the resulting behavior.
+Describe the operator problem and the resulting behavior. Never post vulnerability details here; follow the [security policy](https://github.com/magrathean-uk/auditex/security/policy).
 
 ## Validation
 
@@ -14,3 +14,4 @@ For bundle, collector, report, schema, evidence-reference, or customer-pack chan
 - [ ] No credentials, local auth files, or tenant evidence are included.
 - [ ] Related command, permission, artifact, and operator documentation is current.
 - [ ] Third-party code and data retain their license and attribution.
+- [ ] Every commit is signed off (`git commit -s`).

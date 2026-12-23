@@ -60,7 +60,9 @@ _EXPECTED_CIS_V7 = {
     "dns_posture.dmarc_multiple_records",
     "dns_posture.dmarc_monitor_only",
     "dns_posture.dmarc_pct_partial",
+    "dns_posture.dmarc_policy_invalid",
     "dns_posture.dmarc_rua_invalid",
+    "dns_posture.dmarc_rua_missing",
     "dns_posture.spf_missing",
     "dns_posture.spf_multiple_records",
     "dns_posture.spf_passthrough",
@@ -171,7 +173,9 @@ def test_corrected_cis_numbers_for_email_authentication() -> None:
     assert _MAPPINGS["dns_posture.spf_missing"]["cis_m365_v7"] == ["2.1.8"]
     assert _MAPPINGS["dns_posture.dkim_missing"]["cis_m365_v7"] == ["2.1.9"]
     assert _MAPPINGS["dns_posture.dmarc_missing"]["cis_m365_v7"] == ["2.1.10"]
-    assert _MAPPINGS["dns_posture.dmarc_missing"]["cisa_scuba"] == ["MS.EXO.4.1v1"]
+    # A domain without one effective record has no policy and names no report address either.
+    for rule in ("dns_posture.dmarc_missing", "dns_posture.dmarc_multiple_records"):
+        assert _MAPPINGS[rule]["cisa_scuba"] == ["MS.EXO.4.1v1", "MS.EXO.4.2v1", "MS.EXO.4.4v1"]
 
 
 def _finding(mappings: dict) -> dict:

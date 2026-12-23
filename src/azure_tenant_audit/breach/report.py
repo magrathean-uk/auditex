@@ -4,7 +4,8 @@ Every signal of the provider reads exactly one of four statuses:
 
 * ``found``: a breach rule of the signal raised a finding (built-in wave 1 mappings can also be answered by hygiene
   rules; a signal's ``found`` parameter names mapped hygiene rules that decide it too). Waived findings do not count.
-* ``clear``: every section and audit stream the signal needs was read in full for the window and nothing was raised.
+* ``clear``: every section and audit stream the signal needs was read in full for the window and nothing is open. A
+  finding that was raised and waived is marked: ``accepted_finding_count`` and the limit ``waived_findings:<n>``.
 * ``partial``: the signal was judged on less than was asked (a read cut short, a window longer than the log keeps, a
   missing audit stream, a collector that finished partially). ``reason`` says what; it is never read as clear.
 * ``not_assessed``: the signal could not be judged (collector not run, blocked or failed, absent or unreadable
@@ -29,6 +30,7 @@ from . import (
     catalogue,
     coverage_checks,
     partners,
+    signal_context,
 )
 from ._build import parse_time as _build_parse_time
 
@@ -68,6 +70,8 @@ SECTION_COLLECTORS: dict[str, dict[str, tuple[str, ...]]] = {
 # Sections written from a bounded audit-log read: a record of the section, not the ledger, says how far it read.
 AUDIT_SECTIONS = {"m365": "breach_audit_events", "gws": "google_breach_events"}
 GWS_READ_STATE = "google_breach_events_read_state"
+# Every pinned event of the Google breach read failed, or every event a signal is decided by.
+ACTIVITY_READ_FAILED = "activity_read_failed"
 M365_WINDOW_RECORD = "breach_audit_window"
 # A Gmail signal read as the delegated admin only is one mailbox, not the tenant (see normalize ``subject_scope``).
 SUBJECT_SCOPED = {"gws": {"google_mailbox_settings": "google_gmail_settings"}}
@@ -124,7 +128,8 @@ def _ledger_status(ledger: list[dict[str, Any]], collector: str) -> str:
 
 
 def _audit_span(snapshot: Mapping[str, Any], provider: str) -> dict[str, Any] | None:
-    """What the audit-log read covered, from the section's own record; None when there is none or it cannot be read.
+    """What the audit-log read covered, from the section's own record; None when there is none, it cannot be read or
+    no stream returned an answer.
 
     ``window_start`` and ``window_end`` are the bounds asked for; ``days`` is the whole days actually covered (from
     ``covered_start`` when the log keeps less than the window); ``complete`` is true only for a read with no gap.
@@ -137,7 +142,7 @@ def _audit_span(snapshot: Mapping[str, Any], provider: str) -> dict[str, Any] | 
         complete = record.get("state") == "read"
     else:
         record = next((row for row in reversed(rows) if row.get("kind") == GWS_READ_STATE), None)
-        if record is None:
+        if record is None or record.get("incomplete_reason") == ACTIVITY_READ_FAILED:
             return None
         complete = record.get("complete") is True
     start, end = _build_parse_time(record.get("window_start")), _build_parse_time(record.get("window_end"))
@@ -208,7 +213,8 @@ def _rule_gaps(
 ) -> None:
     """The rule modules' own per-rule gaps and partials. A signal whose every rule could not be judged is a hard gap;
     one with some rules judged and some not is a soft gap, and each rule's reason is kept in ``limits``."""
-    rule_ids = list(signal.get("rule_ids") or [])
+    # A signal with no breach rule of its own is judged by the hygiene rules it maps, so their gaps are its gaps.
+    rule_ids = list(signal.get("rule_ids") or signal.get("supporting_rule_ids") or [])
     snap = dict(snapshot)
     gapped: dict[str, str] = {}
     soft_by_rule: dict[str, str] = {}
@@ -227,7 +233,7 @@ def _rule_gaps(
 
 
 def _gws_events(
-    snapshot: Mapping[str, Any], span: Mapping[str, Any] | None, window: int, now: datetime, tolerance: timedelta,
+    parameters: Mapping[str, Any], snapshot: Mapping[str, Any], span: Mapping[str, Any] | None, window: int, now: datetime, tolerance: timedelta,
     hard: list[str], soft: list[str], limits: list[str],
 ) -> None:
     """The Google breach-event read state: bounds, whole-read completeness and the removal stream.
@@ -245,6 +251,9 @@ def _gws_events(
     if len(states) > 1 or any(type(state.get(key)) is not bool for key in ("complete", "removal_stream_complete")):
         hard.append("malformed_section")
         return
+    if state.get("incomplete_reason") == ACTIVITY_READ_FAILED:
+        hard.append(ACTIVITY_READ_FAILED)
+        return
     if span is None:
         hard.append("window_unreadable")
         return
@@ -254,6 +263,9 @@ def _gws_events(
         (hard if reason == "malformed_section" else soft).append(reason)
     if state["removal_stream_complete"] is not True:
         limits.append("removal_stream_incomplete")
+    failed, deciding = state.get("failed_events"), parameters.get("deciding_events")
+    if isinstance(failed, list) and deciding and set(deciding) <= {name for name in failed if isinstance(name, str)}:
+        hard.append(ACTIVITY_READ_FAILED)
     short = _interval_short(span, window, now, tolerance)
     if short is not None:
         soft.append(f"audit_span_short:{short}")
@@ -277,10 +289,13 @@ def _finding_ids(findings: list[dict[str, Any]], rule_ids: list[str]) -> list[st
     return sorted({str(item["id"]) for item in findings if item.get("rule_id") in wanted and item.get("id")})
 
 
-def _open_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _split_accepted(findings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(open findings, findings somebody accepted)."""
     from ..waivers import is_accepted_status
 
-    return [item for item in findings if isinstance(item, Mapping) and not is_accepted_status(item.get("status"))]
+    rows = [item for item in findings if isinstance(item, Mapping)]
+    return ([item for item in rows if not is_accepted_status(item.get("status"))],
+            [item for item in rows if is_accepted_status(item.get("status"))])
 
 
 def build_breach_sweep(
@@ -301,7 +316,7 @@ def build_breach_sweep(
     snapshot = normalized_snapshot if isinstance(normalized_snapshot, Mapping) else {}
     ledger = [dict(row) for row in coverage_ledger or [] if isinstance(row, Mapping)]
     window = window_days if isinstance(window_days, int) and window_days >= 1 else DEFAULT_WINDOW_DAYS
-    open_findings = _open_findings([item for item in findings if isinstance(item, Mapping)])
+    open_findings, accepted_findings = _split_accepted(findings)
     span = _audit_span(snapshot, provider)
     tolerance = timedelta(0) if isinstance(now, datetime) else INTERVAL_TOLERANCE
     as_of = now if isinstance(now, datetime) else datetime.now(UTC)
@@ -313,28 +328,27 @@ def build_breach_sweep(
         # Mapped hygiene rules whose open finding answers the signal as found (external mailbox forwarding on the
         # mail signal); only rules the signal maps count.
         also = [rule for rule in parameters.get("found") or [] if rule in supporting]
-        mapping_only = signal.get("wave") == 1 and not rule_ids and bool(supporting)
-        planned = not (rule_ids or mapping_only)
-        # A planned signal answers nothing yet: its mapped hygiene findings are context only.
-        deciding = [] if planned else _finding_ids(open_findings, supporting if mapping_only else [*rule_ids, *also])
+        # A signal with no breach rule of its own is decided by its mapped hygiene rules.
+        mapping_only = not rule_ids
+        deciding_rules = supporting if mapping_only else [*rule_ids, *also]
+        deciding = _finding_ids(open_findings, deciding_rules)
+        accepted = len(_finding_ids(accepted_findings, deciding_rules))
         supporting_findings = [] if mapping_only else _finding_ids(open_findings, [r for r in supporting if r not in also])
         hard: list[str] = []
         soft: list[str] = []
         rule_limits: list[str] = []
-        if not planned:
-            _section_gaps(signal, parameters, snapshot, ledger, hard, soft)
-            _rule_gaps(signal, snapshot, window, as_of, hard, soft, rule_limits)
-            if provider == "gws" and AUDIT_SECTIONS[provider] in (signal.get("required_sections") or []):
-                _gws_events(snapshot, span, window, as_of, tolerance, hard, soft, rule_limits)
-            # Parts of the signal no active rule checks (Apps Script projects on the OAuth signal).
-            soft.extend(str(code) for code in parameters.get("not_assessed_reasons") or [] if str(code) not in soft)
-            if "subject_scoped" in hard and deciding:
-                # One signed-in mailbox is not the tenant: its hit is kept as supporting evidence, never a tenant answer.
-                supporting_findings, deciding = list(dict.fromkeys([*deciding, *supporting_findings])), []
-        limits = list(dict.fromkeys([*hard, *soft, *rule_limits, *STATIC_LIMITS.get(signal["id"], [])]))
-        if planned:
-            status, reason = STATUS_NOT_ASSESSED, "wave_2_planned"
-        elif deciding:
+        _section_gaps(signal, parameters, snapshot, ledger, hard, soft)
+        _rule_gaps(signal, snapshot, window, as_of, hard, soft, rule_limits)
+        if provider == "gws" and AUDIT_SECTIONS[provider] in (signal.get("required_sections") or []):
+            _gws_events(parameters, snapshot, span, window, as_of, tolerance, hard, soft, rule_limits)
+        # Parts of the signal no active rule checks (Apps Script projects on the OAuth signal).
+        soft.extend(str(code) for code in parameters.get("not_assessed_reasons") or [] if str(code) not in soft)
+        if "subject_scoped" in hard and deciding:
+            # One signed-in mailbox is not the tenant: its hit is kept as supporting evidence, never a tenant answer.
+            supporting_findings, deciding = list(dict.fromkeys([*deciding, *supporting_findings])), []
+        waived = [f"waived_findings:{accepted}"] if accepted else []
+        limits = list(dict.fromkeys([*hard, *soft, *rule_limits, *waived, *STATIC_LIMITS.get(signal["id"], [])]))
+        if deciding:
             status, reason = STATUS_FOUND, None
         elif hard:
             status, reason = STATUS_NOT_ASSESSED, hard[0]
@@ -354,10 +368,14 @@ def build_breach_sweep(
             "supporting_finding_ids": supporting_findings[:MAX_LISTED_FINDINGS],
             "limits": limits,
         }
+        if accepted:
+            row["accepted_finding_count"] = accepted
         if signal["id"] == "m365.partner_relationship" and (context := partners.context_rows(snapshot)):
             row["context_rows"] = context
+        elif context := signal_context(signal["id"], dict(snapshot), now=as_of, window_days=window):
+            row["context_rows"] = context
         rows.append(row)
-    if all(row["reason"] in ("collector_not_run", "wave_2_planned") and not row.get("context_rows") for row in rows):
+    if all(row["reason"] == "collector_not_run" and not row.get("context_rows") for row in rows):
         return None
     counts = {key: sum(1 for row in rows if row["status"] == key) for key in STATUSES}
     return {"window_days": window, "audit_span": span, "counts": counts, "signals": rows}
@@ -398,6 +416,8 @@ def render_markdown_lines(block: Mapping[str, Any], *, inline: Callable[[Any], s
             supporting = row["supporting_finding_ids"]
             detail = f"{inline(len(supporting) if isinstance(supporting, list) else 0)} supporting finding(s)"
         lines.append(f"- {inline(row.get('id'))}: {inline(row.get('status'))}" + (f" ({detail})" if detail else ""))
+        if accepted := row.get("accepted_finding_count"):
+            lines[-1] += f"; {inline(accepted)} waived finding(s)"
         limits = row.get("limits")
         for limit in limits if isinstance(limits, list) else ():
             lines.append(f"  - limit: {inline(limit)}")

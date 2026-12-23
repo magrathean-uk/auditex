@@ -1,8 +1,9 @@
 """Collector for mailbox forwarding settings and inbox rules.
 
 Targets the #1 BEC indicator: rules that forward to external recipients or
-hide messages from the user (move to RSS Feeds, Junk, or Deleted Items with a
-broad subject filter). Reads via Microsoft Graph so a Global Reader / Global
+hide messages from the user (delete them, or move them to RSS Feeds, Junk,
+Deleted Items, Archive or Conversation History). A rule limited to named senders
+is marked, because the finding grades it lower. Reads via Microsoft Graph so a Global Reader / Global
 Admin with `MailboxSettings.Read` can audit a tenant without Exchange Online
 PowerShell. Message content is never read, so `Mail.Read` is not requested. Rule move targets are folder IDs,
 resolved from folder metadata (mailFolders routes only) with the optional `Mail.ReadBasic.All`, the grant Microsoft
@@ -11,6 +12,7 @@ bodies come back with mailboxSettings and are dropped before they reach raw or n
 """
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -21,6 +23,7 @@ from ..data_minimisation import (
     graph_security_sender_suppressed,
     minimise_graph_inbox_rule,
     minimise_mailbox_settings,
+    rule_sender_address,
 )
 from ..graph import GRAPH_ROOT, GraphClient, GraphError, graph_host_url
 from .base import Collector, CollectorResult, _classify_graph_error
@@ -39,6 +42,8 @@ _HIDE_FROM_USER_FOLDERS = {
 # Well-known folder names Graph resolves in any mailbox language (R006). RSS Feeds has none, so it is matched by its
 # display name in the top-level folder list.
 _HIDE_FROM_USER_WELL_KNOWN = ("junkemail", "deleteditems", "archive", "conversationhistory")
+# A sender word that names a domain or an address; a shorter word ("a", "@", "com") can match any sender.
+_SENDER_DOMAIN = re.compile(r"[a-z0-9-]+\.[a-z]{2,}", re.IGNORECASE)
 
 
 class MailboxForwardingCollector(Collector):
@@ -67,6 +72,7 @@ class MailboxForwardingCollector(Collector):
         all_rules: list[dict[str, Any]] = []
         all_settings: list[dict[str, Any]] = []
         folder_refusal: dict[str, Any] | None = None
+        recipients_unknown = False
         for user in users:
             mail = user.get("mail")
             user_id = user.get("id")
@@ -100,6 +106,14 @@ class MailboxForwardingCollector(Collector):
                     domains_complete=domains_complete, deleted_folder_ids=deleted_folder_ids,
                 )
                 all_rules.append(classified)
+                if classified["is_enabled"] is not False and classified["forwards_externally"] is None:
+                    recipients_unknown = True
+                    if domains_complete:
+                        # The rule was read, but whether it forwards outside the tenant was not.
+                        rules_status.update(
+                            status="partial", error_class="incomplete_evidence",
+                            error="An inbox rule has actions or a forwarding recipient that could not be read.",
+                        )
 
             if rules_status.get("reason") == NO_MAILBOX:
                 # The rules read already showed there is no mailbox; its settings are not requested.
@@ -120,7 +134,7 @@ class MailboxForwardingCollector(Collector):
             if settings_status is not None:
                 coverage.append(settings_status)
 
-        rules_incomplete = any(
+        rules_incomplete = recipients_unknown or any(
             (row["name"] == "users" or row["name"].startswith("messageRules:"))
             and row["status"] not in {"ok", "skipped"}
             for row in coverage
@@ -478,25 +492,31 @@ def _classify_message_rule(
     conditions = raw_conditions if isinstance(raw_conditions, dict) else {}
 
     forwards_to: list[str] = []
+    # Set when a recipient has no SMTP address (an Exchange legacy "/o=" address, say) or the actions are unreadable.
+    recipient_unread = not isinstance(raw_actions, dict)
     for action_key in ("forwardTo", "forwardAsAttachmentTo", "redirectTo"):
         entries = actions.get(action_key)
-        for entry in entries if isinstance(entries, list) else []:
+        if entries is not None and not isinstance(entries, list):
+            recipient_unread = True
+            continue
+        for entry in entries or []:
             recipient = entry.get("emailAddress") if isinstance(entry, dict) else None
             if not isinstance(recipient, dict):
-                continue
-            email = _extract_smtp(recipient.get("address"))
+                recipient = {}
             # Fall back to ``name`` if Graph stuffed the angle-bracket form there.
-            if not email:
-                email = _extract_smtp(recipient.get("name"))
+            email = _extract_smtp(recipient.get("address")) or _extract_smtp(recipient.get("name"))
             if email:
                 forwards_to.append(email)
+            else:
+                recipient_unread = True
 
-    external_recipients = [
-        address for address in forwards_to if not _is_accepted_address(address, accepted_set)
-    ]
-    internal_recipients = [
-        address for address in forwards_to if _is_accepted_address(address, accepted_set)
-    ]
+    # Without the full domain list no address can be called external or internal.
+    judged = forwards_to if domains_complete else []
+    external_recipients = [address for address in judged if not _is_accepted_address(address, accepted_set)]
+    internal_recipients = [address for address in judged if _is_accepted_address(address, accepted_set)]
+    recipients_unknown = recipient_unread or bool(forwards_to and not domains_complete)
+    forwards_externally = True if external_recipients else None if recipients_unknown else False
+    forwards_internally = True if internal_recipients else None if recipients_unknown else False
 
     move_target = str(actions.get("moveToFolder") or "").strip().lower()
     delete_action = bool(actions.get("delete") or actions.get("permanentDelete"))
@@ -505,12 +525,10 @@ def _classify_message_rule(
         or delete_action
         or move_target.endswith(":\\rss feeds")
     )
-    if hide_from_user:
-        broad_filter = _is_broad_filter(conditions)
-        if not broad_filter and move_target not in _HIDE_FROM_USER_FOLDERS and not delete_action:
-            hide_from_user = False
     hide_state = "resolved"
-    if not hide_from_user and _needs_folder_resolution(rule):
+    if not isinstance(raw_actions, dict):
+        hide_from_user, hide_state = None, "unknown"
+    elif not hide_from_user and _needs_folder_resolution(rule):
         if hide_folder_ids is None:
             # The folder ID could not be resolved: the rule is not reported as clean (R006).
             hide_from_user, hide_state = None, "unknown"
@@ -532,14 +550,16 @@ def _classify_message_rule(
         "actions": actions,
         "conditions": conditions,
         "forwards_to": forwards_to,
-        "forwards_externally": bool(external_recipients),
-        "forwards_internally": bool(internal_recipients),
+        "forwards_externally": forwards_externally,
+        "forwards_internally": forwards_internally,
+        "forwards_externally_state": "unknown" if forwards_externally is None else "resolved",
         "external_recipients": sorted(external_recipients),
         "internal_recipients": sorted(internal_recipients),
         "move_to_folder": actions.get("moveToFolder"),
         "delete_action": delete_action,
         "hide_from_user": hide_from_user,
         "hide_from_user_state": hide_state,
+        "limited_to_named_senders": _limited_to_named_senders(conditions),
         SECURITY_SENDER_SUPPRESSED: suppresses,
     })
 
@@ -580,12 +600,15 @@ def _extract_smtp(raw: Any) -> str:
     return text.lower()
 
 
-def _is_broad_filter(conditions: dict[str, Any]) -> bool:
-    if not isinstance(conditions, dict) or not conditions:
+def _limited_to_named_senders(conditions: dict[str, Any]) -> bool:
+    """Whether the rule acts only on mail from given addresses or domains. Unreadable senders do not limit it."""
+    addresses, words = conditions.get("fromAddresses"), conditions.get("senderContains")
+    if isinstance(addresses, list) and addresses and all(
+        isinstance(entry, dict) and isinstance(address := entry.get("emailAddress"), dict)
+        and rule_sender_address(address.get("address"))
+        for entry in addresses
+    ):
         return True
-    interesting = ("subjectContains", "bodyContains", "fromAddresses", "senderContains")
-    for key in interesting:
-        value = conditions.get(key)
-        if isinstance(value, list) and any(isinstance(token, str) and token.strip() for token in value):
-            return False
-    return True
+    return isinstance(words, list) and bool(words) and all(
+        isinstance(word, str) and _SENDER_DOMAIN.search(word) for word in words
+    )

@@ -8,8 +8,11 @@ collection and findings: no row, no finding, and the bundle validates.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from auditex import cli as product_cli
 from azure_tenant_audit import cli as engine_cli
@@ -98,10 +101,40 @@ def test_unknown_key_that_is_not_a_plain_name_never_reaches_the_google_bundle(tm
     assert "C01a2b3c4d" not in text and "someone" not in text
 
 
-def test_replayed_sample_keys_keeps_only_known_collectors_in_sample_order() -> None:
-    sample = {"zz_unknown": {}, "identity": {}, "_fixture_provenance": {}, "google_directory": {}, 7: {}}
+@pytest.mark.parametrize("sample", [{}, {"overall_status": "ok", "summary": {}}], ids=["empty", "another file"])
+@pytest.mark.parametrize("replay", [_run_m365, _run_google])
+def test_a_sample_with_no_collector_section_is_refused_before_a_run_folder_exists(
+    tmp_path: Path, replay: Callable[..., tuple[int, Path]], sample: dict[str, Any]
+) -> None:
+    code, run = replay(tmp_path, sample)
 
-    assert replayed_sample_keys(sample, {"_fixture_provenance"}) == ["identity", "google_directory"]
+    assert code == 2 and not run.exists()
+
+
+def test_replayed_sample_keys_keeps_only_known_collectors_in_sample_order() -> None:
+    sample = {"zz_unknown": {}, "identity": {}, "_fixture_provenance": {}, "google_directory": {}, 7: {}, "licensing": {}}
+
+    assert replayed_sample_keys(sample, {"_fixture_provenance"}) == ["identity", "licensing"]
+    assert replayed_sample_keys(sample, {"_fixture_provenance"}, platform="google_workspace") == ["google_directory"]
+
+
+@pytest.mark.parametrize(("replay", "sample", "other_command"), [
+    (_run_google, {"identity": {"users": {"value": []}}}, "auditex run --offline"),
+    (_run_m365, {"google_directory": {"users": {"value": []}}}, "auditex google run --offline"),
+    (_run_google, {}, None),
+    (_run_m365, {"_fixture_provenance": {"scenario": "synthetic"}}, None),
+])
+def test_a_sample_without_a_collector_of_the_provider_is_refused_and_writes_nothing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, replay: Any, sample: dict[str, Any], other_command: str | None,
+) -> None:
+    code, run = replay(tmp_path, sample)
+
+    assert code == 2
+    assert not run.exists()
+    assert "nothing to replay" in caplog.text
+    assert ("replay it with" in caplog.text) is (other_command is not None)
+    if other_command is not None:
+        assert other_command in caplog.text
 
 
 def test_the_replayed_set_is_the_set_the_bundle_validation_accepts() -> None:

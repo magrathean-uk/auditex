@@ -233,6 +233,15 @@ def _call(
     return rows
 
 
+def _list_users(client: Any, top: int | None) -> list[dict[str, Any]]:
+    """The Directory users. A tenant always has an administrator's account, so an answer that names no user was not
+    read: it is a failed ``malformed_response`` read, never an empty tenant."""
+    users = client.list_directory("users", top=top)
+    if not users and getattr(users, "page_error", None) is None:
+        raise PolicyReadError("The Google Workspace users list is empty.", error_class=POLICY_MALFORMED_ERROR_CLASS)
+    return users
+
+
 class GoogleDirectoryCollector:
     name = "google_directory"
     description = "Google Workspace Directory users, groups, roles, domains, and OAuth grants."
@@ -262,7 +271,7 @@ class GoogleDirectoryCollector:
             coverage=coverage,
             log_event=log_event,
             endpoint="admin.directory.users.list",
-            func=lambda: client.list_directory("users", top=top),
+            func=lambda: _list_users(client, top),
         )
         groups = _call(
             collector=self.name,
@@ -494,7 +503,7 @@ class GoogleGmailSettingsCollector:
                 coverage=coverage,
                 log_event=log_event,
                 endpoint="admin.directory.users.list",
-                func=lambda: client.list_directory("users", top=top),
+                func=lambda: _list_users(client, top),
             )
         # A client that cannot act as other users (OAuth) reads only the signed-in mailbox; a fake or a
         # delegated client reads every user's own settings.

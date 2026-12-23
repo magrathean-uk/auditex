@@ -93,7 +93,9 @@ then the findings register. The Markdown and HTML say the same thing in the same
 - **Result**: `complete` (the run status is `ok`, coverage per surface is recorded and every surface was read in
   full), `complete, no findings` (an empty result from complete reads, not a skipped check), `all planned reads
   finished, but some lists were read only up to a row limit` (each such list is named in a **Sampled list** line with
-  the rows read and the limit; records past the limit were not read), `incomplete` (some reads
+  the rows read and the limit; records past the limit were not read), `all planned reads finished, but some policies
+  were not judged` (the run read Power Platform or Power BI, whose SCuBA policies only `auditex assess` judges; the
+  limitations name them too), `incomplete` (some reads
   were blocked or skipped; every rule that could not be judged from complete data is reported as `not_assessed`, never
   as a pass) or `unknown` (the bundle records no run status, or records `ok` without coverage per surface, as older
   bundles do; treat every result as incomplete). Coverage is read from the summary, else from the run manifest, so
@@ -106,7 +108,7 @@ then the findings register. The Markdown and HTML say the same thing in the same
 - **Coverage**: how many surfaces were read in full, and each one that was not, with its status.
 - **Unavailable source**: on an incomplete run, each collector that could not be read in full, by its exact id (for
   example `google_gmail_settings`), with its surface and error class. A collector of the same surface that finished is
-  not named when the summary records the collector statuses. The first five are named; the rest are counted
+  not named, unless an older bundle does not record which ones finished. The first five are named; the rest are counted
   and listed further down the report.
 - **Next action**: on an incomplete run, restore those reads and run the audit again; until then the rules that
   depend on them stay `not_assessed`. It names the section of that report that gives the reason for each: Coverage

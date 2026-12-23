@@ -14,7 +14,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from azure_tenant_audit.breach import register, register_coverage, signal_parameters
+from azure_tenant_audit.breach import (
+    register,
+    register_context,
+    register_coverage,
+    signal_parameters,
+)
 
 from .collectors import BREACH_COVERAGE_TOLERANCE, token_authorize_row
 from .security_senders import FROM_SECURITY_SENDER, gmail_filter_suppresses
@@ -25,6 +30,12 @@ TOKEN_SECTION = "google_token_authorize_events"
 GMAIL_SECURITY_RULE = "google.breach_filter_trashes_security_sender"
 GMAIL_SECTION = "google_mailbox_settings"
 GMAIL_COLLECTOR = "google_gmail_settings"
+# The hygiene rules that answer ``gws.gmail_forwarding_filter``; none can fire without the tenant's own domains.
+GMAIL_FORWARDING_RULES = (
+    "google.gmail_external_forwarding",
+    "google.gmail_filter_external_forwarding",
+    "google.gmail_hidden_forwarding_filter",
+)
 
 # Scope URL fragments that make a delegated or unregistered client high risk: mail, Gmail settings, full Drive,
 # Apps Script and admin scopes. Matched as parts of the scope URL, like the hygiene rule's list.
@@ -267,32 +278,56 @@ SUPER_ADMIN_RULE = "google.breach_super_admin_recent"
 def super_admin_coverage(
     snapshot: dict[str, Any], *, now: datetime, window_days: int,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Not assessed when a current super admin has no in-window grant and no readable creation time: whether the
-    account is new cannot be told. The collector always asks Google for ``creationTime``, so an absent, empty or
-    non-time value is a read that failed, not an account with no age.
+    """Not assessed when a user row does not say whether the account is a super admin, or when a current super admin
+    has no in-window grant and no readable creation time: whether the account is new cannot be told. The collector
+    always asks Google for ``isAdmin`` and ``creationTime``, so an absent or unusable value is a read that failed.
 
     Partial when an in-window grant names an account that is no longer a super admin under that address (renamed,
     demoted or deleted): the rule judges current super admins only, so the grant itself was not judged."""
+    if any(type(user.get("is_admin")) is not bool for user in _records(snapshot, "google_users")):
+        return {SUPER_ADMIN_RULE: "admin_flag_unreadable"}, {}
     unreadable = any(
         not events and _parse_time(user.get("creation_time")) is None
         for user, events in _super_admins(snapshot, now, window_days)
     )
+    return (
+        {SUPER_ADMIN_RULE: "creation_time_unreadable"} if unreadable else {},
+        {SUPER_ADMIN_RULE: "grant_target_not_current_admin"} if _unmatched_grants(snapshot, now, window_days) else {},
+    )
+
+
+def _unmatched_grants(snapshot: dict[str, Any], now: datetime, window_days: int) -> list[tuple[int, dict[str, Any]]]:
+    """In-window super admin grants to an address that is no current super admin's, with their record positions."""
     admins = {
         str(user.get("primary_email") or "").lower()
         for user in _records(snapshot, "google_users") if user.get("is_admin") is True
     } - {""}
-    unmatched = any(
-        _super_admin_grant(event) and _within(event.get("event_time"), now, window_days)
+    section = snapshot.get("google_breach_events")
+    rows = section.get("records") if isinstance(section, dict) else None
+    return [
+        (index, event) for index, event in enumerate(rows if isinstance(rows, list) else ())
+        if isinstance(event, dict) and _super_admin_grant(event) and _within(event.get("event_time"), now, window_days)
         and str(event.get("user_email") or "").lower() not in admins
-        for event in _records(snapshot, "google_breach_events")
-    )
-    return (
-        {SUPER_ADMIN_RULE: "creation_time_unreadable"} if unreadable else {},
-        {SUPER_ADMIN_RULE: "grant_target_not_current_admin"} if unmatched else {},
-    )
+    ]
+
+
+def super_admin_context(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, str]]:
+    """Point to each unmatched grant without copying the account's address into the report."""
+    return [
+        {
+            "artifact_path": "normalized/google_breach_events.json",
+            "json_pointer": f"/records/{index}",
+            "message": (
+                f"super admin granted at {event['event_time']} to an address that matches no super admin this run read "
+                "(renamed, demoted, deleted or not read); this record names the account"
+            ),
+        }
+        for index, event in _unmatched_grants(snapshot, now, window_days)
+    ]
 
 
 register_coverage(super_admin_coverage, provider="gws")
+register_context("gws.super_admin", super_admin_context)
 
 
 def _token_read(
@@ -310,8 +345,6 @@ def _token_read(
     start, end = _parse_time(state.get("window_start")), _parse_time(state.get("window_end"))
     if start is None or end is None or start >= end or end - start > timedelta(days=184):
         return [], "token_authorise_window_unreadable"
-    if state["complete"] and (start > now - timedelta(days=window_days) or end < now - BREACH_COVERAGE_TOLERANCE):
-        return [], "token_authorise_window_short"
     activities = [row for row in rows if row.get("kind") == "google_token_authorize_event"]
     count = state.get("record_count")
     if type(count) is not int or count != len(activities) or len(rows) != count + 1:
@@ -321,8 +354,11 @@ def _token_read(
         activity = token_authorize_row({key: row.get(key) for key in ("event_time", "client_id", "user_id", "scopes")})
         if activity is not None and start <= _parse_time(activity["event_time"]) <= end:
             readable.append(row)
-    complete = state["complete"] and len(readable) == count
-    return readable, None if complete else "token_authorise_read_incomplete"
+    if not state["complete"] or len(readable) != count:
+        return readable, "token_authorise_read_incomplete"
+    if start > now - timedelta(days=window_days) or end < now - BREACH_COVERAGE_TOLERANCE:
+        return readable, "token_authorise_window_short"
+    return readable, None
 
 
 def token_authorize_spread(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
@@ -356,7 +392,7 @@ def token_authorize_spread(snapshot: dict[str, Any], *, now: datetime, window_da
             record=grants[0],
             description=(
                 "A client outside the allow list was authorised by multiple users within the breach window."
-                + (" The user count is a lower bound because the read was incomplete." if gap else "")
+                + (" The user count is a lower bound because the read did not cover the whole window." if gap else "")
             ),
             remediation="Confirm the client id and grants against approved integrations and investigate unexpected authorisations.",
             returned_value={"client_id": client, "users": len(users), "scopes": scopes, "window_days": window_days},
@@ -369,8 +405,11 @@ def token_authorize_spread(snapshot: dict[str, Any], *, now: datetime, window_da
 def token_authorize_coverage(
     snapshot: dict[str, Any], *, now: datetime, window_days: int,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    _, gap = _token_read(snapshot, now, window_days)
-    if gap == "token_authorise_read_incomplete":
+    events, gap = _token_read(snapshot, now, window_days)
+    if gap == "token_authorise_read_incomplete" and not events:
+        # An incomplete read that returned nothing usable judged nothing; one with usable events is a lower bound.
+        return {TOKEN_SPREAD_RULE: "activity_read_failed"}, {}
+    if gap in ("token_authorise_read_incomplete", "token_authorise_window_short"):
         return {}, {TOKEN_SPREAD_RULE: gap}
     return ({TOKEN_SPREAD_RULE: gap} if gap else {}), {}
 
@@ -441,9 +480,10 @@ def gmail_security_sender_coverage(
     inactive = _inactive_mailboxes_not_read(snapshot)
     partials = {GMAIL_SECURITY_RULE: f"inactive_mailboxes_not_read:{inactive}"} if inactive else {}
     section = snapshot.get(GMAIL_SECTION)
-    if GMAIL_SECTION not in snapshot:
-        return {}, partials  # The report handles a missing collector and an empty complete run.
     rows = section.get("records") if isinstance(section, dict) else None
+    if GMAIL_SECTION not in snapshot or rows == []:
+        # A tenant always has an administrator's account, so a run with no mailbox at all looked at nothing.
+        return ({}, partials) if inactive else ({GMAIL_SECURITY_RULE: "no_mailbox_read"}, {})
     if not isinstance(rows, list):
         return {GMAIL_SECURITY_RULE: "gmail_security_filter_unreadable"}, {}
     for mailbox in rows:
@@ -463,7 +503,34 @@ def gmail_security_sender_coverage(
     return {}, partials
 
 
+def _forwards_mail(mailbox: dict[str, Any]) -> bool:
+    auto_forwarding, filters = mailbox.get("auto_forwarding"), mailbox.get("filters")
+    if isinstance(auto_forwarding, dict) and auto_forwarding.get("enabled") and auto_forwarding.get("emailAddress"):
+        return True
+    actions = [row.get("action") for row in filters if isinstance(row, dict)] if isinstance(filters, list) else []
+    return any(isinstance(action, dict) and action.get("forward") for action in actions)
+
+
+def gmail_forwarding_coverage(
+    snapshot: dict[str, Any], *, now: datetime, window_days: int,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Not assessed when no mailbox was read, or when mail is forwarded and no internal domain is known: whether the
+    address is outside the tenant was then never judged. Partial when suspended or archived mailboxes were not read."""
+    from . import findings as gws
+
+    mailboxes, inactive = _records(snapshot, GMAIL_SECTION), _inactive_mailboxes_not_read(snapshot)
+    if not mailboxes and not inactive:
+        return dict.fromkeys(GMAIL_FORWARDING_RULES, "no_mailbox_read"), {}
+    summary = snapshot.get("snapshot")
+    domains, _ = gws._internal_domain_state(summary if isinstance(summary, dict) else {})
+    gaps = {}
+    if not domains and any(_forwards_mail(mailbox) for mailbox in mailboxes):
+        gaps = dict.fromkeys(GMAIL_FORWARDING_RULES, "internal_domains_unknown")
+    return gaps, dict.fromkeys(GMAIL_FORWARDING_RULES, f"inactive_mailboxes_not_read:{inactive}") if inactive else {}
+
+
 register_coverage(gmail_security_sender_coverage, provider="gws")
+register_coverage(gmail_forwarding_coverage, provider="gws")
 for _rule in (dwd_client_authorized, unverified_app_broad_scope, super_admin_recent,
               token_authorize_spread, filter_trashes_security_sender):
     register(_rule, provider="gws")

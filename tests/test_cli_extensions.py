@@ -95,6 +95,17 @@ def test_rules_inventory_cli_accepts_routing_filters(monkeypatch, capsys) -> Non
     assert payload["count"] == 1
 
 
+def test_rules_inventory_lists_the_rules_that_apply_to_every_licence_tier(capsys) -> None:
+    assert auditex_cli.main(["rules", "inventory", "--platform", "m365"]) == 0
+    everything = json.loads(capsys.readouterr().out)
+    assert auditex_cli.main(["rules", "inventory", "--platform", "m365", "--license-tier", "p2"]) == 0
+    assert json.loads(capsys.readouterr().out) == everything
+
+    assert auditex_cli.main(["rules", "inventory", "--license-tier", "e5"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and "the rules name: all, p1, p2, workspace" in captured.err
+
+
 def test_compare_cli_dispatches(monkeypatch, capsys, tmp_path) -> None:
     run_a, run_b = _bundle(tmp_path, "run-a"), _bundle(tmp_path, "run-b")
     monkeypatch.setattr(

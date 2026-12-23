@@ -27,6 +27,7 @@ from .breach import (
     window_days,
     window_days_arg,
 )
+from .breach._build import parse_time
 from .break_glass import load_accounts_argument as load_break_glass_accounts
 from .capability_gate import relabel_intune_license_blockers
 from .certificate_auth import (
@@ -47,6 +48,7 @@ from .collector_runner import (
 from .collectors import REGISTRY
 from .collectors.base import normalize_collection_limit
 from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
+from .collectors.security import mark_time_window
 from .config import (
     AUTH_MODE,
     CERTIFICATE_WAY,
@@ -80,10 +82,11 @@ from .offline_replay import (
     planned_sections,
     replay_collector_status,
     replay_coverage_rows,
+    replay_refusal,
     replay_source,
     replayed_sample_keys,
 )
-from .output import AuditWriter
+from .output import AuditWriter, validate_bundle_name
 from .partner_domains import PartnerDomains, PartnerDomainsError, load_partner_domains
 from .presets import load_collector_presets
 from .private_io import make_private_dirs
@@ -188,6 +191,18 @@ def parse_as_of(value: str) -> datetime:
     return day.replace(hour=12, tzinfo=UTC)
 
 
+def _time_window_error(since: str | None, until: str | None, *, now: datetime | None = None) -> str | None:
+    """Why ``--since`` and ``--until`` name no time window, or ``None``. An unusable window reads no event, and "no
+    event" must never look like a clean log."""
+    for option, value in (("--since", since), ("--until", until)):
+        if value and parse_time(value) is None:
+            return f"{option} must be an ISO 8601 date or time, for example 2026-10-01T00:00:00Z."
+    start, end = parse_time(since), parse_time(until) or now
+    if start is not None and end is not None and start >= end:
+        return "--since must be earlier than --until." if until else "--since must be in the past."
+    return None
+
+
 _CERTIFICATE_OPTIONS = ("certificate_path", "certificate_thumbprint", "certificate_password_env", "certificate_password_file")
 
 
@@ -213,7 +228,7 @@ _IGNORED_PATH_VARIABLES = (("AUDIT_OUTPUT_DIR", "--out"), ("AUDIT_SAMPLE_FILE", 
 
 def apply_run_defaults(args: argparse.Namespace) -> argparse.Namespace:
     """Replace options the command line left out with the environment's value (an --env file is loaded into it
-    first); a typed flag always wins. Idempotent."""
+    first); a typed flag always wins, a typed ``--collector-preset`` over AUDIT_COLLECTORS too. Idempotent."""
     # Literal attribute stores, not a computed setattr: the HTTP verb allow-list scan cannot resolve any opener
     # once a module calls setattr with a computed name.
     authority = _environment_override(getattr(args, "authority", None), "AZURE_AUTHORITY")
@@ -222,9 +237,12 @@ def apply_run_defaults(args: argparse.Namespace) -> argparse.Namespace:
     graph_scope = _environment_override(getattr(args, "graph_scope", None), "AZURE_GRAPH_SCOPE")
     if graph_scope is not None:
         args.graph_scope = graph_scope
-    collectors = _environment_override(getattr(args, "collectors", None), "AUDIT_COLLECTORS")
-    if collectors is not None:
-        args.collectors = collectors
+    if not getattr(args, "collector_preset", None):
+        collectors = _environment_override(getattr(args, "collectors", None), "AUDIT_COLLECTORS")
+        if collectors is not None:
+            args.collectors = collectors
+            if not getattr(args, "offline", False):
+                LOG.info("Collectors taken from AUDIT_COLLECTORS: %s", collectors)
     return args
 
 
@@ -305,7 +323,9 @@ def build_parser() -> argparse.ArgumentParser:
             "shorter window in a later run is never read as a fix. Not a secret."
         ),
     )
-    parser.add_argument("--collectors", default=None, help="Comma-separated collectors to run (else AUDIT_COLLECTORS).")
+    parser.add_argument("--collectors", default=None, help=(
+        "Comma-separated collectors to run (else --collector-preset, else AUDIT_COLLECTORS)."
+    ))
     parser.add_argument("--doh-endpoint", default=None, metavar="URL", help=(
         "DNS-over-HTTPS resolver that dns_posture asks for the tenant's domain names: a plain https:// URL "
         f"(else {DOH_ENDPOINT_ENV}, else {DEFAULT_DOH_ENDPOINT})."
@@ -367,6 +387,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_labels_valid(tenant_name: str | None, run_name: str | None) -> bool:
+    try:
+        validate_bundle_name(tenant_name, "tenant name")
+        validate_bundle_name(run_name, "run name")
+    except ValueError as exc:
+        LOG.error("%s", exc)
+        return False
+    return True
+
+
 def run_offline(
     sample_path: Path,
     out: Path,
@@ -388,6 +418,12 @@ def run_offline(
     """Replay an offline sample. ``as_of`` pins the instant that stale sync and operating-system end of life are judged at."""
     sensitive_users = sensitive_users if sensitive_users is not None else SensitiveUsers()
     partner_domains = partner_domains if partner_domains is not None else PartnerDomains()
+    if not _run_labels_valid(tenant_name, run_name):
+        return 2
+    window_error = _time_window_error(since, until)
+    if window_error:
+        LOG.error("%s", window_error)
+        return 2
     from .resources import read_selected_resource, selected_resource_record
 
     sample_default = "examples/sample_audit_bundle/sample_result.json"
@@ -402,6 +438,9 @@ def run_offline(
         return 2
     if not isinstance(sample, dict):
         LOG.error("Sample bundle must be a JSON object.")
+        return 2
+    if refusal := replay_refusal(sample, _OFFLINE_SAMPLE_METADATA_KEYS):
+        LOG.error("%s", refusal)
         return 2
     writer = AuditWriter(out, tenant_name=tenant_name, run_name=run_name, require_new_run=True)
     # The replayed tenant text enters the run here: each lone UTF-16 surrogate becomes U+FFFD, counted for the summary.
@@ -602,6 +641,7 @@ def run_offline(
                     breach_window_days=breach_window_days,
                 ),
                 "replay_source": replay_source(sample_record["sample"], data=sample_bytes),
+                "as_of": as_of.astimezone(UTC).isoformat().replace("+00:00", "Z") if as_of is not None else None,
             },
             as_of=as_of,
         ),
@@ -681,6 +721,9 @@ def _resume_carried_collectors(
                 if name == "security" and breach_window_days is not None and _breach_window_short(payload, breach_window_days):
                     continue
                 carried[name] = writer.valid_text(payload)
+                if name == "security":
+                    # A raw file an earlier version wrote does not name the window it was read over.
+                    mark_time_window(carried[name], since, until)
         elif status == "skipped" and not _is_preflight_skip(state):
             carried[name] = {}
     return carried
@@ -779,17 +822,70 @@ def _collector_extra(
     return {}
 
 
+def _read_at(state: dict[str, Any]) -> Any:
+    """When a checkpointed collector's evidence was read: the oldest part counts when some was kept from earlier."""
+    return state.get("collected_at") or state.get("ts_utc")
+
+
+def _kept_from_earlier(
+    payload: Any, retained: dict[str, Any] | None, state: dict[str, Any], operations: dict[str, dict[str, Any]],
+) -> str | None:
+    """The date of the oldest evidence that a collector's new payload keeps from an earlier session, or ``None``.
+
+    That is a section of the ``retained`` payload that a staged re-run could not replace, or an export operation that
+    the collector took over from its own checkpoint.
+    """
+    sections = payload if isinstance(payload, dict) else {}
+    kept = [_read_at(state)] if any(
+        isinstance(section, dict) and sections.get(name) is section for name, section in (retained or {}).items()) else []
+    kept.extend(
+        operations.get(name, {}).get("ts_utc")
+        for name, section in sections.items() if isinstance(section, dict) and section.get("source") == "checkpoint"
+    )
+    return min((str(stamp) for stamp in kept if stamp), default=None)
+
+
+def _describes_checkpoint(row: dict[str, Any], state: dict[str, Any]) -> bool:
+    """Whether a summary row and a checkpoint come from the same read: a session that was interrupted before it was
+    finalised leaves a newer checkpoint beside the summary of an older session."""
+    return all(row.get(key) == state.get(key) for key in ("status", "item_count", "message", "error", "error_class"))
+
+
 def _resumed_row(name: str, state: dict[str, Any], coverage_rows: list[dict[str, Any]]) -> dict[str, object]:
     """The result row of a collector carried over from the checkpoint, with the status it finished with."""
     previous_message = str(state.get("message") or "").strip()
+    collected_at = _read_at(state)
     return {
         "name": name,
         "status": str(state.get("status")),
         "item_count": state.get("item_count") or 0,
-        "message": f"Resumed from checkpoint ({state.get('status')})" + (f": {previous_message}" if previous_message else ""),
+        "message": f"Resumed from checkpoint ({state.get('status')})"
+        + (f", read {collected_at}" if collected_at else "")
+        + (f": {previous_message}" if previous_message else ""),
         "error": state.get("error"),
         "error_class": state.get("error_class"),
         "coverage_rows": sum(1 for row in coverage_rows if row.get("collector") == name),
+        **({"collected_at": collected_at} if collected_at else {}),
+    }
+
+
+def _not_read_again_row(name: str, state: dict[str, Any]) -> dict[str, object]:
+    """The result row of a checkpointed collector whose earlier result does not stand and that this session does not
+    run: a gap that names the collector, in place of the row an earlier session left."""
+    if state.get("status") == "ok":
+        cause = "its evidence was read over another time window or is no longer in the run folder"
+    elif _is_preflight_skip(state):
+        cause = "the preflight had skipped it as blocked"
+    else:
+        cause = f"it had finished {state.get('status') or 'without a status'}"
+    return {
+        "name": name,
+        "status": "failed",
+        "item_count": 0,
+        "message": f"Earlier result not used and not read again in this session: {cause}.",
+        "error": state.get("error"),
+        "error_class": state.get("error_class") or "incomplete_evidence",
+        "coverage_rows": 0,
     }
 
 
@@ -798,6 +894,12 @@ def run_live(
     *, sensitive_users: SensitiveUsers | None = None, partner_domains: PartnerDomains | None = None,
 ) -> int:
     apply_run_defaults(args)
+    if not _run_labels_valid(args.tenant_name, args.run_name):
+        return 2
+    window_error = _time_window_error(args.since, args.until, now=datetime.now(UTC))
+    if window_error:
+        LOG.error("%s", window_error)
+        return 2
     try:
         # The option, else AUDITEX_DOH_ENDPOINT, else Cloudflare; a malformed value stops the run before any read.
         doh_endpoint = resolve_doh_endpoint(getattr(args, "doh_endpoint", None))
@@ -867,8 +969,11 @@ def run_live(
             profile=get_profile(args.auditor_profile),
             collector_presets=load_collector_presets(),
         )
-    except ValueError as exc:
+    except ValueError as exc:  # includes a --permission-hints file that is absent
         LOG.error("%s", exc)
+        return 2
+    except FileNotFoundError:
+        LOG.error("The --config file was not found: %s", args.config)
         return 2
     run_cfg = plan.run_config
     selected = plan.selected_collectors
@@ -886,6 +991,8 @@ def run_live(
         run_name=run_cfg.run_name,
         run_dir=resume_from,
         event_listener=event_listener,
+        require_new_run=resume_from is None,
+        tenant_id=args.tenant_id,
     )
     completed_state = writer.load_checkpoint_state() if resume_from else {}
     try:
@@ -993,31 +1100,13 @@ def run_live(
             include_blocked=args.include_blocked,
             registry=REGISTRY,
         )
-        if not selected and set(selected_before_preflight).difference(NON_FATAL_COLLECTORS):
-            writer.log_event(
-                "run.aborted",
-                "No runnable collectors remained after preflight.",
-                {"preflight_path": preflight_path},
+        if not selected:
+            # The run is still finalised, so its blockers and coverage gaps name every collector that was not read.
+            LOG.error(
+                "The preflight found every selected collector blocked, so nothing was read: %s. "
+                "See blockers/blockers.json and %s in the run folder.",
+                ", ".join(selected_before_preflight), preflight_path,
             )
-            writer.write_bundle(
-                {
-                    "executed_by": "azure_tenant_audit",
-                    "collectors": [],
-                    "overall_status": "partial",
-                    "duration_seconds": 0,
-                    "mode": auth_mode,
-                    "auditor_profile": run_cfg.auditor_profile,
-                    "plane": run_cfg.plane,
-                    "since": run_cfg.since,
-                    "until": run_cfg.until,
-                    "session_context": session_context,
-                    "command_line": _scrub_command_line(list(getattr(args, "_command_line", sys.argv))),
-                    "coverage_count": 0,
-                    "throttle_mode": args.throttle_mode,
-                    "preflight_path": preflight_path,
-                }
-            )
-            return 1
     command_line = _scrub_command_line(list(getattr(args, "_command_line", sys.argv)))
     writer.log_event(
         "run.started",
@@ -1046,13 +1135,29 @@ def run_live(
     required_failures = 0
     incomplete_collectors: set[str] = set()
     summary_rows: list[dict[str, object]] = []
-    coverage_rows: list[dict[str, Any]] = list(writer.coverage) if resume_from else []
     collector_payloads: dict[str, dict[str, Any]] = {}
     preflight_skipped = {
         row["collector"]: row
         for row in preflight_rows
         if row.get("decision") == "skip" and row.get("collector")
     }
+    if resume_from:
+        # The rows an earlier session wrote for a collector that is not carried no longer describe this bundle: a stale
+        # ``ok`` beside this session's rows would read as a complete surface. A partial or failed collector that this
+        # session does not run keeps its rows, which already say what is missing, if they are of its last read.
+        summarised = {row.get("name"): row for row in writer.summary["collectors"]}
+        replaced: set[str] = set()
+        for name, state in collector_checkpoint_state.items():
+            if name in completed_collectors:
+                continue
+            if name in selected or name in preflight_skipped:
+                replaced.add(name)
+            elif state.get("status") not in {"partial", "failed"} or not _describes_checkpoint(summarised.get(name, {}), state):
+                replaced.add(name)
+                summary_rows.append(_not_read_again_row(name, state))
+        writer.summary["collectors"] = [row for row in writer.summary["collectors"] if row.get("name") not in replaced]
+        writer.coverage = [row for row in writer.coverage if row.get("collector") not in replaced]
+    coverage_rows: list[dict[str, Any]] = list(writer.coverage) if resume_from else []
     collector_pause_seconds = run_core.collector_pause_seconds(args.throttle_mode)
     writer_adapter = AuditWriterCollectorAdapter(writer)
     collector_runner = CollectorRunner(writer_adapter)
@@ -1093,11 +1198,9 @@ def run_live(
             # it ``skipped`` here would read as "not applicable" in the ledger and hide a gap the checkpoint holds.
             carried_row = _resumed_row(name, previous_state, coverage_rows)
             result_rows.append(carried_row)
-            if not any(
-                isinstance(item, dict) and item.get("name") == name for item in writer.summary.get("collectors", [])
-            ):
-                # An interrupted session never wrote summary.json: the carried collector is added to this one.
-                summary_rows.append(carried_row)
+            # It replaces the row of an earlier session, so the summary says when the evidence was read.
+            writer.summary["collectors"] = [row for row in writer.summary["collectors"] if row.get("name") != name]
+            summary_rows.append(carried_row)
             if previous_state.get("status") == "ok":
                 collector_payloads[name] = carried_payloads[name]
             writer.log_event(
@@ -1111,14 +1214,6 @@ def run_live(
                 },
             )
             continue
-
-        if resume_from and name in collector_checkpoint_state:
-            # Re-run: this observation replaces the earlier partial or failed one everywhere it was recorded.
-            writer.summary["collectors"] = [
-                row for row in writer.summary.get("collectors", []) if not (isinstance(row, dict) and row.get("name") == name)
-            ]
-            writer.coverage = [row for row in writer.coverage if row.get("collector") != name]
-            coverage_rows = [row for row in coverage_rows if row.get("collector") != name]
 
         staged = name in retained_payloads
         output = collector_runner.run(
@@ -1149,6 +1244,13 @@ def run_live(
         if staged:
             payload = _publish_staged_rerun(output, retained_payloads[name])
             writer_adapter.write_raw(name, payload)
+        if resume_from:
+            # The earlier session may have read further than this one: its extra pages belong to no section any more.
+            writer.discard_unreferenced_chunks(name)
+        kept_from = _kept_from_earlier(payload, retained_payloads.get(name), collector_checkpoint_state.get(name, {}),
+                                       operation_checkpoint_state.get(name, {}))
+        if kept_from:
+            output.result_row["collected_at"] = kept_from
         # The window this collector was read over, so a resume under another window re-runs it (see _window_changed).
         writer.write_checkpoint(name, {**output.result_row, "since": run_cfg.since, "until": run_cfg.until})
         if output.result.status != "ok":
@@ -1171,6 +1273,10 @@ def run_live(
             time.sleep(collector_pause_seconds)
 
     duration = round(time.time() - start, 2)
+    if resume_from:
+        writer.collected_at = {
+            name: str(_read_at(state)) for name, state in writer.load_collector_checkpoint_state().items() if _read_at(state)
+        }
     # A collector that was checkpointed incomplete and is not part of this session keeps the run partial:
     # its gap is in the bundle's coverage rows and summary, so the headline status must not read ok over it.
     selected_names = set(selected)
@@ -1369,7 +1475,11 @@ def main(
         logging.getLogger(library).setLevel(logging.WARNING)
 
     if args.env:
-        load_env_file(Path(args.env), guarded=True)
+        try:
+            load_env_file(Path(args.env), guarded=True)
+        except FileNotFoundError:
+            LOG.error("The --env file was not found: %s", args.env)
+            return 2
 
     if sensitive_users is None:
         admit_sensitive_env(current_context(), args.sensitive_users)
@@ -1394,6 +1504,8 @@ def main(
     for variable, flag in _IGNORED_PATH_VARIABLES:
         if (os.environ.get(variable) or "").strip():
             LOG.warning("Ignoring %s: give the path with %s.", variable, flag)
+    if args.collector_preset and not args.collectors and (os.environ.get("AUDIT_COLLECTORS") or "").strip():
+        LOG.warning("Ignoring AUDIT_COLLECTORS: --collector-preset was given.")
     if args.offline:
         try:
             offline_break_glass = load_break_glass_accounts(args.break_glass_accounts)

@@ -387,8 +387,9 @@ HTTP verb scanner:
 nothing leaves the machine. Only `--execute` sends it. The sinks are `teams`, `slack`, `smtp`, `jira` and `github`,
 each configured only through environment variables.
 
-What is sent: the run's tenant name, overall status, finding, open, accepted and blocker counts, the provider
-scorecard, live readiness, the coverage gaps, the action plan, the run, report and action-plan locations (relabelled,
+What is sent: the run's tenant name, overall status, contract result, evidence dates, finding, open, accepted and
+blocker counts (`null` when the run did not record one), the provider scorecard, live readiness, the coverage gaps, the
+action plan (every open finding with its impact and remediation), the run, report and action-plan locations (relabelled,
 never a local path) and `run_fingerprint` (a one-way 16-hex digest of the tenant name and the resolved run folder).
 The citations stay in the printed result and are not sent. The payload, the citations and every service reply pass the customer-pack redaction with the run's pseudonym
 key before any send, and the run folder is checked unchanged before anything is sent.
@@ -397,11 +398,18 @@ key before any send, and the run folder is checked unchanged before anything is 
 | --- | --- | --- |
 | `teams`, `slack` | `AUDITEX_TEAMS_WEBHOOK_URL`, `AUDITEX_SLACK_WEBHOOK_URL` (a credential) | One POST to the webhook URL: a text summary and the redacted payload. The URL must be `https://`. |
 | `smtp` | `AUDITEX_SMTP_HOST` and `AUDITEX_SMTP_TO` (required), `AUDITEX_SMTP_FROM` (default `auditex@localhost`), `AUDITEX_SMTP_PORT` (default 25), `AUDITEX_SMTP_USER` and `AUDITEX_SMTP_PASSWORD` (login only when both are set), `AUDITEX_SMTP_ALLOW_SELF_SIGNED` | One SMTP session with STARTTLS: a text summary and the whole payload JSON. A server that does not offer STARTTLS is refused; nothing is sent in plain text. |
-| `jira` | `AUDITEX_JIRA_BASE_URL`, `AUDITEX_JIRA_PROJECT_KEY`, `AUDITEX_JIRA_EMAIL`, `AUDITEX_JIRA_API_TOKEN` (required), `AUDITEX_JIRA_ISSUE_TYPE` (default `Task`) | `GET <base>/rest/api/3/search/jql` for an issue in the project with the run's `auditex-fp-<fingerprint>` label; when none is found, `POST <base>/rest/api/3/issue` with a summary, the labels `auditex` and the fingerprint label, and a description holding a text summary and the whole payload JSON. Basic authentication with the e-mail and API token. |
-| `github` | `AUDITEX_GITHUB_TOKEN` and `AUDITEX_GITHUB_REPO` (required), `AUDITEX_GITHUB_API_ROOT` (default `https://api.github.com`), `AUDITEX_GITHUB_LABELS` (default `auditex`, comma-separated) | `GET <api>/search/issues` for an open issue whose title carries `fp:<fingerprint>`; when one is found, `POST <api>/repos/<repo>/issues/<number>/comments`, otherwise `POST <api>/repos/<repo>/issues` with a title, the labels and a body holding a text summary and the whole payload JSON. Bearer token. |
+| `jira` | `AUDITEX_JIRA_BASE_URL`, `AUDITEX_JIRA_PROJECT_KEY`, `AUDITEX_JIRA_EMAIL`, `AUDITEX_JIRA_API_TOKEN` (required), `AUDITEX_JIRA_ISSUE_TYPE` (default `Task`) | `GET <base>/rest/api/3/search/jql` for an issue in the project with the run's `auditex-fp-<fingerprint>` label; when none is found, `POST <base>/rest/api/3/issue` with a summary, the labels `auditex` and the fingerprint label, and a description holding a text summary and the payload JSON. Basic authentication with the e-mail and API token. |
+| `github` | `AUDITEX_GITHUB_TOKEN` and `AUDITEX_GITHUB_REPO` (required), `AUDITEX_GITHUB_API_ROOT` (default `https://api.github.com`), `AUDITEX_GITHUB_LABELS` (default `auditex`, comma-separated) | `GET <api>/search/issues` for an open issue whose title carries `fp:<fingerprint>`; when one is found, `POST <api>/repos/<repo>/issues/<number>/comments`, otherwise `POST <api>/repos/<repo>/issues` with a title, the labels and a body holding a text summary and the payload JSON. Bearer token. |
 
 - Every webhook, Jira and GitHub address must be `https://` and hold no login; the sink is `blocked` and nothing is sent otherwise. A
   redirect is not followed and counts as a failed send, and a login in `.netrc` is never used.
+- In the text of a Teams or Slack message, names from the run are escaped, so that they cannot add a hidden link or a mention.
+  The payload beside it is not escaped.
+- In that text and in the summary of a GitHub issue, web addresses and dotted names are written so that they do not
+  become links: `https[:]//contoso[.]example`, `Directory[.]Read[.]All`. In a GitHub issue `@name` is written
+  `[@]name`, so that it notifies nobody.
+- A ticket is cut to what the service accepts (32,767 characters in Jira, 65,536 in GitHub). The last action-plan rows
+  are left out first, then the whole payload; the summary and `action_plan_rows_left_out` in the payload say so.
 - SMTP verifies the server certificate and host name against the system CA store. `AUDITEX_SMTP_ALLOW_SELF_SIGNED=1`
   turns both TLS checks off, for a lab relay with a private CA only; the send result then says
   `tls_verification_relaxed: true`.
@@ -412,14 +420,18 @@ key before any send, and the run folder is checked unchanged before anything is 
   When the de-duplication search fails, the result says `dedup: skipped` (with `dedup_http_status` when the service
   answered) and a new ticket is created.
 - A transport failure returns `status: failed` with `error_class` and no exception text, because that text can carry
-  the webhook URL (an SMTP TLS handshake failure reports the TLS error text instead). A failing webhook reply keeps only a short service code, otherwise `HTTP <status>`. The CLI still
-  exits 0 with a failed result.
+  the webhook URL (an SMTP TLS handshake failure reports the TLS error text instead). A failing webhook reply keeps only a short service code, otherwise `HTTP <status>`.
+- A ticket or comment counts as sent only when the reply names what was created. When the mail server refuses some of
+  the recipients, the result is `status: partially_sent` with `refused_recipient_count`. An unknown sink is `blocked`,
+  in the preview too.
+- With `--execute` the command exits 0 for `sent`, `commented` and `deduped`, and 1 for `failed`, `blocked` and
+  `partially_sent`, so a scheduled job notices a message that did not arrive.
 
 ## External lookups
 
 Besides the audited tenant's own Microsoft or Google services, Auditex contacts
-only the destinations in this section. None of them receives evidence, findings
-or credentials.
+only the destinations in this section. Apart from a notification sink that you
+configure, none of them receives evidence, findings or credentials.
 
 Live Microsoft 365 runs with the `dns_posture` collector (in the default set) make unauthenticated,
 read-only requests about the audited tenant's domains:
@@ -488,9 +500,11 @@ model is used. The request shows Hugging Face the IP address of the computer; it
 carries nothing about the run or the tenant. After the download the answer runs on
 the same computer with no network use. See the [local answer guide](../guides/local-answer.md).
 
-Notifications are off unless you configure a sink. When you do, a redacted title
-and summary of a finding go to the sink you chose: a Microsoft Teams or Slack
-webhook, an SMTP server, Jira or GitHub.
+Notifications are off unless you configure a sink. When you do, the tenant name,
+the counts, all coverage gaps and the whole action plan (every open finding with
+its impact and remediation) go in redacted form to the sink you chose: a
+Microsoft Teams or Slack webhook, an SMTP server, Jira or GitHub. See
+[Notifications](#notifications).
 
 The local MCP server sends nothing by itself, but whatever an AI tool reads through
 it goes wherever that tool sends it. If the tool uses a hosted model, the text it
@@ -779,9 +793,11 @@ retain their original contract and can be compared with current bundles using th
 drift mask the legacy customer ID in the result.
 
 The ID of a Drive file opens the file when its link is shared, so the shareable, customer-pack and explainer profiles
-replace the ID of every file in the run's Drive evidence wherever it is quoted (finding IDs, affected objects, record
-keys, text) and withhold its link. IDs that appear only in audit events, and the IDs of shared drives, are not masked
-yet. The names of inbox rules are text that a user typed: they are kept, and never taken for the names of people.
+replace the ID of every file and shared drive in the run's Drive evidence, and every file, folder and shared drive ID
+that a Drive audit event names under any parameter or in its `resourceIds`, wherever it is quoted (finding IDs,
+affected objects, record keys, text). They also withhold the file's link, and in every text they replace the IDs in a
+Drive or Docs address, such as one in a waiver reason, whether or not the run read that file. The names of inbox rules
+are text that a user typed: they are kept, and never taken for the names of people.
 
 DNS record text is public data the operator queried. The local report shows what normalisation kept: the full
 Google Workspace SPF, DMARC and DKIM TXT text, DMARC query names and the Microsoft 365 flat fields (DMARC `rua`
@@ -794,11 +810,11 @@ Each record section becomes fixed-vocabulary predicates marked `record_text: "wi
 
 | Record | Shareable, customer-pack and explainer output | Withheld |
 |---|---|---|
-| Posture | `domain`, `id` and `key` as keyed `Id` pseudonyms; `alias`, `is_primary`, `is_default`, `managed_by_microsoft`, `authentication_type` (`managed`, `federated`), `resolver_error` (a flag; its text can name the resolver host) | the domain name, any other field |
+| Posture | `domain`, `id` and `key` as keyed `Id` pseudonyms; `alias`, `is_primary`, `is_default`, `managed_by_microsoft`, `authentication_type` (`managed`, `federated`), `resolver_error` (a flag; its text can name the resolver host), `unresolved_records` (names of record sections) | the domain name, any other field |
 | SPF | `present`, `all_qualifier` (`+`, `-`, `~`, `?`), `multiple_records`, `mechanism_count`, `record_count` | `raw`, `records`, `mechanisms` |
 | DMARC | `present`, `policy` and `subdomain_policy` (`none`, `quarantine`, `reject`), `subdomain_policy_present`, `pct`, `pct_partial` (from a readable `pct` only), `rua_count`, `rua_invalid_count`, `ruf_count`, `ruf_invalid_count`, `cisa_rua_present` (a valid `mailto:` URI for the CISA address only), `inherited`, `multiple_records`, `record_count`, `query_domain` (a keyed `Id` pseudonym of the query name, or of any `query_domain` the input carried) | `raw`, `records`, report addresses, `query_name` |
 | DKIM | selector names (Auditex's fixed probe list), `selector_record_count` | `selectors` and `selector_details` record text |
-| MTA-STS, TLS-RPT, BIMI | `dns_present`, `id_present`, `policy_fetch_status`, `policy_mode`; `present`, `rua_count`; `present`, `logo_url_present`, `authority_url_present` and their `_is_https` flags | `raw`, `id`, policy URL and MX patterns, report addresses, URLs |
+| MTA-STS, TLS-RPT, BIMI | `dns_present`, `id_present`, `policy_fetch_status`, `policy_mode`; `present`, `rua_count`; `record_invalid`; `present`, `logo_url_present`, `authority_url_present` and their `_is_https` flags | `raw`, `id`, policy URL and MX patterns, report addresses, URLs |
 
 A flat Microsoft 365 `dns_posture` record, in the normalised section and as the `evidence` of a DNS finding, is built
 the same way: `spf_mechanism_count`, `dmarc_rua_count`, `dmarc_rua_invalid_count`, `dmarc_cisa_rua_present`,
@@ -1167,8 +1183,11 @@ local Git-excluded path. Do not place those paths in repository defaults.
 
 No command or MCP tool accepts a bearer token: Microsoft 365 tokens are minted in memory from the reader app's certificate.
 
-An OAuth cache is bound to its OAuth client only, so two customers signed in with one client and one cache file share a
-sign-in. With `--domain` a run that holds `admin.directory.domain.readonly` reads the Workspace's domains before anything
+An OAuth cache is bound to its OAuth client and to the `--domain` it was signed in for (`auditex_workspace_domain`), so
+two customers of one client never share a sign-in: a run for another domain signs in again and leaves the cache as it
+is, also when that cache was saved while the browser sign-in was open. A cache that names no domain is replaced after a
+new sign-in, and the domain is dropped from the cache of a sign-in that turns out to belong to another Workspace.
+With `--domain` a run that holds `admin.directory.domain.readonly` reads the Workspace's domains before anything
 else and stops with `workspace_domain_mismatch` when the domain is not among them. An OAuth sign-in asks for that scope
 only when a selected collector requires it (`google_directory`, `google_dns_posture`). `auth-context.json` records the
 result as `workspace_identity`: `matched`, `unverified` (the list was not read in full) or `not_requested` (no

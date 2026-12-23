@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, NamedTuple
 
 from azure_tenant_audit.scuba_precheck import gate_value
 
@@ -24,7 +24,7 @@ from .record import (
 )
 
 __all__ = ["_marker", "_int", "_lst", "_list_state", "_flag", "_label", "_scan_bad_wins", "_scan_good_wins",
-           "_shape", "_licence_cell", "_p2_gate", "_gate_slider", "_env_cell", "_accepted", "PRESET_RE", "BUILTIN",
+           "_shape", "_licence_cell", "_p2_gate", "_role_groups", "_gate_slider", "_env_cell", "_accepted", "PRESET_RE", "BUILTIN",
            "_empty3", "_cover", "_state", "_preset_pair", "_cite"]
 
 
@@ -211,6 +211,30 @@ def _p2_gate(policy_id: str, sections: dict[str, Any]) -> dict | None:
     return None
 
 
+ROLE_GROUPS = "privileged_role_groups"
+GLOBAL_ADMINISTRATOR = "Global Administrator"
+
+
+class RoleGroups(NamedTuple):
+    """Whether a group holds the Global Administrator role, and whether one holds another highly privileged role."""
+    ga: bool
+    other: bool
+
+
+def _role_groups(sections: dict[str, Any]) -> RoleGroups | None:
+    """The highly privileged roles held by a group, or None when a run could not tell.
+
+    A run lists the roles in the optional section; the PIM for Groups settings and eligible members of those groups are
+    not read. A provider export has no such section: its own rows already hold what it read of PIM for Groups.
+    """
+    if ROLE_GROUPS not in sections:
+        return RoleGroups(False, False)
+    roles = sections[ROLE_GROUPS]
+    if not isinstance(roles, list) or any(type(role) is not str for role in roles):
+        return None
+    return RoleGroups(GLOBAL_ADMINISTRATOR in roles, any(role != GLOBAL_ADMINISTRATOR for role in roles))
+
+
 SLIDER_RULE = {"section": "SPO_tenant", "path": ["SharingCapability"], "value_type": "integer",
                "allowed_values": [0, 1, 2, 3]}
 
@@ -252,6 +276,10 @@ def _accepted(sections: dict[str, Any]) -> set[str] | None:
             return None
         names.add(item["DomainName"].strip().lower())
     return names
+
+
+# The word the Exchange collector keeps in place of every user and group name in a rule's recipient scope.
+RECIPIENT_PLACEHOLDER = "recipient"
 
 
 def _empty3(item: dict, key: str) -> bool | None:

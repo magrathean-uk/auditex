@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import socket
+import ssl
 import threading
 import time
 import zlib
@@ -54,6 +55,12 @@ _DOMAIN_RE = re.compile(
     r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)",
     re.IGNORECASE | re.ASCII,
 )
+
+
+# The fetch status, and the start of the fetcher's error text, for a host whose certificate did not verify.
+CERTIFICATE_ERROR = "certificate_error"
+# The discovery status of a verified domain that lies past the lookup limit.
+NOT_LOOKED_UP = "not_looked_up"
 
 
 class HttpsFetcher(Protocol):
@@ -117,7 +124,8 @@ class RequestsHttpsFetcher:
             attempt.finish((int(response.status_code), body, None))
         except Exception as exc:  # noqa: BLE001
             close = attempt.abandoned.is_set()
-            attempt.finish((None, "", f"{type(exc).__name__}: {exc}"[:300]))
+            kind = CERTIFICATE_ERROR if _certificate_rejected(exc) else type(exc).__name__
+            attempt.finish((None, "", f"{kind}: {exc}"[:300]))
         finally:
             _WATCH.attempt = None
             attempt.release()
@@ -274,6 +282,22 @@ def _watched_session() -> requests.Session:
     return session
 
 
+def _certificate_rejected(exc: BaseException) -> bool:
+    """Whether the request failed because the host's own certificate did not verify (not a proxy's)."""
+    if isinstance(exc, requests.exceptions.ProxyError):
+        return False
+    seen: set[int] = set()
+    chain: list[Any] = [exc]
+    while chain:
+        item = chain.pop()
+        if isinstance(item, ssl.SSLCertVerificationError):
+            return True
+        if isinstance(item, BaseException) and id(item) not in seen:
+            seen.add(id(item))
+            chain += [item.__cause__, item.__context__, getattr(item, "reason", None), *item.args]
+    return False
+
+
 def _shutdown_quietly(sock: Any) -> None:
     shutdown = getattr(sock, "shutdown", None)
     if callable(shutdown):
@@ -389,14 +413,32 @@ def parse_mta_sts_policy(text: str) -> dict[str, Any] | None:
     }
 
 
+def mta_sts_policy_answered(fetch_status: Any, http_status: Any) -> bool:
+    """Whether a policy fetch says something about the domain: the policy, an invalid file, a certificate that does not
+    verify or an HTTP error such as 404. No connection, HTTP 429 and 5xx are failed reads."""
+    if fetch_status == "http_error":
+        return not (isinstance(http_status, int) and (http_status == 429 or http_status >= 500))
+    return fetch_status in ("ok", "invalid_policy", CERTIFICATE_ERROR)
+
+
 def fetch_mta_sts_policy(domain: str, fetcher: HttpsFetcher) -> dict[str, Any]:
-    """Fetch and parse the MTA-STS policy for one verified domain."""
+    """Fetch and parse the MTA-STS policy for one verified domain. A failed read is tried once more."""
     url = f"https://mta-sts.{domain}/.well-known/mta-sts.txt"
     if not is_safe_domain_name(domain):
         return {"url": url, "fetch_status": "skipped", "error": "invalid_domain_name"}
+    policy = _read_mta_sts_policy(url, fetcher)
+    # A host that held the first fetch to its deadline is not given a second one.
+    if (not mta_sts_policy_answered(policy["fetch_status"], policy["http_status"])
+            and policy.get("error") != "fetch_deadline_exceeded"):
+        policy = _read_mta_sts_policy(url, fetcher)
+    return policy
+
+
+def _read_mta_sts_policy(url: str, fetcher: HttpsFetcher) -> dict[str, Any]:
     status, body, error = fetcher.get_text(url)
     if status is None:
-        return {"url": url, "fetch_status": "unreachable", "http_status": None,
+        rejected = str(error or "").startswith(f"{CERTIFICATE_ERROR}:")
+        return {"url": url, "fetch_status": CERTIFICATE_ERROR if rejected else "unreachable", "http_status": None,
                 "error": safe_resolver_diagnostic(error) if error else error}
     if status != 200:
         return {"url": url, "fetch_status": "http_error", "http_status": status}
@@ -465,6 +507,7 @@ def fetch_tenant_discovery(domain: str, fetcher: HttpsFetcher) -> dict[str, Any]
 def summarize_public_footprint(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Build ``report_pack["public_footprint"]``: what an outsider can learn without credentials."""
     domains = []
+    not_looked_up = sum(1 for record in records if record.get("discovery_status") == NOT_LOOKED_UP)
     tenant_ids: set[str] = set()
     for record in sorted(records, key=lambda item: str(item.get("domain") or "")):
         if record.get("tenant_id"):
@@ -474,7 +517,9 @@ def summarize_public_footprint(records: list[dict[str, Any]]) -> dict[str, Any]:
                 "domain": record.get("domain"),
                 "authentication_type": record.get("authentication_type"),
                 "discovery_status": record.get("discovery_status"),
-                "tenant_id_public": bool(record.get("tenant_id")),
+                "tenant_id_public": (
+                    None if record.get("discovery_status") == NOT_LOOKED_UP else bool(record.get("tenant_id"))
+                ),
                 "tenant_region_scope": record.get("tenant_region_scope"),
                 "cloud_instance_name": record.get("cloud_instance_name"),
                 "evidence_ref": {
@@ -492,8 +537,14 @@ def summarize_public_footprint(records: list[dict[str, Any]]) -> dict[str, Any]:
         "federated_domain_count": sum(
             1 for item in domains if str(item.get("authentication_type") or "").lower() == "federated"
         ),
+        "not_looked_up_count": not_looked_up,
         "method": (
-            "Unauthenticated read of the Entra OpenID discovery document for each verified domain. "
-            "No usernames are probed and getuserrealm-style user lookups are not used."
+            "Unauthenticated read of the Entra OpenID discovery document for "
+            + (
+                f"{len(records) - not_looked_up} of {len(records)} verified domains; the others are past the lookup "
+                "limit and show only what Microsoft Graph says about them. "
+                if not_looked_up else "each verified domain. "
+            )
+            + "No usernames are probed and getuserrealm-style user lookups are not used."
         ),
     }

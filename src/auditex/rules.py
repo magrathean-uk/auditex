@@ -11,7 +11,9 @@ from azure_tenant_audit.resources import resolve_resource_path
 DEFAULT_RULE_PACKS_PATH = Path("configs/rule-packs.json")
 DEFAULT_FINDING_TEMPLATES_PATH = Path("configs/finding-templates.json")
 DEFAULT_CONTROL_MAPPINGS_PATH = Path("configs/control-mappings.json")
-_RULE_METADATA_FIELDS = ("risk_rating", "impact", "remediation", "references", "control_ids", "expected_value")
+# A rule with this tier applies whatever licence the tenant has, so it matches every requested tier.
+_ANY_LICENSE_TIER = "all"
+_RULE_METADATA_FIELDS = ("risk_rating", "impact", "remediation", "references", "control_ids", "expected_value", "coverage_note")
 
 _M365_PRODUCT_FAMILIES = {
     "app_consent": "identity",
@@ -148,6 +150,16 @@ def _rule_row(item: Mapping[str, Any]) -> dict[str, Any] | None:
     return row
 
 
+# Rules that read site permissions, which no current run collects; a bundle from an earlier version can still raise them.
+_SITE_PERMISSION_RULES = frozenset({
+    "sharepoint.broad_link", "sharepoint.external_principal", "sharepoint.site_orphaned", "sharepoint.site_weak_ownership",
+})
+_SITE_PERMISSION_NOTE = (
+    "Not available with the reader app: its sign-in does not see who a site is shared with, so a run reports this rule as "
+    "not assessed."
+)
+
+
 def _generated_m365_rows() -> list[dict[str, Any]]:
     templates = _read_registry(DEFAULT_FINDING_TEMPLATES_PATH)
     mappings = _read_registry(DEFAULT_CONTROL_MAPPINGS_PATH)
@@ -169,6 +181,8 @@ def _generated_m365_rows() -> list[dict[str, Any]]:
             "framework_mappings": _framework_mappings(mappings.get(rule_id)),
         }
         row.update(_metadata_fields(template))
+        if rule_id in _SITE_PERMISSION_RULES:
+            row["coverage_note"] = _SITE_PERMISSION_NOTE
         rows.append(row)
     return rows
 
@@ -325,7 +339,7 @@ def _matches(
         return False
     if product_family and row.get("product_family") != product_family:
         return False
-    if license_tier and license_tier not in row.get("license_tiers", []):
+    if license_tier and not {license_tier, _ANY_LICENSE_TIER}.intersection(row.get("license_tiers", [])):
         return False
     if audit_level and audit_level not in row.get("audit_levels", []):
         return False
@@ -351,8 +365,14 @@ def list_rule_inventory(
     license_tier: str | None = None,
     audit_level: str | None = None,
 ) -> list[dict[str, Any]]:
+    all_rows = _all_rule_rows(path)
+    if license_tier:
+        known_tiers = sorted({tier for row in all_rows for tier in row.get("license_tiers", [])})
+        if license_tier not in known_tiers:
+            # No rule names the tier: an empty or short answer would read as "nothing applies to it".
+            raise ValueError(f"unknown license tier; the rules name: {', '.join(known_tiers) or 'none'}")
     rows: list[dict[str, Any]] = []
-    for row in _all_rule_rows(path):
+    for row in all_rows:
         if row is not None and _matches(
             row,
             tag=tag,

@@ -859,10 +859,10 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     assert {e["cite"].split(" ")[0] for e in gws} == {"gws-design", "output-contract"}
     assert {e["cite"].split(" ")[0] for e in m365} == {"m365-spec"}
     # D10 (Error against section_not_collected) is neither_decided by construction and needs no entry.
-    assert {e["id"] for e in gws} == {f"D{n}" for n in range(1, 25)} - {"D10"}
+    assert {e["id"] for e in gws} == {f"D{n}" for n in (*range(1, 25), 26, 27)} - {"D10"}
     assert set(data["rows"]) - (set(data["sources"]) - legacy) == {"gws-design", "output-contract"}
     assert set(data["rows"]["gws-design"]) == {f"D{n}" for n in range(1, 23)}
-    assert set(data["rows"]["output-contract"]) == {"D23", "D24"}
+    assert set(data["rows"]["output-contract"]) == {"D23", "D24", "D26", "D27"}
     for entry in gws:
         number = int(entry["id"][1:])
         source = "output-contract" if number >= 23 else f"gws-design {'8.3' if number <= 10 else '8.3a'}"
@@ -893,6 +893,8 @@ def test_divergence_map_is_valid_and_cites_its_rows():
     ("GWS.GMAIL.14.1v1", "pass", "not_assessed", "data_unusable_setting_value", ["D11", "D12", "D23"]),
     ("GWS.GMAIL.14.1v1", "fail", "not_assessed", "data_unusable_setting_value", ["D11"]),
     ("GWS.GMAIL.14.1v1", "no_events", "not_met", "unit_violates", []),
+    ("GWS.GMAIL.13.1v1", "pass", "not_assessed", "data_unavailable_unit_without_event", ["D26"]),
+    ("GWS.COMMONCONTROLS.10.1v1", "pass", "not_met", "unit_violates", ["D27"]),
     # LIVE-FIX-5 M2: D24's not_assessed answers are never labelled D24, as each reason code also stands for an unrelated
     # data gap: an unprovable role holder answers user_read_incomplete like any incomplete user or role read (review P1
     # M1), an unplaceable named admin answers org_unit_lineage (W08).

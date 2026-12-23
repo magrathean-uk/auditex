@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from auditex.notify import send_notification
 
 
@@ -107,10 +109,10 @@ def test_send_notification_posts_to_webhook_when_execute_enabled(tmp_path: Path,
     assert seen["url"] == "https://hooks.example.test/teams"
     assert seen["json"]["text"]
     assert "Live readiness: partial" in seen["json"]["text"]
-    assert "Cannot trust: google_reports, google_gmail_settings" in seen["json"]["text"]
+    assert "Cannot trust: google\\_reports, google\\_gmail\\_settings" in seen["json"]["text"]
     assert "Scorecard: usable / 80" in seen["json"]["text"]
     assert "Coverage gaps: 1" in seen["json"]["text"]
-    assert "mail coverage is partial; affected collectors: google_gmail_settings" in seen["json"]["text"]
+    assert "mail coverage is partial; affected collectors: google\\_gmail\\_settings" in seen["json"]["text"]
 
 
 def test_send_notification_falls_back_to_manifest_and_findings(tmp_path: Path) -> None:
@@ -194,7 +196,7 @@ def test_notify_cli_webhook_transport_error_prints_no_webhook_url(tmp_path: Path
     monkeypatch.setattr("auditex.notify.requests.post", _fake_post)
     exit_code = main(["notify", "send", str(run_dir), "--sink", "slack", "--execute"])
     captured = capsys.readouterr()
-    assert exit_code == 0
+    assert exit_code == 1
     assert "SECRETPART" not in captured.out + captured.err
     assert json.loads(captured.out)["status"] == "failed"
 
@@ -409,3 +411,98 @@ def test_preview_keeps_the_pseudonym_notice_and_planned_state(tmp_path: Path) ->
     _write_run_bundle(run_dir)
     result = send_notification(run_dir=str(run_dir), sink="github", dry_run=True)
     assert result["status"] == "planned" and result["dry_run"] is True
+
+
+def _aborted_run(run_dir: Path, **manifest) -> Path:  # noqa: ANN003
+    """What a run leaves when the preflight blocked every collector: no report pack, findings or blockers file."""
+    run_dir.mkdir(parents=True)
+    row = {"tenant_name": "acme", "overall_status": "partial", "coverage_gaps": [], **manifest}
+    (run_dir / "run-manifest.json").write_text(json.dumps(row), encoding="utf-8")
+    (run_dir / "summary.json").write_text(json.dumps({"tenant_name": "acme", "collectors": []}), encoding="utf-8")
+    return run_dir
+
+
+def _sent_to(sink: str, run_dir: Path, monkeypatch) -> tuple[dict, dict]:
+    """The request body a webhook sink posts for the run, and the result."""
+    seen: dict = {}
+
+    class _Response:
+        status_code = 200
+        text = "ok"
+
+    monkeypatch.setenv(f"AUDITEX_{sink.upper()}_WEBHOOK_URL", "https://hooks.example.test/x")
+    monkeypatch.setattr("auditex.notify.requests.post", lambda _url, json=None, **_k: seen.update(json) or _Response())
+    return seen, send_notification(run_dir=str(run_dir), sink=sink, dry_run=False)
+
+
+def test_a_run_without_recorded_counts_is_not_announced_with_zeros(tmp_path: Path, monkeypatch) -> None:
+    body, result = _sent_to("slack", _aborted_run(tmp_path / "run"), monkeypatch)
+    assert result["status"] == "sent"
+    for key in ("finding_count", "blocker_count", "open_count", "accepted_count"):
+        assert result["payload"][key] is None
+    for label in ("Findings", "Open", "Blockers"):
+        assert f"{label}: not recorded" in body["text"]
+
+
+def test_an_empty_findings_register_is_a_recorded_zero_and_a_broken_one_is_not(tmp_path: Path) -> None:
+    run_dir = _aborted_run(tmp_path / "run")
+    findings = run_dir / "findings" / "findings.json"
+    findings.parent.mkdir()
+    findings.write_text("[]", encoding="utf-8")
+    payload = send_notification(run_dir=str(run_dir), sink="slack")["payload"]
+    assert (payload["finding_count"], payload["open_count"], payload["blocker_count"]) == (0, 0, None)
+    findings.write_text("[{", encoding="utf-8")
+    payload = send_notification(run_dir=str(run_dir), sink="slack")["payload"]
+    assert (payload["finding_count"], payload["open_count"]) == (None, None)
+
+
+def test_the_recorded_date_comes_from_the_manifest(tmp_path: Path, monkeypatch) -> None:
+    created = "2026-11-02T09:00:00Z"
+    body, _ = _sent_to("slack", _aborted_run(tmp_path / "live", created_utc=created), monkeypatch)
+    assert f"Recorded: {created}" in body["text"]
+    pinned = _aborted_run(tmp_path / "replay", created_utc=created, as_of="2026-10-01T00:00:00Z")
+    body, _ = _sent_to("slack", pinned, monkeypatch)
+    assert "Recorded: 2026-10-01T00:00:00Z" in body["text"]
+
+
+def test_names_from_the_tenant_carry_no_markup_into_a_chat_message() -> None:
+    from auditex.notify import _payload_text, _ticket_summary_text
+
+    title = ("Path from <!channel> <https://x.example|Sign in> [here](https://x.example) & *more*\nStatus: ok "
+             "https://bare.example/x www.bare.example bare.example/login v1.0")
+    payload = _limited_payload(tenant_name="<at>all</at>", action_plan=[{"title": title}])
+    slack, teams, mail = (_payload_text(payload, sink) for sink in ("slack", "teams", "smtp"))
+    assert "<" not in slack and "&lt;!channel&gt; &lt;https[:]//x[.]example|Sign in&gt;" in slack and "&amp;" in slack
+    assert "<" not in teams and r"\[here\](https\[:\]//x\[.\]example) &amp; \*more\*" in teams
+    assert "&lt;at&gt;all" in slack and "&lt;at&gt;all" in teams
+    # A chat client and a GitHub page make a link of an address by themselves, so none is left whole.
+    assert "https[:]//bare[.]example/x www[.]bare[.]example bare[.]example/login v1.0" in slack
+    long = "https://bare.example/x www.bare.example bare.example/login @some-account"
+    ticket = _ticket_summary_text(_limited_payload(tenant_name="www.bare.example", action_plan=[{"title": long}]))
+    assert "[@]some-account" in ticket.replace("\\", "") and "@some" not in ticket
+    for text in (slack, teams, ticket):
+        assert "bare" in text and "://" not in text and "www." not in text and ".example" not in text
+    for text in (slack, teams, mail):
+        assert "Status: ok" not in text.splitlines()
+    assert "<!channel>" in mail
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_an_unknown_sink_is_blocked_in_the_preview_too(tmp_path: Path, dry_run: bool) -> None:
+    result = send_notification(run_dir=str(_aborted_run(tmp_path / "run")), sink="email", dry_run=dry_run)
+    assert result["status"] == "blocked" and result["dry_run"] is dry_run and "smtp" in result["reason"]
+
+
+@pytest.mark.parametrize(("status", "expected"), [
+    ("sent", 0), ("commented", 0), ("deduped", 0), ("failed", 1), ("blocked", 1), ("partially_sent", 1),
+])
+def test_notify_execute_exits_non_zero_unless_the_message_went_out(
+    tmp_path: Path, monkeypatch, capsys, status: str, expected: int
+) -> None:
+    from auditex import cli
+
+    run_dir = _aborted_run(tmp_path / "run")
+
+    monkeypatch.setattr(cli, "send_notification", lambda **_kwargs: {"status": status})
+    assert cli.main(["notify", "send", str(run_dir), "--sink", "teams", "--execute"]) == expected
+    assert json.loads(capsys.readouterr().out)["status"] == status

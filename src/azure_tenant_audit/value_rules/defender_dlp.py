@@ -17,6 +17,15 @@ DLP_TYPES = ("U.S. Social Security Number (SSN)", "U.S. Individual Taxpayer Iden
 _DLP_RX = re.compile(r"(U.S. Social Security Number \(SSN\))|(U.S. Individual Taxpayer Identification Number \(ITIN\))|(Credit Card Number)")
 DLP_LOCATIONS = (("Exchange", "ExchangeLocation", "Exchange"), ("SharePoint", "SharePointLocation", "SharePoint"), ("OneDrive", "OneDriveLocation", "OneDriveForBusiness"),
                  ("Teams", "TeamsLocation", "Teams"), ("Devices", "EndpointDlpLocation", "EndpointDevices"))
+
+
+def _limited(policy, key):
+    """Whether a location that holds All may still leave someone out: the run counted exceptions, sender groups or
+    administrative units beside it, or did not read whether there are any. An export carries no such count."""
+    count = policy.get(key + "LimitCount", 0)
+    return type(count) is not int or count != 0
+
+
 DLP_KEYS = ("Name", "ParentPolicyName", "BlockAccess", "BlockAccessScope", "NotifyUser", "NotifyUserType")
 
 
@@ -150,8 +159,10 @@ def _dlp(policy_id, sp, sections):
                 lst, wl = p.get(key), p.get("Workload")
                 if not isinstance(lst, list) or type(wl) is not str:
                     sts.append("unusable")
+                elif "All" in lst and prod in wl:
+                    sts.append("limited" if _limited(p, key) else "yes")
                 else:
-                    sts.append("yes" if "All" in lst and prod in wl else "no")
+                    sts.append("no")
             loc_state[loc] = sts
         missing = [loc for loc, s in loc_state.items() if "yes" not in s]
         loose = set()                              # the Rego's value membership (D53): a policy named like any string value of a full rule also counts
@@ -167,6 +178,11 @@ def _dlp(policy_id, sp, sections):
         if unus or any("unusable" in loc_state[m] for m in missing):
             return A("data_unusable_dlp_policy", "Data unusable: a DLP policy that protects the three types has a location list or Workload that is not readable, or a rule cannot be read; "
                      "the policy was not assessed.", "dlp_policy_unusable", [POL, RUL], **extra)
+        limited = [loc for loc in missing if "limited" in loc_state[loc]]
+        missing = [loc for loc in missing if loc not in limited]
+        if not missing:
+            return A("data_unusable_dlp_policy", "Data unusable: a DLP policy that protects the three types covers a location only in part (exceptions, sender groups or administrative "
+                     "units), or the run did not read whether it does; the policy was not assessed.", "dlp_policy_unusable", [POL, RUL], **extra)
         return _rec(policy_id, "not_met", "location_not_covered", f"Requirement not met: {sp['bad']} (not covered: " + ", ".join(missing) + ").", "location_not_covered", None,
                     missing=missing, **extra)
     bad, unusable = 0, 0

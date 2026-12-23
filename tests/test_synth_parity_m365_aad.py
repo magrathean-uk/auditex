@@ -56,6 +56,7 @@ def _lane_b(tmp_path: Path, sections: dict) -> tuple[dict, dict, set[str], dict]
     from azure_tenant_audit import cli
     from azure_tenant_audit.scuba_assessment import policy_catalogue
 
+    sections = aad.baseline_roles(sections)
     catalogue = policy_catalogue()["policies"]
     policies = sorted(p for p in catalogue if p.startswith("MS.AAD"))
     sample = json.loads((ROOT / "examples/demo_tenant/demo_tenant.json").read_text(encoding="utf-8"))

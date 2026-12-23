@@ -35,7 +35,10 @@ def test_audit_activities_come_from_the_catalogue_only() -> None:
         "Add unverified domain", "Add verified domain", "Verify domain",
         "Set domain authentication", "Set federation settings on domain",
     )
-    credentials = ("Update application", "Update service principal")
+    credentials = (
+        "Update application", "Update service principal", "Update application - Certificates and secrets management",
+        "Update application \u2013 Certificates and secrets management ", "Add service principal credentials",
+    )
     consent = ("Consent to application",)
     ca = ("Update conditional access policy",)
     partners = ("Add partner to company",)

@@ -162,7 +162,8 @@ def test_a_drive_crawl_cut_at_its_sample_bound_does_not_read_pass(tmp_path: Path
     for rule in ("google.drive_anyone_with_link", "google.drive_public_discoverable"):
         assert rule in SAMPLE_JUDGED_RULES
         assert rule_statuses(sampled)[rule] == {("not_assessed", "bounded_sample:google_drive_posture.driveFiles")}
-        assert {status for status, _reason in rule_statuses(whole)[rule]} == {"pass"}
+        # A whole crawl is still one administrator's view, so it is no pass for the tenant either.
+        assert rule_statuses(whole)[rule] == {("not_assessed", "subject_scoped")}
     records = load(sampled / "normalized" / "bounded_samples.json")["records"]
     assert [(item["collector"], item["list"]) for item in records] == [("google_drive_posture", "driveFiles")]
     assert baselines.rule_inputs_gap("google.drive_anyone_with_link", {"bounded_samples": {"records": records}}) == (

@@ -71,13 +71,14 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
     assert report["ok"] is True
     assert totals["found_rate"] == 1.0 and totals["found"] == totals["planted"] and totals["missed"] == 0
     assert totals["false_alarms"] == 0 and totals["wrongly_clear"] == 0 and totals["replay_failures"] == totals["gap_mismatches"] == 0
-    assert totals["by_kind"] == {"clean": 2, "gap": 12, "single": 15, "trap": 14}
+    assert totals["framework_passes"] == totals["clean_tenants_not_clear"] == 0
+    assert totals["by_kind"] == {"clean": 2, "gap": 17, "single": 15, "trap": 14}
     assert {signal: row["planted"] for signal, row in report["signals"].items()} == {
-        "m365.app_credential": 3,
-        "m365.consent_grant": 3,
+        "m365.app_credential": 6,
+        "m365.consent_grant": 4,
         "m365.mail_forwarding_rule": 6,
         "m365.domain_federation": 1,
-        "m365.ca_exclusion": 3,
+        "m365.ca_exclusion": 4,
         "m365.partner_relationship": 1,
         "m365.cross_tenant_sync": 2,
         "m365.federation_configuration": 1,
@@ -188,6 +189,52 @@ def test_clean_tenants_report_any_signal_that_is_not_clear() -> None:
     assert proof.summarise([row], ["m365.app_credential"])["totals"]["clean_tenants_not_clear"] == 1
 
 
+@pytest.mark.parametrize(("rows", "expected"), [
+    ([("m365.consent_grant", "clear")], []),
+    ([("m365.consent_grant", "partial")], [{"signal": "m365.consent_grant", "status": "partial", "reason": None}]),
+    ([], [{"signal": "m365.consent_grant", "status": "absent", "reason": "signal_absent"}]),
+])
+def test_a_clean_tenant_that_does_not_read_clear_fails_the_proof(rows: list, expected: list[dict], capsys, monkeypatch, tmp_path) -> None:
+    catalogue = {"m365.consent_grant": [], "gws.dwd_client": []}
+    block = {"signals": [_signal(signal, status, None) for signal, status in rows]}
+    clean = proof.score_tenant("c", {"provider": "m365", "variant": "clean"}, {}, {"valid": True, "findings": [], "block": block},
+                               0, catalogue)
+    assert clean["non_clear"] == expected
+    plant = proof.score_tenant(
+        "p", {"provider": "m365", "variant": "single:m365.consent_grant"},
+        {"plants": [{"signal": "m365.consent_grant", "object_ids": ["app-1"], "rule_ids": ["breach.x"]}]},
+        {"valid": True, "findings": [{"rule_id": "breach.x", "evidence": ["app-1"]}],
+         "block": {"signals": [_signal("m365.consent_grant", "found", None)]}}, 0, catalogue,
+    )
+    report = {**proof.summarise([clean, plant], sorted(catalogue)), "timing": {"seconds": 0, "seconds_per_tenant": 0}}
+    assert report["ok"] is not bool(expected)
+    monkeypatch.setattr(proof, "prove", lambda *_args: report)
+    assert proof.main(["--corpus", str(tmp_path), "--out", str(tmp_path / "out")]) == int(bool(expected))
+    assert f"clean tenants not clear {len(expected)}," in capsys.readouterr().out
+
+
+def test_a_rule_the_sweep_could_not_judge_must_not_pass_a_framework_table(tmp_path: Path) -> None:
+    rule = "breach.consent_granted_recent"
+    pack = {
+        "breach_sweep": {"signals": [{**_signal("m365.consent_grant", "partial", "unparsable"), "limits": ["unparsable", f"{rule}:unparsable"]}]},
+        "baseline_alignment": {"frameworks": {"mcsb": {"controls": [{"rule_statuses": [{"rule_id": rule, "status": "pass"}]}]}}},
+    }
+    (tmp_path / "reports").mkdir()
+    path = tmp_path / "reports" / "report-pack.json"
+    meta = {"provider": "m365", "variant": "gap:m365.consent_grant"}
+
+    def score() -> dict:
+        path.write_text(json.dumps(pack), encoding="utf-8")
+        return proof.score_tenant("t", meta, {}, proof.load_run(tmp_path), 0, {})
+
+    row = score()
+    assert row["framework_passes"] == [{"signal": "m365.consent_grant", "rule_id": rule, "frameworks": ["mcsb"]}]
+    report = proof.summarise([row], ["m365.consent_grant"])
+    assert report["ok"] is False and report["totals"]["framework_passes"] == 1
+    pack["baseline_alignment"]["frameworks"]["mcsb"]["controls"][0]["rule_statuses"][0]["status"] = "not_assessed"
+    assert score()["framework_passes"] == []
+
+
 def test_a_clean_tenant_reading_partial_for_a_part_no_rule_checks_is_expected() -> None:
     labels = {"breach_rule_ids": [], "plants": [], "traps": [], "gaps": []}
     meta = {"provider": "gws", "variant": "clean", "seed": 1, "index": 0}
@@ -233,7 +280,7 @@ def test_the_specs_cover_every_signal_and_trap_and_the_full_one_is_about_500_ten
             spec = parse_spec(raw, module.signal_ids(), module.trap_names())
             count += spec.count
             variants |= {item.text for item in spec.variants}
-        assert {f"single:{signal}" for signal in ASSESSED_SIGNALS} <= variants
+        assert {f"{kind}:{signal}" for signal in ASSESSED_SIGNALS for kind in ("single", "gap")} <= variants
         assert {f"trap:{name}" for name in (*m365.trap_names(), *gws.trap_names())} >= {v for v in variants if v.startswith("trap:")}
         assert total is None or count == total
     assert {f"trap:{name}" for name in (*m365.trap_names(), *gws.trap_names())} <= variants

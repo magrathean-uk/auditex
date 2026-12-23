@@ -1,4 +1,4 @@
-"""Recent application consent and federated credential audit diffs."""
+"""Recent application consent, federated credential, secret and certificate audit diffs."""
 from __future__ import annotations
 
 import json
@@ -18,6 +18,8 @@ CRED_2 = "00000000-0000-0000-0000-000000000005"
 ACTIVITIES = ("Consent to application", "Update application", "Update service principal")
 CONSENT = "breach.consent_granted_recent"
 FIC = "breach.federated_credential_added"
+APP = "breach.app_credential_added"
+SECRETS = "Update application \u2013 Certificates and secrets management "
 
 
 def event(activity, target, props, *, time="2026-11-27T00:00:00Z", result="success"):  # noqa: ANN001, ANN202
@@ -56,6 +58,13 @@ def fic(old, new):  # noqa: ANN001, ANN202
     return {"displayName": "FederatedIdentityCredentials", "oldValue": json.dumps(old), "newValue": json.dumps(new)}
 
 
+def keys(old, new):  # noqa: ANN001, ANN202
+    def value(ids):  # noqa: ANN001, ANN202
+        return json.dumps([f"[KeyIdentifier={ident},KeyType=AsymmetricX509Cert,KeyUsage=Verify,DisplayName=CN=raw, name]" for ident in ids])
+
+    return {"displayName": "KeyDescription", "oldValue": value(old), "newValue": value(new)}
+
+
 def audit_section(*rows, **changes):  # noqa: ANN002, ANN003, ANN202
     return {
         "value": list(rows), "window_start": "2026-10-31T00:00:00Z", "window_end": "2026-11-30T00:00:00Z",
@@ -69,6 +78,9 @@ def snapshot(*rows, **changes):  # noqa: ANN002, ANN003, ANN202
     return build_normalized_snapshot(
         tenant_name="t", run_id="r", collector_payloads={"security": {"breachAudits": audit_section(*rows, **changes)}}
     )
+
+
+ALL_STREAMS = [{"activity": name, "status": "ok"} for name in breach.audit_activities("m365")]
 
 
 def findings(snap, rule_id):  # noqa: ANN001, ANN202
@@ -131,9 +143,16 @@ def test_minimised_audit_rows_survive_raw_and_offline_replay() -> None:
         "id": APP_OBJECT, "federated_credential_diff": {
             "state": "read", "old_credential_ids": [],
             "new_credentials": [{"federated_identity_id": CRED_1, "issuer_host": "oidc.example"}],
+        }, "key_credential_diff": {"state": "no_change"},
+    }]
+    safe_secret = breach.sanitise_audit_row(event(SECRETS, APP_OBJECT, [keys([CRED_1], [CRED_1, CRED_2])]))
+    assert safe_secret["targetResources"] == [{
+        "id": APP_OBJECT, "key_credential_diff": {
+            "state": "read", "old_key_ids": [CRED_1],
+            "new_keys": [{"key_id": CRED_1, "key_type": "AsymmetricX509Cert"}, {"key_id": CRED_2, "key_type": "AsymmetricX509Cert"}],
         },
     }]
-    for row in (safe_consent, safe_change):
+    for row in (safe_consent, safe_change, safe_secret):
         assert set(row) == {"id", "activityDateTime", "activityDisplayName", "category", "result", "targetResources"}
         assert breach.sanitise_audit_row(row) == row
         assert not any(value in json.dumps(row) for value in ("private-path", "raw ", "omit-this-id"))
@@ -203,5 +222,62 @@ def test_missing_or_truncated_stream_only_gaps_its_rule(activity):  # noqa: ANN0
 def test_short_or_missing_audit_span_gaps_both_rules(snap, reason):  # noqa: ANN001
     assert breach.consent.recent_consent_coverage(snap, now=NOW, window_days=30) == ({CONSENT: reason}, {})
     assert breach.credentials.federated_credential_coverage(snap, now=NOW, window_days=30) == ({FIC: reason}, {})
+    assert breach.credentials.credential_coverage(snap, now=NOW, window_days=30) == ({APP: reason}, {})
     assert not findings(snap, CONSENT)
     assert not findings(snap, FIC)
+
+
+@pytest.mark.parametrize(("activity", "target"), [
+    (SECRETS, APP_OBJECT), ("Update application - Certificates and secrets management", APP_OBJECT),
+    ("Update application", APP_OBJECT), ("Add service principal credentials", PRINCIPAL), ("Update service principal", PRINCIPAL),
+])
+def test_an_added_key_is_reported_from_the_audit_log_whatever_its_start_date(activity, target):  # noqa: ANN001
+    snap = snapshot(event(activity, target, [keys([CRED_1], [CRED_1, CRED_2])]))
+    certificate = {"key_id": CRED_2, "start_date_time": "2026-06-01T00:00:00Z", "end_date_time": "2027-06-01T00:00:00Z"}
+    snap["application_credential_objects"] = {"records": [{
+        "id": target, "app_id": APP_ID, "display_name": "Build agent", "password_credentials": [], "key_credentials": [certificate],
+    }]}
+    hit, = findings(snap, APP)
+    assert (hit["id"], hit["severity"]) == (f"breach:app_credential_added:{target}:{CRED_2}", "medium")
+    assert hit["returned_value"]["still_present"] is True
+    assert hit["returned_value"]["start_date_time"] == "2026-06-01T00:00:00Z"
+    assert "CN=" not in json.dumps(hit)
+    # A credential that also started in the window is raised once, from its start date.
+    certificate["start_date_time"] = "2026-11-20T00:00:00Z"
+    hit, = findings(snap, APP)
+    assert hit["collector"] == "app_credentials"
+
+
+def test_an_added_and_removed_key_is_still_reported_and_a_removal_alone_is_not() -> None:
+    snap = snapshot(event(SECRETS, APP_OBJECT, [keys([], [CRED_1])]))
+    snap["application_credential_objects"] = {"records": [{"id": APP_OBJECT, "app_id": APP_ID}]}
+    snap["service_principals"] = {"records": [{"id": PRINCIPAL, "app_id": APP_ID}]}
+    snap["role_assignments"] = {"records": [{
+        "principal_id": PRINCIPAL, "role_definition_id": "62e90394-69f5-4237-9190-012177145e10",
+    }]}
+    hit, = findings(snap, APP)
+    assert (hit["severity"], hit["returned_value"]["still_present"]) == ("high", False)
+    removed = snapshot(event(SECRETS, APP_OBJECT, [keys([CRED_1], [])]), activities=ALL_STREAMS)
+    assert not findings(removed, APP)
+    assert breach.credentials.credential_coverage(removed, now=NOW, window_days=30) == ({}, {})
+
+
+@pytest.mark.parametrize(("activity", "props"), [
+    ("Update application", [{"displayName": "KeyDescription"}]),
+    ("Update application", [{"displayName": "KeyDescription", "oldValue": "[]", "newValue": '["[KeyIdentifier=x,KeyType=Password]"]'}]),
+    ("Update application", [{"displayName": "Included Updated Properties", "newValue": '"KeyDescription"'}]),
+    (SECRETS, [{"displayName": "DisplayName", "newValue": '"x"'}]),
+])
+def test_an_unreadable_key_change_leaves_a_gap(activity, props):  # noqa: ANN001
+    snap = snapshot(event(activity, APP_OBJECT, props), activities=ALL_STREAMS)
+    assert not findings(snap, APP)
+    assert breach.credentials.credential_coverage(snap, now=NOW, window_days=30) == ({APP: "unparsable"}, {})
+
+
+def test_a_bundle_saved_before_key_changes_were_kept_leaves_a_gap() -> None:
+    row = breach.sanitise_audit_row(event("Update application", APP_OBJECT, [fic([], [])]))
+    del row["targetResources"][0]["key_credential_diff"]
+    snap = snapshot(row, activities=ALL_STREAMS)
+    assert breach.credentials.credential_coverage(snap, now=NOW, window_days=30) == ({APP: "unparsable"}, {})
+    # Its read did not ask for the secrets activities either.
+    assert breach.credentials.credential_coverage(snapshot(), now=NOW, window_days=30) == ({APP: "collector_partial"}, {})

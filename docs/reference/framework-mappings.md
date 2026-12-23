@@ -112,7 +112,7 @@ Corrections compared with the old `cis_m365_v3` values:
 | --- | --- | --- |
 | `dns_posture.spf_*` | `4.4` | `2.1.8` |
 | `dns_posture.dkim_missing` | `4.5` | `2.1.9` |
-| `dns_posture.dmarc_*` | `4.6` | `2.1.10` |
+| `dns_posture.dmarc_*` | `4.6` | `2.1.10` (none for `dmarc_not_reject`: the CIS control accepts quarantine) |
 | `dns_posture.bimi_logo_insecure` | `4.5` | none (BIMI has no CIS control) |
 | `collector.issue.*`, `coverage.gap`, `service_health.active_service_issue` | `1.1.1` | none (diagnostic) |
 | `sharepoint.broad_link` | `7.2.5`, `7.2.7` | none (a per-link finding; the sharing settings are read by the setting rules) |
@@ -174,31 +174,44 @@ was not evaluated also has a `reason`:
   enabled member for `identity.stale_enabled_account`). Without it the rule finds nothing, which is not a pass. A
   licence-limited identity collector (`userSignInActivity` refused with `license_required`) reads all three rules
   this way, even for a tenant with no account left to judge.
-- `users_truncated`, `chromeosDevices_truncated`, `two_step_policy_<status>`, `evidence_not_returned:<check>`: a
-  Google rule needs the list it reads read in full, the organisation 2-step policy status to be known, and
-  Google to have returned the field it checks (`google.evidence_unknown`).
+- `users_truncated`, `chromeosDevices_truncated`, `no_users`, `two_step_policy_<status>`,
+  `evidence_not_returned:<check>`: a Google rule needs the list it reads read in full, at least one account in the
+  users list, the organisation 2-step policy status to be known, and Google to have returned the field it checks
+  (`google.evidence_unknown`).
+- `subject_scoped`: the Google Drive and Calendar rules read only what one administrator can see. A finding there
+  still reads `fail`; no finding is not an answer for the tenant.
 - `no_collector_mapping`: the rule's namespace is not in the collector map.
 - `inputs_not_available`: the report was built without the normalized snapshot, so the rule's
   inputs could not be checked.
-- `no_domain_records`, `resolver_error`: DNS rules need every verified domain resolved. A resolver failure (SERVFAIL, REFUSED) is unknown, never a missing record: the `dns_posture` collector is `partial` and the rules read `collector_not_complete:dns_posture` (`resolver_error` for an offline bundle whose collector is complete).
+- `no_domain_records`, `resolver_error`: DNS rules need the record they read answered for every verified domain. A resolver failure (SERVFAIL, REFUSED) is unknown, never a missing record: the `dns_posture` collector is `partial` and the rules read `collector_not_complete:dns_posture` (`resolver_error` for an offline bundle whose collector is complete).
 - `bounded_sample:<collector>.<list>`: a rule whose question cannot be answered from a sample (`security.risky_signin` reads the newest 500 sign-ins, `security.privilege_change_event` the newest 500 directory audit events) reads `not_assessed` when no finding was raised and the list was cut at the bound. A finding raised from the sample still reads `fail`.
 - `registration_report_incomplete:<n>`: the MFA registration rules judge only the rows the registration report returned; `<n>` enabled users and counted administrators have no row (or no `isMfaRegistered` answer), so the rule is `not_assessed` and an empty report no longer passes CIS `5.2.3.4`.
 - `tenant_domains_unknown`: `sharepoint.external_principal` needs the verified domain list `domains_hybrid` reads (the rule is gated on that collector).
 - `risk_detail_hidden`: every sampled sign-in hides its risk level, so `security.risky_signin` judged nothing.
 - `collector_not_complete:<collectors>` also applies to `attack_path.app_owner_to_tier0` and `attack_path.privilege_escalation`, which need `identity`, `app_consent`, `directory_relationships` and (unless `not_applicable`) `identity_governance`.
-- `mta_sts_policy_not_fetched`: the MTA-STS policy rules need the policy file fetched (public
-  lookups off, or the fetch skipped).
+- `attack_routes_without_finding:<n>`: the privilege graph holds a route of this `attack_path.*` rule from `<n>` accounts or apps, but the rule raised no finding for it: the route is rated medium or low, is not among the listed paths, or is reported as an app owner's route.
+- `mta_sts_policy_not_fetched`: the MTA-STS policy rules need an answer about the policy file (public
+  lookups off, the fetch skipped, or no answer: unreachable, HTTP 429 or 5xx).
 - `tls_rpt_not_collected`: the bundle predates TLS-RPT collection.
 - `dmarc_pct_unreadable`: `dns_posture.dmarc_pct_partial` needs a readable `pct=` (0 to 100) on every domain
   that publishes DMARC; an unreadable or missing percentage, or a percentage beside an unread presence flag, proves
   neither full nor partial enforcement. The `pct_partial` flag is never read.
-- `public_footprint_not_collected`: the public footprint rule needs footprint records.
+- `dmarc_record_unreadable`: a DMARC rule needs a readable publication flag, and the policy rules a readable `p=` and the
+  report rules a readable `rua=` list, on every domain that publishes DMARC.
+- `spf_all_unreadable`: `dns_posture.spf_passthrough` needs the `all` qualifier or the terms of every published record.
+- `public_footprint_not_collected`, `public_footprint_incomplete`: the public footprint rule needs a footprint record for
+  every verified domain. A bundle from before each domain had one stops at 25.
 - `signal_unknown:<reason>`, `signal_not_collected`: a detection rule needs its detection signal
   to be `on` or `off`, not `unknown`.
 - `verdict_unknown:<control>`, `verdict_not_collected:<control>`: a rule decided by an identity
   control verdict (`ca.*`, `consent_policy.user_consent_*`) needs that verdict record to exist and
   not be `unknown`. `ca.enforcement_unverified` needs the `effective_mfa`, `administrator_mfa` and
   `legacy_authentication_block` verdicts.
+- `superseded_by:ca.admin_mfa_not_enforced`: `ca.admin_phishing_resistant_mfa_not_enforced` and
+  `ca.admin_mfa_role_set_incomplete` ask how well administrator MFA is enforced, which has no answer while it is not
+  enforced at all.
+- The reasons of the application consent, cross-tenant, guest invitation, Secure Score, standing privilege and
+  mail-flow rules are listed in the [output contract](output-contract.md).
 
 `baseline_alignment.frameworks.cyber_essentials` has a different shape: one row per catalogued
 requirement, including those no rule maps to. See [Cyber Essentials](#cyber-essentials).
@@ -215,7 +228,8 @@ rules, `attack_path.no_mfa_to_tier0`, the Global Administrator and privileged MF
 rules, which also need role assignments from `identity`) and `_NAMESPACE_COLLECTORS` for the rest
 (`ca` maps to `conditional_access`). A rule that appears in neither reports `not_assessed` unless
 it fails. A finding that is gone from a later run counts as resolved in `gate-drift` and
-`compare` only if its own collector and every collector its rule needs completed there.
+`compare` only if its own collector and every collector its rule needs completed there; a collector
+that only a licence kept partial counts as described above.
 
 ## Secure Score reconciliation
 
@@ -366,7 +380,9 @@ effective administrator set (`normalized/effective_admin_set.json`, see
 whether the role is direct, PIM-eligible or inherited through a role-assignable group, which is the
 way the SCuBA `MS.AAD.7.1v1` instructions say to count, with one gap: PIM for Groups eligible
 membership of a role-assignable group is not read, so a user who is only eligible to join such a
-group is not in the set (ScubaGear counts them; the follow-up is in the changelog). Groups and service
+group is not in the set (ScubaGear counts them; the follow-up is in the changelog). The SCuBA value
+rules therefore answer `MS.AAD.7.1v1` to `7.3v1` and `7.6v1` to `7.9v1` as not assessed when a group holds
+one of the highly privileged roles and its unread members or settings could change the answer. Groups and service
 principals that hold a role are listed but not counted.
 
 When a source of the set was blocked, truncated or not run, the set is `unknown`. A skipped
@@ -456,8 +472,8 @@ NIST, ISO, SOC 2, NIS2, DORA and ATT&CK mappings.
 ISO, SOC 2, NIS2 and DORA mappings and claim no CIS or SCuBA control. All three SharePoint rules use the
 `sharepoint` namespace, so they need the `sharepoint_access` collector to read `pass`; a run that read
 the settings only through `onedrive_posture` still raises them but cannot clear them. Microsoft Graph
-returns the sharing capability and the domain restriction mode but not the default link type or the
-anonymous-link settings, so on a Graph-only run `sharepoint.default_link_type_broad` reads
+returns the sharing capability and the domain restriction mode but not OneDrive's own capability, the default link
+type or the anonymous-link settings, which the opt-in `sharepoint_admin` collector reads, so on a Graph-only run `sharepoint.default_link_type_broad` reads
 `not_assessed` (`sharing_setting_not_read:default_sharing_link_type`) and CIS `7.2.7` and SCuBA
 `MS.SHAREPOINT.2.1v1` read `not_assessed` too, instead of passing on a setting nobody read.
 
@@ -614,8 +630,9 @@ confidence and `evidence_limits` for every row.
   `auditex.google_workspace.findings`; their requirements for a rule that ran clean come from
   `_cyber_essentials_confidence`, and each has a collector in `baselines._GOOGLE_RULE_COLLECTORS`, so a clean
   Google rule appears as evaluated (`pass`) and the row reads `partial_requirement_no_gap_found`. A Google rule
-  is not evaluated when its collector did not complete, the list it reads was cut short (`users_truncated`), the
-  organisation 2-step policy status is not known, or Google returned no usable field for it
+  is not evaluated when its collector did not complete, the list it reads was cut short (`users_truncated`) or
+  held no account (`no_users`), its evidence is one administrator's view (`subject_scoped`), the organisation
+  2-step policy status is not known, or Google returned no usable field for it
   (`evidence_not_returned:<check>`, from `google.evidence_unknown`).
 
 **Caveat.** Auditex output is evidence for a Cyber Essentials assessor. It is not a Cyber Essentials

@@ -852,20 +852,29 @@ def test_the_unassigned_policy_rule_is_fail_closed_in_baselines() -> None:
     assert failing["status"] == "fail"
 
 
-def test_standing_privilege_needs_a_successful_empty_eligibility_read() -> None:
+_PERMANENT_GLOBAL_ADMIN = {
+    "kind": "role_assignment_schedule", "principal_id": "u1", "role_definition_id": "62e90394-69f5-4237-9190-012177145e10",
+    "assignment_type": "Assigned", "expiration_type": "noExpiration",
+}
+
+
+def test_standing_privilege_needs_both_schedule_reads() -> None:
     rule = "identity_governance.standing_privilege_only"
-    base = {"governance_objects": {"records": [{"kind": "role_assignment_schedule"}]}}
+    base = {"governance_objects": {"records": [_PERMANENT_GLOBAL_ADMIN]}}
 
     assert rule in _rule_ids({**base, **_read(*GOVERNANCE_READS)})
     failed = _read(*GOVERNANCE_READS, **{GOVERNANCE_READS[1]: {"collection_status": "failed"}})
     assert rule not in _rule_ids({**base, **failed})
     assert rule not in _rule_ids(base), "no normalization coverage means the read cannot be vouched for"
-    eligible = {"governance_objects": {"records": [{"kind": "role_assignment_schedule"}, {"kind": "role_eligibility_schedule"}]}}
-    assert rule not in _rule_ids({**eligible, **_read(*GOVERNANCE_READS)})
+    eligible = {"governance_objects": {"records": [_PERMANENT_GLOBAL_ADMIN, {"kind": "role_eligibility_schedule"}]}}
+    assert rule in _rule_ids({**eligible, **_read(*GOVERNANCE_READS)}), "one eligible assignment clears nobody else"
 
 
 def test_a_failed_eligibility_read_does_not_open_standing_privilege_end_to_end() -> None:
-    assignments = {"value": [{"id": "a1", "principalId": "u1"}]}
+    assignments = {"value": [{
+        "id": "a1", "principalId": "u1", "roleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "assignmentType": "Assigned", "scheduleInfo": {"expiration": {"type": "noExpiration"}},
+    }]}
 
     def rule_ids(eligibility: dict[str, Any], coverage: list[dict[str, Any]]) -> set[str]:
         snapshot = build_normalized_snapshot(
@@ -905,7 +914,6 @@ class _Fanout:
 @pytest.mark.parametrize(
     ("collector", "endpoint", "fanout"),
     [
-        ("sharepoint_access", "/sites", "sitePermissionsFanout"),
         ("teams", "/groups", "teamChannelsFanout"),
     ],
 )
@@ -966,31 +974,6 @@ def test_the_ten_profile_assignment_fanout_of_intune_depth_is_a_section_gap_not_
         "device_configurations_not_read_in_full",
         "policy_assignments_not_read_in_full",
     }
-
-
-def test_a_site_ownership_rule_is_not_assessed_when_only_ten_sites_were_read() -> None:
-    from azure_tenant_audit.collectors.sharepoint_access import (
-        SharePointAccessCollector,
-    )
-
-    rows = [{"id": f"s-{i}", "displayName": f"S{i}"} for i in range(11)]
-    output = CollectorRunner().run(
-        SharePointAccessCollector(), CollectorRunContext(client=_Fanout({"/sites": rows}), top=None, page_size=100)
-    )
-    diagnostics = build_diagnostics([output.result_row], output.coverage_rows, {}, "global-reader")
-    ledger = build_coverage_ledger(
-        capability_rows=[{"collector": "sharepoint_access", "status": "supported_exact_scope"}],
-        result_rows=[output.result_row],
-        diagnostics=diagnostics,
-    )
-
-    alignment = build_baseline_alignment(
-        [], coverage_ledger=ledger, mappings={"sharepoint.site_orphaned": {"cis_m365_v7": ["T.1"]}}
-    )
-
-    (control,) = alignment["frameworks"]["cis_m365_v7"]["controls"]
-    assert control["rule_statuses"][0]["status"] == "not_assessed"
-    assert control["rule_statuses"][0]["reason"] == "collector_not_complete:sharepoint_access"
 
 
 # ---- an absolute first URL is checked like every next link -------------------------------------------

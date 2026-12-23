@@ -30,7 +30,7 @@ FIELDS = {
     "client_configuration": {"Identity", "AllowEmailIntoChannel"},
     "app_policies": {"Identity", "DefaultCatalogAppsType", "GlobalCatalogAppsType", "PrivateCatalogAppsType"},
     "federation_configuration": {"Identity", "AllowFederatedUsers", "AllowTeamsConsumer",
-                                 "AllowTeamsConsumerInbound", "AllowedDomains"},
+                                 "AllowTeamsConsumerInbound", "AllowedDomains", "CustomizeFederation"},
 }
 
 
@@ -42,8 +42,11 @@ def fixture_rows():
     # Choose allowed origins before selecting section rows; keep each vector_id in PARENTS.
     allowed = {row["vector_id"]: row for row in FIXTURE["vectors"]
                if row["vector_id"].split(":", 1)[0] in {"constructed", "pack-train", "pack-validation", "packlic-train"}}
-    return {section: deepcopy(allowed[vector_id]["sections"][section])
+    rows = {section: deepcopy(allowed[vector_id]["sections"][section])
             for section, (_, vector_id) in PARENTS.items()}
+    # The service also returns the switch that lets user policies replace the organisation-wide list; the vectors predate it.
+    rows["federation_configuration"][0]["CustomizeFederation"] = False
+    return rows
 
 
 def test_skipped_teams_reads_project_as_not_collected(monkeypatch, tmp_path):
@@ -101,7 +104,7 @@ def test_collector_bundle_projects_all_five_sections(monkeypatch, tmp_path):
         assert all(set(row) == FIELDS[section] for row in projection.rule_sections[section])
     # App-only certificate run: the unified app settings are a named skip, read by the rules as ScubaGear's
     # certificate-authentication input (M08-T04, tests/test_teams_app_settings.py).
-    assert projection.rule_sections["tenant_app_settings"] == [{"CertificateBasedAuth": True}]
+    assert projection.rule_sections["tenant_app_settings"] == [{"CertificateBasedAuth": True, "OrgSettingsRead": False}]
     assert "tenant_app_settings" not in result.payload
     assert set(PS_SECTIONS["meeting_policies"][2]) == FIELDS["meeting_policies"]
 

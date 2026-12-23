@@ -412,9 +412,19 @@ def _add_google_selection_args(parser: argparse.ArgumentParser) -> None:
             "A list cut by this limit is recorded as a coverage gap and the run is partial."
         ),
     )
-    parser.add_argument("--page-size", type=int, default=100)
+    parser.add_argument("--page-size", type=_google_page_size, default=100)
     parser.add_argument("--since", default=None)
     parser.add_argument("--until", default=None)
+
+
+def _google_page_size(value: str) -> int:
+    try:
+        size = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number") from exc
+    if size < 1:
+        raise argparse.ArgumentTypeError("page size must be at least 1")
+    return size
 
 
 def _add_google_run_args(parser: argparse.ArgumentParser, *, offline: bool = True) -> None:
@@ -563,7 +573,8 @@ def _build_rules_parser() -> argparse.ArgumentParser:
     inventory.add_argument("--path-prefix", default=None, help="Optional path prefix filter.")
     inventory.add_argument("--platform", default=None, help="Optional platform filter.")
     inventory.add_argument("--product-family", default=None, help="Optional product family filter.")
-    inventory.add_argument("--license-tier", default=None, help="Optional license tier filter.")
+    inventory.add_argument("--license-tier", default=None,
+                           help="Optional license tier filter: rules that name the tier, and rules that apply to every tier.")
     inventory.add_argument("--audit-level", default=None, help="Optional audit level filter.")
     packs = subparsers.add_parser("packs", allow_abbrev=False, help="List rule packs by product area and framework.")
     packs.add_argument("--kind", choices=("area", "framework"), default=None, help="Optional pack kind filter.")
@@ -589,7 +600,7 @@ def _build_setup_guide_parser() -> argparse.ArgumentParser:
     google.add_argument("--subject", default="admin@example.com")
     google.add_argument("--service-account-key", default="/path/to/service-account.json")
     google.add_argument("--oauth-client", default="/path/to/oauth-client.json")
-    google.add_argument("--token-cache", default=".secrets/google-token.json")
+    google.add_argument("--token-cache", default=None)
     google.add_argument("--format", choices=("json", "md"), default="md")
     google.add_argument("--output", default=None)
 
@@ -1258,7 +1269,7 @@ def main(argv: list[str] | None = None) -> int:
                 subject=getattr(args, "subject", "admin@example.com"),
                 service_account_key=getattr(args, "service_account_key", "/path/to/service-account.json"),
                 oauth_client=getattr(args, "oauth_client", "/path/to/oauth-client.json"),
-                token_cache=getattr(args, "token_cache", ".secrets/google-token.json"),
+                token_cache=getattr(args, "token_cache", None),
                 auditor_profile=getattr(args, "auditor_profile", "global-reader"),
                 plane=getattr(args, "plane", "full"),
                 config_path=getattr(args, "config", "configs/collector-definitions.json"),
@@ -1345,10 +1356,14 @@ def main(argv: list[str] | None = None) -> int:
                 filters["license_tier"] = args.license_tier
             if args.audit_level is not None:
                 filters["audit_level"] = args.audit_level
-            rows = sorted(
-                list_rule_inventory(**filters),
-                key=lambda item: item.get("name", ""),
-            )
+            try:
+                rows = sorted(
+                    list_rule_inventory(**filters),
+                    key=lambda item: item.get("name", ""),
+                )
+            except ValueError as exc:
+                print(f"auditex rules inventory: {exc}", file=sys.stderr)
+                return 2
             print(json.dumps({"count": len(rows), "rules": rows}, indent=2))
             return 0
         if args.rules_command == "packs":
@@ -1373,6 +1388,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(json.dumps(result, indent=2))
         _announce_blocked("compare", result.get("baseline_diff"))
+        pairs = result.get("adjacent_diffs") or []
+        for position, pair in enumerate(pairs if len(pairs) > 1 else [], start=1):
+            if isinstance(pair, dict) and pair.get("status") == "blocked":
+                print(f"auditex compare: runs {position} and {position + 1} in time order were not compared: "
+                      f"{pair.get('reason') or 'no reason recorded'}.", file=sys.stderr)
         return 0
     if argv[0] == "report":
         parser = _build_report_parser()
@@ -1531,8 +1551,9 @@ def main(argv: list[str] | None = None) -> int:
         args = parse_guarded(parser, argv[1:])
         if args.notify_command != "send":
             return 2
-        print(json.dumps(send_notification(run_dir=args.run_dir, sink=args.sink, dry_run=not args.execute), indent=2))
-        return 0
+        result = send_notification(run_dir=args.run_dir, sink=args.sink, dry_run=not args.execute)
+        print(json.dumps(result, indent=2))
+        return 0 if not args.execute or result["status"] in {"sent", "commented", "deduped"} else 1
     if argv[0] == "auth":
         print(AUTH_REMOVED_MESSAGE, file=sys.stderr)
         return 2

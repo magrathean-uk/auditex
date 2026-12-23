@@ -297,15 +297,16 @@ def _sites(*records):
     return _sections([_p(unit, 'sites_service_status', {'serviceState': state}) for unit, state in records])
 
 
-def test_sites_reads_explicit_sub_unit_states_without_a_root_record():
-    assert _answer(SITES, _sites(('ou:a', 'DISABLED'))) == ('met', 'no_unit_violates')
+def test_sites_without_a_root_record_is_never_met():
+    assert _answer(SITES, _sites(('ou:a', 'DISABLED'))) == ('not_assessed', 'setting_absent')
+    assert _answer(SITES, _sites(('ou:root', 'DISABLED'), ('ou:a', 'DISABLED'))) == ('met', 'no_unit_violates')
     assert _answer(SITES, _sites(('ou:a', 'ENABLED'))) == ('not_met', 'unit_violates')
     assert _answer(SITES, _sites()) == ('not_assessed', 'setting_absent')
 
 
 def test_sites_folds_the_explicit_state_like_the_pinned_helper():
     assert _answer(SITES, _sites(('ou:root', 'DISABLED'), ('ou:a', 'enabled'))) == ('not_met', 'unit_violates')
-    assert _answer(SITES, _sites(('ou:a', 'disabled'))) == ('met', 'no_unit_violates')
+    assert _answer(SITES, _sites(('ou:root', 'disabled'))) == ('met', 'no_unit_violates')
     assert _answer(SITES, _sites(('ou:root', 'DISABLED'), ('ou:a', 'maybe'))) == (
         'not_assessed', 'setting_value_unusable')
 

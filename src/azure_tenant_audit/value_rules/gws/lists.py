@@ -14,8 +14,11 @@ domain_entry_count}``, so the rule works on list ids and counts and never sees a
 - ``ServiceToScopeMapping`` (SG:scubagoggles/rego/Commoncontrols.rego:1345-1364), the high-risk scope groups (:1411)
   and the 30 system alert rule names with their default states (SG:scubagoggles/parsers/system_rules_parser.py:16-114)
   are pinned in the row params with their cites, never in code.
-- CC.10.1 follows D6 and CC.10.2 D2: no ``api_controls_google_services`` in any unit is unknown. An unreadable or
-  unrecognised service entry blocks both answers for 10.1 and a met for 10.2.
+- CC.10.1 follows D6 and CC.10.2 D2: no ``api_controls_google_services`` in any unit is unknown, and neither answers
+  met without the top unit's own list. An unreadable or unrecognised service entry blocks both answers for 10.1 and a
+  met for 10.2.
+- CC.10.1 judges each list on its own (D27): the top unit's and every OU's or group's own list must cover every pinned
+  service, because a list set on an OU or group applies there only. ScubaGoggles pools the lists of all units.
 - A unit with the service on that holds no section of its own is judged by the section of the nearest parent OU that
   holds one, else the top unit's, with that unit's rule states, even when the service is off there (review B1).
 - Unknown is not safe (design 8.4): a malformed, blank, wrong-typed, inconsistent or unrecognised value (a missing or
@@ -280,18 +283,18 @@ def _address(item: Any) -> bool:
     return True
 
 
-def _api_scopes(units: Units, params: dict) -> tuple[bool, bool, set[str]]:
-    """Whether any unit holds ``api_controls_google_services``, whether any of it is unreadable or outside the pinned
-    mapping, and every pinned scope group read (``EnabledScopes``, every OU and group). A scope group outside the
-    mapping may be another spelling of a pinned one, so it is unusable (review B4)."""
+def _api_scopes(units: Units, params: dict) -> tuple[bool, dict[str, set[str]]]:
+    """Whether any ``api_controls_google_services`` is unreadable or outside the pinned mapping, and the pinned scope
+    groups read in each OU and group that holds the section. A scope group outside the mapping may be another spelling
+    of a pinned one, so it is unusable (review B4)."""
     known = {scope for service in params["values"] for scope in service["scopes"]}
-    present = unusable = False
-    scopes: set[str] = set()
+    unusable = False
+    scopes: dict[str, set[str]] = {}
     for unit in sorted(units.values):
         value = units.values[unit].get("api_controls_google_services", MISSING)
         if value is MISSING:
             continue
-        present = True
+        scopes[unit] = set()
         services = value.get("services") if isinstance(value, dict) else None
         if not isinstance(services, list):
             unusable = True
@@ -299,34 +302,33 @@ def _api_scopes(units: Units, params: dict) -> tuple[bool, bool, set[str]]:
         for service in services:
             group = service.get("scopesGroup") if isinstance(service, dict) else None
             if isinstance(group, str) and group in known:
-                scopes.add(group)
+                scopes[unit].add(group)
             else:
                 unusable = True
-    return present, unusable, scopes
+    return unusable, scopes
 
 
 def _restricted(units: Units, params: dict) -> str:
-    """CC.10.1: every pinned service has one of its scope groups restricted somewhere (Commoncontrols.rego:1366-1379).
-    An unreadable or unrecognised entry answers neither met nor not_met (review B4); D6 for an absent section."""
-    present, unusable, scopes = _api_scopes(units, params)
-    if not present:
-        return "setting_absent"
+    """CC.10.1: every pinned service has one of its scope groups restricted (Commoncontrols.rego:1366-1379) in the top
+    unit's list and in every list an OU or group holds of its own (D27). An unreadable or unrecognised entry answers
+    neither met nor not_met (review B4); D6 for an absent section, and no met without the top unit's list."""
+    unusable, scopes = _api_scopes(units, params)
     if unusable:
         return "setting_value_unusable"
-    if all(set(service["scopes"]) & scopes for service in params["values"]):
-        return "no_unit_violates"
-    return "unit_violates"
+    if any(not set(service["scopes"]) & held for held in scopes.values() for service in params["values"]):
+        return "unit_violates"
+    return "no_unit_violates" if units.top in scopes else "setting_absent"
 
 
 def _high_risk(units: Units, params: dict) -> str:
     """CC.10.2: no unit restricts a service to its high-risk scope group only (Commoncontrols.rego:1411-1418); D2. A
     scope group outside the pinned mapping may be a high-risk one under another spelling, so it is unknown."""
-    present, unusable, scopes = _api_scopes(units, params)
-    if scopes & set(params["scopes"]):
+    unusable, scopes = _api_scopes(units, params)
+    if set().union(*scopes.values()) & set(params["scopes"]):
         return "unit_violates"
     if unusable:
         return "setting_value_unusable"
-    return "no_unit_violates" if present else "setting_absent"
+    return "no_unit_violates" if units.top in scopes else "setting_absent"
 
 
 def _system_alerts(units: Units, params: dict) -> str:

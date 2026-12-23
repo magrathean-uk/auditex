@@ -38,7 +38,7 @@ class TeamsPolicyCollector(Collector):
     command_collectors = [
         (
             "tenantFederationConfiguration",
-            "Get-CsTenantFederationConfiguration | Select-Object Identity,AllowFederatedUsers,AllowTeamsConsumer,AllowTeamsConsumerInbound,AllowPublicUsers,AllowedDomains,BlockedDomains",
+            "Get-CsTenantFederationConfiguration | Select-Object Identity,AllowFederatedUsers,AllowTeamsConsumer,AllowTeamsConsumerInbound,AllowPublicUsers,AllowedDomains,BlockedDomains,CustomizeFederation",
         ),
         (
             "messagingPolicies",

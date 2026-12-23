@@ -6,10 +6,11 @@ import math
 import os
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from contextvars import ContextVar
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -21,20 +22,34 @@ from . import (
     os_lifecycle,
 )
 from .attack_graph import (
+    _FIRST_PARTY_TENANTS as _MICROSOFT_TENANTS,
+)
+from .attack_graph import (
     TIER0_GRAPH_PERMISSIONS,
     TIER0_ROLE_TEMPLATES,
     analyze_attack_graph,
+    route_rule_id,
 )
 from .autopilot import build_board_report_sections, completed_collector_count
 from .baselines import (
+    BROAD_GUEST_INVITE_SETTINGS,
     SECURE_SCORE_LOW_THRESHOLD_PERCENT,
+    application_permission_name,
     build_baseline_alignment,
     global_admin_group_without_members,
     intune_assignments_are_a_sample,
+    is_application_permission,
     latest_secure_score,
+    standing_privileged_assignments,
 )
 from .break_glass import SECTION as _BREAK_GLASS_SECTION
 from .distinct_records import rows_by_id
+from .dns_lookup import (
+    DNS_RECORD_SECTIONS,
+    applied_dmarc_policy,
+    dmarc_policy_valid,
+    unresolved_sections,
+)
 from .effective_admins import (
     ROUTE_DIRECT as _ADMIN_ROUTE_DIRECT,
 )
@@ -56,6 +71,7 @@ from .effective_admins import (
 from .effective_admins import (
     SUMMARY_KIND as _ADMIN_SUMMARY_KIND,
 )
+from .exposure_lookup import NOT_LOOKED_UP, mta_sts_policy_answered
 from .identity_controls import SECTION as _IDENTITY_CONTROL_SECTION
 from .resources import resolve_resource_path
 from .waivers import apply_waivers, load_waivers
@@ -991,11 +1007,13 @@ def _build_cross_tenant_partner_findings(item: dict[str, Any]) -> list[dict[str,
         return []
     findings: list[dict[str, Any]] = []
     evidence_refs = _normalized_evidence_refs("cross_tenant_partner_objects", item, "cross_tenant_access")
-    direct_inbound_allowed = str(item.get("b2b_direct_connect_inbound_access") or "").lower() == "allowed"
+    # A setting for some users or applications still lets some partner users in.
+    direct_inbound = str(item.get("b2b_direct_connect_inbound_access") or "").lower()
+    direct_inbound_allowed = direct_inbound in {"allowed", "scoped"}
     # Normalisation resolves inherited values from the default policy. A trust flag still None was not read,
-    # and a partner inheriting both values only repeats the default policy, whose own rule reports it.
+    # and a partner inheriting both values only repeats the default policy, whose own rule reports open access.
     inherited = set(item.get("inherited_from_default") or [])
-    inherits_both = {"b2b_direct_connect_inbound_access", "inbound_trust_mfa_accepted"} <= inherited
+    inherits_both = direct_inbound == "allowed" and {"b2b_direct_connect_inbound_access", "inbound_trust_mfa_accepted"} <= inherited
 
     if direct_inbound_allowed and item.get("inbound_trust_mfa_accepted") is False and not inherits_both:
         findings.append(
@@ -1242,6 +1260,9 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
         ]
         unregistered = _by_record_key(row for row in candidates if row.get("is_mfa_registered") is False)
         if not unregistered:
+            continue
+        # A disabled account cannot sign in: identity.global_admin_disabled reports it.
+        if user_rows and all(row.get("enabled") is False for row in user_rows):
             continue
         registration = unregistered[0]
         affected = (
@@ -1683,6 +1704,22 @@ def _unresolved_note(verdict: dict[str, Any]) -> str:
     )
 
 
+# Why a narrower reading of administrator MFA is unknown, as the end of "a policy the answer depends on ...".
+_UNDECIDED_CAUSES = {
+    "administrator_exclusion_unresolved": (
+        "excludes a group whose members were not read, or a user or guest type that may be an administrator"
+    ),
+    "authentication_strength_unverified": "uses an authentication strength that could not be checked",
+}
+
+
+def _undecided_cause(reasons: Collection[str], conditions: Collection[str]) -> str:
+    causes = [text for reason, text in _UNDECIDED_CAUSES.items() if reason in reasons]
+    if conditions:
+        causes.append(f"carries conditions that Auditex does not evaluate ({', '.join(conditions)})")
+    return "; ".join(causes) or "could not be evaluated in full"
+
+
 def _append_note(metadata: dict[str, Any], note: str) -> None:
     if note:
         metadata["description"] = f"{metadata.get('description') or ''}{note}".strip()
@@ -1984,11 +2021,11 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
         unknown_fields = [field for field in fields if admin_mfa.get(field) == "unknown"]
         if not unknown_fields:
             continue
+        details = [reason for field in unknown_fields for reason in (admin_mfa.get("undecided_reasons") or {}).get(field) or []]
         metadata = _metadata_for("ca.enforcement_unverified")
         metadata["description"] = (
             f"MFA is required of administrators, but Auditex could not establish whether {claim}: a policy the answer "
-            "depends on excludes a group whose members were not read, or uses an authentication strength that could not "
-            "be checked."
+            f"depends on {_undecided_cause(details, admin_mfa.get('undecided_conditions') or [])}."
         )
         findings.append(
             _finalize_finding(
@@ -2002,7 +2039,10 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                     "collector": "conditional_access",
                     "affected_objects": ["Administrator MFA enforcement"],
                     "evidence": admin_mfa,
-                    "returned_value": {"verdict": "unknown", "reasons": [f"{field}_unknown" for field in unknown_fields]},
+                    "returned_value": {
+                        "verdict": "unknown",
+                        "reasons": [*(f"{field}_unknown" for field in unknown_fields), *sorted(set(details))],
+                    },
                     "evidence_refs": _verdict_ref("administrator_mfa", "conditional_access"),
                     **metadata,
                 }
@@ -2630,12 +2670,14 @@ def _build_inbox_rule_findings(item: dict[str, Any]) -> list[dict[str, Any]]:
         )
 
     if item.get("hide_from_user"):
+        # Filing away one newsletter or supplier is ordinary use; hiding a security sender, or any sender, is not.
+        ordinary = item.get("limited_to_named_senders") is True and item.get("suppresses_security_sender") is not True
         findings.append(
             _finalize_finding(
                 {
                     "id": f"mailbox_forwarding:{user_id}:{rule_id}:hide_from_user",
                     "rule_id": "mailbox_forwarding.hide_from_user",
-                    "severity": "high",
+                    "severity": "medium" if ordinary else "high",
                     "category": "mail_flow",
                     "title": "Inbox rule hides messages from the user",
                     "status": "open",
@@ -2731,12 +2773,7 @@ def _external_recipients(values: Any, accepted_domains: set[str]) -> list[str]:
 
 
 def _attack_path_rule_id(path: dict[str, Any]) -> str:
-    edges = {str(hop.get("edge")) for hop in path.get("hops") or [] if isinstance(hop, dict)}
-    if "owns" in edges:
-        return "attack_path.app_owner_to_tier0"
-    if path.get("foothold") == "no_mfa":
-        return "attack_path.no_mfa_to_tier0"
-    return "attack_path.privilege_escalation"
+    return route_rule_id(path.get("foothold"), (hop.get("edge") for hop in path.get("hops") or [] if isinstance(hop, dict)))
 
 
 def _build_attack_path_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2937,8 +2974,8 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
 
     Each rule reads the settings it names and stays silent when a setting was not read: Microsoft Graph
     returns the sharing capability and the domain restriction, while the default link type and the
-    anonymous-link settings arrive only when the settings payload carries them (an export from the
-    SharePoint Online Management Shell). Baseline alignment reads an unread setting as not assessed.
+    anonymous-link settings arrive only from the opt-in SharePoint admin read or an export from the
+    SharePoint Online Management Shell. Baseline alignment reads an unread setting as not assessed.
     """
     settings = external_sharing.tenant_settings(normalized_snapshot)
     if not settings["read"]:
@@ -3575,6 +3612,129 @@ def _build_exchange_protection_findings(normalized_snapshot: dict[str, Any]) -> 
     return findings
 
 
+# Permissions that reach the directory, mail, sites or files of the whole tenant, on whichever resource they are granted.
+_RISKY_PERMISSIONS = frozenset(
+    {
+        "Directory.Read.All",
+        "RoleManagement.Read.Directory",
+        "Mail.Read",
+        "Mail.ReadWrite",
+        "Mail.Send",
+        "Sites.Read.All",
+        "Sites.ReadWrite.All",
+        "Sites.FullControl.All",
+        "Directory.ReadWrite.All",
+        "RoleManagement.ReadWrite.Directory",
+        "AppRoleAssignment.ReadWrite.All",
+        "Application.ReadWrite.All",
+        "User.ReadWrite.All",
+        "Group.ReadWrite.All",
+        "Policy.ReadWrite.ConditionalAccess",
+        "UserAuthenticationMethod.ReadWrite.All",
+        "Files.ReadWrite.All",
+        "full_access_as_app",
+        "AuditLog.Read.All",
+        "eDiscovery.Read.All",
+        "Exchange.ManageAsApp",
+    }
+    | breach.consent.EXTRA_HIGH_SCOPES
+    | TIER0_GRAPH_PERMISSIONS.keys()
+)
+_RISKY_PERMISSIONS_FOLDED = frozenset(name.casefold() for name in _RISKY_PERMISSIONS)
+# A delegated grant of these reaches only what its user can open; an application permission reaches every file and site.
+_RISKY_APPLICATION_PERMISSIONS = frozenset({"Files.Read.All", "Sites.Manage.All"})
+
+
+@lru_cache(maxsize=1)
+def _rated_permissions() -> dict[str, frozenset[str]]:
+    """Resource application id -> the permission names the shipped classification rates High or Critical there."""
+    path = resolve_resource_path(breach.consent.RISKY_PERMISSIONS_PATH)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return {
+        app_id.lower(): frozenset(
+            permission["Name"].casefold()
+            for permission in payload["permissions"][resource]["Delegated"].values()
+            if permission["RiskLevel"] in breach.consent.HIGH_RISK_LEVELS
+        )
+        for app_id, resource in payload["resources"].items()
+    }
+
+
+def _is_risky_permission(name: str, resource_app_id: str | None) -> bool:
+    """Whether a permission is risky on its resource.
+
+    A rated name counts only on the resource it is rated for: ``user_impersonation`` is Critical for Dataverse and the
+    default scope of many in-house APIs. When the resource is not known, every rated name counts.
+    """
+    folded = name.casefold()
+    if folded in _RISKY_PERMISSIONS_FOLDED:
+        return True
+    rated = _rated_permissions()
+    if resource_app_id is None:
+        return any(folded in names for names in rated.values())
+    return folded in rated.get(resource_app_id, frozenset())
+
+
+def _build_application_permission_findings(
+    normalized_snapshot: dict[str, Any], resource_app_ids: dict[str, str]
+) -> list[dict[str, Any]]:
+    """One finding per application that holds high-privilege application permissions (app roles), which need no user.
+
+    Microsoft's own principals are left out: Microsoft grants them, and the tenant does not manage them.
+    """
+    owner_tenants = {
+        str(item.get("id")): str(item["app_owner_organization_id"]).lower()
+        for item in _section_records(normalized_snapshot, "service_principals")
+        if item.get("app_owner_organization_id")
+    }
+    held: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for item in _section_records(normalized_snapshot, "application_consents"):
+        principal_id = str(item.get("principal_id") or "")
+        if not principal_id or not is_application_permission(item):
+            continue
+        name = application_permission_name(item)
+        if name and (
+            name in _RISKY_APPLICATION_PERMISSIONS
+            or _is_risky_permission(name, resource_app_ids.get(str(item.get("resource_id"))))
+        ):
+            held.setdefault(principal_id, {}).setdefault(name, []).append(item)
+    findings: list[dict[str, Any]] = []
+    for principal_id, permissions in held.items():
+        if owner_tenants.get(principal_id) in _MICROSOFT_TENANTS:
+            continue
+        names = sorted(permissions)
+        rows = [row for name in names for row in permissions[name]]
+        metadata = _metadata_for("app_consent.high_privilege")
+        metadata["description"] = (
+            "An application holds application permissions that reach the directory, mail, sites or files of the whole "
+            f"tenant without a signed-in user: {', '.join(names)}."
+        )
+        findings.append(
+            _finalize_finding(
+                {
+                    "id": f"app_consent:{principal_id}:application_permissions",
+                    "severity": "high",
+                    "category": "application",
+                    "title": "Application holds high-privilege application permissions",
+                    "status": "open",
+                    "collector": "app_consent",
+                    "affected_objects": [rows[0].get("principal_display_name") or principal_id],
+                    "evidence": {"principal_id": principal_id, "grants": rows[:_AGGREGATE_REF_LIMIT]},
+                    "rule_id": "app_consent.high_privilege",
+                    "returned_value": names,
+                    "recommendations": {"high_risk_application_permissions": names},
+                    "evidence_refs": [
+                        ref
+                        for row in rows[:_AGGREGATE_REF_LIMIT]
+                        for ref in _normalized_evidence_refs("application_consents", row, "app_consent")
+                    ],
+                    **metadata,
+                }
+            )
+        )
+    return findings
+
+
 def _normalized_findings(
     normalized_snapshot: dict[str, Any],
     *,
@@ -3679,34 +3839,18 @@ def _normalized_findings(
     findings.extend(_build_onedrive_sharing_findings(normalized_snapshot))
     findings.extend(_build_sharepoint_tenant_sharing_findings(normalized_snapshot))
 
-    risky_scopes = {
-        "Directory.Read.All",
-        "RoleManagement.Read.Directory",
-        "Mail.Read",
-        "Mail.ReadWrite",
-        "Mail.Send",
-        "Sites.Read.All",
-        "Sites.ReadWrite.All",
-        "Sites.FullControl.All",
-        "Directory.ReadWrite.All",
-        "RoleManagement.ReadWrite.Directory",
-        "AppRoleAssignment.ReadWrite.All",
-        "Application.ReadWrite.All",
-        "User.ReadWrite.All",
-        "Group.ReadWrite.All",
-        "Policy.ReadWrite.ConditionalAccess",
-        "UserAuthenticationMethod.ReadWrite.All",
-        "Files.ReadWrite.All",
-        "full_access_as_app",
-        "AuditLog.Read.All",
-        "eDiscovery.Read.All",
-        "Exchange.ManageAsApp",
+    resource_app_ids = {
+        str(item.get("id")): str(item["app_id"]).lower()
+        for item in _section_records(normalized_snapshot, "service_principals")
+        if item.get("app_id")
     }
     for item in ((normalized_snapshot.get("application_consents") or {}).get("records") or []):
         if item.get("source_name") not in (None, "oauth2PermissionGrants"):
             continue
-        scope_tokens = {str(token) for token in str(item.get("scope") or "").split() if token}
-        high_risk = sorted(scope_tokens & risky_scopes)
+        resource_app_id = resource_app_ids.get(str(item.get("resource_id")))
+        high_risk = sorted(
+            {token for token in str(item.get("scope") or "").split() if _is_risky_permission(token, resource_app_id)}
+        )
         owner_count = item.get("owner_count")
         # owner_count None means the owners were never read: only a read, empty owner list is weak ownership.
         if not high_risk and (owner_count is None or int(owner_count) > 0):
@@ -3733,6 +3877,7 @@ def _normalized_findings(
             }
             )
         )
+    findings.extend(_build_application_permission_findings(normalized_snapshot, resource_app_ids))
 
     exchange_records = ((normalized_snapshot.get("exchange_policy_objects") or {}).get("records") or [])
     for item in exchange_records:
@@ -3798,6 +3943,7 @@ def _normalized_findings(
             *_external_recipients(item.get("redirect_message_to"), accepted_exchange_domains),
             *_external_recipients(item.get("blind_copy_to"), accepted_exchange_domains),
             *_external_recipients(item.get("copy_to"), accepted_exchange_domains),
+            *_external_recipients(item.get("add_to_recipients"), accepted_exchange_domains),
         ]
         external_targets = list(dict.fromkeys(external_targets))
         if not external_targets:
@@ -3849,11 +3995,10 @@ def _normalized_findings(
         )
 
     external_identity_records = ((normalized_snapshot.get("external_identity_objects") or {}).get("records") or [])
-    broad_guest_invite_settings = {"everyone", "everyoneAndGuestInviters"}
     for item in external_identity_records:
         if item.get("source_name") != "authorizationPolicy":
             continue
-        if item.get("allow_invites_from") not in broad_guest_invite_settings:
+        if str(item.get("allow_invites_from") or "").lower() not in BROAD_GUEST_INVITE_SETTINGS:
             continue
         findings.append(
             _finalize_finding(
@@ -3916,12 +4061,13 @@ def _normalized_findings(
         domain = str(item.get("domain") or item.get("id") or "")
         if not domain:
             continue
-        if item.get("resolver_error"):
-            # The resolver did not answer for this domain (SERVFAIL, REFUSED, timeout), so nothing it published is known:
-            # no record is called missing. Baseline alignment reads the rules not_assessed with reason resolver_error.
+        # A section the resolver did not answer for (SERVFAIL, REFUSED, timeout) is unknown: no record in it is called
+        # missing, and baseline alignment reads its rules not_assessed with reason resolver_error.
+        unresolved = unresolved_sections(item)
+        if len(unresolved) == len(DNS_RECORD_SECTIONS):
             continue
         evidence_refs = _normalized_evidence_refs("dns_posture_objects", item, "dns_posture")
-        if not item.get("spf_present"):
+        if "spf" not in unresolved and not item.get("spf_present"):
             findings.append(
                 _finalize_finding(
                     {
@@ -3939,7 +4085,7 @@ def _normalized_findings(
                     }
                 )
             )
-        elif item.get("spf_all_qualifier") in weak_spf_qualifiers:
+        elif item.get("spf_all_qualifier") in weak_spf_qualifiers or item.get("spf_all_missing") is True:
             findings.append(
                 _finalize_finding(
                     {
@@ -3953,11 +4099,12 @@ def _normalized_findings(
                         "affected_objects": [domain],
                         "evidence": item,
                         "evidence_refs": evidence_refs,
-                        "returned_value": item.get("spf_all_qualifier"),
+                        "returned_value": "absent" if item.get("spf_all_missing") is True else item.get("spf_all_qualifier"),
                         **_metadata_for("dns_posture.spf_passthrough"),
                     }
                 )
             )
+        applied_policy = applied_dmarc_policy(item)
         if item.get("dmarc_multiple_records"):
             # RFC 7489 6.6.3: more than one DMARC record means no policy applies. The fix is to remove the
             # duplicates, not to publish a record, so this is its own rule rather than dmarc_missing.
@@ -3997,7 +4144,46 @@ def _normalized_findings(
                     }
                 )
             )
-        elif str(item.get("dmarc_policy") or "").lower() == "none":
+        elif item.get("dmarc_present") is True and dmarc_policy_valid(item) is False:
+            # RFC 7489 6.6.3: receivers enforce nothing for a record without a valid p=, a misspelt one included.
+            findings.append(
+                _finalize_finding(
+                    {
+                        "id": f"dns_posture:{domain}:dmarc_policy_invalid",
+                        "rule_id": "dns_posture.dmarc_policy_invalid",
+                        "severity": "high",
+                        "category": "mail_flow",
+                        "title": "DMARC record has no valid policy",
+                        "status": "open",
+                        "collector": "dns_posture",
+                        "affected_objects": [domain],
+                        "evidence": item,
+                        "evidence_refs": evidence_refs,
+                        "returned_value": item.get("dmarc_policy") or "absent",
+                        **_metadata_for("dns_posture.dmarc_policy_invalid"),
+                    }
+                )
+            )
+        elif applied_policy == "quarantine":
+            findings.append(
+                _finalize_finding(
+                    {
+                        "id": f"dns_posture:{domain}:dmarc_not_reject",
+                        "rule_id": "dns_posture.dmarc_not_reject",
+                        "severity": "low",
+                        "category": "mail_flow",
+                        "title": "DMARC policy is quarantine, not reject",
+                        "status": "open",
+                        "collector": "dns_posture",
+                        "affected_objects": [domain],
+                        "evidence": item,
+                        "evidence_refs": evidence_refs,
+                        "returned_value": applied_policy,
+                        **_metadata_for("dns_posture.dmarc_not_reject"),
+                    }
+                )
+            )
+        elif applied_policy == "none":
             findings.append(
                 _finalize_finding(
                     {
@@ -4011,12 +4197,12 @@ def _normalized_findings(
                         "affected_objects": [domain],
                         "evidence": item,
                         "evidence_refs": evidence_refs,
-                        "returned_value": item.get("dmarc_policy"),
+                        "returned_value": applied_policy,
                         **_metadata_for("dns_posture.dmarc_monitor_only"),
                     }
                 )
             )
-        if not item.get("dkim_selectors_present"):
+        if "dkim" not in unresolved and not item.get("dkim_selectors_present"):
             findings.append(
                 _finalize_finding(
                     {
@@ -4057,10 +4243,9 @@ def _normalized_findings(
         # Partial enforcement from a readable percentage below 100, whatever the companion flag says: the flag alone
         # neither proves nor disproves it.
         if item.get("dmarc_present") is True and type(pct) is int and 0 <= pct < 100:
-            policy = str(item.get("dmarc_policy") or "").lower()
             # ``p=none`` already captured by dmarc_monitor_only — only flag partial
             # enforcement when the policy is meant to enforce.
-            if policy in {"quarantine", "reject"}:
+            if applied_policy in {"quarantine", "reject"}:
                 findings.append(
                     _finalize_finding(
                         {
@@ -4095,6 +4280,24 @@ def _normalized_findings(
                         "evidence_refs": evidence_refs,
                         "returned_value": item.get("dmarc_aggregate_invalid"),
                         **_metadata_for("dns_posture.dmarc_rua_invalid"),
+                    }
+                )
+            )
+        if item.get("dmarc_present") is True and item.get("dmarc_rua_count") == 0:
+            findings.append(
+                _finalize_finding(
+                    {
+                        "id": f"dns_posture:{domain}:dmarc_rua_missing",
+                        "rule_id": "dns_posture.dmarc_rua_missing",
+                        "severity": "low",
+                        "category": "mail_flow",
+                        "title": "DMARC record names no aggregate report address",
+                        "status": "open",
+                        "collector": "dns_posture",
+                        "affected_objects": [domain],
+                        "evidence": item,
+                        "evidence_refs": evidence_refs,
+                        **_metadata_for("dns_posture.dmarc_rua_missing"),
                     }
                 )
             )
@@ -4138,7 +4341,9 @@ def _normalized_findings(
                     "evidence": item,
                     "returned_value": {
                         "authentication_type": item.get("authentication_type"),
-                        "tenant_id_public": bool(item.get("tenant_id")),
+                        "tenant_id_public": (
+                            None if item.get("discovery_status") == NOT_LOOKED_UP else bool(item.get("tenant_id"))
+                        ),
                     },
                     "evidence_refs": _normalized_evidence_refs("public_footprint_objects", item, "dns_posture"),
                     **_metadata_for("exposure.federated_domain_metadata_public"),
@@ -4196,11 +4401,24 @@ def _normalized_findings(
     governance_records = ((normalized_snapshot.get("governance_objects") or {}).get("records") or [])
     assignment_count = sum(1 for item in governance_records if item.get("kind") == "role_assignment_schedule")
     eligibility_count = sum(1 for item in governance_records if item.get("kind") == "role_eligibility_schedule")
-    # Standing privilege is only a finding when the eligibility read itself succeeded and was empty;
-    # a failed or gated eligibility read says nothing about what is eligible.
+    # A tenant whose eligibility read failed or was refused may not have Privileged Identity Management at all.
     eligibility_read = _read_in_full(_normalization_report(normalized_snapshot, "identity_governance.roleEligibilitySchedules"))
     assignment_read = _read_in_full(_normalization_report(normalized_snapshot, "identity_governance.roleAssignmentSchedules"))
-    if assignment_count and not eligibility_count and eligibility_read and assignment_read:
+    permanent, _undecided = standing_privileged_assignments(normalized_snapshot)
+    if permanent and eligibility_read and assignment_read:
+        names = {
+            str(item.get("id") or "").lower(): item.get("principal_name") or item.get("display_name")
+            for section in ("groups", "users")
+            for item in _section_records(normalized_snapshot, section)
+        }
+        holders = [
+            {
+                "role": role,
+                "principal_id": item["principal_id"],
+                "principal": names.get(str(item["principal_id"]).lower()) or item["principal_id"],
+            }
+            for role, item in permanent
+        ]
         findings.append(
             _finalize_finding(
                 {
@@ -4208,21 +4426,20 @@ def _normalized_findings(
                 "rule_id": "identity_governance.standing_privilege_only",
                 "severity": "medium",
                 "category": "governance",
-                "title": "Privileged standing assignments observed without eligibility schedules",
+                "title": "Privileged roles are assigned permanently",
                 "status": "open",
                 "collector": "identity_governance",
-                "affected_objects": ["role_assignment_schedules"],
+                "affected_objects": list(dict.fromkeys(holder["principal"] for holder in holders)),
+                "returned_value": {"permanent_assignment_count": len(holders), "permanent_assignments": holders},
                 "recommendations": {
                     "role_assignment_schedule_count": assignment_count,
                     "role_eligibility_schedule_count": eligibility_count,
                 },
-                # The standing assignments themselves, and the read that found no eligibility schedule.
+                # The permanent assignments themselves, and the read of the eligibility schedules.
                 "evidence_refs": [
                     *(
                         ref
-                        for item in [
-                            record for record in governance_records if record.get("kind") == "role_assignment_schedule"
-                        ][:_AGGREGATE_REF_LIMIT]
+                        for _role, item in permanent[:_AGGREGATE_REF_LIMIT]
                         for ref in _normalized_evidence_refs("governance_objects", item, "identity_governance")
                     ),
                     *_normalized_evidence_refs(
@@ -4363,11 +4580,11 @@ def _build_transport_security_findings(
 ) -> list[dict[str, Any]]:
     """MTA-STS (RFC 8461) and TLS-RPT (RFC 8460) findings for one custom domain.
 
-    Fires only on evidence that was collected: a resolver error, a bundle without
-    TLS-RPT data, or an MTA-STS policy that was never fetched never yields a finding.
+    Fires only on evidence that was collected: a section the resolver did not answer for,
+    a bundle without TLS-RPT data, or an MTA-STS policy that was never read never yields a
+    finding. A published record that senders ignore because it is not valid is reported by
+    the rule for a missing one.
     """
-    if item.get("resolver_error"):
-        return []
     rows: list[dict[str, Any]] = []
 
     def _add(spec: dict[str, str], returned_value: Any) -> None:
@@ -4392,17 +4609,26 @@ def _build_transport_security_findings(
         )
 
     fetch_status = item.get("mta_sts_policy_fetch_status")
+    http_status = item.get("mta_sts_policy_http_status")
     mode = str(item.get("mta_sts_policy_mode") or "").lower()
     if item.get("mta_sts_dns_present") is False:
-        _add({"rule_id": "dns_posture.mta_sts_missing", "severity": "low", "title": "MTA-STS is not published"}, None)
-    elif fetch_status and fetch_status not in {"ok", "skipped"}:
+        invalid = item.get("mta_sts_record_invalid") is True
+        _add(
+            {
+                "rule_id": "dns_posture.mta_sts_missing",
+                "severity": "low",
+                "title": "MTA-STS TXT record is not valid" if invalid else "MTA-STS is not published",
+            },
+            "invalid_record" if invalid else None,
+        )
+    elif fetch_status != "ok" and mta_sts_policy_answered(fetch_status, http_status):
         _add(
             {
                 "rule_id": "dns_posture.mta_sts_policy_invalid",
                 "severity": "medium",
-                "title": "MTA-STS TXT record exists but the policy file is unreachable or invalid",
+                "title": "MTA-STS TXT record exists but the policy file is missing or invalid",
             },
-            {"fetch_status": fetch_status, "http_status": item.get("mta_sts_policy_http_status")},
+            {"fetch_status": fetch_status, "http_status": http_status},
         )
     elif fetch_status == "ok" and mode in {"testing", "none"}:
         _add(
@@ -4410,13 +4636,17 @@ def _build_transport_security_findings(
             mode,
         )
     if item.get("tls_rpt_present") is False:
+        invalid = item.get("tls_rpt_record_invalid") is True
         _add(
             {
                 "rule_id": "dns_posture.tls_rpt_missing",
                 "severity": "low",
-                "title": "SMTP TLS reporting (TLS-RPT) is not published",
+                "title": (
+                    "SMTP TLS reporting (TLS-RPT) record is not valid" if invalid
+                    else "SMTP TLS reporting (TLS-RPT) is not published"
+                ),
             },
-            None,
+            "invalid_record" if invalid else None,
         )
     return rows
 

@@ -15,6 +15,10 @@ ITEM_LABEL = "data_unusable_item_label_absent"
 MANUAL_ASSESSMENT_REQUIRED = "data_unavailable_manual_check"
 
 LIMIT_UNUSABLE = "evidence_unusable"
+# How a met answer ends when the setting that takes priority over the judged ones was not read, and the limitation the
+# answer then carries.
+ORG_APP_SETTING_UNREAD = "; the org-wide app setting, which takes priority over these policies, was not read."
+ORG_APP_SETTING_LIMITATION = f"{SECTION_NOT_COLLECTED}:tenant_app_settings"
 REC_BY_KIND = {"blocked": "check_licence_or_permissions", "absent": "recollect_unusable_evidence",
                "unusable": "recollect_unusable_evidence", "undecidable": "review_policy_against_baseline_text"}
 BLOCKED_CODES = frozenset({"data_unavailable_no_licence", "data_unavailable_licence_flag_unusable",
@@ -39,6 +43,11 @@ def evidence_kind(code: str) -> str | None:
     if code.startswith("data_unusable_"):
         return "unusable"
     raise ValueError("Unsupported evidence reason code")
+
+
+def met_limitations(reason_text: str) -> list[str]:
+    """What a met answer rests on besides the settings it judged: the deciding source it says was not read."""
+    return [ORG_APP_SETTING_LIMITATION] if reason_text.endswith(ORG_APP_SETTING_UNREAD) else []
 
 
 def _marker(value: Any) -> bool:
