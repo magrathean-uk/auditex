@@ -60,6 +60,7 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - A crafted assessment file cannot hang the comparison, and a customer pack cannot make the verifier read files
   outside it.
 - Commands started by the MCP server, and `tenant-audit-full`, do not import modules from the working folder.
+- A stopped MCP server ends by the signal it was sent; under load it could wait five seconds and exit with code 143.
 
 ## [2026.12.1] - 2026-12-19
 

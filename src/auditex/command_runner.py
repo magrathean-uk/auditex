@@ -216,7 +216,11 @@ def install_signal_stop(signal_names: tuple[str, ...] = ("SIGTERM", "SIGHUP")) -
         first.append(signum)
         stop_running_commands()
         stopped.set()
-        os.kill(os.getpid(), signum)
+        # To the main thread by name: a signal sent to the process can land on this thread and leave the main one asleep.
+        if hasattr(signal, "pthread_kill"):
+            signal.pthread_kill(threading.main_thread().ident or 0, signum)
+        else:
+            os.kill(os.getpid(), signum)
         # The main thread ends the process from the handler; if it cannot run the handler, end it here.
         threading.Event().wait(_SIGNAL_EXIT_GRACE_SECONDS)
         os._exit(128 + signum)
