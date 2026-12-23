@@ -1,6 +1,6 @@
 # Contributing to Auditex
 
-2.7.0 is the final planned release of Auditex. Security reports are still read (see [SECURITY.md](SECURITY.md)); other issues and pull requests are welcome but may not be answered or merged. The Apache License 2.0 lets you fork and maintain your own copy.
+The planned feature series of Auditex is complete, and releases carry calendar versions. Security reports are still read (see [SECURITY.md](SECURITY.md)); other issues and pull requests are welcome but may not be answered or merged. The Apache License 2.0 lets you fork and maintain your own copy.
 
 Start with a focused change and describe the operator problem it solves. For a bug, include a minimal synthetic example and expected behavior. Keep tenant evidence and credentials out of issues, commits, fixtures, and screenshots. Report vulnerabilities using [SECURITY.md](SECURITY.md).
 
@@ -16,7 +16,7 @@ python -m pip install -e '.[test]'
 
 This test-only environment runs the default suite with optional SDK tests skipped; use `python -m pytest -ra` to see the reasons. For the complete normal suite, create a separate environment and install `python -m pip install -e '.[test,google,mcp]'`, then run `python -m pytest -ra`. Check that the Google client error cases and `tests/test_mcp_run_not_found.py` run. External acceptance inputs are separate from this suite. Local tooling and optional adapters are described in [the runbook](../docs/development/runbook.md).
 
-Auditex development follows [Clean Development](https://github.com/magrathean-uk/clean-development). Run builds, tests, and installs through `clean-development run --session session-only -- <command>`, and keep tool homes and caches out of `~`. The mandatory rules are in [AGENTS.md](../AGENTS.md).
+The rules that every change has to keep are in [AGENTS.md](../AGENTS.md): what must stay true, which checks each kind of change needs, and what needs the maintainer's approval first.
 
 ## Make and verify the change
 
@@ -42,7 +42,7 @@ For documentation-only changes, check command definitions, relative links, and a
 
 When public commands or artifacts change, update the relevant operator docs and tests. Permission changes need matching collector definitions, permission maps, scope catalog, generated setup guidance, and ledger behavior. Preserve the separate Google Workspace provider path.
 
-Agent-specific rules are in [AGENTS.md](../AGENTS.md). The [output contract](../docs/reference/output-contract.md) describes required artifacts and evidence references.
+The [output contract](../docs/reference/output-contract.md) describes required artifacts and evidence references.
 
 ## Pull requests and licensing
 

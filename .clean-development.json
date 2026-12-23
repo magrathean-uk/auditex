@@ -20,7 +20,7 @@
     "test": {
       "host": "linux",
       "cmd": "{ test -d .git || git init -q; git add -A && git -c user.name=lane -c user.email=lane@localhost commit -q --no-verify --allow-empty -m lane; } && python3 -m venv .venv && .venv/bin/pip install -q -e \".[test,google,mcp]\" pytest-xdist && .venv/bin/python -m pytest -p no:cacheprovider -q -n \"$HOSTMAN_JOBS\" --dist worksteal",
-      "reason": "full suite green on hm-build-2 on 2 Dec 2026 (several batches); needs the test, google and mcp extras; the 60k-row timing test is load-sensitive; the synced tree has no .git, and the docs-path and make dist tests need a repository"
+      "reason": "needs the test, google and mcp extras; the 60,000-row timing test is sensitive to load; the copied tree has no .git, and the docs-path and make dist tests need a repository"
     },
     "contract-smoke": {
       "host": "linux",
@@ -35,12 +35,12 @@
     "release-check": {
       "host": "mac",
       "cmd": "make release-check",
-      "reason": "release gate with gitleaks and release secrets stays on the Mac (AGENTS.md, hostman README); its make test step may reuse a green Linux full suite on the identical tree"
+      "reason": "release gate: needs gitleaks and the maintainer's signing setup; its make test step may reuse a passed full suite on the same tree"
     },
     "acceptance": {
       "host": "mac",
       "cmd": "make acceptance",
-      "reason": "needs the AUDITEX_TEST_VALUE_RULE_VECTORS_V391 replay kit held in records on the Mac"
+      "reason": "long serial replay of the frozen rule answers, run at a milestone or a release"
     }
   }
 }
