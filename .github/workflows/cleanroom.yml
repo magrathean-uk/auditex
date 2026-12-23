@@ -373,10 +373,10 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # Local answer: large model download and an hour of CPU time, so one OS only (ubuntu, Python 3.11) and only when
-  # asked for. Size and time go to the summary.
+  # Local answer: large model download and an hour of CPU time, so one OS only (ubuntu) and only when asked for.
+  # Python 3.14 is the newest that llama-cpp-python 0.3.38 names. Size and time go to the summary.
   explain:
-    name: explain ubuntu py3.11
+    name: explain ubuntu py3.14
     if: inputs.explain
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -389,7 +389,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.14"
       - name: README - install with the local-answer extra
         run: |
           python3 -m venv .venv
@@ -423,7 +423,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: explain-ubuntu-py3.11
+          name: explain-ubuntu-py3.14
           path: |
             explain.log
             outputs/offline/*/local_answer.json
@@ -432,7 +432,7 @@ jobs:
 
   # The same command on the demo run, which has real findings, with the small model from the local-answer guide.
   explain-demo:
-    name: explain-demo ubuntu py3.11 (small model)
+    name: explain-demo ubuntu py3.14 (small model)
     if: inputs.explain
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -445,7 +445,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: "3.14"
       - name: README - install with the local-answer extra
         run: |
           python3 -m venv .venv
@@ -466,7 +466,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: explain-demo-ubuntu-py3.11
+          name: explain-demo-ubuntu-py3.14
           path: |
             explain-demo.log
             outputs/demo/runs/halcyon-demo/local_answer.json
