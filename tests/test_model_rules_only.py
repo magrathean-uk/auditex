@@ -327,8 +327,6 @@ def test_assess_and_assessment_dispatch_separately(tmp_path, monkeypatch, capsys
 @pytest.mark.parametrize('argv', [['model'], ['model', 'assess', '{run}'], ['model', 'sources']])
 def test_model_command_is_unknown(tmp_path, argv, capsys):
     (tmp_path / 'run-manifest.json').write_text('{"run_id":"synthetic"}')
-    with pytest.raises(SystemExit) as exit_info:
-        main([arg.format(run=tmp_path) for arg in argv])
-    assert exit_info.value.code == 2
-    assert 'invalid arguments' in capsys.readouterr().err
+    assert main([arg.format(run=tmp_path) for arg in argv]) == 2
+    assert 'unknown command' in capsys.readouterr().err
     assert not (tmp_path / 'model_assessment.json').exists()

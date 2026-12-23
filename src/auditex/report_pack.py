@@ -703,7 +703,10 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
         raise BundleIntegrityError(
             f"refusing to create a customer pack from {run_path}: {BUNDLE_HASHES_PATH} holds text that is masked for a "
             "customer, and without an unchanged copy of it the pack could never be verified"
-            + (f" ({_plural_word(len(names), 'file name')}, first: {names[0]})" if names else ""),
+            + (f" ({_plural_word(len(names), 'file name')}, first: {names[0]})" if names else "")
+            + (". The run name holds an identifier: run the audit again with another --run-name"
+               if redact_output(run_id := _mapping(hash_manifest).get("run_id"), profile=PROFILE_CUSTOMER_PACK, context=redaction) != run_id
+               else ""),
             integrity,
         )
     # Everything the pack carries is pack-relative, free of the operator's local paths and passes the shared
