@@ -29,6 +29,7 @@ from . import (
     catalogue,
     coverage_checks,
     partners,
+    signal_context,
 )
 from ._build import parse_time as _build_parse_time
 
@@ -208,7 +209,8 @@ def _rule_gaps(
 ) -> None:
     """The rule modules' own per-rule gaps and partials. A signal whose every rule could not be judged is a hard gap;
     one with some rules judged and some not is a soft gap, and each rule's reason is kept in ``limits``."""
-    rule_ids = list(signal.get("rule_ids") or [])
+    # A signal with no breach rule of its own is judged by the hygiene rules it maps, so their gaps are its gaps.
+    rule_ids = list(signal.get("rule_ids") or signal.get("supporting_rule_ids") or [])
     snap = dict(snapshot)
     gapped: dict[str, str] = {}
     soft_by_rule: dict[str, str] = {}
@@ -355,6 +357,8 @@ def build_breach_sweep(
             "limits": limits,
         }
         if signal["id"] == "m365.partner_relationship" and (context := partners.context_rows(snapshot)):
+            row["context_rows"] = context
+        elif context := signal_context(signal["id"], dict(snapshot), now=as_of, window_days=window):
             row["context_rows"] = context
         rows.append(row)
     if all(row["reason"] in ("collector_not_run", "wave_2_planned") and not row.get("context_rows") for row in rows):

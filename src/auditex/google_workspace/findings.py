@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from azure_tenant_audit import breach
+from azure_tenant_audit.dns_lookup import spf_without_all
 from azure_tenant_audit.findings import _unique_finding_ids
 from azure_tenant_audit.google_policy_schema import policy_enforced_at
 
@@ -100,6 +101,8 @@ _GOOGLE_FRAMEWORK_MAPPINGS: dict[str, dict[str, list[str]]] = {
     "google.chromeos_device_past_aue": {"nist_800_53": ["SI-2", "CM-8"], "iso_27001": ["A.8.8", "A.8.1"], "soc2": ["CC7.1"], "cyber_essentials": ["ce.sum.supported_software", "ce.sum.vulnerability_fixes_14_days"]},
     "google.mobile_device_encryption_off": {"nist_800_53": ["SC-28"], "iso_27001": ["A.8.1", "A.8.24"], "soc2": ["CC6.7"]},
     "google.dns_spf_missing": {"nist_800_53": ["SC-7", "SC-8"], "iso_27001": ["A.5.14", "A.8.20"], "soc2": ["CC6.6"], "mitre_attack": ["T1566"]},
+    "google.dns_spf_passthrough": {"nist_800_53": ["SC-7", "SC-8"], "iso_27001": ["A.5.14", "A.8.20"], "soc2": ["CC6.6"], "mitre_attack": ["T1566"]},
+    "google.dns_spf_multiple_records": {"nist_800_53": ["SC-7", "SC-8"], "iso_27001": ["A.5.14", "A.8.20"], "soc2": ["CC6.6"], "mitre_attack": ["T1566"]},
     "google.dns_dmarc_monitor_only": {"nist_800_53": ["SC-7", "SC-8"], "iso_27001": ["A.5.14", "A.8.20"], "soc2": ["CC6.6"], "mitre_attack": ["T1566"]},
     "google.dns_dkim_missing": {"nist_800_53": ["SC-7", "SC-8"], "iso_27001": ["A.5.14", "A.8.20"], "soc2": ["CC6.6"], "mitre_attack": ["T1566"]},
 }
@@ -161,6 +164,8 @@ _GOOGLE_BASELINE_CONTROLS: dict[str, str] = {
     "google.chromeos_device_past_aue": "devices.chromeos",
     "google.mobile_device_encryption_off": "devices.mobile",
     "google.dns_spf_missing": "domains.email_auth",
+    "google.dns_spf_passthrough": "domains.email_auth",
+    "google.dns_spf_multiple_records": "domains.email_auth",
     "google.dns_dmarc_monitor_only": "domains.email_auth",
     "google.dns_dkim_missing": "domains.email_auth",
     "google.collector_issue": "audit.coverage",
@@ -240,7 +245,7 @@ _GOOGLE_RULE_METADATA: dict[str, dict[str, Any]] = {
     "google.suspended_admin": {
         "title": "Suspended user still has admin status",
         "risk_rating": "medium",
-        "description": "A suspended user still appears as a Google Workspace admin.",
+        "description": "A suspended or archived user still appears as a Google Workspace admin.",
         "impact": "Dormant privileged assignments create confusing recovery paths and can become active again with broad access.",
         "remediation": "Remove admin privileges from suspended or inactive accounts.",
         "expected_value": "Suspended accounts have no Google Workspace admin privileges.",
@@ -646,6 +651,22 @@ _GOOGLE_RULE_METADATA: dict[str, dict[str, Any]] = {
         "impact": "Missing SPF weakens email authentication and allows easier spoofing of the Workspace domain.",
         "remediation": "Publish an SPF record that includes Google Workspace mail sources.",
         "expected_value": "The domain publishes a valid SPF record for approved senders.",
+    },
+    "google.dns_spf_passthrough": {
+        "title": "SPF record allows any sender",
+        "risk_rating": "high",
+        "description": "The domain's SPF record ends in +all or ?all, or has neither an all term nor a redirect=, so it does not mark mail from an unapproved server as failed.",
+        "impact": "Anyone can send mail as the Workspace domain without an SPF failure.",
+        "remediation": "List the approved senders and end the SPF record in ~all or -all.",
+        "expected_value": "The domain publishes one SPF record that ends in ~all or -all.",
+    },
+    "google.dns_spf_multiple_records": {
+        "title": "Multiple SPF records published",
+        "risk_rating": "high",
+        "description": "The domain publishes more than one SPF record, which receivers treat as an error, so none of them applies.",
+        "impact": "The domain has no working SPF protection, although records are published.",
+        "remediation": "Merge the approved senders into one SPF record and remove the others.",
+        "expected_value": "The domain publishes one SPF record that ends in ~all or -all.",
     },
     "google.dns_dmarc_monitor_only": {
         "title": "DMARC policy is missing or monitor-only",
@@ -1095,8 +1116,43 @@ _HIGH_RISK_SCOPE_TERMS = (
 )
 
 
+# Google's Drive scopes that reach only the files and folders of the app itself, or its entry in the Drive menu.
+# https://developers.google.com/workspace/drive/api/guides/api-specific-auth
+_NARROW_DRIVE_SCOPES = ("/auth/drive.file", "/auth/drive.appdata", "/auth/drive.appfolder", "/auth/drive.install")
+
+# Google's own names for a sign-in it judged suspicious or an account it saw attacked or taken over.
+# https://developers.google.com/workspace/admin/reports/v1/appendix/activity/login
+# ``suspicious_login_activity`` is not in that table and is kept for older evidence.
+_SUSPICIOUS_LOGIN_EVENTS = frozenset({
+    "account_disabled_hijacked",
+    "account_disabled_password_leak",
+    "gov_attack_warning",
+    "suspicious_login",
+    "suspicious_login_activity",
+    "suspicious_login_less_secure_app",
+    "suspicious_programmatic_login",
+    "user_signed_out_due_to_suspicious_session_cookie",
+})
+# Admin events that give a role or a privilege, or add to one, in lower case.
+# https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-delegated-admin-settings
+# https://developers.google.com/workspace/admin/reports/v1/appendix/activity/admin-user-settings
+# The two ``change_user_*`` names are not in those tables and are kept for older evidence.
+_ADMIN_PRIVILEGE_EVENTS = frozenset({
+    "add_privilege",
+    "assign_role",
+    "change_user_admin_privilege",
+    "change_user_privilege",
+    "create_role",
+    "grant_admin_privilege",
+    "grant_delegated_admin_privileges",
+    "update_role",
+})
+
+
 def _high_risk_oauth_scope(scope: str) -> bool:
     text = scope.strip()
+    if text.endswith(_NARROW_DRIVE_SCOPES):
+        return False
     return text in _FULL_MAIL_SCOPES or any(term in text for term in _HIGH_RISK_SCOPE_TERMS)
 
 
@@ -1111,6 +1167,16 @@ def _failed_login_challenge(activity: dict[str, Any]) -> bool:
             if "fail" in str(parameter.get("value") or "").lower():
                 return True
     return False
+
+
+def _marked_suspicious(activity: dict[str, Any]) -> bool:
+    """Whether Google set ``is_suspicious`` on an event of a login activity (a sign-in that may have succeeded)."""
+    return any(
+        isinstance(parameter, dict) and parameter.get("name") == "is_suspicious"
+        and (parameter.get("boolValue") is True or str(parameter.get("value") or "").strip().lower() == "true")
+        for event in _list_of(activity.get("events")) if isinstance(event, dict)
+        for parameter in _list_of(event.get("parameters"))
+    )
 
 
 def _evidence_unknown_finding(
@@ -1201,11 +1267,11 @@ def build_google_findings(
             )
             if user.get(key) is None
         }
-        if absent_2sv and (privileged or active):
+        if absent_2sv and active:
             unknown_2sv.append(user)
             unknown_2sv_fields.update(absent_2sv)
             unknown_2sv_rules.update(absent_2sv.values())
-        if privileged and user.get("is_enforced_in_2sv") is False:
+        if privileged and active and user.get("is_enforced_in_2sv") is False:
             findings.append(
                 _finding(
                     rule_id="google.admin_2sv_not_enforced",
@@ -1220,7 +1286,7 @@ def build_google_findings(
                     returned_value=user.get("primary_email"),
                 )
             )
-        if privileged and user.get("is_enrolled_in_2sv") is False:
+        if privileged and active and user.get("is_enrolled_in_2sv") is False:
             findings.append(
                 _finding(
                     rule_id="google.admin_2sv_not_enrolled",
@@ -1271,7 +1337,7 @@ def build_google_findings(
                         },
                     )
                 )
-        if privileged and user.get("suspended"):
+        if privileged and not active:
             findings.append(
                 _finding(
                     rule_id="google.suspended_admin",
@@ -1281,7 +1347,7 @@ def build_google_findings(
                     collector="google_directory",
                     section="google_users",
                     record=user,
-                    description="A suspended user still appears as a Google Workspace admin.",
+                    description="A suspended or archived user still appears as a Google Workspace admin.",
                     remediation="Remove admin privileges from suspended or inactive accounts.",
                     returned_value=user.get("primary_email"),
                 )
@@ -1371,7 +1437,30 @@ def build_google_findings(
                 section="google_users",
                 collector="google_directory",
                 missing=unknown_2sv,
-                total=len(judged_users),
+                total=sum(1 for user in users if _is_active(user)),
+            )
+        )
+    # A row whose flags do not say what the account is was judged as an ordinary user above.
+    unknown_admin = [
+        user for user in users
+        if type(user.get("is_admin")) is not bool
+        or (user["is_admin"] is False and type(user.get("is_delegated_admin")) is not bool)
+    ]
+    super_admins_unknown = any(type(user.get("is_admin")) is not bool for user in users)
+    if unknown_admin:
+        findings.append(
+            _evidence_unknown_finding(
+                check="user_admin_flag",
+                rule_ids=[
+                    "google.admin_2sv_not_enforced", "google.admin_2sv_not_enrolled",
+                    "google.suspended_admin", "google.admin_stale_login",
+                    *(["google.super_admin_singleton", "google.super_admin_sprawl"] if super_admins_unknown else []),
+                ],
+                field="isAdmin or isDelegatedAdmin",
+                section="google_users",
+                collector="google_directory",
+                missing=unknown_admin,
+                total=len(users),
             )
         )
 
@@ -1432,17 +1521,26 @@ def build_google_findings(
 
     # Super admins are counted as people: two user records naming one address (one Google id returned twice with
     # differing fields, kept apart by their record keys) are one admin, so a repeat never hides a single admin.
+    # A suspended or archived one cannot sign in: it is named beside a single working one and never counted as another
+    # (``google.suspended_admin`` reports it).
     admins_by_address: dict[str, dict[str, Any]] = {}
+    inactive_admins: set[str] = set()
     # Records are visited in record-key order (keys are named by content), so the admin chosen for an address, and
     # with it the finding id and evidence, does not depend on the order Google returned the rows in.
     for user in sorted(_records(normalized_snapshot, "google_users"), key=lambda row: str(row.get("key") or "")):
         if user.get("is_admin"):
-            admins_by_address.setdefault(str(user.get("primary_email") or user.get("key")).lower(), user)
+            address = str(user.get("primary_email") or user.get("key")).lower()
+            if _is_active(user):
+                admins_by_address.setdefault(address, user)
+            else:
+                inactive_admins.add(address)
     super_admins = list(admins_by_address.values())
+    inactive_admins -= admins_by_address.keys()
     # A users list cut short (``--top``, a failed page) may hold only some of the super admins: one observed admin is
-    # then no evidence of a single one. More than five observed is sprawl however many were left out.
+    # then no evidence of a single one, and neither is a row that does not say whether it is one. More than five
+    # observed is sprawl however many were left out.
     users_cut = "google_directory.users" in {str(item) for item in snapshot.get("truncated_sections") or []}
-    if len(super_admins) == 1 and not users_cut:
+    if len(super_admins) == 1 and not users_cut and not super_admins_unknown:
         admin = super_admins[0]
         findings.append(
             _finding(
@@ -1455,7 +1553,10 @@ def build_google_findings(
                 record=admin,
                 description="Google Workspace has a single observed super admin, creating emergency access fragility.",
                 remediation="Maintain at least two protected emergency-capable admins with separate ownership and strong controls.",
-                returned_value=admin.get("primary_email"),
+                returned_value={
+                    "active_super_admin": admin.get("primary_email"),
+                    "inactive_super_admins": sorted(inactive_admins),
+                } if inactive_admins else admin.get("primary_email"),
             )
         )
     elif len(super_admins) > 5:
@@ -2309,26 +2410,15 @@ def build_google_findings(
             )
         )
 
-    # Google's own suspicious-login events. A ``login_challenge`` is raised for every verification challenge, passed
-    # ones included, so it counts only when the challenge failed.
-    suspicious_login_events = {
-        "suspicious_login",
-        "suspicious_login_activity",
-        "suspicious_login_less_secure_app",
-        "suspicious_programmatic_login",
-    }
-    admin_privilege_events = {
-        "assign_role",
-        "change_user_admin_privilege",
-        "change_user_privilege",
-        "create_role",
-        "grant_admin_privilege",
-    }
     for activity in _records(normalized_snapshot, "google_activity_events"):
         event_names = {str(name or "").strip().lower() for name in activity.get("event_names") or []}
         application = str(activity.get("application") or "").lower()
+        # A ``login_challenge`` is raised for every verification challenge, passed ones included, so it counts only
+        # when the challenge failed.
         if application == "login" and (
-            event_names.intersection(suspicious_login_events) or _failed_login_challenge(activity)
+            event_names.intersection(_SUSPICIOUS_LOGIN_EVENTS)
+            or _failed_login_challenge(activity)
+            or _marked_suspicious(activity)
         ):
             findings.append(
                 _finding(
@@ -2344,7 +2434,7 @@ def build_google_findings(
                     returned_value=sorted(event_names),
                 )
             )
-        if application == "admin" and event_names.intersection(admin_privilege_events):
+        if application == "admin" and event_names.intersection(_ADMIN_PRIVILEGE_EVENTS):
             findings.append(
                 _finding(
                     rule_id="google.admin_privilege_event",
@@ -2392,6 +2482,36 @@ def build_google_findings(
                     record=posture,
                     description="The domain does not publish an SPF record.",
                     remediation="Publish an SPF record that includes Google Workspace mail sources.",
+                    returned_value=posture.get("domain"),
+                )
+            )
+        if not is_alias and spf.get("present") and (spf.get("all_qualifier") in {"+", "?"} or spf_without_all(spf)):
+            findings.append(
+                _finding(
+                    rule_id="google.dns_spf_passthrough",
+                    title="SPF record allows any sender",
+                    severity="high",
+                    category="dns",
+                    collector="google_dns_posture",
+                    section="google_dns_posture",
+                    record=posture,
+                    description="The domain's SPF record ends in +all or ?all, or has neither an all term nor a redirect=, so it does not mark mail from an unapproved server as failed.",
+                    remediation="List the approved senders and end the SPF record in ~all or -all.",
+                    returned_value="absent" if spf_without_all(spf) else spf["all_qualifier"],
+                )
+            )
+        if not is_alias and spf.get("multiple_records") is True:
+            findings.append(
+                _finding(
+                    rule_id="google.dns_spf_multiple_records",
+                    title="Multiple SPF records published",
+                    severity="high",
+                    category="dns",
+                    collector="google_dns_posture",
+                    section="google_dns_posture",
+                    record=posture,
+                    description="The domain publishes more than one SPF record, which receivers treat as an error, so none of them applies.",
+                    remediation="Merge the approved senders into one SPF record and remove the others.",
                     returned_value=posture.get("domain"),
                 )
             )

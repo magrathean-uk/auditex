@@ -118,7 +118,7 @@ def _by_rule(findings: list[dict[str, Any]], rule_id: str) -> list[dict[str, Any
 
 
 def _user(email: str, **fields: Any) -> dict[str, Any]:
-    return {"id": f"id-{email}", "primaryEmail": email, "isAdmin": False, "suspended": False, **fields}
+    return {"id": f"id-{email}", "primaryEmail": email, "isAdmin": False, "isDelegatedAdmin": False, "suspended": False, **fields}
 
 
 # ---- subject scope: Gmail settings are read per user, Drive and Calendar are labelled -----------------

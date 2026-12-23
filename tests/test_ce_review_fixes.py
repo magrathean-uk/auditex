@@ -206,7 +206,10 @@ def test_benchmark_rows_in_the_explorer_also_say_why_they_were_not_evaluated() -
 
 
 def _google_snapshot(*, truncated: tuple[str, ...] = (), two_step: str = "enforcing") -> dict[str, Any]:
-    return {"snapshot": {"platform": "google_workspace", "truncated_sections": list(truncated), "two_step_policy_status": two_step}}
+    return {
+        "snapshot": {"platform": "google_workspace", "truncated_sections": list(truncated), "two_step_policy_status": two_step},
+        "google_users": {"records": [{"primary_email": "user@example.com"}]},
+    }
 
 
 GOOGLE_LEDGER = _ledger("google_directory", "google_policies", "google_devices")
@@ -240,6 +243,23 @@ def test_a_google_rule_with_a_finding_fails_and_one_that_read_a_cut_list_is_not_
         "reason": "users_truncated",
         "confidence": "full",
     }
+
+
+def test_a_google_run_that_read_no_account_or_only_one_admins_view_passes_no_rule() -> None:
+    snapshot = _google_snapshot()
+    snapshot["snapshot"]["subject_scope"] = {"google_drive_posture": "admin", "google_calendar_posture": "admin"}
+    ledger = GOOGLE_LEDGER + _ledger("google_drive_posture", "google_calendar_posture")
+
+    clean = _row(build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=ledger), "ce.sc.user_authentication")
+    finding = _finding("google.drive_anyone_with_link", framework_mappings={CE: ["ce.sc.user_authentication"]})
+    found = _row(build_baseline_alignment([finding], normalized_snapshot=snapshot, coverage_ledger=ledger), "ce.sc.user_authentication")
+    del snapshot["google_users"]
+    empty = _row(build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=ledger), "ce.uac.remove_unused_accounts")
+
+    for rule in ("google.drive_anyone_with_link", "google.drive_public_discoverable", "google.calendar_public_acl"):
+        assert (_rule(clean, rule)["status"], _rule(clean, rule)["reason"]) == ("not_assessed", "subject_scoped")
+    assert _rule(found, "google.drive_anyone_with_link")["status"] == "fail"
+    assert (_rule(empty, "google.stale_user")["status"], _rule(empty, "google.stale_user")["reason"]) == ("not_assessed", "no_users")
 
 
 def test_the_organisation_two_step_policy_rule_needs_a_known_policy_status() -> None:

@@ -174,9 +174,12 @@ was not evaluated also has a `reason`:
   enabled member for `identity.stale_enabled_account`). Without it the rule finds nothing, which is not a pass. A
   licence-limited identity collector (`userSignInActivity` refused with `license_required`) reads all three rules
   this way, even for a tenant with no account left to judge.
-- `users_truncated`, `chromeosDevices_truncated`, `two_step_policy_<status>`, `evidence_not_returned:<check>`: a
-  Google rule needs the list it reads read in full, the organisation 2-step policy status to be known, and
-  Google to have returned the field it checks (`google.evidence_unknown`).
+- `users_truncated`, `chromeosDevices_truncated`, `no_users`, `two_step_policy_<status>`,
+  `evidence_not_returned:<check>`: a Google rule needs the list it reads read in full, at least one account in the
+  users list, the organisation 2-step policy status to be known, and Google to have returned the field it checks
+  (`google.evidence_unknown`).
+- `subject_scoped`: the Google Drive and Calendar rules read only what one administrator can see. A finding there
+  still reads `fail`; no finding is not an answer for the tenant.
 - `no_collector_mapping`: the rule's namespace is not in the collector map.
 - `inputs_not_available`: the report was built without the normalized snapshot, so the rule's
   inputs could not be checked.
@@ -624,8 +627,9 @@ confidence and `evidence_limits` for every row.
   `auditex.google_workspace.findings`; their requirements for a rule that ran clean come from
   `_cyber_essentials_confidence`, and each has a collector in `baselines._GOOGLE_RULE_COLLECTORS`, so a clean
   Google rule appears as evaluated (`pass`) and the row reads `partial_requirement_no_gap_found`. A Google rule
-  is not evaluated when its collector did not complete, the list it reads was cut short (`users_truncated`), the
-  organisation 2-step policy status is not known, or Google returned no usable field for it
+  is not evaluated when its collector did not complete, the list it reads was cut short (`users_truncated`) or
+  held no account (`no_users`), its evidence is one administrator's view (`subject_scoped`), the organisation
+  2-step policy status is not known, or Google returned no usable field for it
   (`evidence_not_returned:<check>`, from `google.evidence_unknown`).
 
 **Caveat.** Auditex output is evidence for a Cyber Essentials assessor. It is not a Cyber Essentials
