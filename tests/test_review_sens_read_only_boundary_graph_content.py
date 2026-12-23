@@ -6,7 +6,6 @@ import pytest
 from azure_tenant_audit.adapters.read_guard import (
     CommandRefused,
     check_command,
-    classify_command,
     words_are_read,
 )
 from azure_tenant_audit.api_inventory import _CONTENT_PATHS, _content_reason
@@ -103,7 +102,6 @@ def test_graph_content_cmdlets_are_refused(adapter: str, cmdlet: str) -> None:
 def test_graph_content_expansions_are_refused(adapter: str, command: str) -> None:
     with pytest.raises(CommandRefused):
         check_command(adapter, command)
-    assert not classify_command(adapter, command).read_only
 
 
 @pytest.mark.parametrize("command", METADATA)

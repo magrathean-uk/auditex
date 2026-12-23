@@ -169,7 +169,7 @@ Every finding should have:
 
 If a finding has no proof row, treat it as unsupported until fixed.
 
-A proof row is `supported` only when its evidence reference resolved: the artifact is a file inside the run, and the record (or JSON pointer) it names is in that file. A row that did not resolve is `unsupported` and carries `unresolved_reason`. Each row also carries `content_hash` (the SHA-256 of the artifact it cites, which matches the entry in `bundle-hashes.json`) and `collected_at`, so a reviewer can open the cited record and confirm they are looking at the file the finding was built from. A finding's `confidence` is `high` only when every one of its references resolved; treat `medium` and `low` as needing a human to find the evidence. `report_qa.unsupported_claims` lists the findings with no resolved reference; none should remain before handoff.
+A proof row is `supported` only when its evidence reference resolved: the artifact is a file inside the run, and the record (or JSON pointer) it names is in that file. A row that did not resolve is `unsupported` and carries `unresolved_reason`. Each row also carries `content_hash` (the SHA-256 of the artifact it cites, which matches the entry in `bundle-hashes.json`) and `collected_at`, so a reviewer who holds the run folder can open the cited record and confirm they are looking at the file the finding was built from. The pack does not contain the cited records: `normalized/` stays with the original run, and the pack's `README.md`, `handoff.md`, `report.md` and `proof-table.md` say so. A pack reader asks the auditor for a record and compares its SHA-256 with the pack's copy of `bundle-hashes.json`. A finding's `confidence` is `high` only when every one of its references resolved; treat `medium` and `low` as needing a human to find the evidence. `report_qa.unsupported_claims` lists the findings with no resolved reference; none should remain before handoff.
 
 ## Customer Questions
 
@@ -195,7 +195,7 @@ Yes, from the same run directory: the reports are rendered again from the stored
 - Generate the customer pack.
 - Run `auditex report verify-pack`. This now also checks that the copied `report-pack.json` still carries citation rows.
 - Confirm `pack-manifest.json` and `handoff.json` agree on validation summary and reviewer summary.
-- If pack verify reports `stale_accepted_risk`, stop handoff and refresh the acceptance decision before sharing.
+- If pack verify reports `stale_accepted_risk` (it compares each waiver's end date with today, not with the day the pack was written), stop handoff and refresh the acceptance decision before sharing.
 - Confirm `data-handling.json` says read-only and no content reads.
 - Confirm the actual run's `validation.json` is valid and coverage limitations are explained.
 - Confirm no local auth files are inside the pack.

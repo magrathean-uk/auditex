@@ -13,7 +13,6 @@ from azure_tenant_audit.adapters.read_guard import (
     CommandRefused,
     VettedCommand,
     check_command,
-    classify_command,
     words_are_read,
 )
 from azure_tenant_audit.collectors.exchange_policy import ExchangePolicyCollector
@@ -153,9 +152,7 @@ def test_unknown_adapter_is_refused() -> None:
         check_command("bash", "ls")
 
 
-def test_classify_and_words_are_read_agree_with_the_guard() -> None:
-    assert classify_command("m365_cli", "m365 purview dlp policy list --output json").read_only
-    assert not classify_command("m365_cli", "m365 purview auditlog export create").read_only
+def test_words_are_read_agrees_with_the_guard() -> None:
     assert words_are_read("powershell_graph", ["Get-RemoteDomain", "Select-Object"])
     assert not words_are_read("powershell_graph", ["Get-RemoteDomain", "Remove-Mailbox"])
     assert words_are_read("m365dsc", ["Export-M365DSCConfiguration"])
@@ -577,7 +574,6 @@ def test_the_shipped_sharepoint_admin_read_is_the_one_the_guard_admits() -> None
 def test_a_command_followed_by_equals_is_still_judged(adapter: str, command: str) -> None:
     with pytest.raises(CommandRefused):
         check_command(adapter, command)
-    assert classify_command(adapter, command).read_only is False
 
 
 def test_hashtable_keys_and_calculated_properties_stay_allowed() -> None:

@@ -1,6 +1,5 @@
 file/module,source repo,license,copied vs inspired,action
 src/auditex/reporting.py,"ThomasKur/M365Documentation; System-Admins/m365assessment","GPLv3+; no visible license",inspired by generic need for report rendering only,rewrite
-configs/report-sections.json,ThomasKur/M365Documentation,GPLv3+,inspired by generic section-selection concept only,rewrite
 src/azure_tenant_audit/friendly_names.py,ThomasKur/M365Documentation,GPLv3+,inspired by generic object-label catalog concept only,rewrite
 configs/finding-templates.json,"System-Admins/m365assessment; CompliantSec/M365SAT","no visible license; MIT",inspired by generic finding metadata concept only,rewrite
 src/azure_tenant_audit/findings.py fallback templates,"System-Admins/m365assessment; CompliantSec/M365SAT","no visible license; MIT",template text rewritten from scratch,rewrite

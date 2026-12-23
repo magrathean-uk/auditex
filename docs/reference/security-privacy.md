@@ -1016,6 +1016,10 @@ the table above.
     masked as one name when that full name is recorded.
 - A name URL-encoded (`Alice%20Smith`), joined by `+` or `/`, or inside an HTML
   tag or attribute of already rendered text, is left as written.
+- A value that is, as a whole, the relative path of a file the product names
+  itself (`normalized/incidents.json`, `source-artifacts/summary.json`) is left as
+  written, whoever has such a name. A file name with any other word in it is
+  masked as usual.
 - A mapping key that is a person written as an identifier (`priya_kovalenko`,
   `PriyaKovalenko`) is masked only when the whole key is that person's name
   (`user-<hex>` for the snake form, `User <hex>` for the camel form). A key whose

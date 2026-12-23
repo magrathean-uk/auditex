@@ -302,7 +302,6 @@ def test_input_is_never_mutated_and_nothing_is_logged(caplog):
         for response in cases:
             before = deepcopy(response)
             adm.admit_response(response)
-            adm.scan_admitted(response)
             assert response == before
     assert caplog.records == []
 
@@ -318,30 +317,6 @@ def test_module_is_pure_engine_code():
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             assert node.func.id not in {"print", "repr", "str", "format", "open", "eval", "exec"}, node.func.id
     assert imported == {"__future__", "math"}
-
-
-# ---------------------------------------------------------------------------------------------------------------
-# Scan/count/chunk part alone, for every reduced operation envelope.
-
-SCAN_TRUE = [{"value": []}, {"status": "ok"}, {"value": [1], "item_count": 1}, {"value": [], "sample_truncated": False},
-             {"value": [1, 2], "item_count": 2, "sample_truncated": False}, {"error": "x", "value": [], "item_count": 0}]
-SCAN_FALSE = [[], None, "x", Hostile(), Mapping(value=[]), {"chunk_files": []}, {"chunk_files": [CHUNK], "value": []},
-              {"chunk_count": 0}, {"chunk_count": 1, "value": []}, {"value": [], "sample_truncated": True},
-              {"value": [], "sample_truncated": None}, {"value": [], "sample_truncated": 0},
-              {"value": [], "sample_truncated": "false"}, {"value": [1], "item_count": True},
-              {"value": [1], "item_count": "1"}, {"value": [1], "item_count": None}, {"value": [1], "item_count": 1.0},
-              {"value": [1], "item_count": 2}, {"item_count": 0}, {"sample_truncated": False},
-              {"value": {"a": 1}, "item_count": 1}]
-
-
-@pytest.mark.parametrize("envelope", SCAN_TRUE, ids=[str(i) for i in range(len(SCAN_TRUE))])
-def test_scan_admitted_accepts_supported_inline_metadata(envelope):
-    assert adm.scan_admitted(envelope) is True
-
-
-@pytest.mark.parametrize("envelope", SCAN_FALSE, ids=[str(i) for i in range(len(SCAN_FALSE))])
-def test_scan_admitted_refuses_scan_count_and_chunk_metadata(envelope):
-    assert adm.scan_admitted(envelope) is False
 
 
 def test_observed_empty_live_read_is_supported_without_replay_health_metadata():
@@ -368,7 +343,7 @@ def test_non_json_keys_are_refused_before_their_equality_can_run():
         assert calls == []
 
 
-def test_scan_helper_and_target_parameter_refuse_non_json_keys_without_equality():
+def test_scan_keys_and_target_parameter_refuse_non_json_keys_without_equality():
     calls = []
     class Key:
         def __init__(self, symbol):
@@ -381,7 +356,7 @@ def test_scan_helper_and_target_parameter_refuse_non_json_keys_without_equality(
     for symbol in ("chunk_files", "chunk_count", "sample_truncated", "item_count"):
         envelope = {Key(symbol): None, "value": [{}]}
         calls.clear()
-        assert adm.scan_admitted(envelope) is False
+        assert adm.admit_response(envelope) is REFUSED
         assert calls == []
     calls.clear()
     assert adm.admit_response({"value": [{"Extra": "unchanged"}]}, target_key=Key("Extra")) is REFUSED

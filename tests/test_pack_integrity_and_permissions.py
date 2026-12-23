@@ -40,7 +40,7 @@ from azure_tenant_audit.data_handling import (
     classify_auth_scope,
 )
 from azure_tenant_audit.guarded_io import UnsafeRunFileError
-from azure_tenant_audit.private_io import copy_private_file, write_private_text
+from azure_tenant_audit.private_io import write_private_text
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -974,17 +974,14 @@ def test_the_private_writer_tightens_an_existing_file_and_never_writes_through_a
     # A destination that is a link is refused outright: no write through it and no replacement of it.
     with pytest.raises(UnsafeRunFileError):
         write_private_text(link, "through the link?")
-    source = tmp_path / "source.bin"
-    source.write_bytes(b"\x00\x01")
-    copy_private_file(source, tmp_path / "deep" / "copy.bin")
+    write_private_text(tmp_path / "deep" / "new.txt", "new")
 
     assert loose.read_text(encoding="utf-8") == "new" and stat.S_IMODE(loose.stat().st_mode) == 0o600
     assert victim.read_text(encoding="utf-8") == "untouched"
     assert link.is_symlink() and link.resolve() == victim.resolve()
     assert sorted(path.name for path in tmp_path.iterdir() if path.name.startswith("link")) == ["link.txt"]
-    assert (tmp_path / "deep" / "copy.bin").read_bytes() == b"\x00\x01"
     assert stat.S_IMODE((tmp_path / "deep").stat().st_mode) == 0o700
-    assert stat.S_IMODE((tmp_path / "deep" / "copy.bin").stat().st_mode) == 0o600
+    assert stat.S_IMODE((tmp_path / "deep" / "new.txt").stat().st_mode) == 0o600
     assert not [path for path in tmp_path.rglob("*.tmp")]
 
 
@@ -995,3 +992,66 @@ def test_the_handoff_markdown_names_the_basis_next_to_the_flags(bundle: Path) ->
     assert "- Observation basis: offline_replay" in text
     assert "- Declared calls:" in text and "- Observed calls: none (replayed from demo_tenant.json, no tenant contact)" in text
     assert "Observed Graph requests" not in text
+
+
+def _with_people(run_dir: Path, *names: str) -> None:
+    """Directory accounts with these display names, in a run whose hash manifest is written again."""
+    from gate_support import rehash
+
+    users = [{"kind": "user", "key": f"user:p{number}", "id": f"p{number}", "display_name": name,
+              "principal_name": f"p{number}@contoso.example"} for number, name in enumerate(names)]
+    (run_dir / "normalized" / "users.json").write_text(json.dumps({"kind": "users", "records": users}), encoding="utf-8")
+    rehash(run_dir)
+
+
+def test_accounts_named_like_product_files_do_not_break_a_pack(tmp_path: Path) -> None:
+    from gate_support import offline_run
+
+    run_dir = offline_run(tmp_path)
+    _with_people(run_dir, "Snapshot", "Summary", "Handoff", "Checksums", "Artifacts", "Operator", "Customer", "Priya Kovalenko")
+    pack = tmp_path / "pack"
+    write_enterprise_handoff_pack(run_dir, pack)
+
+    verified = verify_enterprise_handoff_pack(pack)
+    assert verified["issues"] == [] and verified["valid"] is True
+    for name in ("README.md", "handoff.md", "report.md", "proof-table.md"):
+        assert "The proof rows cite records in `normalized/` of the original run." in (pack / name).read_text(encoding="utf-8")
+    assert (pack / "source-artifacts" / "bundle-hashes.json").read_bytes() == (run_dir / "bundle-hashes.json").read_bytes()
+
+
+def test_a_pack_that_could_not_carry_its_hash_manifest_is_refused_before_anything_is_written(tmp_path: Path) -> None:
+    from gate_support import offline_run
+
+    run_dir = offline_run(tmp_path)
+    (run_dir / "chunks").mkdir(exist_ok=True)
+    (run_dir / "chunks" / "case-priya-kovalenko.json").write_text("{}", encoding="utf-8")
+    _with_people(run_dir, "Priya Kovalenko")
+
+    with pytest.raises(BundleIntegrityError, match="masked for a customer"):
+        write_enterprise_handoff_pack(run_dir, tmp_path / "pack")
+    assert not (tmp_path / "pack").exists()
+
+
+def test_verify_pack_reports_a_waiver_that_expired_after_the_pack_was_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import date, timedelta
+
+    from gate_support import finding, offline_run, write_findings
+
+    from azure_tenant_audit import waivers
+
+    run_dir = offline_run(tmp_path)
+    expires = date.today() + timedelta(days=10)
+    write_findings(run_dir, [finding("f1", status="accepted_risk", waiver={
+        "finding_id": "f1", "owner": "ops", "reason": "planned", "expires_on": expires.isoformat()})])
+    pack = _write_pack(run_dir, tmp_path)
+
+    class Later(date):
+        @classmethod
+        def today(cls) -> date:
+            return expires + timedelta(days=1)
+
+    monkeypatch.setattr(waivers, "date", Later)
+    issues = verify_enterprise_handoff_pack(pack)["issues"]
+    assert [(issue["code"], issue["stale_count"], issue["findings"]) for issue in issues] == [("stale_accepted_risk", 1, ["f1"])]

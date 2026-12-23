@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from auditex.exporters import list_exporters, run_exporter
-from auditex.reporting import load_section_registry, preview_report, render_report
+from auditex.reporting import preview_report, render_report
 from azure_tenant_audit.output_redaction import ensure_pseudonym_key
 
 
@@ -221,22 +221,6 @@ def _write_run(run_dir: Path) -> None:
         json.dumps({"kind": "users", "records": [{"key": "user:1", "display_name": "Alice"}]}),
         encoding="utf-8",
     )
-
-
-def test_load_section_registry_includes_core_sections() -> None:
-    rows = load_section_registry()
-    ids = {row["id"] for row in rows}
-    assert {
-        "summary",
-        "executive_summary",
-        "reviewer_index",
-        "findings",
-        "proof_table",
-        "action_plan",
-        "api_inventory",
-        "normalized",
-        "report_qa",
-    }.issubset(ids)
 
 
 def test_render_report_respects_section_filters(tmp_path: Path) -> None:
@@ -1505,3 +1489,59 @@ def test_a_code_span_shows_its_text_as_typed() -> None:
     assert _markdown_code("auditex report render <run-dir> --format md") == "`auditex report render <run-dir> --format md`"
     assert _markdown_code("a `b` c") == "``a `b` c``"
     assert _markdown_code("line\nbreak") == "`line<U+000A>break`"
+
+
+def test_the_registers_name_the_affected_objects_and_html_lists_the_most_severe_first() -> None:
+    findings = [
+        {"id": "a", "title": "Low one", "severity": "low", "status": "open", "affected_objects": ["host-7"]},
+        {"id": "b", "title": "Zeta", "severity": "critical", "status": "open"},
+        {"id": "c", "title": "Alpha", "severity": "critical", "status": "open", "affected_objects": ["mail-1", "mail-2"]},
+    ]
+    proof = [{"finding_id": "c", "artifact_path": "normalized/users.json", "proof_status": "supported"}]
+    page = _render_html({"findings": findings, "proof_table": proof})
+
+    # Each block keeps the anchor of its finding, so the link from the proof table still reaches it.
+    assert re.findall(r'<tr class="finding-row" id="(finding-\d)">', page) == ["finding-3", "finding-2", "finding-1"]
+    first = page.split('id="finding-3"', 1)[1].split("</tbody>", 1)[0]
+    assert "mail-1" in first and "mail-2" in first and 'href="#proof-3"' in first and 'href="#finding-3"' in page
+    row = next(line for line in _render_markdown({"findings": findings}).splitlines() if line.startswith("| a |"))
+    assert "host-7" in row
+
+
+def test_markdown_counts_what_it_cuts_and_names_the_files_of_sections_it_does_not_print(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    (run_dir / "live-readiness.json").write_text(
+        json.dumps({"trust_level": "partial", "cannot_trust": [f"c{number}" for number in range(8)]}), encoding="utf-8")
+    text = preview_report(run_dir=str(run_dir), format_name="md", profile="local")["content"]
+
+    assert "- Cannot trust: c0, c1, c2, c3, c4 (and 3 more not listed)" in text
+    assert "## Normalized Evidence\n\nIn the run bundle: normalized/users.json" in text
+    assert "## Manifest\n\nIn the run bundle: run-manifest.json" in text
+    left_out = preview_report(run_dir=str(run_dir), format_name="md", profile="local", exclude_sections=["normalized"])
+    assert "## Normalized Evidence" not in left_out["content"]
+
+
+@pytest.mark.parametrize("profile", ["local", "shareable"])
+def test_only_the_json_report_loads_the_normalized_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str,
+) -> None:
+    from auditex import reporting
+
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    (run_dir / "normalized" / "bounded_samples.json").write_text(json.dumps({"kind": "bounded_samples", "records": [
+        {"collector": "security", "list": "signIns", "rows_collected": 500, "sample_limit": 500}]}), encoding="utf-8")
+    loaded: dict[str, set[str]] = {}
+    real = reporting._select_sections
+
+    def select(bundle: dict, **kwargs: object) -> dict:
+        loaded[fmt] = set(bundle["sections"]["normalized"])
+        return real(bundle, **kwargs)
+
+    monkeypatch.setattr(reporting, "_select_sections", select)
+    for fmt in ("json", "md", "html", "csv", "sarif", "oscal"):
+        content = preview_report(run_dir=str(run_dir), format_name=fmt, profile=profile)["content"]
+        assert "signIns" in content.replace("\\", ""), fmt  # the list cut at its row limit is still named
+    assert loaded.pop("json") == {"users", "bounded_samples"}
+    assert set(map(frozenset, loaded.values())) == {frozenset({"bounded_samples"})}
