@@ -625,6 +625,29 @@ Auditex treats completed run directories as product contracts, not incidental im
 - `google.suspended_admin` is also raised for archived admins. `google.super_admin_sprawl` counts active accounts
   only.
 - A run whose Google users list is empty is `partial` and exits with status 1.
+- Finding ids changed: `google.user_2sv_not_enrolled:<user>`, `google.user_2sv_not_enforced:<user>`,
+  `google.never_logged_in_user:<user>` and, for ordinary users, `google.stale_user:<user>` become
+  `<rule>:organisation`. `returned_value` is then an object with `object_count`, `objects` (first 50),
+  `objects_truncated` and, by rule, `enforced`, `org_policy`, `threshold_days` and `privileged`.
+  `google.stale_user:<administrator>` stays as it was. compare and gate-drift map the old ids to the new one.
+- New coverage rows on Google runs: `oauthGrantsFanout`, `groupMembersFanout` and `groupSettingsFanout`, with
+  `fanout_limit`, `fanout_total` and `truncation_reason: fanout_limit`. When repeated failures stopped the read, these
+  rows and `mailboxSettingsFanout` carry the error class of that failure instead of `collection_limit`.
+- The coverage rows `aliases:<user>` are no longer written, and the raw `aliasesErrors` section is always empty in a
+  live run. Raw `aliases` rows keep `userKey`, `id`, `primaryEmail` and `alias`, without `kind` and `etag`. Raw
+  `users` rows gain `aliases` and `nonEditableAliases`.
+- The `users` row of `google_gmail_settings` and the `groups` row of `google_groups_settings` carry a `note` and
+  `authenticated_read: false` when the list of `google_directory` was used. The `sharedDrives` row always has
+  `authenticated_read: false`, and `missing_permissions` when its token was refused.
+- Raw `google_reports` logs and normalised `google_activity_events` keep only the time, `uniqueQualifier`, actor
+  address and event names, and for the login log the `login_challenge_status` and `is_suspicious` parameters. Raw logs
+  read with `--since` or `--until` carry `time_window`, and `normalized/bounded_samples.json` has a record for each.
+- Removed from normalised records: `description` of `google_group` and `google_calendar`, and `smtpMsa` in Gmail
+  send-as entries.
+- New checks of `google.evidence_unknown`: `mobile_last_sync` and `chromeos_last_sync`.
+- Scope catalogue: `drive.readonly` moves from `required_permissions` to `optional_permissions` of
+  `google_drive_posture`, `scope_warnings` also covers optional scopes, and `admin.reports.usage.readonly` is gone.
+- An offline Google sample with report activities or events that cannot be read now ends partial (exit status 1).
 
 #### Breach sweep
 
@@ -699,6 +722,26 @@ Auditex treats completed run directories as product contracts, not incidental im
 - The attack path summary and the control simulator no longer count `google.collector_issue`,
   `google.evidence_unknown` and `google.internal_domains_unknown` as weaknesses, as was already so for the Microsoft
   365 equivalents.
+- CSV report: new columns after `framework_mappings`, in this order: `returned_value`, description, confidence,
+  evidence, disposition, `waiver_expires_on`. The first eleven keep their position, and status stays the recorded
+  value. A closing `row_source` row can say that the run fails its integrity check or that its policy assessment could
+  not be used.
+- JSON report: new top-level field integrity (status, summary), always present, and `policy_assessment_unusable`
+  (true, only when it applies).
+- The results of auditex report render, auditex export run (built-in exporters) and the MCP report preview gain
+  integrity (status, summary). The exit status does not change.
+- `evidence_missing` of a report can name `model_assessment.json` and an unreadable normalized file.
+- Local OSCAL: the uuid of observations and findings and the subject-uuid are scoped to the tenant, or to the run
+  without a usable tenant identity. They change once; shareable exports are unchanged.
+- Verify-pack result: new field `expected_digests` (for each supplied value: expected, matched). New issue codes
+  `file_not_in_checksums`, `manifest_source_mismatch` (field, helper) and `expected_pack_manifest_sha256_mismatch`.
+  New option --expect-pack-manifest-sha256.
+- Verify-pack: an expected digest that is empty or not 64 hexadecimal characters is a usage error with exit status 2.
+  An empty value was skipped before, and a malformed one gave a mismatch with exit status 1.
+- `permissions.json` and the MCP permissions ledger: each collector row gains `permissions_checked`, and counts gains
+  `collectors_with_unchecked_permissions`.
+- `handoff.json`: counts gains `observed_sharepoint_admin_rest_requests`. `reviewer_summary.known_limits` now also
+  holds the limitations found at handoff time when the report pack lists limits of its own.
 
 #### Notifications
 
@@ -762,6 +805,210 @@ Auditex treats completed run directories as product contracts, not incidental im
 - A run folder that names more than one directory ID is refused on resume with exit status 2 and a message of its own.
 - `run.log_line.interrupted` is no longer written for `audit-debug.log`, whose unfinished line is ended in place, nor
   for a row that only lacked its line break.
+- `validation.json` and recomputed validation: `invalid_json_artifact` is now also raised for a file under
+  `normalized/` or `ai_safe/`, for `findings/findings.json` and for the file that `coverage_path` names when the file
+  exists and is not JSON of its shape. No new code.
+- `missing_manifest_artifact` is now also raised for `findings_path` and `coverage_path` (`details` holds the field
+  name). A run finalized earlier fails validation only if such a file is really damaged or missing.
+- Hash check: a `bundle-hashes.json` that lists a path twice, or holds a `sha256` value that is not 64 lower-case
+  hexadecimal characters, has status `invalid` (before: `verified` or `mismatch`). A row that spells a path in another
+  way than finalization does (`./summary.json`) counts as `missing`.
+- Resumed Microsoft 365 runs: the audit log event `collector.progress.kept` with `collector`, `item_count` and
+  `read_since`. The checkpoint and the `summary.json` row of `mailbox_forwarding` have the existing field
+  `collected_at` when mailboxes were taken over, and `created_utc` is no later than the oldest of them.
+- Only in the folder of an interrupted run: `checkpoints/mailbox_forwarding-progress.jsonl`. It is removed when the
+  collector finishes and at finalization, so a finished run never holds it.
+- Changed On standard error, `Refusing <field>:` is followed by `the disk is full or its quota is used up.`, `the disk
+  is read-only.`, `the disk reported a read or write error.` or `too many files are open.` for storage errors. The
+  exit status stays 2.
+- The constant notice in `audit-debug.log` now reads `INFO: Evidence index read in place, without a temporary copy.`
+
+#### Devices, detection and scores
+
+- `baseline_alignment` `rule_statuses[]`: an `accepted_risk` entry can now have `evaluated` false and a `reason`, when
+  the rule's evidence was incomplete. Before, `evaluated` was always true there. `rules_evaluated` in the Cyber
+  Essentials `evidence` counts follows.
+- `baseline_alignment.frameworks.cyber_essentials.controls[]`: `not_assessed_reasons` can now also appear on an
+  `accepted_risk` row.
+- CE+ practice run: a waived rule with incomplete evidence reads `not_evaluated` with its reason, and the requirement
+  stays `gap_accepted` with the flag `missing` and the reason in `unknown_reasons`.
+- `baseline_alignment.secure_score.controls[].auditex_state`: new values `not_assessed` and `accepted_risk`.
+  `no_finding` now means that every mapped rule was evaluated and found nothing.
+- `baseline_alignment.secure_score.controls[].agreement` and `agreement_counts`: new value `auditex_not_assessed`. A
+  waived finding now gives `agrees` or `auditex_only`; before, it counted as no finding.
+- `normalized/defender_av_objects.json`, `defender_av_summary`: new field `state_out_of_date`.
+- `normalized/sharepoint_permission_edges.json`: new optional fields `target_user_principal_name` and `target_email`,
+  filled only from a bundle that holds site permissions.
+- New `not_assessed` reasons: `platform_unknown_for_<n>_devices`, `defender_state_out_of_date_for_<n>_devices`,
+  `update_ring_only_notifies`, `update_ring_mode_not_returned`, `site_principal_address_not_read`,
+  `service_issue_status_not_returned`.
+- `os_lifecycle_unknown_reasons` in `device_posture_summary`: new reason `lifecycle_table_out_of_date`.
+  `jailbreak_unknown` now includes devices of unknown platform that report no jailbreak value; they were in
+  `jailbreak_not_applicable`.
+- `intune_depth.update_ring_deferral_excessive`: new evidence reason `update_ring_only_notifies`, where
+  `install_delay_days` is null, `returned_value` also has `automatic_update_mode`, and the title differs when it is
+  the only reason.
+- New finding ids `app_credentials:service_principal:<object-id>:<secret_expired, secret_expiring,
+  secret_long_validity, certificate_expired or certificate_expiring>` under the existing rule ids.
+- `auditor_score`: `score` is at most 74 and `grade` at most `usable` for a run that is partial or has coverage gaps.
+  `evidence_depth`, `finding_confidence` and `report_usability` no longer count findings that only record missing
+  evidence. `finding_count` and `unsupported_claim_count` still count every finding.
+- `report_qa.checks.every_finding_has_evidence` and `all_findings_high_confidence` are false when there are coverage
+  gaps and every finding only records missing evidence.
+- The title of the detection signal `mailbox_audit_bypass_clear` changed. Its name did not.
+
+#### Microsoft 365 collection
+
+- Raw `intune_depth.deviceConfigurationAssignments`: when assignment reads failed, new `failed_operation_count` and
+  `status` (`partial`, or `failed` when no list was read). When none was read it also has `error` and `error_class`,
+  so a replay marks the read as failed.
+- Raw `mailbox_forwarding.messageRules` and `mailboxSettings`: new `collection_truncated` and `truncation_reason`
+  (`operator_limit`) when `--top` cut the sweep. The `users` coverage row is then `partial` with `collection_limit`,
+  so such a run is partial; before, `--top` had no effect on this collector.
+- Coverage rows of reads that were not sent because of an announced wait are `failed` with the existing error class
+  `graph_http_429` and an error that begins with `Not sent:`.
+- Coverage rows of `mailbox_forwarding`: an answer that holds only an error object now has `incomplete_evidence`
+  instead of `malformed_response`; an answer without a rule list keeps `malformed_response`. Unreadable mailbox
+  settings are `failed` instead of `ok`. `duration_ms` is the time of the shared batch.
+- `intune_depth.policies_without_assignments` reads `not_assessed` with `policy_assignments_not_read_for_every_policy`
+  when profiles exist and no assignment row was read.
+- New audit log events: `graph.request.throttle_wait` (`services`, `wait_seconds`, `mode`),
+  `graph.request.throttle_hold` (`urls`, `services`, `remaining_seconds`, `mode`) and `graph.batch.failed` (`urls`,
+  `error`, `error_code`). `graph.request.retry` has the new reason `token_refused`. `run.started` records `page_size`
+  as null when none was given.
+- `blocker_kind`, `blocker_reason` and `next_step` keep their values, but some collectors now get another one
+  (`auth_scope` or `runtime` instead of `tenant_policy`, `license` or `service_absent`).
+- `raw/app_credentials.json`: `applicationCredentials` and `servicePrincipalCredentials` gain `result_limit`,
+  `collection_limit_reached`, `collection_truncated`, `truncation_reason` and `bounded_sample`. New sections, written
+  only when the read left a gap: `servicePrincipalSignInActivities`, `applicationOwners`,
+  `applicationFederatedCredentials` and `servicePrincipalOwners`, with `item_count` and the error or cut markers.
+- `app_credentials`: with `--top` the collector is `partial` when a list was cut. `federated_credentials` is null,
+  where it was an empty list, when the client could not read it. `capability_gated` stays on a failed sign-in report
+  row only; `coverage_note` has new wording and also appears when the report was cut.
+- `raw/`, `chunks/` and `raw/sample_input.json`: rows of `securityAlerts`, `xdrAlerts`, `deviceConfigurations`,
+  `deviceConfigurationProfiles` and the eDiscovery `cases`, `searches` and `operations` keep only a fixed field list.
+  The other Graph fields are removed; the findings cannot be fixed otherwise. The normalised records do not change.
+- `sentinel_xdr`: coverage rows carry the fields of the shared runner (`result_limit`, `page_count`,
+  `collection_truncated` and so on), and long lists use `chunk_files`. A reply without its list, here and in
+  `defender_cloud_apps`, has `error_class` `incomplete_evidence`.
+- `purview` and `ediscovery` rows and sections of retired operations: `command` is null and `command_variants` is
+  empty. eDiscovery rows gain `optional`. A resumed Purview export row carries `checkpoint_resume: true` and the item
+  count of the older run.
+- `capability-matrix.json`: `exchange` (was `supported_effective_role`, `command_toolchain_required`) and `purview`
+  (was `supported_exact_scope`, `blocked_by_scope` or `blocked_by_role`) are `not_applicable` with the reason
+  `m365_cli_not_used` and no missing permissions.
+- `configs/collector-definitions.json` and the MCP collector list: `command_collectors` is empty for `purview`,
+  `ediscovery` and `exchange`, and `holdPackages` is gone from the eDiscovery `query_plan`.
+- Probe `summary.json`: tool and guard rows have the status `ok` or `failed` (was `supported` or `blocked`) and can
+  carry `error_class`. `capability-matrix.json` and `toolchain-readiness.json` keep their words.
+- `auditex probe live`: exit code 2 for an unknown `--surface` name, and no run folder.
+- Response runs: a result at the 5,000-row limit gives `overall_status` `partial`, exit code 1, and coverage ledger
+  `partial_success` with the reason `result_limit_reached`. The payload gains `collection_truncated` and
+  `truncation_reason`. A lone `--since` or `--until` is a `missing_argument` blocker. A dry run plans one Exchange
+  command where it planned two.
+- `observed_ledger.instrumentation.power_platform` and `observed_ledger.instrumentation.power_bi` in
+  `api-inventory.json`, always false.
+- Power Platform coverage rows (`type: bap`) carry `method` (GET, or POST for `tenantSettings` and
+  `environmentCreation`). In `api-inventory.json` these two calls now read `method: POST` with `access_mode: read`;
+  they are not counted as mutating calls.
+- A `tenantSettings` answer of `power_platform` without any of the three service switches has status `skipped`,
+  `section_scoped: true`, reason `power_platform_service_switches_not_returned` and no rows. It used to be `ok` with
+  one row of nulls. The collector's status does not change because of it.
+- `business_connector_count`, `non_business_connector_count` and `blocked_connector_count` are null in the raw
+  payload, and absent from the normalised record, when a connector group cannot be counted.
+- A Power Platform list with an entry that is no object has status `failed` and error class `incomplete_evidence`.
+- New rule reason `accepted_domain_type_not_returned` for `exchange.dkim_signing_disabled`.
+- A failed Exchange Online connect has error class `session_not_connected`; it could be `command_not_authenticated` or
+  `command_error`. Exchange Online reads that are not started after two unanswered ones have the same class, status
+  `failed` and `duration_ms` 0.
+- `command.completed` events of the DLP policy, DLP rule and Defender rule reads have no `stdout_sample`;
+  `stdout_bytes` stays.
+- New audit event `collector.exchange_session.stopped` with `error_class`.
+
+#### MCP server
+
+- New field `unreadable_artifacts` (list of run-relative paths, only when a file cannot be read) in
+  `auditex_list_blockers`, `auditex_api_inventory`, `auditex_permissions_ledger`, `auditex_summarize_run` and the
+  commands `auditex blockers`, `auditex summarize`, `auditex report api-calls` and `auditex report permissions`. The
+  damaged value is left out, `evidence_missing` is set, and the API inventory gives `present: false`. A handoff over a
+  damaged API inventory reads `incomplete`.
+- New fields `run_status` (null when the run's `summary.json` cannot be read) and `partial_workload_notice` in the
+  result of an MCP tool whose command reported its run folder.
+- New `error_class` value `command_running` from an MCP tool that runs a command, while another command is running;
+  `returncode` is null and nothing was started.
+- `auditex_local_answer` no longer returns the top-level `text`; `fields_omitted: ["text"]` says so. The stored
+  `local_answer.json` and its schema are unchanged.
+- `auditex_summarize_run` drops more than before for a run whose summary does not fit one response: sections as
+  before, then the lists and objects inside `manifest` and `metadata`, then the fields of `summary` that also stand at
+  the top of the answer (`provider_scorecard`, `coverage_gaps`, `surface_coverage`). Each is named in
+  `omitted_sections`.
+- On page 2 and later of a cut MCP result, `summary`, `compare_context` and `status_reasons` can be `{"omitted": true,
+  "field": NAME, "bytes": N, "page": 1}`, and `result_verdicts` leaves out the values of a field that page 1 shows
+  whole.
+- `tenant_text_paths` of the comparison tools lists the leaf paths of `drift_summary`, `finding_delta` and
+  `risk.top_open_findings` instead of `/**`; Auditex's own values there are no longer fenced. The proof table and the
+  handoff gain paths for finding ids and waiver text.
+- A cut `stdout` or `stderr` holds its start and its end with `…<N chars omitted>…` between them, and the text of
+  `result_truncated.rest` changed.
+
+#### Set-up and guides
+
+- New coverage row in `exchange_policy`, written only when the read gives no domain: `name` `initialDomain`, `type`
+  `graph`, `endpoint` `/domains`, `status` `failed`, `error_class` from the Graph classification (for example
+  `insufficient_permissions`) or `incomplete_evidence`. The matching diagnostic recommends `Directory.Read.All`.
+- New `customer_reason` text for `exchange_policy` with `error_class` `insufficient_permissions`: it names the initial
+  domain read and `Directory.Read.All`.
+- `required_permissions` of `exchange_policy` and `power_platform` is now `["Directory.Read.All"]` (before: empty),
+  and `mailbox_forwarding` adds `Directory.Read.All`. In the capability matrix `exchange_policy` keeps
+  `supported_effective_role` when the permission is granted. Without it the row lists the permission in
+  `missing_permissions`.
+- `minimum_role_hints` and the role recommendations no longer contain `Exchange Reader`, `Intune Reader` or
+  `eDiscovery Reader`.
+- Probe folders of the default surface no longer hold `windows365` rows or `raw/windows365.json`; they appear when the
+  surface is named.
+- Toolchain row `exchange_online_module`: an unreadable answer is `blocked` with `error_class` `toolchain_unavailable`
+  (before: `supported`).
+- `auditex setup-guide m365 --format json`: new field `exchange_permission_grants` (list of `api`, `permission`,
+  `note`); `exchange_application_permissions` is unchanged; `minimum_role_hints` is always `["Global Reader"]`. In
+  Markdown the heading `Role Hints` is now `Directory Role`.
+- `auditex doctor --json`: in a source checkout `venv` has a new field `error` (for example `venv_incomplete`,
+  `venv_python_missing`, `python_too_old`; null when ready), and its `status` can be `untested`. A local command that
+  cannot be started gives the error `command_not_started`.
+- Exit status 2 of `auditex guided-run` when the audit was saved but the requested report could not be written.
+- Exit status 2 for an explicit `--permission-hints` file that is not valid JSON, cannot be read, has no
+  `collector_permissions` object or holds an entry that is not an object.
+
+#### SCuBA parity checks
+
+- A `2026-11-05` assessment may hold the reason text that 1.3.0 to 1.5.0 wrote for an empty DNS answer (MS.EXO.3.1,
+  MS.EXO.4.1 to 4.4), and a Google Workspace assessment may hold the reason text that 2.1.0 to 2026.12.1 wrote for a
+  met answer from the admin log. Both validate.
+
+#### Release checks and verification
+
+- Auditex verify (`auditex.verify/1`): no field, status or exit code is added or removed. When at least one SBOM is
+  present, `checks` can hold an extra `sbom` row with status `not_checked` whose `subject` is a wheel or sdist that no
+  SBOM describes; with `--require sbom` that gives exit 2 where it used to be 0.
+- Auditex verify: a malformed SBOM gives an `sbom` row `not_checked` (it was a traceback with exit 1).
+- Auditex verify: a `tag` row in another project's checkout is `not_checked` when `--repo` is not given (it was
+  `mismatch`, exit 1, for an unsigned, lightweight or otherwise signed tag).
+- Auditex verify: an `attestation` row is `mismatch` when the certificate names no deployment environment or one other
+  than `pypi`.
+
+#### Local answer and secrets
+
+- `local_answer.json`: `frames_version` is now `answer-frames-v2`. The schema still admits `answer-frames-v1`, so a
+  saved answer passes bundle validation, but the report section and `auditex_local_answer` refuse it as made by
+  another Auditex version until `auditex explain` is run again.
+- `local_answer.json`: `items[].text` always holds the severity and the reason when they are catalogue text, and every
+  remediation step once one is shown. `summary.text` always opens with the counts, the number of checks and, when
+  above 0, the number not assessed. `selection` still holds only what the model chose.
+- The partial-coverage line changed from "Partial: the rules assessed N of the T ..." to "Partial: this answer covers
+  N of the T ..." in the local answer and "Partial: this report covers N of the T ..." in the Google report section.
+- `normalized/auth_context.json`: `token_claims.freshness.status` is `stale` from 300 seconds before expiry (before:
+  3600 seconds). The values stay `fresh`, `stale`, `expired` and `unknown`.
+- `auditex explain` keeps exit status 2 when the answer cannot be saved, but now prints the finished answer first. A
+  sealed answer, a symbolic link or a folder that cannot be written is refused before a model is downloaded or run.
 
 
 ## Breach sweep block (optional, additive)
