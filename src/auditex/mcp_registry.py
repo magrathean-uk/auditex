@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from azure_tenant_audit.versioning import package_version
+
 from .command_runner import CommandScope, command_scope
 from .features import response_enabled
 from .mcp_paths import McpPathError, confine_handler, confine_value, mcp_root
@@ -760,14 +762,14 @@ def _response_root() -> str:
         return "/"
 
 
-def build_fastmcp_server(fastmcp_class: type, name: str = "auditex", **settings: Any) -> Any:
-    """A FastMCP server (``fastmcp_class``) whose tools run off its event loop, and whose failed calls reach the client
-    as ``client_error_text``.
+def build_mcp_server(server_class: type, name: str = "auditex", **settings: Any) -> Any:
+    """An SDK server (``server_class``, the SDK's ``MCPServer``) whose tools run off its event loop, and whose failed
+    calls reach the client as ``client_error_text``.
 
     The SDK validates arguments before a handler runs and its message quotes each rejected value; the server catches
     every failure of a call and sends the shaped, bounded text instead.
     """
-    from mcp.server.fastmcp.exceptions import ToolError
+    from mcp.server.mcpserver.exceptions import ToolError
 
     active_names = {entry.name for entry in TOOL_REGISTRY if entry.active}
     # Read tools run one at a time, as they always did; a command runs beside them, and only one at a time.
@@ -818,12 +820,12 @@ def build_fastmcp_server(fastmcp_class: type, name: str = "auditex", **settings:
 
         return call
 
-    class AuditexFastMCP(fastmcp_class):  # type: ignore[misc, valid-type]
+    class AuditexMCPServer(server_class):  # type: ignore[misc, valid-type]
         def add_tool(self, fn: Handler, name: str | None = None, **metadata: Any) -> None:
             name = name or fn.__name__
             super().add_tool(off_the_event_loop(name, fn), name=name, **metadata)
 
-        async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
             entry = next((item for item in TOOL_REGISTRY if item.name == name), None)
             if entry and (not entry.read_only_hint or entry.reaches_out):
                 if any(_is_paging_argument(key) for key in arguments):
@@ -832,16 +834,17 @@ def build_fastmcp_server(fastmcp_class: type, name: str = "auditex", **settings:
                 if tool is not None and set(arguments) - set(tool.parameters.get("properties", {})):
                     raise ToolError("Invalid arguments for active tool")
             try:
-                return await super().call_tool(name, arguments)
+                return await super().call_tool(name, arguments, context)
             except Exception as error:
                 known = self._tool_manager.get_tool(name) is not None
                 raise ToolError(client_error_text(name, error, known=known)) from None
 
     settings.setdefault("instructions", SERVER_INSTRUCTIONS)
-    return AuditexFastMCP(name, **settings)
+    settings.setdefault("version", package_version())  # the SDK sends an empty version otherwise
+    return AuditexMCPServer(name, **settings)
 
 
-def register_fastmcp_tools(server: Any, handlers: Mapping[str, Handler], *, include_active: bool | None = None) -> None:
+def register_mcp_tools(server: Any, handlers: Mapping[str, Handler], *, include_active: bool | None = None) -> None:
     entries = {entry.name: entry for entry in TOOL_REGISTRY}
     for name, handler in served_handlers(handlers, include_active=include_active).items():
         _tool_decorator(server, entries[name])(handler)

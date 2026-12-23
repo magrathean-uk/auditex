@@ -79,8 +79,8 @@ ensure_python() {
 
   case "${PACKAGE_MANAGER}" in
     brew)
-      echo "Plan: brew install python@3.14"
-      brew install python@3.14
+      echo "Plan: brew install python@3.15"
+      brew install python@3.15
       ;;
     apt)
       echo "Plan: sudo apt-get update && sudo apt-get install -y python3 python3-venv python3-pip"

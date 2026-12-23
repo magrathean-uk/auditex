@@ -59,7 +59,7 @@ def test_google_and_mcp_hints_follow_the_install_route(installed_package: Path, 
     monkeypatch.setattr(auth, "_module_available", lambda module: False)
     assert 'pipx install --force "auditex[google]"' in auth.google_dependency_status()["install_hint"]
 
-    monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", None)
+    monkeypatch.setitem(sys.modules, "mcp.server.mcpserver", None)
     assert mcp_server.main([]) == 2
     assert 'pipx install --force "auditex[mcp]"' in capsys.readouterr().err
 

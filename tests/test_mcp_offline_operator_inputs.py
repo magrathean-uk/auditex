@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 
-from auditex.mcp_registry import register_fastmcp_tools
+from auditex.mcp_registry import register_mcp_tools
 from auditex.mcp_server import tool_handlers
 
 
-class FakeFastMCP:
+class FakeMCPServer:
     def __init__(self) -> None:
         self.tools: dict[str, Any] = {}
 
@@ -28,8 +28,8 @@ class FakeFastMCP:
 def tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
     monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
-    server = FakeFastMCP()
-    register_fastmcp_tools(server, tool_handlers(), include_active=True)
+    server = FakeMCPServer()
+    register_mcp_tools(server, tool_handlers(), include_active=True)
     return server.tools
 
 

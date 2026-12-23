@@ -58,7 +58,7 @@ from .command_builders import (
 from .command_runner import run_cli_command
 from .features import response_disabled_message, response_enabled
 from .mcp_paths import McpPathError, mcp_root
-from .mcp_registry import build_fastmcp_server, iter_tool_specs, register_fastmcp_tools
+from .mcp_registry import build_mcp_server, iter_tool_specs, register_mcp_tools
 from .mcp_text import (
     RESULT_BUDGET_BYTES,
     SERVER_INSTRUCTIONS,
@@ -1277,23 +1277,23 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     try:
-        from mcp.server.fastmcp import FastMCP
+        from mcp.server.mcpserver import MCPServer
     except ImportError:
         from .bootstrap import extra_install_command
 
         print(f"Install Auditex with the MCP extra: {extra_install_command('mcp')}", file=sys.stderr)
         return 2
 
-    server = build_server(FastMCP, include_active=include_active)
+    server = build_server(MCPServer, include_active=include_active)
     _install_shutdown_handlers()
     server.run()
     return 0
 
 
-def build_server(fastmcp_class: Any, *, include_active: bool | None = None) -> Any:
+def build_server(server_class: Any, *, include_active: bool | None = None) -> Any:
     """The MCP server as ``main`` runs it: instructions, the listed tools as served, bounded error text."""
-    server = build_fastmcp_server(fastmcp_class, "auditex", instructions=SERVER_INSTRUCTIONS)
-    register_fastmcp_tools(server, tool_handlers(), include_active=include_active)
+    server = build_mcp_server(server_class, "auditex", instructions=SERVER_INSTRUCTIONS)
+    register_mcp_tools(server, tool_handlers(), include_active=include_active)
     return server
 
 
@@ -1367,7 +1367,7 @@ def tool_handlers() -> dict[str, Any]:
 
     Tools take no bearer token, client secret or auth context: Microsoft 365 tools take the reader app's client ID
     and confined paths to its certificate key and password file. Filesystem arguments are confined to the MCP root
-    by ``register_fastmcp_tools`` (see ``mcp_registry`` and ``mcp_paths``).
+    by ``register_mcp_tools`` (see ``mcp_registry`` and ``mcp_paths``).
     """
     def auditex_list_profiles() -> dict[str, Any]:
         return list_profiles()

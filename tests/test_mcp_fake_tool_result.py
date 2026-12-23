@@ -154,9 +154,7 @@ def test_compare_runs_tells_the_client_tenant_text_is_data() -> None:
 
 def test_the_sdk_sends_page_one_as_served(served, monkeypatch) -> None:
     pytest.importorskip("mcp")
-    import anyio
     import mcp_client_view as client
-    from mcp import types
 
     monkeypatch.setenv("AUDITEX_MCP_ROOT", str(served["root"]))
     server = client.server()
@@ -164,6 +162,5 @@ def test_the_sdk_sends_page_one_as_served(served, monkeypatch) -> None:
     for token in RAW_MARKUP:
         assert token not in client.wire(result), token
     assert client.payload(result) == served["lured"][0][1]
-    listed = anyio.run(server._mcp_server.request_handlers[types.ListToolsRequest],
-                       types.ListToolsRequest(method="tools/list")).root.tools
+    listed = client.listed(server)
     assert next(tool.description for tool in listed if tool.name == "auditex_compare_runs").endswith(DESCRIPTION_TAIL)
