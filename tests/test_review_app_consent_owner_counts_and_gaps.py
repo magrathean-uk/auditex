@@ -11,8 +11,8 @@ from azure_tenant_audit.graph import GRAPH_ROOT, GraphError
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
 SPS = [
-    {"id": "sp-1", "appId": "app-1", "displayName": "One", "accountEnabled": True},
-    {"id": "sp-2", "appId": "app-2", "displayName": "Two", "accountEnabled": True},
+    {"id": "sp-1", "appId": "00000003-0000-0000-c000-000000000000", "displayName": "One", "accountEnabled": True},
+    {"id": "sp-2", "appId": "00000002-0000-0ff1-ce00-000000000000", "displayName": "Two", "accountEnabled": True},
 ]
 GRANTS = [
     {"id": "g-1", "clientId": "sp-1", "resourceId": "sp-1", "scope": "User.Read"},

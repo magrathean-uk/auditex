@@ -28,6 +28,21 @@ RULE_SMTP_AUTH = "exchange.smtp_auth_enabled_tenant_wide"
 RULE_DKIM = "exchange.dkim_signing_disabled"
 RULES = frozenset({RULE_MALWARE, RULE_SMTP_AUTH, RULE_DKIM})
 
+# Mail-flow rules judged on settings that mean nothing when they are null or were never asked for. They also need the
+# whole collector, unlike ``RULES``.
+RULE_REMOTE_FORWARDING = "exchange.remote_domain_auto_forward_enabled"
+RULE_TRANSPORT_REDIRECT = "exchange.transport_external_redirect"
+MAIL_FLOW_RULES = frozenset({RULE_REMOTE_FORWARDING, RULE_TRANSPORT_REDIRECT})
+SOURCE_REMOTE_DOMAINS = "remoteDomains"
+SOURCE_TRANSPORT_RULES = "transportRules"
+# The transport rule actions that send a message to an address the rule names -> the normalized field.
+RECIPIENT_ACTIONS = {
+    "RedirectMessageTo": "redirect_message_to",
+    "BlindCopyTo": "blind_copy_to",
+    "CopyTo": "copy_to",
+    "AddToRecipients": "add_to_recipients",
+}
+
 _SOURCE_BY_RULE = {RULE_MALWARE: SOURCE_MALWARE, RULE_SMTP_AUTH: SOURCE_TRANSPORT, RULE_DKIM: SOURCE_DKIM}
 _MAILBOX_ONLY_SUFFIXES = (".onmicrosoft.com", ".mail.onmicrosoft.com")
 
@@ -155,6 +170,54 @@ def smtp_auth_enabled_mailbox_count(snapshot: Mapping[str, Any] | None) -> int |
     counts = [row.get("smtp_auth_enabled_mailbox_count") for row in source_records(snapshot, SOURCE_CAS_SMTP)]
     known = [count for count in counts if isinstance(count, int) and not isinstance(count, bool)]
     return max(known) if known else None
+
+
+def recipient_actions_read(item: Mapping[str, Any]) -> list[str]:
+    """The recipient actions a ``Get-TransportRule`` row answers: null or addresses. A missing property is no answer."""
+    return [
+        name
+        for name in RECIPIENT_ACTIONS
+        if name in item
+        and (
+            item[name] is None
+            or isinstance(item[name], str)
+            or (isinstance(item[name], list) and all(isinstance(value, str) for value in item[name]))
+        )
+    ]
+
+
+def mail_flow_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
+    """Why a clean mail-flow rule is not a pass, or ``None`` when every value it judges was read."""
+    if snapshot is None:
+        return "inputs_not_available"
+    source = SOURCE_REMOTE_DOMAINS if rule_id == RULE_REMOTE_FORWARDING else SOURCE_TRANSPORT_RULES
+    if not source_read_in_full(snapshot, source):
+        return f"{source}_not_read_in_full"
+    records = source_records(snapshot, source)
+    if rule_id == RULE_REMOTE_FORWARDING:
+        if not records:
+            return "remote_domains_not_returned"
+        if any(_bool(row.get("auto_forward_enabled")) is None for row in records):
+            return "remote_domain_auto_forward_not_returned"
+        return None
+    for row in records:
+        state, mode = (str(row.get(key) or "").strip().lower() for key in ("state", "mode"))
+        if state == "disabled" or mode in {"audit", "auditandnotify"}:
+            continue
+        if set(row.get("recipient_actions_read") or []) != set(RECIPIENT_ACTIONS):
+            return "transport_rule_recipients_not_returned"
+        targets = [str(target) for field in RECIPIENT_ACTIONS.values() for target in row.get(field) or []]
+        if not targets:
+            continue
+        if any("@" not in target for target in targets):
+            return "transport_rule_recipient_without_address"
+        if state not in {"", "enabled"} or mode not in {"", "enforce", "enforced"}:
+            return "transport_rule_state_not_recognised"
+        if not source_read_in_full(snapshot, SOURCE_DOMAINS) or not source_records(snapshot, SOURCE_DOMAINS):
+            return f"{SOURCE_DOMAINS}_not_read_in_full"
+        if not any("." in (domain_text(item.get("domain_name")) or "") for item in source_records(snapshot, SOURCE_DOMAINS)):
+            return "accepted_domain_names_not_returned"
+    return None
 
 
 def custom_domains(snapshot: Mapping[str, Any] | None) -> list[str]:

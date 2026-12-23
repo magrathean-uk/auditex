@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection
+from .attack_graph import GRAPH_APP_ROLE_IDS, TIER0_ROLE_TEMPLATES
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
 from .collection_gaps import bounded_sample_gap
 from .cyber_essentials import CE_FRAMEWORK_KEY, build_cyber_essentials_section
@@ -733,6 +734,9 @@ def _verdict_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str
             return f"verdict_not_collected:{control}"
         if str(record.get("verdict") or "unknown") == "unknown":
             return f"verdict_unknown:{control}"
+        if rule_id in _RULE_VERDICT_FIELDS and record.get("verdict") == "not_enforced":
+            # The narrower question is moot, not met, while administrators need no MFA at all.
+            return "superseded_by:ca.admin_mfa_not_enforced"
         if any(record.get(field) == "unknown" for field in _RULE_VERDICT_FIELDS.get(rule_id, ())):
             return f"verdict_unknown:{control}"
     return None
@@ -1191,6 +1195,150 @@ def _breach_domain_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     return None if state == "read" else f"breach_audit_{state or 'unknown'}"
 
 
+_GUEST_INVITE_RULE = "external_identity.broad_guest_invite_policy"
+# ``allowInvitesFrom``, lower-cased: the settings that let more people invite guests than the Guest Inviter role needs.
+BROAD_GUEST_INVITE_SETTINGS = frozenset({"everyone", "everyoneandguestinviters", "adminsguestinvitersandallmembers"})
+_LIMITED_GUEST_INVITE_SETTINGS = frozenset({"none", "adminsandguestinviters"})
+
+
+def _guest_invite_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    if snapshot is None:
+        return "inputs_not_available"
+    values = [
+        _lower(row.get("allow_invites_from"))
+        for row in _records(snapshot, "external_identity_objects")
+        if row.get("source_name") == "authorizationPolicy"
+    ]
+    if values and all(value in BROAD_GUEST_INVITE_SETTINGS | _LIMITED_GUEST_INVITE_SETTINGS for value in values):
+        return None
+    return "guest_invite_setting_not_read"
+
+
+_STANDING_PRIVILEGE_RULE = "identity_governance.standing_privilege_only"
+_PERMANENT_EXPIRATION = "noexpiration"
+_TIME_BOUND_EXPIRATIONS = frozenset({"afterdatetime", "afterduration"})
+
+
+def standing_privileged_assignments(snapshot: Mapping[str, Any]) -> tuple[list[tuple[str, dict[str, Any]]], str | None]:
+    """The permanent tenant-wide assignments of tier-0 roles as ``(role name, schedule)``, and why others are undecided.
+
+    Left out: a time-bound or activated assignment, one limited to an administrative unit, an emergency-access account
+    the operator listed, and a service principal, which Privileged Identity Management cannot make eligible
+    (``identity.service_principal_privileged_role`` reports it). A group without a standing member is undecided: its
+    members may be eligible through PIM for Groups, which the run does not read.
+    """
+    tier0 = {template.lower(): name for template, (name, _weight) in TIER0_ROLE_TEMPLATES.items()}
+    tier0_names = {name.lower() for name in tier0.values()}
+    for role in _records(snapshot, "role_definitions"):
+        if _lower(role.get("display_name")) in tier0_names:
+            tier0.setdefault(_lower(role.get("id")), str(role["display_name"]))
+    left_out = {_lower(row.get("id")) for row in _records(snapshot, "service_principals")}
+    for row in _records(snapshot, break_glass.SECTION):
+        left_out.update(_lower(item) for item in row.get("operator_account_ids") or [])
+    empty_groups = {
+        _lower(row.get("principal_id"))
+        for row in _records(snapshot, _ADMIN_SET_SECTION)
+        if row.get("principal_type") == "group" and not row.get("expanded_member_count")
+    }
+    permanent: list[tuple[str, dict[str, Any]]] = []
+    undecided: str | None = None
+    schedules = [row for row in _records(snapshot, "governance_objects") if row.get("kind") == "role_assignment_schedule"]
+    if not schedules:
+        # Every tenant has a Global Administrator, so an empty list is not an answer.
+        undecided = "role_assignment_schedules_not_returned"
+    for row in schedules:
+        role, principal = _lower(row.get("role_definition_id")), _lower(row.get("principal_id"))
+        if not role or not principal:
+            undecided = undecided or "role_assignment_schedule_incomplete"
+            continue
+        if role not in tier0 or principal in left_out or str(row.get("directory_scope_id") or "/") != "/":
+            continue
+        expiration = _lower(row.get("expiration_type"))
+        if _lower(row.get("assignment_type")) == "activated" or expiration in _TIME_BOUND_EXPIRATIONS:
+            continue
+        if expiration != _PERMANENT_EXPIRATION:
+            undecided = undecided or "role_assignment_end_date_not_read"
+        elif principal in empty_groups:
+            undecided = undecided or "role_group_members_not_known"
+        else:
+            permanent.append((tier0[role], row))
+    return permanent, undecided
+
+
+_APP_CONSENT_RULE = "app_consent.high_privilege"
+# The app role id Graph writes for an assignment that carries no role.
+_NO_APP_ROLE = "00000000-0000-0000-0000-000000000000"
+
+
+def is_application_permission(row: Mapping[str, Any]) -> bool:
+    """Whether an ``application_consents`` row is an app role that a service principal holds."""
+    return (
+        row.get("source_name") == "servicePrincipalAppRoleAssignments"
+        and _lower(row.get("principal_type")) in {"", "serviceprincipal"}
+        and _lower(row.get("app_role_id")) != _NO_APP_ROLE
+    )
+
+
+def application_permission_name(row: Mapping[str, Any]) -> str | None:
+    """The name of an assigned app role. Graph lists the role id alone; the collector adds the name when it can."""
+    return str(row.get("app_role_value") or "") or GRAPH_APP_ROLE_IDS.get(_lower(row.get("app_role_id")))
+
+
+def _app_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    if snapshot is None:
+        return "inputs_not_available"
+    for row in _records(snapshot, "application_consents"):
+        if is_application_permission(row):
+            if application_permission_name(row) is None:
+                return "application_permission_not_identified"
+        elif row.get("source_name") in (None, "oauth2PermissionGrants") and row.get("owner_count") is None:
+            return "consent_client_owners_not_read"
+    return None
+
+
+# Rule -> the setting of the default cross-tenant policy it judges.
+_CROSS_TENANT_DEFAULT_RULES = {
+    "cross_tenant_access.default_b2b_collaboration_inbound_open": "b2b_collaboration_inbound_access",
+    "cross_tenant_access.default_b2b_collaboration_outbound_open": "b2b_collaboration_outbound_access",
+    "cross_tenant_access.default_b2b_direct_connect_inbound_open": "b2b_direct_connect_inbound_access",
+    "cross_tenant_access.default_b2b_direct_connect_outbound_open": "b2b_direct_connect_outbound_access",
+}
+_CROSS_TENANT_PARTNER_RULE = "cross_tenant_access.partner_inbound_no_mfa"
+
+
+def _cross_tenant_access_gap(record: Mapping[str, Any], key: str) -> str | None:
+    """``blocked`` counts only with the targets it was read with: a block of one application leaves the others open."""
+    access = _lower(record.get(key))
+    if access == "scoped":
+        return "cross_tenant_access_scoped"
+    if access not in {"allowed", "blocked"}:
+        return "cross_tenant_access_not_read"
+    if access == "blocked" and not record.get(f"{key}_scope"):
+        return "cross_tenant_access_targets_not_recorded"
+    return None
+
+
+def _cross_tenant_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
+    if snapshot is None:
+        return "inputs_not_available"
+    if rule_id == _CROSS_TENANT_PARTNER_RULE:
+        for record in _records(snapshot, "cross_tenant_partner_objects"):
+            if record.get("is_service_provider"):
+                continue
+            gap = _cross_tenant_access_gap(record, "b2b_direct_connect_inbound_access")
+            if gap in {None, "cross_tenant_access_scoped"}:
+                blocked = _lower(record.get("b2b_direct_connect_inbound_access")) == "blocked"
+                gap = None if blocked or isinstance(record.get("inbound_trust_mfa_accepted"), bool) else "partner_mfa_trust_not_read"
+            if gap:
+                return gap
+        return None
+    records = _records(snapshot, "cross_tenant_default_objects")
+    if not records:
+        return "cross_tenant_default_policy_not_read"
+    key = _CROSS_TENANT_DEFAULT_RULES[rule_id]
+    return next((gap for record in records if (gap := _cross_tenant_access_gap(record, key))), None)
+
+
 def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
     """Why a rule's inputs were absent, or ``None`` when the evidence it reads is present."""
     namespace = rule_id.split(".", 1)[0]
@@ -1202,6 +1350,24 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return setting_inputs_gap(rule_id, snapshot)
     if rule_id == _TEAMS_FEDERATION_RULE:
         return _teams_federation_inputs_gap(snapshot)
+    if rule_id == _APP_CONSENT_RULE:
+        return _app_consent_inputs_gap(snapshot)
+    if rule_id == _GUEST_INVITE_RULE:
+        return _guest_invite_inputs_gap(snapshot)
+    if rule_id == _STANDING_PRIVILEGE_RULE:
+        if snapshot is None:
+            return "inputs_not_available"
+        permanent, undecided = standing_privileged_assignments(snapshot)
+        # The finding builder stays silent on permanent assignments only when a schedule read was not complete.
+        return "role_schedules_not_read_in_full" if permanent else undecided
+    if rule_id == "secure_score.low_overall":
+        if snapshot is None:
+            return "inputs_not_available"
+        return None if latest_secure_score(snapshot) else "secure_score_not_returned"
+    if rule_id in exchange_protection.MAIL_FLOW_RULES:
+        return exchange_protection.mail_flow_inputs_gap(rule_id, snapshot)
+    if rule_id in _CROSS_TENANT_DEFAULT_RULES or rule_id == _CROSS_TENANT_PARTNER_RULE:
+        return _cross_tenant_inputs_gap(snapshot, rule_id)
     if rule_id in _BREAK_GLASS_RULES:
         return _break_glass_inputs_gap(snapshot, rule_id)
     if rule_id in _DEVICE_UNKNOWN_FIELDS:

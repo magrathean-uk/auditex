@@ -69,7 +69,7 @@ class _AppConsentClient:
     def get_all(self, path: str, params: Any = None) -> list[dict[str, Any]]:
         assert path == "/servicePrincipals"
         assert "$filter" in params
-        assert params["$select"] == "id,appId,displayName"
+        assert params["$select"] == "id,appId,displayName,appRoles"
         return []
 
     def iter_pages(self, path: str, params: Any = None):
@@ -192,25 +192,25 @@ def test_identity_collection_cap_is_a_gap_even_when_every_collected_group_is_exp
     assert output.result.status == "partial"
 
 
-def test_consent_finds_tail_microsoft_graph_and_keeps_first_ten_bound(tmp_path: Path) -> None:
+def test_consent_finds_tail_microsoft_graph_and_reads_every_owner(tmp_path: Path) -> None:
     client = _AppConsentClient()
     output, writer = _run(tmp_path, AppConsentCollector(), client)
     assert output.crashed is False
-    assert set(client.relationship_calls) == {
-        f"/servicePrincipals/sp-{i}/{relation}" for i in (*range(10), 366) for relation in ("owners", "appRoleAssignedTo")
-    }
-    assert len(client.relationship_calls) == 22
+    assert client.relationship_calls[:2] == [
+        "/servicePrincipals/sp-366/appRoleAssignedTo", "/servicePrincipals/sp-0/owners",
+    ]
+    assert set(client.relationship_calls[1:]) == {f"/servicePrincipals/sp-{i}/owners" for i in range(367)}
+    assert len(client.relationship_calls) == 368
     assert len(output.result.payload["servicePrincipals"]["value"]) == 20
     fanout = _coverage(output, "servicePrincipalFanout")
     assert fanout["input_record_count"] == 367
     assert fanout["input_complete"] is True
-    assert fanout["fanout_target_count"] == 11
-    # The gap names how many principals were expanded: "11 rows", not "0 rows".
-    assert fanout["rows_collected"] == 11
-    assert fanout["fanout_omitted_count"] == 356
+    assert fanout["fanout_target_count"] == fanout["rows_collected"] == 367
+    assert fanout["role_grant_resource_count"] == 1
+    assert fanout["fanout_omitted_count"] == 0
     assert fanout["microsoft_graph_found"] is True
-    assert fanout["fanout_scope"] == "first_10_service_principals_plus_microsoft_graph"
-    assert fanout["status"] == "partial" and fanout["error_class"] == "collection_limit"
+    assert fanout["fanout_scope"] == "role_grants_of_risky_resources_and_service_principal_owners"
+    assert fanout["status"] == "ok" and output.result.status == "ok"
 
     snapshot = build_normalized_snapshot(tenant_name="synthetic", run_id="test",
                                          collector_payloads={"app_consent": output.result.payload}, run_dir=writer.run_dir)
@@ -227,11 +227,27 @@ def test_consent_finds_tail_microsoft_graph_and_keeps_first_ten_bound(tmp_path: 
     assert any("owns" in path["chain"] for path in analyze_attack_graph(enabled)["paths"])
 
 
-def test_consent_does_not_query_graph_twice_when_it_is_already_in_first_ten(tmp_path: Path) -> None:
-    client = _AppConsentClient(count=31, graph_index=0)
+def test_consent_reads_the_owners_of_grant_holders_first_and_names_the_rest_as_a_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from azure_tenant_audit.collectors import app_consent
+
+    class _Granted(_AppConsentClient):
+        def iter_pages(self, path: str, params: Any = None):
+            if path == "/oauth2PermissionGrants":
+                yield {"value": [{"id": "grant-1", "clientId": "sp-25", "resourceId": "sp-30", "scope": "User.Read"}]}
+                return
+            yield from super().iter_pages(path, params=params)
+
+    monkeypatch.setattr(app_consent, "_SERVICE_PRINCIPAL_FANOUT_LIMIT", 3)
+    client = _Granted(count=31, graph_index=30)
     output, _writer = _run(tmp_path, AppConsentCollector(), client)
-    assert len(client.relationship_calls) == len(set(client.relationship_calls)) == 20
-    assert _coverage(output, "servicePrincipalFanout")["fanout_target_count"] == 10
+    # sp-0 holds the application permission, sp-25 the delegated grant; the third read is the next principal listed.
+    assert client.relationship_calls[1:] == [f"/servicePrincipals/sp-{i}/owners" for i in (0, 25, 1)]
+    fanout = _coverage(output, "servicePrincipalFanout")
+    assert (fanout["fanout_target_count"], fanout["fanout_omitted_count"]) == (3, 28)
+    assert fanout["status"] == "partial" and fanout["error_class"] == "collection_limit"
+    assert fanout["truncation_reason"] == "fanout_limit" and output.result.status == "partial"
 
 
 def test_fanout_coverage_is_not_recorded_as_an_api_call(tmp_path: Path) -> None:
@@ -240,9 +256,9 @@ def test_fanout_coverage_is_not_recorded_as_an_api_call(tmp_path: Path) -> None:
     output, _writer = _run(tmp_path, AppConsentCollector(), _AppConsentClient(count=31, graph_index=30))
     recorder = ApiInventoryRecorder(platform="m365", capability_rows=[])
     recorder.record_many(output.coverage_rows)
-    # Two inventory reads + 22 relationship reads + one resource-principal lookup.
+    # Two inventory reads + 31 owner reads + one role grant read + one resource-principal lookup.
     # The lookup is a declared read under delegatedPermissionClassifications in collector-definitions.json.
-    assert len(recorder.observed_calls()) == 25
+    assert len(recorder.observed_calls()) == 35
     assert all(call["endpoint"] for call in recorder.observed_calls())
     assert all(call["status"] == "ok" for call in recorder.observed_calls())
 
@@ -255,7 +271,7 @@ def test_consent_reports_unlocated_graph_when_inventory_is_collection_limited(tm
     assert fanout["input_complete"] is False
     assert fanout["input_collection_limited"] is True
     assert fanout["microsoft_graph_found"] is False
-    assert fanout["fanout_target_count"] == 10
+    assert fanout["fanout_target_count"] == 25
 
 
 @pytest.mark.parametrize("kind", ["identity", "app_consent"])

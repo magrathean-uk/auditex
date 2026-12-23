@@ -852,20 +852,29 @@ def test_the_unassigned_policy_rule_is_fail_closed_in_baselines() -> None:
     assert failing["status"] == "fail"
 
 
-def test_standing_privilege_needs_a_successful_empty_eligibility_read() -> None:
+_PERMANENT_GLOBAL_ADMIN = {
+    "kind": "role_assignment_schedule", "principal_id": "u1", "role_definition_id": "62e90394-69f5-4237-9190-012177145e10",
+    "assignment_type": "Assigned", "expiration_type": "noExpiration",
+}
+
+
+def test_standing_privilege_needs_both_schedule_reads() -> None:
     rule = "identity_governance.standing_privilege_only"
-    base = {"governance_objects": {"records": [{"kind": "role_assignment_schedule"}]}}
+    base = {"governance_objects": {"records": [_PERMANENT_GLOBAL_ADMIN]}}
 
     assert rule in _rule_ids({**base, **_read(*GOVERNANCE_READS)})
     failed = _read(*GOVERNANCE_READS, **{GOVERNANCE_READS[1]: {"collection_status": "failed"}})
     assert rule not in _rule_ids({**base, **failed})
     assert rule not in _rule_ids(base), "no normalization coverage means the read cannot be vouched for"
-    eligible = {"governance_objects": {"records": [{"kind": "role_assignment_schedule"}, {"kind": "role_eligibility_schedule"}]}}
-    assert rule not in _rule_ids({**eligible, **_read(*GOVERNANCE_READS)})
+    eligible = {"governance_objects": {"records": [_PERMANENT_GLOBAL_ADMIN, {"kind": "role_eligibility_schedule"}]}}
+    assert rule in _rule_ids({**eligible, **_read(*GOVERNANCE_READS)}), "one eligible assignment clears nobody else"
 
 
 def test_a_failed_eligibility_read_does_not_open_standing_privilege_end_to_end() -> None:
-    assignments = {"value": [{"id": "a1", "principalId": "u1"}]}
+    assignments = {"value": [{
+        "id": "a1", "principalId": "u1", "roleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "assignmentType": "Assigned", "scheduleInfo": {"expiration": {"type": "noExpiration"}},
+    }]}
 
     def rule_ids(eligibility: dict[str, Any], coverage: list[dict[str, Any]]) -> set[str]:
         snapshot = build_normalized_snapshot(

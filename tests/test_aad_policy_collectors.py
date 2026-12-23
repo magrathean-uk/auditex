@@ -255,7 +255,7 @@ def test_classifications_unfiltered_and_exact_eight_id_lookup():
         {"servicePrincipalId": "resource-1", "appId": RISKY_RESOURCE_APP_IDS[1], "displayName": "Mock resource 1", "classifications": []},
     ]
     lookup = next(params for _, path, params in client.calls if path == "/servicePrincipals" and "$filter" in params)
-    assert lookup["$select"] == "id,appId,displayName" and "$top" not in lookup
+    assert lookup["$select"] == "id,appId,displayName,appRoles" and "$top" not in lookup
     assert re.findall(r"appId eq '([^']+)'", lookup["$filter"]) == list(RISKY_RESOURCE_APP_IDS)
     assert len(set(RISKY_RESOURCE_APP_IDS)) == 8
     assert lookup["$filter"] == " or ".join(f"appId eq '{value}'" for value in RISKY_RESOURCE_APP_IDS)

@@ -199,6 +199,11 @@ was not evaluated also has a `reason`:
   control verdict (`ca.*`, `consent_policy.user_consent_*`) needs that verdict record to exist and
   not be `unknown`. `ca.enforcement_unverified` needs the `effective_mfa`, `administrator_mfa` and
   `legacy_authentication_block` verdicts.
+- `superseded_by:ca.admin_mfa_not_enforced`: `ca.admin_phishing_resistant_mfa_not_enforced` and
+  `ca.admin_mfa_role_set_incomplete` ask how well administrator MFA is enforced, which has no answer while it is not
+  enforced at all.
+- The reasons of the application consent, cross-tenant, guest invitation, Secure Score, standing privilege and
+  mail-flow rules are listed in the [output contract](output-contract.md).
 
 `baseline_alignment.frameworks.cyber_essentials` has a different shape: one row per catalogued
 requirement, including those no rule maps to. See [Cyber Essentials](#cyber-essentials).

@@ -260,13 +260,61 @@ def sanitise_partner_sync(section: Any, inventory: Any) -> dict[str, Any]:
     return result
 
 
-def _access_type(section: dict[str, Any] | None, key: str) -> Any:
-    if not isinstance(section, dict):
-        return None
-    inner = section.get(key)
-    if not isinstance(inner, dict):
-        return None
-    return inner.get("accessType")
+_ACCESS_SECTIONS = {
+    "b2b_collaboration_outbound_access": "b2bCollaborationOutbound",
+    "b2b_collaboration_inbound_access": "b2bCollaborationInbound",
+    "b2b_direct_connect_outbound_access": "b2bDirectConnectOutbound",
+    "b2b_direct_connect_inbound_access": "b2bDirectConnectInbound",
+}
+# The two halves of an access setting, and the target that means all of them.
+_ACCESS_HALVES = {
+    "users_and_groups": ("usersAndGroups", "allusers"),
+    "applications": ("applications", "allapplications"),
+}
+
+
+def _access_half(section: dict[str, Any], key: str, everything: str) -> tuple[str, dict[str, Any] | None]:
+    """One half as ``allowed`` or ``blocked`` (for all targets), ``scoped`` or ``unknown``, with what was read."""
+    half = section.get(key)
+    if not isinstance(half, dict):
+        return "unknown", None
+    access = str(half.get("accessType") or "").lower()
+    rows = half.get("targets") if isinstance(half.get("targets"), list) else []
+    targets = [row["target"] for row in rows if isinstance(row, dict) and isinstance(row.get("target"), str)]
+    scope = {"access_type": half.get("accessType"), "targets": targets}
+    if access not in {"allowed", "blocked"} or not targets or len(targets) != len(rows):
+        return "unknown", scope
+    return (access if everything in {target.lower() for target in targets} else "scoped"), scope
+
+
+def _access_setting(section: Any, key: str) -> dict[str, Any]:
+    """An access setting and its scope, from ``accessType`` read together with the targets it applies to.
+
+    Access needs both halves, so blocking every user or every application blocks it all, and only allowing both allows
+    it all. A setting for some targets is ``scoped``: the opposite applies to everything it does not name. ``None``
+    means that the policy leaves the setting out (a partner then inherits the default).
+    """
+    if section is None:
+        return {key: None}
+    halves = {
+        name: _access_half(section if isinstance(section, dict) else {}, field, everything)
+        for name, (field, everything) in _ACCESS_HALVES.items()
+    }
+    states = {state for state, _ in halves.values()}
+    if "blocked" in states:
+        access = "blocked"
+    elif "unknown" in states:
+        access = "unknown"
+    else:
+        access = "scoped" if "scoped" in states else "allowed"
+    return {key: access, f"{key}_scope": {name: scope for name, (_, scope) in halves.items() if scope is not None}}
+
+
+def _access_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    settings: dict[str, Any] = {}
+    for key, field in _ACCESS_SECTIONS.items():
+        settings.update(_access_setting(payload.get(field), key))
+    return settings
 
 
 def _normalize_default_policy(payload: dict[str, Any]) -> dict[str, Any]:
@@ -275,10 +323,7 @@ def _normalize_default_policy(payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": "default",
         "is_service_default": bool(payload.get("isServiceDefault")),
-        "b2b_collaboration_outbound_access": _access_type(payload.get("b2bCollaborationOutbound"), "applications"),
-        "b2b_collaboration_inbound_access": _access_type(payload.get("b2bCollaborationInbound"), "applications"),
-        "b2b_direct_connect_outbound_access": _access_type(payload.get("b2bDirectConnectOutbound"), "applications"),
-        "b2b_direct_connect_inbound_access": _access_type(payload.get("b2bDirectConnectInbound"), "applications"),
+        **_access_settings(payload),
         "inbound_trust_mfa_accepted": bool(inbound_trust.get("isMfaAccepted")),
         "inbound_trust_compliant_device_accepted": bool(inbound_trust.get("isCompliantDeviceAccepted")),
         "inbound_trust_hybrid_aad_joined_accepted": bool(inbound_trust.get("isHybridAzureADJoinedDeviceAccepted")),
@@ -300,10 +345,7 @@ def _normalize_partner_configuration(payload: dict[str, Any]) -> dict[str, Any]:
         "id": str(payload.get("tenantId") or ""),
         "tenant_id": payload.get("tenantId"),
         "is_service_provider": flag if isinstance(flag := payload.get("isServiceProvider"), bool) else None,
-        "b2b_collaboration_outbound_access": _access_type(payload.get("b2bCollaborationOutbound"), "applications"),
-        "b2b_collaboration_inbound_access": _access_type(payload.get("b2bCollaborationInbound"), "applications"),
-        "b2b_direct_connect_outbound_access": _access_type(payload.get("b2bDirectConnectOutbound"), "applications"),
-        "b2b_direct_connect_inbound_access": _access_type(payload.get("b2bDirectConnectInbound"), "applications"),
+        **_access_settings(payload),
         "inbound_trust_mfa_accepted": _inherited_flag(inbound_trust, "isMfaAccepted"),
         "inbound_trust_compliant_device_accepted": _inherited_flag(inbound_trust, "isCompliantDeviceAccepted"),
         "inbound_trust_hybrid_aad_joined_accepted": _inherited_flag(inbound_trust, "isHybridAzureADJoinedDeviceAccepted"),

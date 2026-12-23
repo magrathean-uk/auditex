@@ -3049,5 +3049,10 @@ absentearlier absentlater acceptance acceptedcounts appaccess classified codes c
 detbeforenote edges mailexfiltration movedin movedout nodes opencounts pathsnote phishingresilience reconciles recorded
 routecount routeevaluation sequencecount stagelabel stages statuschanges
 contractstate findingssource aborted gaplist gaps ordinal proofowner
+accesstype addtorecipients administratorexclusionunresolved afterdatetime afterduration allapplications allusers approlevalue
+b2bcollaborationinbound b2bcollaborationoutbound b2bdirectconnectinbound b2bdirectconnectoutbound blindcopyto copyto
+everyoneandguestinviters fullaccessasapp highriskapplicationpermissions noexpiration permanentassignmentcount
+permanentassignments redirectmessageto rolegrantresourcecount targets transportrules undecidedconditions undecidedreasons
+usersandgroups
     """.split()
 )

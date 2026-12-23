@@ -152,7 +152,9 @@ def test_each_formerly_ruleless_builder_reports_under_its_rule() -> None:
         "teams_policy_objects": {"records": [
             {"id": "t1", "source_name": "tenantFederationConfiguration", "allow_federated_users": True, "allowed_domains_state": "open"}
         ]},
-        "governance_objects": {"records": [{"kind": "role_assignment_schedule"}]},
+        "governance_objects": {"records": [{"kind": "role_assignment_schedule", "principal_id": "u1",
+                                           "role_definition_id": "62e90394-69f5-4237-9190-012177145e10",
+                                           "assignment_type": "Assigned", "expiration_type": "noExpiration"}]},
         "intune_assignment_objects": {"records": []},
         **_read_in_full(
             "identity_governance.roleAssignmentSchedules",

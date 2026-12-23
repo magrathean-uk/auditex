@@ -13,6 +13,7 @@ from azure_tenant_audit.baselines import (
     rule_evidence_collectors,
     unmapped_findings,
 )
+from azure_tenant_audit.findings import build_findings
 
 FRAMEWORK = "cis_m365_v7"
 
@@ -489,8 +490,22 @@ def test_a_verdict_rule_is_evaluated_for_a_negative_verdict_too(rule, controls, 
         "user_consent": "unrestricted",
     }
     snapshot = _verdict_snapshot(**{control: negative[control] for control in controls})
+    # Without the findings' own framework mappings, so that only the control of this test is listed.
+    findings = [
+        {key: finding[key] for key in ("id", "rule_id", "status")}
+        for finding in build_findings([], normalized_snapshot=snapshot)
+    ]
 
-    assert _rule(_alignment(rule, ledger=_ledger(collector), snapshot=snapshot), rule)["evaluated"] is True
+    row = _rule(_alignment(rule, findings=findings, ledger=_ledger(collector), snapshot=snapshot), rule)
+
+    if rule == "ca.admin_phishing_resistant_mfa_not_enforced":
+        assert row == {
+            "rule_id": rule, "status": "not_assessed", "evaluated": False,
+            "reason": "superseded_by:ca.admin_mfa_not_enforced",
+        }
+    else:
+        raised = any(finding["rule_id"] == rule for finding in findings)
+        assert row == {"rule_id": rule, "status": "fail" if raised else "pass", "evaluated": True}
 
 
 @pytest.mark.parametrize(
@@ -744,6 +759,12 @@ _CLEAN_RUN_SNAPSHOTS = {
             "records": [{"source_name": "tenantFederationConfiguration", "allow_federated_users": False}]
         }
     },
+    "identity_governance.standing_privilege_only": {
+        "governance_objects": {"records": [{
+            "kind": "role_assignment_schedule", "principal_id": "u1",
+            "role_definition_id": "62e90394-69f5-4237-9190-012177145e10", "expiration_type": "afterDateTime",
+        }]}
+    },
     "ca.break_glass_exclusion_missing": {"break_glass_assessment": {"records": [{"state": "assessed"}]}},
 }
 
@@ -788,8 +809,6 @@ def test_a_formerly_ruleless_rule_with_an_open_finding_fails_and_an_accepted_one
 
 
 def test_each_formerly_ruleless_builder_reports_under_the_collector_its_namespace_maps_to() -> None:
-    from azure_tenant_audit.findings import build_findings
-
     snapshot = {
         "ca_findings": {"records": [
             {"id": "p1", "finding_type": "ca_reporting_only", "policy_id": "p1", "severity": "medium"},
@@ -806,7 +825,9 @@ def test_each_formerly_ruleless_builder_reports_under_the_collector_its_namespac
         "teams_policy_objects": {"records": [
             {"id": "t1", "source_name": "tenantFederationConfiguration", "allow_federated_users": True, "allowed_domains_state": "open"}
         ]},
-        "governance_objects": {"records": [{"kind": "role_assignment_schedule"}]},
+        "governance_objects": {"records": [{"kind": "role_assignment_schedule", "principal_id": "u1",
+                                           "role_definition_id": "62e90394-69f5-4237-9190-012177145e10",
+                                           "assignment_type": "Assigned", "expiration_type": "noExpiration"}]},
         "intune_assignment_objects": {"records": []},
         **_read_in_full(
             "identity_governance.roleAssignmentSchedules",

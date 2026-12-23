@@ -373,12 +373,12 @@
     },
     "defaultPolicy": {
       "value": [
-        {"id": "default", "is_service_default": true, "b2b_collaboration_outbound_access": "allowed", "b2b_collaboration_inbound_access": "allowed", "b2b_direct_connect_outbound_access": "blocked", "b2b_direct_connect_inbound_access": "blocked", "inbound_trust_mfa_accepted": false, "inbound_trust_compliant_device_accepted": false, "inbound_trust_hybrid_aad_joined_accepted": false, "automatic_user_consent_inbound_allowed": false, "automatic_user_consent_outbound_allowed": false}
+        {"id": "default", "is_service_default": true, "b2b_collaboration_outbound_access": "allowed", "b2b_collaboration_outbound_access_scope": {"users_and_groups": {"access_type": "allowed", "targets": ["AllUsers"]}, "applications": {"access_type": "allowed", "targets": ["AllApplications"]}}, "b2b_collaboration_inbound_access": "allowed", "b2b_collaboration_inbound_access_scope": {"users_and_groups": {"access_type": "allowed", "targets": ["AllUsers"]}, "applications": {"access_type": "allowed", "targets": ["AllApplications"]}}, "b2b_direct_connect_outbound_access": "blocked", "b2b_direct_connect_outbound_access_scope": {"users_and_groups": {"access_type": "blocked", "targets": ["AllUsers"]}, "applications": {"access_type": "blocked", "targets": ["AllApplications"]}}, "b2b_direct_connect_inbound_access": "blocked", "b2b_direct_connect_inbound_access_scope": {"users_and_groups": {"access_type": "blocked", "targets": ["AllUsers"]}, "applications": {"access_type": "blocked", "targets": ["AllApplications"]}}, "inbound_trust_mfa_accepted": false, "inbound_trust_compliant_device_accepted": false, "inbound_trust_hybrid_aad_joined_accepted": false, "automatic_user_consent_inbound_allowed": false, "automatic_user_consent_outbound_allowed": false}
       ]
     },
     "partnerConfigurations": {
       "value": [
-        {"id": "0d3e1a7f-0000-4000-8000-00000000a001", "tenant_id": "0d3e1a7f-0000-4000-8000-00000000a001", "display_name": "Parcel Partners (parcel-partners.example)", "is_service_provider": false, "b2b_collaboration_outbound_access": "allowed", "b2b_collaboration_inbound_access": "allowed", "b2b_direct_connect_outbound_access": "allowed", "b2b_direct_connect_inbound_access": "allowed", "inbound_trust_mfa_accepted": false, "inbound_trust_compliant_device_accepted": false, "inbound_trust_hybrid_aad_joined_accepted": false}
+        {"id": "0d3e1a7f-0000-4000-8000-00000000a001", "tenant_id": "0d3e1a7f-0000-4000-8000-00000000a001", "display_name": "Parcel Partners (parcel-partners.example)", "is_service_provider": false, "b2b_collaboration_outbound_access": "allowed", "b2b_collaboration_outbound_access_scope": {"users_and_groups": {"access_type": "allowed", "targets": ["AllUsers"]}, "applications": {"access_type": "allowed", "targets": ["AllApplications"]}}, "b2b_collaboration_inbound_access": "allowed", "b2b_collaboration_inbound_access_scope": {"users_and_groups": {"access_type": "allowed", "targets": ["AllUsers"]}, "applications": {"access_type": "allowed", "targets": ["AllApplications"]}}, "b2b_direct_connect_outbound_access": "allowed", "b2b_direct_connect_outbound_access_scope": {"users_and_groups": {"access_type": "allowed", "targets": ["AllUsers"]}, "applications": {"access_type": "allowed", "targets": ["AllApplications"]}}, "b2b_direct_connect_inbound_access": "allowed", "b2b_direct_connect_inbound_access_scope": {"users_and_groups": {"access_type": "allowed", "targets": ["AllUsers"]}, "applications": {"access_type": "allowed", "targets": ["AllApplications"]}}, "inbound_trust_mfa_accepted": false, "inbound_trust_compliant_device_accepted": false, "inbound_trust_hybrid_aad_joined_accepted": false}
       ]
     }
   },
@@ -550,8 +550,8 @@
     },
     "transportRules": {
       "value": [
-        {"Identity": "External sender disclaimer", "Name": "External sender disclaimer", "State": "Enabled", "Mode": "Enforce", "Priority": 1, "FromScope": "NotInOrganization"},
-        {"Identity": "Copy customs paperwork to broker (test)", "Name": "Copy customs paperwork to broker (test)", "State": "Disabled", "Mode": "Audit", "Priority": 2, "CopyTo": ["entries@customs-broker.example"]}
+        {"Identity": "External sender disclaimer", "Name": "External sender disclaimer", "State": "Enabled", "Mode": "Enforce", "Priority": 1, "FromScope": "NotInOrganization", "RedirectMessageTo": null, "BlindCopyTo": null, "CopyTo": null, "AddToRecipients": null},
+        {"Identity": "Copy customs paperwork to broker (test)", "Name": "Copy customs paperwork to broker (test)", "State": "Disabled", "Mode": "Audit", "Priority": 2, "RedirectMessageTo": null, "BlindCopyTo": null, "CopyTo": ["entries@customs-broker.example"], "AddToRecipients": null}
       ]
     },
     "inboundConnectors": {

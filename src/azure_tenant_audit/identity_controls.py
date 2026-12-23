@@ -1591,17 +1591,21 @@ def _administrator_outcome(
     return VERDICT_ENFORCED, [], used, []
 
 
-def _role_catalog(coverers: Iterable[_Coverer], roles: Mapping[str, str]) -> tuple[str, list[dict[str, Any]]]:
+def _role_catalog(
+    coverers: Iterable[_Coverer], roles: Mapping[str, str]
+) -> tuple[str, list[dict[str, Any]], list[str]]:
     """Whether the policies cover every role of a benchmark's list: ``enforced``, ``not_enforced`` or ``unknown``.
 
     A role is covered when a verified policy includes it (all users, or the role itself) and does not exclude it. A
-    role no policy includes, or one every policy that reaches it excludes, is uncovered, whoever holds it today.
+    role no policy includes, or one every policy that reaches it excludes, is uncovered, whoever holds it today. The
+    last value says why the reading is ``unknown``.
     """
     coverers = list(coverers)
     uncovered: list[dict[str, Any]] = []
-    undecided = False
+    undecided: list[str] = []
     for role_id, name in roles.items():
         state, why = "no", "not_included"
+        doubts: list[str] = []
         for coverer in coverers:
             targeting = coverer.targeting
             if not (_has_all(targeting["include_users"]) or role_id in set(_lower(targeting["include_roles"]))):
@@ -1611,16 +1615,17 @@ def _role_catalog(coverers: Iterable[_Coverer], roles: Mapping[str, str]) -> tup
                 continue
             if coverer.unverified_reason:
                 state = "maybe"
+                doubts.append(coverer.unverified_reason)
                 continue
             state = "yes"
             break
         if state == "no":
             uncovered.append({"id": role_id, "name": name, "reason": why})
         elif state == "maybe":
-            undecided = True
+            undecided.extend(doubts)
     if uncovered:
-        return VERDICT_NOT_ENFORCED, uncovered
-    return (VERDICT_UNKNOWN if undecided else VERDICT_ENFORCED), []
+        return VERDICT_NOT_ENFORCED, uncovered, []
+    return (VERDICT_UNKNOWN if undecided else VERDICT_ENFORCED), [], undecided
 
 
 def evaluate_administrator_mfa(
@@ -1710,7 +1715,7 @@ def evaluate_administrator_mfa(
     )
     resistant = [policy for policy in qualifying if policy["phishing_resistant"]]
     resistant_coverers = [coverer for coverer in coverers if coverer.phishing_resistant]
-    resistant_kind, _resistant_exclusions, _resistant_relied_on, _resistant_reasons = _administrator_outcome(
+    resistant_kind, _resistant_exclusions, _resistant_relied_on, resistant_reasons = _administrator_outcome(
         resistant, resistant_coverers, admin_scope, directory, principals, **outcome_kwargs
     )
     supplementary = {id(coverer): coverer.summary for coverer in relied_on if not coverer.full_reach}
@@ -1761,6 +1766,8 @@ def evaluate_administrator_mfa(
             reason for policy in unverified for reason in policy.get("reasons", []) if reason in _ADMIN_UNVERIFIED_REASONS
         )
         reasons.extend(outcome_reasons)
+    # Why a narrower reading is unknown while the main verdict is known. An unknown main verdict has its own ``reasons``.
+    undecided: dict[str, list[str]] = {}
     if verdict == VERDICT_UNKNOWN:
         resistant_verdict = VERDICT_UNKNOWN
         catalog_verdict, catalog_uncovered = VERDICT_UNKNOWN, []
@@ -1769,10 +1776,21 @@ def evaluate_administrator_mfa(
         resistant_verdict = VERDICT_UNKNOWN if resistant_kind == VERDICT_UNKNOWN else resistant_kind or VERDICT_NOT_ENFORCED
         if defaults_enabled is True:
             # Security defaults require MFA of every administrator role, but not a phishing-resistant method.
-            catalog_verdict, catalog_uncovered = VERDICT_ENFORCED, []
+            catalog_verdict, catalog_uncovered, catalog_reasons = VERDICT_ENFORCED, [], []
         else:
-            catalog_verdict, catalog_uncovered = _role_catalog(coverers, CIS_ADMINISTRATOR_ROLES)
-        resistant_catalog_verdict, resistant_catalog_uncovered = _role_catalog(resistant_coverers, SCUBA_PRIVILEGED_ROLES)
+            catalog_verdict, catalog_uncovered, catalog_reasons = _role_catalog(coverers, CIS_ADMINISTRATOR_ROLES)
+        resistant_catalog_verdict, resistant_catalog_uncovered, resistant_catalog_reasons = _role_catalog(
+            resistant_coverers, SCUBA_PRIVILEGED_ROLES
+        )
+        undecided = {
+            field: sorted(set(why))
+            for field, why in (
+                ("phishing_resistant_verdict", resistant_reasons),
+                ("phishing_resistant_role_catalog_verdict", resistant_catalog_reasons),
+                ("role_catalog_verdict", catalog_reasons),
+            )
+            if why
+        }
 
     excluded = _common_exclusions(qualifying, directory, sanctioned=sanctioned, lookups=lookups)
     return {
@@ -1800,6 +1818,10 @@ def evaluate_administrator_mfa(
         "phishing_resistant_role_catalog_verdict": resistant_catalog_verdict,
         "phishing_resistant_role_catalog_uncovered_roles": resistant_catalog_uncovered,
         "role_catalog_scope": _ROLE_CATALOG_SCOPE,
+        "undecided_reasons": {field: _published_reasons(why) for field, why in undecided.items()},
+        "undecided_conditions": (
+            sorted(set(unread_conditions)) if any(_CONDITIONS_UNREAD in why for why in undecided.values()) else []
+        ),
         "security_defaults": defaults_view,
         "policy_collection": policy_view,
         "authentication_strength_collection": authentication_strengths.summary(),

@@ -646,9 +646,9 @@
   },
   "external_identity.broad_guest_invite_policy": {
     "risk_rating": "medium",
-    "description": "Authorization policy allows guest invitations from anyone (including unauthenticated members).",
-    "impact": "Tenant-wide ``allowInvitesFrom=everyone`` lets any member invite arbitrary external identities into the tenant, expanding the attack surface and bypassing partner-specific governance.",
-    "remediation": "Restrict ``allowInvitesFrom`` to ``adminsAndGuestInviters`` (CIS-recommended) or ``adminsGuestInvitersAndAllMembers`` with reviewer rotation; document who can invite externals.",
+    "description": "Authorization policy lets every member, or anyone, invite guests.",
+    "impact": "``allowInvitesFrom`` set to ``everyone`` or ``adminsGuestInvitersAndAllMembers`` lets any member invite arbitrary external identities into the tenant, expanding the attack surface and bypassing partner-specific governance.",
+    "remediation": "Restrict ``allowInvitesFrom`` to ``adminsAndGuestInviters`` or ``none``, and document who can invite externals.",
     "references": [
       "Microsoft Entra authorization policy",
       "CIS Microsoft 365 Foundations v7.0.0 5.1.6.3"
@@ -1337,9 +1337,9 @@
   },
   "identity_governance.standing_privilege_only": {
     "risk_rating": "medium",
-    "description": "Privileged role assignments exist without any eligibility schedules, so privileged access is permanent rather than time-bound.",
+    "description": "Privileged directory roles (Global Administrator and the other roles that can take over the tenant) are assigned permanently for the whole tenant. Accounts listed with --break-glass-accounts, service principals, time-bound assignments and activations are left out.",
     "impact": "Standing privilege widens the window in which a stolen administrator credential can be used.",
-    "remediation": "Move administrator roles to eligible assignments in Privileged Identity Management and activate them only when needed.",
+    "remediation": "Move administrator roles to eligible assignments in Privileged Identity Management and activate them only when needed. List the emergency access accounts that keep a permanent assignment with --break-glass-accounts.",
     "references": [
       "Microsoft Entra Privileged Identity Management"
     ],
