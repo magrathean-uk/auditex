@@ -3152,5 +3152,6 @@ postincidentreviewpublished powerplatformserviceswitchesnotreturned powershellte
 productkey readsince resolveddatetime resolvedexternal resultsfile roleschedulesnotreadinfull serviceoperational
 serviceprincipalsigninactivities servicerestored servicesource smtpmsa throttlehold unreadablenormalized
 updateringmodenotreturned updateringonlynotifies waiverexpireson xdralerts xdrincidents
+auditexcommandscope improved unreadableartifacts worsened
     """.split()
 )
