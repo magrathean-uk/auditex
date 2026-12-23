@@ -115,6 +115,7 @@ _RULE_COLLECTORS = {
     "breach.first_party_sp_credential": ("app_credentials",),
     "breach.sp_credential_added": ("app_credentials", "app_consent", "identity"),
     "breach.privileged_app_credential_added": ("app_credentials", "app_consent", "identity"),
+    "breach.app_credential_added": ("app_credentials", "security"),
     "breach.unverified_app_high_scope_consent": ("app_consent", "identity"),
     # Each of these reads one normalised section (see ``configs/breach-signals.json``). The domain rules judge the
     # filtered directory-audit read the security collector makes (``breach_audit_events``); the Conditional Access rule

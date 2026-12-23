@@ -166,7 +166,9 @@ def validate_catalogue(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
         unknown = [name for name in signal.get("required_sections") or [] if name not in KNOWN_SECTIONS[provider]]
         if unknown:
             raise ValueError(f"breach signal '{signal_id}' names unknown sections {unknown}")
-        for key in ("rule_ids", "planned_rule_ids", "supporting_rule_ids"):
+        if not signal.get("rule_ids") and not signal.get("supporting_rule_ids"):
+            raise ValueError(f"breach signal '{signal_id}' has no rule that answers it")
+        for key in ("rule_ids", "supporting_rule_ids"):
             for rule_id in signal.get(key) or []:
                 if rule_id in seen_rules:
                     raise ValueError(f"breach catalogue repeats rule id '{rule_id}'")

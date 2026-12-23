@@ -836,20 +836,49 @@ def test_every_shipped_rule_with_a_mapping_has_an_evidence_collector() -> None:
     assert missing == [], f"add these rules' namespaces to _NAMESPACE_COLLECTORS or list them in _RULE_COLLECTORS: {missing}"
 
 
-@pytest.mark.parametrize(("rule_id", "collector", "snapshot", "reason"), [
-    ("breach.consent_granted_recent", "security", {}, "collector_partial"),
-    ("breach.cross_tenant_sync_inbound", "cross_tenant_access", {}, "sync_section_absent"),
-    ("breach.federated_credential_added", "security", {}, "collector_partial"),
-    ("breach.federation_config_suspicious", "domains_hybrid", {}, "section_absent"),
-    ("breach.inbox_rule_deletes_security_sender", "mailbox_forwarding",
-     {"inbox_rule_objects": _section({"is_enabled": True})}, "inbox_rule_security_sender_unreadable"),
-    ("breach.partner_added_recent", "security", {}, "section_absent"),
-])
-def test_wave_two_breach_rules_need_readable_evidence_even_when_their_collector_completes(
-    rule_id: str, collector: str, snapshot: dict[str, Any], reason: str,
-) -> None:
-    assert rule_evidence_collectors(rule_id) == (collector,)
-    alignment = _alignment(rule_id, ledger=_ledger(collector), snapshot=snapshot)
+_UNDATED = {"id": "object", "app_id": "app", "password_credentials": [], "key_credentials": [{"key_id": "k"}]}
+_HIDDEN_RULE = {"is_enabled": True, "user_id": "u", "rule_id": "r", "forwards_externally": True, "display_name": ".",
+                "hide_from_user_state": "unknown"}
+# Per breach rule: evidence its collectors read in full and that still cannot answer it.
+_BREACH_GAPS: dict[str, tuple[dict[str, Any], str]] = {
+    "breach.first_party_sp_credential": ({"service_principal_credential_objects": _section(
+        {**_UNDATED, "app_owner_organization_id": "f8cdef31-a31e-4b4a-93e4-5f571e91255a"})}, "credential_start_unusable"),
+    "breach.sp_credential_added": ({"service_principal_credential_objects": _section(_UNDATED)}, "credential_start_unusable"),
+    "breach.privileged_app_credential_added": ({
+        "application_credential_objects": _section(_UNDATED), "service_principals": _section({"id": "sp", "app_id": "app"}),
+        "role_assignments": _section({"principal_id": "sp", "role_definition_id": "62e90394-69f5-4237-9190-012177145e10"}),
+    }, "credential_start_unusable"),
+    "breach.app_credential_added": ({}, "collector_partial"),
+    "breach.federated_credential_added": ({}, "collector_partial"),
+    "breach.unverified_app_high_scope_consent": (
+        {"application_consents": _section({"id": "g", "service_principal_id": "sp", "scope": "Mail.Send"})}, "own_tenant_unknown"),
+    "breach.consent_granted_recent": ({}, "collector_partial"),
+    "breach.inbox_rule_forward_and_hide": ({"inbox_rule_objects": _section(_HIDDEN_RULE)}, "hide_state_unknown"),
+    "breach.inbox_rule_obscure_name": ({"inbox_rule_objects": _section(_HIDDEN_RULE)}, "hide_state_unknown"),
+    "breach.inbox_rule_deletes_security_sender": (
+        {"inbox_rule_objects": _section({"is_enabled": True})}, "inbox_rule_security_sender_unreadable"),
+    "breach.domain_federation_changed": ({}, "breach_audit_not_collected"),
+    "breach.domain_added_recent": ({}, "breach_audit_not_collected"),
+    "breach.ca_exclusion_recent": ({"conditional_access_graph": _section({
+        "kind": "conditional_access_policy", "id": "p", "state": "enabled", "grant_controls": {"built_in_controls": ["mfa"]},
+        "non_break_glass_exclusions": ["user-1"]})}, "modified_time_unavailable"),
+    "breach.partner_added_recent": ({}, "section_absent"),
+    "breach.cross_tenant_sync_inbound": ({}, "sync_section_absent"),
+    "breach.federation_config_suspicious": ({}, "section_absent"),
+}
+
+
+def test_every_breach_rule_in_a_framework_table_has_a_gap_case() -> None:
+    from azure_tenant_audit.breach import catalogue
+
+    rules = {rule for signal in catalogue() for rule in signal["rule_ids"]}
+    assert set(_BREACH_GAPS) == rules & set(baselines._shipped_control_mappings())
+
+
+@pytest.mark.parametrize("rule_id", sorted(_BREACH_GAPS))
+def test_breach_rules_need_readable_evidence_even_when_their_collectors_complete(rule_id: str) -> None:
+    snapshot, reason = _BREACH_GAPS[rule_id]
+    alignment = _alignment(rule_id, ledger=_ledger(*rule_evidence_collectors(rule_id)), snapshot=snapshot)
     assert _rule(alignment, rule_id) == {
         "rule_id": rule_id, "status": "not_assessed", "evaluated": False, "reason": reason,
     }

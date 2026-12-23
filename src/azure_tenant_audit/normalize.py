@@ -584,6 +584,10 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
             {**target["federated_credential_diff"], **({"object_id": target["id"]} if "id" in target else {})}
             for target in targets if "federated_credential_diff" in target
         ]
+        key_diffs = [
+            {**target["key_credential_diff"], **({"object_id": target["id"]} if "id" in target else {})}
+            for target in targets if "key_credential_diff" in target
+        ]
         modified: list[dict[str, Any]] = []
         for target in targets:
             for prop in target.get("modifiedProperties") or []:
@@ -614,6 +618,7 @@ def _breach_audit_records(section: Any) -> list[dict[str, Any]]:
                 ca_exclusion_diffs=ca_diffs,
                 consent_grants=consent_grants,
                 federated_credential_diffs=credential_diffs,
+                key_credential_diffs=key_diffs,
             )
         )
     events.sort(key=lambda row: (str(row.get("activity_time") or ""), str(row["id"])))

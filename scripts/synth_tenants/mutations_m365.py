@@ -80,6 +80,14 @@ MAIL_DERIVED_FIELDS = (
 FEDERATION_CHANGES = {"Set domain authentication", "Set federation settings on domain"}
 DOMAIN_ADDITIONS = {"Add unverified domain", "Add verified domain", "Verify domain"}
 APP_UPDATES = {"Update application", "Update service principal"}
+KEY_UPDATES = APP_UPDATES | {
+    m365.ACTIVITY_APP_SECRETS, m365.ACTIVITY_APP_SECRETS_LOGGED, m365.ACTIVITY_ADD_SP_CREDENTIAL,
+}
+KEY_ID = re.compile(r"\[KeyIdentifier=([^,\]]+),")
+MAIL_AND_FILE_ROLES = {
+    m365.TIER0_ROLES["Mail.ReadWrite"], "b633e1c5-b582-4048-a93e-9f11b44c7e96", "810c84a8-4a9e-49e6-bf7d-12d183f40d01",
+    "01d4889c-1287-42c6-ac1f-5d1e02578ef6", "75359482-378d-4052-8f01-80520e7db3cd",
+}
 DIRECTORY_TIER0 = {m365.GLOBAL_ADMIN, "e8611ab8-c189-46e8-94e1-60213ab1f814"}
 CONSENT_SCOPE = re.compile(r"(?:^|,\s*)Scope:\s*(.*?)(?:,|\])")
 
@@ -142,8 +150,11 @@ def _credentials(sample: Row, now: datetime) -> Iterator[Hit]:
     """An app or SP retains the added credential, or the audit shows a new federated trust."""
     privileged_sps, privileged_app_ids = _privileged(sample)
     app_objects = {row.get("id") for row in rows(sample, "identity", "applications") if row.get("appId") in privileged_app_ids}
+    dated = set()
     for section, owner in _credential_owners(sample):
         ident = owner.get("id")
+        ends = [instant(cred.get("end_date_time")) for key in ("password_credentials", "key_credentials")
+                for cred in records(owner.get(key))]
         if not isinstance(ident, str) or not ident:
             continue
         sp = section == "servicePrincipalCredentials"
@@ -157,12 +168,26 @@ def _credentials(sample: Row, now: datetime) -> Iterator[Hit]:
                 if start is None or end is None or not start <= now < end:
                     continue
                 inside = recent(credential.get("start_date_time"), now)
+                if inside:
+                    dated.add((ident, cred_id))
                 if sp and microsoft and (key == "password_credentials" or inside):
                     yield Hit(CREDENTIAL, "first_party", (ident, cred_id))
                 elif sp and inside:
                     yield Hit(CREDENTIAL, "sp_credential", (ident, cred_id))
                 elif not sp and owner.get("app_id") in privileged_app_ids and inside:
                     yield Hit(CREDENTIAL, "privileged_app", (ident, cred_id))
+                elif not sp and inside:
+                    rotation = any(other and other != end and abs(other - start) <= WINDOW for other in ends)
+                    yield Hit(CREDENTIAL, "ordinary_app", (ident, cred_id), "low" if rotation else "medium")
+    for event, target in _targets(sample, KEY_UPDATES):
+        if event.get("result") != "success" or not recent(event.get("activityDateTime"), now):
+            continue
+        for prop in _properties(target, "KeyDescription"):
+            old, new = (set(KEY_ID.findall(str(prop.get(key)))) for key in ("oldValue", "newValue"))
+            for ident in new - old:
+                if (target.get("id"), ident) not in dated:
+                    high = target.get("id") in privileged_sps | app_objects
+                    yield Hit(CREDENTIAL, "older_certificate", (target["id"], ident), "high" if high else "medium")
     for event, target in _targets(sample, APP_UPDATES):
         if event.get("result") != "success" or not recent(event.get("activityDateTime"), now):
             continue
@@ -181,7 +206,7 @@ def _credentials(sample: Row, now: datetime) -> Iterator[Hit]:
 
 
 def _consents(sample: Row, now: datetime) -> Iterator[Hit]:
-    """A high-impact delegated grant to an unverified third party, or a successful recent consent."""
+    """A high-impact delegated grant or application permission of an unverified third party, or a successful recent consent."""
     owners = {row.get("id"): row for row in rows(sample, "app_consent", "servicePrincipals")}
     own_tenants = {row.get("id") for row in rows(sample, "identity", "organization")}
     for grant in rows(sample, "app_consent", "oauth2PermissionGrants"):
@@ -194,6 +219,15 @@ def _consents(sample: Row, now: datetime) -> Iterator[Hit]:
                 and isinstance(publisher, dict) and not publisher.get("verifiedPublisherId")
                 and _risky_scopes().intersection(scopes.casefold().split())):
             yield Hit(CONSENT, "unverified_high_scope", (client, ident))
+    for group in rows(sample, "app_consent", "servicePrincipalAppRoleAssignments"):
+        for assignment in records(group.get("assignments")):
+            client = assignment.get("principalId")
+            principal = owners.get(client, {})
+            owner, publisher = principal.get("appOwnerOrganizationId"), principal.get("verifiedPublisher")
+            if (assignment.get("id") and assignment.get("appRoleId") in MAIL_AND_FILE_ROLES and owner
+                    and owner not in own_tenants and owner not in m365.MICROSOFT_TENANT_IDS
+                    and isinstance(publisher, dict) and not publisher.get("verifiedPublisherId")):
+                yield Hit(CONSENT, "application_permission", (client, assignment["id"]))
     for event, target in _targets(sample, {"Consent to application"}):
         if event.get("result") != "success" or not target.get("id") or not recent(event.get("activityDateTime"), now):
             continue
@@ -237,6 +271,8 @@ def _exclusions(sample: Row, now: datetime) -> Iterator[Hit]:
         if excluded:
             severity = "high" if excluded & added[policy["id"]] else "medium"
             yield Hit(EXCLUSION, "user_excluded", (policy["id"],), severity)
+        elif users.get("excludeGuestsOrExternalUsers"):
+            yield Hit(EXCLUSION, "guests_excluded", (policy["id"],), "medium")
 
 
 def _domains(sample: Row) -> set[str]:
@@ -574,7 +610,8 @@ def _ca_shape(sample, targets, rng):
             continue
         users = row["conditions"]["users"]
         users["excludeUsers"].reverse()
-        users.pop("excludeGuestsOrExternalUsers", None)
+        if not users.get("excludeGuestsOrExternalUsers"):
+            users.pop("excludeGuestsOrExternalUsers", None)
     for _, target in _targets(sample, {"Update conditional access policy"}):
         if target["id"] in ids:
             for prop in _properties(target, "ConditionalAccessPolicy"):

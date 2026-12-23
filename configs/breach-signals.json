@@ -1,7 +1,6 @@
 {
   "schema_version": "2026-11-29",
-  "description": "Breach sweep signal catalogue: the single list the report block, the synthetic-tenant generator labels and the proof harness read. Rule ids in rule_ids are breach rules shipped in wave 1; planned_rule_ids are wave 2; supporting_rule_ids are existing hygiene rules mapped to the signal as supporting evidence only, except those a signal lists in its found parameter, which make it found; a not_assessed_reasons parameter names parts of a signal no wave 1 rule checks, so the signal never reads clear.",
-  "default_window_days": 30,
+  "description": "Breach sweep signal catalogue: the single list the report block, the synthetic-tenant generator labels and the proof harness read. rule_ids are the breach rules that answer a signal; supporting_rule_ids are existing hygiene rules mapped to the signal as supporting evidence only, except those a signal lists in its found parameter, which make it found, and those of a signal with no breach rule of its own; a not_assessed_reasons parameter names parts of a signal no rule checks, so the signal never reads clear.",
   "signals": [
     {
       "id": "m365.app_credential",
@@ -12,9 +11,9 @@
         "breach.first_party_sp_credential",
         "breach.sp_credential_added",
         "breach.privileged_app_credential_added",
+        "breach.app_credential_added",
         "breach.federated_credential_added"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "application_credential_objects",
@@ -32,7 +31,10 @@
         "first_party_exceptions": [],
         "audit_activities": [
           "Update application",
-          "Update service principal"
+          "Update service principal",
+          "Update application - Certificates and secrets management",
+          "Update application \u2013 Certificates and secrets management ",
+          "Add service principal credentials"
         ]
       }
     },
@@ -45,7 +47,6 @@
         "breach.unverified_app_high_scope_consent",
         "breach.consent_granted_recent"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "app_consent.high_privilege"
       ],
@@ -69,7 +70,6 @@
         "breach.inbox_rule_forward_and_hide",
         "breach.inbox_rule_obscure_name"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "mailbox_forwarding.external_inbox_rule",
         "mailbox_forwarding.hide_from_user",
@@ -83,6 +83,7 @@
       ],
       "parameters": {
         "found": [
+          "mailbox_forwarding.external_inbox_rule",
           "exchange.mailbox_forwarding_configured",
           "exchange.transport_external_redirect"
         ]
@@ -97,7 +98,6 @@
         "breach.domain_federation_changed",
         "breach.domain_added_recent"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "domain_hybrid_objects",
@@ -121,7 +121,6 @@
       "rule_ids": [
         "breach.ca_exclusion_recent"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "conditional_access_graph",
@@ -141,7 +140,6 @@
       "rule_ids": [
         "breach.partner_added_recent"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "cross_tenant_partner_objects",
@@ -161,7 +159,6 @@
       "rule_ids": [
         "breach.cross_tenant_sync_inbound"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "cross_tenant_access.auto_user_consent_inbound_enabled",
         "cross_tenant_access.partner_inbound_no_mfa"
@@ -188,12 +185,15 @@
       "rule_ids": [
         "google.breach_dwd_client_authorized"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "google_breach_events"
       ],
-      "parameters": {}
+      "parameters": {
+        "deciding_events": [
+          "AUTHORIZE_API_CLIENT_ACCESS"
+        ]
+      }
     },
     {
       "id": "gws.oauth_scope",
@@ -203,7 +203,6 @@
       "rule_ids": [
         "google.breach_unverified_app_broad_scope"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "google.oauth_high_risk_scope"
       ],
@@ -222,7 +221,6 @@
       "title": "Gmail filters that forward externally or hide mail",
       "wave": 1,
       "rule_ids": [],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "google.gmail_filter_external_forwarding",
         "google.gmail_hidden_forwarding_filter",
@@ -241,7 +239,6 @@
       "rule_ids": [
         "google.breach_super_admin_recent"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [
         "google.admin_privilege_event"
       ],
@@ -250,7 +247,12 @@
         "google_role_assignments",
         "google_breach_events"
       ],
-      "parameters": {}
+      "parameters": {
+        "deciding_events": [
+          "GRANT_ADMIN_PRIVILEGE",
+          "ASSIGN_ROLE"
+        ]
+      }
     },
     {
       "id": "m365.federation_configuration",
@@ -260,7 +262,6 @@
       "rule_ids": [
         "breach.federation_config_suspicious"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "domain_federation_configs"
@@ -281,7 +282,6 @@
       "rule_ids": [
         "google.breach_token_authorize_spread"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "google_token_authorize_events"
@@ -308,7 +308,6 @@
       "rule_ids": [
         "breach.inbox_rule_deletes_security_sender"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "inbox_rule_objects"
@@ -333,7 +332,6 @@
       "rule_ids": [
         "google.breach_filter_trashes_security_sender"
       ],
-      "planned_rule_ids": [],
       "supporting_rule_ids": [],
       "required_sections": [
         "google_mailbox_settings"

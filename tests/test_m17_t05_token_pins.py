@@ -123,6 +123,12 @@ def test_cut_token_read_below_threshold_is_partial():
     assert token_authorize_coverage(snap, now=AS_OF, window_days=30) == ({}, {RULE: "token_authorise_read_incomplete"})
 
 
+def test_a_token_read_that_returned_nothing_usable_is_not_assessed():
+    for fields in ({"error_class": "rate_limited", "error": "x"}, {"collection_truncated": True}):
+        snap = snapshot(section([], **fields))
+        assert token_authorize_coverage(snap, now=AS_OF, window_days=30) == ({RULE: "activity_read_failed"}, {})
+
+
 def test_cut_token_read_in_a_shorter_window_preserves_a_proven_hit():
     events = [grant(str(user)) for user in range(10, 15)]
     snap = snapshot(section(events, collection_truncated=True, window_start="2026-11-13T12:00:00Z"))

@@ -15,6 +15,7 @@ from .core import iso, new_guid
 from .m365 import (
     ACTIVITY_ADD_DOMAIN,
     ACTIVITY_ADD_SYNC_PARTNER,
+    ACTIVITY_APP_SECRETS_LOGGED,
     ACTIVITY_CONSENT,
     ACTIVITY_SET_AUTH,
     ACTIVITY_SET_FEDERATION,
@@ -30,6 +31,7 @@ from .m365 import (
     add_app,
     add_domain,
     audit_event,
+    key_credential,
     message_rule,
     password_credential,
 )
@@ -39,6 +41,7 @@ BREACH_RULE_IDS = (
     "breach.first_party_sp_credential",
     "breach.sp_credential_added",
     "breach.privileged_app_credential_added",
+    "breach.app_credential_added",
     "breach.unverified_app_high_scope_consent",
     "breach.inbox_rule_forward_and_hide",
     "breach.inbox_rule_obscure_name",
@@ -54,6 +57,7 @@ BREACH_RULE_IDS = (
 )
 
 HIGH_RISK_DELEGATED = ("Mail.ReadWrite", "Mail.Send", "Directory.ReadWrite.All", "full_access_as_user", "EWS.AccessAsUser.All")
+FILES_READ_ALL = ("Files.Read.All", "01d4889c-1287-42c6-ac1f-5d1e02578ef6")
 OBSCURE_NAMES = (".", "..", " ", ",", "...", "-")
 _FIRST_PARTY_NAMES = ("Microsoft Substrate Management", "Microsoft Office 365 Portal", "Microsoft Intune Service Sync")
 _THIRD_PARTY_NAMES = ("Mail Merge Pro", "QuickSign Connect", "ReplyBot for Outlook", "Calendar Bridge", "Inbox Zero Assistant")
@@ -87,6 +91,43 @@ def plant_app_credential(t: Tenant) -> None:
                       roles=[(role, TIER0_ROLES[role])])
         _plant(t, signal, kind, ["breach.privileged_app_credential_added"], [ref.object_id, new["key_id"]])
     plant_federated_credential(t)
+    plant_ordinary_app_credential(t)
+    plant_older_certificate(t)
+
+
+def plant_ordinary_app_credential(t: Tenant) -> None:
+    """A new secret on an application with no tier-0 role; the old secret is far from expiry, so it is not a rotation."""
+    new = password_credential(t, "export-job", t.recent(), t.later(90, 500))
+    ref = add_app(t, "Document Archive", roles=[FILES_READ_ALL],
+                  app_creds=[password_credential(t, "primary", t.old(100, 500), t.later(90, 600)), new])
+    label = _plant(t, "m365.app_credential", "ordinary_app", ["breach.app_credential_added"], [ref.object_id, new["key_id"]])
+    label["severity"] = "medium"
+
+
+def key_description(credentials: list[dict[str, Any]]) -> str:
+    return json.dumps([
+        f"[KeyIdentifier={cred['key_id']},KeyType={cred['type']},KeyUsage=Verify,DisplayName={cred['display_name']}]"
+        for cred in credentials
+    ])
+
+
+def key_event(
+    t: Tenant, activity: str, object_id: str, old: list[dict[str, Any]], new: list[dict[str, Any]],
+) -> dict[str, Any]:
+    return audit_event(t, activity, t.recent(), {
+        "id": object_id,
+        "modifiedProperties": [{"displayName": "KeyDescription", "oldValue": key_description(old), "newValue": key_description(new)}],
+    }, category="ApplicationManagement")
+
+
+def plant_older_certificate(t: Tenant) -> None:
+    """A certificate issued long before the window and uploaded inside it: only the audit log shows it is new."""
+    certificate = key_credential(t, "CN=build-agent", t.old(60, 200), t.later(90, 300))
+    ref = add_app(t, "Build Agent Integration", app_creds=[certificate])
+    key_event(t, ACTIVITY_APP_SECRETS_LOGGED, ref.object_id, [], [certificate])
+    label = _plant(t, "m365.app_credential", "older_certificate", ["breach.app_credential_added"],
+                   [ref.object_id, certificate["key_id"]])
+    label["severity"] = "medium"
 
 
 def plant_consent_grant(t: Tenant) -> None:
@@ -104,6 +145,17 @@ def plant_consent_grant(t: Tenant) -> None:
     t.grants.append(grant)
     _plant(t, "m365.consent_grant", "unverified_high_scope", ["breach.unverified_app_high_scope_consent"], [ref.sp_id, grant_id])
     plant_recent_consent(t)
+    plant_application_permission(t)
+
+
+def plant_application_permission(t: Tenant) -> None:
+    """An unverified third-party app that holds a mail permission of its own. Graph gives the role's id, not its name."""
+    ref = add_app(t, "Mailbox Insights", owner=new_guid(t.rng), verified_publisher={},
+                  roles=[("Mail.ReadWrite", TIER0_ROLES["Mail.ReadWrite"])])
+    assignment = t.app_role_assignments[-1]
+    del assignment["appRoleValue"]
+    _plant(t, "m365.consent_grant", "application_permission", ["breach.unverified_app_high_scope_consent"],
+           [ref.sp_id, assignment["id"]])
 
 
 def plant_mail_forwarding_rule(t: Tenant) -> None:
@@ -147,12 +199,17 @@ def plant_federation(t: Tenant) -> None:
 
 
 def plant_ca_exclusion(t: Tenant) -> None:
-    policy = t.rng.choice(t.ca_policies)
+    policy, other = t.rng.sample(t.ca_policies, 2)
     user = t.rng.choice(t.regular_users())
     old = list(policy["conditions"]["users"]["excludeUsers"])
     when = t.recent()
     ca_exclusion_change(t, policy, when, old, [*old, user["id"]])
     _plant(t, "m365.ca_exclusion", "user_excluded", ["breach.ca_exclusion_recent"], [policy["id"]])["severity"] = "high"
+    other["conditions"]["users"]["excludeGuestsOrExternalUsers"] = {
+        "guestOrExternalUserTypes": "b2bCollaborationGuest,serviceProvider", "externalTenants": None,
+    }
+    other["modifiedDateTime"] = iso(t.recent())
+    _plant(t, "m365.ca_exclusion", "guests_excluded", ["breach.ca_exclusion_recent"], [other["id"]])["severity"] = "medium"
 
 
 def ca_exclusion_change(

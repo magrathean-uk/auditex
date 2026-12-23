@@ -1,4 +1,4 @@
-"""Read the bounded Entra application audit streams used by the two application rules."""
+"""Read the bounded Entra application audit streams used by the application rules."""
 from __future__ import annotations
 
 from collections.abc import Callable

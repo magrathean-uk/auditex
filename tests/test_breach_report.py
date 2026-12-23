@@ -13,6 +13,7 @@ from auditex import cli as product_cli
 from auditex.mcp_server import (
     SUMMARY_RESPONSE_BUDGET_BYTES,
     _cap_summary,
+    _compact_breach_sweep,
     summarize_run_raw,
 )
 from auditex.reporting import render_report
@@ -76,7 +77,15 @@ def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it()
     covered = {**kwargs, "normalized_snapshot": _application_audit_snapshot(), "now": AS_OF}
     waived = build_breach_sweep(findings=[_finding("breach.sp_credential_added", "accepted_risk")], **covered)
     row = _signals(waived)["m365.app_credential"]
-    assert (row["status"], row["reason"], row["finding_count"], row["limits"]) == ("clear", None, 0, [])
+    # The signal has nothing open, and the row says that a finding was accepted.
+    assert (row["status"], row["reason"], row["finding_count"], row["limits"]) == ("clear", None, 0, ["waived_findings:1"])
+    assert row["accepted_finding_count"] == 1 and "accepted_finding_count" not in states["m365.app_credential"]
+    jsonschema.Draft202012Validator(SCHEMA["properties"]["breach_sweep"]).validate(waived)
+    lines = breach_report.render_markdown_lines(waived, inline=str)
+    assert "- m365.app_credential: clear; 1 waived finding(s)" in lines
+    compact = {item["id"]: item for item in _compact_breach_sweep(waived)["signals"]}
+    assert compact["m365.app_credential"]["accepted_finding_count"] == 1
+    assert "accepted_finding_count" not in compact["m365.consent_grant"]
 
 
 def test_missing_or_incomplete_evidence_is_never_clear() -> None:
@@ -115,7 +124,8 @@ AS_OF = datetime(2026, 11, 29, tzinfo=UTC)
 ACTIVITIES = sorted(
     {name for rule in breach.domains.ACTIVITIES.values() for name in rule}
 )
-APP_ACTIVITIES = ["Consent to application", "Update application", "Update service principal"]
+APP_ACTIVITIES = [name for signal in ("m365.consent_grant", "m365.app_credential")
+                  for name in breach.signal_parameters(signal)["audit_activities"]]
 
 
 def _window(*, days: int = 30, retention: int | None = 30, state: str = "read", streams: list[str] | None = None,
@@ -145,17 +155,22 @@ def _application_audit_snapshot() -> dict:
     [
         (30, 7, None,
          ("partial", "audit_span_short:7", ["audit_span_short:7", "breach.consent_granted_recent:audit_span_short:7"]),
-         ("partial", "audit_span_short:7", ["audit_span_short:7", "breach.federated_credential_added:audit_span_short:7"])),
+         ("partial", "audit_span_short:7", ["audit_span_short:7", "breach.app_credential_added:audit_span_short:7",
+                                             "breach.federated_credential_added:audit_span_short:7"])),
         (3, 30, None,
          ("partial", "audit_span_short:3", ["audit_span_short:3", "breach.consent_granted_recent:audit_span_short:3"]),
-         ("partial", "audit_span_short:3", ["audit_span_short:3", "breach.federated_credential_added:audit_span_short:3"])),
+         ("partial", "audit_span_short:3", ["audit_span_short:3", "breach.app_credential_added:audit_span_short:3",
+                                             "breach.federated_credential_added:audit_span_short:3"])),
         (30, 30, "Update service principal", ("clear", None, []),
-         ("partial", "collector_partial", ["collector_partial", "breach.federated_credential_added:collector_partial"])),
+         ("partial", "collector_partial", ["collector_partial", "breach.app_credential_added:collector_partial",
+                                            "breach.federated_credential_added:collector_partial"])),
+        (30, 30, "Update application \u2013 Certificates and secrets management ", ("clear", None, []),
+         ("partial", "collector_partial", ["collector_partial", "breach.app_credential_added:collector_partial"])),
         (30, 30, "Consent to application",
          ("partial", "collector_partial", ["collector_partial", "breach.consent_granted_recent:collector_partial"]),
          ("clear", None, [])),
     ],
-    ids=["retention-7", "window-3", "service-principal-truncated", "consent-truncated"],
+    ids=["retention-7", "window-3", "service-principal-truncated", "secrets-truncated", "consent-truncated"],
 )
 def test_application_audit_report_requires_complete_rule_coverage(
     days, retention, truncated_stream, expected_consent, expected_credential, signal_id,
@@ -205,7 +220,7 @@ def _m365_domains(window: dict, ledger: list[dict] | None = None, now: datetime 
              ["audit_span_short:7", "breach.partner_added_recent:audit_span_short:7"]),
         ),
         (_window(streams=["Add partner to company"]), [_finding("breach.partner_added_recent", "accepted_risk")],
-         ("clear", None, [], [])),
+         ("clear", None, [], ["waived_findings:1"])),
     ],
 )
 def test_active_wave_two_partner_signal_uses_its_audit_stream_and_findings(window, findings, expected) -> None:
@@ -393,6 +408,17 @@ def test_the_google_status_comes_from_the_breach_event_read_state_and_the_subjec
     assert (cut["signals"]["gws.oauth_scope"]["status"], cut["signals"]["gws.oauth_scope"]["reason"]) == (
         "partial", "apps_script_not_assessed")
 
+    # No stream a signal is decided by was read: nothing was judged. The other signal keeps what its streams returned.
+    authorise = _gws(_read_state(complete=False, failed_events=["AUTHORIZE_API_CLIENT_ACCESS"]))["signals"]
+    assert (authorise["gws.dwd_client"]["status"], authorise["gws.dwd_client"]["reason"]) == ("not_assessed", "activity_read_failed")
+    assert authorise["gws.super_admin"]["status"] == "partial"
+    one_of_two = _gws(_read_state(complete=False, failed_events=["ASSIGN_ROLE"]))["signals"]
+    assert one_of_two["gws.super_admin"]["status"] == "partial"
+    # Every stream failed: no signal is judged and no span is claimed as read.
+    none = _gws(_read_state(complete=False, removal_stream_complete=False, incomplete_reason="activity_read_failed"))
+    assert none["block"]["audit_span"] is None
+    assert {none["signals"][name]["reason"] for name in ("gws.dwd_client", "gws.super_admin")} == {"activity_read_failed"}
+
     short = _gws(_read_state(window_start="2026-11-20T00:00:00Z"))
     assert short["signals"]["gws.dwd_client"]["reason"] == "audit_span_short:9"
     assert _gws(None)["signals"]["gws.dwd_client"]["reason"] == "section_absent"
@@ -465,20 +491,23 @@ def test_the_capped_mcp_summary_keeps_a_small_breach_block() -> None:
     assert "report_pack" in capped["omitted_sections"]
 
 
-def test_an_open_exchange_forwarding_finding_means_the_mail_signal_is_never_clear() -> None:
+def test_an_open_external_forwarding_finding_means_the_mail_signal_is_never_clear() -> None:
     def mail(*findings: dict) -> dict:
         block = build_breach_sweep(provider="m365", findings=list(findings), normalized_snapshot=M365_SNAPSHOT,
                                    coverage_ledger=_ledger(*M365_COLLECTORS))
         return _signals(block)["m365.mail_forwarding_rule"]
 
     assert mail()["status"] == "clear"
-    for rule in ("exchange.mailbox_forwarding_configured", "exchange.transport_external_redirect"):
+    # An inbox rule that only forwards outside answers the signal too: its title promises external forwarding.
+    for rule in ("exchange.mailbox_forwarding_configured", "exchange.transport_external_redirect",
+                 "mailbox_forwarding.external_inbox_rule"):
         row = mail(_finding(rule))
         assert (row["status"], row["finding_ids"], row["supporting_finding_ids"]) == ("found", [f"{rule}:x"], [])
-        assert mail(_finding(rule, "accepted_risk"))["status"] == "clear"
-    # A mapped inbox-rule hygiene finding stays supporting evidence: the breach inbox rules decide those.
-    row = mail(_finding("mailbox_forwarding.external_inbox_rule"))
-    assert (row["status"], row["supporting_finding_ids"]) == ("clear", ["mailbox_forwarding.external_inbox_rule:x"])
+        waived = mail(_finding(rule, "accepted_risk"))
+        assert (waived["status"], waived["accepted_finding_count"]) == ("clear", 1)
+    # A rule that only hides mail stays supporting evidence: the breach inbox rules decide those.
+    row = mail(_finding("mailbox_forwarding.hide_from_user"))
+    assert (row["status"], row["supporting_finding_ids"]) == ("clear", ["mailbox_forwarding.hide_from_user:x"])
     # The Exchange forwarding read is required: without the Exchange collector the signal is not assessed.
     block = build_breach_sweep(provider="m365", findings=[], normalized_snapshot=M365_SNAPSHOT,
                                coverage_ledger=_ledger(*(c for c in M365_COLLECTORS if c != "exchange_policy")))

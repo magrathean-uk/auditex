@@ -332,6 +332,19 @@ def test_a_failed_removal_stream_stops_the_active_claim_but_another_failed_strea
     assert state["complete"] is False and state["removal_stream_complete"] is True
 
 
+def test_the_read_state_names_the_streams_that_failed() -> None:
+    from auditex.google_workspace.normalize import _scuba_read_records
+
+    def state(*failed: str) -> dict:
+        payload = _sample([], **dict.fromkeys(failed, "failed"))["google_breach_events"]
+        payload["breachEvents"].update(error_class="rate_limited", error="x")
+        done = [{"name": "google_breach_events", "status": "partial"}]
+        return _scuba_read_records("google_breach_events", {"google_breach_events": payload}, done, [])[-1]
+
+    assert state("ASSIGN_ROLE")["failed_events"] == ["ASSIGN_ROLE"] and "incomplete_reason" not in state("ASSIGN_ROLE")
+    assert state(*sorted(BREACH_ADMIN_EVENTS))["incomplete_reason"] == "activity_read_failed"
+
+
 def test_removal_coverage_needs_the_removal_streams_own_complete_row_for_the_bounds() -> None:
     from auditex.google_workspace.normalize import _scuba_read_records
 

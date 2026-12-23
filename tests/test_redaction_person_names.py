@@ -773,7 +773,6 @@ def _product_field_names() -> set[str]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         # These constants describe internal state values and projection keys carried as values, not output fields.
         internal_constants = {
-            "src/azure_tenant_audit/collection_markers.py": {"ReadState"},
             "src/azure_tenant_audit/federation_evidence.py": {"_UNASSESSED_REASONS", "_ROW_ERRORS", "_REFUSAL_CLASSES"},
             "src/azure_tenant_audit/scuba_assessment.py": {"COLLECTOR_ERROR_CLASSES"},
             "src/auditex/reporting.py": {"_STATUS_TONES", "_SEVERITY_TONES"},

@@ -42,7 +42,7 @@ def test_the_catalogue_loads_and_covers_wave_one_and_active_wave_two_signals() -
     assert {s["provider"] for s in signals} == {"m365", "gws"}
     assert len(breach.catalogue("gws")) == 6
     assert sum(1 for s in signals if s["wave"] == 1) == 9
-    rule_ids = [r for s in signals for k in ("rule_ids", "planned_rule_ids", "supporting_rule_ids") for r in s[k]]
+    rule_ids = [r for s in signals for k in ("rule_ids", "supporting_rule_ids") for r in s[k]]
     assert len(rule_ids) == len(set(rule_ids))
     assert all(breach.is_breach_rule(r) for s in signals for r in s["rule_ids"])
 
@@ -55,7 +55,10 @@ def test_the_catalogue_validator_refuses_repeats_and_unknown_sections() -> None:
     unknown["signals"][0]["required_sections"].append("no_such_section")
     misnamed = deepcopy(payload)
     misnamed["signals"][0]["rule_ids"].append("ca.not_a_breach_rule")
-    for bad, text in ((duplicate, "repeats rule id"), (unknown, "unknown sections"), (misnamed, "does not start with")):
+    unanswered = deepcopy(payload)
+    unanswered["signals"][0].update(rule_ids=[], supporting_rule_ids=[])
+    for bad, text in ((duplicate, "repeats rule id"), (unknown, "unknown sections"), (misnamed, "does not start with"),
+                      (unanswered, "no rule that answers it")):
         with pytest.raises(ValueError, match=text):
             breach.validate_catalogue(bad)
 
@@ -120,10 +123,11 @@ def test_the_window_flag_takes_a_positive_whole_number_and_no_abbreviation(bad, 
     with pytest.raises(SystemExit) as exc:
         engine_cli.main([*base, "--breach-window-days", bad])
     assert exc.value.code == 2
+    assert capsys.readouterr().err.endswith("error: invalid arguments\n")
     with pytest.raises(SystemExit) as exc:
         engine_cli.main([*base, "--breach-window", "14"])
     assert exc.value.code == 2
-    assert "error: invalid arguments" in capsys.readouterr().err or True
+    assert capsys.readouterr().err.endswith("error: invalid arguments\n")
     google = product_cli._build_google_parser()
     with pytest.raises(SystemExit):
         google.parse_args(["run", "--breach-window", "14"])
