@@ -24,6 +24,8 @@ from scripted_collectors import (
 )
 
 from auditex.gate import gate_findings
+from azure_tenant_audit.collectors.mailbox_forwarding import MailboxForwardingCollector
+from azure_tenant_audit.graph import GraphError
 from azure_tenant_audit.guarded_io import UnsafeRunFileError
 from azure_tenant_audit.output import AuditWriter
 
@@ -505,3 +507,88 @@ def test_a_preflight_that_blocks_everything_still_reports_its_gaps(
     assert load(run_dir / "validation.json")["valid"] is True
     assert [item["collector"] for item in load(run_dir / "blockers" / "blockers.json")] == ["auth_methods"]
     assert [gap["collectors"] for gap in load(run_dir / "run-manifest.json")["coverage_gaps"]] == [["auth_methods"]]
+
+
+class _Mailboxes:
+    """Graph answers for a mailbox sweep that is interrupted when it reaches ``stop_at``."""
+
+    def __init__(self, stop_at: str | None = None, domains: tuple[str, ...] = ("x.test",)) -> None:
+        self.stop_at, self.domains, self.read = stop_at, domains, []
+
+    def get_all(self, path: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ARG002
+        if path == "/domains":
+            return [{"id": name, "isVerified": True} for name in self.domains]
+        return [{"id": f"u{number}", "userPrincipalName": f"u{number}@x.test", "mail": f"u{number}@x.test",
+                 "accountEnabled": True, "userType": "Member"} for number in range(1, 5)]
+
+    def get_json(self, path: str, **_: Any) -> dict[str, Any]:
+        user = path.split("/")[2]
+        if user == self.stop_at:
+            raise KeyboardInterrupt
+        if path.endswith("/mailboxSettings"):
+            return {}
+        self.read.append(user)
+        if user == "u2" and self.stop_at:
+            raise GraphError("denied", status=403)
+        return {"value": [{"id": f"rule-{user}", "displayName": "r", "isEnabled": True, "conditions": {},
+                           "actions": {"forwardTo": [{"emailAddress": {"address": "someone@else.test"}}]}}]}
+
+
+def _sweep(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, graph: _Mailboxes, *extra: str) -> int:
+    collector = MailboxForwardingCollector()
+
+    class _Answered:
+        name = collector.name
+
+        def run(self, context: dict[str, Any]) -> Any:
+            return collector.run({**context, "client": graph})
+
+    return run_scripted(monkeypatch, tmp_path, {"mailbox_forwarding": _Answered()}, "mailbox_forwarding", *extra, run_name="resume")
+
+
+def test_an_interrupted_mailbox_sweep_is_continued_after_its_last_finished_mailbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        _sweep(monkeypatch, tmp_path, _Mailboxes(stop_at="u4"))
+    run_dir = _run_dir(tmp_path)
+    kept = run_dir / "checkpoints" / "mailbox_forwarding-progress.jsonl"
+    rows = [json.loads(line) for line in kept.read_text(encoding="utf-8").splitlines() if line]
+    assert [row["key"] for row in rows] == ["u1", "u3"], "a mailbox that was not read in full is not finished"
+    with kept.open("a", encoding="utf-8") as handle:
+        handle.write('\n{"key": "u4", "ts_utc": "20')  # the line a killed process was writing
+
+    graph = _Mailboxes()
+    assert _sweep(monkeypatch, tmp_path, graph, "--resume-from", str(run_dir)) == 0
+
+    assert graph.read == ["u2", "u4"]
+    rules = load(run_dir / "raw" / "mailbox_forwarding.json")["messageRules"]["value"]
+    assert [row["rule_id"] for row in rules] == ["rule-u1", "rule-u2", "rule-u3", "rule-u4"]
+    assert {row["name"] for row in load(run_dir / "coverage.json")} >= {f"messageRules:u{number}" for number in range(1, 5)}
+    # The run is as old as its oldest evidence, and what was kept is no evidence of its own any more.
+    state = load(run_dir / "checkpoints" / "checkpoint-state.json")["collectors"]["mailbox_forwarding"]
+    assert state["collected_at"] == load(run_dir / "run-manifest.json")["created_utc"] == rows[0]["ts_utc"]
+    assert not kept.exists()
+
+
+def test_a_kept_mailbox_is_read_again_when_what_it_was_judged_with_changed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        _sweep(monkeypatch, tmp_path, _Mailboxes(stop_at="u4"))
+
+    graph = _Mailboxes(domains=("x.test", "else.test"))
+    assert _sweep(monkeypatch, tmp_path, graph, "--resume-from", str(_run_dir(tmp_path))) == 0
+
+    assert graph.read == ["u1", "u2", "u3", "u4"]
+
+
+def test_a_finished_run_holds_no_items_of_an_interrupted_collector(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        _sweep(monkeypatch, tmp_path, _Mailboxes(stop_at="u4"))
+    run_dir = _run_dir(tmp_path)
+
+    registry = {"licensing": Scripted("licensing", ok_step("licensing", {"subscribedSkus": {"value": []}}))}
+    assert run_scripted(monkeypatch, tmp_path, registry, "licensing", "--resume-from", str(run_dir), run_name="resume") == 0
+
+    assert not list((run_dir / "checkpoints").glob("*-progress.jsonl"))

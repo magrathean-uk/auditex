@@ -13,6 +13,7 @@ from .guarded_io import (
     _safe_directory,
     guard_session,
     open_pinned_binary,
+    output_refusal,
 )
 
 PRIVATE_DIR_MODE = 0o700
@@ -30,7 +31,7 @@ class SharedOutputDirError(UnsafeRunFileError):
 def make_private_dirs(path: str | Path, *, mode: int = PRIVATE_DIR_MODE) -> Path:
     """Create missing directories without following symlinks; leave existing modes unchanged."""
     target = Path(path)
-    failed = False
+    refusal = None
     shared = False
     with guard_session() as context:
         current = None
@@ -59,15 +60,15 @@ def make_private_dirs(path: str | Path, *, mode: int = PRIVATE_DIR_MODE) -> Path
             if not _safe_directory(info):
                 shared = info.st_uid == os.geteuid()
                 raise UnsafeRunFileError("output-dir")
-        except (OSError, ValueError, TypeError):
-            failed = True
+        except (OSError, ValueError, TypeError) as error:
+            refusal = output_refusal(error, "output-dir")
         finally:
             if current is not None:
                 os.close(current)
     if shared:
         raise SharedOutputDirError() from None
-    if failed:
-        raise UnsafeRunFileError("output-dir") from None
+    if refusal is not None:
+        raise refusal from None
     return target
 
 
@@ -84,11 +85,21 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[count:]
 
 
+def _unlink_opened(fd: int, name: str, parent: int) -> None:
+    """Remove ``name`` from ``parent`` while it still names the open file ``fd``."""
+    try:
+        opened, current = os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if (opened.st_dev, opened.st_ino) == (current.st_dev, current.st_ino):
+            os.unlink(name, dir_fd=parent)
+    except OSError:
+        pass
+
+
 def _write_private(path: str | Path, emit: Callable[[int], None], *, no_clobber: bool = False) -> Path:
     target = Path(path)
     make_private_dirs(target.parent)
     temporary = _temporary_sibling(target)
-    failed = False
+    refusal = None
     parent = None
     fd = None
     created = False
@@ -123,6 +134,10 @@ def _write_private(path: str | Path, emit: Callable[[int], None], *, no_clobber:
                             while data := os.read(fd, 1024 * 1024):
                                 _write_all(destination, data)
                             context._check_file(os.fstat(destination), "output", None)
+                        except BaseException:
+                            # A copy that was cut short must not stay under the final name.
+                            _unlink_opened(destination, name, parent)
+                            raise
                         finally:
                             os.close(destination)
                     os.unlink(temp_name, dir_fd=parent)
@@ -143,12 +158,12 @@ def _write_private(path: str | Path, emit: Callable[[int], None], *, no_clobber:
                 context._pinned.pop(context._absolute(target), None)
                 if name == "run-manifest.json" and context._absolute(target.parent) in context._runs:
                     context.refresh_run(target.parent)
-        except FileExistsError:
+        except FileExistsError as error:
             if no_clobber:
                 raise
-            failed = True
-        except (OSError, ValueError, TypeError):
-            failed = True
+            refusal = output_refusal(error, "output")
+        except (OSError, ValueError, TypeError) as error:
+            refusal = output_refusal(error, "output")
         finally:
             if fd is not None:
                 os.close(fd)
@@ -159,8 +174,8 @@ def _write_private(path: str | Path, emit: Callable[[int], None], *, no_clobber:
                     pass
             if parent is not None:
                 os.close(parent)
-    if failed:
-        raise UnsafeRunFileError("output") from None
+    if refusal is not None:
+        raise refusal from None
     return target
 
 

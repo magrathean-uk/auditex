@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from collections import Counter
@@ -10,7 +11,12 @@ from typing import Any
 
 from .bundle_integrity import evidence_index_is_hashed
 from .collection_gaps import list_truncations, section_gap_records
-from .evidence_db import _FreshIndexProof, _verify_fresh_index, open_private_run_index
+from .evidence_db import (
+    _FreshIndexProof,
+    _verify_fresh_index,
+    open_private_run_index,
+    read_run_meta,
+)
 from .evidence_refs import ARTIFACT_REASONS, EvidenceIndex
 from .provider_registry import provider_collectors
 from .resources import list_resource_files, path_exists, resolve_resource_path
@@ -96,6 +102,8 @@ _OPTIONAL_MANIFEST_ARTIFACT_FIELDS = (
     "live_readiness_path",
     "audit_plan_path",
     "api_inventory_path",
+    "findings_path",
+    "coverage_path",
 )
 # Canonical framework keys used by exporters / control-mappings. C3 fails the
 # bundle if a finding's framework_mappings drifts from this set, since SARIF/
@@ -152,8 +160,12 @@ def _read_json(path: Path, fallback: Any = None, *, run_dir: Path) -> Any:
         raise UnsafeRunFileError("run-file") from None
     try:
         return json.loads(text)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return fallback
+
+
+# The fallback of a read whose caller must tell a file that is not JSON from one that holds nothing.
+_NOT_JSON = object()
 
 
 def _issue(code: str, *, path: str | None = None, details: Any = None, severity: str = "error") -> dict[str, Any]:
@@ -177,10 +189,17 @@ def _validate_required_json_fields(run_dir: Path, issues: list[dict[str, Any]]) 
             issues.append(_issue("missing_json_required_fields", path=relative, details=missing))
 
 
-def _load_findings(run_dir: Path, supplied: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+def _load_findings(
+    run_dir: Path, supplied: list[dict[str, Any]] | None, issues: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     if supplied is not None:
         return [dict(item) for item in supplied if isinstance(item, Mapping)]
-    payload = _read_json(run_dir / "findings" / "findings.json", fallback=[], run_dir=run_dir)
+    path = run_dir / "findings" / "findings.json"
+    if not os.path.lexists(path):  # a run with no findings writes none; a manifest that names a missing file is reported
+        return []
+    payload = _read_json(path, fallback=_NOT_JSON, run_dir=run_dir)
+    if not isinstance(payload, (list, Mapping)):
+        issues.append(_issue("invalid_json_artifact", path="findings/findings.json"))
     return [dict(item) for item in payload if isinstance(item, Mapping)] if isinstance(payload, list) else []
 
 
@@ -485,7 +504,7 @@ def _validate_normalized_records(run_dir: Path, issues: list[dict[str, Any]]) ->
         issues.append(_issue("missing_artifact_directory", path="normalized"))
         return
     for path in sorted(normalized_dir.glob("*.json")):
-        payload = _read_json(path, fallback={}, run_dir=run_dir)
+        payload = _read_json(path, fallback=_NOT_JSON, run_dir=run_dir)
         if not isinstance(payload, Mapping):
             issues.append(_issue("invalid_json_artifact", path=str(path.relative_to(run_dir))))
             continue
@@ -540,15 +559,27 @@ def _walk_sensitive_ai_safe(value: Any, path: str, hits: list[dict[str, Any]]) -
         hits.append({"path": path, "reason": "sensitive_value"})
 
 
+def _sensitive_hits(payload: Any) -> list[dict[str, Any]] | None:
+    """What the AI-safe scan rejects in ``payload``, or ``None`` when it is not JSON or nested too deeply to scan."""
+    if payload is _NOT_JSON:
+        return None
+    hits: list[dict[str, Any]] = []
+    try:
+        _walk_sensitive_ai_safe(payload, "", hits)
+    except RecursionError:
+        return None
+    return hits
+
+
 def _validate_ai_safe(run_dir: Path, issues: list[dict[str, Any]]) -> None:
     ai_safe_dir = run_dir / "ai_safe"
     if not ai_safe_dir.exists():
         return
     for path in sorted(ai_safe_dir.glob("*.json")):
-        payload = _read_json(path, fallback={}, run_dir=run_dir)
-        hits: list[dict[str, Any]] = []
-        _walk_sensitive_ai_safe(payload, "", hits)
-        if hits:
+        hits = _sensitive_hits(_read_json(path, fallback=_NOT_JSON, run_dir=run_dir))
+        if hits is None:
+            issues.append(_issue("invalid_json_artifact", path=str(path.relative_to(run_dir))))
+        elif hits:
             issues.append(_issue("unsafe_ai_safe_artifact", path=str(path.relative_to(run_dir)), details=hits[:25]))
 
 
@@ -557,10 +588,11 @@ def _validate_sensitive_contract_artifacts(run_dir: Path, issues: list[dict[str,
         path = run_dir / relative
         if not path.exists():
             continue
-        payload = _read_json(path, fallback={}, run_dir=run_dir)
-        hits: list[dict[str, Any]] = []
-        _walk_sensitive_ai_safe(payload, "", hits)
-        if hits:
+        # A file that is not JSON is reported by the checks of its own shape.
+        hits = _sensitive_hits(_read_json(path, fallback={}, run_dir=run_dir))
+        if hits is None:
+            issues.append(_issue("invalid_json_artifact", path=relative))
+        elif hits:
             issues.append(_issue("unsafe_contract_artifact", path=relative, details=hits[:25]))
 
 
@@ -578,7 +610,7 @@ def _validate_evidence_db(
         if missing:
             issues.append(_issue("invalid_evidence_sqlite_schema", path="index/evidence.sqlite", details=missing))
         if "run_meta" in tables:
-            metadata = decode_identity_metadata(dict(conn.execute("SELECT key, value FROM run_meta")))
+            metadata = decode_identity_metadata(read_run_meta(conn))
 
     try:
         # A writer may validate the exact bytes it just produced using the
@@ -649,8 +681,12 @@ def _validate_collection_gaps(run_dir: Path, manifest: Mapping[str, Any], issues
     coverage_path = manifest.get("coverage_path")
     if not coverage_path:
         return
-    coverage = _read_json(run_dir / str(coverage_path), fallback=[], run_dir=run_dir)
-    coverage_rows = coverage if isinstance(coverage, list) else []
+    if not os.path.lexists(run_dir / str(coverage_path)):
+        return  # reported as missing_manifest_artifact
+    coverage_rows = _read_json(run_dir / str(coverage_path), fallback=_NOT_JSON, run_dir=run_dir)
+    if not isinstance(coverage_rows, list):
+        issues.append(_issue("invalid_json_artifact", path=str(coverage_path)))
+        return
     # A section-scoped read that was cut or refused leaves its collector ok; the manifest still has to name it. A
     # warning, not an error: bundles from before section gaps were recorded stay valid.
     unrecorded_sections = [
@@ -1048,7 +1084,7 @@ def _build_validation_report(
             raise
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             issues.append(_issue("invalid_local_answer", path=LOCAL_ANSWER_PATH, severity="warning"))
-    loaded_findings = _load_findings(run_path, findings)
+    loaded_findings = _load_findings(run_path, findings, issues)
     # Each cited artifact is read once for the findings, the proof table and the report sections.
     report_pack = _read_json(run_path / "reports" / "report-pack.json", fallback=None, run_dir=run_path)
     legacy = _is_legacy_bundle(_read_json(run_path / "run-manifest.json", fallback=None, run_dir=run_path))

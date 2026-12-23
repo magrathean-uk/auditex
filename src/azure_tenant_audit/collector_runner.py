@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -8,6 +10,7 @@ from typing import Any, Protocol, TypedDict
 from .collection_gaps import NON_FATAL_COLLECTORS, collector_gap_reason
 from .collectors.base import CollectorResult
 from .dns_lookup import DNS_POSTURE_COLLECTORS, safe_resolver_diagnostic
+from .guarded_io import OutputStorageError
 
 AuditLogger = Callable[[str, str, dict[str, Any] | None], None]
 ChunkWriter = Callable[[str, str, int, list[dict[str, Any]], dict[str, Any] | None], str | None]
@@ -112,6 +115,38 @@ class CollectorRunOutput:
     result_row: ResultRow
     coverage_rows: list[dict[str, Any]]
     crashed: bool = False
+    # When the oldest item taken over from an interrupted session was read (see ``CollectorProgress``).
+    kept_since: str | None = None
+
+
+class CollectorProgress:
+    """The finished items of a collector that reads the tenant one item (a mailbox, say) at a time.
+
+    Each item is stored as soon as it is read, so a session that was stopped is continued after its last finished item.
+    ``basis`` is what the item was judged with; an item stored under another basis is read again.
+    """
+
+    def __init__(self, writer: Any, collector: str) -> None:
+        self._writer = writer
+        self._collector = collector
+        self._stored: dict[str, dict[str, Any]] = writer.load_collector_progress(collector)
+        self.kept_count = 0
+        self.kept_since: str | None = None
+
+    @staticmethod
+    def _digest(basis: Any) -> str:
+        return hashlib.sha256(json.dumps(basis, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+    def get(self, key: str, basis: Any) -> dict[str, Any] | None:
+        row = self._stored.get(key)
+        if row is None or row.get("basis") != self._digest(basis):
+            return None
+        self.kept_count += 1
+        self.kept_since = min(self.kept_since or row["ts_utc"], row["ts_utc"])
+        return row["result"]
+
+    def save(self, key: str, basis: Any, result: dict[str, Any]) -> None:
+        self._writer.append_collector_progress(self._collector, key, self._digest(basis), result)
 
 
 class _ChunkRecordWriter:
@@ -153,6 +188,12 @@ class AuditWriterCollectorAdapter:
 
     def write_checkpoint(self, collector_name: str, payload: dict[str, Any]) -> Any:
         return self.writer.write_checkpoint(collector_name, payload)
+
+    def progress(self, collector_name: str) -> CollectorProgress | None:
+        return CollectorProgress(self.writer, collector_name) if hasattr(self.writer, "load_collector_progress") else None
+
+    def clear_progress(self, collector_name: str) -> None:
+        self.writer.clear_collector_progress(collector_name)
 
     def hooks(self) -> CollectorRunHooks:
         return CollectorRunHooks(
@@ -200,9 +241,16 @@ class CollectorRunner:
         collector_name = name or getattr(collector, "name", collector.__class__.__name__)
         legacy_context = self._legacy_context(context)
         self._log(legacy_context, "collector.started", "Collector started", {"collector": collector_name})
+        # A probe or a staged re-run writes no checkpoint, so it has nothing to continue.
+        open_progress = getattr(self.writer, "progress", None) if options.write_checkpoint else None
+        progress: CollectorProgress | None = open_progress(collector_name) if open_progress is not None else None
+        legacy_context["progress"] = progress
 
         try:
             result = collector.run(legacy_context)
+        except OutputStorageError:
+            # The run folder cannot be written: the run stops here and can be resumed.
+            raise
         except Exception as exc:  # noqa: BLE001
             from .secret_hygiene import redact_output
 
@@ -283,9 +331,22 @@ class CollectorRunner:
                 "error": result.error,
             },
         )
+        if progress is not None and progress.kept_count:
+            self._log(
+                legacy_context,
+                "collector.progress.kept",
+                "Items an interrupted session had finished were not read again",
+                {"collector": collector_name, "item_count": progress.kept_count, "read_since": progress.kept_since},
+            )
         if options.write_checkpoint:
             self._write_checkpoint(collector_name, row)
-        return CollectorRunOutput(result=result, result_row=row, coverage_rows=coverage_rows)
+        if progress is not None:
+            # The raw file holds every item now.
+            self.writer.clear_progress(collector_name)
+        return CollectorRunOutput(
+            result=result, result_row=row, coverage_rows=coverage_rows,
+            kept_since=progress.kept_since if progress is not None else None,
+        )
 
     @staticmethod
     def _legacy_context(context: CollectorRunContext | Mapping[str, Any]) -> dict[str, Any]:

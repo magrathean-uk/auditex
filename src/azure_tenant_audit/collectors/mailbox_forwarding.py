@@ -73,6 +73,8 @@ class MailboxForwardingCollector(Collector):
         all_settings: list[dict[str, Any]] = []
         folder_refusal: dict[str, Any] | None = None
         recipients_unknown = False
+        # A mailbox read in full is stored at once, so an interrupted sweep is continued after it (CollectorProgress).
+        progress = context.get("progress") if domains_complete else None
         for user in users:
             mail = user.get("mail")
             user_id = user.get("id")
@@ -81,6 +83,14 @@ class MailboxForwardingCollector(Collector):
             if str(user.get("userType") or "").strip().lower() == "guest":
                 # A B2B guest's mail is its home address: it has no mailbox in this tenant to read (R046).
                 continue
+            basis = [sorted(accepted_domains), user]
+            kept = progress.get(user_id, basis) if progress is not None else None
+            if kept is not None:
+                all_rules.extend(kept["rules"])
+                all_settings.extend(kept["settings"])
+                coverage.extend(kept["coverage"])
+                continue
+            first_rule, first_setting, first_row = len(all_rules), len(all_settings), len(coverage)
             user_rules, rules_status = self._fetch_inbox_rules(
                 client, user_id, log_event=log_event
             )
@@ -133,6 +143,12 @@ class MailboxForwardingCollector(Collector):
                 )
             if settings_status is not None:
                 coverage.append(settings_status)
+            if (progress is not None and hide_folder_ids is not None
+                    and all(row["status"] in {"ok", "skipped"} for row in coverage[first_row:])):
+                progress.save(user_id, basis, {
+                    "rules": all_rules[first_rule:], "settings": all_settings[first_setting:],
+                    "coverage": coverage[first_row:],
+                })
 
         rules_incomplete = recipients_unknown or any(
             (row["name"] == "users" or row["name"].startswith("messageRules:"))

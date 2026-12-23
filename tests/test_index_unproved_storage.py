@@ -445,3 +445,125 @@ def test_an_index_rewritten_during_an_in_place_read_is_refused(tmp_path, monkeyp
                 handle.seek(0, 2)
                 handle.write(b"\0" * 16)
     assert getattr(error.value, "reason", None) == "changed"
+
+
+# ---- what a run's index can make a reader do --------------------------------------------------------------------
+
+_ENDLESS = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n)"
+
+
+@pytest.mark.parametrize("schema", [
+    f"DROP TABLE run_meta; CREATE VIEW run_meta AS {_ENDLESS} SELECT 'k' || i AS key, i AS value FROM n",
+    f"DROP TABLE section_stats; CREATE VIEW section_stats AS {_ENDLESS} SELECT i AS section_name, i AS item_count, "
+    "'x' AS source_path FROM n",
+    "DROP TABLE run_meta; CREATE TABLE run_meta (key TEXT, value TEXT GENERATED ALWAYS AS (hex(zeroblob(1000000))))",
+])
+def test_an_index_whose_tables_are_computed_is_untrusted(tmp_path, monkeypatch, schema):
+    run, index = _summary_run(tmp_path)
+    with sqlite3.connect(index) as conn:
+        conn.executescript(schema)
+    conn.close()
+    _proof(monkeypatch, tmp_path, False)
+    assert evidence_db.load_run_index_summary(run) == {}
+    assert _validation_codes(run) in (["invalid_evidence_sqlite_schema"], ["invalid_evidence_sqlite"], [])
+
+
+def test_a_query_on_a_run_index_stops_after_a_fixed_amount_of_work(tmp_path, monkeypatch):
+    run, _ = _summary_run(tmp_path)
+    _proof(monkeypatch, tmp_path, False)
+    with _open_index(run) as conn:
+        with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+            conn.execute(f"{_ENDLESS} SELECT count(*) FROM n").fetchall()
+
+
+def test_the_run_summary_never_copies_the_index(tmp_path, monkeypatch):
+    run, _ = _summary_run(tmp_path)
+    _proof(monkeypatch, tmp_path, True)
+    monkeypatch.setattr(evidence_db, "_copy_index_descriptor", lambda *args: pytest.fail("the index was copied"))
+    assert evidence_db.load_run_index_summary(run)["created_utc"] == _HONEST
+
+
+def test_the_storage_proof_is_made_once_per_device(tmp_path, monkeypatch):
+    import plistlib
+    from types import SimpleNamespace
+
+    device = tmp_path.stat().st_dev
+    original_stat = evidence_db.os.stat
+    started = []
+
+    def fake_stat(path, *args, **kwargs):
+        return SimpleNamespace(st_dev=device) if str(path) == "/System/Volumes/Data" else original_stat(path, *args, **kwargs)
+
+    def fake_run(command, **_):
+        started.append(command[1])
+        answer = ({"Internal": True, "DeviceIdentifier": "disk3s5"} if command[1] == "info" else
+                  {"Containers": [{"Volumes": [{"DeviceIdentifier": "disk3s5", "Encryption": True}]}]})
+        return SimpleNamespace(stdout=plistlib.dumps(answer))
+
+    monkeypatch.setattr(evidence_db, "_STORAGE_PROOFS", {})
+    monkeypatch.setattr(evidence_db.sys, "platform", "darwin")
+    monkeypatch.setattr(evidence_db.os, "stat", fake_stat)
+    monkeypatch.setattr(evidence_db.subprocess, "run", fake_run)
+    (tmp_path / "below").mkdir()
+    assert [evidence_db._encrypted_internal_storage(path) for path in (tmp_path, tmp_path / "below", tmp_path)] == [True] * 3
+    assert started == ["info", "apfs"]
+
+
+# ---- building the index -----------------------------------------------------------------------------------------
+
+
+def test_a_build_removes_what_a_killed_build_left_beside_the_index(tmp_path):
+    run = RunBundleBuilder(tmp_path / "runs").build()
+    left = run / "index" / (".auditex-index-build-" + "0" * 24)
+    left.mkdir(parents=True, mode=0o700)
+    (left / "evidence.sqlite").write_bytes(b"part of an index")
+    other = run / "index" / (".auditex-index-build-" + "1" * 24)
+    other.mkdir(mode=0o700)
+    (other / "notes.txt").write_text("not an index build")
+
+    evidence_db.build_run_evidence_index(run)
+
+    assert sorted(path.name for path in (run / "index").iterdir()) == [other.name, "evidence.sqlite"]
+    assert [path.name for path in other.iterdir()] == ["notes.txt"]
+
+
+def test_the_final_metadata_replaces_the_first_without_reading_the_sections_again(tmp_path, monkeypatch):
+    run = RunBundleBuilder(tmp_path / "runs").build()
+    (run / "normalized").mkdir(exist_ok=True)
+    (run / "normalized" / "users.json").write_text(json.dumps({"kind": "users", "records": [{"id": "u1"}]}), encoding="utf-8")
+    proof: list = []
+    index = evidence_db.build_run_evidence_index(run, _proof_out=proof)
+    manifest = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
+    (run / "run-manifest.json").write_text(json.dumps({**manifest, "contract_status": "valid"}), encoding="utf-8")
+
+    def rows() -> tuple[list, list, list]:
+        conn = sqlite3.connect(index)
+        try:
+            return tuple(conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2").fetchall()
+                         for table in ("run_meta", "section_stats", "normalized_records"))
+        finally:
+            conn.close()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(evidence_db, "_normalized_payloads", lambda *_: pytest.fail("a section was read again"))
+        evidence_db.refresh_run_index_metadata(run, proof[0])
+    refreshed = rows()
+    assert ("contract_status", "valid") in refreshed[0] and refreshed[2]
+    evidence_db.build_run_evidence_index(run)
+    assert rows() == refreshed
+
+    with pytest.raises(evidence_db.UnsafeRunFileError):  # the index is no longer the one the proof names
+        evidence_db.refresh_run_index_metadata(run, proof[0])
+
+
+def test_a_full_disk_stops_the_build_by_its_name(tmp_path, monkeypatch):
+    run = RunBundleBuilder(tmp_path / "runs").build()
+    full = sqlite3.OperationalError("database or disk is full")
+    full.sqlite_errorcode = sqlite3.SQLITE_FULL
+
+    def fail(*_):
+        raise full
+
+    monkeypatch.setattr(evidence_db, "_create_schema", fail)
+    with pytest.raises(evidence_db.OutputStorageError, match="Refusing evidence index: the disk is full"):
+        evidence_db.build_run_evidence_index(run)

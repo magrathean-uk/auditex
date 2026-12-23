@@ -214,7 +214,7 @@ def _read_json(path: Path | None, fallback: Any, *, root: Path | None = None) ->
         raise UnsafeRunFileError("run-file") from None
     try:
         return json.loads(text)
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, ValueError, RecursionError):
         return fallback
 
 
@@ -498,7 +498,7 @@ def _load_normalized_sections(run_path: Path) -> dict[str, Any]:
     for path in sorted(normalized_dir.glob("*.json"), key=lambda item: item.name):
         try:
             payload = json.loads(read_run_file(run_path, path.relative_to(run_path)).decode("utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             payload = {}
         if payload not in ({}, [], None):
             sections[path.stem] = payload

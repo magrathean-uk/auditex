@@ -308,6 +308,9 @@ def test_closed_index_uses_private_streamed_copy_and_cleans_it(
         writer.execute("INSERT INTO run_meta VALUES ('tenant_name', 'SYNTHETIC')")
         writer.commit()
 
+    # The summary needs a few small rows and reads them in place; the validation inspects a copy.
+    assert evidence_db.load_run_index_summary(run)["tenant_name"] == "SYNTHETIC"
+    assert list(scratch.iterdir()) == []
     original = evidence_db.open_index_read_only
     seen: list[Path] = []
 
@@ -326,16 +329,11 @@ def test_closed_index_uses_private_streamed_copy_and_cleans_it(
     before = sorted(path.name for path in index.parent.iterdir())
     previous_umask = os.umask(0o777)
     try:
-        summary = evidence_db.load_run_index_summary(run)
         issues: list[dict[str, object]] = []
         _validate_evidence_db(run, issues, read_only=True)
     finally:
         os.umask(previous_umask)
-    assert len(seen) == 2
-    if fail_open:
-        assert summary == {}
-    else:
-        assert summary["tenant_name"] == "SYNTHETIC"
+    assert len(seen) == 1
     assert [issue["code"] for issue in issues] == (["invalid_evidence_sqlite"] if fail_open else [])
     assert list(scratch.iterdir()) == []
     assert sorted(path.name for path in index.parent.iterdir()) == before

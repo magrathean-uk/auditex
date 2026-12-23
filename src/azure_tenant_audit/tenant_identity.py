@@ -182,7 +182,7 @@ def decode_identity_metadata(values: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(result.get("tenant_identity"), str):
         try:
             result["tenant_identity"] = json.loads(result["tenant_identity"])
-        except ValueError:
+        except (ValueError, RecursionError):
             pass
     return result
 

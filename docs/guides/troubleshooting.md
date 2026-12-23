@@ -139,6 +139,10 @@ Some Workspace editions or admin roles may still limit alert visibility.
 
 ## Reports And Contract
 
+### `Refusing output: the disk is full or its quota is used up.`
+
+The path is fine, but the disk did not take the data, so Auditex stopped with exit status 2. The message can also say that the disk is read-only, that it reported a read or write error, or that too many files are open. Remove the cause and run the command again; continue a stopped Microsoft 365 live run with `--resume-from <run-folder>`. `Refusing output: unsafe input.` is another matter: a link, another owner or open permissions on the path.
+
 ### `validation.json` is invalid
 
 Open `validation.json` and fix the specific issue. Common causes:
@@ -146,7 +150,7 @@ Open `validation.json` and fix the specific issue. Common causes:
 - missing required artifact,
 - malformed finding evidence reference,
 - evidence reference that does not resolve (`unresolved_evidence_ref`, `broken_evidence_ref`, `evidence_ref_hash_mismatch`),
-- missing normalized artifact,
+- missing normalized artifact, or an evidence file that was cut short (`invalid_json_artifact`),
 - API inventory reports a write or content read,
 - AI-safe artifact contains sensitive auth material.
 

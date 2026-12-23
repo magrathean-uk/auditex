@@ -35,7 +35,7 @@ def _read_json(run_dir: Path, path: Path, fallback: Any, *, field: str = "run-fi
         raise UnsafeRunFileError(field) from None
     try:
         return json.loads(text)
-    except (json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return fallback
 
 
@@ -64,6 +64,15 @@ def _relative_to_run(run_dir: Path, path: Path) -> Path:
     if relative is None:
         raise UnsafeRunFileError("run-file", reason="outside") from None
     return relative
+
+
+def _file_state(path: Path) -> tuple[int, int, int, int, int] | None:
+    """What changes when a file is replaced or written; ``None`` when nothing can be read there."""
+    try:
+        info = os.lstat(path)
+    except (OSError, ValueError):
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _present(path: Path) -> bool:
@@ -169,14 +178,39 @@ def summarize_recomputed_validation(recomputed: Mapping[str, Any], recorded: Map
     }
 
 
+_NOT_JSON = object()
+
+
 class RunBundle:
+    """One run folder, read for one operation.
+
+    The manifest, the summary, the report pack and the findings are asked for many times, so each is parsed once and
+    again only when its file changes. Accessors return a new outer list or object; what it holds is shared, so a caller
+    copies a row before it changes one.
+    """
+
     def __init__(self, run_dir: str | Path) -> None:
         self.run_dir = Path(run_dir)
+        self._parsed: dict[Path, tuple[tuple[int, int, int, int, int], Any]] = {}
         self._integrity: dict[str, Any] | None = None
         self._recomputed_validation: dict[str, Any] | None = None
 
     def path(self, relative: str) -> Path:
         return self.run_dir / relative
+
+    def _kept_json(self, path: Path, fallback: Any, *, field: str) -> Any:
+        """``_read_json`` of a file that is asked for repeatedly, parsed again only when the file has changed."""
+        state = _file_state(path)
+        held = self._parsed.get(path)
+        if held is not None and held[0] == state:
+            payload = held[1]
+        else:
+            payload = _read_json(self.run_dir, path, _NOT_JSON, field=field)
+            if state is not None and _file_state(path) == state:
+                self._parsed[path] = (state, payload)
+        if payload is _NOT_JSON:
+            return fallback
+        return payload.copy() if isinstance(payload, (dict, list)) else payload
 
     def _candidate_path(self, key: str, fallback: str) -> Path:
         manifest = self.manifest()
@@ -204,11 +238,15 @@ class RunBundle:
 
     def _artifact_json(self, key: str, fallback: str, default: Any) -> tuple[Path | None, Any]:
         path = self._artifact_path(key, fallback)
-        return (path, _read_json(self.run_dir, path, default, field=key)) if _present(path) else (None, None)
+        if not _present(path):
+            return None, None
+        if key in ("report_pack_path", "findings_path"):
+            return path, self._kept_json(path, default, field=key)
+        return path, _read_json(self.run_dir, path, default, field=key)
 
     @guarded_operation
     def manifest(self) -> dict[str, Any]:
-        manifest = _mapping(_read_json(self.run_dir, self.path("run-manifest.json"), {}, field="manifest"))
+        manifest = _mapping(self._kept_json(self.path("run-manifest.json"), {}, field="manifest"))
         for field, value in manifest.items():
             if not field.endswith("_path") or not isinstance(value, str) or not value:
                 continue
@@ -224,7 +262,7 @@ class RunBundle:
 
     def summary(self) -> dict[str, Any]:
         path = self._artifact_path("summary_path", "summary.json")
-        return _mapping(_read_json(self.run_dir, path, {}, field="summary_path"))
+        return _mapping(self._kept_json(path, {}, field="summary_path"))
 
     def summary_md(self) -> str | None:
         return _read_text(self.run_dir, self._artifact_path("summary_md_path", "summary.md"), field="summary_md_path")
@@ -361,14 +399,14 @@ class RunBundle:
         unreadable = object()
         pack_path = self._artifact_path("report_pack_path", "reports/report-pack.json")
         if _present(pack_path):
-            pack = _read_json(self.run_dir, pack_path, unreadable, field="report_pack_path")
+            pack = self._kept_json(pack_path, unreadable, field="report_pack_path")
             if not isinstance(pack, Mapping) or not isinstance(pack.get("findings", []), list):
                 return _relative_to_run(self.run_dir, pack_path).as_posix()
             if _dict_rows(pack.get("findings")):
                 return None
         findings_path = self._artifact_path("findings_path", "findings/findings.json")
         if _present(findings_path):
-            payload = _read_json(self.run_dir, findings_path, unreadable, field="findings_path")
+            payload = self._kept_json(findings_path, unreadable, field="findings_path")
             readable = isinstance(payload, list) or (
                 isinstance(payload, Mapping) and isinstance(payload.get("findings", []), list)
             )

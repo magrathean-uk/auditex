@@ -24,6 +24,7 @@ from ..graph import (
     GraphError,
     graph_url,
 )
+from ..guarded_io import OutputStorageError
 from ..perf_runtime import EndpointAccumulator, PageWindow
 
 if TYPE_CHECKING:
@@ -68,6 +69,9 @@ def _validated_collection(client: GraphClient, endpoint: str, params: dict[str, 
 
 
 def _classify_graph_error(exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, OutputStorageError):
+        # The local disk failed, not the tenant's answer: the run stops instead of recording a failed read.
+        raise exc
     message = str(exc)
     if isinstance(exc, _InvalidCollectionPage):
         return "incomplete_evidence", message

@@ -4,12 +4,13 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,15 +21,17 @@ from .bundle_integrity import evidence_index_is_hashed, evidence_sidecars
 from .guarded_io import (
     _DIR_FLAGS,
     _FILE_FLAGS,
+    OutputStorageError,
     _safe_directory,
     current_context,
     guard_session,
     guarded_operation,
     open_private_output,
+    output_refusal,
 )
 from .perf_runtime import sqlite_bulk_pragmas
-from .run_files import UnsafeRunFileError, open_run_file
-from .tenant_identity import decode_identity_metadata
+from .run_files import MAX_RUN_FILE_BYTES, UnsafeRunFileError, open_run_file
+from .tenant_identity import IDENTITY_FIELDS, decode_identity_metadata
 
 _SCHEMA = (
     "DROP TABLE IF EXISTS run_meta",
@@ -74,7 +77,7 @@ def _read_json(path: Path, fallback: Any) -> Any:
         return json.loads(read_run_file(path.parent, path.name).decode("utf-8"))
     except UnsafeRunFileError:
         raise
-    except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return fallback
 
 
@@ -101,12 +104,11 @@ def _record_key(record: Mapping[str, Any], section_name: str, index: int) -> str
     return f"{section_name}:{index}"
 
 
-def _normalized_payloads(run_path: Path) -> Iterable[tuple[str, Path, list[dict[str, Any]]]]:
+def _normalized_payloads(run_path: Path) -> Iterator[tuple[str, Path, list[dict[str, Any]]]]:
+    """Each normalized section in name order, read when it is asked for, so that one is in memory at a time."""
     normalized_dir = run_path / "normalized"
     if not normalized_dir.is_dir():
-        return []
-
-    rows: list[tuple[str, Path, list[dict[str, Any]]]] = []
+        return
     for path in sorted(normalized_dir.glob("*.json"), key=lambda item: item.name):
         payload = _read_json(path, {})
         if not isinstance(payload, Mapping):
@@ -114,8 +116,7 @@ def _normalized_payloads(run_path: Path) -> Iterable[tuple[str, Path, list[dict[
         section_name = str(payload.get("kind") or path.stem)
         records = payload.get("records")
         clean_records = [dict(item) for item in records if isinstance(item, Mapping)] if isinstance(records, list) else []
-        rows.append((section_name, path, clean_records))
-    return rows
+        yield section_name, path, clean_records
 
 
 def _create_schema(conn: sqlite3.Connection) -> None:
@@ -150,7 +151,7 @@ def _insert_records(
         "INSERT INTO section_stats (section_name, item_count, source_path) VALUES (?, ?, ?)",
         (section_name, len(records), relative_source),
     )
-    insert_rows = [
+    insert_rows = (
         (
             run_id,
             tenant_name,
@@ -167,7 +168,7 @@ def _insert_records(
             relative_source,
         )
         for index, record in enumerate(records)
-    ]
+    )
     conn.executemany(
         """
         INSERT INTO normalized_records (
@@ -177,6 +178,43 @@ def _insert_records(
         """,
         insert_rows,
     )
+
+
+_BUILD_DIRECTORY = re.compile(r"\.auditex-index-build-[0-9a-f]{24}")
+_BUILD_FILES = frozenset({"evidence.sqlite", "evidence.sqlite-wal", "evidence.sqlite-shm", "evidence.sqlite-journal"})
+
+
+def _clear_build_directory(directory_fd: int, context) -> None:
+    """Remove the files of an index build, once every entry is known to be one."""
+    entries = os.listdir(directory_fd)
+    for entry in entries:
+        if entry not in _BUILD_FILES:
+            raise UnsafeRunFileError("evidence index")
+        descriptor = os.open(entry, _FILE_FLAGS, dir_fd=directory_fd)
+        try:
+            context._check_file(os.fstat(descriptor), "evidence index", None)
+        finally:
+            os.close(descriptor)
+    for entry in entries:
+        os.unlink(entry, dir_fd=directory_fd)
+
+
+def _remove_abandoned_builds(parent_fd: int, context) -> None:
+    """Remove the build folders that killed processes left beside the index; a folder that holds anything else stays."""
+    for name in os.listdir(parent_fd):
+        if not _BUILD_DIRECTORY.fullmatch(name):
+            continue
+        try:
+            directory_fd = os.open(name, _DIR_FLAGS, dir_fd=parent_fd)
+            try:
+                if not _safe_directory(os.fstat(directory_fd)):
+                    continue
+                _clear_build_directory(directory_fd, context)
+            finally:
+                os.close(directory_fd)
+            os.rmdir(name, dir_fd=parent_fd)
+        except OSError:
+            continue
 
 
 @contextmanager
@@ -189,6 +227,7 @@ def _private_index_build_directory(parent: Path, context):
     try:
         if not _safe_directory(os.fstat(parent_fd)):
             raise UnsafeRunFileError("evidence index")
+        _remove_abandoned_builds(parent_fd, context)
         os.mkdir(name, 0o700, dir_fd=parent_fd)
         created = True
         directory_fd = os.open(name, _DIR_FLAGS, dir_fd=parent_fd)
@@ -199,16 +238,7 @@ def _private_index_build_directory(parent: Path, context):
         cleanup_failed = False
         try:
             if directory_fd is not None:
-                allowed = {"evidence.sqlite", "evidence.sqlite-wal", "evidence.sqlite-shm", "evidence.sqlite-journal"}
-                for entry in os.listdir(directory_fd):
-                    if entry not in allowed:
-                        raise UnsafeRunFileError("evidence index")
-                    descriptor = os.open(entry, _FILE_FLAGS, dir_fd=directory_fd)
-                    try:
-                        context._check_file(os.fstat(descriptor), "evidence index", None)
-                    finally:
-                        os.close(descriptor)
-                    os.unlink(entry, dir_fd=directory_fd)
+                _clear_build_directory(directory_fd, context)
             if created:
                 os.rmdir(name, dir_fd=parent_fd)
         except OSError:
@@ -229,38 +259,97 @@ def build_run_evidence_index(
     if os.path.lexists(run_path / "run-manifest.json") or os.path.lexists(run_path / "operator-inputs"):
         current_context().bind_run(run_path)
     target = Path(db_path) if db_path is not None else run_path / "index" / "evidence.sqlite"
+    manifest, summary = _run_documents(run_path)
+
+    def fill(conn: sqlite3.Connection) -> None:
+        # Construct a fresh database so tables from an older, newer or foreign
+        # index cannot survive the rebuild.
+        _create_schema(conn)
+        _insert_meta(conn, run_path, manifest, summary)
+        run_id = _scalar(manifest.get("run_id"))
+        tenant_name = _scalar(manifest.get("tenant_name"))
+        for section_name, path, records in _normalized_payloads(run_path):
+            _insert_records(conn, run_path, section_name, path, records, run_id=run_id, tenant_name=tenant_name)
+        _create_indexes(conn)
+
+    return _publish_index(target, fill, _proof_out=_proof_out)
+
+
+@guarded_operation
+def refresh_run_index_metadata(run_dir: str | Path, proof: _FreshIndexProof) -> Path:
+    """Replace the ``run_meta`` rows of the index this process built, without reading the normalized sections again.
+
+    ``proof`` identifies that index: a file that changed since is refused, never copied into the final run.
+    """
+    run_path = Path(run_dir)
+    if os.path.lexists(run_path / "run-manifest.json"):
+        current_context().bind_run(run_path)
+    manifest, summary = _run_documents(run_path)
+
+    def fill(conn: sqlite3.Connection) -> None:
+        conn.execute("DELETE FROM run_meta")
+        _insert_meta(conn, run_path, manifest, summary)
+
+    return _publish_index(run_path / "index" / "evidence.sqlite", fill, start=(run_path, proof))
+
+
+def _run_documents(run_path: Path) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    manifest = _read_json(run_path / "run-manifest.json", {})
+    summary = _read_json(run_path / "summary.json", {})
+    return manifest if isinstance(manifest, Mapping) else {}, summary if isinstance(summary, Mapping) else {}
+
+
+def _seed_build(run_path: Path, proof: _FreshIndexProof, destination: int) -> None:
+    """Copy the published index into a new build, and refuse it unless it is byte for byte the proved one."""
+    from .private_io import _write_all
+
+    digest = hashlib.sha256()
+    with open_run_file(run_path, "index/evidence.sqlite", max_bytes=None) as descriptor:
+        while data := os.read(descriptor, 1024 * 1024):
+            _write_all(destination, data)
+            digest.update(data)
+    if digest.hexdigest() != proof.digest:
+        raise UnsafeRunFileError("evidence index", reason="changed")
+
+
+def _build_refusal(error: BaseException) -> UnsafeRunFileError:
+    """The refusal for a failed build; SQLite reports a full disk with a code of its own and no ``errno``."""
+    code = (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF
+    if code == sqlite3.SQLITE_FULL:
+        return OutputStorageError("evidence index", "no_space")
+    if code == sqlite3.SQLITE_IOERR:
+        return OutputStorageError("evidence index", "io")
+    return output_refusal(error, "evidence index")
+
+
+def _publish_index(
+    target: Path, fill: Callable[[sqlite3.Connection], None], *,
+    start: tuple[Path, _FreshIndexProof] | None = None, _proof_out: list[_FreshIndexProof] | None = None,
+) -> Path:
+    """Run ``fill`` on a private build, empty or a copy of the index ``start`` names, and publish the result."""
+    from .guarded_io import guard_session, open_private_output, remove_guarded_output
     from .private_io import _write_all, make_private_dirs
     make_private_dirs(target.parent)
 
-    # Construct a fresh database so tables from an older, newer or foreign
-    # index cannot survive the rebuild.
-    from .guarded_io import guard_session, open_private_output, remove_guarded_output
-    manifest = _read_json(run_path / "run-manifest.json", {})
-    summary = _read_json(run_path / "summary.json", {})
-    manifest = manifest if isinstance(manifest, Mapping) else {}
-    summary = summary if isinstance(summary, Mapping) else {}
-
     # SQLite writes inside a private directory on the run's own volume. Publish
     # the completed database through an admitted destination descriptor.
-    failed = False
+    refusal = None
     try:
         with guard_session() as context, _private_index_build_directory(target.parent, context) as (directory_fd, directory):
             snapshot = directory / "evidence.sqlite"
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
             descriptor = os.open("evidence.sqlite", flags, 0o600, dir_fd=directory_fd)
-            os.close(descriptor)
+            try:
+                if start is not None:
+                    _seed_build(*start, descriptor)
+            finally:
+                os.close(descriptor)
             with closing(sqlite3.connect(snapshot)) as conn:
                 for pragma in sqlite_bulk_pragmas():
                     result = conn.execute(pragma)
                     if pragma == "PRAGMA journal_mode=WAL" and result.fetchone()[0].lower() != "wal":
                         raise UnsafeRunFileError("evidence index")
-                _create_schema(conn)
-                _insert_meta(conn, run_path, manifest, summary)
-                run_id = _scalar(manifest.get("run_id"))
-                tenant_name = _scalar(manifest.get("tenant_name"))
-                for section_name, path, records in _normalized_payloads(run_path):
-                    _insert_records(conn, run_path, section_name, path, records, run_id=run_id, tenant_name=tenant_name)
-                _create_indexes(conn)
+                fill(conn)
                 conn.commit()
                 checkpoint = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
                 if checkpoint != (0, 0, 0):
@@ -294,10 +383,10 @@ def build_run_evidence_index(
                         proof = _FreshIndexProof(_file_state(os.fstat(destination)), digest.hexdigest(), tables, metadata)
             finally:
                 os.close(source)
-    except (OSError, sqlite3.DatabaseError, ValueError):
-        failed = True
-    if failed:
-        raise UnsafeRunFileError("evidence index") from None
+    except (OSError, sqlite3.DatabaseError, ValueError) as error:
+        refusal = _build_refusal(error)
+    if refusal is not None:
+        raise refusal from None
 
     if _proof_out is not None:
         _proof_out.append(proof)
@@ -328,6 +417,22 @@ def _read_only_uri(db_path: str | Path, *, immutable: bool) -> str:
     return f"file:{quote(str(Path(db_path).absolute()), safe='/')}?mode=ro" + ("&immutable=1" if immutable else "")
 
 
+_READ_STEPS = 10_000
+_READ_CALLS = 2_000
+
+
+def _bound_index_reads(conn: sqlite3.Connection) -> None:
+    calls = 0
+
+    def exhausted() -> bool:
+        nonlocal calls
+        calls += 1
+        return calls > _READ_CALLS
+
+    conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_RUN_FILE_BYTES)
+    conn.set_progress_handler(exhausted, _READ_STEPS)
+
+
 def open_index_read_only(db_path: str | Path, *, immutable: bool = True) -> sqlite3.Connection:
     """Open an evidence index without being able to change it.
 
@@ -336,15 +441,49 @@ def open_index_read_only(db_path: str | Path, *, immutable: bool = True) -> sqli
     that sits beside it. A plain connection to a WAL-mode index replays such a file over the main file and,
     when it closes, may checkpoint it into the main file. Guarded bundle readers always use immutable
     mode and never replay an unverified sidecar, including for legacy indexes.
+
+    What the connection may read is bounded, because the index comes with the run folder and another party can
+    have written it: a query stops after a fixed amount of work, and a value no manifest could hold is refused.
     """
-    return sqlite3.connect(_read_only_uri(db_path, immutable=immutable), uri=True)
+    conn = sqlite3.connect(_read_only_uri(db_path, immutable=immutable), uri=True)
+    _bound_index_reads(conn)
+    return conn
+
+
+_MAX_INDEX_ROWS = 10_000
+
+
+def _index_rows(conn: sqlite3.Connection, table: str, columns: tuple[str, ...], query: str,
+                parameters: tuple[str, ...] = ()) -> list[tuple]:
+    """The rows of ``query``, which reads ``table``; ``UntrustedIndexError`` unless that is a plain stored table."""
+    stored = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ? AND rootpage > 0", (table,)
+    ).fetchall()
+    # The last field of ``table_xinfo`` is not 0 for a hidden or a generated column.
+    described = {row[1]: row[6] for row in conn.execute(f"PRAGMA table_xinfo({table})").fetchmany(100)} if stored else {}
+    if len(stored) != 1 or not described.keys() >= set(columns) or any(described.values()):
+        raise UntrustedIndexError(f"{table} is not a plain table")
+    rows = conn.execute(query, parameters).fetchmany(_MAX_INDEX_ROWS + 1)
+    if len(rows) > _MAX_INDEX_ROWS:
+        raise UntrustedIndexError(f"{table} has too many rows")
+    return rows
+
+
+_RUN_META_KEYS = ("run_id", "tenant_name", "created_utc", "overall_status", "auditor_profile", *IDENTITY_FIELDS)
+
+
+def read_run_meta(conn: sqlite3.Connection) -> dict[str, Any]:
+    """The run's identity and status rows of ``run_meta``; the large rows (the summary, the coverage) stay unread."""
+    marks = ", ".join("?" * len(_RUN_META_KEYS))
+    return dict(_index_rows(conn, "run_meta", ("key", "value"),
+                            f"SELECT key, value FROM run_meta WHERE key IN ({marks})", _RUN_META_KEYS))
 
 
 class _MissingIndex(Exception):
     pass
 
 
-_IN_PLACE_NOTICE = b"INFO: Evidence index read in place; a protected temporary copy was unavailable."
+_IN_PLACE_NOTICE = b"INFO: Evidence index read in place, without a temporary copy."
 _NOTICE_LOCK = threading.Lock()
 _OWNED_RUNS: set[tuple[int, int]] = set()
 _NOTED_RUNS: set[tuple[int, int]] = set()
@@ -395,9 +534,10 @@ def _note_in_place(root: Path) -> None:
 
 
 @contextmanager
-def open_private_run_index(run_dir: str | Path, *, hashed: bool, record_notice: bool = True):
+def open_private_run_index(run_dir: str | Path, *, hashed: bool, record_notice: bool = True, copy: bool = True):
     """Inspect a protected copy of the admitted index, or the admitted index in place, always immutably.
 
+    ``copy=False`` reads in place even where a protected copy could be made, for a read of a few small rows.
     Explicit read-only validation disables the producer notice without consuming it. The switch never changes admission.
 
     Sidecars are admitted but never copied or replayed. A hashed index is authoritative as hashed (the hash
@@ -428,11 +568,11 @@ def open_private_run_index(run_dir: str | Path, *, hashed: bool, record_notice: 
                 untrusted = True
             else:
                 main_descriptor, main_state = sources[""]
+                proved = False
                 try:
                     temporary_root = Path(os.environ.get("TMPDIR") or tempfile.gettempdir()).resolve()
-                    proved = _safe_directory(os.stat(temporary_root)) and _encrypted_internal_storage(temporary_root)
-                    if temporary_root.is_relative_to(root.resolve().parent):
-                        proved = False
+                    if copy and not temporary_root.is_relative_to(root.resolve().parent):
+                        proved = _safe_directory(os.stat(temporary_root)) and _encrypted_internal_storage(temporary_root)
                 except (OSError, RuntimeError, ValueError):
                     proved = False
                 copied = None
@@ -530,36 +670,47 @@ def _copy_index_descriptor(descriptor: int, destination: Path) -> None:
         os.close(output)
 
 
+# Whether each device is encrypted internal storage. The proof starts two processes, so it is made once per device.
+_STORAGE_PROOFS: dict[int, bool] = {}
+
+
 def _encrypted_internal_storage(path: Path) -> bool:
     """Prove the temporary directory is on an encrypted internal macOS data volume."""
     if sys.platform != "darwin":
         return False
+    data_volume = Path("/System/Volumes/Data")
     try:
-        data_volume = Path("/System/Volumes/Data")
-        if os.stat(path).st_dev != os.stat(data_volume).st_dev:
+        device = os.stat(path).st_dev
+        if device != os.stat(data_volume).st_dev:
             return False
+    except OSError:
+        return False
+    if device in _STORAGE_PROOFS:
+        return _STORAGE_PROOFS[device]
+    proved = False
+    try:
         info = plistlib.loads(subprocess.run(
             ["/usr/sbin/diskutil", "info", "-plist", str(data_volume)], check=True,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
         ).stdout)
-        if info.get("Internal") is not True or not isinstance(info.get("DeviceIdentifier"), str):
-            return False
-        volume_id = info["DeviceIdentifier"]
-        apfs = plistlib.loads(subprocess.run(
-            ["/usr/sbin/diskutil", "apfs", "list", "-plist"], check=True,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
-        ).stdout)
-        return any(volume.get("DeviceIdentifier") == volume_id and volume.get("Encryption") is True
-                   for container in apfs.get("Containers", []) for volume in container.get("Volumes", []))
+        volume_id = info.get("DeviceIdentifier")
+        if info.get("Internal") is True and isinstance(volume_id, str):
+            apfs = plistlib.loads(subprocess.run(
+                ["/usr/sbin/diskutil", "apfs", "list", "-plist"], check=True,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
+            ).stdout)
+            proved = any(volume.get("DeviceIdentifier") == volume_id and volume.get("Encryption") is True
+                         for container in apfs.get("Containers", []) for volume in container.get("Volumes", []))
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        return False
+        pass
+    _STORAGE_PROOFS[device] = proved
+    return proved
 
 
 def load_run_index_summary(run_dir: str | Path) -> dict[str, Any]:
     """The run metadata held in ``index/evidence.sqlite``, or ``{}`` when it cannot be trusted or read.
 
-    Indices use a protected temporary copy when available, otherwise an immutable
-    in-place read. When ``bundle-hashes.json`` lists the
+    The index is read in place and immutably, never copied: only a few small rows are needed. When ``bundle-hashes.json`` lists the
     index, a sidecar beside it makes this return ``{}``: the sidecar is not
     covered by the hash, so whatever it holds was not part of the run as finalized, and callers fall back to
     the manifest. An unhashed legacy index with a non-empty WAL or journal is untrusted on every host;
@@ -569,19 +720,15 @@ def load_run_index_summary(run_dir: str | Path) -> dict[str, Any]:
     if sidecars and evidence_index_is_hashed(run_dir):
         return {}
 
-    def inspect(conn: sqlite3.Connection) -> tuple[dict[str, str], list[dict[str, Any]]]:
-        meta = dict(conn.execute("SELECT key, value FROM run_meta").fetchall())
-        stats = [
-            {"name": row[0], "item_count": row[1], "source_path": row[2]}
-            for row in conn.execute(
-                "SELECT section_name, item_count, source_path FROM section_stats ORDER BY section_name"
-            ).fetchall()
-        ]
-        return meta, stats
-
+    columns = ("section_name", "item_count", "source_path")
     try:
-        with open_private_run_index(run_dir, hashed=False) as conn:
-            meta, stats = inspect(conn)
+        with open_private_run_index(run_dir, hashed=False, copy=False) as conn:
+            meta = read_run_meta(conn)
+            stats = [
+                {"name": row[0], "item_count": row[1], "source_path": row[2]}
+                for row in _index_rows(conn, "section_stats", columns,
+                                       "SELECT section_name, item_count, source_path FROM section_stats ORDER BY section_name")
+            ]
     except UnsafeRunFileError:
         raise
     except (OSError, sqlite3.DatabaseError, UnicodeDecodeError):

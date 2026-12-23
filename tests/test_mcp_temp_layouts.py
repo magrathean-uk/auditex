@@ -66,7 +66,8 @@ def test_demo_index_in_common_tmp_layouts(
 
     def inspect_copy(path: Path, *, immutable: bool = True) -> sqlite3.Connection:
         path = Path(path)
-        if expect_copy:
+        # The summary reads its few rows in place on every route; the validation takes a copy where it may.
+        if expect_copy and path != run / "index" / "evidence.sqlite":
             assert path.parent.parent == scratch
             assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
             assert stat.S_IMODE(path.stat().st_mode) == 0o600

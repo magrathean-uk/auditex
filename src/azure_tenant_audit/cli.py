@@ -1249,6 +1249,7 @@ def run_live(
             writer.discard_unreferenced_chunks(name)
         kept_from = _kept_from_earlier(payload, retained_payloads.get(name), collector_checkpoint_state.get(name, {}),
                                        operation_checkpoint_state.get(name, {}))
+        kept_from = min((stamp for stamp in (kept_from, output.kept_since) if stamp), default=None)
         if kept_from:
             output.result_row["collected_at"] = kept_from
         # The window this collector was read over, so a resume under another window re-runs it (see _window_changed).

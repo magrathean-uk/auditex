@@ -79,6 +79,7 @@ def _run_metadata(run_dir: Path, expected_digest: str | None = None) -> dict[str
     if resumed:
         metadata["resumed_utc"] = resumed
     metadata["_ordered_at"] = last_session_started(metadata)
+    metadata["_bundle"] = bundle  # with what it has parsed, for the finding delta of each pair the run is in
     metadata["verification"] = run_verification(bundle, expected_digest)
     return metadata
 
@@ -221,7 +222,15 @@ def _blocked_diff(left_run: dict[str, Any], right_run: dict[str, Any], reason: s
 def _public_run(run: dict[str, Any]) -> dict[str, Any]:
     payload = dict(run)
     payload.pop("_ordered_at", None)
+    payload.pop("_bundle", None)
     return payload
+
+
+def _run_bundle(run: Mapping[str, Any]) -> RunBundle | None:
+    held = run.get("_bundle")
+    if isinstance(held, RunBundle):
+        return held
+    return RunBundle(Path(str(run["path"]))) if run.get("path") else None
 
 
 def _compare_pair(
@@ -245,7 +254,7 @@ def _compare_pair(
             # A run whose hash manifest or recorded contract fails is not the bundle that was finalized.
             return _blocked_diff(left_run, right_run, f"run_unverified:{side}:{problem}")
     try:
-        diff = diff_run_directories(left_run["path"], right_run["path"], classic=classic)
+        diff = diff_run_directories(left_run["path"], right_run["path"], classic=classic, finding_drift=False)
     except MalformedRunEvidence as exc:
         # A regular normalised artifact that is not a JSON object cannot be compared; the pair is blocked, as an edited
         # sealed bundle is, rather than the comparison failing.
@@ -254,10 +263,11 @@ def _compare_pair(
     for side, run in (("baseline", left_run), ("current", right_run)):
         # A finding artifact that cannot be read holds unknown findings, not none: reading it as empty would call every
         # baseline finding resolved (or every later one new), so the pair is blocked and says which run it was.
-        if RunBundle(Path(str(run["path"]))).unreadable_finding_source():
+        bundle = _run_bundle(run)
+        if bundle is not None and bundle.unreadable_finding_source():
             return _blocked_diff(left_run, right_run, f"run_evidence_malformed:{side}")
     delta, shared = _finding_delta_and_drift(left_run, right_run)
-    diff["drift_summary"] = _reassessed_drift_summary({**(diff.get("drift_summary") or {}), **shared}, delta)
+    diff["drift_summary"] = _reassessed_drift_summary(shared, delta)
     # The markdown renders this snapshot, so it gives the same answer as the JSON even if the evidence changes later.
     diff["finding_delta"] = delta
     diff["left_run"] = _public_run(left_run)
@@ -277,7 +287,7 @@ def _compare_pair(
 
 
 def _reassessed_drift_summary(drift: Mapping[str, Any], delta: Mapping[str, Any]) -> dict[str, Any]:
-    """The diff's drift summary with new, resolved and not reassessed findings taken from ``build_finding_delta``.
+    """The drift of the findings both runs raised (``shared_finding_drift``), with new, resolved and not reassessed findings taken from ``build_finding_delta``.
 
     The object diff only sees which findings are present; a finding absent from the later run is resolved only
     when the later run reassessed it (R054, R015), so JSON, MCP and the markdown give one answer.
@@ -476,7 +486,7 @@ class NormalizedSections(Mapping[str, Any]):
             path = self._bundle.path(f"normalized/{name}.json")
             try:
                 value = json.loads(read_run_file(self._bundle.run_dir, path.relative_to(self._bundle.run_dir)).decode("utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 value = None
             self._cache[name] = value
         if self._cache[name] is None:
@@ -897,9 +907,9 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
     no larger; otherwise it is ``newly_assessed``. When either run fails
     ``run_verification`` (its hash manifest or recorded contract), no finding is called resolved.
     """
-    left_bundle = RunBundle(Path(str(left_run.get("path")))) if left_run.get("path") else None
+    left_bundle = _run_bundle(left_run)
     left_rows = left_bundle.finding_rows() if left_bundle else []
-    right_bundle = RunBundle(Path(str(right_run.get("path")))) if right_run.get("path") else None
+    right_bundle = _run_bundle(right_run)
     right_rows = right_bundle.finding_rows() if right_bundle else []
     verification = {
         # A run that came out of ``compare_runs`` already carries its verification (with any expected digest).

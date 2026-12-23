@@ -584,7 +584,8 @@ verified on admission.
 
 Index inspection admits the main index file and every sidecar beside it by guarded
 descriptor (no-follow walk, regular file, single link, owner and private-pair identity);
-any failure is the fixed refusal. Only the admitted main file is ever copied, into a
+any failure is the fixed refusal. The run summary reads its few rows from the admitted
+file in place. For validation, only the admitted main file is ever copied, into a
 private `0700` temporary directory (files `0600`) under an operator-owned parent that
 is not group- or world-writable, never under the run's parent directory, and only after
 that directory is proved to be on encrypted internal storage. The proof is implemented
@@ -611,7 +612,9 @@ append without creating a log or changing its permissions; an unwritable or unsa
 is a new producing invocation and logs its own line. A writer running as the same user
 can still alter or exchange the file around these checks. Index copies have no size
 cap, so copy time and available temporary space matter.
-A killed or interrupted index build can leave a private staging directory beside the index.
+A query on an index stops after a fixed amount of work, and an index whose tables are views,
+virtual tables or generated columns is untrusted, because the run can come from another party.
+A killed index build can leave a private staging directory beside the index; the next build of that run removes it.
 
 ## Evidence and customer packs
 
