@@ -1183,10 +1183,28 @@ def build_google_findings(
 
     users = _records(normalized_snapshot, "google_users")
     unknown_login: list[dict[str, Any]] = []
-    unknown_enforcement: list[dict[str, Any]] = []
+    unknown_admin_login = False
+    unknown_2sv: list[dict[str, Any]] = []
+    unknown_2sv_rules: set[str] = set()
+    unknown_2sv_fields: set[str] = set()
     for user in users:
         privileged = _is_privileged(user)
         active = _is_active(user)
+        # The rules below fire on an explicit False only, so an absent flag is evidence not returned.
+        absent_2sv = {
+            field: rule_id
+            for field, key, rule_id in (
+                ("isEnforcedIn2Sv", "is_enforced_in_2sv",
+                 "google.admin_2sv_not_enforced" if privileged else "google.user_2sv_not_enforced"),
+                ("isEnrolledIn2Sv", "is_enrolled_in_2sv",
+                 "google.admin_2sv_not_enrolled" if privileged else "google.user_2sv_not_enrolled"),
+            )
+            if user.get(key) is None
+        }
+        if absent_2sv and (privileged or active):
+            unknown_2sv.append(user)
+            unknown_2sv_fields.update(absent_2sv)
+            unknown_2sv_rules.update(absent_2sv.values())
         if privileged and user.get("is_enforced_in_2sv") is False:
             findings.append(
                 _finding(
@@ -1253,8 +1271,6 @@ def build_google_findings(
                         },
                     )
                 )
-            elif user.get("is_enforced_in_2sv") is None:
-                unknown_enforcement.append(user)
         if privileged and user.get("suspended"):
             findings.append(
                 _finding(
@@ -1286,11 +1302,11 @@ def build_google_findings(
                     returned_value=user.get("last_login_time"),
                 )
             )
-        if not active:
-            continue
         login = _login_state(user.get("last_login_time"), days=stale_user_days, now=now)
-        if login == "unknown":
+        if login == "unknown" and (active or privileged):
             unknown_login.append(user)
+            unknown_admin_login = unknown_admin_login or privileged
+        if not active or login == "unknown":
             continue
         if login == "never" and not privileged and _past_onboarding_grace(user, now):
             findings.append(
@@ -1327,29 +1343,35 @@ def build_google_findings(
                     },
                 )
             )
-    active_users = [user for user in users if _is_active(user)]
+    judged_users = [user for user in users if _is_active(user) or _is_privileged(user)]
     if unknown_login:
         findings.append(
             _evidence_unknown_finding(
                 check="user_login_time",
-                rule_ids=["google.stale_user", "google.never_logged_in_user"],
+                rule_ids=["google.stale_user", "google.never_logged_in_user",
+                          *(["google.admin_stale_login"] if unknown_admin_login else [])],
                 field="lastLoginTime",
                 section="google_users",
                 collector="google_directory",
                 missing=unknown_login,
-                total=len(active_users),
+                total=len(judged_users),
             )
         )
-    if unknown_enforcement:
+    if unknown_2sv:
         findings.append(
             _evidence_unknown_finding(
                 check="user_2sv_enforcement",
-                rule_ids=["google.user_2sv_not_enforced"],
-                field="isEnforcedIn2Sv",
+                rule_ids=[
+                    rule_id
+                    for rule_id in ("google.user_2sv_not_enforced", "google.user_2sv_not_enrolled",
+                                    "google.admin_2sv_not_enforced", "google.admin_2sv_not_enrolled")
+                    if rule_id in unknown_2sv_rules
+                ],
+                field=" or ".join(sorted(unknown_2sv_fields)),
                 section="google_users",
                 collector="google_directory",
-                missing=unknown_enforcement,
-                total=len([user for user in active_users if not _is_privileged(user)]),
+                missing=unknown_2sv,
+                total=len(judged_users),
             )
         )
 

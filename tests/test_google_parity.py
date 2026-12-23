@@ -749,7 +749,7 @@ def test_a_user_who_enrolled_but_is_not_forced_is_reported_as_not_enforced() -> 
 
 
 def test_the_user_enforcement_rule_is_unknown_when_google_returns_no_enforcement_flag() -> None:
-    snapshot = _snapshot(users=[_user("a@example.com", isEnrolledIn2Sv=True, lastLoginTime=_ago(1)), _user("b@example.com", lastLoginTime=_ago(1))])
+    snapshot = _snapshot(users=[_user("a@example.com", isEnrolledIn2Sv=True, lastLoginTime=_ago(1)), _user("b@example.com", isEnrolledIn2Sv=True, lastLoginTime=_ago(1))])
 
     findings = build_google_findings(snapshot)
 
@@ -1054,7 +1054,7 @@ def test_never_logged_in_users_are_reported_unless_the_account_is_new() -> None:
 
 
 def test_stale_and_never_logged_in_are_unknown_without_login_data() -> None:
-    snapshot = _snapshot(users=[_user("a@example.com", isEnforcedIn2Sv=True), _user("b@example.com", isEnforcedIn2Sv=True, lastLoginTime=_ago(1))])
+    snapshot = _snapshot(users=[_user("a@example.com", isEnforcedIn2Sv=True, isEnrolledIn2Sv=True), _user("b@example.com", isEnforcedIn2Sv=True, isEnrolledIn2Sv=True, lastLoginTime=_ago(1))])
 
     findings = build_google_findings(snapshot)
 
@@ -1541,6 +1541,7 @@ def test_the_offline_sample_exercises_every_new_rule_and_the_bundle_validates(tm
     unknown = {item["id"] for item in findings.values() if item["rule_id"] == "google.evidence_unknown"}
     assert unknown == {
         "google.evidence_unknown:user_login_time",
+        "google.evidence_unknown:user_2sv_enforcement",
         "google.evidence_unknown:mobile_encryption",
         "google.evidence_unknown:chromeos_auto_update_expiration",
     }

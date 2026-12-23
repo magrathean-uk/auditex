@@ -7,7 +7,8 @@ as RFC 7208 (SPF) and RFC 7489 (DMARC) do rather than by substring (lead, 25 Nov
   domains (SG:scubagoggles/provider.py, ``get_dnsinfo``). An alias entry is skipped by 2.1 and 3.1 whatever else it
   holds, so its unreadable data weakens only the DMARC rows.
 - DKIM: the three pinned selectors ``google``, ``selector1`` and ``selector2`` must all have been read (design 7);
-  some answer among them starts ``v=DKIM1;``. Any other selector the collector holds is not read.
+  some answer among them starts ``v=DKIM1;`` and holds one non-empty ``p`` tag: an empty one is a revoked key (RFC
+  6376 3.6.1). Any other selector the collector holds is not read.
 - SPF: exactly one record whose version section is ``v=spf1`` (RFC 7208 4.5, case-insensitive). Its terms must parse
   (RFC 7208 4.6, 5, 6 and 7: every domain-spec and macro, CIDR length, IP address, ``redirect`` and ``exp`` argument
   and unknown-modifier macro-string, with no empty label in a domain-spec; a malformed record establishes no policy and fails), and it passes only when
@@ -103,13 +104,22 @@ def _identity(name: Any) -> bool:
     return isinstance(name, str) and bool(name) and all(char.isprintable() and not char.isspace() for char in name)
 
 
+def dkim_key_published(record: str) -> bool:
+    """Whether a DKIM record holds a live key: ``v=DKIM1;`` first, then exactly one ``p`` tag that is not empty. An empty
+    ``p`` revokes the key (RFC 6376 3.6.1), and a repeated tag makes the record invalid (3.2)."""
+    if not record.startswith("v=DKIM1;"):
+        return False
+    keys = [value for name, _, value in (tag.partition("=") for tag in record.split(";")) if name.strip() == "p"]
+    return len(keys) == 1 and bool(keys[0].strip())
+
+
 def _dkim(domain: dict) -> bool:
     dkim = domain.get("dkim")
     selectors = dkim.get("selectors") if isinstance(dkim, dict) else None
     if not isinstance(selectors, dict):
         raise _Bad
     records = [record for selector in _DKIM_SELECTORS for record in _strings(selectors.get(selector))]
-    return any(record.startswith("v=DKIM1;") for record in records)
+    return any(dkim_key_published(record) for record in records)
 
 
 # --- SPF (RFC 7208) ---------------------------------------------------------------------------------------------------

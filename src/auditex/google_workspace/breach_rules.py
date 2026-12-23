@@ -269,12 +269,27 @@ def super_admin_coverage(
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Not assessed when a current super admin has no in-window grant and no readable creation time: whether the
     account is new cannot be told. The collector always asks Google for ``creationTime``, so an absent, empty or
-    non-time value is a read that failed, not an account with no age."""
+    non-time value is a read that failed, not an account with no age.
+
+    Partial when an in-window grant names an account that is no longer a super admin under that address (renamed,
+    demoted or deleted): the rule judges current super admins only, so the grant itself was not judged."""
     unreadable = any(
         not events and _parse_time(user.get("creation_time")) is None
         for user, events in _super_admins(snapshot, now, window_days)
     )
-    return ({SUPER_ADMIN_RULE: "creation_time_unreadable"} if unreadable else {}), {}
+    admins = {
+        str(user.get("primary_email") or "").lower()
+        for user in _records(snapshot, "google_users") if user.get("is_admin") is True
+    } - {""}
+    unmatched = any(
+        _super_admin_grant(event) and _within(event.get("event_time"), now, window_days)
+        and str(event.get("user_email") or "").lower() not in admins
+        for event in _records(snapshot, "google_breach_events")
+    )
+    return (
+        {SUPER_ADMIN_RULE: "creation_time_unreadable"} if unreadable else {},
+        {SUPER_ADMIN_RULE: "grant_target_not_current_admin"} if unmatched else {},
+    )
 
 
 register_coverage(super_admin_coverage, provider="gws")
@@ -402,6 +417,20 @@ def filter_trashes_security_sender(snapshot: dict[str, Any], *, now: datetime, w
     return out
 
 
+def _inactive_mailboxes_not_read(snapshot: dict[str, Any]) -> int:
+    """How many suspended or archived mailboxes were left unread: the live read's own count, else (a replay keeps no
+    such count) the inactive Directory users with no mailbox row."""
+    summary = snapshot.get("snapshot")
+    skipped = summary.get("mailbox_settings_skipped_suspended") if isinstance(summary, dict) else None
+    if type(skipped) is int and skipped > 0:
+        return skipped
+    read = {str(row.get("user_email") or "").lower() for row in _records(snapshot, GMAIL_SECTION)}
+    return sum(
+        1 for user in _records(snapshot, "google_users")
+        if (user.get("suspended") or user.get("archived")) and str(user.get("primary_email") or "").lower() not in read
+    )
+
+
 def gmail_security_sender_coverage(
     snapshot: dict[str, Any], *, now: datetime, window_days: int,
 ) -> tuple[dict[str, str], dict[str, str]]:
@@ -409,9 +438,11 @@ def gmail_security_sender_coverage(
     scope = summary.get("subject_scope") if isinstance(summary, dict) else None
     if isinstance(scope, dict) and scope.get(GMAIL_COLLECTOR) == "admin":
         return {GMAIL_SECURITY_RULE: "subject_scoped"}, {}
+    inactive = _inactive_mailboxes_not_read(snapshot)
+    partials = {GMAIL_SECURITY_RULE: f"inactive_mailboxes_not_read:{inactive}"} if inactive else {}
     section = snapshot.get(GMAIL_SECTION)
     if GMAIL_SECTION not in snapshot:
-        return {}, {}  # The report handles a missing collector and an empty complete run.
+        return {}, partials  # The report handles a missing collector and an empty complete run.
     rows = section.get("records") if isinstance(section, dict) else None
     if not isinstance(rows, list):
         return {GMAIL_SECURITY_RULE: "gmail_security_filter_unreadable"}, {}
@@ -429,7 +460,7 @@ def gmail_security_sender_coverage(
         if (mailbox.get("filters_error") or mailbox.get("mailbox_address") or mailbox.get("mail_service")
                 or not isinstance(filters, list) or any(_gmail_filter_match(row) is None for row in filters)):
             return {GMAIL_SECURITY_RULE: "gmail_security_filter_unreadable"}, {}
-    return {}, {}
+    return {}, partials
 
 
 register_coverage(gmail_security_sender_coverage, provider="gws")

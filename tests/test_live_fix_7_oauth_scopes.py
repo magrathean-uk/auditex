@@ -42,6 +42,7 @@ DRIVE_ONLY = "google_drive_posture"
 
 
 def _config(tmp_path: Path, *, auth: str, collectors: str | None = None, preset: str | None = None) -> GoogleRunConfig:
+    (tmp_path / "client.json").write_text('{"installed": {"client_id": "constructed-client"}}', encoding="utf-8")
     return GoogleRunConfig(
         tenant_name="Example", out=tmp_path / "out", domain="example.com", auth=auth, collectors=collectors,
         collector_preset=preset, subject="admin@example.com", service_account_key=tmp_path / "key.json",

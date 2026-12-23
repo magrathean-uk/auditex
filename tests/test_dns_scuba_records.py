@@ -97,7 +97,8 @@ def bundle(root, payload, coverage=()):
     (['V=SPF1 -all'], False, 'Domain name exists but no SPF records returned.'),
     (['v=spf1'], False, 'Domain name exists but no SPF records returned.'),
     (['unrelated'], False, 'Domain name exists but no SPF records returned.'),
-    (['unrelated', 'v=spf1 +all', 'v=spf1 -all'], True, 'SPF record found.'),
+    (['unrelated', 'v=spf1 +all', 'v=spf1 -all'], False,
+     'More than one SPF record found, so receivers apply none of them.'),
     ([], False, 'Domain name exists but no answers returned.'),
 ])
 def test_spf(answers, compliant, message):

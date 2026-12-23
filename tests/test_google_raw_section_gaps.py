@@ -178,11 +178,14 @@ def test_live_fix_6_b1a_marker_literals(row: dict[str, Any], marker: dict[str, A
     assert payload == {"users": {"value": [{"id": "u1"}]}, "aliases": {"value": []}}  # never changed in place
 
 
-def test_live_fix_6_b1a_ok_reads_and_bounded_samples_leave_the_section_unmarked() -> None:
+def test_live_fix_6_b1a_ok_reads_leave_the_section_unmarked_and_a_bounded_sample_is_named() -> None:
     payload = {"adminActivities": {"value": [{"id": {"uniqueQualifier": "1"}}]}}
     rows = [{"collector": "google_reports", "name": "adminActivities", "status": "ok", "bounded_sample": True,
              "collection_truncated": False}]
-    assert mark_incomplete_sections("google_reports", payload, rows) == payload
+    assert mark_incomplete_sections("google_reports", payload, rows) == {
+        "adminActivities": {**payload["adminActivities"], "bounded_sample": True, "collection_truncated": False}}
+    whole = [{"collector": "google_reports", "name": "adminActivities", "status": "ok", "collection_truncated": False}]
+    assert mark_incomplete_sections("google_reports", payload, whole) == payload
 
 
 @pytest.mark.parametrize(("collector", "row_name", "section"), [

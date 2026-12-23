@@ -138,6 +138,7 @@ def oauth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def _config(tmp_path: Path) -> google_auth.GoogleAuthConfig:
+    (tmp_path / "client.json").write_text('{"installed": {"client_id": "constructed-client"}}', encoding="utf-8")
     return google_auth.GoogleAuthConfig(auth_mode="oauth", scopes=(SCOPE,), oauth_client=tmp_path / "client.json",
                                         token_cache=tmp_path / "cache" / "token.json")
 

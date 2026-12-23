@@ -264,13 +264,14 @@ def test_google_checks_google_reported_no_evidence_for_are_not_passed() -> None:
         "id": "google.evidence_unknown:user_login_time",
         "rule_id": "google.evidence_unknown",
         "status": "open",
-        "returned_value": {"check": "user_login_time", "rules_not_evaluated": ["google.stale_user", "google.never_logged_in_user"]},
+        "returned_value": {"check": "user_login_time", "rules_not_evaluated": [
+            "google.stale_user", "google.never_logged_in_user", "google.admin_stale_login"]},
     }
 
     row = _row(build_baseline_alignment([unknown], normalized_snapshot=_google_snapshot(), coverage_ledger=GOOGLE_LEDGER), "ce.uac.remove_unused_accounts")
 
     assert _rule(row, "google.stale_user")["reason"] == "evidence_not_returned:user_login_time"
-    assert _rule(row, "google.admin_stale_login")["status"] == "pass"
+    assert _rule(row, "google.admin_stale_login")["reason"] == "evidence_not_returned:user_login_time"
 
 
 def test_a_microsoft_bundle_never_lists_google_rules() -> None:
