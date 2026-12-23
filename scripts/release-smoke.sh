@@ -153,11 +153,11 @@ async def check_server():
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as session:
         await session.initialize()
         tools = (await session.list_tools()).tools
-        actual = {tool.name: tool.annotations.readOnlyHint for tool in tools}
+        actual = {tool.name: tool.annotations.read_only_hint for tool in tools}
         assert len(tools) == len(specs) and actual == expected, actual
         for page in (1, 2):
             result = await session.call_tool("auditex_rules_inventory", {"result_page": page})
-            assert not result.isError, result.content
+            assert not result.is_error, result.content
             payload = json.loads("".join(block.text for block in result.content))
             assert payload["result_truncated"]["pages"] >= 2
             assert payload["result_truncated"]["page"] == page

@@ -1,4 +1,4 @@
-"""What an MCP client receives from the Auditex server: one tools/call request through the SDK's own request handler.
+"""What an MCP client receives from the Auditex server: one request through the SDK's own client and server.
 
 The server is built as ``auditex-mcp`` builds it (``mcp_server.build_server``), so argument validation, result
 conversion and error handling are the SDK's, and the text checked is the text the client reads.
@@ -6,6 +6,7 @@ conversion and error handling are the SDK's, and the text checked is the text th
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
@@ -14,25 +15,40 @@ pytest.importorskip("mcp")
 
 import anyio  # noqa: E402
 from mcp import types  # noqa: E402
-from mcp.server.fastmcp import FastMCP  # noqa: E402
+from mcp.client import Client  # noqa: E402
+from mcp.server.mcpserver import MCPServer  # noqa: E402
+
+# The two ways a client connects: the initialize handshake (protocol 2025-11-25 and earlier) and protocol 2026-07-28.
+MODES = ("legacy", "2026-07-28")
 
 
 def server(*, include_active: bool | None = None) -> Any:
     from auditex.mcp_server import build_server
 
-    return build_server(FastMCP, include_active=include_active)
+    return build_server(MCPServer, include_active=include_active)
 
 
 def bare_server() -> Any:
-    from auditex.mcp_registry import build_fastmcp_server
+    from auditex.mcp_registry import build_mcp_server
 
-    return build_fastmcp_server(FastMCP)
+    return build_mcp_server(MCPServer)
 
 
-def call(target: Any, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
-    handler = target._mcp_server.request_handlers[types.CallToolRequest]
-    request = types.CallToolRequest(method="tools/call", params=types.CallToolRequestParams(name=name, arguments=arguments))
-    return anyio.run(handler, request).root
+def _ask(target: Any, mode: str, request: Callable[[Client], Awaitable[Any]]) -> Any:
+    async def connected() -> Any:
+        async with Client(target, mode=mode) as session:
+            return await request(session)
+
+    return anyio.run(connected)
+
+
+def call(target: Any, name: str, arguments: dict[str, Any], *, mode: str = "legacy") -> types.CallToolResult:
+    return _ask(target, mode, lambda session: session.call_tool(name, arguments))
+
+
+def listed(target: Any, *, mode: str = "legacy") -> list[types.Tool]:
+    """The tools as the client lists them."""
+    return _ask(target, mode, lambda session: session.list_tools()).tools
 
 
 def text(result: types.CallToolResult) -> str:
@@ -41,7 +57,7 @@ def text(result: types.CallToolResult) -> str:
 
 
 def payload(result: types.CallToolResult) -> dict[str, Any]:
-    assert not result.isError, text(result)
+    assert not result.is_error, text(result)
     return json.loads(text(result))
 
 

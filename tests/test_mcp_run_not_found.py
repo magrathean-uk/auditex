@@ -48,7 +48,7 @@ def _arguments(tool: str, value: Any) -> dict[str, Any]:
 
 def _call(tool: str, value: Any) -> tuple[bool, str]:
     result = client.call(client.server(), tool, _arguments(tool, value))
-    return bool(result.isError), client.text(result)
+    return bool(result.is_error), client.text(result)
 
 
 def test_every_tool_that_takes_a_run_path_is_covered() -> None:
@@ -104,7 +104,7 @@ def test_a_missing_second_run_is_named_by_its_own_spelling(root: Path) -> None:
     _present_run(root, "first-run")
     result = client.call(client.server(), "auditex_diff_runs", {"run_a": "first-run", "run_b": "nowhere/b"})
     text = client.text(result)
-    assert result.isError and "No run at nowhere/b (run_not_found)" in text, text
+    assert result.is_error and "No run at nowhere/b (run_not_found)" in text, text
     assert "first-run" not in text.split("No run at", 1)[1].split(";", 1)[0]
 
 
@@ -114,7 +114,7 @@ def test_a_missing_later_item_of_a_run_dirs_list_is_named_by_its_own_spelling(ro
     result = client.call(client.server(), "auditex_compare_runs",
                          {"run_dirs": ["first-run", "second-run", "nowhere/third"]})
     text = client.text(result)
-    assert result.isError and "No run at nowhere/third (run_not_found)" in text, text
+    assert result.is_error and "No run at nowhere/third (run_not_found)" in text, text
     assert "No run at first-run" not in text and "No run at second-run" not in text
 
 

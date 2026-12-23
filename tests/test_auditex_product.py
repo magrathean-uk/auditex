@@ -187,10 +187,10 @@ def test_contract_schema_manifest_lists_shipped_schemas() -> None:
     assert "validation.schema.json" in manifest["schemas"]
 
 
-def test_mcp_main_uses_current_fastmcp_tool_decorator(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mcp_main_uses_the_sdk_tool_decorator(monkeypatch: pytest.MonkeyPatch) -> None:
     registered: list[tuple[str, bool]] = []
 
-    class _FakeFastMCP:
+    class _FakeMCPServer:
         def __init__(self, _name: str, **_settings: object) -> None:
             self._tools: list[str] = []
 
@@ -205,14 +205,14 @@ def test_mcp_main_uses_current_fastmcp_tool_decorator(monkeypatch: pytest.Monkey
         def run(self, transport: str = "stdio") -> None:
             assert transport == "stdio"
 
-    fake_module = types.ModuleType("mcp.server.fastmcp")
-    fake_module.__spec__ = importlib.machinery.ModuleSpec("mcp.server.fastmcp", loader=None, is_package=True)
+    fake_module = types.ModuleType("mcp.server.mcpserver")
+    fake_module.__spec__ = importlib.machinery.ModuleSpec("mcp.server.mcpserver", loader=None, is_package=True)
     fake_module.__path__ = []
-    fake_module.FastMCP = _FakeFastMCP
-    fake_exceptions = types.ModuleType("mcp.server.fastmcp.exceptions")
+    fake_module.MCPServer = _FakeMCPServer
+    fake_exceptions = types.ModuleType("mcp.server.mcpserver.exceptions")
     fake_exceptions.ToolError = type("ToolError", (Exception,), {})
-    monkeypatch.setitem(sys.modules, "mcp.server.fastmcp", fake_module)
-    monkeypatch.setitem(sys.modules, "mcp.server.fastmcp.exceptions", fake_exceptions)
+    monkeypatch.setitem(sys.modules, "mcp.server.mcpserver", fake_module)
+    monkeypatch.setitem(sys.modules, "mcp.server.mcpserver.exceptions", fake_exceptions)
 
     monkeypatch.setattr(sys, "argv", ["auditex-mcp"])
     assert mcp_main() == 0

@@ -51,7 +51,7 @@ Documentation = "https://github.com/magrathean-uk/auditex/blob/main/docs/guides/
 [project.optional-dependencies]
 # Check tool annotations and paging against the next major SDK before raising this cap.
 mcp = [
-    "mcp>=1.30.0,<2",
+    "mcp>=2.4.0,<3",
 ]
 # Test dependencies: pytest, and jsonschema to validate the SARIF and OSCAL exports against the
 # official schemas vendored under tests/schemas. setuptools is the one builder `make dist`,

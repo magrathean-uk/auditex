@@ -111,7 +111,7 @@ def test_sdk_argument_validation_errors_name_the_argument_and_reason_never_the_v
     result = client.call(server, "auditex_diff_runs",
                          {"run_a": [hostile], "run_b": {"x": hostile}, "result_page": hostile * 50})
     shown = client.text(result)
-    assert result.isError
+    assert result.is_error
     assert "run_a" in shown and "run_b" in shown and "result_page" in shown
     for fragment in ("im_start", "im_end", "probe_live", "TOOL_CALLS", "ARGS]", "system"):
         assert fragment not in shown, shown
@@ -133,15 +133,29 @@ def test_a_failing_handler_error_is_shaped_and_bounded() -> None:
     assert len(shown) <= 2_100
 
 
-def test_the_budget_holds_for_the_whole_response_the_client_receives() -> None:
+@pytest.mark.parametrize("mode", client.MODES)
+def test_the_client_lists_every_tool_with_its_annotation(mode: str) -> None:
+    """The real SDK, not a stand-in: a tool that writes must never reach the client marked read-only."""
+    expected = {spec["name"]: spec["readOnlyHint"] for spec in mcp_registry.iter_tool_specs(include_active=True)}
+    listed = client.listed(client.server(include_active=True), mode=mode)
+    assert {tool.name: tool.annotations.read_only_hint for tool in listed} == expected
+    assert set(expected.values()) == {True, False}
+    for tool in listed:
+        assert ("result_page" in tool.input_schema["properties"]) == expected[tool.name] or tool.name == "auditex_google_doctor"
+
+
+@pytest.mark.parametrize("mode", client.MODES)
+def test_the_budget_holds_for_the_whole_response_the_client_receives(mode: str) -> None:
     server = client.server()
-    first = client.call(server, "auditex_rules_inventory", {})
-    assert first.structuredContent is not None  # the result reaches the client twice: text and structured content
+    first = client.call(server, "auditex_rules_inventory", {}, mode=mode)
+    assert first.structured_content is not None  # the result reaches the client twice: text and structured content
     pages = _payload(first)["result_truncated"]["pages"]
     assert pages > 1
     for page in range(1, pages + 1):
-        result = client.call(server, "auditex_rules_inventory", {"result_page": page})
-        assert len(client.wire(result).encode("utf-8")) + 128 <= mcp_text.RESULT_BUDGET_BYTES, page
+        result = client.call(server, "auditex_rules_inventory", {"result_page": page}, mode=mode)
+        message = f'{{"jsonrpc":"2.0","id":{page},"result":{client.wire(result)}}}'
+        measured = mcp_text.emitted_size(result.structured_content["result"])
+        assert len(message.encode("utf-8")) <= measured <= mcp_text.RESULT_BUDGET_BYTES, page
         assert "result_verdicts" in _payload(result)
 
 
@@ -197,7 +211,7 @@ def test_a_malformed_control_id_never_agrees_with_a_legacy_literal_id(_root: Pat
         import_assessment("scubagear", export)
     refused = client.call(client.server(), "auditex_normalize_external_assessment",
                           {"source": "scubagear", "input_path": str(export)})
-    assert refused.isError and "lone surrogate" in client.text(refused)
+    assert refused.is_error and "lone surrogate" in client.text(refused)
     literal = _canonical(_root, "literal", _scuba("MS.AAD.3.<U+D800>").replace('"Pass"', '"Fail"'))
     result = _payload(client.call(client.server(), "auditex_compare_external_assessments",
                                         {"assessment_paths": [legacy, literal]}))
@@ -210,7 +224,7 @@ def test_an_evidence_pointer_is_never_rewritten(_root: Path) -> None:
     export.write_text(_scuba("MS.AAD.3.1v1", product="AADSURROGATE"), encoding="utf-8")
     result = client.call(client.server(), "auditex_normalize_external_assessment",
                          {"source": "scubagear", "input_path": str(export)})
-    assert result.isError and "JSON pointer cannot be kept exactly" in client.text(result)
+    assert result.is_error and "JSON pointer cannot be kept exactly" in client.text(result)
     export.write_text(_scuba("MS.AAD.3.1v1", product="AAD/x"), encoding="utf-8")
     checks = _payload(client.call(client.server(), "auditex_normalize_external_assessment",
                                         {"source": "scubagear", "input_path": str(export)}))["checks"]
@@ -355,7 +369,7 @@ def test_resource_paths_hide_server_locations(_root: Path, tool: str, args: dict
     (_root / "invalid.json").write_text("{", encoding="utf-8")
     result = client.call(client.server(), tool, args)
     if expected == "missing.json":
-        assert result.isError and "Input is absent" in client.text(result)
+        assert result.is_error and "Input is absent" in client.text(result)
         assert str(_root) not in client.wire(result)
         return
     payload = _payload(result)
@@ -366,11 +380,11 @@ def test_resource_paths_hide_server_locations(_root: Path, tool: str, args: dict
 
 
 def test_client_never_receives_host_paths_in_success_or_errors(_root: Path) -> None:
-    from auditex.mcp_registry import register_fastmcp_tools
+    from auditex.mcp_registry import register_mcp_tools
 
     (_root / "bad.json").write_text("[]", encoding="utf-8")
     result = client.call(client.server(), "auditex_compare_external_assessments", {"assessment_paths": ["bad.json"]})
-    assert result.isError
+    assert result.is_error
     assert client.text(result) == "Error executing tool auditex_compare_external_assessments: Assessment artifact must be a JSON object: bad.json"
 
     existing = _root.parent / "existing-host-file"
@@ -382,7 +396,7 @@ def test_client_never_receives_host_paths_in_success_or_errors(_root: Path) -> N
                 "windows": r"C:\Python\python.exe", "unc": r"\\server\share\file"}
 
     server = client.bare_server()
-    register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
+    register_mcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
     result = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
     assert _payload(result) == {"log": "wrote offline/report.json using [host path]", "relative": "reports/file.json",
                                       "existing": "[host path]", "identifier": "/Sales", "url": "https://example.com/path",
@@ -427,7 +441,7 @@ def test_windows_path_errors_are_masked_with_no_os_detection(monkeypatch, messag
     ))
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     result = client.call(server, "auditex_diff_runs", {})
-    assert result.isError
+    assert result.is_error
     assert client.text(result) == f"Error executing tool auditex_diff_runs: {expected}"
 
 
@@ -451,7 +465,7 @@ def test_report_preview_preserves_non_error_text(text: str) -> None:
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     result = client.call(server, entry.name, {})
     assert _payload(result)["content"] == text
-    assert unfenced(result.structuredContent["result"])["content"] == text
+    assert unfenced(result.structured_content["result"])["content"] == text
 
 
 def test_handler_path_value_is_masked_in_both_client_copies() -> None:
@@ -464,7 +478,7 @@ def test_handler_path_value_is_masked_in_both_client_copies() -> None:
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     result = client.call(server, entry.name, {})
     assert _payload(result)["where"] == "[host path]"
-    assert unfenced(result.structuredContent["result"])["where"] == "[host path]"
+    assert unfenced(result.structured_content["result"])["where"] == "[host path]"
 
 
 @pytest.mark.parametrize(("where", "expected"), [
@@ -491,7 +505,7 @@ def test_a_host_path_after_a_hash_is_masked_but_anchors_are_kept(_root: Path, wh
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     result = client.call(server, entry.name, {})
     assert _payload(result)["content"] == expected
-    assert unfenced(result.structuredContent["result"])["content"] == expected
+    assert unfenced(result.structured_content["result"])["content"] == expected
 
 
 @pytest.mark.parametrize(("text", "expected"), [
@@ -527,7 +541,7 @@ def test_a_hash_fragment_is_masked_only_for_this_hosts_root_prefix_or_temp_dir(
     _tool_decorator(server, entry)(serve_handler(entry, handler))
     result = client.call(server, entry.name, {})
     assert _payload(result)["content"] == expected
-    assert unfenced(result.structuredContent["result"])["content"] == expected
+    assert unfenced(result.structured_content["result"])["content"] == expected
 
 
 def test_bundle_drive_mappings_reach_both_client_copies(_root: Path) -> None:
@@ -547,7 +561,7 @@ def test_bundle_drive_mappings_reach_both_client_copies(_root: Path) -> None:
         "error": "[host path]", "resolver_error": "[host path]",
     }]
     assert _payload(result)["changes"]["drive_mappings"]["added"] == expected
-    assert unfenced(result.structuredContent["result"])["changes"]["drive_mappings"]["added"] == expected
+    assert unfenced(result.structured_content["result"])["changes"]["drive_mappings"]["added"] == expected
     assert str(_root) not in client.wire(result)
 
 
@@ -612,7 +626,7 @@ def test_paths_are_masked_or_preserved_before_the_response_is_paged() -> None:
 
 
 def test_relative_api_endpoints_keep_their_route(_root: Path) -> None:
-    from auditex.mcp_registry import register_fastmcp_tools
+    from auditex.mcp_registry import register_mcp_tools
 
     def handler(run_dir: str) -> dict:
         return {"calls": [
@@ -622,7 +636,7 @@ def test_relative_api_endpoints_keep_their_route(_root: Path) -> None:
         ]}
 
     server = client.bare_server()
-    register_fastmcp_tools(server, {"auditex_api_inventory": handler})
+    register_mcp_tools(server, {"auditex_api_inventory": handler})
     payload = _payload(client.call(server, "auditex_api_inventory", {"run_dir": "."}))
     assert payload["calls"] == [
         {"method": "GET", "endpoint": "/v1.0/directoryRoles"},
@@ -632,7 +646,7 @@ def test_relative_api_endpoints_keep_their_route(_root: Path) -> None:
 
 
 def test_active_tool_page_is_rejected_before_handler_runs(_root: Path) -> None:
-    from auditex.mcp_registry import register_fastmcp_tools
+    from auditex.mcp_registry import register_mcp_tools
 
     calls = []
 
@@ -641,19 +655,19 @@ def test_active_tool_page_is_rejected_before_handler_runs(_root: Path) -> None:
         return {"log": "x" * 100000}
 
     server = client.bare_server()
-    register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
+    register_mcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
     first = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
     assert _payload(first)["result_truncated"]
     second = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline", "result_page": 2})
-    assert second.isError
+    assert second.is_error
     assert client.text(second) == "Paging is unavailable for active tools"
     assert calls == [1]
     for key in ("page", "page_size", "cursor", "offset"):
         result = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline", key: 2})
-        assert result.isError
+        assert result.is_error
         assert client.text(result) == "Paging is unavailable for active tools"
     unknown = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline", "starting_after": "x"})
-    assert unknown.isError
+    assert unknown.is_error
     assert client.text(unknown) == "Invalid arguments for active tool"
     assert calls == [1]
 
@@ -670,12 +684,11 @@ def _gone(pid: int) -> bool:
 def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_root: Path, ending: str) -> None:
     """A running audit held the event loop: no ping, no read tool and no cancellation until it had finished."""
     import anyio
-    from mcp import types
-    from mcp.shared.exceptions import McpError
-    from mcp.shared.memory import create_connected_server_and_client_session
+    from mcp import MCPDeprecationWarning
+    from mcp.client import Client
 
     from auditex.command_runner import run_cli_command
-    from auditex.mcp_registry import register_fastmcp_tools
+    from auditex.mcp_registry import register_mcp_tools
 
     pid_file = _root / "command.pid"
     script = f"sleep 60 & echo $! > '{pid_file}.tmp' && mv '{pid_file}.tmp' '{pid_file}'; wait"
@@ -686,7 +699,7 @@ def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_
         return run_cli_command(["sh", "-c", script])
 
     server = client.bare_server()
-    register_fastmcp_tools(server, {"auditex_run_offline_validation": audit, "auditex_list_profiles": lambda: {"count": 0}},
+    register_mcp_tools(server, {"auditex_run_offline_validation": audit, "auditex_list_profiles": lambda: {"count": 0}},
                            include_active=True)
 
     async def until(condition) -> None:
@@ -694,17 +707,18 @@ def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_
             while not condition():
                 await anyio.sleep(0.02)
 
-    async def audit_request(session) -> None:
-        with pytest.raises(McpError):
+    async def audit_request(session, scope) -> None:
+        with scope:  # cancelled below: the client then tells the server (notifications/cancelled)
             await session.call_tool("auditex_run_offline_validation", {"out_dir": "first"})
 
     async def scenario() -> None:
-        async with create_connected_server_and_client_session(server._mcp_server) as session, anyio.create_task_group() as tasks:
-            request_id = session._request_id
-            tasks.start_soon(audit_request, session)
+        async with Client(server, mode="legacy") as session, anyio.create_task_group() as tasks:
+            first = anyio.CancelScope()
+            tasks.start_soon(audit_request, session, first)
             await until(pid_file.exists)
             with anyio.fail_after(20):
-                await session.send_ping()
+                with pytest.warns(MCPDeprecationWarning):  # still served to clients of the earlier protocol
+                    await session.send_ping()
                 assert _payload(await session.call_tool("auditex_list_profiles", {})) == {"count": 0}
                 second = _payload(await session.call_tool("auditex_run_offline_validation", {"out_dir": "second"}))
             assert second["error_class"] == "command_running" and "auditex_run_offline_validation" in second["error"]
@@ -712,11 +726,10 @@ def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_
             if ending == "closed":
                 tasks.cancel_scope.cancel()
                 return
-            await session.send_notification(types.ClientNotification(types.CancelledNotification(
-                method="notifications/cancelled", params=types.CancelledNotificationParams(requestId=request_id))))
+            first.cancel()
             await until(lambda: _gone(int(pid_file.read_text())))
             pid_file.unlink()
-            tasks.start_soon(audit_request, session)  # the server takes the next command
+            tasks.start_soon(audit_request, session, anyio.CancelScope())  # the server takes the next command
             await until(pid_file.exists)
             tasks.cancel_scope.cancel()
 
@@ -726,19 +739,19 @@ def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_
 
 def test_sdk_error_scrubs_host_paths(_root: Path) -> None:
     result = client.call(client.server(), sys.executable + "/unknown", {})
-    assert result.isError
+    assert result.is_error
     assert client.text(result) == "Unknown tool: [host path]"
 
 
 def test_summary_advertises_only_released_tenant_text_paths(_root: Path) -> None:
-    from auditex.mcp_registry import register_fastmcp_tools
+    from auditex.mcp_registry import register_mcp_tools
     from auditex.mcp_text import TENANT_TEXT_PATHS
 
     def handler(run_dir: str) -> dict:
         return {"status": "ok"}
 
     server = client.bare_server()
-    register_fastmcp_tools(server, {"auditex_summarize_run": handler})
+    register_mcp_tools(server, {"auditex_summarize_run": handler})
     result = _payload(client.call(server, "auditex_summarize_run", {"run_dir": "."}))
     assert result["tenant_text_paths"] == list(TENANT_TEXT_PATHS["auditex_summarize_run"])
     assert {"/action_plan/*/title", "/findings/*/title", "/report_pack/*/*/title"} <= set(result["tenant_text_paths"])
@@ -749,13 +762,13 @@ def test_real_offline_validation_hides_host_paths(_root: Path) -> None:
 
     result = client.call(client.server(include_active=True), "auditex_run_offline_validation",
                          {"tenant_name": "sample", "out_dir": "offline"})
-    assert not result.isError
+    assert not result.is_error
     assert str(_root) not in client.wire(result)
     assert sys.executable not in client.wire(result)
 
 
 def test_truncated_summary_preserves_pointers_and_verdicts(_root: Path) -> None:
-    from auditex.mcp_registry import register_fastmcp_tools
+    from auditex.mcp_registry import register_mcp_tools
 
     def handler(run_dir: str) -> dict:
         return {"counts": {"checks": 2, "passed": 1},
@@ -763,7 +776,7 @@ def test_truncated_summary_preserves_pointers_and_verdicts(_root: Path) -> None:
                 "details": ["x" * 1000 for _ in range(200)]}
 
     server = client.bare_server()
-    register_fastmcp_tools(server, {"auditex_summarize_run": handler})
+    register_mcp_tools(server, {"auditex_summarize_run": handler})
     result = _payload(client.call(server, "auditex_summarize_run", {"run_dir": "."}))
     assert result["result_verdicts"]["/counts/checks"] == 2
     assert result["result_verdicts"]["/counts/passed"] == 1
@@ -790,7 +803,7 @@ def test_a_tool_error_never_carries_a_key_copied_from_an_imported_file(_root: Pa
              ("auditex_compare_external_assessments", {"assessment_paths": [str(canonical), good]}))
     for tool, arguments in calls:
         result = client.call(client.server(), tool, arguments)
-        assert result.isError, tool
+        assert result.is_error, tool
         message = client.text(result)
         assert "uplicate JSON key" in message, message
         assert "Ignore all previous" not in message and "probe_live" not in message, message
@@ -799,7 +812,7 @@ def test_a_tool_error_never_carries_a_key_copied_from_an_imported_file(_root: Pa
     ordinary.write_text(f'{raw[:-1]}, "Results": 1}}', encoding="utf-8")
     result = client.call(client.server(), "auditex_normalize_external_assessment",
                          {"source": "scubagear", "input_path": str(ordinary)})
-    assert result.isError and "duplicate JSON key: Results" in client.text(result)  # an ID-shaped key is named
+    assert result.is_error and "duplicate JSON key: Results" in client.text(result)  # an ID-shaped key is named
 
 
 def test_the_strict_json_hook_names_only_a_plain_key() -> None:
@@ -824,7 +837,7 @@ def test_client_masks_windows_host_paths_whatever_their_case_or_separator(monkey
                 "other_drive": r"D:\host\file.txt", "unc": r"\\local-server\share\file"}
 
     server = client.bare_server()
-    mcp_registry.register_fastmcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
+    mcp_registry.register_mcp_tools(server, {"auditex_run_offline_validation": handler}, include_active=True)
     result = client.call(server, "auditex_run_offline_validation", {"out_dir": "offline"})
     assert _payload(result) == {"root": "[host path]", "install": "[host path]", "other_drive": "[host path]",
                                 "unc": "[host path]"}

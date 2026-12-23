@@ -19,7 +19,7 @@ from auditex.mcp_registry import (
     TOOL_REGISTRY,
     McpToolEntry,
     iter_tool_specs,
-    register_fastmcp_tools,
+    register_mcp_tools,
 )
 from auditex.mcp_server import tool_handlers
 
@@ -29,7 +29,7 @@ FORBIDDEN_ARGUMENTS = {
 }
 
 
-class _FakeFastMCP:
+class _FakeMCPServer:
     def __init__(self) -> None:
         self.tools: dict[str, Any] = {}
 
@@ -50,10 +50,10 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def registered(monkeypatch: pytest.MonkeyPatch) -> _FakeFastMCP:
+def registered(monkeypatch: pytest.MonkeyPatch) -> _FakeMCPServer:
     monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
-    server = _FakeFastMCP()
-    register_fastmcp_tools(server, tool_handlers(), include_active=True)
+    server = _FakeMCPServer()
+    register_mcp_tools(server, tool_handlers(), include_active=True)
     return server
 
 
@@ -73,7 +73,7 @@ def test_microsoft_365_tools_take_the_certificate_and_no_sign_in_mode() -> None:
     assert "auditex_run_delegated_audit" not in handlers
 
 
-def test_certificate_run_without_a_certificate_is_blocked_before_any_command(root: Path, registered: _FakeFastMCP) -> None:
+def test_certificate_run_without_a_certificate_is_blocked_before_any_command(root: Path, registered: _FakeMCPServer) -> None:
     run, _ = registered.tools["auditex_run_certificate_audit"]
     probe, _ = registered.tools["auditex_probe_live"]
 
@@ -83,7 +83,7 @@ def test_certificate_run_without_a_certificate_is_blocked_before_any_command(roo
         assert "certificate_path and certificate_thumbprint" in result["error"]
 
 
-def test_every_registry_entry_has_a_handler_and_declared_path_arguments_exist(registered: _FakeFastMCP) -> None:
+def test_every_registry_entry_has_a_handler_and_declared_path_arguments_exist(registered: _FakeMCPServer) -> None:
     handlers = tool_handlers()
     names = {entry.name for entry in TOOL_REGISTRY}
     assert names <= set(handlers), sorted(names - set(handlers))
@@ -112,7 +112,7 @@ def test_every_filesystem_argument_of_every_tool_is_declared_for_confinement() -
                 assert argument in declared, f"{name}.{argument} is a path argument that is not confined"
 
 
-def test_read_only_annotations_survive_registration(registered: _FakeFastMCP) -> None:
+def test_read_only_annotations_survive_registration(registered: _FakeMCPServer) -> None:
     for entry in TOOL_REGISTRY:
         _, metadata = registered.tools[entry.name]
         assert metadata["annotations"] == {"readOnlyHint": entry.read_only_hint}
@@ -197,7 +197,7 @@ def test_confine_value_handles_lists_and_empty_values(root: Path) -> None:
 # --- the registered handlers ---------------------------------------------------------------------
 
 
-def test_registered_handler_rejects_traversal_and_outside_paths(root: Path, registered: _FakeFastMCP) -> None:
+def test_registered_handler_rejects_traversal_and_outside_paths(root: Path, registered: _FakeMCPServer) -> None:
     summarize, _ = registered.tools["auditex_summarize_run"]
 
     with pytest.raises(McpPathError):
@@ -239,14 +239,14 @@ def test_defaults_of_path_arguments_are_confined_too(root: Path) -> None:
     assert seen["certificate_path"] == str(root / "keys" / "reader.key.pem")
 
 
-def test_list_arguments_are_confined_element_by_element(root: Path, registered: _FakeFastMCP) -> None:
+def test_list_arguments_are_confined_element_by_element(root: Path, registered: _FakeMCPServer) -> None:
     compare, _ = registered.tools["auditex_compare_runs"]
 
     with pytest.raises(McpPathError):
         compare(run_dirs=["runs/a", "../b"])
 
 
-def test_shipped_resource_defaults_pass_but_other_values_are_confined(root: Path, registered: _FakeFastMCP) -> None:
+def test_shipped_resource_defaults_pass_but_other_values_are_confined(root: Path, registered: _FakeMCPServer) -> None:
     list_collectors, _ = registered.tools["auditex_list_collectors"]
     schema_manifest, _ = registered.tools["auditex_contract_schema_manifest"]
 
@@ -260,7 +260,7 @@ def test_shipped_resource_defaults_pass_but_other_values_are_confined(root: Path
         schema_manifest(schema_dir="/tmp")
 
 
-def test_credential_paths_are_confined(root: Path, registered: _FakeFastMCP) -> None:
+def test_credential_paths_are_confined(root: Path, registered: _FakeMCPServer) -> None:
     doctor, _ = registered.tools["auditex_google_doctor"]
 
     with pytest.raises(McpPathError):
@@ -297,7 +297,7 @@ def test_handlers_without_path_arguments_are_returned_unwrapped() -> None:
     assert confine_handler(entry, handler) is handler
 
 
-def test_confined_handler_keeps_its_signature_for_schema_generation(registered: _FakeFastMCP) -> None:
+def test_confined_handler_keeps_its_signature_for_schema_generation(registered: _FakeMCPServer) -> None:
     wrapped, _ = registered.tools["auditex_summarize_run"]
     original = tool_handlers()["auditex_summarize_run"]
 
@@ -309,7 +309,7 @@ def test_confined_handler_keeps_its_signature_for_schema_generation(registered: 
 # --- bypasses found in review ---------------------------------------------------------------------
 
 
-def test_tenant_and_run_names_are_validated_by_the_registered_handlers(root: Path, registered: _FakeFastMCP) -> None:
+def test_tenant_and_run_names_are_validated_by_the_registered_handlers(root: Path, registered: _FakeMCPServer) -> None:
     from auditex.mcp_paths import confine_name
 
     seen: list[Any] = []
@@ -347,7 +347,7 @@ def test_every_tool_that_takes_a_tenant_or_run_name_declares_it() -> None:
                 assert argument in entries[name].name_args, f"{name}.{argument} is not validated as a name"
 
 
-def test_a_traversing_tenant_name_through_the_handler_creates_nothing_outside_the_root(root: Path, registered: _FakeFastMCP) -> None:
+def test_a_traversing_tenant_name_through_the_handler_creates_nothing_outside_the_root(root: Path, registered: _FakeMCPServer) -> None:
     tool, _ = registered.tools["auditex_run_offline_validation"]
 
     with pytest.raises(McpPathError):
@@ -415,7 +415,7 @@ def test_the_server_gets_past_the_root_check_with_a_project_directory(monkeypatc
     from auditex.mcp_server import main
 
     monkeypatch.setenv(MCP_ROOT_ENV, str(tmp_path))
-    for name in ("mcp", "mcp.server", "mcp.server.fastmcp"):  # the optional extra is absent (even if another test loaded it)
+    for name in ("mcp", "mcp.server", "mcp.server.mcpserver"):  # the optional extra is absent (even if another test loaded it)
         monkeypatch.setitem(__import__("sys").modules, name, None)  # main stops at that, after the root check
 
     assert main([]) == 2
@@ -442,7 +442,7 @@ EMPTY_PATH_CALLS = (
 
 @pytest.mark.parametrize(("tool_name", "arguments"), EMPTY_PATH_CALLS, ids=[f"{n}-{'-'.join(a)}" for n, a in EMPTY_PATH_CALLS])
 def test_an_empty_run_or_output_path_is_refused_when_the_root_is_not_the_working_directory(
-    root: Path, registered: _FakeFastMCP, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_name: str, arguments: dict[str, Any],
+    root: Path, registered: _FakeMCPServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_name: str, arguments: dict[str, Any],
 ) -> None:
     elsewhere = tmp_path / "server-cwd"
     elsewhere.mkdir()
@@ -473,7 +473,7 @@ def test_empty_optional_credential_paths_still_mean_not_given(root: Path) -> Non
 
 
 def test_an_empty_resource_override_is_refused_when_the_root_is_not_the_working_directory(
-    root: Path, registered: _FakeFastMCP, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    root: Path, registered: _FakeMCPServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Review round 1: an empty resource argument is not its shipped default; it would list the working directory."""
     elsewhere = tmp_path / "server-cwd"
@@ -495,7 +495,7 @@ def test_an_empty_resource_override_is_refused_when_the_root_is_not_the_working_
     ("auditex_summarize_run", {"run_dir": ""}, "run_dir must not be empty; give a path relative to the MCP root"),
     ("auditex_list_collectors", {"config_path": ""}, "config_path must not be empty; omit it for the shipped default or give a path relative to the MCP root"),
 ])
-def test_path_errors_do_not_disclose_root(root: Path, registered: _FakeFastMCP, name: str, arguments: dict[str, Any], expected: str) -> None:
+def test_path_errors_do_not_disclose_root(root: Path, registered: _FakeMCPServer, name: str, arguments: dict[str, Any], expected: str) -> None:
     tool, _ = registered.tools[name]
     with pytest.raises(McpPathError) as error:
         tool(**arguments)

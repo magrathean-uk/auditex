@@ -37,7 +37,7 @@ from typing import Any
 
 from .mcp_special_tokens import NUMBERED, TOKENS
 
-try:  # the representation FastMCP emits (``mcp`` extra); plain JSON with the same layout otherwise
+try:  # the representation the SDK emits (``mcp`` extra); plain JSON with the same layout otherwise
     from pydantic_core import to_json as _to_json
 except ImportError:  # pragma: no cover - the MCP server needs the extra, this module does not
     _to_json = None
@@ -474,11 +474,12 @@ def shape_result(tool: str, result: Any) -> Any:
 # ----------------------------------------------------------------------------------------- response budget (F-B)
 
 # MCP clients cap a tool result at tens of kilobytes, and a longer one can overrun the model's context. Every result is
-# held to this many bytes as the client receives it: the whole tools/call response, with the result both as FastMCP's
+# held to this many bytes as the client receives it: the whole tools/call response, with the result both as the SDK's
 # text content and as its structured content, in UTF-8 (``emitted_size``).
 RESULT_BUDGET_BYTES = 48_000
-# The JSON-RPC message around the result ({"jsonrpc":"2.0","id":...,"result":...}), with room for a long request ID.
-_ENVELOPE_BYTES = 128
+# The JSON-RPC message around the result ({"jsonrpc":"2.0","id":...,"result":...}) and, from protocol 2026-07-28, the
+# result type and the server's name and version beside it, with room for a long request ID.
+_ENVELOPE_BYTES = 256
 # Verdict and status fields come first, in this order, in every result.
 _FIRST_KEYS = (
     "status", "reason", "verdict", "valid", "handoff_status", "status_reasons", "error_class", "error", "summary",
@@ -513,18 +514,17 @@ _VERDICT_TEXT_CHARS = 80
 _SPLIT_FLOOR = 64
 
 
-def _json_bytes(value: Any, *, indent: int | None = None) -> bytes:
+def _json_bytes(value: Any) -> bytes:
     if _to_json is not None:
-        return _to_json(value, fallback=str, indent=indent)
-    separators = None if indent else (",", ":")
-    return json.dumps(value, indent=indent, separators=separators, ensure_ascii=False, default=str).encode("utf-8")
+        return _to_json(value, fallback=str)
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
 
 
 def emitted_size(value: Any) -> int:
-    """Bytes of the whole tools/call response the client receives for the result ``value``: FastMCP's text content
-    (the JSON with two-space indentation) and its structured content (``{"result": value}``) in one compact message,
+    """Bytes of the whole tools/call response the client receives for the result ``value``: the SDK's text content
+    (compact JSON) and its structured content (``{"result": value}``) in one compact message,
     plus the JSON-RPC envelope, in UTF-8."""
-    text = _json_bytes(value, indent=2).decode("utf-8")
+    text = _json_bytes(value).decode("utf-8")
     response = {"content": [{"type": "text", "text": text}], "structuredContent": {"result": value}, "isError": False}
     return len(_json_bytes(response)) + _ENVELOPE_BYTES
 

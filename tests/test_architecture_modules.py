@@ -272,7 +272,7 @@ def test_release_smoke_script_covers_base_google_and_mcp_matrix() -> None:
     assert "for kind in wheel sdist" in source
     assert "SDIST_PATH" in source
     assert "stdio_client(params)" in source
-    assert "tool.annotations.readOnlyHint" in source
+    assert "tool.annotations.read_only_hint" in source
     assert 'session.call_tool("auditex_rules_inventory"' in source
 
 

@@ -9,7 +9,7 @@ from support import RunBundleBuilder
 
 from auditex import cli, mcp_server
 from auditex.exporters import BUILTIN_EXPORTERS, run_exporter
-from auditex.mcp_registry import register_fastmcp_tools
+from auditex.mcp_registry import register_mcp_tools
 from auditex.report_pack import _copy_source_artifact
 from auditex.reporting import (
     preview_report,
@@ -111,7 +111,7 @@ class _FakeMCP:
 def mcp(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
     server = _FakeMCP()
-    register_fastmcp_tools(server, mcp_server.tool_handlers())
+    register_mcp_tools(server, mcp_server.tool_handlers())
     return server.handlers
 
 

@@ -580,6 +580,11 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 
 #### MCP server
 
+- The `mcp` extra needs version 2 of the MCP SDK (2.4.0 or later); version 1 no longer works. The server answers
+  clients of protocol 2026-07-28 as well as earlier ones, and names its own version instead of the SDK's.
+- The text of an MCP result is compact JSON without indentation. The 48,000-byte limit is measured on that form, so a
+  cut result holds more on each page and can have fewer pages.
+- A cancelled MCP request gets no answer, as the protocol asks; it used to get an error.
 - The MCP server keeps answering while an audit or probe runs. Cancelling the request, or closing the connection,
   stops the command. A second command is refused until the first has finished.
 - A stopped MCP server ends at once. A stop signal that arrived at the wrong moment left it waiting for five seconds.

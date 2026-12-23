@@ -33,8 +33,8 @@ def test_verdict_block_names_each_field_whose_values_it_cannot_hold() -> None:
     first = fit_result("auditex_proof_table", result, budget=16_000)
     block = first["result_verdicts"]
     assert [pointer for pointer in block if pointer.startswith("/summary/")] == [
-        f"/summary/metric_{i:03d}" for i in range(66)]
-    assert block["<omitted>"] == {"/summary": {"pointers": 134, "bytes": 3_450}}
+        f"/summary/metric_{i:03d}" for i in range(70)]
+    assert block["<omitted>"] == {"/summary": {"pointers": 130, "bytes": 3_350}}
     assert "<pointers omitted>" not in block
     assert first["summary"] == result["summary"]  # the field itself is whole on the page
 
@@ -43,18 +43,18 @@ def test_a_protected_field_squeezed_off_the_page_says_how_many_values_the_block_
     result = {"status": "ok", "summary": {f"metric_{i:03d}": i for i in range(200)}, "rows": ["r" * 200] * 400}
     pages = _pages("auditex_proof_table", result, 8_000)
     first = pages[0]
-    assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 8_199, "see": "result_verdicts",
-                                "values_not_in_result_verdicts": 169, "page": 2, "last_page": 8}
-    assert first["result_verdicts"]["<omitted>"] == {"/summary": {"pointers": 169, "bytes": 4_325}}
+    assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 7_325, "see": "result_verdicts",
+                                "values_not_in_result_verdicts": 168, "page": 2, "last_page": 6}
+    assert first["result_verdicts"]["<omitted>"] == {"/summary": {"pointers": 168, "bytes": 4_300}}
     assert all(mcp_text.emitted_size(page) <= 8_000 for page in pages)
-    assert _paged(pages, "/summary") == result["summary"]  # every value, by its own key, on pages 2 to 8
+    assert _paged(pages, "/summary") == result["summary"]  # every value, by its own key, on pages 2 to 6
 
 
 def test_an_omitted_verdict_block_is_never_pointed_to() -> None:
     result = {"status": "ok", "counts": {f"metric_{i:03d}": i for i in range(200)}, "rows": ["r" * 200] * 400}
     first = fit_result("auditex_proof_table", result, budget=8_000)
     assert first["result_verdicts"] == {"omitted": True, "field": "result_verdicts", "bytes": first["result_verdicts"]["bytes"]}
-    assert first["counts"] == {"omitted": True, "field": "counts", "bytes": 8_199, "page": 2, "last_page": 6}
+    assert first["counts"] == {"omitted": True, "field": "counts", "bytes": 7_325, "page": 2, "last_page": 5}
     assert mcp_text.emitted_size(first) <= 8_000
     assert _paged(_pages("auditex_proof_table", result, 8_000), "/counts") == result["counts"]
 
@@ -181,10 +181,10 @@ def test_review_a_protected_field_too_large_for_a_page_is_paged_with_every_value
     pages = _pages("auditex_proof_table", result, mcp_text.RESULT_BUDGET_BYTES)
     assert all(mcp_text.emitted_size(page) <= mcp_text.RESULT_BUDGET_BYTES for page in pages)
     first = pages[0]
-    assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 130_779, "see": "result_verdicts",
-                                "values_not_in_result_verdicts": 2_793, "page": 2, "last_page": 16}
+    assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 115_905, "see": "result_verdicts",
+                                "values_not_in_result_verdicts": 2_777, "page": 2, "last_page": 12}
     assert first["result_truncated"]["cuts"][0] == {"pointer": "/summary", "returned": 0, "total": 3000, "cut_unit": "keys"}
-    assert len(pages) == 16
+    assert len(pages) == 12
     assert _paged(pages, "/summary") == result["summary"]
     assert list(_paged(pages, "/summary")) == [f"metric_{i}" for i in range(3000)]
     rows = first["rows"] + [entry["item"] for page in pages[1:] for entry in page["page_items"] if entry["pointer"] == "/rows"]
