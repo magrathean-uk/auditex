@@ -22,9 +22,6 @@ from azure_tenant_audit.graph import GraphError
 
 
 class _SharePointAccessClient:
-    def __init__(self) -> None:
-        self.batch_calls: list[list[str]] = []
-
     def get_json(self, path, params=None, full_url=False):  # noqa: ANN001, ARG002
         if path == "/admin/sharepoint/settings":
             return {
@@ -44,50 +41,6 @@ class _SharePointAccessClient:
                 {"id": "site-2", "name": "Projects", "webUrl": "https://contoso.sharepoint.com/sites/projects"},
             ]
         raise AssertionError(f"unexpected path: {path}")
-
-    def get_batch(self, requests):  # noqa: ANN001
-        paths = [request["path"] for request in requests]
-        self.batch_calls.append(paths)
-        responses = []
-        for request in requests:
-            if request["path"] == "/sites/site-1/permissions":
-                responses.append(
-                    {
-                        "request": request,
-                        "status": 200,
-                        "body": {
-                            "value": [
-                                {
-                                    "id": "perm-1",
-                                    "roles": ["read"],
-                                    "grantedToIdentitiesV2": [
-                                        {"user": {"id": "user-1", "displayName": "Alice Example"}}
-                                    ],
-                                    "link": {"scope": "anonymous", "type": "view"},
-                                }
-                            ]
-                        },
-                    }
-                )
-                continue
-            if request["path"] == "/sites/site-2/permissions":
-                responses.append(
-                    {
-                        "request": request,
-                        "status": 403,
-                        "body": {
-                            "error": {
-                                "code": "Authorization_RequestDenied",
-                                "message": "Forbidden",
-                            }
-                        },
-                        "error_code": "Authorization_RequestDenied",
-                        "error": "Forbidden",
-                    }
-                )
-                continue
-            raise AssertionError(f"unexpected batch path: {request['path']}")
-        return responses
 
 
 class _AppConsentClient:
@@ -442,24 +395,14 @@ class _FakeAdapter:
         return payload
 
 
-def test_sharepoint_access_collector_collects_site_permissions_and_marks_partial_when_one_site_is_blocked() -> None:
+def test_sharepoint_access_collector_reads_the_settings_and_the_site_list() -> None:
     collector = SharePointAccessCollector()
     client = _SharePointAccessClient()
     result = collector.run({"client": client, "top": 100, "audit_logger": None})
 
-    assert result.status == "partial"
+    assert result.status == "ok"
     assert result.payload["sharePointSettings"]["sharingCapability"] == "externalUserAndGuestSharing"
-    permissions = result.payload["sitePermissionsBySite"]["value"]
-    assert permissions[0]["siteId"] == "site-1"
-    assert permissions[0]["siteKind"] == "personal"
-    assert permissions[0]["sharingCapability"] == "externalUserAndGuestSharing"
-    assert permissions[0]["principalCount"] == 1
-    assert permissions[0]["anonymousLinkCount"] == 1
-    assert permissions[0]["ownershipState"] == "weak"
-    assert permissions[0]["permissions"][0]["id"] == "perm-1"
-    failed_rows = [row for row in (result.coverage or []) if row["status"] != "ok"]
-    assert failed_rows[0]["error_class"] == "insufficient_permissions"
-    assert client.batch_calls == [["/sites/site-1/permissions", "/sites/site-2/permissions"]]
+    assert [site["id"] for site in result.payload["sites"]["value"]] == ["site-1", "site-2"]
 
 
 def test_app_consent_collector_collects_grants_owners_and_app_role_assignments() -> None:

@@ -317,3 +317,22 @@ def test_diff_run_directories_reports_stale_accepted_risk_summary(tmp_path: Path
     assert result["drift_summary"]["stale_accepted_risk_count"] == 1
     assert result["drift_summary"]["stale_accepted_risks"][0]["id"] == "f-stale"
     assert result["drift_summary"]["notification_recommended"] is True
+
+
+def test_changed_mfa_registration_counts_do_not_change_the_policies(tmp_path: Path) -> None:
+    def write(run: Path, registered: int, state: str) -> None:
+        _write_json(run / "run-manifest.json", {"tenant_name": "acme", "run_id": run.name, "overall_status": "ok"})
+        mfa = {"requires_mfa": True, "mfa_enrollment_ratio": registered / 10,
+               "mfa_registration": {"data": "sampled", "sampled_users": 10, "mfa_registered": registered,
+                                    "mfa_not_registered": 10 - registered}}
+        _write_json(run / "normalized" / "conditional_access_graph.json", {
+            "kind": "conditional_access_graph",
+            "records": [{"key": "p:1", "state": "enabled", "mfa_enforcement": mfa}, {"key": "p:2", "state": state, "mfa_enforcement": mfa}],
+        })
+
+    write(tmp_path / "a", 4, "enabled")
+    write(tmp_path / "b", 5, "disabled")
+
+    diff = diff_run_directories(tmp_path / "a", tmp_path / "b")
+
+    assert [row["key"] for row in diff["changes"]["conditional_access_graph"]["changed"]] == ["p:2"]

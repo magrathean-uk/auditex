@@ -24,7 +24,7 @@ SP = "MS.SHAREPOINT.3.1v1"
 
 
 @pytest.mark.parametrize("pid,closed", [(SP, {0, 1, 3}), ("MS.SHAREPOINT.3.2v1", {0, 1, 3}),
-                                      ("MS.SHAREPOINT.3.3v2", {0}), ("MS.SHAREPOINT.1.3v1", {0, 3})])
+                                      ("MS.SHAREPOINT.3.3v2", {0}), ("MS.SHAREPOINT.1.3v1", {0})])
 @pytest.mark.parametrize("value", [0, 1, 2, 3, 0.0, 3.0])
 @pytest.mark.parametrize("wrapped", [False, True])
 def test_every_sharepoint_gate_value(pid, closed, value, wrapped):
@@ -308,10 +308,7 @@ def test_absent_field_rows_are_unknown_in_every_frozen_v10_row(name):
         assert row["expected"]["claims"][0]["status"] == "unknown", row["id"]
         assert {key: record[key] for key in ("claims", "limitations", "recommendations")} == {
             key: row["expected"][key] for key in ("claims", "limitations", "recommendations")}, row["id"]
-    # P6 closes SP 1.3 at SharingCapability=3 before checking fields. Approved
-    # rows ending 49ff76adfe and 9bf1a53d64 lack SharingDomainRestrictionMode:
-    # both move absent_field -> closed_gate (69 -> 67); test.jsonl stays at 5.
-    assert fired == (5 if name == "test.jsonl" else 67)
+    assert fired == (5 if name == "test.jsonl" else 69)
 
 
 def run_assessment(tmp_path, monkeypatch, projection, **kwargs):
@@ -439,26 +436,17 @@ def test_ai_agents_applicability_gate_precedes_empty_lists(config, expected):
 
 
 @pytest.mark.parametrize("restriction_mode", [None, 0])
-def test_p6_sp13_slider3_reclassifies_field_and_model_rows(monkeypatch, restriction_mode):
-    """Synthetic witnesses for both SP transitions in the frozen-pack reconciliation."""
-    pid = "MS.SHAREPOINT.1.3v1"
+def test_sp13_slider3_leaves_the_gate_open_for_the_domain_restriction(restriction_mode):
     spo = {"SharingCapability": 3}
     if restriction_mode is not None:
         spo["SharingDomainRestrictionMode"] = restriction_mode
-    case = build_case(pid, {"SPO_tenant": [spo]}, "unused")
-    legacy = deepcopy(rule_catalogue())
-    next(r for r in legacy["rules"] if r["policy_id"] == pid)["closed_values"] = [0]
-    with monkeypatch.context() as before_p6:
-        before_p6.setattr("azure_tenant_audit.scuba_precheck.rule_catalogue", lambda: legacy)
-        before = precheck_case(case, absent_fields=True, empty_lists=True)
+    record = precheck_case(build_case("MS.SHAREPOINT.1.3v1", {"SPO_tenant": [spo]}, "unused"),
+                           absent_fields=True, empty_lists=True)
     if restriction_mode is None:
-        assert before["rule_precheck"]["class"] == "absent_field"
-        assert before["rule_precheck"]["field"] == "SharingDomainRestrictionMode"
+        assert record["rule_precheck"]["class"] == "absent_field"
+        assert record["rule_precheck"]["field"] == "SharingDomainRestrictionMode"
     else:
-        assert before is None  # A collected field used to leave the row to the model.
-    after = precheck_case(case, absent_fields=True, empty_lists=True)
-    assert after["rule_precheck"]["class"] == "closed_gate"
-    assert after["limitations"] == ["policy_not_applicable"]
+        assert record is None
 
 
 @pytest.mark.parametrize("environment,ca,missing_plans,before_class,after_class", [

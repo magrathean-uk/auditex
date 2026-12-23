@@ -118,7 +118,10 @@ def test_build_ai_safe_summary_uses_normalized_snapshot_counts() -> None:
         "translation_catalog": {"records": [{"key": "translation:user:user-1"}]},
         "users": {"records": [{"key": "user:user-1"}, {"key": "user:user-2"}]},
     }
-    findings = [{"id": "security:securityAlerts", "severity": "high"}]
+    findings = [{
+        "id": "exchange:alice@example.com:mailbox_forwarding", "rule_id": "exchange.mailbox_forwarding_configured",
+        "severity": "high", "category": "mail_flow", "title": "Mailbox of alice@example.com forwards mail",
+    }]
 
     ai_safe = build_ai_safe_summary(normalized, findings=findings)
 
@@ -127,6 +130,9 @@ def test_build_ai_safe_summary_uses_normalized_snapshot_counts() -> None:
     assert ai_safe["object_counts"]["groups"] == 3
     assert ai_safe["normalized_counts"]["groups"] == 3
     assert ai_safe["safe_for_external_llm"] is True
+    assert ai_safe["top_findings"] == [
+        {"rule_id": "exchange.mailbox_forwarding_configured", "severity": "high", "category": "mail_flow"}]
+    assert "alice" not in str(ai_safe)
     assert ai_safe["findings_count"] == 1
     assert ai_safe["blocker_count"] == 1
     assert ai_safe["translation_catalog_count"] == 1
@@ -538,3 +544,24 @@ def test_conditional_access_graph_scales_with_large_identity_and_multiple_polici
     assert first["snapshot"]["object_counts"]["ca_findings"] == len(first["ca_findings"]["records"])
     assert second["conditional_access_graph"]["records"] == first["conditional_access_graph"]["records"]
     assert second["relationships"]["records"] == first["relationships"]["records"]
+
+
+def test_a_refused_policy_read_is_not_counted_as_an_object() -> None:
+    refused = {"error": "Forbidden", "error_class": "insufficient_permissions"}
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme", run_id="r",
+        collector_payloads={
+            "external_identity": {
+                "crossTenantAccessPolicy": refused, "authenticationFlowsPolicy": {},
+                "authorizationPolicy": {"id": "authorizationPolicy", "allowInvitesFrom": "everyone"},
+            },
+            "consent_policy": {
+                "adminConsentRequestPolicy": refused, "authorizationPolicy": refused,
+                # Rows read before a later page failed are kept.
+                "permissionGrantPolicies": {"value": [{"id": "grant-1"}], **refused},
+            },
+        },
+    )
+
+    assert snapshot["snapshot"]["object_counts"]["external_identity_objects"] == 1
+    assert [row["id"] for row in snapshot["consent_policy_objects"]["records"]] == ["grant-1"]

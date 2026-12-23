@@ -15309,21 +15309,6 @@
     },
     {
       "auditex": [
-        "not_applicable"
-      ],
-      "cisa": [
-        "fail",
-        "manual"
-      ],
-      "cite": "m365-spec D52",
-      "id": "D52",
-      "policy_id": "MS.SHAREPOINT.1.3v1",
-      "reason_codes": [
-        "policy_not_applicable_sharing_slider"
-      ]
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [

@@ -80,8 +80,7 @@
         3
       ],
       "closed_values": [
-        0,
-        3
+        0
       ],
       "source": "docs/guides/ai-assessment.md (doc-sourced; no test-v7 rows)",
       "complete": true

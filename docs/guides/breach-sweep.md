@@ -99,9 +99,9 @@ A run that never collected any breach evidence carries no block.
   latest event up to the as-of decides: a removal ends it, and the latest authorisation is the grant in force, judged on
   its own scopes only, so a removed or replaced broad grant never raises a later narrow one. Events after the as-of are
   ignored, so replaying the same bundle at the same as-of always gives the same answer.
-- **Conditional Access exclusions** raise a medium finding when a recently edited enforced policy has a current
-  non-emergency exclusion. The finding rises to high when a complete audit read confirms a successful in-window
-  update added a principal the policy still excludes. Emergency access accounts are those given with
+- **Conditional Access exclusions** raise a medium finding when a recently edited enforced policy, or a new
+  one never edited since, has a current non-emergency exclusion. The finding rises to high when a complete audit read
+  confirms a successful in-window update added a principal or guest type the policy still excludes. Emergency access accounts are those given with
   `--break-glass-accounts` or, without that list, those whose name says so. The exclusion of any other Global
   Administrator, of the whole role or of guests is reported.
 - **Application consent and federated credentials (Microsoft 365)** use directory audit changes. Recent successful

@@ -215,7 +215,7 @@
     },
     "sharepoint_access": {
       "enabled": true,
-      "description": "SharePoint and OneDrive sharing posture plus sampled site permission inventory",
+      "description": "SharePoint and OneDrive sharing posture and site inventory",
       "required_permissions": [
         "Sites.Read.All",
         "SharePointTenantSettings.Read.All"

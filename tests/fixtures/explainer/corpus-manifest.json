@@ -1,9 +1,9 @@
 {
  "inputs_sha256": {
   "configs/explainer-baselines.json": "4a9000213454d7a5b8234f52ded5d2abf14ae78d45a6742e0096957b541362fc",
-  "configs/explainer-template.json": "b4ea3696fa7f3e55a918416a7441ce02176fef56d52f02594d391111aae2d7a0",
-  "configs/explainer-what-to-collect.json": "a95009aa86bfcf6c6d1e41a85da888f84651e7f8c1802e660a4d695a5055fad2",
-  "configs/scuba-value-rules.json": "94e1883b6f53a50e7a406703031c89eda863427b70f33722e098ba4967ee9217",
+  "configs/explainer-template.json": "464fcb6395d736a4fde2152b0d511f88da21b63c6f13138a1df8fb4b444b14f9",
+  "configs/explainer-what-to-collect.json": "01a593c2d4c21bfd89af2fd93511b5280799b24c96be200593740368b2c3838e",
+  "configs/scuba-value-rules.json": "130d4a733de296e1c9ed0b47790ef997d4c7f556e51affa680942de3b5405ea2",
   "tests/fixtures/explainer/checks/english-words.txt": "b619cca2de479ba35eb5a2c4fd7f3012089b503dd2bca29ccdcf6ff647d70ee9",
   "tests/fixtures/explainer/checks/train-identifiers.json": "47380fc645a8be404c5649c06a1788667f9b8d65b628a09f8eaf003fb285ac60"
  },
@@ -29,7 +29,7 @@
    "X1209/e06_paraphrase_fail_state_flip"
   ],
   "rows": 21880,
-  "stream_sha256": "0aa51a8b6036602c4f794e24001934a38d0c24d9e5d47ec47fdfd8b66bfd6a8a",
+  "stream_sha256": "7cf151eb1365dfff3a67f1fe5b3ade072ab7d6d472d470d577d57742004a1cbb",
   "types": 160
  },
  "note": "Pins for generated test material. Nothing listed here is stored: the pool is the allowed value-rule vector fixtures, the test set, pairs and mutants are generated from it (tests/explainer_checks), and the hashes below detect any drift in the pool, the engine, the template or the generators.",
@@ -42,7 +42,7 @@
    "not_met": 265
   },
   "shared": 2,
-  "stream_sha256": "a45c486183db7dcdee97a3f9e7d23aadde8fc5f5bd1c7d1023d2a47fbb3c371d",
+  "stream_sha256": "afe0736f38bac9dddabb423af0f8508d2d02dffa8da6725347deb97d26d4bd9f",
   "twins_per_pair": 5
  },
  "pool": {

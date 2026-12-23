@@ -81,7 +81,7 @@ def test_manifest_hash_counts_and_complete_cell_coverage(rows_s6):
         "constructed": 588, "pack-train": 383, "pack-validation": 237}
     assert manifest["by_verdict"] == dict(Counter(row["rule_verdict"] for row in rows))
     assert sum(row.get("gold_response") is not None and row.get("disagreement") is None
-               for row in rows if row["source_kind"] != "constructed") == 595
+               for row in rows if row["source_kind"] != "constructed") == 613
 
 
 def test_optional_full_stage6_source():
@@ -112,11 +112,41 @@ def test_sharepoint_fields_are_consistent_and_unreachable(policy, monkeypatch):
                                absent_fields=True, empty_lists=True)["class"] == "value_rule"
 
 
-@pytest.mark.parametrize("slider", [0, 3, 0.0, 3.0])
+@pytest.mark.parametrize("slider", [0, 0.0])
 def test_sp13_gate_wins_before_absent_fields(slider):
     sections = {"SPO_tenant": [{"SharingCapability": slider}]}
     assert check_gate("MS.SHAREPOINT.1.3v1", sections)["class"] == "closed_gate"
     assert assess("MS.SHAREPOINT.1.3v1", sections)["cell"] == "closed_gate"
+
+
+@pytest.mark.parametrize("mode,verdict", [(0, "not_met"), (1, "met"), (2, "not_met"), (None, "not_assessed")])
+def test_sp13_applies_when_existing_guests_can_still_receive_files(mode, verdict):
+    """The baseline exempts only "Only people in your organization"."""
+    item = {"SharingCapability": 3, **({} if mode is None else {"SharingDomainRestrictionMode": mode})}
+    assert check_gate("MS.SHAREPOINT.1.3v1", {"SPO_tenant": [item]}) is None
+    assert assess("MS.SHAREPOINT.1.3v1", {"SPO_tenant": [item]})["verdict"] == verdict
+
+
+@pytest.mark.parametrize("setting", ["Only people in your organization", "Existing guests"])
+def test_sp13_answer_of_an_earlier_version_still_validates(tmp_path, monkeypatch, setting):
+    from test_model_serving import fake_projection
+
+    from auditex.rule_assessment import assess_run
+    from azure_tenant_audit.scuba_assessment import validate_assessment
+
+    (tmp_path / "run-manifest.json").write_text('{"run_id":"synthetic-sp13"}')
+    monkeypatch.setattr("auditex.rule_assessment.project_run",
+                        lambda root, **kw: fake_projection(root, {"SPO_tenant": [{"SharingCapability": 0}]}))
+    payload = assess_run(tmp_path, policies=["MS.SHAREPOINT.1.3v1"])
+    row = next(row for row in payload["policies"] if row["policy_id"] == "MS.SHAREPOINT.1.3v1")
+    row.pop("explainer", None)
+    row["rule_precheck"]["reason_text"] = (
+        "Not applicable: the policy applies only when the external sharing slider is not set to Only people in your "
+        f"organization or Existing guests; the slider is set to {setting}.")
+    validate_assessment(payload)
+    row["rule_precheck"]["reason_text"] += " Changed."
+    with pytest.raises(ValueError):
+        validate_assessment(payload)
 
 
 @pytest.mark.parametrize("environment,closes", [("commercial", False), ("gcc", False),

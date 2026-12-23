@@ -484,7 +484,9 @@ def test_an_excluded_group_whose_members_the_run_read_covers_the_accounts_in_it(
 
     covered = _role_snapshot([policy], held={}, accounts=["bg1@example.com", "bg2@example.com"], groups_members=members)
     other_group = _policy("mfa-all", users={"includeUsers": ["All"], "excludeGroups": ["g-other"]})
-    not_covered = _role_snapshot([other_group], held={}, accounts=["bg1@example.com"], groups_members=members)
+    not_covered = _role_snapshot(
+        [other_group], held={}, accounts=["bg1@example.com"], groups_members={**members, "g-other": [USER]}
+    )
 
     assert _finding(covered) is None
     assert _finding(not_covered) is not None
@@ -533,6 +535,18 @@ def test_an_exclusion_through_a_group_whose_members_were_not_read_is_unverified_
     assert assessment["missing"] is False
     assert assessment["exclusion_unverified"] is True
     assert assessment["unverified_exclusion_groups"] == ["CA Exclusions"]
+
+
+@pytest.mark.parametrize("groups", [[], [{"id": SALES, "displayName": "Sales"}]], ids=["no_groups_read", "not_in_the_list"])
+def test_an_exclusion_through_a_group_the_run_did_not_collect_is_unverified_not_missing(groups: list[dict[str, Any]]) -> None:
+    policy = _policy("mfa-all", users={"includeUsers": ["All"], "excludeGroups": ["g-m365"]})
+
+    snapshot = _snapshot([policy], accounts=["bg1@example.com"], groups=groups)
+
+    record = snapshot["break_glass_assessment"]["records"][0]
+    assert record["policies_missing_exclusion"] == 0 and record["policies_exclusion_unverified"] == 1
+    assert _finding(snapshot) is None
+    assert snapshot["conditional_access_graph"]["records"][0]["break_glass_unverified_groups"] == ["g-m365"]
 
 
 def test_a_role_the_account_is_only_eligible_for_does_not_exclude_it() -> None:

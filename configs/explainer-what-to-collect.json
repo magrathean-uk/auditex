@@ -19261,7 +19261,7 @@
       "text": null,
       "collect": [],
       "product_dependencies": [],
-      "input_condition": "slider 0 (Only people in your organization) or 3 (Existing guests; D52: the Rego applies the domain test there, the baseline says not applicable)",
+      "input_condition": "slider 0 (Only people in your organization)",
       "note": "not needed: the verdict is not not_assessed",
       "rerun_text": null,
       "placeholders": {},

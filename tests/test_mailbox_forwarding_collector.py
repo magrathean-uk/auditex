@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from azure_tenant_audit.collectors.mailbox_forwarding import MailboxForwardingCollector
+from azure_tenant_audit.findings import build_findings
+from azure_tenant_audit.graph import GraphError
+from azure_tenant_audit.normalize import build_normalized_snapshot
 
 
 class _FakeClient:
@@ -464,3 +469,71 @@ def test_an_empty_top_level_folder_list_still_resolves_the_move_rule() -> None:
     rule = result.payload["messageRules"]["value"][0]
     assert rule["hide_from_user"] is False
     assert rule["hide_from_user_state"] == "resolved"
+
+
+_USER = {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": "alice@contoso.com", "accountEnabled": True}
+
+
+def _collect(rule: dict[str, Any], *, domains: Any = ({"id": "contoso.com", "isVerified": True},)) -> tuple[Any, dict[str, Any]]:
+    class Client(_FakeClient):
+        def get_all(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+            if path == "/domains" and isinstance(domains, Exception):
+                raise domains
+            return super().get_all(path, params)
+
+    listed = [] if isinstance(domains, Exception) else list(domains)
+    client = Client([_USER], listed, {"u1": [{"id": "r1", "displayName": "Rule", "isEnabled": True, **rule}]})
+    result = MailboxForwardingCollector().run({"client": client})
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme", run_id="r", collector_payloads={"mailbox_forwarding": result.payload}, coverage_rows=result.coverage,
+    )
+    return result, snapshot
+
+
+def _forward(address: str | None) -> dict[str, Any]:
+    return {"actions": {"forwardTo": [{"emailAddress": {"name": "Bob", "address": address}}]}}
+
+
+@pytest.mark.parametrize(("rule", "domains"), [
+    (_forward("bob@contoso.com"), GraphError("unavailable", status=503)),
+    (_forward("/o=ExchangeLabs/ou=Exchange Administrative Group/cn=Recipients/cn=bob"), None),
+    (_forward(None), None),
+    ({"actions": {"forwardTo": "bob@contoso.com"}}, None),
+    ({"actions": None}, None),
+], ids=["domains_failed", "legacy_address", "no_address", "malformed_list", "no_actions"])
+def test_a_forward_that_cannot_be_judged_is_unknown_never_external_or_clean(rule: dict[str, Any], domains: Any) -> None:
+    result, snapshot = _collect(rule, **({"domains": domains} if domains else {}))
+
+    row, = result.payload["messageRules"]["value"]
+    assert row["forwards_externally"] is None and row["forwards_internally"] is None
+    assert row["forwards_externally_state"] == "unknown"
+    assert result.status == "partial"
+    record, = snapshot["inbox_rule_objects"]["records"]
+    assert "forwards_externally" not in record and record["forwards_externally_state"] == "unknown"
+    assert "mailbox_forwarding.messageRules" in snapshot["snapshot"]["normalization_incomplete_sections"]
+    assert "mailbox_forwarding.external_inbox_rule" not in {
+        item["rule_id"] for item in build_findings([], normalized_snapshot=snapshot)}
+
+
+def test_an_external_recipient_counts_beside_one_without_an_address() -> None:
+    rule = _forward("eve@evil.example")
+    rule["actions"]["forwardTo"].append({"emailAddress": {"name": "Bob"}})
+    result, _snapshot = _collect(rule)
+    row, = result.payload["messageRules"]["value"]
+    assert row["forwards_externally"] is True and row["forwards_internally"] is None
+    assert result.status == "ok"
+
+
+@pytest.mark.parametrize(("conditions", "severity"), [
+    ({}, "high"),
+    ({"subjectContains": ["invoice"]}, "high"),
+    ({"senderContains": ["@"]}, "high"),
+    ({"senderContains": ["news.example.com"]}, "medium"),
+    ({"fromAddresses": [{"emailAddress": {"address": "news@shop.example"}}]}, "medium"),
+    # Hiding what a security sender writes is never ordinary filing.
+    ({"fromAddresses": [{"emailAddress": {"address": "security@contoso.com"}}]}, "high"),
+])
+def test_a_hiding_rule_for_named_senders_only_is_graded_lower(conditions: dict[str, Any], severity: str) -> None:
+    _result, snapshot = _collect({"actions": {"delete": True}, "conditions": conditions})
+    found = {item["rule_id"]: item for item in build_findings([], normalized_snapshot=snapshot)}
+    assert found["mailbox_forwarding.hide_from_user"]["severity"] == severity

@@ -2670,12 +2670,14 @@ def _build_inbox_rule_findings(item: dict[str, Any]) -> list[dict[str, Any]]:
         )
 
     if item.get("hide_from_user"):
+        # Filing away one newsletter or supplier is ordinary use; hiding a security sender, or any sender, is not.
+        ordinary = item.get("limited_to_named_senders") is True and item.get("suppresses_security_sender") is not True
         findings.append(
             _finalize_finding(
                 {
                     "id": f"mailbox_forwarding:{user_id}:{rule_id}:hide_from_user",
                     "rule_id": "mailbox_forwarding.hide_from_user",
-                    "severity": "high",
+                    "severity": "medium" if ordinary else "high",
                     "category": "mail_flow",
                     "title": "Inbox rule hides messages from the user",
                     "status": "open",
@@ -2972,8 +2974,8 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
 
     Each rule reads the settings it names and stays silent when a setting was not read: Microsoft Graph
     returns the sharing capability and the domain restriction, while the default link type and the
-    anonymous-link settings arrive only when the settings payload carries them (an export from the
-    SharePoint Online Management Shell). Baseline alignment reads an unread setting as not assessed.
+    anonymous-link settings arrive only from the opt-in SharePoint admin read or an export from the
+    SharePoint Online Management Shell. Baseline alignment reads an unread setting as not assessed.
     """
     settings = external_sharing.tenant_settings(normalized_snapshot)
     if not settings["read"]:

@@ -13,7 +13,7 @@ SPO = "SPO_tenant"
 SLIDER_NAMES = {0: "Only people in your organization", 1: "New and existing guests",
                 2: "Anyone", 3: "Existing guests"}
 SP_GATE_APPLIES = {
-    "MS.SHAREPOINT.1.3v1": "the external sharing slider is not set to Only people in your organization or Existing guests",
+    "MS.SHAREPOINT.1.3v1": "the external sharing slider is not set to Only people in your organization",
     "MS.SHAREPOINT.3.1v1": "the external sharing slider is set to Anyone",
     "MS.SHAREPOINT.3.2v1": "the external sharing slider is set to Anyone",
     "MS.SHAREPOINT.3.3v2": "the external sharing slider is not set to Only people in your organization",
