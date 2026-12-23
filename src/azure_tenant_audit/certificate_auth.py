@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .secret_hygiene import _acl_grants_access
+
 MAX_KEY_FILE_BYTES = 64 * 1024
 MAX_PASSWORD_FILE_BYTES = 4 * 1024
 MIN_RSA_KEY_BITS = 2048
@@ -34,13 +36,16 @@ CERTIFICATE_AUTHORITY_HOSTS = frozenset({
 })
 _THUMBPRINT_RE = re.compile(r"^[0-9A-Fa-f]{40}$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+# OpenSSL writes "Bag Attributes" lines before the blocks when it converts a PFX file.
+_PEM_BLOCK_RE = re.compile(rb"^[ \t]*-----BEGIN ", re.MULTILINE)
 _OAUTH_ERROR_RE = re.compile(r"^[a-z_]{1,64}$")
 
 # Fixed codes and messages: nothing operator- or vendor-supplied is ever interpolated.
 CERTIFICATE_ERRORS: dict[str, str] = {
     "certificate_file_refused": (
         "The certificate key file could not be used: it must be a regular file of at most 64 KiB "
-        "readable only by its owner (mode 600)."
+        "readable only by its owner (mode 600, and on macOS no access control list entry that allows anything: "
+        "chmod -N removes the list)."
     ),
     "certificate_password_unavailable": (
         "The certificate key password could not be read: name one environment variable that is set, "
@@ -106,7 +111,8 @@ def _read_private_file(path: str | Path, limit: int, code: str) -> bytes:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
             raise CertificateAuthError(code)
-        if os.name == "posix" and info.st_mode & 0o077:
+        # An access control list on macOS can let another account read the file whatever the mode bits say.
+        if os.name == "posix" and (info.st_mode & 0o077 or _acl_grants_access(descriptor)):
             raise CertificateAuthError(code)
         raw = bytearray()
         while len(raw) <= limit:
@@ -170,7 +176,7 @@ def _load_key(raw: bytes, password: bytes | None) -> tuple[Any, list[Any]]:
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.serialization import pkcs12
 
-    if raw.lstrip().startswith(b"-----BEGIN"):
+    if _PEM_BLOCK_RE.search(raw):
         key = serialization.load_pem_private_key(raw, password)
         try:
             certificates = list(x509.load_pem_x509_certificates(raw))

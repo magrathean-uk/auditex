@@ -11,7 +11,7 @@
     "generated_at": {"type": "string", "minLength": 1, "maxLength": 64},
     "run_id": {"type": "string", "minLength": 1},
     "digest_version": {"type": "string", "const": "answer-digest-v2"},
-    "frames_version": {"type": "string", "const": "answer-frames-v1"},
+    "frames_version": {"type": "string", "enum": ["answer-frames-v1", "answer-frames-v2"]},
     "status": {"type": "string", "enum": ["model", "fixed_text"]},
     "reason": {
       "anyOf": [

@@ -15,10 +15,10 @@ the grammar cannot express; four items share one context at once.
 
 Models (``MODELS``): pinned by repository, revision, file, size and SHA-256. The first use downloads the chosen file
 from the publisher's hub at the pinned revision into the user cache (``model_cache``), with progress and a size line;
-every load verifies the SHA-256 first. Afterwards nothing goes on the network. That download is the only network call
-here; there is no telemetry. A missing runtime, a failed download, a file that does not verify or a model that stops
-early never loses the audit: every item without a passing selection shows the fixed text, and the answer says how
-many items did.
+one process at a time downloads (``_download_lock``), and every load verifies the SHA-256 of the file on disk first.
+Afterwards nothing goes on the network. That download is the only network call here; there is no telemetry. A missing
+runtime, a failed download, a file that does not verify or a model that stops early never loses the audit: every item
+without a passing selection shows the fixed text, and the answer says how many items did.
 
 The answer is written into the run as ``local_answer.json`` (schema ``schemas/local_answer.schema.json``; see "Local
 answer" in ``docs/reference/output-contract.md``) and re-checked against the run's digest whenever it is read
@@ -26,21 +26,24 @@ answer" in ``docs/reference/output-contract.md``) and re-checked against the run
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, BinaryIO, Protocol
 
 from azure_tenant_audit.graph import token_only_session
+from azure_tenant_audit.secret_hygiene import _lock_backend
 
 from .answer_checks import (
     answer_form,
@@ -80,6 +83,7 @@ CONTEXT_CAP = 32768               # the largest context the runner asks for; a l
 SENTINEL = "@@AUDITEX-BLOCK@@"
 TOP_K = 64                        # greedy grammar fast path (exact: the best admitted token of the top k is the best)
 CHUNK = 1 << 20
+LOCK_POLL = 0.5                   # seconds between two tries for a model file another process is downloading
 
 
 @dataclass(frozen=True)
@@ -155,6 +159,14 @@ CPU_ONLY_NOTICE = ("This runtime has no GPU support, so the model runs on the pr
 
 class LocalAnswerError(ValueError):
     """A stored answer that is missing, damaged or no longer matches its run."""
+
+
+class AnswerNotSavedError(LocalAnswerError):
+    """The answer is complete but could not be written into the run; ``answer`` holds it, so it can still be shown."""
+
+    def __init__(self, answer: dict[str, Any], problem: Exception) -> None:
+        super().__init__(f"the answer was not saved in the run: {problem}")
+        self.answer = answer
 
 
 class ModelError(RuntimeError):
@@ -639,44 +651,116 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+@contextlib.contextmanager
+def _download_lock(target: Path, progress: Notice | None = None) -> Iterator[None]:
+    """Hold ``<file>.lock`` beside the model file, waiting for another process that has it, so that only one process
+    at a time writes, checks and renames the ``.part`` file."""
+    backend = _lock_backend()
+    if backend is None:
+        raise ModelError("download_failed", "this system offers no file lock for the download")
+    _name, try_lock, release = backend
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(target.with_name(target.name + ".lock"),
+                         os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o666)
+    try:
+        told = False
+        while True:
+            try:
+                if try_lock(descriptor):
+                    break
+            except OSError:
+                raise ModelError("download_failed", f"the folder {target.parent} does not support file locks; set "
+                                                    f"{MODEL_DIR_ENV} to a folder on a local disk") from None
+            if progress and not told:
+                told = True
+                progress(f"Waiting: another process is downloading or checking {target.name}.")
+            time.sleep(LOCK_POLL)
+        try:
+            yield
+        finally:
+            release(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _file_state(info: os.stat_result) -> tuple[int, ...]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _open_part(part: Path) -> BinaryIO:
+    """The ``.part`` file open for reading and writing: a plain file with one name, never one a link leads to. A link
+    or a file with a second name is removed first, so the download cannot land in another file."""
+    try:
+        info = part.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            part.unlink()
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    handle = os.fdopen(os.open(part, flags, 0o666), "r+b")
+    info = os.fstat(handle.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        handle.close()
+        raise ModelError("download_failed", "the partial model file is not a plain file")
+    return handle
+
+
+def _seal(handle: BinaryIO, part: Path, target: Path, spec: ModelSpec) -> bool:
+    """Hash the finished ``.part`` file as it is on disk and give exactly that file its final name. False, with the
+    file deleted, when it does not match the pin. Closes ``handle``: Windows renames no open file."""
+    with handle:
+        handle.flush()
+        before = _file_state(os.fstat(handle.fileno()))
+        handle.seek(0)
+        digest = hashlib.sha256()
+        while block := handle.read(CHUNK):
+            digest.update(block)
+        after = _file_state(os.fstat(handle.fileno()))
+    if before != after or _file_state(part.lstat())[:3] != after[:3]:      # Windows may set the time on closing
+        raise ModelError("download_failed", "another program changed the partial model file; run again")
+    if after[2] != spec.size or digest.hexdigest() != spec.sha256:
+        part.unlink()
+        return False
+    os.replace(part, target)
+    return True
+
+
 def fetch_model(spec: ModelSpec, target: Path, progress: Notice | None = None) -> None:
     """Download the pinned file into ``target`` (resuming a ``.part`` left by an earlier attempt; a complete one is
-    checked and renamed without a request, and one the hub refuses to resume is deleted), checking its size and
-    SHA-256 before the final rename. ModelError("download_failed" or "model_unverified") otherwise."""
+    checked and renamed without a request, and one the hub refuses to resume is deleted), checking the size and
+    SHA-256 of the file on disk before the final rename. The caller holds ``_download_lock``.
+    ModelError("download_failed" or "model_unverified") otherwise."""
     import requests
 
     part = target.with_name(target.name + ".part")
     target.parent.mkdir(parents=True, exist_ok=True)
-    have = part.stat().st_size if part.exists() else 0
-    if have > spec.size:
-        part.unlink()
-        have = 0
-    free = shutil.disk_usage(target.parent).free
-    if free < spec.size - have:
-        raise ModelError("download_failed", f"{_gigabytes(spec.size - have)} needed in {target.parent}, "
-                                            f"{_gigabytes(free)} free")
-    digest = hashlib.sha256()
-    if have:
-        with open(part, "rb") as handle:
-            while block := handle.read(CHUNK):
-                digest.update(block)
-    if have == spec.size:                        # an earlier attempt received every byte but stopped before the rename
-        if digest.hexdigest() == spec.sha256:
-            os.replace(part, target)
-            return
-        part.unlink()
-        have, digest = 0, hashlib.sha256()
-    if progress:
-        progress(f"Downloading the {spec.choice} model {spec.file} ({_gigabytes(spec.size)}) from "
-                 f"{HUB}/{spec.repo} at revision {spec.revision[:12]}, licensed by its publisher under {spec.licence}; "
-                 "one time only, then Auditex answers offline."
-                 + (f" Resuming at {_gigabytes(have)}." if have else ""))
-    headers = {"Range": f"bytes={have}-"} if have else {}
+    handle = _open_part(part)
     try:
+        have = os.fstat(handle.fileno()).st_size
+        if have == spec.size:                    # an earlier attempt received every byte but stopped before the rename
+            if _seal(handle, part, target, spec):
+                return
+            handle, have = _open_part(part), 0
+        elif have > spec.size:
+            handle.truncate(0)
+            have = 0
+        free = shutil.disk_usage(target.parent).free
+        if free < spec.size - have:
+            raise ModelError("download_failed", f"{_gigabytes(spec.size - have)} needed in {target.parent}, "
+                                                f"{_gigabytes(free)} free")
+        if progress:
+            progress(f"Downloading the {spec.choice} model {spec.file} ({_gigabytes(spec.size)}) from "
+                     f"{HUB}/{spec.repo} at revision {spec.revision[:12]}, licensed by its publisher under "
+                     f"{spec.licence}; one time only, then Auditex answers offline."
+                     + (f" Resuming at {_gigabytes(have)}." if have else ""))
+        headers = {"Range": f"bytes={have}-"} if have else {}
         with token_only_session().get(spec.url, headers=headers, stream=True, timeout=(30, 120)) as response:
             if have and response.status_code == 200:          # the server ignored the range: start again
-                have, digest = 0, hashlib.sha256()
+                handle.truncate(0)
+                have = 0
             elif have and response.status_code == 416:        # the hub refused the range: the next run starts again
+                handle.close()
                 part.unlink()
                 raise ModelError("download_failed", "the hub refused to resume the download; the partial file was "
                                                     "deleted, run again to download it afresh")
@@ -686,49 +770,59 @@ def fetch_model(spec: ModelSpec, target: Path, progress: Notice | None = None) -
             elif not have and response.status_code != 200:
                 raise ModelError("download_failed", f"the hub answered {response.status_code}")
             shown, started, oversize = -1, time.monotonic(), False
-            with open(part, "ab" if have else "wb") as handle:
-                for block in response.iter_content(CHUNK):
-                    if not block:
-                        continue
-                    have += len(block)
-                    if have > spec.size:
-                        oversize = True
-                        break
-                    handle.write(block)
-                    digest.update(block)
-                    percent = have * 100 // spec.size
-                    if progress and percent != shown and (percent % 5 == 0 or have == spec.size):
-                        shown = percent
-                        progress(f"  {_gigabytes(have)} of {_gigabytes(spec.size)} ({percent} %, "
-                                 f"{int(time.monotonic() - started)} s)")
+            handle.seek(have)
+            for block in response.iter_content(CHUNK):
+                if not block:
+                    continue
+                have += len(block)
+                if have > spec.size:
+                    oversize = True
+                    break
+                handle.write(block)
+                percent = have * 100 // spec.size
+                if progress and percent != shown and (percent % 5 == 0 or have == spec.size):
+                    shown = percent
+                    progress(f"  {_gigabytes(have)} of {_gigabytes(spec.size)} ({percent} %, "
+                             f"{int(time.monotonic() - started)} s)")
+        if oversize:
+            handle.close()
+            part.unlink()
+            raise ModelError("model_unverified", "the download is larger than the pinned file; it was deleted")
+        if have != spec.size:
+            raise ModelError("download_failed", f"the download stopped at {_gigabytes(have)} of "
+                                                f"{_gigabytes(spec.size)}; run again to resume")
+        if not _seal(handle, part, target, spec):
+            raise ModelError("model_unverified", "the downloaded file does not match its pinned SHA-256; it was "
+                                                 "deleted")
     except requests.RequestException as exc:
         raise ModelError("download_failed", f"the download stopped ({type(exc).__name__}); run again to resume") \
             from None
     except OSError as exc:
         raise ModelError("download_failed", f"the model file could not be written ({exc.strerror or exc})") from None
-    if oversize:
-        part.unlink()
-        raise ModelError("model_unverified", "the download is larger than the pinned file; it was deleted")
-    if have != spec.size:
-        raise ModelError("download_failed", f"the download stopped at {_gigabytes(have)} of {_gigabytes(spec.size)}; "
-                                            "run again to resume")
-    if digest.hexdigest() != spec.sha256:
-        part.unlink()
-        raise ModelError("model_unverified", "the downloaded file does not match its pinned SHA-256; it was deleted")
-    os.replace(part, target)
+    finally:
+        with contextlib.suppress(OSError):       # a full disk fails the last flush again; the first error is raised
+            handle.close()
+
+
+def _is_pinned_file(spec: ModelSpec, target: Path, progress: Notice | None) -> bool:
+    if progress:
+        progress(f"Checking the {spec.choice} model file ({_gigabytes(spec.size)}) against its pinned SHA-256.")
+    return target.stat().st_size == spec.size and file_sha256(target) == spec.sha256
 
 
 def ensure_model(spec: ModelSpec, *, cache: Path | None = None, progress: Notice | None = None) -> Path:
-    """The verified pinned model file: downloaded on first use, its SHA-256 checked before every load."""
+    """The verified pinned model file: downloaded on first use, its SHA-256 checked before every load. A file that is
+    ready needs no lock, so a read-only cache works; a download, and the removal of a bad file, hold it."""
     target = model_file(spec, cache)
-    if not target.is_file():
-        fetch_model(spec, target, progress)        # checks size and SHA-256 before the file takes its name
+    if target.is_file() and _is_pinned_file(spec, target, progress):
         return target
-    if progress:
-        progress(f"Checking the {spec.choice} model file ({_gigabytes(spec.size)}) against its pinned SHA-256.")
-    if target.stat().st_size != spec.size or file_sha256(target) != spec.sha256:
-        target.unlink()
-        raise ModelError("model_unverified", "the cached model file does not match its pinned SHA-256; it was deleted")
+    with _download_lock(target, progress):
+        if not target.is_file():
+            fetch_model(spec, target, progress)
+        elif not _is_pinned_file(spec, target, progress):    # looked at again: another process may have replaced it
+            target.unlink()
+            raise ModelError("model_unverified",
+                             "the cached model file does not match its pinned SHA-256; it was deleted")
     return target
 
 
@@ -764,7 +858,7 @@ def _partial_note(coverage: Any, google: bool = False) -> str | None:
     if not isinstance(total, int) or not isinstance(assessed, int) or assessed >= total:
         return None
     checks = "SCuBA Google Workspace checks" if google else "SCuBA checks"
-    return (f"Partial: the rules assessed {assessed} of the {total} {checks} in the shipped catalogue; "
+    return (f"Partial: this answer covers {assessed} of the {total} {checks} in the shipped catalogue; "
             f"the other {total - assessed} are not in this answer.")
 
 
@@ -963,23 +1057,33 @@ def validate_answer(payload: Any) -> None:
     validate_local_answer(payload)
 
 
+def _answer_place(run_dir: str | Path) -> Path:
+    """Where the run's answer goes, inside a guard session; LocalAnswerError when it cannot be written there."""
+    from azure_tenant_audit.bundle_integrity import listed_artifact_paths
+    from azure_tenant_audit.guarded_io import current_context
+
+    root = Path(os.path.abspath(os.path.expanduser(run_dir)))
+    current_context().bind_run(root)
+    if ANSWER_PATH in (listed_artifact_paths(root) or ()):
+        raise LocalAnswerError("the local answer is already sealed in this bundle; use a fresh run copy")
+    if (root / ANSWER_PATH).is_symlink():
+        raise LocalAnswerError("local_answer.json must not be a symbolic link")
+    if not os.access(root, os.W_OK | os.X_OK):
+        raise LocalAnswerError("the run folder cannot be written, so the answer could not be saved; use a writable copy "
+                               "of the run")
+    return root / ANSWER_PATH
+
+
 def write_answer(run_dir: str | Path, answer: Mapping[str, Any]) -> Path:
     """Write ``local_answer.json`` into a finished run (0600), refusing a sealed file or a link, as ``auditex
     assess`` does for its assessment."""
-    from azure_tenant_audit.bundle_integrity import listed_artifact_paths
-    from azure_tenant_audit.guarded_io import current_context, guard_session
+    from azure_tenant_audit.guarded_io import guard_session
     from azure_tenant_audit.private_io import write_private_text
 
     validate_answer(answer)
     with guard_session():
-        root = Path(os.path.abspath(os.path.expanduser(run_dir)))
-        current_context().bind_run(root)
-        if ANSWER_PATH in (listed_artifact_paths(root) or ()):
-            raise LocalAnswerError("the local answer is already sealed in this bundle; use a fresh run copy")
-        if (root / ANSWER_PATH).is_symlink():
-            raise LocalAnswerError("local_answer.json must not be a symbolic link")
-        return write_private_text(root / ANSWER_PATH, json.dumps(answer, indent=2, ensure_ascii=True,
-                                                                 allow_nan=False) + "\n")
+        return write_private_text(_answer_place(run_dir), json.dumps(answer, indent=2, ensure_ascii=True,
+                                                                      allow_nan=False) + "\n")
 
 
 def _validate_stored_answer(payload: Mapping[str, Any]) -> bool:
@@ -1065,10 +1169,18 @@ def explain_run(run_dir: str | Path, model: str = DEFAULT_MODEL, *, notice: Noti
                 backend_factory: Callable[[Path], Backend] | None = None) -> dict[str, Any]:
     """Answer a finished run with the chosen model and write the answer into it. The run must hold its rule
     assessment (``auditex assess``); DigestError otherwise. Model problems give the fixed text answer, never an
-    error."""
+    error. A place that cannot take the answer is refused before the model is fetched or run; a write that still fails
+    is AnswerNotSavedError, which carries the answer."""
+    from azure_tenant_audit.guarded_io import guard_session
+
     from .answer_digest import build_digest
 
     digest = build_digest(run_dir)
+    with guard_session():
+        _answer_place(run_dir)
     answer = explain_digest(digest, model, notice=notice, progress=progress, backend_factory=backend_factory)
-    write_answer(run_dir, answer)
+    try:
+        write_answer(run_dir, answer)
+    except (LocalAnswerError, OSError) as exc:
+        raise AnswerNotSavedError(answer, exc) from None
     return answer

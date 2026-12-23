@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from azure_tenant_audit import endpoint_posture as ep
-from azure_tenant_audit.secret_hygiene import SENSITIVE_KEY_RE
+from azure_tenant_audit.output_redaction import _secret_key
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
 
@@ -157,7 +157,7 @@ def test_compliance_settings_keep_the_ones_that_matter_and_leave_absent_ones_unk
 
 def test_compliance_setting_names_are_not_redacted_by_the_bundle() -> None:
     settings = ep.compliance_settings({})
-    assert not [key for key in settings if SENSITIVE_KEY_RE.search(key)]
+    assert not [key for key in settings if _secret_key(key)]
 
 
 def test_assignment_summary_tells_all_devices_all_users_groups_and_exclusions_apart() -> None:

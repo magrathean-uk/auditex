@@ -12,7 +12,6 @@ from azure_tenant_audit.auth_runtime import SENSITIVE_CLI_ARGS, scrub_command_li
 from azure_tenant_audit.secret_hygiene import (
     SENSITIVE_ARG_FLAGS,
     collect_sensitive_argv_values,
-    deep_sanitize,
     file_mode,
     redact_argv,
     redact_command_string,
@@ -112,17 +111,32 @@ def test_token_freshness_and_validation_blocks_expired_token() -> None:
     assert "token_expired" in validation["blockers"]
 
 
-def test_deep_sanitize_redacts_sensitive_keys_and_values() -> None:
-    payload = {
-        "token": "eyJabc.def.ghi",
-        "nested": {"client_secret": "abc", "safe": "ok"},
-        "token_claims": {"tenant_id": "t", "raw_claims": {"password": "bad"}},
-    }
-    sanitized = deep_sanitize(payload)
-    assert sanitized["token"] == "***redacted***"
-    assert sanitized["nested"]["client_secret"] == "***redacted***"
-    assert sanitized["nested"]["safe"] == "ok"
-    assert "raw_claims" not in str(sanitized["token_claims"])
+def test_a_new_one_hour_token_is_fresh_and_one_about_to_expire_is_stale() -> None:
+    now = datetime(2026, 5, 6, tzinfo=UTC)
+
+    def status(seconds: int) -> str:
+        expires = (now + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return token_freshness({"expires_at_utc": expires}, now=now)["status"]
+
+    assert [status(seconds) for seconds in (3599, 301, 300, 1, 0)] == ["fresh", "fresh", "stale", "stale", "expired"]
+
+
+@pytest.mark.parametrize(("header", "expected"), [
+    ("Authorization: Basic c3ludGg6Y2FuYXJ5", "Authorization: ***redacted***"),
+    ("Authorization: Negotiate YIIcanary/+==\nnext line", "Authorization: ***redacted***\nnext line"),
+    ("authorization=Constructed-Scheme canary, status=401", "authorization=***redacted***, status=401"),
+    ('Authorization: Digest username="a canary", realm="x", response="canary" sent', "Authorization: ***redacted*** sent"),
+    ("Authorization: Bearer canary", "Authorization: ***redacted***"),
+    ("Authorization: canary", "Authorization: ***redacted***"),
+    ("password: canary stays", "password: ***redacted*** stays"),  # only this header has a scheme word
+])
+def test_both_redactors_mask_an_authorization_header_whole(header: str, expected: str) -> None:
+    from azure_tenant_audit.output_redaction import PROFILE_SHAREABLE
+    from azure_tenant_audit.output_redaction import redact_output as redact_shareable
+
+    assert redact_text(header) == expected
+    assert redact_text(expected) == expected
+    assert redact_shareable(header, profile=PROFILE_SHAREABLE) == expected
 
 
 def test_secure_write_json_sets_posix_private_file_mode(tmp_path) -> None:

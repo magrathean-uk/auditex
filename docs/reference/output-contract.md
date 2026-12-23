@@ -1584,7 +1584,7 @@ named post-finalisation output: it is not hashed, the integrity check reports it
 the hash manifest cannot be replaced and a symbolic link is refused. `CONTRACT_VERSION` is unchanged.
 
 It holds `run_id`, `generated_at`, the digest and frame versions it was made with (`answer-digest-v2`,
-`answer-frames-v1`), `status` (`model`, or `fixed_text` when no model ran), `reason` (null, `runtime_missing`,
+`answer-frames-v2`), `status` (`model`, or `fixed_text` when no model ran), `reason` (null, `runtime_missing`,
 `runtime_version`, `download_failed`, `model_unverified` or `model_failed`), `model` (the choice and the pinned
 repository, revision, file, size, SHA-256 and the publisher's licence, or null; an answer saved without the licence is
 refused as made by another Auditex version and is made again), `runtime` (`llama-cpp-python` and its version, or null), the
@@ -1595,6 +1595,12 @@ counts by verdict, `fixed_text_items`, the run `summary`, one entry per item of 
 - The value rules decide every verdict and the order: wrong first and the most severe first, then right, then the
   checks the run could not assess and those that do not apply. The model only selects sentence ids from each item's
   bank and value references; Auditex renders every word and every value, quoted.
+- Some facts are shown whatever the model selected. Each item shows its severity and the rule's reason when they are
+  shipped catalogue text. A remediation step, or the sentence that announces the steps, brings every step of that
+  item. The run `summary.text` opens with the counts by verdict and the number of checks and, when there are any, the
+  number that could not be assessed. `selection` holds only what the model chose.
+- An answer made with an earlier frame version stays valid for bundle validation, but readers refuse it as made by
+  another Auditex version; `auditex explain` makes it again.
 - A selection that fails the answer checks, or an item the model did not answer, shows the item's fixed text and is
   counted in `fixed_text_items`; the printed answer states that count.
 - Every item of the digest appears once, in the rules' order, whatever the model selected; no model output
@@ -1603,6 +1609,9 @@ counts by verdict, `fixed_text_items`, the run `summary`, one entry per item of 
   `model_assessment.json`, check every stored selection again, recompute every fixed text, the counts and the printed
   text, and show the answer only when all of it matches; otherwise the report leaves the section out and the MCP tool
   returns `status: unavailable` with the reason.
+- `auditex explain` refuses a run that cannot take the answer (a sealed copy, a symbolic link or a folder that cannot
+  be written) before it downloads or runs a model. When the final write still fails, it prints the finished answer,
+  says that it was not saved and exits with 2.
 - The report holds a `local_answer` section (JSON, Markdown and HTML; CSV, SARIF and OSCAL leave it out) when the run
   holds an answer that checks.
 - Google Workspace runs are answered too. The assessment is admitted only when its `run_id` is the run's and its
@@ -1614,7 +1623,7 @@ counts by verdict, `fixed_text_items`, the run `summary`, one entry per item of 
   `digest_version` stays `answer-digest-v2`. For a Google digest the reason-text allow-list, the requirement sentences
   and the check count come from the GWS catalogue (each policy's kind cell reason texts plus the shared reasons; 138
   checks), the criticalities `SHALL` and `SHOULD` read as `Shall` and `Should`, and the prompts name a Google
-  Workspace tenant. A partial assessment prints "Partial: the rules assessed N of the 138 SCuBA Google Workspace
+  Workspace tenant. A partial assessment prints "Partial: this answer covers N of the 138 SCuBA Google Workspace
   checks in the shipped catalogue; the other M are not in this answer." (Microsoft 365: "... SCuBA checks ...").
 
 The runtime is the optional extra `local-answer` (`llama-cpp-python` 0.3.38; PyPI ships it as source, so pip builds
@@ -1623,8 +1632,9 @@ what to install. Models (`--model eurollm`, the default, `qwen`, `mistral`, `gem
 file, size and SHA-256 in `src/auditex/local_answer.py`. The first use downloads the chosen file from its publisher's
 hub at the pinned revision into the user cache (`AUDITEX_MODEL_DIR` overrides the place), resuming an interrupted
 download (a partial file that already holds every byte is checked and used without a request; one the hub refuses to
-resume is deleted, so the next run downloads it afresh), and checks its size and SHA-256 before the file is used; every
-later load checks the SHA-256 again and needs no network. That download is the only network call: nothing about the run
+resume is deleted, so the next run downloads it afresh), and checks the size and SHA-256 of the file on disk before the
+file is used; a second process that needs the same file waits for the first (`<file>.lock` beside it). Every later
+load checks the SHA-256 again and needs no network. That download is the only network call: nothing about the run
 or the tenant is sent, and there is no telemetry. A failed download, a file that does not verify or a model that stops
 early gives the fixed text for the affected items; the audit is never lost and the run's exit status never changes.
 
@@ -2557,7 +2567,7 @@ tenant on it fails the baseline.
 
 **Reports.** A Google assessment's rows reach reports and customer packs as M365 rows do, through `policy_explanations`
 (see "Explainer"). The Markdown and HTML section is titled "CISA SCuBA Google Workspace (ScubaGoggles v1.1.0)"; an
-assessment of part of the catalogue adds "Partial: the rules assessed N of the 138 SCuBA Google Workspace checks in
+assessment of part of the catalogue adds "Partial: this report covers N of the 138 SCuBA Google Workspace checks in
 the shipped catalogue; the other M are not in this report." The heading is chosen from the validated baseline before
 redaction and is not part of the JSON report, so the JSON row contract and the Microsoft 365 output are unchanged. An
 assessed policy without an explanation is listed with its verdict and reason, as for Microsoft 365. The

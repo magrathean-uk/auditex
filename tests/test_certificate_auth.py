@@ -10,6 +10,8 @@ import json
 import logging
 import os
 import pickle
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -147,6 +149,15 @@ def test_password_environment_variable_is_consumed_once(certificate_material, mo
     assert PASSWORD_ENV not in os.environ
 
 
+def test_loads_a_pem_file_with_the_header_lines_openssl_writes(certificate_material, tmp_path):
+    path = tmp_path / "converted.pem"
+    header = b"Bag Attributes\n    localKeyID: 01 02 \nsubject=CN = constructed\n\n"
+    path.write_bytes(header + certificate_material.pem_encrypted.read_bytes())
+    path.chmod(0o600)
+    loaded = credential(certificate_material, path, password_file=certificate_material.password_file)
+    assert loaded.thumbprint == certificate_material.thumbprint
+
+
 @pytest.mark.parametrize("source", ["pem_encrypted", "pfx"])
 def test_password_file(certificate_material, source):
     loaded = credential(certificate_material, getattr(certificate_material, source),
@@ -176,6 +187,23 @@ def test_refuses_key_readable_by_others(certificate_material, tmp_path, mode):
     path.chmod(mode)
     error = _refused("certificate_file_refused", lambda: credential(certificate_material, path))
     assert str(path) not in str(error)
+
+
+def test_refuses_a_key_or_password_file_that_an_access_list_shares(certificate_material, monkeypatch):
+    monkeypatch.setattr("azure_tenant_audit.certificate_auth._acl_grants_access", lambda descriptor: True)
+    _refused("certificate_file_refused", lambda: credential(certificate_material))
+    _refused("certificate_password_unavailable",
+             lambda: credential(certificate_material, certificate_material.pem_encrypted,
+                                password_file=certificate_material.password_file))
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access control lists")
+def test_refuses_a_mode_600_key_with_a_macos_allow_entry(certificate_material, tmp_path):
+    path = _private_copy(certificate_material.pem, tmp_path / "acl.pem")
+    subprocess.run(["chmod", "+a", "everyone deny delete", str(path)], check=True)
+    assert credential(certificate_material, path).thumbprint == certificate_material.thumbprint
+    subprocess.run(["chmod", "+a", "everyone allow read", str(path)], check=True)
+    _refused("certificate_file_refused", lambda: credential(certificate_material, path))
 
 
 def test_refuses_directory_fifo_symlink_missing_and_oversized_key(certificate_material, tmp_path):
