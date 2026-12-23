@@ -20,6 +20,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 # Re-use the bundle prep from C1.
 from test_finalize_idempotent import _prepare_bundle_for_finalize
 
@@ -174,3 +176,45 @@ def test_clean_bundle_validation_remains_valid(tmp_path: Path) -> None:
     run_dir = _bundle(tmp_path)
     report = build_validation_report(run_dir=run_dir)
     assert report["valid"] is True, report["issues"]
+
+
+# ----- (d) an evidence file that was cut short -----
+
+
+def _evidence_files(run_dir: Path) -> dict[str, Path]:
+    _ensure_finding(run_dir, lambda finding: None)
+    manifest_path = run_dir / "run-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest.update(findings_path="findings/findings.json", coverage_path="coverage.json")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    (run_dir / "coverage.json").write_text("[{}]", encoding="utf-8")
+    (run_dir / "ai_safe").mkdir(exist_ok=True)
+    (run_dir / "ai_safe" / "extra.json").write_text('{"kind": "extra"}', encoding="utf-8")
+    (run_dir / "normalized" / "extra.json").write_text('{"kind": "extra", "records": []}', encoding="utf-8")
+    return {name: run_dir / name for name in
+            ("findings/findings.json", "coverage.json", "ai_safe/extra.json", "normalized/extra.json")}
+
+
+@pytest.mark.parametrize("content", ["cut short", "nested too deeply"])
+@pytest.mark.parametrize("name", ["findings/findings.json", "coverage.json", "ai_safe/extra.json", "normalized/extra.json"])
+def test_validation_flags_an_evidence_file_that_is_not_json(tmp_path: Path, name: str, content: str) -> None:
+    run_dir = _bundle(tmp_path)
+    path = _evidence_files(run_dir)[name]
+    before = build_validation_report(run_dir=run_dir)["issues"]
+    path.write_text(path.read_text(encoding="utf-8")[:-1] if content == "cut short" else "[" * 100_000, encoding="utf-8")
+
+    report = build_validation_report(run_dir=run_dir)
+
+    issue = {"code": "invalid_json_artifact", "severity": "error", "path": name}
+    assert issue in report["issues"] and issue not in before
+    assert report["valid"] is False
+
+
+@pytest.mark.parametrize(("name", "field"), [("findings/findings.json", "findings_path"), ("coverage.json", "coverage_path")])
+def test_validation_flags_a_declared_evidence_file_that_is_missing(tmp_path: Path, name: str, field: str) -> None:
+    run_dir = _bundle(tmp_path)
+    _evidence_files(run_dir)[name].unlink()
+
+    issues = build_validation_report(run_dir=run_dir)["issues"]
+
+    assert {"code": "missing_manifest_artifact", "severity": "error", "path": name, "details": field} in issues

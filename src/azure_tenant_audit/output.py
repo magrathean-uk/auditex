@@ -34,6 +34,7 @@ from .guarded_io import (
     RunFolderLock,
     UnsafeRunFileError,
     lock_run_folder,
+    output_refusal,
     settle_operator_pairs,
 )
 from .partner_domains import (
@@ -66,6 +67,8 @@ RUN_MANIFEST_SCHEMA_VERSION = "2026-04-21"
 SUMMARY_SCHEMA_VERSION = "2026-04-21"
 
 
+# The items a collector had finished when its session was stopped: ``checkpoints/<collector>-progress.jsonl``.
+_PROGRESS_SUFFIX = "-progress.jsonl"
 BUNDLE_DIR_MODE = 0o700
 BUNDLE_FILE_MODE = 0o600
 
@@ -438,7 +441,12 @@ class AuditWriter:
                 tenant_name = recorded_tenant
             self._remove_post_finalization_outputs()
         self._checkpoint_state: dict[str, dict[str, Any]] = self._load_checkpoint_state()
-        resumed = run_dir is not None and (isinstance(existing_manifest, dict) or bool(self._checkpoint_state["collectors"]))
+        self._progress_started = [
+            min(row["ts_utc"] for row in rows.values()) for path in self._progress_paths()
+            if (rows := self.load_collector_progress(path.name.removesuffix(_PROGRESS_SUFFIX)))
+        ]
+        resumed = run_dir is not None and (
+            isinstance(existing_manifest, dict) or bool(self._checkpoint_state["collectors"] or self._progress_started))
         if resumed:
             created_utc = self._recorded_creation(existing_manifest) or created_utc
         self.coverage_index_path = self.index_dir / "coverage.jsonl"
@@ -530,11 +538,11 @@ class AuditWriter:
     def _recorded_creation(self, manifest: Any) -> str | None:
         """When a resumed run was created: its evidence is that old, whatever day it is resumed on.
 
-        The earliest of the manifest's date and the collector checkpoints counts. An interrupted run may have no
-        manifest, and an earlier version wrote the date of the resume into it.
+        The earliest of the manifest's date, the collector checkpoints and the kept items of a collector counts. An
+        interrupted run may have no manifest, and an earlier version wrote the date of the resume into it.
         """
         recorded = manifest.get("created_utc") if isinstance(manifest, dict) else None
-        stamps = [recorded, *(state.get(key) for state in self._checkpoint_state["collectors"].values()
+        stamps = [recorded, *self._progress_started, *(state.get(key) for state in self._checkpoint_state["collectors"].values()
                               for key in ("ts_utc", "collected_at"))]
         dated = [(time, stamp) for stamp in stamps if (time := _instant(stamp)) is not None]
         if dated:
@@ -573,8 +581,8 @@ class AuditWriter:
                     os.close(parent)
             except FileExistsError:
                 raise RunOutputExistsError() from None
-            except OSError:
-                raise UnsafeRunFileError("output-dir") from None
+            except OSError as error:
+                raise output_refusal(error, "output-dir") from None
 
     def _mkdir_private(self, path: Path) -> None:
         """Create and tighten owned run directories through admitted, no-follow descriptors."""
@@ -613,7 +621,7 @@ class AuditWriter:
             return json.loads(data.decode("utf-8"))
         except UnsafeRunFileError:
             raise
-        except (OSError, json.JSONDecodeError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return None
 
     def valid_text(self, value: Any, *, escape: bool = False) -> Any:
@@ -690,7 +698,7 @@ class AuditWriter:
         for line in lines:
             try:
                 row = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(row, dict):
                 rows.append(row)
@@ -927,7 +935,7 @@ class AuditWriter:
             return self._normalize_checkpoint_payload(payload)
         except UnsafeRunFileError:
             raise
-        except (OSError, json.JSONDecodeError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return {"collectors": {}, "operations": {}}
 
     def load_checkpoint_state(self) -> dict[str, dict[str, Any]]:
@@ -938,6 +946,46 @@ class AuditWriter:
 
     def load_operation_checkpoint_state(self) -> dict[str, dict[str, Any]]:
         return dict(self._checkpoint_state.get("operations", {}))
+
+    def _progress_paths(self, collector: str = "*") -> list[Path]:
+        return sorted(self.checkpoints_dir.glob(f"{collector}{_PROGRESS_SUFFIX}"))
+
+    def load_collector_progress(self, collector: str) -> dict[str, dict[str, Any]]:
+        """The items an interrupted session of ``collector`` finished: ``{key: row}``, the newest row of a key.
+
+        A line that was cut off when the session stopped is no JSON object, so its item is read again.
+        """
+        from .run_files import read_run_file
+
+        path = self.checkpoints_dir / f"{collector}{_PROGRESS_SUFFIX}"
+        try:
+            data = read_run_file(self.run_dir, path.relative_to(self.run_dir), max_bytes=None)
+        except FileNotFoundError:
+            return {}
+        stored: dict[str, dict[str, Any]] = {}
+        for line in data.splitlines():
+            try:
+                row = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if (isinstance(row, dict) and isinstance(row.get("key"), str) and _instant(row.get("ts_utc")) is not None
+                    and isinstance(row.get("result"), dict)):
+                stored[row["key"]] = row
+        return stored
+
+    def append_collector_progress(self, collector: str, key: str, basis: str, result: dict[str, Any]) -> None:
+        """Store one finished item of ``collector`` in the run folder at once."""
+        row = {"key": key, "basis": basis, "ts_utc": _now_iso(), "result": minimise_user_text(result)}
+        with _open_private(self.checkpoints_dir / f"{collector}{_PROGRESS_SUFFIX}", "a") as handle:
+            # The line break comes first, so that a line an earlier session did not finish never swallows this one.
+            handle.write("\n" + json.dumps(row, default=str))
+
+    def clear_collector_progress(self, collector: str = "*") -> None:
+        """Remove the stored items of ``collector``, or of every collector: a finished run never holds them."""
+        from .guarded_io import remove_guarded_output
+
+        for path in self._progress_paths(collector):
+            remove_guarded_output(path)
 
     def write_export_checkpoint(
         self,

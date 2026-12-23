@@ -28,7 +28,7 @@ def _load_json(run_dir: Path, relative: str) -> dict[str, Any]:
         payload = json.loads(read_run_file(run_dir, relative).decode("utf-8"))
     except UnsafeRunFileError:
         raise
-    except (json.JSONDecodeError, OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -43,7 +43,7 @@ def _load_findings(run_dir: Path) -> list[dict[str, Any]]:
         return []
     except UnsafeRunFileError:
         raise
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         raise MalformedRunEvidence(run_dir, relative) from None
     rows = payload.get("findings", []) if isinstance(payload, dict) else None
     if not isinstance(rows, list):
@@ -310,7 +310,7 @@ def _load_records(run_dir: Path, path: Path) -> tuple[str, list[dict[str, Any]]]
     data = read_run_file(run_dir, relative)
     try:
         payload = json.loads(data.decode("utf-8"))
-    except ValueError:
+    except (ValueError, RecursionError):
         raise MalformedRunEvidence(run_dir, relative.as_posix()) from None
     if not isinstance(payload, dict):
         raise MalformedRunEvidence(run_dir, relative.as_posix())
@@ -623,7 +623,13 @@ def _same_tenant(left_info: dict[str, Any], right_info: dict[str, Any]) -> bool:
     return bool(left_info.get("tenant_name")) and left_info.get("tenant_name") == right_info.get("tenant_name")
 
 
-def diff_run_directories(run_a: str | Path, run_b: str | Path, *, classic: bool = False) -> dict[str, Any]:
+def diff_run_directories(
+    run_a: str | Path, run_b: str | Path, *, classic: bool = False, finding_drift: bool = True,
+) -> dict[str, Any]:
+    """Compare the normalized records of two runs, and their findings unless ``finding_drift`` is false.
+
+    ``auditex compare`` turns it off, because it judges the findings itself with more checks.
+    """
     left = Path(run_a)
     right = Path(run_b)
     left_files, left_records = _records_for_run(left)
@@ -748,7 +754,7 @@ def diff_run_directories(run_a: str | Path, run_b: str | Path, *, classic: bool 
             "suppressed_reason_counts": dict(sorted(suppressed_reason_counts.items())),
             "suppressed_path_counts": dict(sorted(suppressed_path_counts.items())),
         },
-        "drift_summary": _posture_drift_summary(left, right),
+        "drift_summary": _posture_drift_summary(left, right) if finding_drift else {},
         "changes": changes,
         "citations": citations,
         "citation_summary": build_citation_summary(citations),

@@ -198,7 +198,7 @@ def _read_json(path: Path, default: Any) -> Any:
         return json.loads(read_guarded_bytes(path, field="evidence").decode("utf-8"))
     except UnsafeRunFileError:
         raise
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+    except (OSError, ValueError, RecursionError):
         return default
 
 

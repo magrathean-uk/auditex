@@ -112,6 +112,8 @@ auditex run \
   --out outputs/live
 ```
 
+If the run is stopped, repeat the command with `--resume-from <run-folder>`. A resume works per collector: finished collectors are kept, and one that was still running starts again. The mailbox sweep (`mailbox_forwarding`) is the exception: it continues with the mailboxes it had not read in full.
+
 `auditex guided-run --flow app-audit` asks for the same values step by step. It checks the local tools the run
 needs (PowerShell 7 and `ExchangeOnlineManagement` only when `exchange_policy` or `targeted_users_coverage` is
 selected) and installs missing ones

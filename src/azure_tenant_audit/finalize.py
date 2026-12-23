@@ -16,7 +16,7 @@ from .bundle_integrity import BUNDLE_HASHES_PATH, build_bundle_hash_manifest
 from .citations import build_citation_summary, dedupe_citations
 from .contracts import CONTRACT_VERSION
 from .data_handling import build_data_handling_summary
-from .evidence_db import build_run_evidence_index
+from .evidence_db import build_run_evidence_index, refresh_run_index_metadata
 from .evidence_refs import seal_findings
 from .output import AuditWriter
 from .output_redaction import PseudonymKeyError, ensure_pseudonym_key
@@ -312,6 +312,11 @@ def finalize_bundle_contract(
     for relative in ("index/evidence.sqlite", "ai_context.json", "validation.json", BUNDLE_HASHES_PATH):
         writer.record_artifact(writer.run_dir / relative)
 
+    # Items of a collector that was interrupted and not run again are no evidence of this run.
+    clear_progress = getattr(writer, "clear_collector_progress", None)
+    if clear_progress is not None:
+        clear_progress()
+
     writer.write_bundle({**metadata, "_suppress_completion_log": True})
     fresh_index_proof: list = []
     evidence_db_path = build_run_evidence_index(writer.run_dir, _proof_out=fresh_index_proof)
@@ -348,11 +353,10 @@ def finalize_bundle_contract(
     _apply_audit_plan_to_report_pack(writer, audit_plan)
     _apply_report_pack_citations(writer, metadata)
 
-    # Rebuild the evidence DB once the final manifest (with contract_status /
-    # contract_issue_count) is on disk so run_meta carries the final values.
-    # build_run_evidence_index is idempotent (DROP TABLE / CREATE TABLE on each
-    # call) so this second pass is safe and keeps re-finalise byte-stable.
-    build_run_evidence_index(writer.run_dir)
+    # The final manifest (with contract_status / contract_issue_count) is on
+    # disk now, so run_meta takes its values. The normalized sections have not
+    # changed since the index was built, so their rows stay as they are.
+    refresh_run_index_metadata(writer.run_dir, fresh_index_proof[0])
     # The run's private pseudonym key, after every digested artefact and before the hash manifest names it under
     # ``excluded``. A re-finalised or resumed run keeps its key. Storage without locking seals the run keyless.
     try:

@@ -599,6 +599,30 @@ def test_pack_is_written_without_hard_links_and_preserves_a_racing_file(
     assert target.read_bytes() == b"operator's handoff draft\n"
 
 
+def test_a_copy_that_fails_without_hard_links_leaves_no_cut_off_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import azure_tenant_audit.private_io as private_io
+    from azure_tenant_audit.guarded_io import OutputStorageError
+
+    def unsupported_link(*args: Any, **kwargs: Any) -> None:
+        raise OSError(errno.EPERM, "hard links unavailable")
+
+    write_all, writes = private_io._write_all, []
+
+    def full_on_the_copy(fd: int, data: bytes) -> None:
+        writes.append(fd)
+        if len(writes) == 2:
+            write_all(fd, data[:4])
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write_all(fd, data)
+
+    monkeypatch.setattr(private_io.os, "link", unsupported_link)
+    monkeypatch.setattr(private_io, "_write_all", full_on_the_copy)
+    with pytest.raises(OutputStorageError, match="Refusing output: the disk is full"):
+        private_io.write_private_bytes(tmp_path / "handoff.md", b"the whole handoff", no_clobber=True)
+
+    assert len(writes) == 2 and list(tmp_path.iterdir()) == []
+
+
 def test_a_rebuild_removes_a_listed_source_artifact_the_new_pack_no_longer_has(bundle: Path, tmp_path: Path) -> None:
     pack = _write_pack(bundle, tmp_path)
     old = pack / "source-artifacts" / "retired.json"
