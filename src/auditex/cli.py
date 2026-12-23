@@ -1531,8 +1531,9 @@ def main(argv: list[str] | None = None) -> int:
         args = parse_guarded(parser, argv[1:])
         if args.notify_command != "send":
             return 2
-        print(json.dumps(send_notification(run_dir=args.run_dir, sink=args.sink, dry_run=not args.execute), indent=2))
-        return 0
+        result = send_notification(run_dir=args.run_dir, sink=args.sink, dry_run=not args.execute)
+        print(json.dumps(result, indent=2))
+        return 0 if not args.execute or result["status"] in {"sent", "commented", "deduped"} else 1
     if argv[0] == "auth":
         print(AUTH_REMOVED_MESSAGE, file=sys.stderr)
         return 2

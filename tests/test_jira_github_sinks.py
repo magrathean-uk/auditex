@@ -449,3 +449,83 @@ def test_review_r161_github_dedup_searches_open_issues_only(run_dir: Path, monke
     captured, notify_module = _created_after_search(monkeypatch, 200)
     notify_module.send_notification(run_dir=str(run_dir), sink="github", dry_run=False)
     assert "is:open" in captured["get_calls"][0]["params"]["q"]
+
+
+@pytest.mark.parametrize(("sink", "existing"), [("jira", False), ("github", False), ("github", True)])
+def test_a_reply_that_names_no_ticket_is_not_reported_as_sent(
+    run_dir: Path, monkeypatch: pytest.MonkeyPatch, sink: str, existing: bool
+) -> None:
+    """A gateway or a sign-in page can answer 200 without anything being created."""
+    import auditex.notify as notify_module
+
+    _jira_env(monkeypatch)
+    _github_env(monkeypatch)
+
+    class _Page:
+        status_code = 200
+        text = "<html>Sign in</html>"
+
+        def json(self) -> dict[str, Any]:
+            raise ValueError("not JSON")
+
+    items = [{"number": 7, "html_url": "https://github.com/x/y/issues/7"}] if existing else []
+    monkeypatch.setattr(notify_module.requests, "get", lambda *_a, **_k: _FakeGithubSearchResponse(items=items))
+    monkeypatch.setattr(notify_module.requests, "post", lambda *_a, **_k: _Page())
+    result = notify_module.send_notification(run_dir=str(run_dir), sink=sink, dry_run=False)
+    assert result["status"] == "failed" and result["http_status"] == 200
+    assert "does not name" in result["reason"]
+
+
+def _long_payload(rows: int, **extra: Any) -> dict[str, Any]:
+    text = "Synthetic impact and remediation text for one open finding. " * 9
+    plan = [{"id": f"finding-{index}", "title": f"Finding {index}", "impact": text} for index in range(rows)]
+    return {"tenant_name": "acme", "overall_status": "partial", "finding_count": rows, "open_count": rows,
+            "blocker_count": 0, "coverage_gap_count": 0, "coverage_gaps": [], "action_plan": plan, **extra}
+
+
+def _ticket_text(monkeypatch: pytest.MonkeyPatch, sink: str, payload: dict[str, Any]) -> tuple[str, str | None, int]:
+    """The summary, the embedded JSON and the length of the ticket text a sink posts."""
+    import auditex.notify as notify_module
+
+    _jira_env(monkeypatch)
+    _github_env(monkeypatch)
+    sent: list[dict[str, Any]] = []
+
+    class _Created:
+        status_code = 201
+        text = "{}"
+
+        def json(self) -> dict[str, Any]:
+            return {"key": "AUDIT-1", "number": 1}
+
+    monkeypatch.setattr(notify_module.requests, "get", lambda *_a, **_k: _FakeGithubSearchResponse(items=[]))
+    monkeypatch.setattr(notify_module.requests, "post", lambda _url, json=None, **_k: sent.append(json) or _Created())
+    if sink == "github":
+        assert notify_module._send_github(payload)["status"] == "sent"
+        text = sent[0]["body"]
+        summary, _, rest = text.partition("\n\n```json\n")
+        return summary, rest.removesuffix("\n```") or None, len(text)
+    assert notify_module._send_jira(payload)["status"] == "sent"
+    blocks = [block["content"][0]["text"] for block in sent[0]["fields"]["description"]["content"]]
+    return blocks[0], blocks[1] if len(blocks) > 1 else None, sum(map(len, blocks))
+
+
+@pytest.mark.parametrize(("sink", "limit"), [("jira", 32_767), ("github", 65_536)])
+def test_a_long_action_plan_is_cut_to_what_a_ticket_holds_and_says_so(
+    monkeypatch: pytest.MonkeyPatch, sink: str, limit: int
+) -> None:
+    import json
+
+    summary, whole, _ = _ticket_text(monkeypatch, sink, _long_payload(3))
+    assert whole is not None and len(json.loads(whole)["action_plan"]) == 3 and "holds" not in summary
+
+    summary, cut, length = _ticket_text(monkeypatch, sink, _long_payload(150))
+    assert cut is not None and limit * 0.8 < length <= limit
+    kept = json.loads(cut)
+    assert kept["action_plan"][0]["id"] == "finding-0"
+    assert len(kept["action_plan"]) + kept["action_plan_rows_left_out"] == 150
+    assert f"holds {len(kept['action_plan'])} of 150 action-plan rows" in summary
+
+    gaps = [{"message": "x" * 5_000} for _ in range(30)]
+    summary, nothing, length = _ticket_text(monkeypatch, sink, _long_payload(5, coverage_gaps=gaps, coverage_gap_count=30))
+    assert nothing is None and "payload is left out" in summary and length <= limit

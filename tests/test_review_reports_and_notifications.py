@@ -159,7 +159,7 @@ class _Reply:
         self.status_code = status_code
 
     def json(self) -> dict[str, Any]:
-        return {}
+        return {"key": "SEC-1", "number": 7}
 
 
 SINK_ENV = {
@@ -208,8 +208,18 @@ def test_the_validation_file_alone_marks_a_run_as_invalid(tmp_path: Path) -> Non
     run = _run(tmp_path / "run")
     _json(run / "validation.json", {"valid": True})
     assert notify._build_payload(run)["overall_status"] == "ok"
-    _json(run / "validation.json", {"valid": False, "issue_count": 1})
-    assert notify._build_payload(run)["overall_status"] == "invalid"
+    _json(run / "validation.json", {"valid": False, "issue_count": 3})
+    payload = notify._build_payload(run)
+    assert payload["overall_status"] == "invalid"
+    assert (payload["contract_status"], payload["contract_issue_count"]) == ("invalid", 3)
+
+
+def test_the_payload_carries_the_contract_result_of_the_manifest(tmp_path: Path) -> None:
+    for status, issues in (("valid", 0), ("invalid", 2)):
+        run = _run(tmp_path / status, contract_status=status, contract_issue_count=issues)
+        payload = notify.send_notification(run_dir=str(run), sink="teams", dry_run=True)["payload"]
+        assert (payload["contract_status"], payload["contract_issue_count"]) == (status, issues)
+    assert notify._build_payload(_run(tmp_path / "old"))["contract_status"] is None
 
 
 @pytest.mark.parametrize("sink", ["teams", "jira", "github"])
