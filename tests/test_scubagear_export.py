@@ -196,7 +196,7 @@ def test_real_scubaresults_group_lists_and_unreadable_baselines(tmp_path):
     assert unreadable_file["verdicts"]["counts"] == {}
     single = json.loads((FIXTURES / "mocktenant-testresults.json").read_text())[0]
     from auditex.scubagear_export import load_results
-    assert load_results(_save(tmp_path, single, "single-result.json")) == ([single], "testresults")
+    assert load_results(_save(tmp_path, single, "single-result.json"))[:2] == ([single], "testresults")
     repaired_results = RESULTS.read_text().replace('"Result": "Pass"', '"Result": ', 1)
     _, repaired_report, _ = _assess(tmp_path / "repaired-results", _save_text(tmp_path, repaired_results))
     assert repaired_report["verdicts"]["state"] == "unreadable_repaired"
@@ -630,6 +630,26 @@ def test_service_plan_budget_and_config_outcomes(tmp_path):
         assert rule_policy_section(projection, pid, "scuba_config")["M365Environment"] == "gcc"
 
 
+@pytest.mark.parametrize(("allowed", "expected"), [
+    (None, ("not_met", "violation_found")), (["partner.example"], ("met", "forwarders_all_allow_listed")),
+    (["other.example"], ("not_met", "violation_found")), ("partner.example", ("not_assessed", "data_unusable_allow_list"))])
+def test_a_configured_forwarding_allow_list_reaches_the_rule_only(tmp_path, allowed, expected):
+    from auditex.scubagear_export import record_verdict
+    policy_id = "MS.EXO.1.1v2"
+    raw = json.loads(PROVIDER.read_text())
+    raw["remote_domains"] = [{"DomainName": "partner.example", "AutoForwardEnabled": True}]
+    if allowed is not None:
+        raw["scuba_config"]["Exo"] = {policy_id: {"AllowedForwardingDomains": allowed}}
+    source = _save(tmp_path, raw, "forwarding.json")
+    result, sidecar, _ = _assess(tmp_path / "run", source, policies=[policy_id])
+    verdict = record_verdict(result["policies"][0])
+    assert (verdict["verdict"], verdict["reason_code"]) == expected
+    assert sidecar["configuration"]["forwarding_allow_list"] == ("default" if allowed is None else "configured")
+    assert "other.example" not in json.dumps([result, sidecar])
+    projection, _ = project_export(load_export(source), policy_catalogue()["policies"])
+    assert policy_section(projection, policy_id, "scuba_config") is None
+
+
 def test_export_names_the_rule_view_kept_for_a_withheld_section_in_its_written_assessment(tmp_path):
     # Bot review wave 2 (54): an export section withheld from the model after its rule view was kept says so, as the
     # run producer's report does; the written 2026-11-22 assessment carries it and validates.
@@ -831,6 +851,34 @@ def test_verdict_precedence_and_dropped_criticality(tmp_path):
     raw.pop("aad_successful_commands")
     absent_ledger, reasons, _ = build_baseline(rows, raw, kind="testresults")
     assert set(absent_ledger.values()) == {"not_assessed"} and set(reasons.values()) == {"ledger_unavailable"}
+
+
+def test_a_results_file_from_another_tenant_or_run_is_refused(tmp_path):
+    from auditex.scubagear_export import load_results, results_binding
+    raw = json.loads(PROVIDER.read_text())
+    results = json.loads(RESULTS.read_text())
+    run = results["MetaData"]["ReportUUID"]
+    other = "33333333-3333-4333-8333-333333333333"
+
+    def binding(export: dict, metadata: dict) -> str:
+        return results_binding(load_export(_save(tmp_path, {**raw, **export}, "export.json")), load_results(
+            _save(tmp_path, {**results, "MetaData": {**results["MetaData"], **metadata}}, "results.json")))
+
+    assert binding({"report_uuid": run}, {}) == "report"
+    assert binding({}, {}) == "tenant"
+    assert binding({}, {"TenantId": None}) == "not_bound"
+    for export, metadata in (({}, {"TenantId": other}), ({"report_uuid": run}, {"ReportUUID": other})):
+        with pytest.raises(ValueError, match="another tenant or run"):
+            binding(export, metadata)
+    with pytest.raises(ValueError, match="another tenant or run"):
+        assess_scubagear_export(PROVIDER, tmp_path / "refused", results_path=_save(
+            tmp_path, {**results, "MetaData": {**results["MetaData"], "TenantId": other}}, "other.json"))
+    assert not (tmp_path / "refused").exists()
+    _, bound, _ = _assess(tmp_path / "bound", results_path=RESULTS)
+    assert bound["verdicts"]["results_file"] == {"sha256": sha256(RESULTS.read_bytes()).hexdigest(), "binding": "tenant"}
+    tests = FIXTURES / "mocktenant-testresults.json"
+    _, unbound, _ = _assess(tmp_path / "unbound", results_path=tests)
+    assert unbound["verdicts"]["results_file"] == {"sha256": sha256(tests.read_bytes()).hexdigest(), "binding": "not_bound"}
 
 
 def test_scubaresults_other_labels_and_testresults_criticalities():

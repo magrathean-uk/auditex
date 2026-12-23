@@ -6,6 +6,7 @@ the file reading, the Auditex row validation and the report writing.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 MS_ID = re.compile(r"MS\.[A-Z]+\.\d+\.\d+v\d+", re.ASCII)
@@ -45,6 +46,12 @@ INVALID_ROW, INVALID_CODE = "invalid", "row_invalid"
 # A divergence entry's optional ``kind`` (plan D11, D12); an entry without one is ``intended``.
 DIVERGENCE_KINDS = ("intended", "upstream_bug", "not_expressible")
 DEFAULT_KIND = "intended"
+# An entry's optional ``condition``: the tenant state the difference comes from. The entry applies only where that state
+# was checked and found (``conditions.holds``, on a generated tenant); without a check it explains nothing.
+CONDITIONS = frozenset({
+    "inherited_under_off_top_unit", "clocks_differ", "break_glass_accounts_configured", "null_power_bi_denial_reason",
+    "tenant_id_not_canonical", "consent_settings_group_without_name",
+})
 
 CATEGORIES = (
     "disagreement",                 # both decided, opposite answers, not documented: needs a look
@@ -69,12 +76,12 @@ def _strings(value: Any, allowed: Any) -> bool:
 
 
 def validate_divergence_entries(entries: Any, sources: dict[str, Any]) -> None:
-    """Raise ValueError unless every entry is well formed: exact key set (``reason_codes`` and ``kind`` optional),
-    a known policy id, a ``D`` id of one to four digits, a cite that names a source and ends with the id."""
+    """Raise ValueError unless every entry is well formed: exact key set (``reason_codes``, ``kind`` and
+    ``condition`` optional), a known policy id, a ``D`` id of one to four digits, a cite that names a source and ends with the id."""
     if not isinstance(entries, list):
         raise ValueError("entries")
     for entry in entries:
-        ok = (isinstance(entry, dict) and _BASE_KEYS <= set(entry) <= _BASE_KEYS | {"reason_codes", "kind"}
+        ok = (isinstance(entry, dict) and _BASE_KEYS <= set(entry) <= _BASE_KEYS | {"reason_codes", "kind", "condition"}
               and isinstance(entry["policy_id"], str)
               and bool(MS_ID.fullmatch(entry["policy_id"]) or GWS_ID.fullmatch(entry["policy_id"]))
               and isinstance(entry["id"], str) and DIVERGENCE_ID.fullmatch(entry["id"]) is not None
@@ -85,6 +92,8 @@ def validate_divergence_entries(entries: Any, sources: dict[str, Any]) -> None:
               and ("reason_codes" not in entry
                    or _strings(entry["reason_codes"], lambda code: REASON_CODE.fullmatch(code) is not None))
               and ("kind" not in entry or entry["kind"] in DIVERGENCE_KINDS)
+              and ("condition" not in entry
+                   or isinstance(entry["condition"], str) and entry["condition"] in CONDITIONS)
               and ("error" not in entry["cisa"] or entry.get("kind") == ERROR_KIND))
         if not ok:
             raise ValueError("entry")
@@ -99,10 +108,13 @@ def divergence_kinds(entries: list[dict[str, Any]]) -> dict[str, str]:
 
 
 def matching_divergences(entries: list[dict[str, Any]], policy_id: str, cisa: str, auditex: str,
-                         reason_code: str) -> list[str]:
+                         reason_code: str, holds: Callable[[str, str], bool] | None = None) -> list[str]:
+    """The D ids whose entry covers this judgement. ``holds(condition, policy_id)`` says whether a tenant state exists
+    in the judged tenant; without it an entry that names a condition never matches."""
     found = {entry["id"] for entry in entries
              if entry["policy_id"] == policy_id and cisa in entry["cisa"] and auditex in entry["auditex"]
-             and ("reason_codes" not in entry or reason_code in entry["reason_codes"])}
+             and ("reason_codes" not in entry or reason_code in entry["reason_codes"])
+             and ("condition" not in entry or holds is not None and holds(entry["condition"], policy_id))}
     return sorted(found, key=lambda did: int(did[1:]))
 
 
@@ -126,9 +138,10 @@ def categorise(cisa: str, auditex: str, divergences: list[str], release_delta: b
 
 
 def classify(policy_id: str, cisa: str, auditex: str, reason_code: str, entries: list[dict[str, Any]],
-             deltas: tuple[dict[str, Any], ...] = ()) -> tuple[str, list[str]]:
+             deltas: tuple[dict[str, Any], ...] = (),
+             holds: Callable[[str, str], bool] | None = None) -> tuple[str, list[str]]:
     """The category of one judgement and the D ids it matches (only for ``documented_divergence``)."""
-    divergences = matching_divergences(entries, policy_id, cisa, auditex, reason_code)
+    divergences = matching_divergences(entries, policy_id, cisa, auditex, reason_code, holds)
     delta = any(item["policy_id"] == policy_id and cisa in item["cisa"] and auditex in item["auditex"]
                 for item in deltas)
     category = categorise(cisa, auditex, divergences, delta)

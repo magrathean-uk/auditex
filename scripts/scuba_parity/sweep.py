@@ -40,7 +40,7 @@ from synth_tenants.parity.pools import Pools, load_pools  # noqa: E402
 from synth_tenants.parity.shard import shard_range  # noqa: E402
 from synth_tenants.spec import ParitySpec  # noqa: E402
 
-from scuba_parity import compare  # noqa: E402
+from scuba_parity import compare, conditions  # noqa: E402
 from scuba_parity.cisa_class import cisa_class  # noqa: E402
 from scuba_parity.cluster import error_shape  # noqa: E402
 from scuba_parity.summary import DOCUMENTED, NOT_EXPRESSIBLE, add_cell, new_aggregate  # noqa: E402
@@ -222,9 +222,15 @@ def _kind_of(ids: list[str], kinds: dict[str, str]) -> str:
 
 
 def judge(model: TenantModel, backends: Backends, ours: Verdicts, theirs: dict[str, Theirs],
-          entries: list[dict[str, Any]], kinds: dict[str, str], aggregate: dict[str, Any]) -> list[dict[str, Any]]:
-    """Classify every policy of one tenant; counts go into ``aggregate`` and the rows to keep are returned."""
+          entries: list[dict[str, Any]], kinds: dict[str, str], aggregate: dict[str, Any],
+          export: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Classify every policy of one tenant; counts go into ``aggregate`` and the rows to keep are returned. A
+    divergence entry with a condition applies only when this tenant (its model or its ``export``) meets it."""
     rows = []
+
+    def holds(condition: str, policy_id: str) -> bool:
+        return conditions.holds(condition, policy_id, model.sections, export)
+
     for policy in backends.policies:
         mine = ours.get(policy) or {"verdict": "not_assessed", "reason_code": "no_answer"}
         their = theirs.get(policy) or Theirs(MISSING_LITERAL, "error", "-")
@@ -232,7 +238,8 @@ def judge(model: TenantModel, backends: Backends, ours: Verdicts, theirs: dict[s
         if their.klass == "manual":
             category, ids = "manual", []
         else:
-            category, ids = compare.classify(policy, their.klass, mine["verdict"], mine["reason_code"], entries)
+            category, ids = compare.classify(policy, their.klass, mine["verdict"], mine["reason_code"], entries,
+                                             holds=holds)
         counted = category
         if category == DOCUMENTED:
             counted = f"{DOCUMENTED}:{_kind_of(ids, kinds)}"
@@ -346,7 +353,7 @@ def run_indexes(spec: ParitySpec, indexes: Iterable[int], backends: Backends, *,
                         rows.append(_harness(backends.provider, model.seed, model.index, "upstream", result.error))
                     continue
                 aggregate["rendered"] += 1
-                rows.extend(judge(model, backends, ours, result, entries, kinds, aggregate))
+                rows.extend(judge(model, backends, ours, result, entries, kinds, aggregate, views.export))
                 if backends.other_path is not None and model.index % max(other_every, 1) == 0:
                     BUNDLE_ISSUES.clear()
                     try:
@@ -800,7 +807,8 @@ def real_backends(provider: str, spec: ParitySpec, *, opa: Path, scubagear: Path
                   scubagoggles: Path | None = None, goggles_venv: Path | None = None,
                   render: Callable[[TenantModel], Views] | None = None) -> Backends:
     from scuba_parity import assess
-    from scuba_parity.opa_batch import as_of_ns
+    from scuba_parity.opa_batch import as_of_ns, require_pinned_opa
+    require_pinned_opa(opa)
     now_ns = as_of_ns(spec.as_of)  # upstream reads the clock at the spec's as-of, as our side does (plan D8)
     if provider == "m365":
         if scubagear is None:

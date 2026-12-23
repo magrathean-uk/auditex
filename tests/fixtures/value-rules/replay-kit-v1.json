@@ -24,7 +24,7 @@
   "sha256": {
     "a2-label-overrides.jsonl": "5ec93e854ed2d93449e015e93d920c0db23e14616cc4c6c6db54dad97d3cdd6f",
     "a2-vectors.jsonl": "0351259550c0a87d27d65cfac8f98b8547334cbd1d94321af244ad06b622ac0b",
-    "scuba-parity-divergences.json": "4549e7780d9ccb9db0919420f81102219acda66cd3ab652e626a9473819b6192",
+    "scuba-parity-divergences.json": "156d11b6e262d903c3b4996bb7dea68f3c4392fe6699cfe866c2dac51a5cd0b8",
     "scubagear-oracle-v1.jsonl.xz": "cf634beb39951dbefa276b2ee1a5d951aba96765467749bf5ab5b0836d3af492",
     "vectors-s4.jsonl.xz": "f1da8ad4c0f46bcb97b24de1cd980691f2c2ff069856f9410ba84e7c98093b67",
     "vectors-s5.jsonl.xz": "ca1d30219f199d450bd21db36f826011ca200bbc0ee549627eba4c45ba49bf00",

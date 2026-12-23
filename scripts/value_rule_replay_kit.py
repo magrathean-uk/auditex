@@ -70,15 +70,13 @@ def build(directory: Path) -> None:
 def freeze_oracle(opa: Path, scubagear: Path) -> bytes:
     """Generate fresh synthetic inputs and label them exclusively with pinned ScubaGear Rego."""
     from scuba_parity import sweep
-    from scuba_parity.opa_batch import as_of_ns
-    from scuba_parity.pins import OPA_VERSION, SCUBAGEAR_COMMIT
+    from scuba_parity.opa_batch import as_of_ns, require_pinned_opa
+    from scuba_parity.pins import SCUBAGEAR_COMMIT
     from synth_tenants.parity import model
     from synth_tenants.parity.pools import Pools, load_m365_sample
     from synth_tenants.spec import parse_parity_spec
 
-    version = subprocess.check_output([str(opa), "version"], text=True, timeout=15)
-    if f"Version: {OPA_VERSION}" not in version.splitlines():
-        raise ValueError(f"replay kit requires OPA {OPA_VERSION}")
+    require_pinned_opa(opa)
     revision = subprocess.check_output(["git", "-C", str(scubagear), "rev-parse", "HEAD"], text=True, timeout=15)
     if revision.strip() != SCUBAGEAR_COMMIT:
         raise ValueError(f"replay kit requires ScubaGear {SCUBAGEAR_COMMIT}")

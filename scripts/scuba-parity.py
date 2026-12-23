@@ -9,8 +9,8 @@ ids, domains, details text or paths. No tenant contact. Same-input mode runs the
 directory, reads its assessment in memory and removes the directory before returning, so nothing from the export
 lands in ``--out``.
 
-Exit codes: 0 compared; 1 compared with ``--strict`` and at least one ``disagreement`` or ``auditex_row_invalid``;
-2 unusable input.
+Exit codes: 0 compared; 1 compared with ``--strict`` and at least one open row on a policy both sides hold
+(``disagreement``, ``auditex_row_invalid``, ``auditex_not_assessed`` or ``auditex_decided``); 2 unusable input.
 """
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from scuba_parity.compare import (  # noqa: E402,F401  (re-exported: the tests a
     CISA_DECIDED,
     CISA_OVERLAYS,
     CISA_RESULTS,
+    CONDITIONS,
     DIVERGENCE_CISA,
     GWS_ID,
     INVALID_CODE,
@@ -49,6 +50,7 @@ from scuba_parity.compare import (  # noqa: E402,F401  (re-exported: the tests a
     matching_divergences,
     validate_divergence_entries,
 )
+from scuba_parity.summary import OPEN  # noqa: E402
 
 from azure_tenant_audit.argument_parser import build_argument_parser  # noqa: E402
 
@@ -56,6 +58,9 @@ MAX_INPUT_BYTES = 64 * 1024 * 1024
 DIVERGENCE_FILE = Path(__file__).with_name("scuba-parity-divergences.json")
 OUTPUT_JSON, OUTPUT_MD = "scuba-parity.json", "scuba-parity.md"
 OUTPUT_SCHEMA = "auditex-scuba-parity/2"
+# What --strict fails on: the sweep's open categories, without a cited release pair and without ids that only one side
+# has (a product subset, or a control ScubaGear leaves to a manual check). Those keep full_parity false.
+STRICT = tuple(category for category in OPEN if category not in ("release_delta", "cisa_only", "auditex_only"))
 REPAIR_MARKER = "__scuba_parity_repair_marker_7c2e__"
 
 VERSION = re.compile(r"\d+(?:\.\d+){1,3}", re.ASCII)
@@ -369,7 +374,7 @@ def _value_rule_row_holds(record: dict[str, Any], version: str) -> bool:
     from azure_tenant_audit.scuba_assessment import (
         _LATE_EVIDENCE,
         BASELINE_SCHEMA_VERSION,
-        _legacy_safelinks_cell,
+        cell_with_earlier_answers,
         policy_catalogue,
     )
     from azure_tenant_audit.scuba_precheck import precheck_response
@@ -404,7 +409,7 @@ def _value_rule_row_holds(record: dict[str, Any], version: str) -> bool:
                     "reason_texts": [shared["reason_text"]], "cited": list(value_row["sections"])}
         else:
             cell = cell_entry(policy_id, name, value_row)
-        cell = _legacy_safelinks_cell(version, policy_id, detail, value_row, cell)
+        cell = cell_with_earlier_answers(version, policy_id, detail, value_row, cell)
         section = detail["section"]
         if (cell is None or detail["rule_id"] != value_row["rule_id"]
                 or not reason_matches(cell, detail["reason_code"], detail["reason_text"])
@@ -546,7 +551,7 @@ def compare(cisa: dict[str, Any], auditex: dict[str, dict[str, str]], entries: l
         row = {"policy_id": policy_id,
                "cisa_result": c["result"] if c else None, "cisa_verdict": c["verdict"] if c else None,
                "auditex_verdict": a["verdict"] if a else None, "auditex_reason_code": a["reason_code"] if a else None,
-               "divergences": []}
+               "divergences": [], "unchecked_divergences": []}
         if c is None:
             row["category"] = "auditex_only"
         elif a is None:
@@ -554,6 +559,11 @@ def compare(cisa: dict[str, Any], auditex: dict[str, dict[str, str]], entries: l
         else:
             row["category"], row["divergences"] = classify(policy_id, c["verdict"], a["verdict"], a["reason_code"],
                                                            entries, deltas)
+            if row["category"] in OPEN:
+                # An entry with a condition never explains a row here: no input of this tool shows whether the tenant
+                # is in that state. The row stays open and names the entry, for a person to check.
+                row["unchecked_divergences"] = matching_divergences(entries, policy_id, c["verdict"], a["verdict"],
+                                                                    a["reason_code"], holds=lambda *_: True)
         rows.append(row)
     counts = {category: sum(row["category"] == category for row in rows) for category in CATEGORIES}
     return {"schema": OUTPUT_SCHEMA, "generated_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
@@ -561,10 +571,8 @@ def compare(cisa: dict[str, Any], auditex: dict[str, dict[str, str]], entries: l
             "cisa_input_repaired": cisa["repaired"],
             "pinned_version": tool["pinned"], "rule_reference": tool["rule_reference"],
             "version_matches": version_matches, "release_delta_policies": sorted({item["policy_id"] for item in deltas}),
-            # Never a claim of full parity when the release differs, ids sit on one side only, or any row is a
-            # disagreement or an unusable Auditex row (the same rows that make --strict exit 1).
-            "full_parity": (version_matches and not counts["cisa_only"] and not counts["auditex_only"]
-                            and not counts["disagreement"] and not counts["auditex_row_invalid"]),
+            # Never a claim of full parity when the release differs or any row is open, as the sweep counts it.
+            "full_parity": version_matches and not any(counts[category] for category in OPEN),
             "counts": counts, "rows": rows}
 
 
@@ -577,8 +585,8 @@ def render_markdown(report: dict[str, Any]) -> str:
                                                       "not a parity result."),
              "Policies with a cited release-delta verdict pair: "
              + (", ".join(report["release_delta_policies"]) or "none") + ".",
-             "Full parity: " + ("yes" if report["full_parity"] else "no (see disagreement, auditex_row_invalid, "
-                                                                   "cisa_only, auditex_only and the version line)") + ".",
+             "Full parity: " + ("yes" if report["full_parity"]
+                                else f"no (see {', '.join(OPEN)} and the version line)") + ".",
              "", "| category | policies |", "|---|---|"]
     lines += [f"| {category} | {report['counts'][category]} |" for category in CATEGORIES]
     lines += ["", "| policy | CISA result | CISA verdict | Auditex verdict | Auditex reason | category | divergence |",
@@ -586,7 +594,8 @@ def render_markdown(report: dict[str, Any]) -> str:
     order = {category: index for index, category in enumerate(CATEGORIES)}
     for row in sorted(report["rows"], key=lambda r: (order[r["category"]], r["policy_id"])):
         cells = [row["policy_id"], row["cisa_result"], row["cisa_verdict"], row["auditex_verdict"],
-                 row["auditex_reason_code"], row["category"], ", ".join(row["divergences"])]
+                 row["auditex_reason_code"], row["category"],
+                 ", ".join(row["divergences"] + [f"check {did}" for did in row["unchecked_divergences"]])]
         lines.append("| " + " | ".join("-" if cell in (None, "") else cell for cell in cells) + " |")
     return "\n".join(lines) + "\n"
 
@@ -666,7 +675,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--same-input", action="store_true",
                         help="run Auditex's rules on the export embedded in the ScubaGear result")
     parser.add_argument("--out", required=True, metavar="DIR")
-    parser.add_argument("--strict", action="store_true", help="exit 1 when any row is a disagreement or an unusable Auditex row")
+    parser.add_argument("--strict", action="store_true",
+                        help="exit 1 when any row is open: " + ", ".join(STRICT))
     args = parser.parse_args(argv)
     if args.same_input == (args.auditex is not None):
         parser.error("give an Auditex run or assessment, or --same-input, not both")
@@ -692,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({"mode": report["mode"], "cisa_tool": report["cisa_tool"], "counts": report["counts"],
                       "version_matches": report["version_matches"], "full_parity": report["full_parity"]},
                      sort_keys=True))
-    return 1 if args.strict and (report["counts"]["disagreement"] or report["counts"]["auditex_row_invalid"]) else 0
+    return 1 if args.strict and any(report["counts"][category] for category in STRICT) else 0
 
 
 if __name__ == "__main__":
