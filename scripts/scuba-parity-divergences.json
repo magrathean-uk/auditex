@@ -5,6 +5,14 @@
     "upstream_bug": "the upstream rule is wrong for this tenant state; the entry cites the Rego file and line and a reproducer",
     "not_expressible": "a tenant state one side's input cannot hold; excluded from the parity figure's denominator but published"
   },
+  "conditions": {
+    "inherited_under_off_top_unit": "the service is off at the top unit, and a unit with the service on takes a setting the rule reads from the top unit",
+    "clocks_differ": "the two tools judged at different times and a 2-step verification enforcement date lies between them; never in the sweep, which gives both the same time",
+    "break_glass_accounts_configured": "the ScubaGoggles configuration names break-glass accounts; never in the sweep, which names none",
+    "null_power_bi_denial_reason": "powerbi_access_denied_reason is a JSON null; only in a generated export",
+    "tenant_id_not_canonical": "the tenant id has spaces around it or capital letters; only in a generated export",
+    "consent_settings_group_without_name": "a settings group with the admin consent setting has no DisplayName; only in a generated export"
+  },
   "sources": {
     "gws-design": "Auditex M13 design for SCuBA on Google Workspace (gws-scuba/design.md, owner records): section 8.3 rows D1-D10 and the 25 Nov 2026 addendum rows D11-D22 (cited as 8.3a); policy scope from its section 14 per-policy table (kind and not_assessed reasons)",
     "m365-spec": "Auditex value-rules spec v3.9.1 replay vectors (sha256 3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e): every vector whose disagreement reads 'expected: Dnn', grouped by policy and Dnn",
@@ -45,6 +53,109 @@
       "D20": "ScubaGoggles reads own values only for DRIVEDOCS.3.1, CHAT.4.1, CC.11.1; Auditex combines own and inherited",
       "D21": "ScubaGoggles skips sub-units without own values under a top unit with the service off; Auditex judges inherited values",
       "D22": "ScubaGoggles ignores non-DMARC TXT records at _dmarc; Auditex reads a mixed set strictly"
+    },
+    "m365-spec": {
+      "D1": "Power BI licence flag null or not a boolean: ScubaGear reads it as found; Auditex does not assess",
+      "D2": "Power BI setting whose `enabled` is not true or false: ScubaGear decides on the comparison; Auditex does not assess",
+      "D4": "Power BI setting listed twice: ScubaGear decides when the entries are equal and errors when they conflict; Auditex does not assess",
+      "D5": "Power BI settings that are not a list: ScubaGear still decides from an object of entries; Auditex does not assess",
+      "D6": "Power BI security groups that are null or malformed: ScubaGear counts them (null counts as none) and decides; Auditex does not assess",
+      "D7": "AAD 3.4: no authentication method policy object, or several: ScubaGear decides on equal objects; Auditex does not assess",
+      "D11": "AAD 3.4: a migration state that is not text: ScubaGear fails; Auditex does not assess",
+      "D12": "Power BI access denial reason is a JSON null: ScubaGear reads it as a denial; Auditex reads it as no denial. A real export always writes text",
+      "D13": "AAD 3.4: a null migration state: ScubaGear passes; Auditex does not assess",
+      "D14": "A section that should be a list is null, an object or text: ScubaGear finds nothing to judge, or iterates its values; Auditex does not assess",
+      "D15": "An empty list, or a list without any object, where one is always expected: ScubaGear finds nothing wrong and passes; Auditex does not assess",
+      "D16": "The field that decides is absent, null, of the wrong type or outside its known values: ScubaGear's condition does not fire, so it usually passes; Auditex does not assess",
+      "D17": "The object that decides has no name or identity: ScubaGear keys its result on that name and never sees the object; Auditex does not assess",
+      "D18": "No Global policy, or more than one: ScubaGear gives no row or two; Auditex does not assess",
+      "D19": "The cloud environment is absent or not a known value: ScubaGear goes on as for the commercial cloud; Auditex does not assess",
+      "D20": "The Teams org-wide app setting is duplicated, or stands beside a certificate sign-in marker: ScubaGear's rule conflicts; Auditex does not assess",
+      "D21": "The Defender licence flag is false or not a boolean: ScubaGear fails, passes with a warning or gives no row; Auditex does not assess, because a failed read looks the same",
+      "D22": "A configured list is not a list, or the ScubaGear configuration is not an object: ScubaGear reads an empty list and fails; Auditex does not assess",
+      "D23": "A transport rule or alert with an absent or untyped field, or conflicting duplicates: ScubaGear leaves it out or reads it as off; Auditex does not assess",
+      "D24": "Safe Links: the export does not show which policy applies (exceptions, a tie, a missing or duplicated policy, a null flag); Auditex does not assess",
+      "D25": "A DNS record that cannot be read exactly (several DMARC records, malformed or repeated tags, malformed report addresses); Auditex does not assess",
+      "D26": "SPF, DKIM and DMARC records are parsed by their standards; ScubaGear looks for a piece of text or a prefix, so it can accept a broken record and refuse a valid one",
+      "D27": "A section the rule needs is absent altogether: ScubaGear finds nothing to judge; Auditex does not assess",
+      "D28": "Security Suite 2.1 and 2.3 with no configured users or domains to protect: ScubaGear fails; Auditex does not assess, because nobody has named what to protect",
+      "D29": "An empty DNS answer: ScubaGear fails; Auditex does not assess unless the export shows that nothing is published",
+      "D30": "Security Suite 7.x with no preset rule and no Safe Links rule: Auditex fails the policy, because no Safe Links policy of the kind asked for applies to anyone; ScubaGear passes",
+      "D31": "Security Suite 7.x: a rule scoped by domains alone is compared with the accepted domains, so a rule that names all of them covers everyone; ScubaGear never lets such a rule cover all recipients",
+      "D32": "Security Suite 6.x: a policy for some recipients that breaks the requirement counts against it; ScubaGear judges only a rule that covers everyone",
+      "D33": "Security Suite 6.x: a preset scoped by the full list of accepted domains covers everyone; ScubaGear never counts a preset with a domain list as covering",
+      "D34": "Security Suite 6.x: domain lists are compared trimmed and in lower case, and not assessed when the accepted domains cannot be read; ScubaGear compares the raw text",
+      "D35": "Security Suite 6.2: a list of allowed sender domains that is null, absent or not text: ScubaGear counts none and passes; Auditex does not assess",
+      "D36": "Security Suite 6.1: a spam or phishing action that is absent, null or unknown: ScubaGear does not flag an absent one; Auditex does not assess unless another action breaks the requirement",
+      "D37": "Security Suite 6.x with no default policy, or more than one: ScubaGear finds nothing to judge or judges both; Auditex does not assess",
+      "D38": "Security Suite 6.x: a rule state other than exactly Enabled or Disabled: ScubaGear reads the rule as off; Auditex does not assess",
+      "D39": "Security Suite 6.x: which custom policy applies depends on a rule priority that the evidence does not hold: ScubaGear judges every covering policy; Auditex does not assess",
+      "D40": "Security Suite 6.x: links between rules and policies that cannot be resolved, or unreadable objects: ScubaGear skips them; Auditex does not assess",
+      "D41": "Security Suite 6.x: a rule with exceptions does not cover everyone; ScubaGear ignores the exceptions of a preset",
+      "D42": "The Defender licence flag is absent from the export: ScubaGear gives no row, and decides once the flag is supplied, as the stored replay cases do; Auditex does not assess",
+      "D43": "Security Suite 1.x: a rule for some recipients comes before the rule that covers everyone: ScubaGear judges a default policy that applies to nobody; Auditex does not assess",
+      "D44": "Security Suite 1.x: a policy for some recipients cannot be read, beside a compliant policy for the rest: ScubaGear judges one policy only; Auditex does not assess",
+      "D45": "Security Suite 1.x and 2.x: exceptions make a preset partial, and a preset scoped by the full list of accepted domains covers everyone; ScubaGear ignores the exceptions and never counts a preset with a domain list",
+      "D46": "Security Suite 1.x and 2.x: the domain list of a custom rule is compared trimmed and in lower case, and not assessed when the accepted domains cannot be read; ScubaGear compares the raw text",
+      "D47": "Security Suite 1.x to 3.x: the export does not show which policy applies (unreadable sections or states, tied priorities, unresolved links, missing or repeated policies): ScubaGear skips the object; Auditex does not assess",
+      "D48": "Security Suite 2.x: a policy that qualifies is overridden for some recipients by one that does not: ScubaGear passes when any policy qualifies; Auditex does not assess",
+      "D49": "Security Suite 2.1 and 2.3: a configured user or domain that cannot be read: ScubaGear drops it and checks a smaller list; Auditex does not assess",
+      "D50": "Security Suite 3.x: a data loss prevention rule or policy that cannot be read exactly: ScubaGear drops the rule; Auditex does not assess",
+      "D51": "Security Suite 3.2: ScubaGear matches a policy by any text of a rule; Auditex matches the name of the parent policy only",
+      "D53": "A section with one object holds several: ScubaGear reads the first or gives a row for each; Auditex does not assess, unless one of them breaks the requirement",
+      "D54": "Power Platform 2.3 has a ScubaGear rule but no baseline text in the pinned release: Auditex never assesses it",
+      "D55": "No Entra ID P2 licence detected: ScubaGear fails with a licence warning; Auditex does not assess",
+      "D56": "Power Platform 2.1 and 2.2: a data policy that cannot be read exactly: ScubaGear does not see the policy; Auditex does not assess",
+      "D57": "Conditional Access: no single policy meets the requirement, but several together may: ScubaGear judges each alone and fails; Auditex does not assess",
+      "D58": "AAD 3.2: a policy that accepts only phishing-resistant methods also requires multifactor authentication; ScubaGear looks for the general kind only and fails",
+      "D59": "AAD 3.9: a policy that blocks device code flow together with authentication transfer blocks device code flow; ScubaGear compares the exact text and fails",
+      "D60": "AAD 3.2: a configured exemption stands under a nearly matching policy id: ScubaGear reads the v1 id only; Auditex does not assess",
+      "D61": "AAD 9.1 in a GCC High or DoD cloud: the baseline does not apply there; ScubaGear still judges most tenants",
+      "D62": "AAD 7.6 to 7.9: the role or rule to check is absent: ScubaGear finds no offender and passes; Auditex does not assess",
+      "D63": "AAD 7.1 and 7.2: missing or repeated display names, or unreadable role lists, make the number of users uncertain: ScubaGear counts distinct names; Auditex does not assess",
+      "D64": "AAD 7.4 and 7.5: a start or end time that is null in the replay evidence and was absent in ScubaGear's input; only the stored replay cases show this",
+      "D65": "SharePoint policies that the sharing level makes not applicable, with the setting itself absent or null: the sharing level decides first; ScubaGear fails on the missing setting",
+      "D66": "AAD 3.5: the text message, voice or email method is absent from the evidence: ScubaGear passes; Auditex does not assess",
+      "D67": "AAD 3.3 and 3.5: a method state that is not exactly enabled or disabled: ScubaGear decides; Auditex does not assess",
+      "D69": "AAD 3.3: the Microsoft Authenticator configuration is absent or duplicated: ScubaGear reads an absent one as not applicable; Auditex does not assess",
+      "D70": "AAD 3.3: a Microsoft Authenticator field is absent, null or of the wrong type: ScubaGear fails; Auditex does not assess",
+      "D71": "AAD 3.3: an Authenticator context setting leaves out a group: ScubaGear ignores the exclusion and passes; Auditex does not assess",
+      "D72": "AAD 5.2: users hold a custom consent policy whose terms the export does not show: ScubaGear passes; Auditex does not assess",
+      "D73": "AAD 5.2: users hold the legacy consent policy: ScubaGear passes, although the baseline does not name it; Auditex does not assess",
+      "D74": "AAD 5.2: the list of risky permission classifications cannot be read: ScubaGear counts what is there; Auditex does not assess",
+      "D75": "AAD 5.3: the export holds no admin consent setting: ScubaGear fails; Auditex does not assess, because the default is not shown",
+      "D77": "AAD 5.3: admin consent requests are on in one settings group and off in another: ScubaGear fails; Auditex does not assess",
+      "D80": "AAD 5.5 to 5.7: the default app policy has no entry for the restriction: ScubaGear passes 5.5 and fails 5.6 and 5.7; Auditex does not assess",
+      "D82": "AAD 5.5 to 5.7: a restriction state, date or lifetime that cannot be read exactly: ScubaGear decides; Auditex does not assess",
+      "D83": "AAD 6.1: a domain ends with the text of a root domain without a dot between them: ScubaGear reads it as its sub-domain; Auditex does not assess",
+      "D84": "AAD 6.1: a sub-domain whose root domain is not in the export: ScubaGear fails; Auditex does not assess",
+      "D85": "AAD 6.1: the export holds no verified managed domain: ScubaGear fails; Auditex does not assess",
+      "D87": "AAD 3.7: a policy that requires a compliant and a hybrid joined device is stricter than the baseline, which accepts either; ScubaGear wants exactly the two controls with OR and fails",
+      "D88": "AAD 8.2: nobody may invite guests, which is stricter than the baseline's Guest Inviter role; ScubaGear fails",
+      "D89": "AAD 3.7: a policy that requires one of the two device controls alone is stricter than the baseline, which accepts either; ScubaGear fails",
+      "D90": "Security Suite 3.2: the stored case marks the ScubaGear configuration as not collected; Auditex does not need it for this policy and decides",
+      "D91": "Conditional Access: the only policy that passes is narrowed by a condition ScubaGear does not read (risk, client app, device filter, location and others): ScubaGear decides; Auditex does not assess",
+      "D92": "Conditional Access: the required control stands beside a weaker one with OR, so the weaker one is enough to sign in: Auditex fails the policy; ScubaGear does not read the operator and passes",
+      "D93": "AAD 3.6: a policy that requires phishing-resistant authentication from all users covers every privileged role; ScubaGear wants the roles named and fails",
+      "D94": "AAD 3.3: Microsoft Authenticator is judged on its configuration, whether or not a phishing-resistant policy exists; ScubaGear then answers not applicable, an exemption the pinned baseline does not have",
+      "D95": "Security Suite 1.x, 2.x and 6.x: a custom policy has no rule while the rule list is empty, which a failed command can cause: ScubaGear judges the default policy; Auditex does not assess",
+      "D96": "AAD 5.6: the lifetime of passwords is moot only in the scope where adding passwords is blocked, so Auditex judges each scope on its own; ScubaGear treats the two scopes as one",
+      "D97": "AAD 9.1: the cloud environment is absent or not a known value: ScubaGear goes on as for the commercial cloud; Auditex does not assess",
+      "D98": "Security Suite 7.x: a Safe Links rule for some recipients comes first and its policy has a protection off: Auditex fails the policy; ScubaGear judges only rules that cover everyone",
+      "D99": "Security Suite 1.x: a readable policy for some recipients breaks the requirement: Auditex fails the policy; ScubaGear judges one policy only",
+      "D100": "Security Suite 2.1 to 2.3 and 7.x: a preset counts only when both its Exchange Online and its Defender rule are on and cover everyone; ScubaGear reads the first alone",
+      "D101": "Security Suite 7.x: no Defender licence shown, or the Defender preset rules absent: ScubaGear decides; Auditex does not assess",
+      "D102": "Security Suite 3.1 to 3.4: an information type appears only inside an exception of an advanced rule: ScubaGear finds the text and counts it as protected; Auditex does not assess",
+      "D103": "Security Suite 4.1: the baseline requires the alert for a malicious URL click, so its absence fails the policy; ScubaGear checks it only when it is listed",
+      "D104": "EXO 4.4: the baseline wants an agency contact for both kinds of DMARC report, so one is required in each; ScubaGear only counts addresses",
+      "D105": "AAD 5.5 to 5.7: an enabled app policy with a weaker restriction for some apps: Auditex fails the policy; ScubaGear judges disabled restrictions only",
+      "D106": "AAD 7.6 to 7.9: a role lacks one of the rules the policy reads: ScubaGear finds no offender and passes; Auditex does not assess",
+      "D107": "AAD 7.2: the baseline sets a ratio of Global Administrators to other privileged users; ScubaGear also wants two to eight Global Administrators, which is policy 7.1, and fails",
+      "D108": "AAD 6.1: a sub-domain whose root domain is written in another letter case: ScubaGear finds no match and fails; Auditex does not assess",
+      "D109": "Conditional Access: the grant operator is missing or unknown, and AND and OR give different answers: ScubaGear mostly ignores the operator; Auditex does not assess",
+      "D110": "AAD 3.7: the grant operator is missing or unknown, and AND and OR both meet the baseline: the answer stands; ScubaGear needs the text OR and fails",
+      "D111": "Conditional Access: a control is listed twice, which Entra never stores: ScubaGear ignores the repeat; Auditex does not assess",
+      "D112": "Conditional Access: an authentication strength that cannot be read may be a weaker second way in: ScubaGear ignores it; Auditex does not assess"
     },
     "output-contract": {
       "D23": "ScubaGoggles: GMAIL.14.1 counts the allow-list only with Gmail on at the top unit; Auditex: with Gmail on in any unit",
@@ -214,17 +325,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.ASSUREDCONTROLS.1.1v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -280,17 +380,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.ASSUREDCONTROLS.1.2v1"
     },
     {
       "auditex": [
@@ -412,7 +501,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CALENDAR.1.1v1"
+      "policy_id": "GWS.CALENDAR.1.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -481,7 +571,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CALENDAR.1.2v1"
+      "policy_id": "GWS.CALENDAR.1.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -550,7 +641,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CALENDAR.2.1v1"
+      "policy_id": "GWS.CALENDAR.2.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -619,7 +711,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CALENDAR.3.1v1"
+      "policy_id": "GWS.CALENDAR.3.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -688,7 +781,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CALENDAR.4.1v1"
+      "policy_id": "GWS.CALENDAR.4.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -757,7 +851,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CHAT.1.1v1"
+      "policy_id": "GWS.CHAT.1.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -826,7 +921,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CHAT.1.2v1"
+      "policy_id": "GWS.CHAT.1.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -895,7 +991,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CHAT.2.1v1"
+      "policy_id": "GWS.CHAT.2.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -964,7 +1061,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CHAT.3.1v1"
+      "policy_id": "GWS.CHAT.3.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -1044,7 +1142,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CHAT.4.1v1"
+      "policy_id": "GWS.CHAT.4.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -1230,7 +1329,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CLASSROOM.1.1v1"
+      "policy_id": "GWS.CLASSROOM.1.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -1299,7 +1399,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CLASSROOM.1.2v1"
+      "policy_id": "GWS.CLASSROOM.1.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -1368,7 +1469,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CLASSROOM.2.1v1"
+      "policy_id": "GWS.CLASSROOM.2.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -1437,7 +1539,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CLASSROOM.3.1v1"
+      "policy_id": "GWS.CLASSROOM.3.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -1506,7 +1609,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CLASSROOM.4.1v1"
+      "policy_id": "GWS.CLASSROOM.4.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -1575,7 +1679,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.CLASSROOM.5.1v1"
+      "policy_id": "GWS.CLASSROOM.5.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -1602,7 +1707,8 @@
       ],
       "cite": "gws-design 8.3 D8",
       "id": "D8",
-      "policy_id": "GWS.COMMONCONTROLS.1.1v1"
+      "policy_id": "GWS.COMMONCONTROLS.1.1v1",
+      "condition": "clocks_differ"
     },
     {
       "auditex": [
@@ -1658,7 +1764,8 @@
       ],
       "cite": "gws-design 8.3 D8",
       "id": "D8",
-      "policy_id": "GWS.COMMONCONTROLS.1.2v1"
+      "policy_id": "GWS.COMMONCONTROLS.1.2v1",
+      "condition": "clocks_differ"
     },
     {
       "auditex": [
@@ -1714,7 +1821,8 @@
       ],
       "cite": "gws-design 8.3 D8",
       "id": "D8",
-      "policy_id": "GWS.COMMONCONTROLS.1.3v1"
+      "policy_id": "GWS.COMMONCONTROLS.1.3v1",
+      "condition": "clocks_differ"
     },
     {
       "auditex": [
@@ -1781,7 +1889,8 @@
       ],
       "cite": "gws-design 8.3 D8",
       "id": "D8",
-      "policy_id": "GWS.COMMONCONTROLS.1.4v1"
+      "policy_id": "GWS.COMMONCONTROLS.1.4v1",
+      "condition": "clocks_differ"
     },
     {
       "auditex": [
@@ -1837,7 +1946,8 @@
       ],
       "cite": "gws-design 8.3 D8",
       "id": "D8",
-      "policy_id": "GWS.COMMONCONTROLS.1.5v1"
+      "policy_id": "GWS.COMMONCONTROLS.1.5v1",
+      "condition": "clocks_differ"
     },
     {
       "auditex": [
@@ -2058,17 +2168,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.10.3v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -2127,17 +2226,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.10.4v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -2193,17 +2281,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.10.5v1"
     },
     {
       "auditex": [
@@ -2276,17 +2353,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.11.1v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -2342,17 +2408,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.12.1v1"
     },
     {
       "auditex": [
@@ -2472,17 +2527,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.15.1v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -2538,17 +2582,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.15.2v1"
     },
     {
       "auditex": [
@@ -2610,17 +2643,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.16.1v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -2679,17 +2701,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.16.2v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -2745,17 +2756,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.17.1v1"
     },
     {
       "auditex": [
@@ -2976,17 +2976,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.4.1v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -3042,17 +3031,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.5.1v1"
     },
     {
       "auditex": [
@@ -3114,17 +3092,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.5.2v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -3180,17 +3147,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.5.3v1"
     },
     {
       "auditex": [
@@ -3252,17 +3208,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.5.4v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -3321,17 +3266,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.5.5v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -3387,17 +3321,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.5.6v1"
     },
     {
       "auditex": [
@@ -3438,7 +3361,8 @@
       ],
       "cite": "gws-design 8.3 D9",
       "id": "D9",
-      "policy_id": "GWS.COMMONCONTROLS.6.2v1"
+      "policy_id": "GWS.COMMONCONTROLS.6.2v1",
+      "condition": "break_glass_accounts_configured"
     },
     {
       "auditex": [
@@ -3597,17 +3521,6 @@
     },
     {
       "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.8.1v1"
-    },
-    {
-      "auditex": [
         "not_assessed"
       ],
       "cisa": [
@@ -3663,17 +3576,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.COMMONCONTROLS.8.2v1"
     },
     {
       "auditex": [
@@ -3742,7 +3644,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.1.1v1"
+      "policy_id": "GWS.DRIVEDOCS.1.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -3811,7 +3714,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.1.2v1"
+      "policy_id": "GWS.DRIVEDOCS.1.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -3880,7 +3784,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.1.3v1"
+      "policy_id": "GWS.DRIVEDOCS.1.3v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -3949,7 +3854,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.1.4v1"
+      "policy_id": "GWS.DRIVEDOCS.1.4v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4018,7 +3924,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.1.5v1"
+      "policy_id": "GWS.DRIVEDOCS.1.5v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4087,7 +3994,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.1.6v1"
+      "policy_id": "GWS.DRIVEDOCS.1.6v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4156,7 +4064,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.1.7v1"
+      "policy_id": "GWS.DRIVEDOCS.1.7v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4225,7 +4134,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.1.8v1"
+      "policy_id": "GWS.DRIVEDOCS.1.8v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4294,7 +4204,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.1.9v1"
+      "policy_id": "GWS.DRIVEDOCS.1.9v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4363,7 +4274,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.2.1v1"
+      "policy_id": "GWS.DRIVEDOCS.2.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4432,7 +4344,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.2.2v1"
+      "policy_id": "GWS.DRIVEDOCS.2.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4512,7 +4425,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.3.1v1"
+      "policy_id": "GWS.DRIVEDOCS.3.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4581,7 +4495,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.4.1v1"
+      "policy_id": "GWS.DRIVEDOCS.4.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4650,7 +4565,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.DRIVEDOCS.5.1v1"
+      "policy_id": "GWS.DRIVEDOCS.5.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4851,7 +4767,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.1.1v1"
+      "policy_id": "GWS.GMAIL.1.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4920,7 +4837,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.10.1v1"
+      "policy_id": "GWS.GMAIL.10.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -4989,7 +4907,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.11.1v1"
+      "policy_id": "GWS.GMAIL.11.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -5058,7 +4977,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.12.1v1"
+      "policy_id": "GWS.GMAIL.12.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -5266,7 +5186,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.15.1v1"
+      "policy_id": "GWS.GMAIL.15.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -5659,7 +5580,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.5.1v1"
+      "policy_id": "GWS.GMAIL.5.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -5728,7 +5650,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.5.2v1"
+      "policy_id": "GWS.GMAIL.5.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -5797,7 +5720,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.5.3v1"
+      "policy_id": "GWS.GMAIL.5.3v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -5866,7 +5790,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.5.4v1"
+      "policy_id": "GWS.GMAIL.5.4v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -5935,7 +5860,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.5.5v1"
+      "policy_id": "GWS.GMAIL.5.5v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6004,7 +5930,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.6.1v1"
+      "policy_id": "GWS.GMAIL.6.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6073,7 +6000,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.6.2v1"
+      "policy_id": "GWS.GMAIL.6.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6142,7 +6070,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.6.3v1"
+      "policy_id": "GWS.GMAIL.6.3v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6211,7 +6140,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.6.4v1"
+      "policy_id": "GWS.GMAIL.6.4v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6280,7 +6210,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.7.1v1"
+      "policy_id": "GWS.GMAIL.7.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6349,7 +6280,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.7.2v1"
+      "policy_id": "GWS.GMAIL.7.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6418,7 +6350,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.7.3v1"
+      "policy_id": "GWS.GMAIL.7.3v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6487,7 +6420,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.7.4v1"
+      "policy_id": "GWS.GMAIL.7.4v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6569,7 +6503,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.7.5v1"
+      "policy_id": "GWS.GMAIL.7.5v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6638,7 +6573,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.7.6v1"
+      "policy_id": "GWS.GMAIL.7.6v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6707,7 +6643,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.7.7v1"
+      "policy_id": "GWS.GMAIL.7.7v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6776,7 +6713,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.8.1v1"
+      "policy_id": "GWS.GMAIL.8.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6845,7 +6783,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GMAIL.9.1v1"
+      "policy_id": "GWS.GMAIL.9.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6914,7 +6853,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GROUPS.1.1v1"
+      "policy_id": "GWS.GROUPS.1.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -6983,7 +6923,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GROUPS.1.2v1"
+      "policy_id": "GWS.GROUPS.1.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7052,7 +6993,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GROUPS.1.3v1"
+      "policy_id": "GWS.GROUPS.1.3v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7121,7 +7063,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GROUPS.2.1v1"
+      "policy_id": "GWS.GROUPS.2.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7190,7 +7133,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GROUPS.3.1v1"
+      "policy_id": "GWS.GROUPS.3.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7259,7 +7203,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.GROUPS.4.1v1"
+      "policy_id": "GWS.GROUPS.4.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7328,7 +7273,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.MEET.1.1v1"
+      "policy_id": "GWS.MEET.1.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7397,7 +7343,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.MEET.2.1v1"
+      "policy_id": "GWS.MEET.2.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7466,7 +7413,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.MEET.3.1v1"
+      "policy_id": "GWS.MEET.3.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7535,7 +7483,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.MEET.4.1v1"
+      "policy_id": "GWS.MEET.4.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7604,7 +7553,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.MEET.5.1v1"
+      "policy_id": "GWS.MEET.5.1v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7673,7 +7623,8 @@
       ],
       "cite": "gws-design 8.3a D21",
       "id": "D21",
-      "policy_id": "GWS.MEET.5.2v1"
+      "policy_id": "GWS.MEET.5.2v1",
+      "condition": "inherited_under_off_top_unit"
     },
     {
       "auditex": [
@@ -7838,17 +7789,6 @@
         "data_unavailable_service_status_absent",
         "data_unusable_setting_value"
       ]
-    },
-    {
-      "auditex": [
-        "not_met"
-      ],
-      "cisa": [
-        "pass"
-      ],
-      "cite": "gws-design 8.3a D21",
-      "id": "D21",
-      "policy_id": "GWS.SITES.1.1v1"
     },
     {
       "auditex": [
@@ -17975,7 +17915,8 @@
       "policy_id": "MS.POWERBI.1.1v1",
       "reason_codes": [
         "setting_disabled"
-      ]
+      ],
+      "condition": "null_power_bi_denial_reason"
     },
     {
       "auditex": [
@@ -17991,7 +17932,8 @@
       "reason_codes": [
         "enabled_for_specific_groups",
         "setting_disabled"
-      ]
+      ],
+      "condition": "null_power_bi_denial_reason"
     },
     {
       "auditex": [
@@ -18007,7 +17949,8 @@
       "reason_codes": [
         "enabled_for_specific_groups",
         "setting_disabled"
-      ]
+      ],
+      "condition": "null_power_bi_denial_reason"
     },
     {
       "auditex": [
@@ -18023,7 +17966,8 @@
       "reason_codes": [
         "enabled_for_specific_groups",
         "setting_disabled"
-      ]
+      ],
+      "condition": "null_power_bi_denial_reason"
     },
     {
       "auditex": [
@@ -18039,7 +17983,8 @@
       "reason_codes": [
         "enabled_for_specific_groups",
         "setting_disabled"
-      ]
+      ],
+      "condition": "null_power_bi_denial_reason"
     },
     {
       "auditex": [
@@ -18054,7 +17999,8 @@
       "policy_id": "MS.POWERBI.5.1v1",
       "reason_codes": [
         "setting_enabled"
-      ]
+      ],
+      "condition": "null_power_bi_denial_reason"
     },
     {
       "auditex": [
@@ -18069,7 +18015,8 @@
       "policy_id": "MS.POWERBI.6.1v1",
       "reason_codes": [
         "setting_disabled"
-      ]
+      ],
+      "condition": "null_power_bi_denial_reason"
     },
     {
       "auditex": [
@@ -18084,7 +18031,8 @@
       "policy_id": "MS.POWERBI.7.1v1",
       "reason_codes": [
         "setting_enabled"
-      ]
+      ],
+      "condition": "null_power_bi_denial_reason"
     },
     {
       "auditex": [
@@ -18425,7 +18373,8 @@
       "policy_id": "MS.POWERPLATFORM.2.1v1",
       "reason_codes": [
         "default_environment_covered"
-      ]
+      ],
+      "condition": "tenant_id_not_canonical"
     },
     {
       "auditex": [
@@ -19651,7 +19600,8 @@
       "reason_codes": [
         "admin_consent_workflow_on"
       ],
-      "kind": "upstream_bug"
+      "kind": "upstream_bug",
+      "condition": "consent_settings_group_without_name"
     },
     {
       "auditex": [
@@ -19885,7 +19835,8 @@
       "reason_codes": [
         "default_environment_not_covered"
       ],
-      "kind": "intended"
+      "kind": "intended",
+      "condition": "tenant_id_not_canonical"
     },
     {
       "auditex": [

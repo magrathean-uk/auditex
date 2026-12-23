@@ -72,6 +72,25 @@ def test_google_assessment_writes_only_the_public_rule_answer(bundle: Path) -> N
         assert value.encode() not in new
 
 
+def test_a_log_based_answer_as_2026_12_1_wrote_it_still_validates(tmp_path: Path) -> None:
+    write(tmp_path, "run-manifest.json", {"run_id": "google", "platform": "google_workspace"})
+    result = assess_run(tmp_path, policies=["GWS.ASSUREDCONTROLS.2.1v1"])
+    [row] = result["policies"]
+    row.pop("explainer", None)
+    row["rule_precheck"].update(
+        cell="no_unit_violates", reason_code="no_unit_violates", section=["gws_tenant", "gws_setting_events"],
+        reason_text="Requirement met: the top-level unit has a logged setting change for every setting this policy "
+                    "reads, and the last change for every unit is compliant.")
+    row.update(limitations=[], recommendations=[])
+    row["claims"][0].update(status="confirmed", value=True, evidence_ids=["e0", "e1", "e2"])
+    row["comparison"]["model_status"] = "pass"
+    result["totals"].update(answered=1, unknown=0)
+    validate_assessment(result)
+    row["rule_precheck"]["reason_text"] = "Requirement met: every unit is compliant."
+    with pytest.raises(ValueError, match="cell or reason"):
+        validate_assessment(result)
+
+
 @pytest.mark.parametrize("bounds,reason,verdict", [
     pytest.param([], None, "met", id="google-defaults"),
     pytest.param(["--projection-max-items", "40"], "oversize", "not_assessed", id="explicit-items"),

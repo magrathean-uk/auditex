@@ -13,7 +13,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
@@ -130,6 +130,16 @@ class LoadedExport:
     module_version: str | None
     report_uuid: str | None
     whole_digest: str
+
+
+class LoadedResults(NamedTuple):
+    """The verdict rows of a results file, and what says which tenant and run they belong to."""
+
+    rows: Any
+    kind: str
+    sha256: str | None = None
+    tenant_id: str | None = None
+    report_uuid: str | None = None
 
 
 def _canonical_export(value: Any) -> str:
@@ -345,23 +355,42 @@ def assess_export_in_memory(document: dict[str, Any], *, policies: list[str] | N
     return {record["policy_id"]: record_verdict(record) for record in records}
 
 
-def load_results(path: str | Path) -> tuple[Any, str]:
-    """Read only the structural verdict fields of an optional local results file."""
+def load_results(path: str | Path) -> LoadedResults:
+    """Read the structural verdict fields of an optional local results file, and the tenant and run it names."""
     try:
         payload = read_guarded_bytes(path, field="input", max_bytes=_MAX_EXPORT_BYTES)
         if len(payload) > _MAX_EXPORT_BYTES:
             raise ValueError(_INVALID)
         node = _parse(payload.decode("utf-8-sig"))
         _shallow_and_clean(node)
+        digest = sha256(payload).hexdigest()
         if isinstance(node, list):
-            return node, "testresults"
+            return LoadedResults(node, "testresults", digest)
         if isinstance(node, dict) and {"PolicyId", "RequirementMet"} <= set(node):
-            return [node], "testresults"
+            return LoadedResults([node], "testresults", digest)
         if isinstance(node, dict) and isinstance(node.get("Results"), dict):
-            return node["Results"], "scubaresults"
+            metadata = node.get("MetaData")
+            metadata = metadata if isinstance(metadata, dict) else {}
+            return LoadedResults(node["Results"], "scubaresults", digest, canonical_tenant_uuid(metadata.get("TenantId")),
+                                 _canonical_uuid(metadata.get("ReportUUID")))
         raise ValueError(_INVALID)
     except (UnicodeError, json.JSONDecodeError, RecursionError, KeyError, TypeError, OverflowError, ValueError):
         raise ValueError(_INVALID) from None
+
+
+def results_binding(loaded: LoadedExport, results: LoadedResults) -> str:
+    """How far the results file is shown to belong to the export: ``report`` (the same run), ``tenant`` (the same
+    tenant, run unknown) or ``not_bound`` (nothing to compare). A tenant or run that differs is refused."""
+    details = loaded.raw.get("tenant_details")
+    tenant = canonical_tenant_uuid(loaded.raw.get("tenant_id")) or canonical_tenant_uuid(
+        details.get("TenantId") if isinstance(details, dict) else None)
+    binding = "not_bound"
+    for name, ours, theirs in (("tenant", tenant, results.tenant_id), ("report", loaded.report_uuid, results.report_uuid)):
+        if ours and theirs:
+            if ours != theirs:
+                raise ValueError("The ScubaGear results file is from another tenant or run than the export")
+            binding = name
+    return binding
 
 
 def redaction_key(users: Any, object_ids: list[str] | None = None, whole_digest: str | None = None) -> bytes:
@@ -578,6 +607,11 @@ def _ignored_names(paths: list[tuple[str, ...]]) -> list[str]:
     return sorted(names)[:64]
 
 
+def forwarding_allow_list_configured(config: Any) -> bool:
+    exo = config.get("Exo") if isinstance(config, dict) else None
+    return isinstance(exo, dict) and exo.get("MS.EXO.1.1v2") is not None
+
+
 def _config_view(raw: Any, catalogue: dict[str, Any], max_items: int, max_chars: int,
                  *, rule_view: bool = False) -> tuple[Any, dict, dict]:
     if not isinstance(raw, dict):
@@ -617,6 +651,11 @@ def _config_view(raw: Any, catalogue: dict[str, Any], max_items: int, max_chars:
                     continue
             elif policy_id == "MS.EXO.1.1v2":
                 view = None
+                if rule_view and forwarding_allow_list_configured(raw):
+                    # The operator's own list, for the rule alone: tenant text stays out of the projected view.
+                    views[policy_id] = {"Exo": {policy_id: deepcopy(raw["Exo"][policy_id])}}
+                    outcomes[policy_id] = "projected"
+                    continue
             elif family == "TEAMS":
                 if environment is None:
                     raise Unavailable()
@@ -998,7 +1037,8 @@ def resolve_output_directory(path: str | Path) -> Path:
 def build_sidecar(loaded: LoadedExport, projection: Projection, extras: dict[str, Any],
                   catalogue: dict[str, Any], selected: list[str], baseline: dict[str, str],
                   reasons: dict[str, str], unmappable: list[str], verdict_source: str, verdict_state: str,
-                  verdict_map: dict[str, str], generated_at: str, scope: ScopeEvidence | None) -> dict[str, Any]:
+                  verdict_map: dict[str, str], generated_at: str, scope: ScopeEvidence | None,
+                  results_file: dict[str, Any] | None = None) -> dict[str, Any]:
     from azure_tenant_audit.value_rules.catalogue import (
         catalogue as value_rule_catalogue,
     )
@@ -1045,8 +1085,10 @@ def build_sidecar(loaded: LoadedExport, projection: Projection, extras: dict[str
                   "masked_repaired_keys": loaded.repaired_masked_count,
                   "duplicate_keys": loaded.duplicate_keys},
         "ledger": ledger,
-        "verdicts": {"source": verdict_source, "state": verdict_state, "counts": dict(Counter(baseline.values())),
-                     "map": dict(verdict_map), "not_assessed_reasons": reasons},
+        "configuration": {"forwarding_allow_list": "configured" if forwarding_allow_list_configured(
+            loaded.raw.get("scuba_config")) else "default"},
+        "verdicts": {"source": verdict_source, "state": verdict_state, "results_file": results_file,
+                     "counts": dict(Counter(baseline.values())), "map": dict(verdict_map), "not_assessed_reasons": reasons},
         "canonicalised": extras["canonicalised"], "pruning": pruning_block,
         "disposition": disposition, "ceiling": ceiling,
         "unmappable": {"ids": sorted(set(UNMAPPABLE_REGO_POLICIES) | set(unmappable)),

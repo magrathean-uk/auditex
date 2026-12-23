@@ -918,8 +918,11 @@ validated by the same rules, with one exception kept to `2026-11-05`: an SS 7.1 
 the earlier Safe Links writer that cites exactly the five sections it read (`atp_policy_rules`,
 `defender_license`, `protection_policy_rules`, `safe_links_policies`, `safe_links_rules`) still
 validates, including one on the since-retired `no_rules_configured` cell. A `2026-11-22` file
-rejects both: it must cite what the current rule reads and use its current cells. Nothing else
-differs. The known older versions `2026-10-27`,
+rejects both: it must cite what the current rule reads and use its current cells. A `2026-11-05`
+answer of MS.EXO.3.1 or MS.EXO.4.1 to 4.4 for an empty DNS answer also validates with the
+reason text that 1.3.0 to 1.5.0 wrote. In a file of any version, the reason texts that releases
+up to 2026.12.1 wrote for a met Google Workspace answer from the admin log, and for
+MS.SHAREPOINT.1.3 at a restricted sharing level, still validate. Nothing else differs. The known older versions `2026-10-27`,
 `2026-10-27.1`, `2026-10-28`, `2026-10-29` and `2026-11-05` use their byte-preserved,
 date-named schema files; `2026-11-05` is the most recent of these and never carries `rule_view`.
 The five oldest files keep their published `$id`, `.../schemas/model_assessment.schema.json`,
@@ -1286,8 +1289,9 @@ The required `projection` envelope is separate from the assessment-case evidence
   ScubaGear exports have no run folder: their key is derived in memory from the whole
   export, so only a holder of the export can derive it. Pseudonyms support
   pseudonymisation, not anonymisation or a disclosure guarantee.
-- `bounds`: the projection budget `max_items` (default 40) and `max_chars` (default
-  12,000 canonical JSON characters), and the scan bounds `scan_max_rows` (default
+- `bounds`: the projection budget `max_items` (default 40, on Google Workspace 300,000)
+  and `max_chars` (default 12,000 canonical JSON characters, on Google Workspace
+  134,217,728), and the scan bounds `scan_max_rows` (default
   250,000), `scan_max_bytes` (default 268,435,456, 256 MiB) and `scan_max_chunks`
   (default 10,000). The scan bounds are absent from assessments written before they
   existed. `--projection-max-items`, `--projection-max-chars`,
@@ -2498,9 +2502,10 @@ directives and modifiers with synthetic arguments, DKIM version markers, DMARC t
 `gws_tenant.as_of` is the run's recorded evaluation instant (an older live run falls back to its collection end; an
 older offline run has none, and its 2-step verification policies answer `not_assessed`). A source that was not
 collected, cannot be read or has the wrong envelope makes the section the `not_collected` marker; a cut, duplicated
-or misjoined input makes its `complete` false. The Microsoft 365 projection budgets apply here too: `auditex assess`
-takes `--projection-max-items` (default 40) and `--projection-max-chars` (default 12,000) per section, and
-`auditex explain` uses the same defaults. A section over either is withheld as `not_collected` with reason `oversize`, and the
+or misjoined input makes its `complete` false. `auditex assess` takes `--projection-max-items` and
+`--projection-max-chars` per section here too, with defaults for Google Workspace of 300,000 items and 134,217,728
+characters (the 40 items and 12,000 characters are the Microsoft 365 defaults), and `auditex explain` uses the same
+defaults. A value given by hand applies as it is: 40 withholds the settings of a domain with more than 40 policy rows. A section over either is withheld as `not_collected` with reason `oversize`, and the
 policies that read it answer `required_evidence_section_not_collected`. Only each section's `status`, `source` and `reason` and the
 redaction's `enabled`, `strategy` and `email_addresses` are written to `model_assessment.json`; the section content
 stays in memory and never reaches a report, export, customer pack, local answer or MCP output.

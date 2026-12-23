@@ -5,12 +5,24 @@ import re
 import subprocess
 from pathlib import Path
 
+from .pins import OPA_VERSION
+
 _PATHS = re.compile(r"(?:/[^\s:/]+)+/([A-Za-z0-9_.-]+\.rego)")
 
 
 def _compact(stderr: str) -> str:
     """OPA's error with directory prefixes dropped, so the file:line and error code survive a length cut."""
     return _PATHS.sub(r"\1", stderr.strip())
+
+
+def require_pinned_opa(opa: Path) -> None:
+    """Raise ``ValueError`` unless the binary itself reports the pinned version, which the evidence then names."""
+    try:
+        version = subprocess.check_output([str(opa), "version"], text=True, timeout=30)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise ValueError("the OPA binary does not report a version") from None
+    if f"Version: {OPA_VERSION}" not in version.splitlines():
+        raise ValueError(f"OPA {OPA_VERSION} is required")
 
 
 def clock(now_ns: int | None) -> str:

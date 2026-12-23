@@ -16,10 +16,15 @@ from auditex.rule_assessment import (
     policy_catalogue,
     precheck_case,
 )
-from azure_tenant_audit.scuba_assessment import _LATE_EVIDENCE, validate_assessment
+from azure_tenant_audit.scuba_assessment import (
+    _LATE_EVIDENCE,
+    cell_with_earlier_answers,
+    validate_assessment,
+)
 from azure_tenant_audit.scuba_precheck import precheck_policy, precheck_response
 from azure_tenant_audit.value_rules import as_pack_response, assess
 from azure_tenant_audit.value_rules import catalogue as loader
+from azure_tenant_audit.value_rules.gws import catalogue as gws_loader
 from azure_tenant_audit.value_rules.record import _rec, checked
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -555,3 +560,42 @@ def test_catalogue_is_spec_v391_with_the_unchanged_scubagear_pin():
             with pytest.raises(ValueError, match="Invalid value-rule catalogue"):
                 loader.catalogue()
     loader.catalogue.cache_clear()
+
+
+RELEASED_TEXTS = json.loads((ROOT / "tests/fixtures/value-rules/released-reason-texts.json").read_text(encoding="utf-8"))
+SAFE_LINKS_EARLIER = ["atp_policy_rules", "defender_license", "protection_policy_rules", "safe_links_policies",
+                      "safe_links_rules"]
+
+
+@pytest.mark.parametrize("platform", ["m365", "gws"])
+def test_a_saved_answer_of_every_release_is_still_accepted(platform):
+    """The fixture holds, per rule cell, the first 12 hex digits of the SHA-256 of each reason text a release wrote (by
+    policy for Microsoft 365, by rule kind for Google Workspace). Add the texts of a new release to it. A reworded cell
+    keeps its released text in ``scuba_assessment``: without it every file that holds one such answer is refused."""
+    policies = {**loader.catalogue()["policies"], **loader.catalogue()["manual"]} if platform == "m365" else {
+        row["kind"]: row for row in gws_loader.catalogue()["policies"].values()}
+    refused = []
+    for name, cells in RELEASED_TEXTS[platform].items():
+        row = policies[name]
+        for cell, released in cells.items():
+            detail = {"cell": cell, "section": SAFE_LINKS_EARLIER if name.startswith("MS.SECURITYSUITE.7.") else row["sections"]}
+            entry = cell_with_earlier_answers("2026-11-05", name, detail, row, row["cells"].get(cell)) or {"reason_texts": []}
+            accepted = {sha256(text.encode()).hexdigest()[:12] for text in
+                        entry.get("reason_texts") or entry["reason_texts_by_code"].values()}
+            refused += [(name, cell)] if set(released) - accepted else []
+    assert refused == []
+
+
+@pytest.mark.parametrize("policy", ["MS.EXO.3.1v1", *(f"MS.EXO.4.{number}v1" for number in range(1, 5))])
+def test_an_empty_dns_answer_as_1_5_0_wrote_it_still_validates(assessment, policy):
+    cell = "domain_unusable.dkim_rdata_empty" if policy == "MS.EXO.3.1v1" else "domain_unusable.rdata_empty"
+    entry = SOURCE["policies"][policy]["cells"][cell]
+    record = {"policy_id": policy, "cell": cell, "reason_code": entry["reason_code"], "cited_sections": entry["cited"],
+              "reason_text": "Data unavailable: a DNS answer (rdata) is empty and the export does not say whether the "
+                             "lookup succeeded or failed; the policy was not assessed."}
+    saved = assessment_for({**assessment, "schema_version": "2026-11-05"}, record, legacy=True)
+    for detail in saved["projection"]["sections"].values():
+        detail.pop("rule_view", None)  # not in a 2026-11-05 file
+    validate_assessment(saved)
+    with pytest.raises(ValueError, match="cell or reason"):  # later writers never gave this text
+        validate_assessment(assessment_for({**assessment, "schema_version": "2026-11-22"}, record))

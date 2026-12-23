@@ -43,8 +43,9 @@ then linked to its final name, which fails rather than replace an existing file;
 only the files this invocation created, so a concurrent run into the same directory never loses its reports.
 Stdout gets one JSON line of counts.
 
-Exit codes: 0 compared; 1 compared with `--strict` and at least one `disagreement` or `auditex_row_invalid`; 2 unusable input, with one
-fixed message on stderr that never contains a path or input text.
+Exit codes: 0 compared; 1 compared with `--strict` and at least one `disagreement`, `auditex_row_invalid`,
+`auditex_not_assessed` or `auditex_decided`; 2 unusable input, with one fixed message on stderr that never contains a
+path or input text.
 
 ```sh
 .venv/bin/python scripts/scuba-parity.py ScubaResults_x.json --same-input --out <new-dir>
@@ -122,17 +123,36 @@ row: a failed prerequisite is not a documented rule difference.
 - `m365-spec Dn`: the value-rules spec v3.9.1 divergences from the pinned ScubaGear Rego. These are derived from
   the spec's replay vectors whose disagreement reads `expected: Dn` (vectors sha256 recorded in the file),
   grouped by policy and D id, with the Rego gold mapped to a CISA class and the rule's verdict and reason codes
-  kept. Gold `not_applicable` maps to both `pass` and `manual` because the vectors do not say which ScubaGear
-  shows; ScubaGear's only undecided non-error result is N/A.
+  kept. One line for each id under `rows` says what differs. Gold `not_applicable` maps to both `pass` and `manual`
+  because the vectors do not say which ScubaGear shows; ScubaGear's only undecided non-error result is N/A.
 - `parity-run-limits Dn`: Microsoft 365 answers that stay not assessed because a run reads, or knows that it did not read, what
   narrows a setting: PIM for Groups behind a highly privileged role (D3500), and further conditions or exceptions of the
   external mail rule (D3501). The same reading of a switched-off Safe Attachments or default app management policy, of
   narrowed DLP locations and of user-level Teams external access lands on verdict pairs that the `m365-spec` rows cover.
 - D19 (no top-level event before a child-unit violation) matches `no_events` only, never `Error`.
 
+An entry may name a `condition`: the tenant state the difference comes from, described under `conditions` in the file.
+Such an entry applies only where that state was checked and found (`scripts/scuba_parity/conditions.py`); the same
+verdict pair with another cause stays open.
+
+| condition | entries | in the sweep |
+|---|---|---|
+| `inherited_under_off_top_unit` | D21, for the Google policies that depend on a service | checked on the tenant model |
+| `null_power_bi_denial_reason`, `tenant_id_not_canonical`, `consent_settings_group_without_name` | D2604, D2610, D2617, D2005 | checked on the export; no real export holds these states |
+| `clocks_differ`, `break_glass_accounts_configured` | D8, D9 | never holds: both sides judge at one instant, and no break-glass account is configured |
+
+`scuba-parity.py` and the acceptance replay check no condition, so there these entries explain nothing. In a
+`scuba-parity.py` report the row stays open and lists the entry under `unchecked_divergences` (`check D8` in the
+Markdown): look at the tenant to see whether the state is there. For D8 that is an enforcement date between the times
+of the two runs, for D9 a break-glass account in the ScubaGoggles configuration.
+
 The `gws-design` and `m365-spec` entries are generated from the owner's records, not by hand; regenerate them when
-a design D row or the spec changes. The `output-contract` entries are kept by hand with the contract table. Limits: a pattern matches the verdict pair and reason code, not the evidence, so a real fault that lands on
-a documented pair with the same reason code is labelled documented. The reason-code scoping keeps that narrow.
+a design D row or the spec changes. The `output-contract` entries are kept by hand with the contract table. Keep the
+conditions when you regenerate. Limits: an entry without a condition matches the verdict pair and reason code, not the
+evidence, so a real fault that lands on a documented pair with the same reason code is labelled documented. A reason
+code narrows that only where the policy has several codes for the verdict. For some policies every way to pass is
+documented against a ScubaGear fail, so the acceptance replay does not rely on this file for that pair: it lists each
+tenant that ScubaGear fails and Auditex passes, and any other one fails the replay.
 Spec rows relabelled after v3.9.1 (the replay test's review relabels) may leave an entry that no longer matches
 anything, which is harmless.
 
@@ -217,8 +237,9 @@ but absent from both tagged active baseline Markdown and the release asset. It r
 not a reason to delete the rule. Its pinned no-baseline-text assessment state is preserved.
 
 ScubaGoggles is pinned to v1.1.0, the release the Google Workspace rules were built against. The report records the CISA tool version, `version_matches`, the
-rule reference, the release-delta policies and `full_parity`, which is true only when the version matches, no id
-sits on one side only and no row is a `disagreement` or `auditex_row_invalid` (the rows that make `--strict` exit 1). A result from another release is still compared but is never reported as matching: a
+rule reference, the release-delta policies and `full_parity`, which is true only when the version matches and no row
+is open as the sweep counts it: no `disagreement`, `auditex_row_invalid`, `auditex_not_assessed`, `auditex_decided` or
+`release_delta`, and no id on one side only. A result from another release is still compared but is never reported as matching: a
 v1.8.0 report shows `MS.DEFENDER.*` as `cisa_only` and `MS.SECURITYSUITE.*` as `auditex_only`, and the Markdown
 says it is not a parity result.
 
@@ -238,6 +259,7 @@ lane B runs Auditex's other read path on every Nth tenant and must give the same
 - The upstream clock is pinned: every OPA call evaluates at the spec's as-of date at 12:00 UTC, the instant Auditex
   evaluates at, and the run header records it (`upstream_clock`). Without the pin ScubaGoggles' Common Controls 2SV
   rules read the wall clock and the same tenants give different answers on different days.
+- The OPA binary has to report the pinned version before a run starts, because the run header names that version.
 - Cell coverage counts each (policy, verdict and reason) cell of the rule catalogue: measured (50 or more hits),
   thin (1 to 49), unreachable by specification (listed in `scripts/scuba-parity-unreachable.json` with the rule file
   and lines that cannot produce it from a real read; a test checks every citation exists), generator limitation
@@ -299,8 +321,8 @@ encrypted storage on the computer with Auditex, delete it and the certificate fr
 1. `scuba-parity.py <ScubaResults> --same-input --out <dir>`: rule and adapter parity on identical input.
 2. An Auditex run of the same tenant within the hour, then `scuba-parity.py <ScubaResults> <run> --out <dir>`:
    end-to-end parity including collection.
-3. Triage every `disagreement` and `auditex_not_assessed`; a new deliberate difference gets a D row first, then a
-   regenerated map.
+3. Triage every `disagreement`, `auditex_not_assessed` and `auditex_decided`; a new deliberate difference gets a D row
+   first, then a regenerated map.
 
 ### (b) ScubaGoggles against a Google Workspace test tenant
 
