@@ -909,6 +909,38 @@ def test_list_blockers_tool_says_evidence_missing_when_artifact_absent(tmp_path:
     assert result["citations"] == []
 
 
+_CUT_JSON = '{"records": [{"collector": "ident'
+
+
+@pytest.mark.parametrize("tool", ["auditex_list_blockers", "auditex_api_inventory", "auditex_permissions_ledger",
+                                  "auditex_summarize_run"])
+def test_a_damaged_run_file_is_named_and_never_read_as_an_empty_one(tmp_path: Path, tool: str) -> None:
+    from auditex.mcp_server import tool_handlers
+
+    run_dir = (RunBundleBuilder(tmp_path).blockers([{"collector": "identity"}]).findings([{"id": "f"}])
+               .api_inventory({"declared_collectors": []}).build())
+    (run_dir / "audit-plan.json").write_text("{}", encoding="utf-8")
+    damaged, value = {
+        "auditex_list_blockers": ("blockers/blockers.json", "blockers"),
+        "auditex_api_inventory": ("api-inventory.json", "declared_collectors"),
+        "auditex_permissions_ledger": ("audit-plan.json", None),
+        "auditex_summarize_run": ("findings/findings.json", "findings"),
+    }[tool]
+    handler = tool_handlers()[tool]
+    whole = handler(run_dir=str(run_dir))
+    assert "unreadable_artifacts" not in whole and damaged in whole["citation_summary"]["artifacts"]
+    (run_dir / damaged).write_text(_CUT_JSON, encoding="utf-8")
+
+    result = handler(run_dir=str(run_dir))
+
+    assert result["unreadable_artifacts"] == [damaged]
+    assert result["evidence_missing"] == ([damaged] if tool == "auditex_summarize_run" else True)
+    assert damaged not in result["citation_summary"]["artifacts"]
+    assert value not in result
+    if tool == "auditex_api_inventory":
+        assert result["present"] is False
+
+
 def test_report_api_calls_command_prints_markdown(tmp_path: Path, capsys) -> None:
     run_dir = (
         RunBundleBuilder(tmp_path)

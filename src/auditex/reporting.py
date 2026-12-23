@@ -852,6 +852,9 @@ def api_call_inventory(run_dir: str | Path) -> dict[str, Any]:
     run_path = Path(run_dir)
     bundle = RunBundle(run_path)
     path, payload = bundle.api_inventory()
+    unreadable = bundle.unreadable(path, dict)
+    if unreadable:
+        path = None
     inventory = _mapping(payload)
     replay_file = _replay_source_file(bundle, inventory)
     if replay_file is not None and inventory:
@@ -867,9 +870,10 @@ def api_call_inventory(run_dir: str | Path) -> dict[str, Any]:
     )
     return {
         "run_dir": str(run_path),
-        "api_inventory_path": str(path) if path is not None else str(bundle.path("api-inventory.json")),
+        "api_inventory_path": str(path if path is not None else bundle.path(unreadable or "api-inventory.json")),
         "present": path is not None,
         "evidence_missing": path is None,
+        **({"unreadable_artifacts": [unreadable]} if unreadable else {}),
         "citations": citations,
         "citation_summary": build_citation_summary(citations),
         **inventory,
@@ -880,7 +884,11 @@ def permissions_ledger(run_dir: str | Path) -> dict[str, Any]:
     run_path = Path(run_dir)
     bundle = RunBundle(run_path)
     api = api_call_inventory(run_path)
-    _, audit_plan_payload = bundle.audit_plan()
+    audit_plan_path, audit_plan_payload = bundle.audit_plan()
+    unreadable_plan = bundle.unreadable(audit_plan_path, dict)
+    if unreadable_plan:
+        audit_plan_path = None
+    unreadable = [*(api.get("unreadable_artifacts") or []), *([unreadable_plan] if unreadable_plan else [])]
     audit_plan = _mapping(audit_plan_payload)
     declared = {
         _text(row.get("collector")): row
@@ -928,8 +936,8 @@ def permissions_ledger(run_dir: str | Path) -> dict[str, Any]:
             else []
         )
         + (
-            [_citation(_relative_source(bundle.audit_plan()[0], run_path), reason="Evidence gate and missing-permission plan.")]
-            if bundle.audit_plan()[0] is not None
+            [_citation(_relative_source(audit_plan_path, run_path), reason="Evidence gate and missing-permission plan.")]
+            if audit_plan_path is not None
             else []
         )
     )
@@ -937,8 +945,9 @@ def permissions_ledger(run_dir: str | Path) -> dict[str, Any]:
         "run_dir": str(run_path),
         "platform": api.get("platform") or audit_plan.get("platform") or bundle.metadata().get("platform"),
         "api_inventory_path": api.get("api_inventory_path"),
-        "audit_plan_path": str(bundle.audit_plan()[0]) if bundle.audit_plan()[0] is not None else str(bundle.path("audit-plan.json")),
-        "evidence_missing": not api.get("present") or bundle.audit_plan()[0] is None,
+        "audit_plan_path": str(audit_plan_path if audit_plan_path is not None else bundle.path(unreadable_plan or "audit-plan.json")),
+        "evidence_missing": not api.get("present") or audit_plan_path is None,
+        **({"unreadable_artifacts": unreadable} if unreadable else {}),
         "citations": citations,
         "citation_summary": build_citation_summary(citations),
         "counts": {

@@ -6,6 +6,7 @@ import json
 import re
 import sys
 import unicodedata
+from collections.abc import Callable
 from functools import wraps
 from os.path import relpath
 from pathlib import Path
@@ -24,7 +25,9 @@ from azure_tenant_audit.guarded_io import (
 )
 from azure_tenant_audit.output_redaction import (
     PROFILE_SHAREABLE,
+    RedactionContext,
     assert_snapshot_stable,
+    context_for_runs,
     redact_payload,
     snapshot_run,
 )
@@ -56,7 +59,13 @@ from .command_runner import run_cli_command
 from .features import response_disabled_message, response_enabled
 from .mcp_paths import McpPathError, mcp_root
 from .mcp_registry import build_fastmcp_server, iter_tool_specs, register_fastmcp_tools
-from .mcp_text import SERVER_INSTRUCTIONS, shape_text
+from .mcp_text import (
+    RESULT_BUDGET_BYTES,
+    SERVER_INSTRUCTIONS,
+    emitted_size,
+    shape_result,
+    shape_text,
+)
 from .rules import list_rule_inventory
 from .run_bundle import RunBundle
 from .setup_guide import build_setup_guide
@@ -552,7 +561,14 @@ def _cap_summary(result: dict[str, Any], budget: int = SUMMARY_RESPONSE_BUDGET_B
     if isinstance(sweep, dict) and _json_size(sweep) > _SWEEP_FULL_BYTES:
         # A real block is a few kilobytes; an oversized one is compacted first, so it never crowds out the run.
         capped["breach_sweep"] = _compact_breach_sweep(sweep)
-    omitted: dict[str, Any] = {}
+    omitted = dict(capped.get("omitted_sections") or {})
+    if _drop_whole_sections(capped, omitted, lambda: _json_size(capped) <= budget):
+        return capped
+    return _cap_kept_sections(capped, omitted, budget)
+
+
+def _drop_whole_sections(capped: dict[str, Any], omitted: dict[str, Any], fits: Callable[[], bool]) -> bool:
+    """Drop the droppable sections from ``capped``, largest first, until ``fits``; whether it does in the end."""
     sizes = sorted(
         ((_json_size(capped[key]), key) for key in _SUMMARY_DROPPABLE_SECTIONS if key in capped), reverse=True
     )
@@ -584,9 +600,58 @@ def _cap_summary(result: dict[str, Any], budget: int = SUMMARY_RESPONSE_BUDGET_B
         omitted[key] = entry
         capped["omitted_sections"] = omitted
         capped["summary_truncated"] = True
-        if _json_size(capped) <= budget:
-            return capped
-    return _cap_kept_sections(capped, omitted, budget)
+        if fits():
+            return True
+    return False
+
+
+# The later steps add the path references and host path labels to the summary; this leaves them room.
+_SUMMARY_MARKING_BYTES = 1_000
+
+
+def _fit_one_response(result: dict[str, Any]) -> dict[str, Any]:
+    """The summary held to what one response carries (``mcp_text.emitted_size``, tenant text marked), so that the
+    client reads it in one call.
+
+    The droppable sections go first, then the nested fields of the manifest and the run metadata, then the fields of
+    ``summary`` that also stand at the top of the answer. The rest of ``summary``, the coverage gaps, the scorecard,
+    the citations and the breach sweep are never dropped for this: a run with more of them than one response carries
+    is read page by page.
+    """
+    budget = RESULT_BUDGET_BYTES - _SUMMARY_MARKING_BYTES
+
+    def size(summary: dict[str, Any]) -> int:
+        plain = emitted_size(summary)  # marking reads every string, so it is measured only once the plain summary fits
+        return plain if plain > budget else emitted_size(shape_result("auditex_summarize_run", summary))
+
+    if size(result) <= budget:
+        return result
+    capped = dict(result)
+    omitted: dict[str, Any] = {}
+    capped["omitted_sections"] = omitted
+    capped["summary_truncated"] = True
+    if not _drop_whole_sections(capped, omitted, lambda: size(capped) <= budget):
+        # A byte of compact JSON is two to three bytes of a response, which carries the result as text and as data.
+        measure = _Measure(capped, budget, size=size, weight=3)
+        private: set[str] = set()
+        for keys in (("manifest", "metadata"), ("summary",)):
+            nested = [
+                (_json_size({name: item}), key, name)
+                for key in keys if isinstance(capped.get(key), dict)
+                for name, item in capped[key].items()
+                if isinstance(item, (dict, list)) and item and (key != "summary" or _stands_beside(capped, name, item))
+            ]
+            if _drop_fields(capped, omitted, measure, nested, private):
+                break
+    return capped
+
+
+def _stands_beside(capped: dict[str, Any], name: str, value: Any) -> bool:
+    """Whether a field of ``summary`` also stands at the top of the answer. The scorecard's ``surfaces`` are the rows
+    of ``surface_coverage`` with their score."""
+    if name == "surface_coverage":
+        return bool((capped.get("provider_scorecard") or {}).get("surfaces"))
+    return capped.get(name) == value
 
 
 # Field names a capped section lists as left out; the rest are only counted. A name longer than the limit is only
@@ -618,18 +683,21 @@ class _Measure:
     """The summary's JSON size, kept as a running estimate as fields are dropped and re-measured exactly only when
     the estimate says it fits, so capping a wide section stays linear (R025)."""
 
-    def __init__(self, capped: dict[str, Any], budget: int) -> None:
-        self.capped, self.budget = capped, budget
-        self.estimate = _json_size(capped)
+    def __init__(
+        self, capped: dict[str, Any], budget: int, *, size: Callable[[dict[str, Any]], int] | None = None, weight: int = 1,
+    ) -> None:
+        self.capped, self.budget, self.weight = capped, budget, weight
+        self.size = size or _json_size
+        self.estimate = self.size(capped)
 
     def fits(self) -> bool:
         if self.estimate > self.budget:
             return False
-        self.estimate = _json_size(self.capped)
+        self.estimate = self.size(self.capped)
         return self.estimate <= self.budget
 
     def dropped(self, size: int) -> None:
-        self.estimate -= size
+        self.estimate -= size * self.weight
 
 
 def _drop_fields(
@@ -806,21 +874,24 @@ def _omitted_entry(capped: dict[str, Any], key: str, value: Any, size: int) -> d
 @guarded_operation
 def summarize_run(run_dir: str) -> dict[str, Any]:
     """The run summary an MCP client receives: the shareable redaction over the complete payload (its citation
-    summary re-derived), capped at ``SUMMARY_RESPONSE_BUDGET_BYTES`` by dropping its heaviest sections. The
-    operator's own terminal reads ``summarize_run_raw``."""
+    summary re-derived), held to one response where dropping its heaviest sections allows that
+    (``_fit_one_response``) and always to ``SUMMARY_RESPONSE_BUDGET_BYTES``. The operator's own terminal reads
+    ``summarize_run_raw``."""
     current_context().bind_run(run_dir)
     before = snapshot_run(run_dir)
     result = redact_payload(summarize_run_raw(run_dir), run_dirs=[run_dir], profile=PROFILE_SHAREABLE)
     assert_snapshot_stable(run_dir, before)
     # Dropping keys after redaction cannot reveal anything the redaction removed.
-    return _cap_summary(result)
+    return _cap_summary(_fit_one_response(result))
 
 
 def summarize_run_raw(run_dir: str) -> dict[str, Any]:
     """Operator-only: the whole run summary, unredacted (``auditex summarize`` and ``auditex probe summarize``)."""
-    bundle = RunBundle(run_dir).read()
+    run = RunBundle(run_dir)
+    bundle = run.read()
     citations: list[dict[str, Any]] = []
     evidence_missing: list[str] = []
+    unreadable_artifacts: list[str] = []
     seen_paths: set[str] = set()
     for path_key, artifact_path, payload_key in (
         ("manifest_path", "run-manifest.json", "manifest"),
@@ -844,14 +915,25 @@ def summarize_run_raw(run_dir: str) -> dict[str, Any]:
         ("evidence_db_path", "index/evidence.sqlite", "evidence_db_path"),
     ):
         path_value = bundle.get(path_key)
+        if isinstance(path_value, str) and artifact_path.endswith(".json"):
+            if unreadable := run.unreadable(Path(path_value), dict, list):
+                # The bundle reader gives a damaged file as an empty one, which would read as nothing recorded.
+                bundle.pop(payload_key, None)
+                unreadable_artifacts.append(unreadable)
+                if payload_key == "validation":
+                    bundle.pop("contract_validation", None)
+                continue
         if payload_key not in bundle:
             continue
         if isinstance(path_value, str) and path_value and artifact_path not in seen_paths:
             citations.append({"artifact_path": artifact_path, "reason": _SUMMARY_ARTIFACT_REASONS[artifact_path]})
             seen_paths.add(artifact_path)
     for required_artifact in ("run-manifest.json", "summary.json"):
-        if required_artifact not in seen_paths:
+        if required_artifact not in seen_paths and required_artifact not in unreadable_artifacts:
             evidence_missing.append(required_artifact)
+    if unreadable_artifacts:
+        evidence_missing.extend(unreadable_artifacts)
+        bundle["unreadable_artifacts"] = unreadable_artifacts
     bundle["citations"] = citations
     bundle["citation_summary"] = build_citation_summary(citations)
     report_pack = bundle.get("report_pack")
@@ -870,11 +952,21 @@ def diff_run_directories(run_a: str, run_b: str, *, classic: bool = False) -> di
     return diff_two_runs(run_a, run_b, classic=classic)
 
 
+def _settled_context(run_dirs: list[str]) -> RedactionContext:
+    """The redaction context of ``run_dirs``, refused here, before any other reader opens the runs, when their
+    evidence cannot all be read. The names are looked for once: the result is redacted with this context."""
+    context = context_for_runs(run_dirs)
+    redact_payload({}, run_dirs=run_dirs, context=context, profile=PROFILE_SHAREABLE)
+    return context
+
+
 def diff_runs(run_a: str, run_b: str, classic: bool = False) -> dict[str, Any]:
     # Discover normalised evidence before the diff reader visits it and retain both snapshots until after redaction.
     before = [(run_dir, snapshot_run(run_dir)) for run_dir in (run_a, run_b)]
-    redact_payload({}, run_dirs=[run_a, run_b], profile=PROFILE_SHAREABLE)
-    result = redact_payload(diff_run_directories(run_a, run_b, classic=classic), run_dirs=[run_a, run_b], profile=PROFILE_SHAREABLE)
+    context = _settled_context([run_a, run_b])
+    result = redact_payload(
+        diff_run_directories(run_a, run_b, classic=classic), run_dirs=[run_a, run_b], context=context, profile=PROFILE_SHAREABLE
+    )
     for run_dir, snapshot in before:
         assert_snapshot_stable(run_dir, snapshot)
     return result
@@ -892,6 +984,9 @@ def list_blockers_raw(run_dir: str) -> dict[str, Any]:
     """Operator-only: the blockers, unredacted (``auditex blockers``)."""
     bundle = RunBundle(run_dir)
     path, blockers = bundle.blockers()
+    unreadable = bundle.unreadable(path, list, dict)
+    if unreadable:
+        path = None
     citations = (
         [{"artifact_path": _relative_source(path, Path(run_dir)), "reason": "Recorded collector and runtime blockers for this run."}]
         if path is not None
@@ -899,8 +994,9 @@ def list_blockers_raw(run_dir: str) -> dict[str, Any]:
     )
     result = {
         "run_dir": run_dir,
-        "blockers_path": str(path or bundle.path("blockers/blockers.json")),
+        "blockers_path": str(path or bundle.path(unreadable or "blockers/blockers.json")),
         "evidence_missing": path is None,
+        **({"unreadable_artifacts": [unreadable]} if unreadable else {}),
         "citations": citations,
         "citation_summary": build_citation_summary(citations),
     }
@@ -913,9 +1009,10 @@ def compare_many_runs(run_dirs: list[str], allow_cross_tenant: bool = False, cla
     from .compare import compare_runs
 
     before = [(run_dir, snapshot_run(run_dir)) for run_dir in run_dirs]
-    redact_payload({}, run_dirs=run_dirs, profile=PROFILE_SHAREABLE)
+    context = _settled_context(run_dirs)
     result = redact_payload(
-        compare_runs(run_dirs, allow_cross_tenant=allow_cross_tenant, classic=classic), run_dirs=list(run_dirs), profile=PROFILE_SHAREABLE
+        compare_runs(run_dirs, allow_cross_tenant=allow_cross_tenant, classic=classic), run_dirs=run_dirs,
+        context=context, profile=PROFILE_SHAREABLE,
     )
     for run_dir, snapshot in before:
         assert_snapshot_stable(run_dir, snapshot)
@@ -942,8 +1039,7 @@ def compare_external_assessment_files(
     from .external_assessments import source_version
 
     before = snapshot_run(run_dir) if run_dir else None
-    if run_dir:
-        redact_payload({}, run_dirs=[run_dir], profile=PROFILE_SHAREABLE)
+    context = _settled_context([run_dir]) if run_dir else None
     compared = compare_external_assessments(assessment_paths, expected_tenant_id=expected_tenant_id, run_dir=run_dir)
     def hide_artifact_paths(value: Any) -> None:
         if isinstance(value, dict):
@@ -964,7 +1060,7 @@ def compare_external_assessment_files(
     for assessment in compared.get("assessments", []):
         if isinstance(assessment, dict) and "source_version" in assessment:
             assessment["source_version"] = source_version(assessment["source_version"])
-    result = redact_payload(compared, run_dirs=[run_dir] if run_dir else [], profile=PROFILE_SHAREABLE)
+    result = redact_payload(compared, run_dirs=[run_dir] if run_dir else [], context=context, profile=PROFILE_SHAREABLE)
     if run_dir and before is not None:
         assert_snapshot_stable(run_dir, before)
     return result
@@ -1000,8 +1096,8 @@ def analyze_report(run_dir: str) -> dict[str, Any]:
 
 def read_local_answer(run_dir: str) -> dict[str, Any]:
     """The run's local answer re-checked against its rule assessment (``local_answer.load_answer``), shareable
-    redaction applied; runs no model and writes nothing. ``status: unavailable`` with the reason when the run has no
-    answer or it does not check."""
+    redaction applied; runs no model and writes nothing. The printed ``text`` is left out and named in
+    ``fields_omitted``. ``status: unavailable`` with the reason when the run has no answer or it does not check."""
     from .local_answer import LocalAnswerError, load_answer
 
     before = snapshot_run(run_dir)
@@ -1009,6 +1105,9 @@ def read_local_answer(run_dir: str) -> dict[str, Any]:
         answer = load_answer(run_dir)
     except LocalAnswerError as exc:
         answer = {"status": "unavailable", "detail": str(exc)}
+    else:
+        # The printed answer repeats the summary and every item's own text.
+        answer = {**{key: value for key, value in answer.items() if key != "text"}, "fields_omitted": ["text"]}
     result = redact_payload(answer, run_dirs=[run_dir], profile=PROFILE_SHAREABLE)
     assert_snapshot_stable(run_dir, before)
     return result
@@ -1045,8 +1144,8 @@ def enterprise_handoff(run_dir: str) -> dict[str, Any]:
     from .reporting import enterprise_handoff as _enterprise_handoff
 
     before = snapshot_run(run_dir)
-    redact_payload({}, run_dirs=[run_dir], profile=PROFILE_SHAREABLE)
-    result = redact_payload(_enterprise_handoff(run_dir), run_dirs=[run_dir], profile=PROFILE_SHAREABLE)
+    context = _settled_context([run_dir])
+    result = redact_payload(_enterprise_handoff(run_dir), run_dirs=[run_dir], context=context, profile=PROFILE_SHAREABLE)
     assert_snapshot_stable(run_dir, before)
     return result
 

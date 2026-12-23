@@ -376,6 +376,17 @@ class RunBundle:
                 return _relative_to_run(self.run_dir, findings_path).as_posix()
         return None
 
+    def unreadable(self, path: Path | None, *shapes: type) -> str | None:
+        """The run-relative name of an artifact that is present but not JSON of one of ``shapes``, else ``None``.
+
+        The loaders above read such a file as an empty one; a caller that says what a run recorded asks this first.
+        """
+        if path is None or not _present(path):
+            return None
+        relative = _relative_to_run(self.run_dir, path).as_posix()
+        payload = _read_json(self.run_dir, path, None, field=relative)
+        return None if isinstance(payload, shapes) else relative
+
     def finding_source_state(self) -> str:
         """What the run's finding sources say: ``unreadable``, ``missing``, ``empty`` or ``recorded``.
 

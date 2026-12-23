@@ -707,6 +707,19 @@ def test_the_mcp_tool_reports_a_run_without_an_answer(tmp_path):
     assert result["status"] == "unavailable" and "auditex explain" in result["detail"]
 
 
+def test_the_mcp_tool_gives_each_item_text_once(tmp_path):
+    from auditex.answer_digest import build_digest
+    from auditex.mcp_server import tool_handlers
+
+    run = assessed_run(tmp_path)
+    answer = la.assemble_answer(build_digest(run), {}, None, model=None, runtime=None, reason="runtime_missing")
+    la.write_answer(run, answer)
+    result = tool_handlers()["auditex_local_answer"](str(run))
+    assert result["status"] == "fixed_text" and result["fields_omitted"] == ["text"] and "text" not in result
+    assert result["items"] and all(item["text"] for item in result["items"]) and result["summary"]["text"]
+    assert la.load_answer(run)["text"]  # the stored answer keeps it
+
+
 def test_nothing_but_the_model_download_reaches_the_network(tmp_path, monkeypatch, ready):
     import urllib.request
 

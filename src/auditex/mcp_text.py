@@ -32,6 +32,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Collection
+from dataclasses import dataclass, field
 from typing import Any
 
 from .mcp_special_tokens import NUMBERED, TOKENS
@@ -208,8 +209,28 @@ def shape_value(value: Any) -> Any:
 # Where tenant-sourced text sits in each tool's result, as JSON pointers with ``*`` for one segment and a final ``**``
 # for everything below. Derived from the S0 surface map (tests/test_mcp_tenant_text_surface.py checks that every place
 # a planted marker reaches is covered here).
-_TOP_FINDINGS = "/risk/top_open_findings/**"
-_DIFF = ("/changes/**", "/drift_summary/**", "/finding_delta/**", "/left_run" + _TOP_FINDINGS, "/right_run" + _TOP_FINDINGS)
+_TOP_FINDINGS = ("/risk/top_open_findings/*/id", "/risk/top_open_findings/*/title")
+
+
+def _under(prefix: str, paths: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(prefix + path for path in paths)
+
+
+# An accepted risk names its finding and carries what the operator wrote in the waiver.
+_ACCEPTED_RISK = ("/id", "/title", "/comment", "/owner", "/reason")
+# The finding lists of a comparison: which finding a row is about is tenant text. Its severity, status, rule id and the
+# reason it was not reassessed are Auditex's own, as are the risk grades and the verification beside the lists.
+_DIFF = (
+    "/changes/**",
+    *(f"/drift_summary/{name}_findings/*"
+      for name in ("new", "newly_assessed", "resolved", "not_reassessed", "worsened", "improved")),
+    *_under("/drift_summary/*/*", ("/key", "/id", "/title")),
+    *_under("/drift_summary/stale_accepted_risks/*", _ACCEPTED_RISK[2:]),
+    "/drift_summary/accepted_risk_summary/warnings/*",
+    *_under("/drift_summary/accepted_risk_summary/*/*", _ACCEPTED_RISK),
+    *_under("/finding_delta/*/*", ("/key", "/id", "/title")),
+    *_under("/left_run", _TOP_FINDINGS), *_under("/right_run", _TOP_FINDINGS),
+)
 # A breach signal's finding ids name tenant objects (``mailbox_forwarding:<account>:<rule>``); its id, status, reason
 # and limits are Auditex's own codes.
 _SWEEP_IDS = ("/breach_sweep/signals/*/finding_ids/*", "/breach_sweep/signals/*/supporting_finding_ids/*")
@@ -220,7 +241,7 @@ _FINDING_EVIDENCE = ("/description", "/evidence/**", "/returned_value/**", "/evi
 _REPORT_PACK = (
     "/*/*/id", "/*/*/title", "/*/*/finding_id", "/*/*/record_key", "/*/*/affected_objects/*",
     "/*/*/blast_radius/affected_objects/*", *("/findings/*" + path for path in _FINDING_EVIDENCE),
-    "/findings/*/proof/record_keys/*", "/summary" + _TOP_FINDINGS, "/executive_summary/top_findings/**",
+    "/findings/*/proof/record_keys/*", *_under("/summary", _TOP_FINDINGS), "/executive_summary/top_findings/**",
     "/reviewer_index/prove_this/*/finding_id", "/reviewer_index/prove_this/*/title",
     "/reviewer_index/prove_this/*/record_key", "/reviewer_index/known_limits/*/finding_ids/*", "/attack_paths/**",
     "/control_simulator/actions/*/id", "/control_simulator/actions/*/title", "/report_qa/unsupported_claims/*",
@@ -228,7 +249,7 @@ _REPORT_PACK = (
     "/baseline_alignment/unmapped_findings/finding_ids/*", "/public_footprint/domains/**",
     "/attack_graph/tier0_principal_labels/*", *_SWEEP_IDS,
 )
-_SUMMARY = ("/action_plan/*/id", "/action_plan/*/title", "/metadata" + _TOP_FINDINGS, *_SWEEP_IDS,
+_SUMMARY = ("/action_plan/*/id", "/action_plan/*/title", *_under("/metadata", _TOP_FINDINGS), *_SWEEP_IDS,
             "/findings/*/id", "/findings/*/title", "/findings/*/affected_objects/*",
             *("/findings/*" + path for path in _FINDING_EVIDENCE), *("/report_pack" + path for path in _REPORT_PACK))
 # An external check as normalised (its IDs and title come from the export), and where comparison output repeats it.
@@ -243,7 +264,7 @@ TENANT_TEXT_PATHS: dict[str, tuple[str, ...]] = {
     "auditex_diff_runs": _DIFF,
     "auditex_compare_runs": (
         *("/adjacent_diffs/*" + path for path in _DIFF), *("/baseline_diff" + path for path in _DIFF),
-        "/runs/*" + _TOP_FINDINGS, "/timeline/*" + _TOP_FINDINGS,
+        *_under("/runs/*", _TOP_FINDINGS), *_under("/timeline/*", _TOP_FINDINGS),
     ),
     "auditex_compare_external_assessments": (
         "/controls/*/control_id", *("/controls/*/assessments/*" + path for path in _SUPPORT),
@@ -254,13 +275,15 @@ TENANT_TEXT_PATHS: dict[str, tuple[str, ...]] = {
     ),
     "auditex_enterprise_handoff": (
         "/reviewer_summary/prove_this/*/finding_id", "/reviewer_summary/prove_this/*/title", "/reviewer_summary/prove_this/*/record_key",
+        "/reviewer_summary/known_limits/*/finding_ids/*", "/limitations/*/finding_id", "/unsupported_claims/*",
+        "/accepted_risks/warnings/*", *_under("/accepted_risks/*/*", _ACCEPTED_RISK),
     ),
     "auditex_normalize_external_assessment": (*("/checks/*" + path for path in _CHECK), "/source_version"),
     "auditex_notify_preview": ("/payload/action_plan/*/id", "/payload/action_plan/*/title"),
     "auditex_proof_table": (
         "/citations/*/record_key", "/proof_table/*/id", "/proof_table/*/finding_id", "/proof_table/*/record_key",
         "/proof_table/*/title", "/proof_table/*/affected_objects/*", "/proof_table/*/blast_radius/affected_objects/*",
-        "/summary" + _TOP_FINDINGS,
+        *_under("/summary", _TOP_FINDINGS), "/unsupported_claims/*",
     ),
     "auditex_report_analyze": ("/control_simulator/actions/*/id", "/control_simulator/actions/*/title"),
     "auditex_report_preview": ("/content",),
@@ -479,8 +502,12 @@ _KEPT_WHOLE = frozenset({"status_reasons", "summary", "counts", "compare_context
 _NEVER_DROPPED = ("counts", "breach_sweep")
 _CORE_TEXT_CHARS = 128
 _MIN_STRING_CHARS = 256
+# What a tool that runs a command prints. Such a result is not paged, and a run says how it ended on its last lines, so
+# a log over the budget keeps its start and its end (three quarters of what is kept), never only its start.
+_LOG_FIELDS = (("stdout",), ("stderr",))
 _CUTS_LISTED = 20
-# The verdict block (``result_verdicts``) repeated on every page of a cut result: every scalar inside the top-level
+# The verdict block (``result_verdicts``) of a cut result, repeated on its later pages without the values of a field that
+# page 1 shows whole (``_page_skeleton``): every scalar inside the top-level
 # fields kept whole, and every verdict, status or count anywhere, by pointer (list indexes as ``*``, a pointer with
 # several values gives each value's count). It never holds tenant text.
 _VERDICT_KEYS = frozenset({"status", "verdict", "valid", "outcome", "result", "handoff_status", "decision", "passed",
@@ -532,21 +559,6 @@ def _verdict_key(key: Any) -> bool:
     return isinstance(key, str) and (key in _VERDICT_KEYS or key.endswith(_VERDICT_SUFFIXES))
 
 
-# The two comparison sections that are tenant text as a whole, although their direct numbers are Auditex's own counts.
-_COMPARISON_SECTIONS = ("/drift_summary/**", "/finding_delta/**")
-
-
-def _own_count(pointer: str, value: Any, patterns: tuple[str, ...]) -> bool:
-    """Whether ``value`` is a number or boolean directly in a comparison section (``not_reassessed_count``). Anything
-    deeper is a row or record, and anything under ``/changes`` is tenant data even when a key has the same name."""
-    if not isinstance(value, (bool, int, float)):
-        return False
-    matched = [pattern for pattern in patterns if pointer_matches(pointer, pattern)]
-    return bool(matched) and all(
-        pattern.endswith(_COMPARISON_SECTIONS) and len(_parts(pointer)) == len(_parts(pattern)) for pattern in matched
-    )
-
-
 def _verdict_block(tool: str, result: dict[str, Any], budget: int) -> dict[str, Any]:
     """The authoritative verdicts, statuses and counts of a result, bounded to a quarter of the budget."""
     patterns = TENANT_TEXT_PATHS.get(tool, ())
@@ -563,7 +575,7 @@ def _verdict_block(tool: str, result: dict[str, Any], budget: int) -> dict[str, 
         elif len(tokens) > 1 and (protected or _verdict_key(tokens[-1])):
             starred = "".join("/*" if isinstance(t, int) else "/" + _escape(t) for t in tokens)
             pointer = _pointer(tokens)
-            if patterns and holds_tenant_text(pointer, patterns) and not _own_count(pointer, node, patterns):
+            if any(pointer_matches(pointer, pattern) for pattern in patterns):
                 if _verdict_key(tokens[-1]):  # tenant data under a verdict's name: counted as left out, never shown
                     withheld.setdefault(starred, []).append(node)
                 return
@@ -692,8 +704,18 @@ def _text_part(text: str, start: int, end: int | None = None) -> str:
     return f"{TENANT_TEXT_OPEN}{part}{TENANT_TEXT_CLOSE}" if part else ""
 
 
-def _cut_once(work: dict[str, Any], excess: int, cuts: dict[tuple[Any, ...], tuple[str, int, int]]) -> bool:
-    """Shorten the largest list or string (a dict only when none is left) by about ``excess`` bytes."""
+def _log_ends(text: str, kept: int) -> str:
+    """``kept`` characters of a log: its start and its end, with how many are left out between them."""
+    if not kept:
+        return ""
+    start = kept // 4
+    return f"{text[:start]}\n…<{len(text) - kept} chars omitted>…\n{text[len(text) - (kept - start):]}"
+
+
+def _cut_once(work: dict[str, Any], excess: int, cuts: dict[tuple[Any, ...], tuple[str, int, int]],
+              logs: dict[tuple[Any, ...], str]) -> bool:
+    """Shorten the largest list or string (a dict only when none is left) by about ``excess`` bytes. ``logs`` holds
+    the whole text of each command log, which is shortened in the middle (``_log_ends``)."""
     emptied = _emptied(cuts)
     candidates = [item for item in _candidates(work) if item[1] not in emptied]
     sequences = [item for item in candidates if not isinstance(item[2], dict)]
@@ -701,7 +723,12 @@ def _cut_once(work: dict[str, Any], excess: int, cuts: dict[tuple[Any, ...], tup
     if not pool:
         return False
     size, tokens, node = max(pool, key=lambda item: item[0])
-    if isinstance(node, str):
+    if tokens in logs:
+        whole = logs[tokens]
+        before = cuts[tokens][2] if tokens in cuts else len(whole)
+        kept = max(_MIN_STRING_CHARS, min(before, len(whole)) - max(excess, 1)) if before > _MIN_STRING_CHARS else 0
+        unit, total, new = "chars", len(whole), _log_ends(whole, kept)
+    elif isinstance(node, str):
         length = _text_len(node)
         kept = max(_MIN_STRING_CHARS, length - max(excess, 1)) if length > _MIN_STRING_CHARS else 0
         kept = min(kept, length - 1)
@@ -824,17 +851,24 @@ def _text_entries(pointer: str, whole: str, start: int, room: int, flags: dict[s
     fit ``room``, each part of a fenced string fenced on its own."""
     entries: list[dict[str, Any]] = []
     offset = start
-    length = _text_len(whole)
+    inner = _fence_inner(whole)
+    body = whole if inner is None else inner
+
+    def part(begin: int, end: int | None = None) -> str:
+        text = body[begin:end]
+        return f"{TENANT_TEXT_OPEN}{text}{TENANT_TEXT_CLOSE}" if inner is not None and text else text
+
+    length = len(body)
     while offset < start + length or not entries:
-        chunk = length - (offset - start)
+        # A character takes at least a byte, so no part holds more than ``room`` of them: the rest is not measured.
+        chunk = min(length - (offset - start), room)
         while True:
-            part = _text_part(whole, offset - start, offset - start + chunk)
-            entry = {"pointer": pointer, "offset": offset, "text": part, **flags}
+            entry = {"pointer": pointer, "offset": offset, "text": part(offset - start, offset - start + chunk), **flags}
             size = _entry_size(entry)
             if size <= room:
                 break
             if chunk <= 1:  # the pointer alone is over a page: the rest of the text is named, never dropped
-                rest = {"pointer": pointer, "offset": offset, "text": _text_part(whole, offset - start), **flags}
+                rest = {"pointer": pointer, "offset": offset, "text": part(offset - start), **flags}
                 return [*entries, _unfit(rest, room)]
             chunk = max(1, min(chunk - 1, chunk * room // size - 8))
         entries.append(entry)
@@ -894,7 +928,8 @@ def _marker(tool: str, live: list[tuple[tuple[Any, ...], str, int, int]], page: 
         if more:
             marker["more_cuts"] = more
     if not pageable:
-        marker["rest"] = "This tool's result is not paged; read the full output from the files the tool wrote."
+        marker["rest"] = ("This tool's result is not paged. A cut stdout or stderr keeps its start and its end, and the "
+                          "part between them is not stored; read what a run recorded from its run folder (run_dir).")
     elif page < pages:
         marker["more_available"] = True
         marker["next"] = f"Call {tool} again with the same arguments and result_page={page + 1} for the rest."
@@ -1122,11 +1157,41 @@ def _fill_pages(work: dict[str, Any], paged: dict[str, Any], pages: list[list[di
         work[key] = _with_refs(work.get(key), refs)
 
 
+def _on_page_one(key: str, value: Any) -> dict[str, Any]:
+    """What pages 2 onwards hold in place of a field that stands whole on page 1."""
+    return {"omitted": True, "field": key, "bytes": _size(value), "page": 1}
+
+
+def _verdicts_beyond(verdicts: dict[str, Any], whole: Collection[str]) -> dict[str, Any]:
+    """The verdict block without the values of the top-level fields ``whole``."""
+    def kept(pointer: str) -> bool:
+        return pointer.split("/")[1] not in whole
+
+    beyond = {pointer: value for pointer, value in verdicts.items() if pointer == "<omitted>" or kept(pointer)}
+    if "<omitted>" in beyond:
+        beyond["<omitted>"] = {field: left for field, left in beyond["<omitted>"].items() if kept(field)}
+        if not beyond["<omitted>"]:
+            del beyond["<omitted>"]
+    return beyond
+
+
 def _page_skeleton(work: dict[str, Any], budget: int, paged: Collection[str] = ()) -> dict[str, Any]:
     """The block pages 2 onwards repeat (each page adds its own marker), held under the budget by enough that a page
-    has room for its marker and items. A paged field's stand-in names its pages on page 1 only."""
+    has room for its marker and items. A paged field's stand-in names its pages on page 1 only.
+
+    A value that page 1 shows in a field kept whole is not repeated in ``result_verdicts``, and when the block still
+    takes more than a quarter of the budget, its largest fields (never ``_NEVER_DROPPED``) are pointed to on page 1:
+    otherwise a long table is read a few rows at a time beside the same summary."""
     skeleton = {key: _with_refs(value, {}) if key in paged else value
                 for key, value in _skeleton(work).items() if key != "result_truncated"}
+    whole = [key for key in skeleton if key in _PAGED_WHOLE and key not in paged]
+    if isinstance(skeleton.get("result_verdicts"), dict):
+        skeleton["result_verdicts"] = _verdicts_beyond(skeleton["result_verdicts"], whole)
+    for key in sorted(whole, key=lambda key: _flat(skeleton[key]), reverse=True):
+        if _size(skeleton) <= budget // 4:
+            break
+        if key not in _NEVER_DROPPED and _flat(skeleton[key]) > 96:
+            skeleton[key] = _on_page_one(key, skeleton[key])
     return _within(_squeeze_skeleton(skeleton, budget), budget - max(16 * _SPLIT_FLOOR, budget // 16))
 
 
@@ -1166,6 +1231,8 @@ def _layout(tool: str, ordered: dict[str, Any], verdicts: dict[str, Any], paged:
     work = json.loads(json.dumps(ordered))
     work["result_verdicts"] = json.loads(json.dumps(verdicts))
     cuts: dict[tuple[Any, ...], tuple[str, int, int]] = {}
+    logs = {tokens: ordered[tokens[0]] for tokens in _LOG_FIELDS
+            if not pageable and isinstance(ordered.get(tokens[0]), str)}
     stand_ins: dict[str, Any] = {}
     for key in ordered:
         if key not in paged:
@@ -1187,7 +1254,7 @@ def _layout(tool: str, ordered: dict[str, Any], verdicts: dict[str, Any], paged:
             break
         # The cut sizes are compact JSON (``_flat``): the excess is scaled from emitted bytes to those.
         excess = (size - budget) * _flat(work) // size + 1
-        if not _cut_once(work, excess, cuts):
+        if not _cut_once(work, excess, cuts, logs):
             break
     work = _ordered(work)
     if _size(work) > budget:  # nothing left to cut outside the skeleton
@@ -1201,24 +1268,52 @@ def _layout(tool: str, ordered: dict[str, Any], verdicts: dict[str, Any], paged:
     return _ordered(_within(work, budget)), skeleton, pages
 
 
+@dataclass(frozen=True)
+class PagedResult:
+    """A result laid out as the pages a client reads (``lay_out``)."""
+
+    tool: str
+    budget: int
+    first: Any
+    skeleton: dict[str, Any] = field(default_factory=dict)
+    later: list[list[dict[str, Any]]] = field(default_factory=list)
+
+    def page(self, number: int) -> Any:
+        total = 1 + len(self.later)
+        if number == 1:
+            return self.first
+        if number > total:
+            marker = {"page": number, "pages": total, "error": f"no page {number}; this result has {total}"}
+            return _capped(_ordered({**self.skeleton, "result_truncated": marker}), self.budget)
+        return _capped(_ordered({**self.skeleton,
+                                 "result_truncated": _marker(self.tool, [], number, total, True, self.budget),
+                                 "page_items": self.later[number - 2]}), self.budget)
+
+
 def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, budget: int | None = None) -> Any:
+    """Page ``page`` of the result held to the budget (``lay_out``)."""
+    return lay_out(tool, result, page=page, pageable=pageable, budget=budget).page(page)
+
+
+def lay_out(tool: str, result: Any, *, page: int = 1, pageable: bool = True, budget: int | None = None) -> PagedResult:
     """The result held to ``RESULT_BUDGET_BYTES`` as emitted (``emitted_size``), verdict fields first and never cut.
 
     A result over budget has its largest lists and strings (then dicts) cut from the end, and gains
     ``result_truncated`` (the page, the page count, each cut with its pointer and how many items, keys or characters
     this page returns of how many, and how to read the next page) and ``result_verdicts`` (``_verdict_block``). Page 2
-    onwards repeats the top-level scalars, the fields kept whole and ``result_verdicts``, and carries the cut parts in
+    onwards repeats the top-level scalars and the small fields kept whole (``_page_skeleton``), and carries the cut parts in
     ``page_items`` (``pointer`` plus ``index``, ``key`` or ``offset``; ``tenant_text`` when it holds tenant text). A part
     too large for a page is split into its own keys, items or characters across pages (``item_split``). A fenced
     tenant string cut by characters is fenced in every part, its offsets counting the text inside the fence. A field kept
     whole that a page cannot hold is paged the same way (``_PAGED_WHOLE``), and every page is measured as emitted.
+    ``page`` is the page the caller wants first: a result that fits is not laid out unless a later one is asked for.
     """
-    if not isinstance(result, dict):
-        return result
     budget = RESULT_BUDGET_BYTES if budget is None else budget
+    if not isinstance(result, dict):
+        return PagedResult(tool, budget, result)
     ordered = _ordered(result)
     if page == 1 and _size(ordered) <= budget:
-        return ordered
+        return PagedResult(tool, budget, ordered)
     ordered = _fold_short_fields(tool, json.loads(json.dumps(ordered, default=str)), budget)
     verdicts = _verdict_block(tool, ordered, budget)
     paged: set[str] = set()
@@ -1226,18 +1321,11 @@ def fit_result(tool: str, result: Any, *, page: int = 1, pageable: bool = True, 
         first, skeleton, pages = _layout(tool, ordered, verdicts, paged, pageable, budget)
         dropped = {key for key in _PAGED_WHOLE - paged
                    if isinstance(ordered.get(key), (dict, list, str)) and ordered[key]
-                   and (first.get(key) != ordered[key] or (pages and skeleton.get(key) != ordered[key]))}
+                   and (first.get(key) != ordered[key]
+                        or (pages and skeleton.get(key) not in (ordered[key], _on_page_one(key, ordered[key]))))}
         if not dropped:
-            break
+            return PagedResult(tool, budget, _capped(first, budget), skeleton, pages)
         paged |= dropped
-    total = 1 + len(pages)
-    if page == 1:
-        return _capped(first, budget)
-    if page > total:
-        return _capped(_ordered({**skeleton, "result_truncated": {"page": page, "pages": total,
-                                                                  "error": f"no page {page}; this result has {total}"}}), budget)
-    return _capped(_ordered({**skeleton, "result_truncated": _marker(tool, [], page, total, True, budget),
-                             "page_items": pages[page - 2]}), budget)
 
 
 def _pages(tool: str, ordered: dict[str, Any], work: dict[str, Any], live: list, budget: int,

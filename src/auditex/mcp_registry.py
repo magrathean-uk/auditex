@@ -12,18 +12,21 @@ import secrets
 import site
 import sys
 import sysconfig
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .command_runner import CommandScope, command_scope
 from .features import response_enabled
-from .mcp_paths import McpPathError, confine_handler, mcp_root
+from .mcp_paths import McpPathError, confine_handler, confine_value, mcp_root
 from .mcp_text import (
     SERVER_INSTRUCTIONS,
     TENANT_DATA_SENTENCE,
     TENANT_TEXT_PATHS,
-    fit_result,
+    PagedResult,
+    lay_out,
     pointer_matches,
     shape_result,
     shape_text,
@@ -424,6 +427,56 @@ def _add_path_references(result: Any, root: Path) -> Any:
     return out
 
 
+# The last results that were cut into pages, so that reading the next page does not build the whole result again. A
+# page is served from here only while every file the result was read from is as it was (``_files_state``); page 1 is
+# always built anew. Held in memory only.
+_PAGED_RESULTS_KEPT = 2
+_PAGED_RESULTS: list[tuple[Any, Any, PagedResult]] = []
+_PAGED_RESULTS_LOCK = threading.Lock()
+# A folder with more files than this is not a run whose pages are worth keeping; it is not listed to its end.
+_FILES_STATE_MAX = 100_000
+
+
+def _files_state(entry: McpToolEntry, arguments: Mapping[str, Any], root: Path) -> tuple[Any, ...] | None:
+    """The state (path, device, inode, size, change times) of every file under the tool's path arguments, read without
+    opening one; None when one is refused or cannot be listed, and then nothing is kept."""
+    state: list[Any] = []
+
+    def add(path: str) -> None:
+        if len(state) >= _FILES_STATE_MAX:
+            raise ValueError("too many files")
+        info = os.lstat(path)
+        state.append((path, info.st_mode, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+
+    def refuse(error: OSError) -> None:
+        raise error
+
+    try:
+        for name in (*entry.path_args, *entry.resource_args):
+            confined = confine_value(arguments.get(name), argument=name, root=root)
+            for top in confined if isinstance(confined, list) else [confined] if confined else []:
+                add(top)
+                for folder, _folders, files in os.walk(top, onerror=refuse) if os.path.isdir(top) else ():
+                    add(folder)
+                    for name in files:
+                        add(os.path.join(folder, name))
+    except (McpPathError, OSError, RuntimeError, ValueError):
+        return None
+    return tuple(sorted(state))
+
+
+def _kept_pages(key: Any, state: Any) -> PagedResult | None:
+    with _PAGED_RESULTS_LOCK:
+        return next((paged for kept_key, kept_state, paged in _PAGED_RESULTS
+                     if kept_key == key and kept_state == state), None)
+
+
+def _keep_pages(key: Any, state: Any, paged: PagedResult) -> None:
+    with _PAGED_RESULTS_LOCK:
+        others = [kept for kept in _PAGED_RESULTS if kept[0] != key]
+        _PAGED_RESULTS[:] = [*others[-(_PAGED_RESULTS_KEPT - 1):], (key, state, paged)]
+
+
 def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
     """The handler as the MCP client calls it: arguments confined (``mcp_paths``), the result shaped (``mcp_text``).
 
@@ -434,8 +487,9 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
     never from a directory listing another call could change. An error message that shaping would change is raised
     again as ``McpToolError`` with the shaped message. The result is
     scrubbed using the tool's evidence field definitions, then held to the response budget
-    (``mcp_text.fit_result``). A read-only tool takes ``result_page`` to read the
-    rest of a cut result (a tool that writes is not run again to page, so its cut result is not paged).
+    (``mcp_text.lay_out``). A read-only tool takes ``result_page`` to read the
+    rest of a cut result (a tool that writes is not run again to page, so its cut result is not paged); the later
+    pages of a result read from files come from the layout page 1 made while those files are unchanged.
     """
     confined = confine_handler(entry, handler)
     signature = inspect.signature(confined)
@@ -456,6 +510,13 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
             if isinstance(plain, str) and (shape_text(plain) != plain or _DISPLAY_SPELLING.search(plain)):
                 raise McpPathError(f"{name} must not contain control, format or tag characters, chat special tokens "
                                    f"or display spellings such as <U+FE0F>")
+        key = state = None
+        if pageable and entry.path_args:
+            root = mcp_root()
+            key = (served, str(root), repr(sorted(bound.arguments.items())))
+            state = _files_state(entry, bound.arguments, root)
+            if page > 1 and state is not None and (kept := _kept_pages(key, state)) is not None:
+                return kept.page(page)
         try:
             result = confined(*bound.args, **bound.kwargs)
         except Exception as exc:
@@ -469,7 +530,11 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
                              if path != "/content" and not path.endswith("/returned_value/**"))
         result = _add_path_references(result, mcp_root()) if entry.path_args else result
         result = _scrub_host_paths(result, _response_root(), tenant_paths=tenant_paths)
-        return fit_result(entry.name, shape_result(entry.name, result), page=page, pageable=pageable)
+        paged = lay_out(entry.name, shape_result(entry.name, result), page=page, pageable=pageable)
+        # Kept only when the files did not change while the result was built from them.
+        if paged.later and state is not None and _files_state(entry, bound.arguments, root) == state:
+            _keep_pages(key, state, paged)
+        return paged.page(page)
 
     if not pageable:
         parameters = [p for p in signature.parameters.values() if not _is_paging_argument(p.name)]
@@ -696,14 +761,68 @@ def _response_root() -> str:
 
 
 def build_fastmcp_server(fastmcp_class: type, name: str = "auditex", **settings: Any) -> Any:
-    """A FastMCP server (``fastmcp_class``) whose failed calls reach the client as ``client_error_text``.
+    """A FastMCP server (``fastmcp_class``) whose tools run off its event loop, and whose failed calls reach the client
+    as ``client_error_text``.
 
     The SDK validates arguments before a handler runs and its message quotes each rejected value; the server catches
     every failure of a call and sends the shaped, bounded text instead.
     """
     from mcp.server.fastmcp.exceptions import ToolError
 
+    active_names = {entry.name for entry in TOOL_REGISTRY if entry.active}
+    # Read tools run one at a time, as they always did; a command runs beside them, and only one at a time.
+    readers: list[Any] = []
+    command_lane = threading.Lock()
+    running: list[str] = []
+
+    def run_alone(name: str, call: Callable[[], Any]) -> Any:
+        """Run a command tool unless another one is still at work: two audits would read the tenant side by side, and
+        a client that gave up waiting usually asks again while the first audit runs."""
+        if not command_lane.acquire(blocking=False):
+            return {
+                "returncode": None,
+                "error_class": "command_running",
+                "error": f"{running[0] if running else 'another command'} is still running on this server; nothing was "
+                         "started. Wait for it to finish or cancel its request, then call again.",
+            }
+        try:
+            running[:] = [name]
+            return call()
+        finally:
+            running.clear()
+            command_lane.release()
+
+    def off_the_event_loop(name: str, handler: Handler) -> Callable[..., Any]:
+        """The handler in a worker thread, so that the server keeps answering while it works. A command is stopped
+        when its request is cancelled or the client goes away; a read tool is left to finish."""
+        import anyio.to_thread  # a dependency of the SDK, needed only where its server class is
+
+        if not readers:
+            readers.append(anyio.CapacityLimiter(1))
+
+        @functools.wraps(handler)
+        async def call(*args: Any, **kwargs: Any) -> Any:
+            if name not in active_names:
+                return await anyio.to_thread.run_sync(functools.partial(handler, *args, **kwargs), limiter=readers[0])
+            scope = CommandScope()
+
+            def work() -> Any:
+                with command_scope(scope):
+                    return run_alone(name, functools.partial(handler, *args, **kwargs))
+
+            try:
+                return await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+            except anyio.get_cancelled_exc_class():
+                scope.stop()
+                raise
+
+        return call
+
     class AuditexFastMCP(fastmcp_class):  # type: ignore[misc, valid-type]
+        def add_tool(self, fn: Handler, name: str | None = None, **metadata: Any) -> None:
+            name = name or fn.__name__
+            super().add_tool(off_the_event_loop(name, fn), name=name, **metadata)
+
         async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
             entry = next((item for item in TOOL_REGISTRY if item.name == name), None)
             if entry and (not entry.read_only_hint or entry.reaches_out):
