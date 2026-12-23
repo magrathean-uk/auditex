@@ -287,8 +287,9 @@ def test_generator_imports_nothing_from_the_network_or_the_tenant_side() -> None
 
 
 def test_the_generator_and_the_engine_name_the_same_highly_privileged_roles() -> None:
-    from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
     from synth_tenants.parity.m365_aad import BASELINE_ROLE_IDS
+
+    from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
 
     assert {role_id: name for name, role_id in BASELINE_ROLE_IDS.items()} == dict(SCUBA_PRIVILEGED_ROLES)
 
