@@ -468,6 +468,7 @@ A status counts only with a waiver behind it, and only while the waiver stands. 
 ```
 
 - A waiver matches a finding only when every populated field of `finding_id`, `rule_id`, `collector` and `category` equals the finding's. It needs `finding_id` or `rule_id`; `collector` and `category` only narrow it, and a waiver with neither id is rejected.
+- A waiver may hold `finding_id`, `rule_id`, `collector`, `category`, `owner`, `reason`, `expires_on`, their older names `comment` and `expires`, and `notes`. Any other field stops the run and is named in the message, so a misspelt field never widens a waiver.
 - `owner`, `reason` (or `comment`) and `expires_on` (or `expires`, an ISO date) are expected. A waiver without them still applies but warns on stderr when the file loads and in the finding's `waiver.missing_fields`, the `accepted_risk_summary` and the gate output.
 - An expired waiver (`expires_on` before today) does not match; a waiver that expires today still does. The applied waiver is recorded on the finding with `waiver.matched_fields`.
 - A waiver file that is missing, unreadable, not valid JSON, the wrong shape, or has an invalid row or date stops the run before any tenant call. A configured file that cannot be trusted never means "no waivers".

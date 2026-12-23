@@ -35,7 +35,7 @@
     "release-check": {
       "host": "mac",
       "cmd": "make release-check",
-      "reason": "release gate: needs gitleaks and the maintainer's signing setup; its make test step may reuse a passed full suite on the same tree"
+      "reason": "release gate: needs gitleaks; its make test step may reuse a passed full suite on the same tree"
     },
     "acceptance": {
       "host": "mac",

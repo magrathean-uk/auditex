@@ -16,6 +16,7 @@ from .collection_gaps import (
     NON_FATAL_COLLECTORS,
     REASON_M365_CLI_NOT_USED,
     collector_gap_reason,
+    is_expected_skip,
     sample_only,
 )
 from .config import CollectorConfig, RunConfig
@@ -482,9 +483,10 @@ def _probe_collector_rows(
 
     The probe writes one row per read. The collector is complete only when every read of it is, blocked when every one
     is blocked, else partial; ``endpoint_statuses`` names the reads that did not succeed. A derived row is a summary of
-    other reads and counts only when there is nothing else. Rows that are not collector reads stay as they are.
+    other reads and counts only when there is nothing else, and so does an expected skip. Rows that are not collector reads stay as they are.
     """
     read = {str(row.get("collector") or "") for row in coverage_rows}
+    expected_skips = {(row.get("collector"), row.get("name")) for row in coverage_rows if is_expected_skip(row)}
     grouped: dict[str, list[dict[str, Any]]] = {}
     reduced: list[dict[str, Any]] = []
     for row in capability_matrix:
@@ -494,7 +496,10 @@ def _probe_collector_rows(
         else:
             reduced.append(row)
     for rows in grouped.values():
-        reads = [row for row in rows if row.get("type") != "derived"] or rows
+        reads = [
+            row for row in rows
+            if row.get("type") != "derived" and (row.get("collector"), row.get("name")) not in expected_skips
+        ] or rows
         incomplete = [row for row in reads if capability_status(row) != "complete"]
         if not incomplete:
             reduced.append(reads[-1])

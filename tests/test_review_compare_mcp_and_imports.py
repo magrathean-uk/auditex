@@ -132,6 +132,9 @@ def test_the_drift_gate_fails_when_a_finding_in_both_runs_rises_to_the_threshold
     (warning,) = [text for text in result["warnings"] if "rose in severity" in text]
     assert "f1 medium -> high" in warning
     assert "f2" not in warning and "f3" not in warning  # below the threshold, and unchanged
+    assert result["worsened_count_at_or_above_threshold"] == 1
+    (row,) = result["worsened_at_or_above_threshold"]
+    assert (row["id"], row["severity_before"], row["severity"]) == ("f1", "medium", "high")
 
 
 # ------------------------------------------------------------------------------------------------ imported assessments

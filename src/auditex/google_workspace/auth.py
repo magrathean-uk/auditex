@@ -56,6 +56,10 @@ VERIFIED_SCOPES_KEY = "auditex_verified_scopes"
 # RFC 6749 section 3.3: scope-token = 1*( %x21 / %x23-5B / %x5D-7E ). ASCII only; no space, control, DEL, quote or backslash.
 _SCOPE_TOKEN = re.compile(r"[\x21\x23-\x5B\x5D-\x7E]+")
 # A grant that differs from the cache's record could not be recorded (the cache's lock was not obtained): fixed text.
+OTHER_CLIENT_CACHE_MESSAGE = (
+    "The Google token cache holds the sign-in of another OAuth client, so it was left as it is and this sign-in was not "
+    "saved. Use one --token-cache file for each customer."
+)
 CACHE_BUSY_MESSAGE = (
     "Google sign-in stopped: another Auditex sign-in is updating the Google token cache; nothing was recorded; run again."
 )
@@ -185,6 +189,7 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
         credentials = None
         cached: Any = None
         recorded: frozenset[str] | None = None
+        other_client = False
         # Read once, through the same folder and file checks as the write: the grant recorded beside the credentials
         # is then one this account saved, never one planted by another account (a fixed refusal otherwise).
         raw_cache = secure_read_text(token_cache)
@@ -198,8 +203,9 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
                     if not isinstance(cached, dict):
                         raise ValueError("not a token cache")
                     if cached.get("client_id") != _oauth_client_id(config.oauth_client.expanduser()):
-                        # Another OAuth client's sign-in, usually another customer's: never used, refreshed or
-                        # narrowed for this run, which signs in with the client it was given.
+                        # Another OAuth client's sign-in, usually another customer's: never used, refreshed, narrowed
+                        # or replaced for this run, which signs in with the client it was given.
+                        other_client = bool(cached.get("client_id"))
                         raise ValueError("token cache of another OAuth client")
                     recorded = _recorded_grant(cached)
                     if _cache_covers(cached, recorded, config.scopes):
@@ -270,6 +276,9 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
         except GoogleAuthError as exc:
             # A fixed message: the library's text can carry token material.
             raise RuntimeError(f"Google sign-in failed ({type(exc).__name__}); run again to sign in.") from None
+        if other_client:
+            logging.getLogger("auditex.google_workspace").warning("%s", OTHER_CLIENT_CACHE_MESSAGE)
+            return credentials
         # Only a successful refresh or a fresh consent is saved, with the grant Google reported for it. The write holds
         # the cache's lock, so it never lands inside another run's narrowing (between its re-read and its replace). A
         # lock not obtained in time leaves the cache as it is: when the grant matches the record this run continues;

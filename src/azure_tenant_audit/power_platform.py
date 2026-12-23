@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-import requests
+from .graph import token_only_session
 
 POWER_PLATFORM_ROOT = "https://api.bap.microsoft.com"
 POWER_PLATFORM_DEFAULT_API_VERSION = "2020-10-01"
@@ -58,7 +58,7 @@ def power_platform_client_from(context: dict[str, Any]) -> PowerPlatformClient |
 class PowerPlatformClient:
     token: str | None = field(default=None, repr=False)
     api_version: str = POWER_PLATFORM_DEFAULT_API_VERSION
-    session: Any = field(default_factory=requests.Session, repr=False)
+    session: Any = field(default_factory=token_only_session, repr=False)
     timeout: float = POWER_PLATFORM_DEFAULT_TIMEOUT
     root: str = POWER_PLATFORM_ROOT
     sleep: Callable[[float], None] = field(default=time.sleep, repr=False)

@@ -19,7 +19,8 @@ from support import (
 )
 
 from auditex.compare import reassessment_gap
-from azure_tenant_audit import cli, graph, probe
+from azure_tenant_audit import cli, exposure_lookup, graph, probe
+from azure_tenant_audit import run as engine_run
 from azure_tenant_audit.adapters import teams_admin_rest
 from azure_tenant_audit.assurance import (
     build_assurance_summary,
@@ -28,7 +29,7 @@ from azure_tenant_audit.assurance import (
 )
 from azure_tenant_audit.collectors._endpoint_reads import read_endpoints
 from azure_tenant_audit.collectors.app_credentials import AppCredentialsCollector
-from azure_tenant_audit.collectors.base import CollectorResult
+from azure_tenant_audit.collectors.base import CollectorResult, run_graph_endpoints
 from azure_tenant_audit.collectors.cross_tenant_access import CrossTenantAccessCollector
 from azure_tenant_audit.collectors.directory_relationships import (
     DirectoryRelationshipsCollector,
@@ -36,6 +37,7 @@ from azure_tenant_audit.collectors.directory_relationships import (
 from azure_tenant_audit.collectors.power_platform import PowerPlatformCollector
 from azure_tenant_audit.collectors.security import SecurityCollector
 from azure_tenant_audit.collectors.sharepoint_admin import SharePointAdminCollector
+from azure_tenant_audit.dns_lookup import DohClient, DohError
 from azure_tenant_audit.evidence_gates import build_evidence_gate_summary
 from azure_tenant_audit.graph import GraphClient
 from azure_tenant_audit.guarded_io import UnsafeRunFileError
@@ -43,6 +45,8 @@ from azure_tenant_audit.offline_replay import (
     replay_collector_status,
     replay_coverage_rows,
 )
+from azure_tenant_audit.power_bi import PowerBIClient
+from azure_tenant_audit.power_platform import PowerPlatformClient
 from azure_tenant_audit.private_io import make_private_dirs
 
 
@@ -194,6 +198,29 @@ def test_a_failed_section_scoped_read_keeps_its_collector_out_of_can_trust() -> 
     assert "updateRingAssignments" in summary["evidence_gates"][0]["reason"]
 
 
+@pytest.mark.parametrize(("reason", "complete"), [
+    ("m365_cli_not_used", False),
+    ("ipps_session_not_opened", False),
+    ("dlp_licence_not_detected", True),
+    ("teams_powershell_not_supported", True),
+])
+def test_a_read_that_was_never_made_is_not_complete_evidence_and_an_expected_skip_is(reason: str, complete: bool) -> None:
+    coverage = [
+        {"collector": "ediscovery", "type": "graph", "name": "cases", "status": "ok"},
+        {"collector": "ediscovery", "type": "command", "name": "searchList", "status": "skipped", "section_scoped": True,
+         "reason": reason},
+    ]
+    summary = build_evidence_gate_summary(
+        selected_collectors=["ediscovery"], coverage_rows=coverage,
+        capability_rows=[{"collector": "ediscovery", "status": "supported_exact_scope"}],
+    )
+    assert summary["can_trust"] == (["ediscovery"] if complete else [])
+
+    matrix = [probe._capability_row_from_coverage("ediscovery", "app", row) for row in coverage]
+    (reduced,) = engine_run._probe_collector_rows(matrix, coverage)
+    assert reduced["status"] == ("supported_exact_scope" if complete else "partial")
+
+
 # ---- .netrc -----------------------------------------------------------------------------------------------------------
 
 
@@ -241,6 +268,16 @@ def test_a_netrc_entry_never_replaces_the_sharepoint_or_teams_token(sent) -> Non
     teams_admin_rest._read_attempt("https://api.interfaces.records.teams.microsoft.com/x", "x", time.monotonic() + 30, 1024, {})
 
     assert [request.headers["Authorization"] for request, _kwargs in sent] == ["Bearer x", "Bearer x"]
+
+
+def test_a_netrc_entry_never_replaces_the_power_tokens_or_reaches_a_public_lookup(sent) -> None:
+    PowerBIClient(token="x").get("/v1/admin/tenantsettings")
+    PowerPlatformClient(token="x").get("/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments")
+    with pytest.raises(DohError):
+        DohClient().query("example.com", "TXT")
+    exposure_lookup._watched_session().get("https://lookup.example.com/x")
+
+    assert [request.headers.get("Authorization") for request, _kwargs in sent] == ["Bearer x", "Bearer x", None, None]
 
 
 # ---- comparison -------------------------------------------------------------------------------------------------------
@@ -293,6 +330,20 @@ def test_a_replayed_refusal_does_not_pass_the_credential_rules(tmp_path: Path) -
 
 
 # ---- replies without their list -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("body", [{}, {"value": None}, {"value": {"id": "x"}}])
+@pytest.mark.parametrize("chunked", [True, False])
+def test_a_page_without_its_list_fails_a_bounded_read(body: dict[str, Any], chunked: bool) -> None:
+    class _Pages:
+        def iter_pages(self, _path: str, params: Any = None) -> Any:
+            yield body
+
+    _payload, (row,) = run_graph_endpoints(
+        "identity", _Pages(), {"users": {"endpoint": "/users", "max_rows": 100}}, None,  # type: ignore[arg-type]
+        chunk_writer=(lambda *_args: None) if chunked else None,
+    )
+    assert row["status"] == "failed" and row["error_class"] == "incomplete_evidence"
 
 
 @pytest.mark.parametrize("body", [{}, {"value": None}, {"value": {"id": "x"}}])

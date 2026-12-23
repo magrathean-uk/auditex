@@ -88,6 +88,14 @@ SECTION_GAP_REASON_TEXT = {
     REASON_TEAMS_POWERSHELL_NOT_SUPPORTED: "not collected: Teams PowerShell sessions are not supported",
     REASON_M365_CLI_NOT_USED: "not collected: the CLI for Microsoft 365 is no longer used, so this read was not made",
 }
+# Skips that leave a collector's readiness as it is: the tenant has nothing to read there, or Auditex has never had a way
+# to make the read and names that limitation on every run. Any other skip is a read this run was meant to make.
+_EXPECTED_SKIP_REASONS = frozenset({REASON_DLP_LICENCE_NOT_DETECTED, REASON_TEAMS_POWERSHELL_NOT_SUPPORTED})
+
+
+def is_expected_skip(row: Mapping[str, Any]) -> bool:
+    """Whether a coverage row or section gap is a skip that does not make its collector's evidence incomplete."""
+    return row.get("status") == "skipped" and row.get("reason") in _EXPECTED_SKIP_REASONS
 
 _UNNAMED_RESOLVER = "the DNS-over-HTTPS resolver (endpoint unknown)"
 _DNS_RESOLVER_REASON = (

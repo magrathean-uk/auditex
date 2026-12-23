@@ -250,8 +250,12 @@ def _build_payload(run_dir: str | Path) -> dict[str, Any]:
         if isinstance(manifest.get("provider_scorecard"), dict)
         else {}
     )
-    # A bundle that failed contract validation is not a usable audit, whatever status its collectors reached.
-    invalid = manifest.get("contract_status") == _INVALID_STATUS
+    # A bundle that failed contract validation is not a usable audit, whatever status its collectors reached. Either
+    # record of the failure counts: the manifest's status, or the validation file of a bundle whose manifest has none.
+    _, validation = bundle.validation()
+    invalid = manifest.get("contract_status") == _INVALID_STATUS or (
+        isinstance(validation, dict) and validation.get("valid") is False
+    )
     return {
         "run_dir": str(run_dir),
         "tenant_name": report_summary.get("tenant_name") or manifest.get("tenant_name"),

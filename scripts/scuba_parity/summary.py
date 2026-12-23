@@ -85,8 +85,9 @@ def summarise(aggregates: dict[str, dict[str, Any]], *, pins: dict[str, Any], sp
               coverage: dict[str, Any] | None = None, harness_clusters: int = 0,
               incomplete: Collection[str] = ()) -> dict[str, Any]:
     """``aggregates`` is ``{provider: merged aggregate}``; the result is the document written as summary.json.
-    ``incomplete`` names the providers whose shards are not one whole set. Such a run, and one that did not judge the
-    number of tenants its spec asks for, is never publishable."""
+    ``incomplete`` names the providers whose shards are not one whole set. Such a run, one that did not try the number
+    of tenants its spec asks for, and one with a tenant that could not be rendered (it was counted, but nobody judged
+    it) are never publishable."""
     providers: dict[str, Any] = {}
     for provider in sorted(aggregates):
         agg = aggregates[provider]
@@ -113,6 +114,7 @@ def summarise(aggregates: dict[str, dict[str, Any]], *, pins: dict[str, Any], sp
             "policies": {p: {**{k: v for k, v in sorted(c.items())}, "scored": figure(c)["scored"],
                              "agreement": figure(c)["agreement"]} for p, c in sorted(per_policy.items())},
             "publishable": (head["open"] == 0 and agg["lane_b_differences"] == 0 and agg["harness"] == 0
+                            and agg["unrenderable"] == 0
                             and head["scored"] > 0 and provider not in incomplete
                             and agg["tenants"] == (specs.get(provider) or {}).get("count")
                             and agg["upstream_errors"] <= agg["tenants"] * MAX_UPSTREAM_ERROR_SHARE),

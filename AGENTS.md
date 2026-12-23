@@ -91,7 +91,7 @@ weights or paths from your own machine. `outputs/`, `audit-output/` and `.secret
 | --- | --- |
 | Any code | The focused tests for that area, then `make lint` |
 | Collectors, normalisation, findings, reports, schemas, evidence references, customer packs | Also `make contract-smoke` |
-| Rules, rule data, finding templates or framework mappings | Also `tests/test_value_rules_*.py` and `python3 scripts/generate-rule-packs.py --check`. Without `--check` the script rewrites the pack |
+| Rules, rule data, finding templates or framework mappings | Also `tests/test_value_rules_*.py`, `tests/test_gws_value_rules_*.py` and `python3 scripts/generate-rule-packs.py --check`. Without `--check` the script rewrites the pack |
 | Command-line options | Also `tests/test_cli_abbreviations.py` and `tests/test_parser_error_privacy.py` |
 | Documents | Read the whole changed page, then run `tests/test_docs_paths.py`, which fails on a path that does not exist |
 | Before a merge | `make test` |

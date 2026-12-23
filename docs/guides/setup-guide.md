@@ -66,7 +66,8 @@ Add the usual tenant/auth/output arguments. These flags also work on
 The guided `app-audit` flow keeps both default policy collectors and honours an explicitly
 named or profile-selected `exchange` collector. Guided flows add no Exchange exclusion of their own.
 Generated setup plans carry the permissions, tooling and collection notices of their command.
-Generated probes retain the probe-only `windows365` surface.
+Generated probes name their surfaces and leave out `windows365`, whose permission the guide does not ask for; add it to
+`--surface` yourself after granting `CloudPC.Read.All`.
 
 Real Exchange/DNS failures leave dependent policies **not assessed**, with a clear
 reason. DNS lookup failures mean unknown records, never absent records. If these

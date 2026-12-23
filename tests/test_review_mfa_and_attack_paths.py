@@ -455,6 +455,11 @@ def test_a_run_limited_without_a_preset_is_marked_as_limited(tmp_path: Path, pla
     assert {row["reason"] for row in data["collectors"] if row["status"] == "not_selected"} == {"Not selected for this run"}
 
 
+def test_an_older_google_run_lists_the_google_collectors_it_left_out(tmp_path: Path) -> None:
+    rows = _collector_rows(tmp_path, {"selected_collectors": ["google_directory"]}, {"platform": "google_workspace"})
+    assert {row["collector"] for row in rows} == set(REGISTRY)
+
+
 def test_a_run_that_records_no_selection_is_not_called_limited(tmp_path: Path) -> None:
     assert _collector_rows(tmp_path, {}, {}) == []
 

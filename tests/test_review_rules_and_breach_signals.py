@@ -354,6 +354,18 @@ def test_a_disabled_global_administrator_does_not_count_towards_the_minimum() ->
     assert "not counted: 1." in finding["description"]
 
 
+@pytest.mark.parametrize(("accounts", "finding", "gap"), [
+    ({"ga-1": True, "ga-2": None}, False, "admin_set_unknown:global_admin_account_state_unknown"),
+    ({"ga-1": True, "ga-2": True, "ga-3": None}, False, None),
+    ({"ga-1": None, "ga-2": False}, True, None),
+])
+def test_an_unknown_account_state_never_makes_up_the_administrator_minimum(accounts, finding, gap) -> None:
+    snapshot = _admins_snapshot(accounts)
+
+    assert bool(_by_rule(snapshot, "identity.global_admin_singleton")) is finding
+    assert rule_inputs_gap("identity.global_admin_singleton", snapshot) == gap
+
+
 def test_no_global_administrator_at_all_is_a_finding() -> None:
     (finding,) = _by_rule(_admins_snapshot({}), "identity.global_admin_singleton")
 

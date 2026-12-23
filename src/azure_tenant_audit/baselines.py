@@ -756,6 +756,27 @@ def global_admin_group_without_members(snapshot: Mapping[str, Any]) -> bool:
     )
 
 
+@lru_cache(maxsize=1)
+def _global_admin_minimum() -> int:
+    """The smallest Global Administrator count any framework asks for (``_rule_thresholds`` in the control mappings)."""
+    payload = _read_json(_CONTROL_MAPPINGS_PATH)
+    table = payload.get("_rule_thresholds") if isinstance(payload, Mapping) else None
+    bounds = table.get("global_administrator_count") if isinstance(table, Mapping) else None
+    return min((int(row.get("minimum") or 0) for row in bounds or [] if isinstance(row, Mapping)), default=0)
+
+
+def _enough_global_admins_only_if_enabled(snapshot: Mapping[str, Any]) -> bool:
+    """Whether the minimum is reached only by counting administrators whose account state the run does not know."""
+    states = {
+        str(row.get("principal_id") or "").lower(): row.get("enabled")
+        for row in _records(snapshot, _ADMIN_SET_SECTION)
+        if row.get("kind") == "effective_admin" and row.get("counted") and row.get("global_administrator")
+    }
+    enabled = sum(1 for state in states.values() if state is True)
+    usable = sum(1 for state in states.values() if state is not False)
+    return enabled < _global_admin_minimum() <= usable
+
+
 def _admin_set_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
     """The effective administrator set must be ``complete`` (and, for the licence rule, its licences read)."""
     if snapshot is None:
@@ -767,6 +788,8 @@ def _admin_set_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> s
         return f"admin_set_unknown:{','.join(str(item) for item in summary.get('reasons') or ['unspecified'])}"
     if rule_id in _GLOBAL_ADMIN_COUNT_RULES and global_admin_group_without_members(snapshot):
         return "admin_set_unknown:group_eligible_members_not_collected"
+    if rule_id == "identity.global_admin_singleton" and _enough_global_admins_only_if_enabled(snapshot):
+        return "admin_set_unknown:global_admin_account_state_unknown"
     if rule_id == _ADMIN_LICENCE_RULE and summary.get("licence_state") != "known":
         return f"licence_data_unavailable:{','.join(str(item) for item in summary.get('licence_reasons') or ['unspecified'])}"
     return None

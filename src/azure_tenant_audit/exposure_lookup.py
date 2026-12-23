@@ -36,6 +36,7 @@ from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.poolmanager import ProxyManager
 
 from .dns_lookup import safe_resolver_diagnostic
+from .graph import token_only_session
 
 DEFAULT_TIMEOUT_SECONDS = 5.0
 # The requests timeout bounds each socket read, not the response: a host that sends a byte every few seconds could
@@ -266,7 +267,7 @@ class _WatchedAdapter(HTTPAdapter):
 
 
 def _watched_session() -> requests.Session:
-    session = requests.Session()
+    session = token_only_session()
     adapter = _WatchedAdapter()
     session.mount("https://", adapter)
     session.mount("http://", adapter)

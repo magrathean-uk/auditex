@@ -395,11 +395,13 @@ key before any send, and the run folder is checked unchanged before anything is 
 
 | Sink | Settings | Calls |
 | --- | --- | --- |
-| `teams`, `slack` | `AUDITEX_TEAMS_WEBHOOK_URL`, `AUDITEX_SLACK_WEBHOOK_URL` (a credential) | One POST to the webhook URL: a text summary and the redacted payload. The scheme is not checked; use the `https://` URL the service issues. |
+| `teams`, `slack` | `AUDITEX_TEAMS_WEBHOOK_URL`, `AUDITEX_SLACK_WEBHOOK_URL` (a credential) | One POST to the webhook URL: a text summary and the redacted payload. The URL must be `https://`. |
 | `smtp` | `AUDITEX_SMTP_HOST` and `AUDITEX_SMTP_TO` (required), `AUDITEX_SMTP_FROM` (default `auditex@localhost`), `AUDITEX_SMTP_PORT` (default 25), `AUDITEX_SMTP_USER` and `AUDITEX_SMTP_PASSWORD` (login only when both are set), `AUDITEX_SMTP_ALLOW_SELF_SIGNED` | One SMTP session with STARTTLS: a text summary and the whole payload JSON. A server that does not offer STARTTLS is refused; nothing is sent in plain text. |
 | `jira` | `AUDITEX_JIRA_BASE_URL`, `AUDITEX_JIRA_PROJECT_KEY`, `AUDITEX_JIRA_EMAIL`, `AUDITEX_JIRA_API_TOKEN` (required), `AUDITEX_JIRA_ISSUE_TYPE` (default `Task`) | `GET <base>/rest/api/3/search/jql` for an issue in the project with the run's `auditex-fp-<fingerprint>` label; when none is found, `POST <base>/rest/api/3/issue` with a summary, the labels `auditex` and the fingerprint label, and a description holding a text summary and the whole payload JSON. Basic authentication with the e-mail and API token. |
 | `github` | `AUDITEX_GITHUB_TOKEN` and `AUDITEX_GITHUB_REPO` (required), `AUDITEX_GITHUB_API_ROOT` (default `https://api.github.com`), `AUDITEX_GITHUB_LABELS` (default `auditex`, comma-separated) | `GET <api>/search/issues` for an open issue whose title carries `fp:<fingerprint>`; when one is found, `POST <api>/repos/<repo>/issues/<number>/comments`, otherwise `POST <api>/repos/<repo>/issues` with a title, the labels and a body holding a text summary and the whole payload JSON. Bearer token. |
 
+- Every webhook, Jira and GitHub address must be `https://`; the sink is `blocked` and nothing is sent otherwise. A
+  redirect is not followed and counts as a failed send, and a login in `.netrc` is never used.
 - SMTP verifies the server certificate and host name against the system CA store. `AUDITEX_SMTP_ALLOW_SELF_SIGNED=1`
   turns both TLS checks off, for a lab relay with a private CA only; the send result then says
   `tls_verification_relaxed: true`.

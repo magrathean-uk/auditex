@@ -204,6 +204,14 @@ def test_a_run_with_an_invalid_contract_is_announced_as_invalid(tmp_path: Path, 
     assert "no limitation recorded" not in text and "Status: ok" not in text
 
 
+def test_the_validation_file_alone_marks_a_run_as_invalid(tmp_path: Path) -> None:
+    run = _run(tmp_path / "run")
+    _json(run / "validation.json", {"valid": True})
+    assert notify._build_payload(run)["overall_status"] == "ok"
+    _json(run / "validation.json", {"valid": False, "issue_count": 1})
+    assert notify._build_payload(run)["overall_status"] == "invalid"
+
+
 @pytest.mark.parametrize("sink", ["teams", "jira", "github"])
 def test_a_notification_needs_https_and_treats_a_redirect_as_failed(tmp_path: Path, monkeypatch, sink: str) -> None:
     run = _run(tmp_path / "run")

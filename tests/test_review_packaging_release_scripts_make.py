@@ -272,7 +272,7 @@ def test_audit_full_uses_the_selected_python(tmp_path: Path) -> None:
 
     assert run.returncode == 0, run.stderr[-2000:]
     (line,) = log.read_text(encoding="utf-8").splitlines()
-    assert line.startswith("selected-python -m azure_tenant_audit --tenant-name CONTOSO"), line
+    assert line.startswith("selected-python -P -m azure_tenant_audit --auditor-profile global-reader --tenant-name CONTOSO"), line
 
 
 # R141: Ruff is pinned twice (dev extra and pre-commit hook) and make lint needs both equal, so Dependabot must not

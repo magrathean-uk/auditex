@@ -227,8 +227,9 @@ lane B runs Auditex's other read path on every Nth tenant and must give the same
 
 - Agreement is `agree / scored`, where `scored` is every judgement minus `manual`, `neither_decided` and the
   documented `not_expressible` ones. Tenants whose upstream run errored, and manual policies, are not scored and are
-  reported beside the figure. A run is publishable only with 0 open items, 0 lane B differences and 0 harness
-  failures.
+  reported beside the figure. A run is publishable only when it is whole (every shard, and the number of tenants the
+  spec asks for), every tenant could be rendered, upstream errors stay within 1% of the tenants, and there are 0 open
+  items, 0 lane B differences and 0 harness failures.
 - The upstream clock is pinned: every OPA call evaluates at the spec's as-of date at 12:00 UTC, the instant Auditex
   evaluates at, and the run header records it (`upstream_clock`). Without the pin ScubaGoggles' Common Controls 2SV
   rules read the wall clock and the same tenants give different answers on different days.

@@ -218,7 +218,7 @@ def _selection_or_none(config: GoogleRunConfig, ids: CustomerIds) -> list[str] |
 def _run_folder_free(config: GoogleRunConfig, ids: CustomerIds) -> bool:
     """Whether the named run folder is still unused, checked before sign-in; the refusal is logged."""
     named = _output_config(config, ids)
-    if named.run_name is None or not os.path.lexists(named.out / f"{named.tenant_name}-{named.run_name}"):
+    if not named.run_name or not os.path.lexists(named.out / f"{named.tenant_name}-{named.run_name}"):
         return True
     LOG.error("%s", RunOutputExistsError())
     return False

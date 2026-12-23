@@ -489,7 +489,8 @@ def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict
     definitions = (load_json_resource("configs/collector-definitions.json", default={}) or {}).get("collectors", {})
     preset = _text(manifest.get("collector_preset"))
     # A run that records no selection cannot say what it left out.
-    catalogue = _collector_catalogue(_text(manifest.get("platform") or "m365"), definitions) if selected else {}
+    platform = _text(manifest.get("platform") or data_handling.get("platform") or "m365")
+    catalogue = _collector_catalogue(platform, definitions) if selected else {}
     universe = list(dict.fromkeys([*selected, *catalogue]))
     coverage = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "coverage_ledger.json", {}))}
     capability = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "capability_matrix.json", {}))}

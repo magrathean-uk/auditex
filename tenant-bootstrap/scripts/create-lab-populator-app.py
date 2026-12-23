@@ -140,13 +140,13 @@ class Directory:
             raise TenantRefused("tenant_check_failed") from None
 
 
-def saved_app_id(manifest_path: Path, tenant_id: str) -> str | None:
-    """The app id a real run of this script saved for this tenant, or None."""
+def saved_app_id(manifest_path: Path, tenant_id: str | None = None) -> str | None:
+    """The app id a real run of this script saved for this tenant (for any tenant without one), or None."""
     try:
         saved = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(saved, dict) or saved.get("dryRun") or saved.get("tenantId") != tenant_id:
+    if not isinstance(saved, dict) or saved.get("dryRun") or tenant_id not in (None, saved.get("tenantId")):
         return None
     return named_tenant_id(str(saved.get("appId") or ""))
 
@@ -450,8 +450,8 @@ def finish(
         "secretStored": secret_stored,
         "secretPath": str(secret_path.relative_to(args.config.parent.parent)) if secret_stored else None,
     }
-    # A dry run never replaces the app id that a real run saved.
-    if not (args.dry_run and saved_app_id(manifest_path, args.tenant_id)):
+    # A dry run never replaces the app id that a real run saved, whichever tenant either was for.
+    if not (args.dry_run and saved_app_id(manifest_path)):
         manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
     print(json.dumps(manifest, indent=2, sort_keys=True))
     return 0

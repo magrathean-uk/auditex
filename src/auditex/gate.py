@@ -749,7 +749,7 @@ def gate_drift(
     new_above_threshold: list[dict[str, object]] = []
     new_accepted: list[dict[str, object]] = []
     reactivated_above_threshold: list[dict[str, object]] = []
-    worsened_above_threshold: list[str] = []
+    worsened_above_threshold: list[dict[str, object]] = []
     state_transitions: list[dict[str, object]] = []
     for key in new_keys:
         row = current_index[key]
@@ -781,7 +781,9 @@ def gate_drift(
         if _status_class(current_row) == "open" and SEVERITY_RANKS.get(after, 0) >= max(
             threshold_rank, SEVERITY_RANKS.get(before, 0) + 1
         ):
-            worsened_above_threshold.append(f"{current_row.get('id') or key} {before} -> {after}")
+            worsened_above_threshold.append(
+                {**_brief(current_row), "id": current_row.get("id") or key, "severity_before": before}
+            )
         if _status_class(baseline_row) == "accepted" and _status_class(current_row) != "accepted":
             # A waiver that lapsed is reported below with the other stale acceptances, not as a reactivation.
             if SEVERITY_RANKS.get(_severity(current_row), 0) >= threshold_rank and not _is_expired_claim(current_row):
@@ -797,7 +799,8 @@ def gate_drift(
     if worsened_above_threshold:
         warnings.append(
             f"{len(worsened_above_threshold)} finding(s) present in both runs rose in severity to or above the threshold, "
-            f"which fails the gate: {', '.join(worsened_above_threshold)}"
+            "which fails the gate: "
+            + ", ".join(f"{row['id']} {row['severity_before']} -> {row['severity']}" for row in worsened_above_threshold)
         )
     accepted_summary = accepted_risk_summary(current_rows)
     warnings.extend(accepted_summary["warnings"])
@@ -846,6 +849,8 @@ def gate_drift(
         "new_at_or_above_threshold": new_above_threshold,
         "reactivated_count_at_or_above_threshold": len(reactivated_above_threshold),
         "reactivated_at_or_above_threshold": reactivated_above_threshold,
+        "worsened_count_at_or_above_threshold": len(worsened_above_threshold),
+        "worsened_at_or_above_threshold": worsened_above_threshold,
         "stale_accepted_risk_count_at_or_above_threshold": len(stale_accepted_above_threshold),
         "stale_accepted_risks_at_or_above_threshold": stale_accepted_above_threshold,
         "warnings": warnings,

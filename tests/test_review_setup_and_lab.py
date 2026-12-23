@@ -176,7 +176,7 @@ def _app(audience: str = "AzureADMyOrg", app_id: str = APP_ID) -> dict:
 
 
 def _populate(tmp_path: Path, apps: list[dict], *, app_id: str | None = None, saved: str | None = None,
-              dry_run: bool = False) -> tuple[int, _Directory, Path]:
+              dry_run: bool = False, tenant: str = LAB_TENANT) -> tuple[int, _Directory, Path]:
     module = _load(KIT / "scripts" / "create-lab-populator-app.py", "review_create_lab_populator_app")
     config = tmp_path / "configs" / "permissions.json"
     config.parent.mkdir(exist_ok=True)
@@ -186,7 +186,7 @@ def _populate(tmp_path: Path, apps: list[dict], *, app_id: str | None = None, sa
         manifest.parent.mkdir(exist_ok=True)
         manifest.write_text(json.dumps({"appId": saved, "tenantId": LAB_TENANT, "dryRun": False}), encoding="utf-8")
     directory = _Directory(apps)
-    args = argparse.Namespace(config=config, tenant_id=LAB_TENANT, app_id=app_id, dry_run=dry_run,
+    args = argparse.Namespace(config=config, tenant_id=tenant, app_id=app_id, dry_run=dry_run,
                               admin_consent=not dry_run, create_secret=False)
     return module.populate(args, None if dry_run else directory, {}), directory, manifest
 
@@ -207,8 +207,9 @@ def test_populator_reuses_its_own_app_by_id_and_a_dry_run_keeps_that_id(tmp_path
     result, directory, manifest = _populate(tmp_path, [_app()], saved=APP_ID)
     assert result == 0 and ("POST", "/applications") not in directory.writes
 
-    assert _populate(tmp_path, [], dry_run=True)[0] == 0
-    assert json.loads(manifest.read_text(encoding="utf-8"))["appId"] == APP_ID
+    for tenant in (LAB_TENANT, "55555555-5555-4555-8555-555555555555"):
+        assert _populate(tmp_path, [], dry_run=True, tenant=tenant)[0] == 0
+        assert json.loads(manifest.read_text(encoding="utf-8"))["appId"] == APP_ID
 
 
 # ---- lab kit: workload seeder -------------------------------------------------------------------------------------
@@ -349,6 +350,7 @@ def test_a_parity_run_is_publishable_only_when_every_requested_tenant_was_judged
     assert publishable(upstream_errors=2) is True
     assert publishable(upstream_errors=3) is False
     assert publishable(count=400) is False  # a --limit pilot, or a shard that is not there
+    assert publishable(rendered=1, unrenderable=199) is False  # tried, but never judged
     assert publishable(incomplete=("gws",)) is False
     assert publishable(scored=0) is False
 

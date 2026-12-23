@@ -228,9 +228,10 @@ def _bounded_pages(
     rows_so_far = 0
     empty_pages = 0
     for page_number, page_payload in enumerate(client.iter_pages(endpoint, params=query), start=1):
-        values = page_payload.get("value", [])
+        values = page_payload.get("value")
         if not isinstance(values, list):
-            raise GraphError(f"Non-list response from {endpoint}", request=endpoint)
+            # A page without its list is an unreadable answer, never an empty list.
+            raise GraphError(f"Non-list response from {endpoint}", request=endpoint, error_code=INCOMPLETE_EVIDENCE)
         page_values = [item for item in values if isinstance(item, dict)]
         limited_values, window = window.take(page_values)
         remaining = max(max_rows - rows_so_far, 0) if max_rows is not None else len(limited_values)

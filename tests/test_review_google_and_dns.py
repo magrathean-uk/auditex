@@ -54,7 +54,9 @@ def _oauth_credentials(client_id: str) -> Any:
                        expiry=_helpers.utcnow() + timedelta(hours=1))
 
 
-def test_a_token_cache_of_another_oauth_client_is_never_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_token_cache_of_another_oauth_client_is_never_used_or_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     pytest.importorskip("google_auth_oauthlib")
     from google.auth.exceptions import TransportError
     from google.oauth2.credentials import Credentials
@@ -88,8 +90,10 @@ def test_a_token_cache_of_another_oauth_client_is_never_used(tmp_path: Path, mon
 
     assert google_auth.build_google_credentials(_config("client-a")).client_id == "client-a"
     assert consents == []
+    before = cache.read_bytes()
     assert google_auth.build_google_credentials(_config("client-b")).client_id == "client-b"
     assert consents == ["client-b"]
+    assert cache.read_bytes() == before and google_auth.OTHER_CLIENT_CACHE_MESSAGE in caplog.text
 
 
 # ---- the signed-in Workspace, the run name and the collector names, before any collection ---------------------------
@@ -162,6 +166,12 @@ def test_a_used_run_name_is_refused_before_sign_in(
     assert getattr(google_run, entry)(_run_config(tmp_path)) == 2
     assert [path.name for path in earlier.iterdir()] == ["manifest.json"]
     assert (earlier / "manifest.json").read_text(encoding="utf-8") == "earlier run"
+
+
+def test_an_empty_run_name_is_a_dated_run_and_never_reads_as_used(tmp_path: Path) -> None:
+    (tmp_path / "out" / "Example-").mkdir(parents=True)
+    for name in ("", None):
+        assert google_run._run_folder_free(_run_config(tmp_path, run_name=name), google_run.CustomerIds()) is True
 
 
 @pytest.mark.parametrize("entry", ["run_google_live", "run_google_probe"])

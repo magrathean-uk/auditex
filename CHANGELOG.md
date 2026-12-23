@@ -7,6 +7,58 @@ releases up to 2.7.1 used [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 they are. The run-bundle contract has its own
 date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`).
 
+## [Unreleased]
+
+Many checks used to read as a pass, complete or clear when their evidence was missing. They no longer do, so a tenant
+that has not changed can show new findings, more `not_assessed` controls and more `partial` runs than before. The
+run-bundle contract stays `2026-12-05`; new fields are listed under "Contract history" in
+`docs/reference/output-contract.md`.
+
+### Verdicts that change
+
+- **MFA.** A Conditional Access policy that exempts locations, trusted ones included, no longer counts as enforced MFA;
+  neither does one with an application filter, or with terms of use as an alternative to MFA. Role policies no longer
+  cover an administrator who is only eligible for the role in Privileged Identity Management. Both raise high findings.
+  A condition that Auditex does not read makes the verdict unknown. Listed emergency access accounts no longer make
+  administrator MFA read as not enforced.
+- **Administrators and accounts.** Disabled Global Administrators do not count towards the minimum, and having none is a
+  finding. An account whose state is unknown does not make up the minimum. Accounts without a creation date are judged
+  on their last sign-in.
+- **Google Workspace.** A unit inherits a setting from the nearest unit above it, not only from the top one.
+- **Mail records.** Several SPF records, or a revoked DKIM key, no longer pass.
+- **Breach sweep.** Excluding a Global Administrator who is not an emergency access account, or guests, from a policy is
+  reported. A cut audit log keeps the changes that were read, and old evidence no longer reads as clear.
+- **Framework tables.** A rule whose input is missing is `not_assessed`, not a pass, also when the finding that says so
+  was waived.
+- **Attack routes.** A role limited to one unit or one application is no longer tenant-wide control.
+- **Collection.** A reply without its list, a refused or cut read, and a read that was never made are recorded as gaps,
+  in a live run, a probe and a replay.
+
+### Things that now stop or fail
+
+- `--include-exchange` is refused: it only added a collector that reads nothing.
+- `gate-drift` fails when a finding in both runs rose in severity to or above the threshold.
+- A waiver file with an unknown field does not load.
+- CSV, SARIF and OSCAL exports are refused when the run's findings cannot be read.
+- Webhook, Jira and GitHub addresses must be `https://`, and redirects are not followed.
+- An assessment check with more than 16 control IDs is refused.
+- A Google run stops before collection when the signed-in Workspace does not hold the domain given with `--domain`, and
+  before sign-in on an unknown collector name or a run name already used.
+- Setting up with `--install-tools` and no terminal stops when the Exchange module is missing. When there is a terminal,
+  set-up installs version 3.10.1 and PowerShell asks before it uses the gallery.
+
+### Fixed
+
+- A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.
+- A login in `.netrc` never replaces a token or reaches a service, on any client that Auditex uses.
+- Reports name the policies without an explanation, the lists read only up to a limit and the reads that did not finish.
+  A run that failed contract validation is announced as invalid, and a partial run is never handed over as ready.
+- Shareable output masks Drive file IDs and links, and no longer masks names of inbox rules as people.
+- Tenant text is escaped in SARIF, OSCAL and CSV, and more of it is fenced as data for MCP clients.
+- A crafted assessment file cannot hang the comparison, and a customer pack cannot make the verifier read files
+  outside it.
+- Commands started by the MCP server, and `tenant-audit-full`, do not import modules from the working folder.
+
 ## [2026.12.1] - 2026-12-19
 
 Human-facing output now says exactly what was measured, for whom and with what scope. The JSON, CSV, SARIF and OSCAL

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Protocol
 from urllib.parse import urlsplit
 
-import requests
+from .graph import token_only_session
 
 DEFAULT_DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query"
 DEFAULT_TIMEOUT_SECONDS = 5.0
@@ -261,7 +261,7 @@ class DnsResolver(Protocol):
 class DohClient:
     """Minimal DNS-over-HTTPS client returning record data strings."""
 
-    session: Any = field(default_factory=requests.Session)
+    session: Any = field(default_factory=token_only_session)
     endpoint: str = field(default_factory=resolve_doh_endpoint, repr=False)  # the path can hold a token
     timeout: float = DEFAULT_TIMEOUT_SECONDS
 
