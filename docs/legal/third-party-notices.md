@@ -23,7 +23,7 @@ in every page that `auditex report explorer` writes.
 
 ### Lucide icons
 
-- Location: SVG path data in `src/auditex/explorer_assets/explorer.js` (23 icons, some simplified)
+- Location: SVG path data in `src/auditex/explorer_assets/explorer.js` (24 icons, some simplified)
 - Upstream: `lucide-icons/lucide`
 - License: ISC; icons derived from Feather are MIT (Copyright (c) 2013-present Cole Bemis)
 - Notice: the upstream licence is copied at `src/auditex/explorer_assets/LICENSE-lucide.txt`,
@@ -36,11 +36,18 @@ These ship in the wheel and the source package.
 
 ### CISA SCuBA baselines and ScubaGear
 
-- Location: `configs/scuba-policy-sections.json` (baseline excerpts for 102 policies), `configs/explainer-baselines.json` and `configs/explainer-template.json` (requirements, criticalities and instructions), `configs/risky-delegated-permissions.json` (permission ids and risk levels)
+- Location: `configs/scuba-policy-sections.json` (baseline excerpts for 102 policies), `configs/explainer-baselines.json` and `configs/explainer-template.json` (requirements, criticalities and instructions), `configs/risky-delegated-permissions.json` and `configs/risky-application-permissions.json` (permission ids and risk levels)
 - Upstream: `cisagov/ScubaGear`, commit `2446ad723b7f55031cc02c8aca244d731d468cba`
 - License: CC0 1.0 Universal. Portions of the baseline text were adapted by CISA from Microsoft documentation under Creative Commons Attribution 4.0 International; credit Microsoft and CISA and keep this notice when you redistribute those files.
 - Changes: extraction and reformatting, listed in [explainer baselines](../provenance/explainer-baselines.md).
 - CISA provides the baselines "as is" and does not endorse any commercial product or service, including Auditex.
+
+### CISA SCuBA baselines from ScubaGoggles
+
+- Location: `configs/scuba-gws-policy-sections.json` (baseline excerpts for 138 Google Workspace policies), `configs/explainer-gws-template.json` (the same policy texts)
+- Upstream: `cisagov/ScubaGoggles` v1.1.0, commit `08a08ce145178582284d81ab1f3625987f3ad66b`
+- License: CC0 1.0 Universal
+- CISA does not endorse any commercial product or service, including Auditex.
 
 ### Framework identifiers
 
@@ -102,7 +109,7 @@ These dependencies are declared in `pyproject.toml`. They are not vendored in th
 | `ruff`, `pip-audit`, `twine` | Optional `dev` group: lint, dependency audit and metadata check | MIT (`ruff`), Apache-2.0 (`pip-audit`, `twine`) | Development use only; never a runtime dependency. |
 
 The licences recorded are those stated in PyPI metadata for the minimum declared
-versions: `requests` 2.34.2, `msal` 1.39.0, `cryptography` 42.0.0, `mcp` 1.30.0, `google-auth` 2.58.1,
+versions: `requests` 2.34.2, `msal` 1.39.0, `cryptography` 42.0.0, `mcp` 2.4.0, `google-auth` 2.58.1,
 `google-auth-oauthlib` 1.4.1 and `google-api-python-client` 2.200.0. Check the exact
 versions actually distributed.
 
