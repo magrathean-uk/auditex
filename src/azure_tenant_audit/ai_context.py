@@ -140,7 +140,7 @@ def build_ai_context(
                 str(section["collector"])
                 for gap in run_metadata.get("coverage_gaps") or []
                 for section in gap.get("section_gaps") or []
-                if section.get("status") == "skipped" and section.get("collector")
+                if section.get("collector")
             }
         ),
     }

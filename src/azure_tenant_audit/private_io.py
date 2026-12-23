@@ -19,10 +19,19 @@ PRIVATE_DIR_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 
 
+class SharedOutputDirError(UnsafeRunFileError):
+    """The output folder is the caller's own but its mode lets other accounts write to it."""
+
+    def __init__(self, field: str = "output-dir", *, reason: str | None = None) -> None:
+        super().__init__(field, reason=reason)
+        self.args = (f"Refusing {self.field}: the output folder can be written by other accounts. Run chmod go-w on it.",)
+
+
 def make_private_dirs(path: str | Path, *, mode: int = PRIVATE_DIR_MODE) -> Path:
     """Create missing directories without following symlinks; leave existing modes unchanged."""
     target = Path(path)
     failed = False
+    shared = False
     with guard_session() as context:
         current = None
         try:
@@ -46,13 +55,17 @@ def make_private_dirs(path: str | Path, *, mode: int = PRIVATE_DIR_MODE) -> Path
                     child = os.open(part, _DIR_FLAGS, dir_fd=current)
                 os.close(current)
                 current = child
-            if not _safe_directory(os.fstat(current)):
+            info = os.fstat(current)
+            if not _safe_directory(info):
+                shared = info.st_uid == os.geteuid()
                 raise UnsafeRunFileError("output-dir")
         except (OSError, ValueError, TypeError):
             failed = True
         finally:
             if current is not None:
                 os.close(current)
+    if shared:
+        raise SharedOutputDirError() from None
     if failed:
         raise UnsafeRunFileError("output-dir") from None
     return target

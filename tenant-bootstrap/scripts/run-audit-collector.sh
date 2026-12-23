@@ -20,7 +20,7 @@ The lab audit runs one way only: the reader app with its certificate (DEC-107).
   --certificate-password-env NAME  Environment variable holding the key password (optional)
   --certificate-password-file FILE File holding the key password (optional)
   --collectors LIST        Comma-separated collectors (default: identity,security,intune,teams,exchange)
-  --include-exchange       Enable command-based exchange collector (full collector set)
+  --include-exchange       Accepted for older callers and ignored; use --collectors exchange_policy
   --top N                  Max items per endpoint (default: 500)
   --out PATH               Output directory (default: tenant-bootstrap/audit-output)
   --run-name NAME          Optional run name
@@ -192,8 +192,8 @@ fi
 if [[ "$HAS_FULL_AUDIT" -eq 1 ]]; then
   ARGS+=(--config "${CONFIG_ROOT}/configs/collector-definitions.json")
   ARGS+=(--permission-hints "${CONFIG_ROOT}/configs/collector-permissions.json")
-  if [[ "$INCLUDE_EXCHANGE" -eq 1 || "$COLLECTORS" == *"exchange"* ]]; then
-    ARGS+=(--include-exchange)
+  if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then
+    echo "note: --include-exchange adds nothing to the audit; use --collectors exchange_policy to read Exchange Online." >&2
   fi
 
   PYTHONPATH_VALUE="${FULL_AUDIT_ROOT}"

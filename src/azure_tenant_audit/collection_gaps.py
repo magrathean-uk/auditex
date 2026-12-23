@@ -79,12 +79,24 @@ DLP_LICENCE_SKIP_TEXT = (
 
 REASON_TEAMS_TOKEN_UNAVAILABLE = "teams_token_unavailable"
 REASON_TEAMS_POWERSHELL_NOT_SUPPORTED = "teams_powershell_not_supported"
+# The operations of the retired CLI for Microsoft 365 are never run, so nothing is known about what they would read.
+REASON_M365_CLI_NOT_USED = "m365_cli_not_used"
 SECTION_GAP_REASON_TEXT = {
     REASON_IPPS_SESSION_NOT_OPENED: IPPS_SKIP_TEXT,
     REASON_DLP_LICENCE_NOT_DETECTED: DLP_LICENCE_SKIP_TEXT,
     REASON_TEAMS_TOKEN_UNAVAILABLE: "not collected: certificate token for the Teams admin API not available",
     REASON_TEAMS_POWERSHELL_NOT_SUPPORTED: "not collected: Teams PowerShell sessions are not supported",
+    REASON_M365_CLI_NOT_USED: "not collected: the CLI for Microsoft 365 is no longer used, so this read was not made",
 }
+
+
+def is_expected_skip(row: Mapping[str, Any]) -> bool:
+    """Whether a coverage row or section gap is a skip that leaves its collector's readiness as it is.
+
+    A skipped section names its own reason, and its controls stay not assessed. Only a read that this version no longer
+    makes at all counts against the collector: nothing else says that part of its evidence is never collected.
+    """
+    return row.get("status") == "skipped" and row.get("reason") != REASON_M365_CLI_NOT_USED
 
 _UNNAMED_RESOLVER = "the DNS-over-HTTPS resolver (endpoint unknown)"
 _DNS_RESOLVER_REASON = (
@@ -158,6 +170,9 @@ SAMPLE_JUDGED_RULES: dict[str, tuple[str, str]] = {
     # never checked for an anyone-with-the-link share.
     "google.drive_anyone_with_link": ("google_drive_posture", "driveFiles"),
     "google.drive_public_discoverable": ("google_drive_posture", "driveFiles"),
+    # The Google report logs keep their newest events (500 per log): an older event may have left the sample.
+    "google.login_suspicious_event": ("google_reports", "loginActivities"),
+    "google.admin_privilege_event": ("google_reports", "adminActivities"),
 }
 
 _SAMPLE_ONLY: ContextVar[bool] = ContextVar("auditex_sample_only", default=False)

@@ -92,7 +92,7 @@ def test_send_notification_posts_to_webhook_when_execute_enabled(tmp_path: Path,
         status_code = 200
         text = "ok"
 
-    def _fake_post(url, json=None, timeout=None):  # noqa: ANN001
+    def _fake_post(url, json=None, timeout=None, **_kwargs):  # noqa: ANN001
         seen["url"] = url
         seen["json"] = json
         seen["timeout"] = timeout
@@ -157,7 +157,7 @@ def test_send_notification_webhook_transport_error_does_not_leak_webhook_url(tmp
     secret_url = "https://hooks.slack.example.test/services/T000/B000/SECRETPART"
     teams_url = "https://flow.example.test/workflows/abc/triggers/manual?api-version=1&sig=SIGSECRET"
 
-    def _fake_post(url, json=None, timeout=None):  # noqa: ANN001
+    def _fake_post(url, json=None, timeout=None, **_kwargs):  # noqa: ANN001
         raise requests.exceptions.ConnectionError(
             f"HTTPSConnectionPool(host='hooks.slack.example.test', port=443): Max retries exceeded with url: {url}"
         )
@@ -187,7 +187,7 @@ def test_notify_cli_webhook_transport_error_prints_no_webhook_url(tmp_path: Path
     _write_run_bundle(run_dir)
     secret_url = "https://hooks.slack.example.test/services/T000/B000/SECRETPART"
 
-    def _fake_post(url, json=None, timeout=None):  # noqa: ANN001
+    def _fake_post(url, json=None, timeout=None, **_kwargs):  # noqa: ANN001
         raise requests.exceptions.ConnectionError(f"Max retries exceeded with url: {url}")
 
     monkeypatch.setenv("AUDITEX_SLACK_WEBHOOK_URL", secret_url)

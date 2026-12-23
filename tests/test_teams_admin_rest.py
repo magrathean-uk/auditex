@@ -136,7 +136,7 @@ def test_only_five_get_paths(monkeypatch, operation, environment):
     assert kwargs["headers"] == {"Authorization": f"Bearer {TOKEN}", "Accept": "application/json"}
     assert 0 < kwargs.pop("timeout") <= 30
     assert kwargs == {"headers": {"Authorization": f"Bearer {TOKEN}", "Accept": "application/json"},
-                      "allow_redirects": False, "stream": True}
+                      "allow_redirects": False, "stream": True, "auth": rest.keep_authorization}
 
 
 def test_no_method_argument_or_mutating_transport():

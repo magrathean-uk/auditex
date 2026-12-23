@@ -323,7 +323,7 @@ def test_mail_ca_and_consent_gaps_are_not_assessed_and_an_empty_read_is_clear() 
 
     # Sections a real run leaves out when empty (no inbox rule, no Conditional Access policy) read clear on a complete ledger.
     bare = {"breach_audit_events": _section(_window())}
-    rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=bare, coverage_ledger=ledger))
+    rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=bare, coverage_ledger=ledger, now=AS_OF))
     assert rows["m365.mail_forwarding_rule"]["status"] == "clear" and rows["m365.ca_exclusion"]["status"] == "clear"
 
 

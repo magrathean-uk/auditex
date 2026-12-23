@@ -14,6 +14,14 @@ if ($DryRun) {
   Connect-BootstrapGraph
 }
 
+$days = [int]$cfg.counts.daysOfHistory
+# A dry run has no tenant-checked Graph session, so it plans without any tenant lookup.
+if ($DryRun) {
+  Write-BootstrapEvent -Message "sampledata.dryrun" -Status "success" -Step "data" -Details @{days=$days}
+  End-BootstrapSession
+  return
+}
+
 $allUsers = @()
 Invoke-BootstrapCommand -Name "load-core-users" -Module "graph" -Step "data" -Action {
   $groupId = Get-GroupId -DisplayName $cfg.groupNames.allUsers
@@ -37,13 +45,6 @@ Invoke-BootstrapCommand -Name "load-teams" -Module "graph" -Step "data" -Action 
       } catch {}
     }
   }
-}
-
-$days = [int]$cfg.counts.daysOfHistory
-if ($DryRun) {
-  Write-BootstrapEvent -Message "sampledata.dryrun" -Status "success" -Step "data" -Details @{days=$days}
-  End-BootstrapSession
-  return
 }
 
 for ($offset = 0; $offset -lt $days; $offset++) {

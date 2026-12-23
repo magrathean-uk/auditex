@@ -8,7 +8,11 @@ from typing import Any
 
 from ..adapters import get_adapter
 from ..adapters.m365_cli import M365_CLI_NOT_USED
-from ..collection_gaps import fanout_gap_row
+from ..collection_gaps import (
+    SECTION_GAP_REASON_TEXT,
+    SECTION_SCOPED,
+    fanout_gap_row,
+)
 from ._endpoint_reads import input_rows
 from .base import (
     Collector,
@@ -421,7 +425,7 @@ def _mark_retired_cli_skips(payload: dict[str, Any], coverage: list[dict[str, An
         if row.get("type") != "command" or row.get("error") != M365_CLI_NOT_USED:
             continue
         name = str(row.get("name"))
-        row.update(status="skipped", reason=M365_CLI_NOT_USED, item_count=0, error_class=None, error=None)
+        row.update(status="skipped", reason=M365_CLI_NOT_USED, item_count=0, error_class=None, error=None, **{SECTION_SCOPED: True})
         response = payload.get(name)
         if isinstance(response, dict):
             payload[name] = {
@@ -432,4 +436,7 @@ def _mark_retired_cli_skips(payload: dict[str, Any], coverage: list[dict[str, An
                 "command": response.get("command"),
                 "command_variants": response.get("command_variants"),
                 "source": response.get("source", "command"),
+                # The section says itself that it was not read, so its empty list is never taken as an answer.
+                "error": SECTION_GAP_REASON_TEXT[M365_CLI_NOT_USED],
+                "error_class": M365_CLI_NOT_USED,
             }

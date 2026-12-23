@@ -2103,6 +2103,18 @@ class GoogleCalendarPostureCollector:
         # given to either: the read stays visibly incomplete for that id (GWS-R4).
         shared = set(shared_calendar_ids(resources[:top], calendars[:top]))
 
+        if top is not None and len(calendar_ids) > top:
+            coverage.append(
+                fanout_gap_row(
+                    self.name,
+                    "calendarAclsFanout",
+                    total=len(calendar_ids),
+                    expanded=top,
+                    limit=top,
+                    scope="Calendar ACLs, one read per calendar",
+                )
+            )
+
         acl_rows: list[dict[str, Any]] = []
         acl_errors: list[dict[str, Any]] = []
         for calendar_id in calendar_ids[:top]:
@@ -2157,16 +2169,32 @@ RAW_SECTION_READS: dict[str, dict[str, str]] = {
     },
     "google_reports": {f"{app}Activities": f"{app}Activities" for app in GoogleReportsCollector.applications},
     "google_alert_center": {"alerts": "alerts"},
-    # The users list is the set of mailboxes to read: a gap in it is a gap in the mailbox settings.
-    "google_gmail_settings": {"users": "mailboxSettings"},
+    # The users list is the set of mailboxes to read: a gap in it is a gap in the mailbox settings. So are the
+    # mailboxes past the fan-out limit, and a mailbox whose read left no row.
+    "google_gmail_settings": {
+        "users": "mailboxSettings", "mailboxSettingsFanout": "mailboxSettings", "mailboxSettings": "mailboxSettings",
+    },
     "google_devices": {"mobileDevices": "mobileDevices", "chromeosDevices": "chromeosDevices"},
     # A file whose permissions could not be read has unknown sharing: the file list is incomplete evidence.
     "google_drive_posture": {"driveFiles": "driveFiles", "drivePermissions": "driveFiles", "sharedDrives": "sharedDrives"},
-    "google_groups_settings": {"groups": "groupSettings"},
+    "google_groups_settings": {"groups": "groupSettings", "groupSettings": "groupSettings"},
     "google_calendar_posture": {
         "calendarResources": "calendarResources", "calendars": "calendars", "calendarAcls": "calendarAcls",
+        "calendarAclsFanout": "calendarAcls",
     },
 }
+
+
+def _mailbox_row_kept(name: str, payload: dict[str, Any]) -> bool:
+    """Whether the payload holds the mailbox a ``mailboxSettings:<user>`` read names. A kept row carries its own read
+    errors, which a replay reads per mailbox."""
+    read, _, subject = name.partition(":")
+    if read != "mailboxSettings" or not subject:
+        return False
+    section = payload.get("mailboxSettings")
+    rows = section.get("value") if isinstance(section, dict) else None
+    subjects = {subject, UNREADABLE_MAILBOX} if subject == "unknown" else {subject}
+    return isinstance(rows, list) and any(isinstance(row, dict) and row.get("userEmail") in subjects for row in rows)
 
 
 def mark_incomplete_sections(collector: str, payload: Any, coverage: Any) -> Any:
@@ -2175,7 +2203,8 @@ def mark_incomplete_sections(collector: str, payload: Any, coverage: Any) -> Any
     A cut list (``collection_truncated``) gets the cut marker with its reason and limit; a read that failed, or was
     cut by a page error or an unreadable row (``pagination_failed``), also gets ``error_class`` and a fixed ``error``
     (the class only, never the read's own text). The markers are the ones :func:`replay_coverage_rows` and the
-    normaliser read, so a replay records the same gap. A section that already carries a marker keeps it.
+    normaliser read, so a replay records the same gap. A section that already carries a marker keeps it. A list cut at
+    the collector's own sample bound is not a gap: it gets ``bounded_sample`` and its limit only.
     """
     reads = RAW_SECTION_READS.get(collector)
     if not reads or not isinstance(payload, dict) or not isinstance(coverage, list):
@@ -2187,14 +2216,23 @@ def mark_incomplete_sections(collector: str, payload: Any, coverage: Any) -> Any
         section_name = reads.get(str(row.get("name") or "").split(":", 1)[0])
         section = out.get(section_name) if section_name else None
         cut = row.get("collection_truncated") is True
+        if isinstance(section, dict) and row.get("status") == "ok" and not cut and row.get("bounded_sample") is True:
+            limit = row.get("result_limit")
+            out[section_name] = {
+                "collection_truncated": False, **section, "bounded_sample": True,
+                **({"result_limit": limit} if type(limit) is int and limit > 0 else {}),
+            }
+            continue
         if not isinstance(section, dict) or (row.get("status") == "ok" and not cut):
+            continue
+        if _mailbox_row_kept(str(row.get("name") or ""), payload):
             continue
         section = out[section_name] = dict(section)
         section["status"] = "partial"
         if cut and section.get("collection_truncated") is not True:
             section["collection_truncated"] = True
             section["truncation_reason"] = str(row.get("truncation_reason") or REASON_UNKNOWN)
-            limit = row.get("result_limit")
+            limit = row.get("result_limit") or row.get("fanout_limit")
             if type(limit) is int and limit > 0:
                 section["result_limit"] = limit
         if (not cut or row.get("truncation_reason") == REASON_PAGINATION_FAILED) and not section.get("error_class"):

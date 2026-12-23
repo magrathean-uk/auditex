@@ -264,13 +264,14 @@ def test_google_checks_google_reported_no_evidence_for_are_not_passed() -> None:
         "id": "google.evidence_unknown:user_login_time",
         "rule_id": "google.evidence_unknown",
         "status": "open",
-        "returned_value": {"check": "user_login_time", "rules_not_evaluated": ["google.stale_user", "google.never_logged_in_user"]},
+        "returned_value": {"check": "user_login_time", "rules_not_evaluated": [
+            "google.stale_user", "google.never_logged_in_user", "google.admin_stale_login"]},
     }
 
     row = _row(build_baseline_alignment([unknown], normalized_snapshot=_google_snapshot(), coverage_ledger=GOOGLE_LEDGER), "ce.uac.remove_unused_accounts")
 
     assert _rule(row, "google.stale_user")["reason"] == "evidence_not_returned:user_login_time"
-    assert _rule(row, "google.admin_stale_login")["status"] == "pass"
+    assert _rule(row, "google.admin_stale_login")["reason"] == "evidence_not_returned:user_login_time"
 
 
 def test_a_microsoft_bundle_never_lists_google_rules() -> None:
@@ -295,7 +296,7 @@ def _licensed_ledger(collector: str, *items: str, extra_error: str | None = None
 
 
 def _users(*, signin: bool | None) -> dict[str, Any]:
-    return {"users": {"records": [{"id": "u1", "enabled": True, "user_type": "member", "signin_data_available": signin}]}}
+    return {"users": {"records": [{"id": "u1", "enabled": True, "user_type": "member", "created_at": "2024-01-01T00:00:00Z", "signin_data_available": signin}]}}
 
 
 def test_a_refused_sign_in_read_does_not_stop_the_administrator_rules_being_evaluated() -> None:
@@ -333,7 +334,7 @@ def test_the_privileged_stale_rule_needs_sign_in_data_for_the_administrators_onl
     def snapshot(signin: bool | None) -> dict[str, Any]:
         admin = {"kind": "effective_admin", "principal_id": "ga-1", "counted": True, "key": "effective_admin:ga-1"}
         users = [
-            {"id": "ga-1", "enabled": True, "user_type": "member", "signin_data_available": signin},
+            {"id": "ga-1", "enabled": True, "user_type": "member", "created_at": "2024-01-01T00:00:00Z", "signin_data_available": signin},
             {"id": "u-other", "enabled": True, "user_type": "member", "signin_data_available": None},
         ]
         return {"effective_admin_set": {"records": [_admin_set()["effective_admin_set"]["records"][0], admin]}, "users": {"records": users}}
@@ -442,7 +443,7 @@ def test_the_member_stale_rule_ignores_guests_without_sign_in_data() -> None:
     snapshot = {
         "users": {
             "records": [
-                {"id": "m1", "enabled": True, "user_type": "member", "signin_data_available": True},
+                {"id": "m1", "enabled": True, "user_type": "member", "created_at": "2024-01-01T00:00:00Z", "signin_data_available": True},
                 {"id": "g1", "enabled": True, "user_type": "guest", "signin_data_available": None},
             ]
         }

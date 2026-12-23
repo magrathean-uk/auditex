@@ -145,7 +145,9 @@ def test_azure_cli_token_is_requested_for_the_named_tenant(kind, tmp_path, graph
     assert token_calls, "expected an az token request"
     assert all(argv[argv.index("--tenant") + 1] == LAB_TENANT for argv in token_calls if "--tenant" in argv)
     assert all("--tenant" in argv for argv in token_calls)
-    assert result == 0
+    # The fake tenant has no groups, so the workload seeder refuses its Conditional Access policies and says so.
+    assert result == (1 if kind == "workload" else 0)
+    assert not [url for _, url in recorder.writes if "conditionalAccess" in url]
     assert recorder.writes, "a matching tenant should proceed to seeding"
 
 

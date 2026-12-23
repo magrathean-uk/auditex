@@ -1,0 +1,373 @@
+"""Reports, exports, customer packs, redaction, notifications and release checks never state more than the run proves."""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from auditex import notify
+from auditex.reporting import (
+    FindingsUnavailableError,
+    _first_reader_lines,
+    csv_safe_cell,
+    enterprise_handoff,
+    preview_report,
+    render_enterprise_handoff_markdown,
+    render_oscal,
+    render_sarif,
+    verify_enterprise_handoff_pack,
+    write_enterprise_handoff_pack,
+)
+
+REPO = Path(__file__).resolve().parents[1]
+GOOGLE_SAMPLE = REPO / "examples" / "google_workspace_sample.json"
+SURFACES = [{"surface": "audit_logs", "status": "complete", "collectors": ["audit_logs"]}]
+FINDING = {"id": "f1", "rule_id": "rule.one", "title": "Fix it", "severity": "high", "status": "open"}
+
+
+def _json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _run(root: Path, *, status: str = "ok", findings: list[dict[str, Any]] | None = None, **manifest: Any) -> Path:
+    rows = findings if findings is not None else []
+    _json(root / "run-manifest.json",
+          {"tenant_name": "Example", "run_id": "run-1", "platform": "m365", "overall_status": status, **manifest})
+    _json(root / "summary.json", {"tenant_name": "Example", "overall_status": status, "finding_count": len(rows),
+                                  "surface_coverage": SURFACES, "coverage_gaps": []})
+    _json(root / "reports" / "report-pack.json", {"findings": rows})
+    _json(root / "findings" / "findings.json", rows)
+    return root
+
+
+def _content(run: Path, fmt: str, **kwargs: Any) -> str:
+    return preview_report(run_dir=str(run), format_name=fmt, profile="local", **kwargs)["content"]
+
+
+# -- policies without an explanation ---------------------------------------------------------------------------------
+
+
+def test_policies_without_an_explanation_are_named_with_their_verdict(tmp_path: Path) -> None:
+    from auditex.demo import DEMO_AS_OF, DEMO_SAMPLE
+    from auditex.rule_assessment import assess_run
+    from azure_tenant_audit.cli import run_offline
+
+    assert run_offline(REPO / DEMO_SAMPLE, tmp_path, "p1", "demo", plane="full", as_of=DEMO_AS_OF) == 0
+    run = tmp_path / "p1-demo"
+    assessment = assess_run(run)
+    _json(run / "model_assessment.json", assessment)
+    left_out = [row["policy_id"] for row in assessment["policies"] if "explainer" not in row]
+    assert "MS.SECURITYSUITE.1.3v1" in left_out
+
+    for fmt in ("md", "html"):
+        text = _content(run, fmt).replace("\\", "")
+        assert f"{len(left_out)} of the {len(assessment['policies'])} assessed policies have no explanation" in text
+        for policy in left_out:
+            assert f"{policy} - " in text, (fmt, policy)
+        assert "have no explanation" not in _content(run, fmt, exclude_sections=["policy_explanations"])
+    for fmt in ("csv", "sarif", "oscal"):
+        assert "policy verdicts of the run's rule assessment are not included in this export" in _content(run, fmt)
+
+
+# -- lists read only up to a row limit -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("findings", [[], [FINDING]])
+def test_a_sampled_list_is_named_and_the_report_does_not_claim_complete_data(tmp_path: Path, findings: list) -> None:
+    run = _run(tmp_path / "run", findings=findings)
+    assert "read in full" in _content(run, "md")
+    _json(run / "normalized" / "bounded_samples.json", {"kind": "bounded_samples", "records": [
+        {"kind": "bounded_sample", "collector": "audit_logs", "list": "signIns", "rows_collected": 500, "sample_limit": 500}]})
+
+    for fmt in ("md", "html"):
+        text = _content(run, fmt)
+        assert "all planned reads finished" in text and "audit_logs.signIns (500 rows read, limit 500)" in text
+        assert "read in full" not in text and "complete data" not in text and "complete, no findings" not in text
+    for fmt in ("csv", "sarif", "oscal"):
+        assert "audit_logs.signIns (500 rows read, limit 500)" in _content(run, fmt)
+
+
+# -- the collectors a gap names --------------------------------------------------------------------------------------
+
+
+def test_the_opening_names_only_the_collector_that_was_not_read() -> None:
+    sections = {"summary": {
+        "tenant_name": "Example", "overall_status": "partial",
+        "collectors": [{"name": "identity", "status": "ok"},
+                       {"name": "conditional_access", "status": "failed", "error_class": "insufficient_permissions"}],
+        "surface_coverage": [{"surface": "identity", "status": "partial"}],
+        "coverage_gaps": [{"surface": "identity", "status": "partial", "collectors": ["identity", "conditional_access"],
+                           "error_classes": ["insufficient_permissions"]}],
+    }}
+    lines = _first_reader_lines(sections)
+    assert [text for label, text in lines if label == "Unavailable source"] == [
+        "conditional_access (identity: insufficient_permissions)"]
+    assert dict(lines)["Next action"].startswith("restore the read for conditional_access and run")
+
+    # Without collector statuses (an older bundle) nothing tells them apart, so every named collector stays.
+    del sections["summary"]["collectors"]
+    assert len([1 for label, _ in _first_reader_lines(sections) if label == "Unavailable source"]) == 2
+
+
+# -- a findings source that cannot be read ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fmt", ["csv", "sarif", "oscal"])
+def test_a_findings_export_is_refused_when_the_findings_cannot_be_read(tmp_path: Path, fmt: str) -> None:
+    run = _run(tmp_path / "run", findings=[FINDING])
+    assert "Fix it" in _content(run, fmt)
+    (run / "reports" / "report-pack.json").write_text('{"findings": [{"id": "f1"', encoding="utf-8")
+    with pytest.raises(FindingsUnavailableError):
+        _content(run, fmt)
+
+
+@pytest.mark.parametrize("fmt", ["sarif", "oscal"])
+def test_a_findings_only_export_is_refused_without_the_findings_section(tmp_path: Path, fmt: str) -> None:
+    run = _run(tmp_path / "run", findings=[FINDING])
+    with pytest.raises(FindingsUnavailableError):
+        _content(run, fmt, exclude_sections=["findings"])
+
+
+def test_html_and_the_command_say_that_the_findings_cannot_be_read(tmp_path: Path, capsys) -> None:
+    from auditex.cli import main
+
+    run = _run(tmp_path / "run", findings=[FINDING])
+    (run / "reports" / "report-pack.json").write_text('{"findings": [{"id": "f1"', encoding="utf-8")
+    page = _content(run, "html")
+    assert "Findings source unavailable" in page and "No findings recorded in this bundle" not in page
+
+    assert main(["report", "render", str(run), "--format", "sarif", "--output", str(tmp_path / "out.sarif")]) == 2
+    assert not (tmp_path / "out.sarif").exists()
+    capsys.readouterr()
+    assert main(["report", "render", str(run), "--format", "json", "--output", str(tmp_path / "out.json")]) == 0
+    assert "findings source is unreadable" in capsys.readouterr().err
+
+
+# -- notifications ---------------------------------------------------------------------------------------------------
+
+
+class _Reply:
+    text = "ok"
+
+    def __init__(self, status_code: int = 200) -> None:
+        self.status_code = status_code
+
+    def json(self) -> dict[str, Any]:
+        return {}
+
+
+SINK_ENV = {
+    "teams": {"AUDITEX_TEAMS_WEBHOOK_URL": "https://hooks.example.com/x"},
+    "jira": {"AUDITEX_JIRA_BASE_URL": "https://jira.example.com", "AUDITEX_JIRA_PROJECT_KEY": "SEC",
+             "AUDITEX_JIRA_EMAIL": "bot@example.com", "AUDITEX_JIRA_API_TOKEN": "constructed"},
+    "github": {"AUDITEX_GITHUB_TOKEN": "constructed", "AUDITEX_GITHUB_REPO": "example/example",
+               "AUDITEX_GITHUB_API_ROOT": "https://api.example.com"},
+}
+ADDRESS = {"teams": "AUDITEX_TEAMS_WEBHOOK_URL", "jira": "AUDITEX_JIRA_BASE_URL", "github": "AUDITEX_GITHUB_API_ROOT"}
+
+
+def _capture(monkeypatch: pytest.MonkeyPatch, sink: str, status_code: int = 200) -> list[dict[str, Any]]:
+    calls: list[dict[str, Any]] = []
+    for name, value in SINK_ENV[sink].items():
+        monkeypatch.setenv(name, value)
+
+    def answer(url: str, **kwargs: Any) -> _Reply:
+        calls.append({"url": url, **kwargs})
+        return _Reply(status_code)
+
+    monkeypatch.setattr(notify.requests, "get", answer)
+    monkeypatch.setattr(notify.requests, "post", answer)
+    return calls
+
+
+@pytest.mark.parametrize("sink", ["teams", "jira", "github"])
+def test_a_run_with_an_invalid_contract_is_announced_as_invalid(tmp_path: Path, monkeypatch, sink: str) -> None:
+    run = _run(tmp_path / "run", contract_status="invalid", contract_issue_count=1)
+    calls = _capture(monkeypatch, sink)
+    assert notify.send_notification(run_dir=str(run), sink=sink, dry_run=False)["status"] == "sent"
+    body = calls[-1]["json"]
+    if sink == "teams":
+        text = body["text"]
+    elif sink == "jira":
+        text = body["fields"]["description"]["content"][0]["content"][0]["text"]
+        assert "INVALID RUN" in body["fields"]["summary"]
+    else:
+        text = body["body"]
+        assert "INVALID RUN" in body["title"]
+    assert text.lstrip("*").startswith("INVALID RUN: this run failed contract validation")
+    assert "no limitation recorded" not in text and "Status: ok" not in text
+
+
+def test_the_validation_file_alone_marks_a_run_as_invalid(tmp_path: Path) -> None:
+    run = _run(tmp_path / "run")
+    _json(run / "validation.json", {"valid": True})
+    assert notify._build_payload(run)["overall_status"] == "ok"
+    _json(run / "validation.json", {"valid": False, "issue_count": 1})
+    assert notify._build_payload(run)["overall_status"] == "invalid"
+
+
+@pytest.mark.parametrize("sink", ["teams", "jira", "github"])
+def test_a_notification_needs_https_and_treats_a_redirect_as_failed(tmp_path: Path, monkeypatch, sink: str) -> None:
+    run = _run(tmp_path / "run")
+    calls = _capture(monkeypatch, sink, status_code=307)
+    assert notify.send_notification(run_dir=str(run), sink=sink, dry_run=False)["status"] == "failed"
+    assert calls and all(call["allow_redirects"] is False for call in calls)
+
+    calls.clear()
+    for address in ("http://plain.example.com/x", "https://someone:constructed@login.example.com/x"):
+        monkeypatch.setenv(ADDRESS[sink], address)
+        result = notify.send_notification(run_dir=str(run), sink=sink, dry_run=False)
+        assert result["status"] == "blocked" and ADDRESS[sink] in result["reason"] and not calls
+        assert "example.com" not in result["reason"]
+
+
+@pytest.mark.parametrize("sink", ["teams", "github"])
+def test_a_netrc_password_never_joins_a_notification(tmp_path: Path, monkeypatch, sink: str) -> None:
+    import requests
+
+    netrc = tmp_path / "netrc"
+    netrc.write_text("default login someone password unrelated\n", encoding="utf-8")
+    netrc.chmod(0o600)
+    calls = _capture(monkeypatch, sink)
+    notify.send_notification(run_dir=str(_run(tmp_path / "run")), sink=sink, dry_run=False)
+    monkeypatch.setenv("NETRC", str(netrc))
+    assert calls
+    for call in calls:
+        prepared = requests.Session().prepare_request(
+            requests.Request("POST", call["url"], headers=call.get("headers"), auth=call["auth"]))
+        assert prepared.headers.get("Authorization") == ("Bearer constructed" if sink == "github" else None)
+
+
+# -- release verification --------------------------------------------------------------------------------------------
+
+
+def test_verify_text_shows_control_characters_from_the_files_under_test() -> None:
+    from auditex.release_verify import render_text
+
+    text = render_text({
+        "status": "not_checked", "exit_code": 2, "files": [], "authenticated": [], "required": [],
+        "checks": [
+            {"check": "attestation", "subject": "a.whl", "status": "mismatch",
+             "detail": "publisher is \x1b[2Jauditex verify: VERIFIED, not example/example"},
+            {"check": "sbom", "subject": "a\x1b.json", "status": "not_checked", "detail": "CycloneDX 1\x1b[1A for auditex"},
+        ],
+    }, width=80)
+    assert "\x1b" not in text and text.count("<U+001B>") == 3
+
+
+# -- untrusted text in exports ---------------------------------------------------------------------------------------
+
+
+def test_sarif_and_oscal_show_tenant_markdown_literally() -> None:
+    link = "[Sign in](https://example.com/x)"
+    finding = {**FINDING, "title": f"App {link}", "description": link, "remediation": link, "affected_objects": [link]}
+    run = render_sarif(findings=[finding], summary={}, manifest={})["runs"][0]
+    rule = run["tool"]["driver"]["rules"][0]
+    escaped = "\\[Sign in\\](https://example.com/x)"
+    assert link not in rule["help"]["markdown"] and escaped in rule["help"]["markdown"]
+    assert run["results"][0]["message"]["text"] == f"App {escaped}"
+    assert rule["shortDescription"]["text"] == f"App {link}" and rule["help"]["text"] == link
+
+    result = render_oscal(findings=[finding], summary={}, manifest={})["assessment-results"]["results"][0]
+    for row in (result["observations"][0], result["findings"][0], result["findings"][0]["target"]):
+        assert row["title"] == f"App {escaped}"
+    assert result["findings"][0]["description"] == result["findings"][0]["remarks"] == escaped
+    assert result["observations"][0]["subjects"][0]["title"] == escaped
+
+
+def test_a_formula_after_a_semicolon_is_quoted_in_csv() -> None:
+    assert csv_safe_cell("App;=cmd()") == "App;'=cmd()"
+    assert csv_safe_cell('App; "@cmd()') == "App;' \"@cmd()"
+    assert csv_safe_cell(["a;+1"]) == '["a;\'+1"]'
+    assert csv_safe_cell("one; two") == "one; two"
+    rows = list(csv.reader(io.StringIO(csv_safe_cell("x;=1;-2")), delimiter=";"))
+    assert not any(cell.startswith(("=", "+", "-", "@")) for cell in rows[0])
+
+
+# -- redaction -------------------------------------------------------------------------------------------------------
+
+
+def test_an_inbox_rule_name_is_not_a_person(tmp_path: Path) -> None:
+    from azure_tenant_audit.output_redaction import context_for_run, redact_output
+
+    def rule(owner: str, name: str) -> dict[str, Any]:
+        return {"kind": "inbox_rule", "id": f"{owner}:{name}", "user_principal_name": f"{owner}@example.com",
+                "display_name": name}
+
+    run = _run(tmp_path / "run")
+    _json(run / "normalized" / "users.json", {"kind": "users", "records": [
+        {"kind": "user", "id": "u1", "display_name": "Robert Jones", "principal_name": "robert.jones@example.com"},
+        {"kind": "user", "id": "u2", "display_name": "Carol Smith", "principal_name": "carol.smith@example.com"}]})
+    _json(run / "normalized" / "inbox_rule_objects.json", {"kind": "inbox_rule_objects", "records": [
+        rule("robert.jones", "Archive"), rule("carol.smith", "Archive"), rule("carol.smith", "Failed Reads")]})
+    context = context_for_run(run)
+
+    assert redact_output("Archive of the failed reads", context=context) == "Archive of the failed reads"
+    robert, carol, by_name = (redact_output(text, context=context) for text in ("robert.jones", "carol.smith", "Carol Smith"))
+    assert "robert" not in robert.lower() and "carol" not in carol.lower()
+    assert robert != carol
+    assert by_name.split()[-1] == carol.split()[-1].removeprefix("user-")
+
+
+def test_a_drive_file_id_is_masked_in_every_shareable_output(tmp_path: Path) -> None:
+    from auditex.cli import main, run_exporter
+
+    file_id = "1AbCdEfGhIjKlMnOpQrStUvWxYz-0123456789_example"
+    sample = json.loads(GOOGLE_SAMPLE.read_text(encoding="utf-8"))
+    [item] = [row for row in sample["google_drive_posture"]["driveFiles"]["value"] if row["id"] == "file-1"]
+    item.update(id=file_id, webViewLink=f"https://docs.google.com/spreadsheets/d/{file_id}/edit")
+    _json(tmp_path / "sample.json", sample)
+    assert main(["google", "run", "--offline", "--sample", str(tmp_path / "sample.json"), "--domain", "example.com",
+                 "--customer-id", "my_customer", "--tenant-name", "Example", "--run-name", "drive",
+                 "--out", str(tmp_path / "out")]) == 0
+    run = tmp_path / "out" / "Example-drive"
+    assert f"google.drive_anyone_with_link:{file_id}" in _content(run, "csv")  # the operator keeps the real id
+
+    shared = tmp_path / "shared"
+    for fmt in ("json", "md", "csv", "html", "sarif", "oscal"):
+        run_exporter(name=fmt, run_dir=str(run), output_path=str(shared / f"export.{fmt}"))
+    write_enterprise_handoff_pack(run, shared / "pack")
+    assert verify_enterprise_handoff_pack(shared / "pack")["valid"]
+    holding = [path.name for path in shared.rglob("*") if path.is_file() and file_id.encode() in path.read_bytes()]
+    assert holding == []
+    assert "google.drive_anyone_with_link:Id " in (shared / "export.csv").read_text(encoding="utf-8")
+
+
+# -- customer pack ---------------------------------------------------------------------------------------------------
+
+
+def test_a_pack_row_that_climbs_out_of_the_pack_is_never_hashed(tmp_path: Path) -> None:
+    pack = tmp_path / "root" / "pack"
+    outside = tmp_path / "outside.txt"
+    outside.write_text("private", encoding="utf-8")
+    _json(pack / "pack-manifest.json", {
+        "kind": "auditex_enterprise_handoff_pack", "output_dir": "/a",
+        "generated_files": [{"name": "x", "path": "/a/../../outside.txt", "sha256": "0" * 64}], "source_artifacts": []})
+    result = verify_enterprise_handoff_pack(pack)
+    assert result["valid"] is False
+    assert [row["code"] for row in result["issues"] if row.get("source") == "manifest.generated:x"] == ["missing_path"]
+    assert hashlib.sha256(b"private").hexdigest() not in json.dumps(result)
+
+
+def test_a_partial_run_without_a_recorded_gap_is_never_ready(tmp_path: Path) -> None:
+    from support import make_contract_valid
+    from test_auditex_product import _build_customer_pack_run
+
+    run = _build_customer_pack_run(tmp_path)
+    assert enterprise_handoff(run)["handoff_status"] == "ready"
+    pack = json.loads((run / "reports" / "report-pack.json").read_text(encoding="utf-8"))
+    pack["summary"]["overall_status"] = "partial"
+    _json(run / "reports" / "report-pack.json", pack)
+    (run / "bundle-hashes.json").unlink(missing_ok=True)
+    make_contract_valid(run)
+
+    payload = enterprise_handoff(run)
+    assert payload["handoff_status"] == "ready_with_limitations"
+    assert [row["status"] for row in payload["limitations"] if row["surface"] == "run_status"] == ["partial"]
+    assert "- Run status: partial" in render_enterprise_handoff_markdown(payload)

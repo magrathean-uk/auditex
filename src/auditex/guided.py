@@ -219,13 +219,16 @@ def _one_line(value: Any) -> str:
 def _next_action(word: str, folder: Path | None, out_dir: Path, report_format: str | None, ambiguous: bool,
                  report_path: str | None) -> list[str]:
     fmt = report_format or "html"
+    if word == "ABORTED":
+        return [
+            "Next: fix the cause above and run guided-run again; this run did not finish, "
+            f"so nothing it wrote under {out_dir} is a finished audit.",
+        ]
     if ambiguous:
         return [
             f"Could not tell which run folder in {out_dir} this run wrote.",
             f"Next: pick the newest folder there, then run: auditex report render <run folder> --format {fmt}",
         ]
-    if word == "ABORTED":
-        return [f"Next: fix the cause above and run guided-run again; nothing under {out_dir} is a finished audit."]
     if folder is None:
         return ["Next: no run folder was written; check the messages above, then run guided-run again."]
     if word == "INVALID":
@@ -372,8 +375,9 @@ def build_guided_parser() -> argparse.ArgumentParser:
                         help="Never prompt; missing local tools stop the run unless --install-tools is given.")
     parser.add_argument("--skip-tool-check", action="store_true")
     parser.add_argument("--install-tools", action="store_true", help=(
-        "Install missing local tools without asking (scripts/bootstrap-local-tools.sh: may use sudo with the "
-        "system package manager and install ExchangeOnlineManagement from PSGallery)."
+        "Install missing local tools without the setup prompt (scripts/bootstrap-local-tools.sh: may use sudo with "
+        "the system package manager; PowerShell itself still asks before it installs ExchangeOnlineManagement from "
+        "PSGallery, so that install needs a terminal)."
     ))
     parser.add_argument("--report-format", choices=REPORT_FORMAT_CHOICES, default=None)
     parser.add_argument("--probe-first", dest="probe_first", action="store_true", default=True)

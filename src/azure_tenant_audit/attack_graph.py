@@ -266,6 +266,12 @@ def _scopes(value: Any) -> list[str]:
     return []
 
 
+def _limited_scope(record: dict[str, Any]) -> str | None:
+    """The administrative unit or app a role assignment is limited to; ``None`` when tenant-wide or no scope is recorded."""
+    scope = str(record.get("directory_scope_id") or "").strip()
+    return scope if scope not in {"", "/"} else None
+
+
 def _role_template(record: dict[str, Any]) -> str:
     role_id = str(record.get("id") or "")
     name = str(record.get("display_name") or "").strip().lower()
@@ -397,6 +403,15 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
         role_nodes[key] = node
         return node
 
+    def assigned_role_node(record: dict[str, Any]) -> str | None:
+        """The role node an assignment leads to. A limited assignment gets a node of its own, which is not tier-0 and
+        resets nobody: the run does not read who or what is in the scope."""
+        role = role_node(record.get("role_definition_id"))
+        scope = _limited_scope(record)
+        if role is None or scope is None:
+            return role
+        return graph.add_node(f"{role}@{scope}", "directory_role", f"{graph.nodes[role]['label']} (limited to {scope})")
+
     def principal_node(principal_id: Any) -> str | None:
         key = str(principal_id or "").lower()
         if not key:
@@ -412,7 +427,7 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
     roles_held: dict[str, set[str]] = {}
     for assignment in _records(snapshot, "role_assignments"):
         principal = principal_node(assignment.get("principal_id"))
-        role = role_node(assignment.get("role_definition_id"))
+        role = assigned_role_node(assignment)
         if principal and role:
             add_role_edge(principal, role, evidence_ref("role_assignments", assignment, "identity"), eligible=False)
             roles_held.setdefault(principal, set()).add(role)
@@ -421,7 +436,7 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
         if kind not in {"role_assignment_schedule", "role_eligibility_schedule"}:
             continue
         principal = principal_node(item.get("principal_id"))
-        role = role_node(item.get("role_definition_id"))
+        role = assigned_role_node(item)
         if not principal or not role:
             continue
         eligible = kind == "role_eligibility_schedule"

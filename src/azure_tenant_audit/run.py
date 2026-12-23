@@ -12,8 +12,15 @@ from .capability_gate import (
     enrich_capability_row,
     intune_license_state,
 )
-from .collection_gaps import NON_FATAL_COLLECTORS, collector_gap_reason, sample_only
+from .collection_gaps import (
+    NON_FATAL_COLLECTORS,
+    REASON_M365_CLI_NOT_USED,
+    collector_gap_reason,
+    is_expected_skip,
+    sample_only,
+)
 from .config import CollectorConfig, RunConfig
+from .evidence_gates import capability_status
 from .profiles import AuditProfile, get_profile
 from .provider_runtime import ProviderFinalizePlan, write_provider_bundle
 from .scope_catalog import build_m365_scope_catalog
@@ -58,7 +65,6 @@ def build_live_run_plan(
         output_dir=output_dir,
         collectors=selected_collector_names,
         excluded_collectors=exclude_collector_names,
-        include_exchange=args.include_exchange,
         offline=args.offline,
         sample_path=Path(args.sample),
         run_name=args.run_name,
@@ -78,7 +84,6 @@ def build_live_run_plan(
         presets=collector_presets or {},
         explicit_collectors=selected_collector_names,
         excluded_collectors=exclude_collector_names,
-        include_exchange=args.include_exchange,
     )
     if run_cfg.plane not in profile.supported_planes:
         raise ValueError(f"Audit profile '{run_cfg.auditor_profile}' does not support plane '{run_cfg.plane}'.")
@@ -204,12 +209,24 @@ def reconcile_capability_matrix_rows(
     return reconciled
 
 
+def _retired_cli_only(coverage_rows: list[dict[str, Any]]) -> set[str]:
+    """Collectors whose every operation belonged to the retired CLI for Microsoft 365, so nothing at all was read."""
+    unread: dict[str, bool] = {}
+    for row in coverage_rows:
+        collector = str(row.get("collector") or "")
+        retired = row.get("status") == "skipped" and row.get("reason") == REASON_M365_CLI_NOT_USED
+        unread[collector] = unread.get(collector, True) and retired
+    return {collector for collector, only_retired in unread.items() if only_retired}
+
+
 def build_coverage_ledger(
     *,
     capability_rows: list[dict[str, Any]],
     result_rows: list[dict[str, Any]],
     diagnostics: list[dict[str, Any]],
+    coverage_rows: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
+    unread = _retired_cli_only(coverage_rows or [])
     results_by_collector = {str(row.get("name")): row for row in result_rows}
     diagnostics_by_collector: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in diagnostics:
@@ -240,6 +257,9 @@ def build_coverage_ledger(
             # A readiness note with no read behind it (a DNS-only probe) verified nothing.
             coverage_status = "not_run"
             coverage_reason = str(result.get("reason") or "no_live_read")
+        elif actual_status == "ok" and collector in unread:
+            coverage_status = "not_run"
+            coverage_reason = REASON_M365_CLI_NOT_USED
         elif actual_status == "ok":
             if expected_status == "supported_effective_role":
                 coverage_status = "complete_effective_role"
@@ -456,6 +476,46 @@ def build_probe_ai_safe_summary(
     }
 
 
+def _probe_collector_rows(
+    capability_matrix: list[dict[str, Any]], coverage_rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The probe's matrix with one row per collector, for readers that look a collector up by name.
+
+    The probe writes one row per read. The collector is complete only when every read of it is, blocked when every one
+    is blocked, else partial; ``endpoint_statuses`` names the reads that did not succeed. A derived row is a summary of
+    other reads and counts only when there is nothing else, and so does an expected skip. Rows that are not collector reads stay as they are.
+    """
+    read = {str(row.get("collector") or "") for row in coverage_rows}
+    expected_skips = {(row.get("collector"), row.get("name")) for row in coverage_rows if is_expected_skip(row)}
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    reduced: list[dict[str, Any]] = []
+    for row in capability_matrix:
+        collector = str(row.get("collector") or "")
+        if collector in read:
+            grouped.setdefault(collector, []).append(row)
+        else:
+            reduced.append(row)
+    for rows in grouped.values():
+        reads = [
+            row for row in rows
+            if row.get("type") != "derived" and (row.get("collector"), row.get("name")) not in expected_skips
+        ] or rows
+        incomplete = [row for row in reads if capability_status(row) != "complete"]
+        if not incomplete:
+            reduced.append(reads[-1])
+            continue
+        blocked = [row for row in incomplete if capability_status(row) == "blocked"]
+        reduced.append({
+            **(blocked or incomplete)[0],
+            "status": "blocked" if len(blocked) == len(reads) else "partial",
+            "endpoint_statuses": [
+                {"name": row.get("name"), "status": row.get("status"), "error_class": row.get("error_class")}
+                for row in incomplete
+            ],
+        })
+    return reduced
+
+
 def finalize_probe_run(
     *,
     writer: Any,
@@ -479,9 +539,10 @@ def finalize_probe_run(
     for name, payload in normalized_snapshot.items():
         writer.write_normalized(name, payload)
     writer.write_ai_safe("probe_summary", build_probe_ai_safe_summary(normalized_snapshot, findings=findings))
+    collector_rows = _probe_collector_rows(capability_matrix, coverage_rows or [])
     live_readiness = build_live_readiness_summary(
         selected_collectors=requested_surfaces,
-        capability_rows=capability_matrix,
+        capability_rows=collector_rows,
         coverage_rows=coverage_rows,
     )
     live_readiness_path = writer.write_json_artifact("live-readiness.json", live_readiness)
@@ -521,7 +582,7 @@ def finalize_probe_run(
             blockers=blockers,
             evidence_paths=evidence_paths,
             normalized_snapshot=normalized_snapshot,
-            capability_rows=capability_matrix,
+            capability_rows=collector_rows,
             trust_coverage_rows=coverage_rows,
             coverage_ledger=[],
             privacy=privacy,

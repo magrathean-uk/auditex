@@ -222,7 +222,8 @@ class SecurityCollector(Collector):
         malformed = 0
         for key, sub_row, name in zip(specs, sub_coverage, names, strict=True):
             part = sub_payload.get(key) if isinstance(sub_payload.get(key), dict) else {}
-            # A successful read whose ``value`` is not a list is malformed: none of it is kept, and the stream failed.
+            # GraphClient refuses a page without its list, so that stream arrives failed. A client that hands the whole
+            # answer over can still deliver one: none of it is kept, and the stream failed.
             if sub_row.get("status") != "failed" and not isinstance(part.get("value"), list):
                 sub_row = {**sub_row, "status": "failed", "error_class": "malformed_response"}
             rows = part.get("value") if isinstance(part.get("value"), list) else []

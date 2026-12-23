@@ -66,7 +66,8 @@ Add the usual tenant/auth/output arguments. These flags also work on
 The guided `app-audit` flow keeps both default policy collectors and honours an explicitly
 named or profile-selected `exchange` collector. Guided flows add no Exchange exclusion of their own.
 Generated setup plans carry the permissions, tooling and collection notices of their command.
-Generated probes retain the probe-only `windows365` surface.
+Generated probes name their surfaces and leave out `windows365`, whose permission the guide does not ask for; add it to
+`--surface` yourself after granting `CloudPC.Read.All`.
 
 Real Exchange/DNS failures leave dependent policies **not assessed**, with a clear
 reason. DNS lookup failures mean unknown records, never absent records. If these
@@ -157,7 +158,7 @@ Treat OAuth output as partial if domain-wide admin surfaces are blocked. OAuth c
 
 With an OAuth sign-in, Gmail delegates cannot be listed (Google allows that only under domain-wide delegation), so the Gmail surface is reported as partial and the report shows `delegates` as not read.
 
-Each run checks the cached sign-in with Google and asks it only for the scopes that run needs, even when an earlier run's sign-in was granted more. If the run needs scopes the cache was not granted, or the sign-in was revoked or has expired (OAuth clients in Testing status expire refresh tokens after 7 days), the browser sign-in opens again; you never need to delete the token cache by hand. If Google's sign-in service is briefly unavailable, a sign-in that is still in date is used as it is; an expired one stops the run with "run again later" and does not open the browser.
+Each run checks the cached sign-in with Google and asks it only for the scopes that run needs, even when an earlier run's sign-in was granted more. If the run needs scopes the cache was not granted, or the sign-in was revoked or has expired (OAuth clients in Testing status expire refresh tokens after 7 days), the browser sign-in opens again; you never need to delete the token cache by hand. Give the customer's domain with `--domain`: a run that asks for `admin.directory.domain.readonly` (any selection with `google_directory` or `google_dns_posture`) stops before it collects anything when the sign-in belongs to another Workspace. Any other run warns that this was not checked. Use one `--token-cache` file for each customer; a cache that holds another OAuth client's sign-in is neither used nor replaced. If Google's sign-in service is briefly unavailable, a sign-in that is still in date is used as it is; an expired one stops the run with "run again later" and does not open the browser.
 
 The service-account key must be an owner-only JSON file: `chmod 600 key.json`. Auditex refuses a key file that others can read, or a link, with `service_account_key_refused`.
 

@@ -118,7 +118,7 @@ def test_every_pinned_model_names_its_licence_and_the_download_notice_states_it(
         def iter_content(self, chunk_size: int = 0):
             yield data
 
-    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: Response())
+    monkeypatch.setattr(requests.Session, "get", lambda *args, **kwargs: Response())
     lines: list[str] = []
     la.fetch_model(spec, tmp_path / spec.file, progress=lines.append)
 

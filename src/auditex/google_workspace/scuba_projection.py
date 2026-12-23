@@ -71,6 +71,7 @@ from azure_tenant_audit.value_rules.gws.dns import (
     _tag_list,
     _uri,
     _uris,
+    dkim_key_published,
 )
 from azure_tenant_audit.value_rules.gws.events import _categories
 from azure_tenant_audit.value_rules.gws.identity import instant_ns
@@ -1172,6 +1173,13 @@ def _dns(ctx: _Context) -> dict[str, Any]:
     return _obj(("complete", complete), ("domains", domains))
 
 
+def _dkim_text(text: str) -> str:
+    """A DKIM answer as one of three constants: a live key, a revoked or absent key (empty ``p``), or neither."""
+    if not text.startswith("v=DKIM1;"):
+        return "unrecognised"
+    return "v=DKIM1; p=key" if dkim_key_published(text) else "v=DKIM1; p="
+
+
 def _project_domain(ctx: _Context, row: dict[str, Any], name: str, host: str, alias: bool | None,
                     read: bool) -> dict[str, Any]:
     spf, dkim, dmarc = (row.get(part) if isinstance(row.get(part), dict) else {} for part in ("spf", "dkim", "dmarc"))
@@ -1190,7 +1198,7 @@ def _project_domain(ctx: _Context, row: dict[str, Any], name: str, host: str, al
         ("domain", host), ("alias", alias), ("resolver_error", not read),
         ("spf", _obj(("records", None if spf_records is None else [_spf_text(text) for text in spf_records]))),
         ("dkim", _obj(("selectors", {selector: None if answers is None else [
-            "v=DKIM1;" if text.startswith("v=DKIM1;") else "unrecognised" for text in answers]
+            _dkim_text(text) for text in answers]
             for selector, answers in dkim_records.items()}))),
         ("dmarc", _obj(("query_name", query if isinstance(query, str) else None),
                        ("inherited", inherited if isinstance(inherited, bool) else None),

@@ -210,7 +210,7 @@ def oauth_modules(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     modules["google.auth.exceptions"].GoogleAuthError = _GoogleAuthError  # type: ignore[attr-defined]
     modules["google.auth.exceptions"].RefreshError = _RefreshError  # type: ignore[attr-defined]
     modules["google.auth.exceptions"].TransportError = _TransportError  # type: ignore[attr-defined]
-    modules["google.auth.transport.requests"].Request = object  # type: ignore[attr-defined]
+    modules["google.auth.transport.requests"].Request = types.SimpleNamespace  # type: ignore[attr-defined]
     modules["google.oauth2.credentials"].Credentials = _UserCredentials  # type: ignore[attr-defined]
     modules["google_auth_oauthlib.flow"].InstalledAppFlow = _Flow  # type: ignore[attr-defined]
     for name, module in modules.items():
@@ -222,13 +222,14 @@ def oauth_modules(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def _oauth_config(tmp_path: Path, scopes: tuple[str, ...]) -> google_auth.GoogleAuthConfig:
+    (tmp_path / "client.json").write_text('{"installed": {"client_id": "constructed-client"}}', encoding="utf-8")
     return google_auth.GoogleAuthConfig(auth_mode="oauth", scopes=scopes, oauth_client=tmp_path / "client.json",
                                         token_cache=tmp_path / "cache" / "token.json")
 
 
 def _write_cache(tmp_path: Path, **info: Any) -> None:
     (tmp_path / "cache").mkdir(exist_ok=True)
-    (tmp_path / "cache" / "token.json").write_text(json.dumps(info), encoding="utf-8")
+    (tmp_path / "cache" / "token.json").write_text(json.dumps({"client_id": "constructed-client", **info}), encoding="utf-8")
 
 
 def test_r059_cached_token_without_the_new_scopes_is_re_consented(tmp_path: Path, oauth_modules: dict[str, Any]) -> None:

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Protocol
 from urllib.parse import urlsplit
 
-import requests
+from .graph import token_only_session
 
 DEFAULT_DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query"
 DEFAULT_TIMEOUT_SECONDS = 5.0
@@ -261,7 +261,7 @@ class DnsResolver(Protocol):
 class DohClient:
     """Minimal DNS-over-HTTPS client returning record data strings."""
 
-    session: Any = field(default_factory=requests.Session)
+    session: Any = field(default_factory=token_only_session)
     endpoint: str = field(default_factory=resolve_doh_endpoint, repr=False)  # the path can hold a token
     timeout: float = DEFAULT_TIMEOUT_SECONDS
 
@@ -416,9 +416,14 @@ def scuba_spf_record(domain: str, resolver: DnsResolver) -> dict[str, Any]:
     answer = _record_ask(resolver, domain)
     # SG-P:520-545: case-sensitive prefix check, all TXT answers retained; compliance is tokenised (R102).
     spf = [r for r in answer.records if r.startswith("v=spf1 ")]
-    compliant = any(spf_fails_unapproved_senders(r) for r in spf)
+    # Divergence beside R102: ScubaGear passes a domain when any of its records does. More than one v=spf1 record (in any
+    # case) is a permanent error at every receiver (RFC 7208 section 4.5), so none of them protects the domain.
+    several = sum(1 for r in answer.records if re.match(r"v=spf1(?: |$)", r, re.IGNORECASE)) > 1
+    compliant = not several and any(spf_fails_unapproved_senders(r) for r in spf)
     if compliant:
         message = "SPF record found."
+    elif spf and several:
+        message = "More than one SPF record found, so receivers apply none of them."
     elif spf:
         message = "SPF record found, but it does not fail unapproved senders or redirect to one that does."
     elif answer.records:

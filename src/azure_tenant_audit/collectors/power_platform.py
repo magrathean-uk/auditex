@@ -161,12 +161,17 @@ class PowerPlatformCollector(Collector):
     @staticmethod
     def _dlp_scope(policy: dict[str, Any]) -> dict[str, Any]:
         properties = _object(policy.get("properties"))
-        constraint = _object(_object(properties.get("definition")).get("constraints")).get("environmentFilter1")
+        constraints = _object(properties.get("definition")).get("constraints")
         row = {}
         if "name" in policy:
             row["name"] = policy["name"]
         if "displayName" in properties:
             row["displayName"] = properties["displayName"]
+        if not isinstance(constraints, dict):
+            # The reply carries no readable scope: unknown, never tenant-wide.
+            row["environmentType"] = None
+            return row
+        constraint = constraints.get("environmentFilter1")
         if constraint is None:
             row.update(environmentType="AllEnvironments", environments=[])
         else:

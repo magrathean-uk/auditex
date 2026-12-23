@@ -54,6 +54,12 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     return found
 
 
+@register_coverage
+def coverage(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> tuple[dict[str, str], dict[str, str]]:
+    # An empty section is left out of the snapshot, so the collector ledger decides whether it was read.
+    return {rule_id: reason for rule_id, reason in gaps(snapshot).items() if reason != "section_absent"}, {}
+
+
 @register
 def inbox_rules(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []

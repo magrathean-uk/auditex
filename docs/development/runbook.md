@@ -190,7 +190,7 @@ Its write operations are limited to those directory objects and links.
 Print an offline plan first:
 
 ```sh
-clean-development run --session session-only -- .venv/bin/python tenant-bootstrap/scripts/seed-free-directory.py \
+.venv/bin/python tenant-bootstrap/scripts/seed-free-directory.py \
   --tenant-id "$TENANT_ID" --domain example.onmicrosoft.com \
   --prefix auditex-lab-example --output-dir outputs/free-directory-plan
 ```
@@ -208,7 +208,7 @@ collection.
 To exercise a completed free-directory lab, use its private seed manifest:
 
 ```sh
-clean-development run --session session-only -- .venv/bin/python tenant-bootstrap/scripts/exercise-free-directory.py \
+.venv/bin/python tenant-bootstrap/scripts/exercise-free-directory.py \
   --seed-manifest outputs/free-directory-seed/manifest.json --action apply \
   --output-dir outputs/free-directory-change-plan
 ```

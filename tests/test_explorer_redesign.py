@@ -193,7 +193,8 @@ def test_run_payload_maps_views(halcyon_runs: tuple[Path, Path]) -> None:
     assert run["detection"]["signals"] and all(signal["detail"] for signal in run["detection"]["signals"])
     assert {row["status"] for row in run["detection"]["signals"]} <= {"on", "off", "unknown"}
     assert run["baselines"]["frameworks"] and run["baselines"]["secure"]["rows"]
-    assert run["coverage"]["verified"] == run["coverage"]["all"] == len(run["collectors"])
+    # The demo replays a subset of the collectors; the rest are listed as not selected.
+    assert run["coverage"]["verified"] == run["coverage"]["selected"] < run["coverage"]["all"] == len(run["collectors"])
     assert all(assertion["status"] == "pass" for assertion in run["assertions"])
     assert run["banners"][0]["kind"] == "synthetic"
 

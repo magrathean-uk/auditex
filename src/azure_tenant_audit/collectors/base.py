@@ -41,7 +41,7 @@ def _validated_collection(client: GraphClient, endpoint: str, params: dict[str, 
     """Validate envelopes before flattening; never keep a prefix from a malformed list."""
     rows: list[dict[str, Any]] = []
     # Lightweight replay clients may expose only get_all. The real client must
-    # use iter_pages: iter_items/get_all silently accept a missing value key.
+    # use iter_pages, so that every original page envelope is checked here.
     pages = client.iter_pages(endpoint, params=params) if hasattr(client, "iter_pages") else (
         {"value": client.get_all(endpoint, params=params)},
     )
@@ -126,6 +126,13 @@ def _classify_graph_error(exc: Exception) -> tuple[str, str]:
     if "No reply address is registered" in message:
         return "app_missing_reply_url", message
     return "client_error", message
+
+
+def section_failure(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The error markers a raw section carries when its read failed, so that a replay never takes it for an empty list."""
+    if row.get("status") != "failed":
+        return {}
+    return {"error": row.get("error") or "read failed", "error_class": row.get("error_class")}
 
 
 def _normalize_top(
@@ -221,9 +228,10 @@ def _bounded_pages(
     rows_so_far = 0
     empty_pages = 0
     for page_number, page_payload in enumerate(client.iter_pages(endpoint, params=query), start=1):
-        values = page_payload.get("value", [])
+        values = page_payload.get("value")
         if not isinstance(values, list):
-            raise GraphError(f"Non-list response from {endpoint}", request=endpoint)
+            # A page without its list is an unreadable answer, never an empty list.
+            raise GraphError(f"Non-list response from {endpoint}", request=endpoint, error_code=INCOMPLETE_EVIDENCE)
         page_values = [item for item in values if isinstance(item, dict)]
         limited_values, window = window.take(page_values)
         remaining = max(max_rows - rows_so_far, 0) if max_rows is not None else len(limited_values)

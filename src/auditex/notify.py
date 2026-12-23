@@ -133,6 +133,31 @@ def _audit_fingerprint_label(payload: dict[str, Any]) -> str:
 _SEARCH_FAILED = "error"
 
 
+def _keep_auth(request: Any) -> Any:
+    """A requests ``auth`` that changes nothing: with one set, requests never looks the host up in ``.netrc``, so no
+    other password replaces the configured token or is added to a webhook call. Proxy settings still apply."""
+    return request
+
+
+def _accepted(response: Any) -> bool:
+    """Whether the service took the request. Redirects are never followed, so a redirect is a failed send."""
+    return response.status_code < 300
+
+
+def _address_problem(sink: str, env_name: str, url: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """The blocked result for a destination that is not ``https`` or holds a login, which would not be sent, or None.
+    The address itself is never repeated."""
+    try:
+        parsed = urlparse(url)
+        safe = parsed.scheme == "https" and bool(parsed.hostname) and "@" not in parsed.netloc
+    except ValueError:
+        safe = False
+    if safe:
+        return None
+    return {"status": "blocked", "sink": sink, "payload": payload,
+            "reason": f"{env_name} must be an https:// address without a login in it; nothing was sent"}
+
+
 def _jira_search_existing(
     base_url: str, project_key: str, label: str, auth: tuple[str, str]
 ) -> tuple[str | None, int | str | None]:
@@ -152,10 +177,11 @@ def _jira_search_existing(
             headers={"accept": "application/json"},
             auth=auth,
             timeout=15,
+            allow_redirects=False,
         )
     except Exception:  # noqa: BLE001
         return None, _SEARCH_FAILED
-    if response.status_code >= 400:
+    if not _accepted(response):
         return None, response.status_code
     try:
         issues = response.json().get("issues")
@@ -225,10 +251,17 @@ def _build_payload(run_dir: str | Path) -> dict[str, Any]:
         if isinstance(manifest.get("provider_scorecard"), dict)
         else {}
     )
+    # A bundle that failed contract validation is not a usable audit, whatever status its collectors reached. Either
+    # record of the failure counts: the manifest's status, or the validation file of a bundle whose manifest has none.
+    _, validation = bundle.validation()
+    invalid = manifest.get("contract_status") == _INVALID_STATUS or (
+        isinstance(validation, dict) and validation.get("valid") is False
+    )
     return {
         "run_dir": str(run_dir),
         "tenant_name": report_summary.get("tenant_name") or manifest.get("tenant_name"),
-        "overall_status": report_summary.get("overall_status") or manifest.get("overall_status"),
+        "overall_status": _INVALID_STATUS if invalid
+        else report_summary.get("overall_status") or manifest.get("overall_status"),
         "finding_count": report_summary.get("finding_count", manifest.get("findings_count", len(findings_rows))),
         "blocker_count": report_summary.get("blocker_count", manifest.get("blocker_count", 0)),
         "open_count": report_summary.get("open_count", open_count),
@@ -291,7 +324,13 @@ def _notification_proof(run_dir: str | Path, payload: dict[str, Any]) -> tuple[l
 
 
 _TITLE_TENANT_LIMIT = 80
-_LIMITED_STATUSES = frozenset({"partial", "blocked", "failed", "invalid", "aborted"})
+_INVALID_STATUS = "invalid"
+_LIMITED_STATUSES = frozenset({"partial", "blocked", "failed", _INVALID_STATUS, "aborted"})
+_INVALID_NOTICE = "INVALID RUN: this run failed contract validation and is not a usable audit"
+
+
+def _run_invalid(payload: dict[str, Any]) -> bool:
+    return str(payload.get("overall_status") or "").lower() == _INVALID_STATUS
 
 
 def _recorded_count(payload: dict[str, Any], key: str) -> int | None:
@@ -380,12 +419,14 @@ def _ticket_title(payload: dict[str, Any], suffix: str = "") -> str:
     facts = _summary_facts(payload)
     gaps = "" if facts["gaps"] in ("0", "not recorded") else f", {facts['gaps']} coverage gaps"
     tenant = _clean(payload.get("tenant_name") or "tenant", _TITLE_TENANT_LIMIT)
-    return f"[Auditex] {tenant} run \u2013 {facts['status']}{gaps}, {facts['findings']} findings{suffix}"
+    lead = "INVALID RUN: " if _run_invalid(payload) else ""
+    return f"[Auditex] {lead}{tenant} run \u2013 {facts['status']}{gaps}, {facts['findings']} findings{suffix}"
 
 
 def _payload_text(payload: dict[str, Any], sink: str) -> str:
     facts = _summary_facts(payload)
     lines = [
+        *([_INVALID_NOTICE] if _run_invalid(payload) else []),
         f"Auditex {sink} notification",
         f"Tenant: {payload.get('tenant_name') or 'unknown'}",
         f"Status: {payload.get('overall_status') or 'unknown'}",
@@ -426,6 +467,8 @@ def _send_webhook(sink: str, payload: dict[str, Any]) -> dict[str, Any]:
     url = os.environ.get(env_name)
     if not url:
         return {"status": "blocked", "reason": f"{env_name} is not set", "payload": payload}
+    if blocked := _address_problem(sink, env_name, url, payload):
+        return blocked
     # E4: redact every token-shaped string and every sensitive-key value
     # before the body crosses the process boundary. Both the rendered
     # text and the embedded JSON payload pass through the same walker
@@ -435,9 +478,9 @@ def _send_webhook(sink: str, payload: dict[str, Any]) -> dict[str, Any]:
         "text": _redact_string(_payload_text(redacted_payload, sink)),
         "auditex": redacted_payload,
     }
-    response = requests.post(url, json=body, timeout=15)
+    response = requests.post(url, json=body, timeout=15, allow_redirects=False, auth=_keep_auth)
     return {
-        "status": "sent" if response.status_code < 400 else "failed",
+        "status": "sent" if _accepted(response) else "failed",
         "sink": sink,
         "payload": payload,
         "http_status": response.status_code,
@@ -449,7 +492,7 @@ def _webhook_reply(response: Any, url: str) -> str:
     """The service's reply, safe to print: a failure keeps only a short service code (``invalid_token``), because any
     longer reply can echo the webhook URL in some spelling; a success reply has the URL removed."""
     text = str(response.text or "")
-    if response.status_code >= 400:
+    if not _accepted(response):
         return text.strip() if re.fullmatch(r"[a-z_]{1,64}", text.strip()) else f"HTTP {response.status_code}"
     return _without_webhook_url(text, url)
 
@@ -498,7 +541,8 @@ def _send_smtp(payload: dict[str, Any]) -> dict[str, Any]:
     smtp_password = os.environ.get("AUDITEX_SMTP_PASSWORD")
 
     message = EmailMessage()
-    message["Subject"] = f"Auditex report for {payload.get('tenant_name') or 'tenant'}"
+    lead = "INVALID RUN: " if _run_invalid(payload) else ""
+    message["Subject"] = f"{lead}Auditex report for {payload.get('tenant_name') or 'tenant'}"
     message["From"] = from_addr
     message["To"] = to_addr
     message.set_content(_payload_text(payload, "smtp") + "\n\n" + json.dumps(payload, indent=2))
@@ -549,7 +593,8 @@ def _send_smtp(payload: dict[str, Any]) -> dict[str, Any]:
 def _ticket_summary_text(payload: dict[str, Any]) -> str:
     """The short summary for a Markdown destination (GitHub): the same facts as the plain text, labels in bold."""
     facts = _summary_facts(payload)
-    head = f"Auditex audit for **{_markdown_escape(facts['tenant'])}**."
+    lead = f"**{_INVALID_NOTICE}.** " if _run_invalid(payload) else ""
+    head = f"{lead}Auditex audit for **{_markdown_escape(facts['tenant'])}**."
     body = " ".join(f"**{label}:** {_markdown_escape(value)}." for label, value in _summary_sentences(facts))
     return f"{head} {body}"
 
@@ -558,7 +603,8 @@ def _ticket_summary_plain(payload: dict[str, Any]) -> str:
     """The same summary as ordinary prose with no Markdown marks, for a plain text node (Jira) or a text channel."""
     facts = _summary_facts(payload)
     body = " ".join(f"{label}: {value}." for label, value in _summary_sentences(facts))
-    return f"Auditex audit for {facts['tenant']}. {body}"
+    lead = f"{_INVALID_NOTICE}. " if _run_invalid(payload) else ""
+    return f"{lead}Auditex audit for {facts['tenant']}. {body}"
 
 
 _MARKDOWN_MARKS = re.compile(r"([\\`*_\[\]<>|#])")
@@ -591,6 +637,8 @@ def _send_jira(payload: dict[str, Any]) -> dict[str, Any]:
             "reason": f"missing env: {', '.join(missing)}",
             "payload": payload,
         }
+    if blocked := _address_problem("jira", "AUDITEX_JIRA_BASE_URL", base_url, payload):
+        return blocked
     summary = _ticket_title(payload)
     fingerprint = _run_fingerprint(payload)
     dedup_label = _audit_fingerprint_label(payload)
@@ -640,15 +688,16 @@ def _send_jira(payload: dict[str, Any]) -> dict[str, Any]:
         headers={"accept": "application/json", "content-type": "application/json"},
         auth=auth,
         timeout=15,
+        allow_redirects=False,
     )
     issue_key: str | None = None
-    if response.status_code < 400:
+    if _accepted(response):
         try:
             issue_key = response.json().get("key")
         except (ValueError, AttributeError):
             issue_key = None
     return {
-        "status": "sent" if response.status_code < 400 else "failed",
+        "status": "sent" if _accepted(response) else "failed",
         "sink": "jira",
         "payload": payload,
         "http_status": response.status_code,
@@ -679,10 +728,12 @@ def _github_search_existing_issue(
                 "X-GitHub-Api-Version": "2022-11-28",
             },
             timeout=15,
+            allow_redirects=False,
+            auth=_keep_auth,
         )
     except Exception:  # noqa: BLE001
         return None, None, _SEARCH_FAILED
-    if response.status_code >= 400:
+    if not _accepted(response):
         return None, None, response.status_code
     try:
         items = response.json().get("items")
@@ -724,6 +775,8 @@ def _send_github(payload: dict[str, Any]) -> dict[str, Any]:
             "reason": f"missing env: {', '.join(missing)}",
             "payload": payload,
         }
+    if blocked := _address_problem("github", "AUDITEX_GITHUB_API_ROOT", api_root, payload):
+        return blocked
     fingerprint = _run_fingerprint(payload)
     fingerprint_token = f"fp:{fingerprint}"
     headers = {
@@ -751,8 +804,10 @@ def _send_github(payload: dict[str, Any]) -> dict[str, Any]:
             json={"body": issue_body_text},
             headers=headers,
             timeout=15,
+            allow_redirects=False,
+            auth=_keep_auth,
         )
-        if comment_response.status_code < 400:
+        if _accepted(comment_response):
             return {
                 "status": "commented",
                 "sink": "github",
@@ -787,10 +842,12 @@ def _send_github(payload: dict[str, Any]) -> dict[str, Any]:
         json=body,
         headers=headers,
         timeout=15,
+        allow_redirects=False,
+        auth=_keep_auth,
     )
     issue_number: int | None = None
     issue_url: str | None = None
-    if response.status_code < 400:
+    if _accepted(response):
         try:
             data = response.json()
             issue_number = data.get("number")
@@ -798,7 +855,7 @@ def _send_github(payload: dict[str, Any]) -> dict[str, Any]:
         except (ValueError, AttributeError):
             issue_number = None
     return {
-        "status": "sent" if response.status_code < 400 else "failed",
+        "status": "sent" if _accepted(response) else "failed",
         "sink": "github",
         "payload": payload,
         "http_status": response.status_code,

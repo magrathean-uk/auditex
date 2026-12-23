@@ -115,10 +115,11 @@ auditex run \
 `auditex guided-run --flow app-audit` asks for the same values step by step. It checks the local tools the run
 needs (PowerShell 7 and `ExchangeOnlineManagement` only when `exchange_policy` or `targeted_users_coverage` is
 selected) and installs missing ones
-only on request: at its prompt, or without asking with `--install-tools`, which may use `sudo` with the system package
-manager and installs `ExchangeOnlineManagement` from PSGallery. In an installed package it installs nothing: it prints
+only on request: at its prompt, or without that prompt with `--install-tools`, which may use `sudo` with the system package
+manager and installs `ExchangeOnlineManagement` 3.10.1 from PSGallery when no version from 3.8.0 is present. PowerShell
+asks before it installs from that gallery, so this step needs a terminal. In an installed package it installs nothing: it prints
 the manual steps and continues. `--non-interactive` never prompts; missing tools then stop the run with exit status 2
-unless `--install-tools` (install without asking) or `--skip-tool-check` is given. `--doh-endpoint URL` names the DNS-over-HTTPS resolver, as on `auditex run`.
+unless `--install-tools` (install the missing tools) or `--skip-tool-check` is given. `--doh-endpoint URL` names the DNS-over-HTTPS resolver, as on `auditex run`.
 
 ## Google Workspace Audit Flow
 
@@ -467,6 +468,7 @@ A status counts only with a waiver behind it, and only while the waiver stands. 
 ```
 
 - A waiver matches a finding only when every populated field of `finding_id`, `rule_id`, `collector` and `category` equals the finding's. It needs `finding_id` or `rule_id`; `collector` and `category` only narrow it, and a waiver with neither id is rejected.
+- A waiver may hold `finding_id`, `rule_id`, `collector`, `category`, `owner`, `reason`, `expires_on`, their older names `comment` and `expires`, and `notes`. Any other field stops the run and is named in the message, so a misspelt field never widens a waiver.
 - `owner`, `reason` (or `comment`) and `expires_on` (or `expires`, an ISO date) are expected. A waiver without them still applies but warns on stderr when the file loads and in the finding's `waiver.missing_fields`, the `accepted_risk_summary` and the gate output.
 - An expired waiver (`expires_on` before today) does not match; a waiver that expires today still does. The applied waiver is recorded on the finding with `waiver.matched_fields`.
 - A waiver file that is missing, unreadable, not valid JSON, the wrong shape, or has an invalid row or date stops the run before any tenant call. A configured file that cannot be trusted never means "no waivers".

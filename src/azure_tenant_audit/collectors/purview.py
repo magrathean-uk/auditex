@@ -6,6 +6,7 @@ from typing import Any
 
 from ..adapters import get_adapter
 from ..adapters.m365_cli import M365_CLI_NOT_USED
+from ..collection_gaps import SECTION_GAP_REASON_TEXT, SECTION_SCOPED
 from .base import Collector, CollectorResult
 
 
@@ -174,7 +175,7 @@ class PurviewCollector(Collector):
                     "command": response.get("command", ""),
                     "command_variants": response.get("command_variants"),
                     "status": status,
-                    **({"reason": M365_CLI_NOT_USED, "optional": bool(command.get("optional"))} if retired else {}),
+                    **({"reason": M365_CLI_NOT_USED, "optional": bool(command.get("optional")), SECTION_SCOPED: True} if retired else {}),
                     "item_count": item_count,
                     "duration_ms": response.get("duration_ms", 0.0),
                     "error_class": error_class,
@@ -186,6 +187,9 @@ class PurviewCollector(Collector):
             if optional_failure:
                 # Optional readiness checks should not hard-fail inventory collection.
                 coverage[-1]["error_class"] = "command_optional_failure"
+            if retired:
+                # The section says itself that it was not read, so its empty list is never taken as an answer.
+                response.update(error=SECTION_GAP_REASON_TEXT[M365_CLI_NOT_USED], error_class=M365_CLI_NOT_USED)
 
         partial = any(
             entry.get("status") not in {"ok", "skipped"}

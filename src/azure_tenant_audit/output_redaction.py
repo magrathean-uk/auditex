@@ -510,10 +510,13 @@ _Person = tuple[str, tuple[str, ...], str, str, tuple[str, ...], tuple[str, ...]
 
 def _is_directory_person(keys: Mapping[str, Any]) -> bool:
     """A user record of either normaliser or raw API, a D3 privileged user, or a user reference (an address and a
-    display name, such as an audit initiator). Groups, service principals, applications and devices never are."""
+    display name, such as an audit initiator). Groups, service principals, applications and devices never are, and
+    neither is an inbox rule: it carries its owner's address, but its display name is the name of the rule."""
     if str(keys.get("principaltype", "")).lower() in _NOT_USER_TYPES:
         return False
     kind = keys.get("kind")
+    if isinstance(kind, str) and kind.lower() == "inbox_rule":
+        return False
     if isinstance(kind, str) and kind.lower() in _D5_PERSON_KINDS:
         return True
     if keys.get("odatatype") == _D5_PERSON_ODATA or _privileged_keys(keys):
@@ -707,6 +710,13 @@ def _parse_json_flat(text: str) -> Any:
             raise ValueError("expected , or a closing bracket")
 
 
+# The key of a normalised Drive file record, and the fields that carry it: the record's own and an evidence reference's.
+_DRIVE_FILE_KEY = "google_drive_file:"
+_DRIVE_FILE_KEY_FIELDS = frozenset({"key", "recordkey"})
+# The working link of a Drive file, raw or normalised.
+_DRIVE_LINK_NORM = "webviewlink"
+
+
 def _collect(value: Any, found: _Found, *, names: bool) -> None:
     """Privileged-user display names, immutable ids, role vocabulary and key names found anywhere in ``value``
     (JSON embedded in a string included), so the same strings are replaced inside free text of the same output."""
@@ -756,6 +766,12 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
                     # under its own key.
                     if norm in _CUSTOMER_ID_KEYS and google_customer_id(member):
                         found.ids.add(member)
+                    # The ID of a Drive file opens the file when its link is shared, so it is masked wherever it is
+                    # quoted: a finding id, an affected object, a record key or a link.
+                    if norm in _DRIVE_FILE_KEY_FIELDS and isinstance(member, str) and member.startswith(_DRIVE_FILE_KEY):
+                        file_id = member.removeprefix(_DRIVE_FILE_KEY)
+                        if file_id and not _PSEUDONYM_RE.match(file_id):
+                            found.ids.add(file_id)
                     if norm in _ROLE_KEYS or (_is_group(item) and norm == "displayname"):
                         if isinstance(member, str) and member:
                             found.vocabulary.add(member.lower())
@@ -2287,6 +2303,8 @@ class _Redactor:
                     item = TEXT_PLACEHOLDER
                 elif norm in _IDENTITY_KEYS:
                     item = item if _PSEUDONYM_RE.match(item) else _IMMUTABLE_PREFIX + pseudonym(self.key, item)
+                elif norm == _DRIVE_LINK_NORM:
+                    item = TEXT_PLACEHOLDER
                 elif norm in _CUSTOMER_ID_KEYS and _GOOGLE_CUSTOMER_ID_RE.fullmatch(item):
                     item = _IMMUTABLE_PREFIX + pseudonym(self.key, item)
                 elif person is not None and norm in _D5_NAME_FIELDS:
@@ -2473,7 +2491,7 @@ antimalwareversion antiphishpolicies antiphishpolicy antiphishrules anyflag anyo
 aospdeviceownercompliancepolicy apicalls apienablement apiinventory apiinventorypath apiinventoryrecorderversion apikey
 apimethods apitoken apiversion appaudit appconsent appcredentials appdisplayname appid applicability applicabilitynotes
 application applicationauthenticationclientsigninactivity applicationauthenticationresourcesigninactivity
-applicationconsents applicationcredentialobjects applicationcredentials applicationfilter applicationname
+applicationconsents applicationcredentialobjects applicationcredentials applicationfilter applicationfiltermode applicationname
 applicationprincipalcount applicationrestrictions applications applied appliedbuiltinprotectionpolicynoncompliant
 appliedcustompolicynoncompliant applieddefaultpolicynoncompliant appliedpresetnoncompliant applies appliesto
 appliestotruncated applytop appmanagementpolicies appmanagementpolicyappliesto appmissingreplyurl appowneredges
@@ -2531,7 +2549,7 @@ broadpermissionsrecordedasscoperisk broadscopesrecordedasscoperisk browser build
 builtincompliant builtincontrols builtinnoncompliant builtinpolicies builtinprotectionpolicyappliescompliant
 builtinprotectionrules builtinruleunusable bundlehashessha256 business businessconnectorcount businessimpact
 businessreadyupdatesonly busy bytes cabreakglassexclusion cabreakglassexclusionunverified cacheprompt caexclusiondiff caexclusiondiffs caexists
-cafindings calendar calendaracls calendaraclserrors calendarid calendarresources calendars calendarsharingfreebusydetail calendarsharingfreebusyreviewer calendarsharingfreebusysimple calendarview call caller
+cafindings calendar calendaracls calendaraclsfanout calendaraclserrors calendarid calendarresources calendars calendarsharingfreebusydetail calendarsharingfreebusyreviewer calendarsharingfreebusysimple calendarview call caller
 candidategroupcount cannot cannottrust canonicalised canonicalref canreset cantrust capabilities capabilitybasis
 capabilitycount capabilitygated capabilitymatrix capabilitymatrixpath capabilitystatus capexclusions careportingonly
 case caseid caseorspace cases casmailboxsmtpauth catalogue catalogverifiedon category causeerrorclass caveats ceiling
@@ -2558,7 +2576,7 @@ comparecontext comparedfiles compareexternalassessmentfiles comparemanyruns comp
 complete completed completedcollectors completeeffectiverole completeequivalentscope completeexactscope
 completeofflinesample compliance complianceingraceperiod complianceplatformcoverage compliancepolicy
 compliancepolicyobjects compliancepolicysummary complianceunknown compliant compliantdevice components compromised
-concealednames conditionalaccess conditionalaccessgraph conditionalaccesspolicies conditionalaccesspolicy conditions
+concealednames conditionalaccess conditionalaccessgraph conditionalaccesspolicies conditionalaccesspolicy conditions conditionsunread
 confidence config configentryunusable configexclusiontarget configlistempty configlistunusable configmet confignotmet
 configonly configpath configs configshapeunusable configunusable configurationexport conflict conflictingids conflictingpolicies conflictingrows
 conflicts conj connectedas connectionname connections connfilter consent consented consentgrant consentgrants consentmode consentpolicy
@@ -2648,7 +2666,7 @@ executionverified executivesummary exemptionkeyambiguous existingexternalusersha
 exospfrecordsforalldomains expandedgroupcount expandedmembercount expandproperty expected expectedcollectors
 expectedcommands expectedcount expectedmanifestsha256 expectedmanifestsha256matched expectedreason expectedstatus
 expectedvalue expectmanifestsha256 expedited expeditedupdatesettings expired expiredsecret expiredwaiverstatuscount
-expiresatutc expireson expiressoon expiringacceptedriskcount expiringsoon expiringsooncount expirydaysremaining
+expiresatutc expireson expires expiressoon expiringacceptedriskcount expiringsoon expiringsooncount expirydaysremaining
 expirystate explain explainer explainererror explanation explanationsentences explanationtemplate
 explanationtemplatefallbacks explanationwords export exporters exportm365dscconfiguration exportmailbox exportmessage
 exportquarantinemessage exportsemanticsverified exposure extendedsupportuntil external externalaccess externaldirectoryobjectid externalexecution
@@ -2737,7 +2755,7 @@ label labelnullok labels labguard labguardstate lady language largetenantaggrega
 lastlogintime lastmessagepreview lastmodified lastmodifieddatetime lastpage lastquickscandatetime lastreportedat
 lastreporteddatetime lastseen lastseenat lastsignin lastsigninactivity lastsigninat lastsignindatetime
 lastsuccessfulsigninat lastsync lastsyncunknown latencyms later lead leadmap leaf leafbesidebad leafcode leaftext
-leastprivilegefailed leastprivilegeok ledger ledgerunavailable leftassessment leftcheckids leftrun leftstatus legacy
+leastprivilegefailed leastprivilegeok ledger ledgerunavailable leftassessment leftcheckids leftout leftrun leftstatus legacy
 legacyallowed legacyauthenticationblock legacyblocked legacyblockedunlabelled legacyfallback legacynopolicies
 legacysectionnotalist legacyunresolvedref legacyunresolvedrefcount legacyunusable legal level licence licencefalse
 licenceflagunusable licenceinferred licencenotdetected licencereason licences licenceskupartnumbers licenceskus
@@ -2751,7 +2769,7 @@ lost lowconfidencefindings lowerbound lowwithrisky ltscendofsupport m365 m365cli
 m365clinotused m365dsc m365edua3faculty m365edua3student m365edua5faculty m365edua5student m365environment machine macos
 macoscompliancepolicy maester mail mailbox mailboxauditbypass mailboxauditbypassclear mailboxauditdefault
 mailboxbodyreads mailboxes mailboxeswithsmtpauthenabled mailboxforwarding mailboxlicence mailboxnotenabledforrestapi
-mailboxsettingobjects mailboxsettings mailboxsettingsskippedsuspended mailboxusagedetail mailflow mailnickname mailservice mailservicenotenabled main
+mailboxsettingobjects mailboxsettings mailboxsettingsfanout mailboxsettingsskippedsuspended mailboxusagedetail mailflow mailnickname mailservice mailservicenotenabled main
 major majorbelow malformedcount malformedlines malformedloglines malformedmanifest malformedresponse malformedrulecount malware malwarefilterpolicy
 malwarefilterrules malwareprotection malwareprotectionenabled manageasapp managedbymicrosoft manageddevices manifest
 manifestmissing manifestmissingreason manifestpath manifestsha256 manual manualcheck manualonly mappingconfidence markdown marketing
@@ -2900,7 +2918,7 @@ ruleprecheck ruleprioritytie rules rulesacceptedrisk rulesaffected rulescopeunus
 rulesmapped rulesnotassessed rulesnotevaluated rulesource rulesourcetype rulespassed rulesspec rulessupporting
 rulestateunusable rulestatuses ruleswithproofrows ruleunusable ruleview ruleviewomittedfields runa runainfo runb runbinfo runcount rundir rundirmissing rundirrefs rundirs
 runfile runfingerprint rungooglelive rungoogleoffline rungoogleprobe runid runmode runnablecollectors runname runnotfound runoffline
-runpaths runs runtime runtimemissing runtimeversion safe safeattachmentpolicies safeattachmentpolicy safeattachmentrules
+runpaths runs runstatus runtime runtimemissing runtimeversion safe safeattachmentpolicies safeattachmentpolicy safeattachmentrules
 safeforexternalllm safelinkspolicies safelinkspolicy safelinksresolution safelinksrules safety sales sameplatform
 sametenant sample samplebundle samplecount samplecounts sampledcount sampledusers samplelimit samplepath samplesource sampletruncated
 sanctioned sanctionedexclusionsource sarif sastoken savedauthcontext savedconnections savedconnectionserror savedcontext
@@ -2985,7 +3003,7 @@ unavailable unbackedstatuscount unblockallthirdpartyapiaccess uncataloguedrequir
 unencrypted unexpandedgroupcount unexpected unexpectedcount unexpectedfield unexpectedpaths unexpectedshape unifiedauditlog
 unifiedauditlogingestionenabled unionpossible uniquebody uniqueitems units unitviolates unknown unknownaction unknownactivity unknownfuturevalue
 unknownidentitycount unless unlisted unlistedcount unlistedpaths unmappable unmappedfindings unmet unmetpreconditions
-unreachable unreadable unreadablemanifest unreadablerule unreadableschedule unrecognised unrecognisedsettings
+unreachable unreadconditions unreadable unreadablemanifest unreadablerule unreadableschedule unrecognised unrecognisedsettings
 unrecognisedseverityrows unrecognisedvalues unresolved unresolvedaccounts unresolvedoperatoraccounts unresolvedreason unresolvedreference
 unresolvedusercount unrestrictedpolicies unsanctionedexclusioncount unsanctionedexclusions unseenenumvalue unseenshape
 unreadablednsevidence unsuccessful unsuccessfulcount unsupported unsupportedclaimcount unsupportedclaims unsupportedconditions
@@ -3000,13 +3018,13 @@ valuecompliant valueconflict valuemembership valuenoncompliant valueoutsideset v
 valueunusable variant variantcount vendorsecuritysenders vendorsendersource venv verdict verdicts verdictsource verdictstate verification verificationlevels
 verified verifiedon verifiedpublisherslowriskpermissions verifycustomerpack version viadomainscope viagroup view viewtopicsdefaultaccesslevel
 vocabulary voice waitedseconds waitseconds waived waiver waiverapplied waiverfile waiverpath warn warnforexternalsharing warnforsharingoutsideallowlisteddomains warning warningcount
-warnings warningwindowdays warnoninvite weak weaknesses weakownership websessionduration weburl what whattocollect whereobject which whichclassescanusersjoin whocancreateclasses whocanjoinclasses whocanmanageguardianaccess whocanpostmessage whocanunenrollstudents
+warnings warningwindowdays warnoninvite weak weaknesses weakownership websessionduration weburl webviewlink what whattocollect whereobject which whichclassescanusersjoin whocancreateclasses whocanjoinclasses whocanmanageguardianaccess whocanpostmessage whocanunenrollstudents
 wholeexport wholeobjectuse whyitmatters windefatp windowend windows windows10compliancepolicy windows365 windows81compliancepolicy
 windowsfeatureupdateprofileassignments windowsfeatureupdateprofiles windowshelloforbusiness windowsphone
 windowsphone81compliancepolicy windowsprotectionstates windowsqualityupdateprofileassignments
 windowsqualityupdateprofiles windowsupdateforbusinessconfiguration windowsupdateringassignments windowsupdaterings windowstart
 withexchange withmcp without withoutexpirycount withoutownercount withoutreasoncount withpwsh wordingfile workload
-worksfromsavedbundle workspace workspacedomain worsenedcount worsenedfindings writeactions writeanswer writecalls
+worksfromsavedbundle workspace workspacedomain workspaceidentity worsenedatorabovethreshold worsenedcount worsenedcountatorabovethreshold worsenedfindings writeactions writeanswer writecalls
 writecapable writecapablescopes writecapablescopesusedforreadonlymethods writeenterprisehandoffpack writeexplorer
 writeexportcheckpoint writeexportrecords writeexportsummary writelikepermissioncount writerisk
 x509certificatemultifactor x509certificatesinglefactor xdgdatahome xgithubapiversion xhttpmethod xhttpmethodoverride

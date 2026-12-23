@@ -16,8 +16,8 @@ domain_entry_count}``, so the rule works on list ids and counts and never sees a
   are pinned in the row params with their cites, never in code.
 - CC.10.1 follows D6 and CC.10.2 D2: no ``api_controls_google_services`` in any unit is unknown. An unreadable or
   unrecognised service entry blocks both answers for 10.1 and a met for 10.2.
-- A unit with the service on that holds no section of its own is judged by the top unit's section, with the top
-  unit's rule states, even when the service is off at the top unit (review B1).
+- A unit with the service on that holds no section of its own is judged by the section of the nearest parent OU that
+  holds one, else the top unit's, with that unit's rule states, even when the service is off there (review B1).
 - Unknown is not safe (design 8.4): a malformed, blank, wrong-typed, inconsistent or unrecognised value (a missing or
   non-bool rule state, a blank id, an id spelled two ways, a list with more domain entries than entries, an unknown
   enum, an unnamed alert row, a string that is not an IP address or range) or a referenced list that was not read
@@ -40,6 +40,7 @@ from .reduce import (
     Units,
     Unusable,
     effective_units,
+    lineage,
     service_on,
 )
 
@@ -214,10 +215,10 @@ def _gate(units: Units, service: str, scope: list[str]) -> str | None:
 
 def _scan(units: Units, section: str, service: str, judge) -> str:
     """Every unit with the service on or unknown (``some OU, settings in input.policies``), each judged by its own
-    section or, without one, by the top unit's section with the top unit's rule states: the top unit's setting
-    applies on behalf of a unit that inherits it, even with the service off at the top (review B1). One
+    section or, without one, by the section of the nearest unit above it that holds one, with that unit's rule states:
+    an inherited setting applies to the unit even with the service off where it is set (review B1). One
     violation wins over unusable values and unknown service states elsewhere. Reached only on a complete read, so the
-    topology is unbroken and every unit inherits the top unit."""
+    topology is unbroken and every unit inherits up to the top unit."""
     gate = _gate(units, service, sorted(units.values))
     if gate:
         return gate
@@ -229,7 +230,7 @@ def _scan(units: Units, section: str, service: str, judge) -> str:
         state = service_on(units, unit, service)
         if state == OFF:
             continue
-        source = unit if units.values[unit].get(section, MISSING) is not MISSING else units.top
+        source = next((above for above in lineage(units, unit) if section in units.values.get(above, {})), units.top)
         value = units.values[source].get(section, MISSING)
         if value is MISSING:
             outcome = None

@@ -33,6 +33,12 @@ function Assign-LicenseToGroup {
     [string]$SkuPattern,
     [string[]]$DisabledPlans = @()
   )
+  # A dry run has no tenant-checked Graph session, so it plans without any tenant lookup.
+  if ($DryRun) {
+    Write-BootstrapEvent -Message "license.wouldAssign" -Status "success" -Step "licensing" -Details @{group=$GroupDisplay; sku=$SkuPattern}
+    return
+  }
+
   $group = Get-MgGroup -Filter "displayName eq '$($GroupDisplay.Replace("'", "''"))'" -ErrorAction SilentlyContinue
   if (-not $group) {
     throw "Missing target group '$GroupDisplay'."
@@ -45,11 +51,6 @@ function Assign-LicenseToGroup {
     })
     removeLicenses = @()
   } | ConvertTo-Json -Depth 10
-
-  if ($DryRun) {
-    Write-BootstrapEvent -Message "license.wouldAssign" -Status "success" -Step "licensing" -Details @{group=$GroupDisplay; sku=$SkuPattern}
-    return
-  }
 
   Invoke-BootstrapCommand -Name "assign-license-$GroupDisplay" -Module "graph" -Step "licensing" -Action {
     Invoke-MgGraphRequest -Method POST -Uri "https://graph.microsoft.com/v1.0/groups/$($group.Id)/assignLicense" -Body $payload
@@ -68,6 +69,11 @@ function Assign-LicenseToUser {
   }
 
   $upn = if ($UserAliasOrUpn -like "*@*") { $UserAliasOrUpn } else { "$UserAliasOrUpn@$($cfg.tenant.tenantDomain)" }
+  if ($DryRun) {
+    Write-BootstrapEvent -Message "license.user.wouldAssign" -Status "success" -Step "licensing" -Details @{userPrincipalName=$upn; sku=$SkuPattern}
+    return
+  }
+
   $user = Get-MgUser -Filter "userPrincipalName eq '$($upn.Replace("'", "''"))'" -Property "id,userPrincipalName,assignedLicenses" -ErrorAction SilentlyContinue
   if (-not $user) {
     Write-BootstrapEvent -Message "license.user.skip" -Status "warn" -Step "licensing" -Details @{reason="target-user-missing"; userPrincipalName=$upn}
@@ -93,11 +99,6 @@ function Assign-LicenseToUser {
     })
     removeLicenses = @()
   } | ConvertTo-Json -Depth 10
-
-  if ($DryRun) {
-    Write-BootstrapEvent -Message "license.user.wouldAssign" -Status "success" -Step "licensing" -Details @{userPrincipalName=$upn; sku=$SkuPattern}
-    return
-  }
 
   Invoke-BootstrapCommand -Name "assign-license-user-$upn" -Module "graph" -Step "licensing" -Action {
     Invoke-MgGraphRequest -Method POST -Uri "https://graph.microsoft.com/v1.0/users/$($user.Id)/assignLicense" -Body $payload
@@ -135,6 +136,11 @@ function Get-MailboxSeedAliases {
 function Assign-MailboxSeedLicenses {
   if ([string]::IsNullOrWhiteSpace($cfg.licenses.mailboxSeed)) {
     Write-BootstrapEvent -Message "license.mailboxSeed.skip" -Status "success" -Step "licensing" -Details @{reason="not-configured"}
+    return
+  }
+
+  if ($DryRun) {
+    Write-BootstrapEvent -Message "license.mailboxSeed.wouldAssign" -Status "success" -Step "licensing" -Details @{sku=$cfg.licenses.mailboxSeed}
     return
   }
 

@@ -111,6 +111,7 @@ class GraphClient:
         self.dry_run = dry_run
         self.tenant_id = tenant_id
         self.session = requests.Session()
+        self.session.auth = lambda request: request  # without this, requests puts a .netrc login over the token
         if self.dry_run:
             return
         self.session.headers.update(

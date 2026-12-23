@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..collection_gaps import SECTION_GAP_REASON_TEXT, SECTION_SCOPED
 from .base import Collector, CollectorResult
 
 # Why every operation of this collector is skipped: the CLI for Microsoft 365 is no longer used for live collection
@@ -43,6 +44,9 @@ class ExchangeCollector(Collector):
                 "reason": REASON_M365_CLI_NOT_USED,
                 "operation": name,
                 "category": category,
+                # The section says itself that it was not read, so its empty list is never taken as an answer.
+                "error": SECTION_GAP_REASON_TEXT[REASON_M365_CLI_NOT_USED],
+                "error_class": REASON_M365_CLI_NOT_USED,
             }
             coverage.append(
                 {
@@ -54,6 +58,7 @@ class ExchangeCollector(Collector):
                     "source": "command",
                     "status": "skipped",
                     "reason": REASON_M365_CLI_NOT_USED,
+                    SECTION_SCOPED: True,
                     "item_count": 0,
                     "duration_ms": 0.0,
                     "error_class": None,

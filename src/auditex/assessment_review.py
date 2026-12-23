@@ -23,6 +23,8 @@ from .external_assessments import ids_are_exact, validate_assessment
 SCHEMA_VERSION = "2026-10-18"
 _LEGACY_ESCAPE = re.compile(r"<U\+[0-9A-Fa-f]{4,6}>")
 _DECISIVE_STATUSES = {"pass", "fail"}
+# Every control a check names repeats that check's resources in the result, so a small file could grow without a bound.
+_MAX_REPEATED_RESOURCE_IDS = 200_000
 _CAVEATS = [
     "Agreement is a comparison of reported outcomes, not independent validation or a gold label.",
     "Only exact control identifiers are joined; labels, aliases and benchmark versions are not inferred.",
@@ -284,6 +286,13 @@ def compare_external_assessments(
     tenant_id = next(iter(tenant_ids))
     if expected_tenant_id is not None and tenant_id != _tenant_key(expected_tenant_id):
         raise ValueError("Assessment tenant ID does not match expected_tenant_id")
+
+    for assessment in assessments:
+        repeated = sum(len(check["control_ids"]) * len(check["resource_ids"]) for check in assessment["checks"])
+        if repeated > _MAX_REPEATED_RESOURCE_IDS:
+            raise ValueError(
+                f"{assessment['source']} names too many resources to compare: {repeated:,} across its controls, "
+                f"at most {_MAX_REPEATED_RESOURCE_IDS:,}")
 
     by_control: dict[str, dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
     coverage_gaps: list[dict[str, Any]] = []

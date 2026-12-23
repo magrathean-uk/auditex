@@ -22,6 +22,7 @@ from .auth import (
     GMAIL_SETTINGS_SCOPES,
     INBOUND_SSO_SCOPE,
     POLICIES_SCOPE,
+    token_request,
     user_delegated_credentials,
 )
 from .customer_id import learn_response_customer_ids, withhold_request_customer_ids
@@ -474,10 +475,7 @@ def is_token_refusal(error: str | None) -> bool:
     return any(marker in text for marker in _TOKEN_REFUSAL_MARKERS) or bool(_TOKEN_ACCESS_DENIED.match(text))
 
 
-def _token_request() -> Any:
-    from google.auth.transport.requests import Request
-
-    return Request()
+_token_request = token_request
 
 
 # Waits before each retry of a rate-limited (429) or transient (5xx, dropped connection) read; then the error stands.

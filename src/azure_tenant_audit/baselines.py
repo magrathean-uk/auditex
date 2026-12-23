@@ -196,6 +196,14 @@ _RULE_VERDICT_CONTROLS = {
     "consent_policy.user_consent_limited": (CONTROL_USER_CONSENT,),
     "consent_policy.user_consent_unverified": (CONTROL_USER_CONSENT,),
 }
+# The narrower verdicts of a control's record that a rule judges beside the main one.
+_RULE_VERDICT_FIELDS = {
+    "ca.admin_phishing_resistant_mfa_not_enforced": (
+        "phishing_resistant_verdict",
+        "phishing_resistant_role_catalog_verdict",
+    ),
+    "ca.admin_mfa_role_set_incomplete": ("role_catalog_verdict",),
+}
 # Rules that read the effective administrator set (``normalized/effective_admin_set.json``). Each is
 # evaluated only when the set is ``complete``: a role-assignment, PIM-schedule or group-membership read
 # that was blocked, truncated or not run can hide an administrator, so a clean result is not a pass.
@@ -725,7 +733,48 @@ def _verdict_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str
             return f"verdict_not_collected:{control}"
         if str(record.get("verdict") or "unknown") == "unknown":
             return f"verdict_unknown:{control}"
+        if any(record.get(field) == "unknown" for field in _RULE_VERDICT_FIELDS.get(rule_id, ())):
+            return f"verdict_unknown:{control}"
     return None
+
+
+_GLOBAL_ADMIN_COUNT_RULES = frozenset({"identity.global_admin_singleton", "identity.global_admin_sprawl"})
+
+
+def global_admin_group_without_members(snapshot: Mapping[str, Any]) -> bool:
+    """Whether a group with no standing members holds Global Administrator.
+
+    Its members may all be eligible through PIM for Groups, which the run does not collect, so the number of Global
+    Administrators is not known.
+    """
+    return any(
+        row.get("kind") == "effective_admin"
+        and row.get("principal_type") == "group"
+        and row.get("global_administrator")
+        and not row.get("expanded_member_count")
+        for row in _records(snapshot, _ADMIN_SET_SECTION)
+    )
+
+
+@lru_cache(maxsize=1)
+def _global_admin_minimum() -> int:
+    """The smallest Global Administrator count any framework asks for (``_rule_thresholds`` in the control mappings)."""
+    payload = _read_json(_CONTROL_MAPPINGS_PATH)
+    table = payload.get("_rule_thresholds") if isinstance(payload, Mapping) else None
+    bounds = table.get("global_administrator_count") if isinstance(table, Mapping) else None
+    return min((int(row.get("minimum") or 0) for row in bounds or [] if isinstance(row, Mapping)), default=0)
+
+
+def _enough_global_admins_only_if_enabled(snapshot: Mapping[str, Any]) -> bool:
+    """Whether the minimum is reached only by counting administrators whose account state the run does not know."""
+    states = {
+        str(row.get("principal_id") or "").lower(): row.get("enabled")
+        for row in _records(snapshot, _ADMIN_SET_SECTION)
+        if row.get("kind") == "effective_admin" and row.get("counted") and row.get("global_administrator")
+    }
+    enabled = sum(1 for state in states.values() if state is True)
+    usable = sum(1 for state in states.values() if state is not False)
+    return enabled < _global_admin_minimum() <= usable
 
 
 def _admin_set_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
@@ -737,6 +786,10 @@ def _admin_set_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> s
         return "admin_set_not_collected"
     if summary.get("state") != _ADMIN_SET_COMPLETE:
         return f"admin_set_unknown:{','.join(str(item) for item in summary.get('reasons') or ['unspecified'])}"
+    if rule_id in _GLOBAL_ADMIN_COUNT_RULES and global_admin_group_without_members(snapshot):
+        return "admin_set_unknown:group_eligible_members_not_collected"
+    if rule_id == "identity.global_admin_singleton" and _enough_global_admins_only_if_enabled(snapshot):
+        return "admin_set_unknown:global_admin_account_state_unknown"
     if rule_id == _ADMIN_LICENCE_RULE and summary.get("licence_state") != "known":
         return f"licence_data_unavailable:{','.join(str(item) for item in summary.get('licence_reasons') or ['unspecified'])}"
     return None
@@ -747,7 +800,8 @@ def _signin_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str 
 
     ``identity.stale_guest`` judges guests, ``identity.privileged_stale_account`` the administrators (and needs the
     administrator set), ``identity.stale_enabled_account`` every enabled member. Without sign-in data (the read needs
-    Microsoft Entra ID P1 or P2) the rules find nothing, which is not a pass.
+    Microsoft Entra ID P1 or P2) the rules find nothing, which is not a pass. Nor is an account with no successful
+    sign-in and no creation date, which Microsoft Graph leaves empty for some old accounts: it may be new or abandoned.
     """
     if snapshot is None:
         return "inputs_not_available"
@@ -762,7 +816,9 @@ def _signin_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str 
             if row.get("kind") == "effective_admin" and row.get("counted")
         }
     for user in _records(snapshot, "users"):
-        if user.get("enabled") is False or user.get("signin_data_available") is True:
+        if user.get("enabled") is False:
+            continue
+        if user.get("signin_data_available") is True and (user.get("last_successful_signin_at") or user.get("created_at")):
             continue
         is_guest = str(user.get("user_type") or "").strip().lower() == "guest"
         if rule_id == _STALE_GUEST_RULE:
@@ -1303,10 +1359,13 @@ def _platform_rules(
 
 
 def _findings_unevaluated_rules(findings: list[dict[str, Any]]) -> dict[str, str]:
-    """Rules an open ``google.evidence_unknown`` finding says Google returned no usable evidence for."""
+    """Rules a ``google.evidence_unknown`` finding says Google returned no usable evidence for.
+
+    A waiver accepts the gap; it does not supply the evidence, so the finding counts whatever its status.
+    """
     reasons: dict[str, str] = {}
     for finding in findings:
-        if finding.get("rule_id") != "google.evidence_unknown" or _finding_state(finding) != "open":
+        if finding.get("rule_id") != "google.evidence_unknown":
             continue
         returned = finding.get("returned_value")
         returned = returned if isinstance(returned, Mapping) else {}

@@ -16,6 +16,11 @@ def _python_executable(value: str | None = None) -> str:
     return value or sys.executable
 
 
+# ``-P`` keeps the working directory off the child's import path. That directory is also where run folders, imported
+# exports and customer packs are kept, so a folder or file there must never be imported as a module.
+_SAFE_PATH = "-P"
+
+
 def _add_option(command: list[str], flag: str, value: object | None) -> None:
     if value is None:
         return
@@ -80,7 +85,7 @@ def _certificate_options(spec: AuditRunCommandSpec | ProbeCommandSpec) -> list[s
 def build_audit_run_command(spec: AuditRunCommandSpec) -> list[str]:
     if spec.plane not in SUPPORTED_PLANES:
         raise ValueError(f"Unsupported plane '{spec.plane}'. Supported planes: {', '.join(SUPPORTED_PLANES)}")
-    command = [_python_executable(spec.python_executable), "-m", "azure_tenant_audit", "--tenant-name", spec.tenant_name, "--out", spec.out_dir]
+    command = [_python_executable(spec.python_executable), _SAFE_PATH, "-m", "azure_tenant_audit", "--tenant-name", spec.tenant_name, "--out", spec.out_dir]
     _add_option(command, "--tenant-id", spec.tenant_id)
     _add_option(command, "--auditor-profile", spec.auditor_profile)
     _add_option(command, "--plane", spec.plane)
@@ -127,6 +132,7 @@ def build_google_run_command(spec: GoogleRunCommandSpec) -> list[str]:
         raise ValueError(f"Unsupported Google auth '{spec.auth}'. Supported auth modes: {', '.join(SUPPORTED_GOOGLE_AUTH)}")
     command = [
         _python_executable(spec.python_executable),
+        _SAFE_PATH,
         "-m",
         "auditex",
         "google",
@@ -184,7 +190,7 @@ def build_probe_command(spec: ProbeCommandSpec) -> list[str]:
         raise ValueError(f"Unsupported probe mode '{spec.mode}'. Supported modes: {', '.join(SUPPORTED_PROBE_MODES)}")
     if spec.mode == "response" and not response_enabled():
         raise ValueError(response_disabled_message())
-    command = [_python_executable(spec.python_executable), "-m", "auditex", "probe", "live", "--tenant-name", spec.tenant_name, "--out", spec.out_dir]
+    command = [_python_executable(spec.python_executable), _SAFE_PATH, "-m", "auditex", "probe", "live", "--tenant-name", spec.tenant_name, "--out", spec.out_dir]
     _add_option(command, "--tenant-id", spec.tenant_id)
     command.extend(["--auditor-profile", spec.auditor_profile, "--mode", spec.mode, "--surface", spec.surface])
     _add_option(command, "--since", spec.since)
@@ -227,6 +233,7 @@ def build_response_command(spec: ResponseCommandSpec, *, supported_actions: Iter
         raise ValueError(f"Unsupported response action '{spec.action}'. Supported actions: {', '.join(sorted(supported))}")
     command = [
         _python_executable(spec.python_executable),
+        _SAFE_PATH,
         "-m",
         "auditex",
         "response",

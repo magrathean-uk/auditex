@@ -23,6 +23,7 @@ from .base import (
     CollectorResult,
     _classify_graph_error,
     _validated_collection,
+    section_failure,
 )
 
 SYNC_READ = "partnerIdentitySynchronization"
@@ -59,6 +60,7 @@ class CrossTenantAccessCollector(Collector):
             self._log(log_event, "crossTenantAccessPolicy", root_status, 1 if root else 0)
         if root:
             payload["crossTenantAccessPolicy"] = {"value": [root]}
+        payload["crossTenantAccessPolicy"].update(section_failure(root_status))
 
         default_raw, default_status = self._fetch_json(client, "/policies/crossTenantAccessPolicy/default")
         coverage.append(self._coverage_row("default", "/policies/crossTenantAccessPolicy/default", default_status, 1 if default_raw else 0))
@@ -66,13 +68,14 @@ class CrossTenantAccessCollector(Collector):
             self._log(log_event, "default", default_status, 1 if default_raw else 0)
         if default_raw:
             payload["defaultPolicy"] = {"value": [_normalize_default_policy(default_raw)]}
+        payload["defaultPolicy"].update(section_failure(default_status))
 
         partners_raw, partners_status = self._fetch_partners(client)
         coverage.append(self._coverage_row("partners", _PARTNERS_ENDPOINT, partners_status, len(partners_raw)))
         if log_event:
             self._log(log_event, "partners", partners_status, len(partners_raw))
         partners_normalized = [_normalize_partner_configuration(item) for item in partners_raw]
-        payload["partnerConfigurations"] = {"value": partners_normalized}
+        payload["partnerConfigurations"] = {"value": partners_normalized, **section_failure(partners_status)}
 
         start = time.perf_counter()
         sync = _collect_partner_sync(partners_raw, payload["partnerConfigurations"], partners_status["status"])

@@ -5,8 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin
 
-import requests
-
+from .graph import token_only_session
 from .power_platform import same_origin
 
 POWERBI_ROOT = "https://api.powerbi.com"
@@ -30,7 +29,7 @@ def power_bi_client_from(context: dict[str, Any]) -> PowerBIClient | None:
 @dataclass
 class PowerBIClient:
     token: str | None = field(default=None, repr=False)
-    session: Any = field(default_factory=requests.Session, repr=False)
+    session: Any = field(default_factory=token_only_session, repr=False)
     timeout: float = 15.0
     root: str = POWERBI_ROOT
     last_status: int | None = field(default=None, init=False)

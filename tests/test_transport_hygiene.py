@@ -349,7 +349,11 @@ def test_the_exchange_module_install_does_not_change_the_psgallery_trust_policy(
     """The ExchangeOnlineManagement install lives only in the bootstrap script (the guided Python installer went with
     the product auth module, DEC-107); it installs for the current user and never trusts PSGallery."""
     script = (Path(__file__).resolve().parents[1] / "scripts" / "bootstrap-local-tools.sh").read_text(encoding="utf-8")
-    assert "Install-Module ExchangeOnlineManagement -Scope CurrentUser" in script
+    installs = [line for line in script.splitlines() if "Install-Module ExchangeOnlineManagement" in line]
+    assert installs and all("-Scope CurrentUser" in line for line in installs)
+    # A fixed version from the named gallery, and no -Force: that would skip PowerShell's untrusted-gallery question.
+    assert all("-Repository PSGallery" in line and "-RequiredVersion " in line for line in installs)
+    assert not [line for line in installs if "-Force" in line]
     assert "Set-PSRepository" not in script
     assert not [path for path in (Path(__file__).resolve().parents[1] / "src").rglob("*.py")
                 if "Install-Module" in path.read_text(encoding="utf-8")]

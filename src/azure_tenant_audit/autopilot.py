@@ -231,6 +231,28 @@ def _open_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [item for item in _rows(findings) if str(item.get("status") or "open") == "open"]
 
 
+# Rules that record what the run could not read or establish. They say nothing about the tenant's weaknesses.
+_EVIDENCE_GAP_RULES = frozenset(
+    {
+        "coverage.gap",
+        "ca.break_glass_exclusion_unverified",
+        "ca.enforcement_unverified",
+        "consent_policy.user_consent_unverified",
+        "identity.admin_set_unverified",
+    }
+)
+
+
+def _is_evidence_gap(finding: Mapping[str, Any]) -> bool:
+    rule_id = str(finding.get("rule_id") or "")
+    return rule_id.startswith("collector.issue.") or rule_id in _EVIDENCE_GAP_RULES
+
+
+def _open_weaknesses(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Open findings about the tenant, without those that only record an evidence gap."""
+    return [item for item in _open_findings(findings) if not _is_evidence_gap(item)]
+
+
 def _severity_points(finding: Mapping[str, Any]) -> int:
     return _SEVERITY_POINTS.get(str(finding.get("severity") or "info").lower(), 1)
 
@@ -330,7 +352,7 @@ def _classify_attack_stage(finding: Mapping[str, Any]) -> str | None:
 def build_attack_paths(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     stage_order = ("identity", "app_access", "mail_exfiltration", "data_exposure", "phishing_resilience")
     by_stage: dict[str, list[dict[str, Any]]] = {stage: [] for stage in stage_order}
-    for finding in _open_findings(findings):
+    for finding in _open_weaknesses(findings):
         stage = _classify_attack_stage(finding)
         if stage:
             by_stage[stage].append(finding)
@@ -369,7 +391,7 @@ def build_attack_paths(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def build_control_simulator(findings: list[dict[str, Any]]) -> dict[str, Any]:
-    open_rows = sorted(_open_findings(findings), key=_severity_points, reverse=True)
+    open_rows = sorted(_open_weaknesses(findings), key=_severity_points, reverse=True)
     current_score = sum(_severity_points(item) for item in open_rows)
     actions: list[dict[str, Any]] = []
     running_score = current_score

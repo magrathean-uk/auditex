@@ -25,7 +25,7 @@ def test_team_body_targets_group_binding_flow():
     assert body == {}
 
 
-def test_ca_policy_normalizer_removes_empty_controls_and_placeholders():
+def test_ca_policy_normalizer_removes_empty_controls_but_never_an_exclusion():
     workload = load_module(ROOT / "scripts" / "seed-workload-az.py")
 
     payload = {
@@ -44,7 +44,7 @@ def test_ca_policy_normalizer_removes_empty_controls_and_placeholders():
     normalized = workload._normalize_ca_policy(payload)
 
     assert "sessionControls" not in normalized
-    assert "excludeGroups" not in normalized["conditions"]["users"]
+    assert normalized["conditions"]["users"]["excludeGroups"] == [""]
     assert normalized["state"] == "enabledForReportingButNotEnforced"
     assert normalized["conditions"]["users"]["includeUsers"] == ["All"]
 

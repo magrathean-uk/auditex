@@ -395,11 +395,13 @@ key before any send, and the run folder is checked unchanged before anything is 
 
 | Sink | Settings | Calls |
 | --- | --- | --- |
-| `teams`, `slack` | `AUDITEX_TEAMS_WEBHOOK_URL`, `AUDITEX_SLACK_WEBHOOK_URL` (a credential) | One POST to the webhook URL: a text summary and the redacted payload. The scheme is not checked; use the `https://` URL the service issues. |
+| `teams`, `slack` | `AUDITEX_TEAMS_WEBHOOK_URL`, `AUDITEX_SLACK_WEBHOOK_URL` (a credential) | One POST to the webhook URL: a text summary and the redacted payload. The URL must be `https://`. |
 | `smtp` | `AUDITEX_SMTP_HOST` and `AUDITEX_SMTP_TO` (required), `AUDITEX_SMTP_FROM` (default `auditex@localhost`), `AUDITEX_SMTP_PORT` (default 25), `AUDITEX_SMTP_USER` and `AUDITEX_SMTP_PASSWORD` (login only when both are set), `AUDITEX_SMTP_ALLOW_SELF_SIGNED` | One SMTP session with STARTTLS: a text summary and the whole payload JSON. A server that does not offer STARTTLS is refused; nothing is sent in plain text. |
 | `jira` | `AUDITEX_JIRA_BASE_URL`, `AUDITEX_JIRA_PROJECT_KEY`, `AUDITEX_JIRA_EMAIL`, `AUDITEX_JIRA_API_TOKEN` (required), `AUDITEX_JIRA_ISSUE_TYPE` (default `Task`) | `GET <base>/rest/api/3/search/jql` for an issue in the project with the run's `auditex-fp-<fingerprint>` label; when none is found, `POST <base>/rest/api/3/issue` with a summary, the labels `auditex` and the fingerprint label, and a description holding a text summary and the whole payload JSON. Basic authentication with the e-mail and API token. |
 | `github` | `AUDITEX_GITHUB_TOKEN` and `AUDITEX_GITHUB_REPO` (required), `AUDITEX_GITHUB_API_ROOT` (default `https://api.github.com`), `AUDITEX_GITHUB_LABELS` (default `auditex`, comma-separated) | `GET <api>/search/issues` for an open issue whose title carries `fp:<fingerprint>`; when one is found, `POST <api>/repos/<repo>/issues/<number>/comments`, otherwise `POST <api>/repos/<repo>/issues` with a title, the labels and a body holding a text summary and the whole payload JSON. Bearer token. |
 
+- Every webhook, Jira and GitHub address must be `https://` and hold no login; the sink is `blocked` and nothing is sent otherwise. A
+  redirect is not followed and counts as a failed send, and a login in `.netrc` is never used.
 - SMTP verifies the server certificate and host name against the system CA store. `AUDITEX_SMTP_ALLOW_SELF_SIGNED=1`
   turns both TLS checks off, for a lab relay with a private CA only; the send result then says
   `tls_verification_relaxed: true`.
@@ -775,6 +777,11 @@ changed cannot establish complete setting-event coverage.
 Compare, drift and shareable SARIF and OSCAL deduplication use the recorded Workspace domain. Older bundles
 retain their original contract and can be compared with current bundles using the same domain. Compare and
 drift mask the legacy customer ID in the result.
+
+The ID of a Drive file opens the file when its link is shared, so the shareable, customer-pack and explainer profiles
+replace the ID of every file in the run's Drive evidence wherever it is quoted (finding IDs, affected objects, record
+keys, text) and withhold its link. IDs that appear only in audit events, and the IDs of shared drives, are not masked
+yet. The names of inbox rules are text that a user typed: they are kept, and never taken for the names of people.
 
 DNS record text is public data the operator queried. The local report shows what normalisation kept: the full
 Google Workspace SPF, DMARC and DKIM TXT text, DMARC query names and the Microsoft 365 flat fields (DMARC `rua`
@@ -1159,6 +1166,13 @@ credential dumps, or customer signing keys. Keep them in `.secrets/` or another
 local Git-excluded path. Do not place those paths in repository defaults.
 
 No command or MCP tool accepts a bearer token: Microsoft 365 tokens are minted in memory from the reader app's certificate.
+
+An OAuth cache is bound to its OAuth client only, so two customers signed in with one client and one cache file share a
+sign-in. With `--domain` a run that holds `admin.directory.domain.readonly` reads the Workspace's domains before anything
+else and stops with `workspace_domain_mismatch` when the domain is not among them. An OAuth sign-in asks for that scope
+only when a selected collector requires it (`google_directory`, `google_dns_posture`). `auth-context.json` records the
+result as `workspace_identity`: `matched`, `unverified` (the list was not read in full) or `not_requested` (no
+`--domain`); an OAuth run warns in both other cases. A cache that holds another OAuth client's sign-in is neither used nor replaced.
 
 The Google OAuth token cache is written owner-only (0600); a folder Auditex creates for it is 0700, and an existing
 folder keeps its mode. The cache is replaced in one step: the new copy is written to a file beside it, which then takes

@@ -34,7 +34,7 @@ from ..adapters.read_guard import (
     sharepoint_admin_host,
 )
 from ..collection_gaps import SECTION_SCOPED
-from ..graph import GraphError
+from ..graph import GraphError, token_only_session
 from ..versioning import package_user_agent
 from .base import (
     Collector,
@@ -339,7 +339,7 @@ class SharePointAdminCollector(Collector):
     # The Graph scope is the read-only root site read that names the SharePoint host. The SharePoint permission
     # (Sites.FullControl.All, app-only) is on the SharePoint resource, not Microsoft Graph.
     required_permissions: list[str] = [ROOT_SITE_SCOPE]
-    session_factory: Callable[[], Any] = requests.Session
+    session_factory: Callable[[], Any] = staticmethod(token_only_session)
 
     def _token_plan(self, client: Any) -> tuple[str | None, str | None]:
         """("app", None) when the client has the certificate, else (None, skip reason); decided before any call."""

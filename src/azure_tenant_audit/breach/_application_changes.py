@@ -34,7 +34,11 @@ def audited_changes(
     field: str,
     project: Callable[[Any], dict[str, Any]],
 ) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], str | None]:
-    """Return readable changes and the rule's coverage gap. An unreadable target does not attest to a change."""
+    """Return readable changes and the rule's coverage gap. An unreadable target does not attest to a change.
+
+    A change that was read inside the covered part of the window is returned with the gap: a short, cut or partly
+    failed read does not undo what it did return.
+    """
     section = snapshot.get(SECTION)
     rows = section.get("records") if isinstance(section, dict) else None
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
@@ -53,12 +57,13 @@ def audited_changes(
     as_of = now or end
     duration = timedelta(days=window_days)
     start = as_of - duration
+    gap = None
     # The shared clock tolerance permits skew, but a read of a shorter interval cannot cover the window.
     if min(end, as_of) - covered < duration or not audit_span_contains(covered, end, rule_start=start, rule_end=as_of):
         days = max((min(end, as_of) - max(start, covered)).days, 0)
-        return [], f"audit_span_short:{days}"
-    if not audit_streams_complete(window, activities, ignore_case=True):
-        return [], "collector_partial"
+        gap = f"audit_span_short:{days}"
+    elif not audit_streams_complete(window, activities, ignore_case=True):
+        gap = "collector_partial"
 
     unreadable = _might_have_malformed_rows(window, activities)
     changes = []
@@ -89,4 +94,4 @@ def audited_changes(
                 unreadable = True
             else:
                 changes.append((row, projected))
-    return changes, "unparsable" if unreadable else None
+    return changes, gap or ("unparsable" if unreadable else None)

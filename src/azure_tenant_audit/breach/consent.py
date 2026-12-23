@@ -134,6 +134,11 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     return {}
 
 
+@register_coverage
+def coverage(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> tuple[dict[str, str], dict[str, str]]:
+    return gaps(snapshot), {}
+
+
 @register
 def unverified_app_high_scope_consent(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
     """A delegated grant of a high-risk scope to a third-party client with no verified publisher."""

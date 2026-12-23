@@ -128,12 +128,15 @@ def post_finalization_outputs(run_dir: str | Path) -> list[str]:
 
 
 def _read_by_consumers(relative: str) -> bool:
-    return "/" not in relative or relative.startswith(_CONSUMED_DIRECTORIES)
+    """Whether a consumer may open ``relative``. The folder name matches whatever its case or Unicode form: on a
+    case-insensitive volume ``Normalized/extra.json`` is opened as ``normalized/extra.json``."""
+    directory, separator, _ = relative.partition("/")
+    return not separator or f"{unicodedata.normalize('NFKC', directory).casefold()}/" in _CONSUMED_DIRECTORIES
 
 
 def is_evidence_sidecar(relative: str) -> bool:
-    """Whether ``relative`` is a SQLite sidecar of the evidence index."""
-    return relative in EVIDENCE_DB_SIDECARS
+    """Whether ``relative`` is a SQLite sidecar of the evidence index, whatever its case or Unicode form."""
+    return unicodedata.normalize("NFKC", relative).casefold() in EVIDENCE_DB_SIDECARS
 
 
 def _is_alias_of(root: Path, directory: str, name: str, canonical: str) -> bool:

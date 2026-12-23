@@ -477,24 +477,30 @@ def summary_gap_count(summary: Any) -> int | None:
 def _step_remediation(
     console: _Console, sample_path: Path, out_dir: Path, findings: list[dict[str, Any]], risk: dict[str, Any], as_of: datetime | None,
     risk_summary: dict[str, Any] | None = None,
-) -> None:
+) -> bool:
+    """Re-audit the fixed tenant and show the change; False when the re-audit failed."""
     remediated_path = sample_path.with_name(REMEDIATED_SAMPLE.name)
     if sample_path.name != DEMO_SAMPLE.name or not remediated_path.is_file():
-        return
+        return True
     console.heading("Fix the worst issues, re-audit, and prove the change")
     remediated = _load_json(remediated_path)
     for change in (remediated.get("_fixture_provenance") or {}).get("remediations") or []:
         console.wrapped(f"• {change}", hang=4)
     if run_offline(remediated_path, out_dir / "runs", DEMO_TENANT_NAME, "after-fixes", plane="full", as_of=as_of) != 0:
         console.line(console.style("  Re-audit failed (no before/after comparison was made).", "31"))
-        return
+        return False
+    before_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-{DEMO_RUN_NAME}"
     after_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-after-fixes"
     after = _load_json(after_dir / "findings" / "findings.json")
     after_summary = _load_json(after_dir / "reports" / "report-pack.json").get("summary") or {}
     after_risk = after_summary.get("risk") or {}
     before_ids = {item.get("id") for item in findings}
     after_ids = {item.get("id") for item in after}
-    resolved = [item for item in findings if item.get("id") not in after_ids]
+    # The comparison's own answer, as the explorer shows it: a finding the re-audit could not judge is not resolved.
+    from .compare import build_finding_delta
+
+    delta = build_finding_delta({"path": str(before_dir)}, {"path": str(after_dir)})
+    resolved = delta["resolved"]
     by_severity: dict[str, int] = {}
     for item in resolved:
         by_severity[str(item.get("severity"))] = by_severity.get(str(item.get("severity")), 0) + 1
@@ -505,7 +511,7 @@ def _step_remediation(
     )
     console.wrapped(
         f"Findings: {len(findings)} → {len(after)}   resolved {len(resolved)}{f' ({by_text})' if by_text else ''}"
-        f"   new {len(after_ids - before_ids)}", hang=4)
+        f"   not reassessed {len(delta['not_reassessed'])}   new {len(after_ids - before_ids)}", hang=4)
     console.wrapped(f"Risk: {risk.get('grade')} {risk.get('score')}/100  →  {after_risk.get('grade')} {after_risk.get('score')}/100", hang=4)
     # A finding that is gone from the re-audit is only "resolved" when that run assessed the same ground.
     before_gaps = summary_gap_count(risk_summary)
@@ -519,12 +525,13 @@ def _step_remediation(
             "missing may be unassessed rather than fixed.", code="33", hang=4)
     else:
         console.wrapped("Coverage: no gaps recorded in either run.", code="2", hang=4)
-    before_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-{DEMO_RUN_NAME}"
     console.wrapped(f"Full diff: auditex compare --format md --run-dir {before_dir} --run-dir {after_dir}", code="2", hang=6)
     console.pause()
+    return True
 
 
-def _step_handoff(console: _Console, run_dir: Path, out_dir: Path) -> None:
+def _step_handoff(console: _Console, run_dir: Path, out_dir: Path) -> bool:
+    """Write, verify, edit and restore a customer pack; False when any verification gave an unexpected answer."""
     from .reporting import verify_enterprise_handoff_pack, write_enterprise_handoff_pack
 
     console.heading("Hand over a checksum-verified customer pack")
@@ -535,6 +542,7 @@ def _step_handoff(console: _Console, run_dir: Path, out_dir: Path) -> None:
     console.field("Pack written:", str(pack_dir))
     console.line(f"  Files checked: {checked if checked is not None else 'count not recorded'}")
     console.line(f"  verify-pack:  {_verdict(console, verified)}")
+    succeeded = verified.get("valid") is True
     target = pack_dir / "handoff.md"
     if target.is_file():
         from azure_tenant_audit.guarded_io import read_guarded_bytes
@@ -548,13 +556,16 @@ def _step_handoff(console: _Console, run_dir: Path, out_dir: Path) -> None:
         note = f" ({', '.join(codes)})" if codes else ""
         if not expected:
             note += " - unexpected: the edit was not caught"
+            succeeded = False
         console.wrapped(f"Edit one line of handoff.md, verify again: {_verdict(console, tampered)}{note}", hang=4)
         write_private_bytes(target, original)
         restored = verify_enterprise_handoff_pack(str(pack_dir))
+        succeeded = succeeded and restored.get("valid") is True
         console.wrapped(
             f"Restore the file, verify again: {_verdict(console, restored)}"
             f"{'' if restored.get('valid') is True else ' - unexpected: the restored pack should verify'}", hang=4)
     console.pause()
+    return succeeded
 
 
 def _step_explorer(console: _Console, run_dir: Path, out_dir: Path) -> None:
@@ -627,9 +638,10 @@ def run_demo(options: DemoOptions) -> int:
     _step_evidence(console, run_dir, report_pack, findings)
     _step_attack_path(console, report_pack)
     _step_detection_and_baselines(console, report_pack)
-    _step_remediation(console, sample_path, out_dir, findings, (report_pack.get("summary") or {}).get("risk") or {}, as_of,
-                      report_pack.get("summary") or {})
-    _step_handoff(console, run_dir, out_dir)
+    remediated = _step_remediation(
+        console, sample_path, out_dir, findings, (report_pack.get("summary") or {}).get("risk") or {}, as_of,
+        report_pack.get("summary") or {})
+    handed_over = _step_handoff(console, run_dir, out_dir)
     if options.html:
         _step_explorer(console, run_dir, out_dir)
 
@@ -640,7 +652,7 @@ def run_demo(options: DemoOptions) -> int:
     console.wrapped("auditex probe live --tenant-name CONTOSO --tenant-id <tenant> --client-id <app-id> "
                     "--certificate-path <private-key-file> --certificate-thumbprint <sha1-thumbprint>", hang=6)
     console.wrapped("(the reader app's grant: docs/guides/reader-app-permissions.md)")
-    return 0
+    return 0 if remediated and handed_over else 1
 
 
 def main(argv: list[str]) -> int:

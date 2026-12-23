@@ -212,7 +212,7 @@ EXPECTED = {
     "gws_dns": {"complete": True, "domains": [
         {"domain": D_COM, "alias": False, "resolver_error": False,
          "spf": {"records": ["v=spf1 include:example.invalid -all"]},
-         "dkim": {"selectors": {"google": ["v=DKIM1;"], "selector1": [], "selector2": []}},
+         "dkim": {"selectors": {"google": ["v=DKIM1; p=key"], "selector1": [], "selector2": []}},
          "dmarc": {"query_name": "_dmarc." + D_COM, "inherited": False, "records": [DMARC_OUT, "unrecognised"]}},
         {"domain": D_NET, "alias": True, "resolver_error": True, "spf": {"records": None},
          "dkim": {"selectors": {"google": None, "selector1": None, "selector2": None}},
