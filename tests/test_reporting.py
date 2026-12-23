@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 from pathlib import Path
 
+import pytest
+
 from auditex.exporters import list_exporters, run_exporter
 from auditex.reporting import load_section_registry, preview_report, render_report
+from azure_tenant_audit.output_redaction import ensure_pseudonym_key
 
 
 def _write_run(run_dir: Path) -> None:
@@ -681,7 +686,7 @@ def test_html_findings_register_keeps_whole_ids_status_words_evidence_and_source
         '<p class="row-title">No evidence row</p><p class="finding-ids"><code class="id">f-2</code> '
         '<code class="id">r.two</code></p></th>'
         '<td><span class="status status-neutral">low</span></td>'
-        '<td><span class="status status-success">resolved</span></td>'
+        '<td><span class="status status-neutral">resolved (no matching waiver)</span></td>'
         '<td class="num"><span class="unavailable">Not recorded</span></td></tr>'
         '<tr class="ref-row"><td class="ref-source" colspan="4">'
         '<span class="unavailable">No evidence reference recorded</span></td></tr></tbody>'
@@ -773,9 +778,11 @@ def test_html_report_names_the_bundle_file_for_each_raw_reference_section_instea
 
     assert ('<section><h2>Attack Paths</h2><p class="bundle-ref">In the run bundle: '
             '<code class="id">reports/report-pack.json</code> (<code class="id">attack_paths</code>)</p></section>') in page
-    assert ('<section><h2>Baseline Alignment</h2><p class="bundle-ref">In the run bundle: '
-            '<code class="id">reports/report-pack.json</code> (<code class="id">baseline_alignment</code>)</p></section>'
-            ) in page
+    # The baseline alignment shows its counts per framework; without recorded counts it shows none, never zeros.
+    baseline = page[page.index("<h2>Baseline Alignment</h2>"):].split("</section>", 1)[0]
+    assert baseline.count("not recorded in this bundle") == 4
+    assert baseline.endswith('<p class="bundle-ref">In the run bundle: <code class="id">reports/report-pack.json</code> '
+                             '(<code class="id">baseline_alignment</code>)</p>')
     assert ('<section><h2>API Calls</h2><p class="bundle-ref">In the run bundle: '
             '<code class="id">api-inventory.json</code></p></section>') in page
     assert ('<section><h2>Normalized Evidence</h2><p class="bundle-ref">In the run bundle: '
@@ -1356,3 +1363,143 @@ def test_priority_actions_keep_the_supplied_order_and_the_disclaimer_and_section
     assert REPORT_DISCLAIMER in md and REPORT_DISCLAIMER.replace("'", "&#x27;") in page or REPORT_DISCLAIMER in page
     for heading in ("Executive Summary", "Technical Appendix", "Reviewer Index"):
         assert f"## {heading}" in md and f"<h2>{heading}</h2>" in page
+
+
+def test_html_and_markdown_name_the_controls_that_were_not_assessed_with_their_reasons() -> None:
+    sections = {"baseline_alignment": {"frameworks": {"cisa_scuba": {
+        "version": "v1", "status_counts": {"fail": 1, "accepted_risk": 0, "pass": 0, "not_assessed": 2},
+        "controls": [
+            {"control_id": "MS.AAD.1.1v1", "status": "not_assessed", "rule_statuses": [
+                {"rule_id": "a", "status": "not_assessed", "reason": "collector_not_complete:conditional_access"}]},
+            {"control_id": "MS.AAD.3.1v1", "status": "not_assessed", "not_assessed_reasons": ["evidence_missing:x"]},
+            {"control_id": "MS.AAD.7.1v1", "status": "fail"},
+        ]}}}}
+
+    page = _render_html(sections)
+    for shown in ('data-label="not_assessed">2<', "collector_not_complete:conditional_access", "MS.AAD.1.1v1",
+                  "evidence_missing:x", "MS.AAD.3.1v1"):
+        assert shown in page
+    assert "MS.AAD.7.1v1" not in page
+
+    md = _render_markdown(sections)
+    assert "| cisa_scuba | collector_not_complete:conditional_access | MS.AAD.1.1v1 |" in md
+    assert "| cisa_scuba | evidence_missing:x | MS.AAD.3.1v1 |" in md
+
+
+def _set_findings(run_dir: Path, findings: list[dict]) -> None:
+    path = run_dir / "reports" / "report-pack.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["findings"] = findings
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+@pytest.mark.parametrize("profile", ["local", "shareable"])
+def test_a_lapsed_acceptance_reads_as_open_in_markdown_html_and_csv(tmp_path: Path, profile: str) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    ensure_pseudonym_key(run_dir)
+
+    def accepted(name: str, waiver: dict | None) -> dict:
+        return {"id": name, "rule_id": f"rule.{name}", "title": name, "severity": "high", "status": "accepted_risk",
+                **({"waiver": {"rule_id": f"rule.{name}", "owner": "o", "reason": "r", **waiver}} if waiver is not None else {})}
+
+    _set_findings(run_dir, [accepted("lapsed", {"expires_on": "2020-01-31"}), accepted("stands", {"expires_on": "2999-01-31"}),
+                            accepted("edited", None)])
+
+    texts = {fmt: preview_report(run_dir=str(run_dir), format_name=fmt, profile=profile)["content"] for fmt in ("md", "html", "csv")}
+
+    for fmt in ("md", "html"):
+        for shown in ("accepted_risk (waiver expired 2020-01-31)", "accepted_risk (waiver expires 2999-01-31)",
+                      "accepted_risk (no matching waiver)"):
+            assert shown in texts[fmt], (fmt, shown)
+    assert "- Accepted risk: 1 finding; 2 more are open again" in texts["md"]
+    rows = {row["title"]: row for row in csv.DictReader(io.StringIO(texts["csv"]))}
+    assert {name: (rows[name]["status"], rows[name]["disposition"], rows[name]["waiver_expires_on"])
+            for name in ("lapsed", "stands", "edited")} == {
+        "lapsed": ("accepted_risk", "open", "2020-01-31"),
+        "stands": ("accepted_risk", "accepted", "2999-01-31"),
+        "edited": ("accepted_risk", "open", ""),
+    }
+
+
+def test_every_format_says_that_the_run_fails_its_integrity_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from gate_support import offline_run
+
+    from auditex.cli import main
+
+    run_dir = offline_run(tmp_path)
+    sentence = "The run folder behind this report fails its integrity check: 1 artifact(s) changed"
+    formats = ("json", "md", "html", "csv", "sarif", "oscal")
+    for fmt in formats:
+        result = preview_report(run_dir=str(run_dir), format_name=fmt, profile="local")
+        assert result["integrity"]["status"] == "verified" and sentence not in result["content"], fmt
+
+    path = next(iter(sorted((run_dir / "normalized").glob("*.json"))))
+    path.write_text(path.read_text(encoding="utf-8")[:-5], encoding="utf-8")
+
+    for fmt in formats:
+        result = preview_report(run_dir=str(run_dir), format_name=fmt, profile="local")
+        assert result["integrity"]["status"] == "mismatch", fmt
+        assert f"normalized/{path.name}" in result["evidence_missing"], fmt
+        if fmt == "json":
+            assert json.loads(result["content"])["integrity"] == result["integrity"]
+        else:
+            assert sentence in result["content"], fmt
+    assert main(["report", "render", str(run_dir), "--format", "csv", "--output", str(tmp_path / "x.csv")]) == 0
+    printed = capsys.readouterr()
+    assert json.loads(printed.out)["integrity"]["status"] == "mismatch"
+    assert "warning: the run folder fails its integrity check: 1 artifact(s) changed" in printed.err
+
+
+def test_a_policy_assessment_that_cannot_be_used_is_named_and_an_absent_one_is_not(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    notice = "The policy assessment of this run (model_assessment.json) could not be used"
+
+    def report(fmt: str, **kwargs: object) -> dict:
+        return preview_report(run_dir=str(run_dir), format_name=fmt, profile="local", **kwargs)
+
+    assert notice not in report("md")["content"] and "policy_assessment_unusable" not in report("json")["content"]
+
+    (run_dir / "model_assessment.json").write_text('{"run_id": "run-1", "policies": []}', encoding="utf-8")
+
+    for fmt in ("md", "html"):
+        result = report(fmt)
+        assert notice in result["content"] and "model_assessment.json" in result["evidence_missing"], fmt
+    assert json.loads(report("json")["content"])["policy_assessment_unusable"] is True
+    assert notice in report("csv")["content"]
+    assert notice not in report("md", exclude_sections=["policy_explanations"])["content"]
+
+
+def test_the_permission_ledger_gives_a_plain_total_only_when_every_collector_was_checked(tmp_path: Path) -> None:
+    from auditex.reporting import permissions_ledger, render_permissions_ledger_markdown
+
+    def ledger(*rows: dict) -> tuple[dict, str]:
+        run_dir = tmp_path / "run"
+        run_dir.mkdir(exist_ok=True)
+        (run_dir / "run-manifest.json").write_text('{"platform": "google_workspace"}', encoding="utf-8")
+        (run_dir / "audit-plan.json").write_text('{"evidence_gates": []}', encoding="utf-8")
+        (run_dir / "api-inventory.json").write_text(json.dumps({"declared_collectors": [
+            {"required_permissions": ["scope.a"], "observed_permissions": [], "missing_permissions": [], **row}
+            for row in rows]}), encoding="utf-8")
+        payload = permissions_ledger(run_dir)
+        return payload, render_permissions_ledger_markdown(payload)
+
+    proven = {"collector": "google_users", "status": "supported_exact_scope"}
+    _, text = ledger(proven)
+    assert "- Missing permissions: 0\n" in text and "| scope.a | not recorded | none |" in text
+
+    replayed = {"collector": "google_drive", "status": "offline_sample"}
+    throttled = {"collector": "google_groups", "status": "partial", "reason": "runtime_endpoint_block"}
+    refused = {"collector": "google_gmail", "status": "blocked_by_scope", "missing_permissions": ["scope.a"]}
+    payload, text = ledger(proven, replayed, throttled, refused)
+    assert "- Missing permissions: 1 known to be missing; not checked for 2 of 4 collectors (this is not zero missing)\n" in text
+    assert payload["counts"]["collectors_with_unchecked_permissions"] == 2
+
+
+def test_a_code_span_shows_its_text_as_typed() -> None:
+    from auditex.reporting import _markdown_code
+
+    assert _markdown_code("auditex report render <run-dir> --format md") == "`auditex report render <run-dir> --format md`"
+    assert _markdown_code("a `b` c") == "``a `b` c``"
+    assert _markdown_code("line\nbreak") == "`line<U+000A>break`"

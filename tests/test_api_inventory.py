@@ -312,3 +312,21 @@ def test_the_role_assignment_schedule_instance_read_is_a_declared_v1_get_without
     assert (call["method"], call["api_version"], call["access_mode"]) == ("GET", "v1.0", "read")
     assert call["content_reads"] is False and call["write_actions"] is False
     assert inventory["safety"]["read_only"] is True and inventory["safety"]["no_content_reads"] is True
+
+
+def test_the_readable_ledger_shows_the_sharepoint_admin_requests() -> None:
+    from auditex.reporting import render_api_call_inventory_markdown
+
+    text = render_api_call_inventory_markdown(_sharepoint_inventory([
+        _sharepoint_event(),
+        _sharepoint_event(path="/_api/SPO.Tenant/sites"),
+        {"event": "sharepoint_admin_rest.refused", "details": {
+            "method": "GET", "host": "{tenant}-admin.sharepoint.com", "path": "/_api/Web", "reason": "not_the_pinned_read"}},
+    ]))
+    host = "{tenant}-admin.sharepoint.com"
+
+    assert "- Observed SharePoint admin REST requests: 2\n" in text
+    assert text.count("- Refused calls: 1\n") == 2 and "Refused calls: 0" not in text
+    assert f"| GET | {host} | /_api/SPO.Tenant | 1 | 200: 1 |" in text
+    assert f"| sharepoint_admin_rest | GET https://{host}/_api/Web | not_the_pinned_read |" in text
+    assert f"| sharepoint_admin_rest | GET https://{host}/_api/SPO.Tenant/sites |" in text

@@ -556,7 +556,8 @@ def test_existing_report_writers_preserve_synthetic_identifiers(tmp_path, monkey
         captured["content"] = content
     monkeypatch.setattr(reporting, "write_private_text", private_write)
     monkeypatch.setattr(reporting, "preview_report", lambda **kwargs: {
-        "content": json.dumps(payload), "sections": ["explainer"], "evidence_missing": []})
+        "content": json.dumps(payload), "sections": ["explainer"], "evidence_missing": [],
+        "integrity": {"status": "verified", "summary": ""}})
     reporting.render_report(run_dir=str(tmp_path), format_name="json", profile="local")
     assert json.loads(captured["content"]) == payload
 
