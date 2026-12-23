@@ -98,11 +98,11 @@ _KNOWN_RULE_REASONS = frozenset(
     """.split()
 )
 # Engine reasons of the form ``code:detail``. Only two details are kept, and only when they hold what the engine
-# writes there: a count for ``registration_report_incomplete`` and the rule's own collectors for
-# ``collector_not_complete``. Every other detail is dropped and the code alone is kept.
+# writes there: a count for ``registration_report_incomplete`` and ``attack_routes_without_finding``, and the rule's own
+# collectors for ``collector_not_complete``. Every other detail is dropped and the code alone is kept.
 _PREFIXED_RULE_REASONS = frozenset(
     """
-    admin_set_unknown collector_not_complete evidence_not_returned licence_data_unavailable
+    admin_set_unknown attack_routes_without_finding collector_not_complete evidence_not_returned licence_data_unavailable
     registration_report_incomplete reported_by sharing_setting_not_read verdict_not_collected verdict_unknown
     """.split()
 )
@@ -268,7 +268,7 @@ def _reason_code(rule_id: str, reason: str) -> str:
     code, separator, detail = reason.partition(":")
     if not separator or code not in _PREFIXED_RULE_REASONS:
         return REASON_UNRECOGNISED
-    if code == "registration_report_incomplete" and detail.isascii() and detail.isdigit():
+    if code in {"registration_report_incomplete", "attack_routes_without_finding"} and detail.isascii() and detail.isdigit():
         return reason
     if code == "collector_not_complete" and detail and set(detail.split(",")) <= set(rule_evidence_collectors(rule_id)):
         return reason

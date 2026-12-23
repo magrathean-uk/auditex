@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from azure_tenant_audit.attack_graph import analyze_attack_graph, build_attack_graph
+from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
 from azure_tenant_audit.cli import run_offline
 from azure_tenant_audit.findings import build_findings, build_report_pack
 from azure_tenant_audit.normalize import build_normalized_snapshot
@@ -237,7 +238,7 @@ def test_depth_bound() -> None:
     assert all(path["hop_count"] <= 5 for path in analyze_attack_graph(snapshot)["paths"])
 
 
-def test_count_bound_keeps_highest_risk_paths() -> None:
+def _many_app_owners() -> dict[str, Any]:
     payloads = _payloads()
     owners = payloads["app_consent"]["servicePrincipalOwners"]["value"]
     assignments = payloads["app_consent"]["servicePrincipalAppRoleAssignments"]["value"][0]["assignments"]
@@ -248,10 +249,16 @@ def test_count_bound_keeps_highest_risk_paths() -> None:
         payloads["identity"]["servicePrincipals"]["value"].append({"id": sp_id, "displayName": f"Extra {index}", "appId": f"app-{index}"})
         owners.append({"servicePrincipalId": sp_id, "owners": [{"@odata.type": "#microsoft.graph.user", "id": user_id}]})
         assignments.append({"id": f"assign-{index}", "appRoleId": ROLE_MANAGEMENT_RW, "principalId": sp_id, "principalType": "ServicePrincipal", "resourceId": "sp-graph"})
+    return payloads
+
+
+def test_count_bound_keeps_highest_risk_paths() -> None:
+    payloads = _many_app_owners()
     analysis = analyze_attack_graph(_snapshot(payloads))
 
     assert len(analysis["paths"]) == 10
     assert analysis["summary"]["paths_found"] > 10
+    assert analysis["summary"]["routes_found"] == 17 and analysis["summary"]["path_count"] == 10
     scores = [path["risk_score"] for path in analysis["paths"]]
     assert scores == sorted(scores, reverse=True)
     assert len(analyze_attack_graph(_snapshot(payloads), max_paths=3)["paths"]) == 3
@@ -584,3 +591,130 @@ def test_reset_roles_do_not_reach_members_of_role_assignable_groups() -> None:
     analysis = analyze_attack_graph(_snapshot(payloads))
     reset_hops = [hop for path in analysis["paths"] for hop in path["hops"] if hop["edge"] == "can_reset"]
     assert not [hop for hop in reset_hops if hop["to_id"] in {"user:u-alice", "user:u-nested", "user:u-grpowner"}]
+
+
+# ---- every route counts for its rule -------------------------------------------------------------------------------
+
+NO_MFA_RULE = "attack_path.no_mfa_to_tier0"
+APP_OWNER_RULE = "attack_path.app_owner_to_tier0"
+SECURITY_ADMIN = "194ae4cb-b126-40b2-bd5b-6091b380977d"
+
+
+def _rule_rows(snapshot: dict[str, Any], rule_id: str) -> set[tuple[str, str | None]]:
+    ledger = [{"collector": name, "coverage_status": "complete"}
+              for name in ("identity", "app_consent", "directory_relationships", "identity_governance", "auth_methods")]
+    alignment = build_baseline_alignment(
+        build_findings([], normalized_snapshot=snapshot), normalized_snapshot=snapshot, coverage_ledger=ledger
+    )
+    return {
+        (rule["status"], rule.get("reason"))
+        for framework in alignment["frameworks"].values()
+        for control in framework.get("controls") or []
+        for rule in control["rule_statuses"]
+        if rule["rule_id"] == rule_id
+    }
+
+
+def _routes_without_finding(snapshot: dict[str, Any]) -> dict[str, int]:
+    return {row["rule_id"]: row["count"] for row in analyze_attack_graph(snapshot)["summary"]["routes_without_finding"]}
+
+
+def test_many_app_owner_routes_do_not_push_out_the_route_of_a_user_without_mfa() -> None:
+    snapshot = _snapshot(_many_app_owners())
+    analysis = analyze_attack_graph(snapshot)
+
+    assert _path_from(analysis, "eligible@contoso.example") is not None
+    assert {status for status, _reason in _rule_rows(snapshot, NO_MFA_RULE)} == {"fail"}
+    # The app owners that did not fit in the list are counted, so the rule never reads clean once the listed ones are gone.
+    assert _routes_without_finding(snapshot) == {APP_OWNER_RULE: 7}
+    assert rule_inputs_gap(APP_OWNER_RULE, snapshot) == "attack_routes_without_finding:7"
+
+
+def test_a_route_below_the_finding_threshold_is_not_a_pass() -> None:
+    payloads = _payloads()
+    payloads["identity"]["roleDefinitions"]["value"].append({"id": SECURITY_ADMIN, "displayName": "Security Administrator"})
+    payloads["identity"]["groups"]["value"].append({"id": "g-sec", "displayName": "Security team", "isAssignableToRole": True})
+    payloads["identity"]["roleAssignableGroupMembers"]["value"].append(
+        {"groupId": "g-sec", "members": [{"@odata.type": "#microsoft.graph.user", "id": "u-eligible"}]}
+    )
+    payloads["identity_governance"]["roleEligibilitySchedules"]["value"] = [
+        {"id": "elig-sec", "principalId": "g-sec", "roleDefinitionId": SECURITY_ADMIN, "memberType": "Direct"}
+    ]
+    payloads["identity_governance"]["roleAssignmentSchedules"] = {"value": []}
+    payloads["auth_methods"]["userRegistrationDetails"]["value"] = [
+        {"id": user["id"], "userPrincipalName": user["userPrincipalName"], "isMfaRegistered": user["id"] != "u-eligible"}
+        for user in payloads["identity"]["users"]["value"]
+    ]
+    snapshot = _snapshot(payloads)
+
+    path = _path_from(analyze_attack_graph(snapshot), "eligible@contoso.example")
+    assert path is not None and path["severity"] == "medium" and "finding_id" not in path
+    assert _routes_without_finding(snapshot) == {NO_MFA_RULE: 1}
+    assert _rule_rows(snapshot, NO_MFA_RULE) == {("not_assessed", "attack_routes_without_finding:1")}
+
+
+def test_a_user_without_mfa_is_not_hidden_behind_an_ordinary_user_or_an_app_owner() -> None:
+    payloads = _payloads()
+    payloads["identity"]["roleAssignableGroupOwners"] = {
+        "value": [{"groupId": "g-ra", "owners": [
+            {"@odata.type": "#microsoft.graph.user", "id": "u-plain"},
+            {"@odata.type": "#microsoft.graph.user", "id": "u-eligible"},
+        ]}]
+    }
+    payloads["identity_governance"]["roleEligibilitySchedules"]["value"] = []
+    snapshot = _snapshot(payloads)
+    footholds = {path["source"]: path["foothold"] for path in analyze_attack_graph(snapshot)["paths"]}
+    assert footholds["eligible@contoso.example"] == "no_mfa" and footholds["plain@contoso.example"] == "ordinary_user"
+
+    payloads = _payloads()
+    payloads["identity_governance"]["roleEligibilitySchedules"]["value"] = []
+    payloads["auth_methods"]["userRegistrationDetails"]["value"][0]["isMfaRegistered"] = False
+    snapshot = _snapshot(payloads)
+    assert _routes_without_finding(snapshot) == {NO_MFA_RULE: 1}, "the owner's route is reported under the app owner rule"
+
+
+# ---- delegated grants ----------------------------------------------------------------------------------------------
+
+
+def _grants(*grants: tuple[str, str | None]) -> dict[str, Any]:
+    payloads = _payloads()
+    payloads["identity"]["applications"] = {"value": [{"id": "app-home", "displayName": "Home", "appId": "app-home-id"}]}
+    payloads["app_consent"]["servicePrincipals"]["value"] += [
+        {"id": "sp-home", "displayName": "Home", "appId": "app-home-id", "appOwnerOrganizationId": "tenant-home"},
+        {"id": "sp-vendor", "displayName": "Vendor App", "appId": "app-vendor", "appOwnerOrganizationId": "tenant-vendor"},
+    ]
+    payloads["app_credentials"] = {
+        "servicePrincipalCredentials": {"value": [{"id": "sp-vendor", "display_name": "Vendor App", "app_id": "app-vendor"}]}
+    }
+    payloads["app_consent"]["oauth2PermissionGrants"] = {
+        "value": [
+            {"id": f"grant-{index}", "clientId": "sp-vendor", "resourceId": "sp-graph",
+             "scope": "User.Read Mail.Send RoleManagement.ReadWrite.Directory", "consentType": kind, "principalId": user}
+            for index, (kind, user) in enumerate(grants)
+        ]
+    }
+    return _snapshot(payloads)
+
+
+def test_one_users_own_consent_is_not_a_route_to_tenant_control() -> None:
+    snapshot = _grants(("Principal", "u-plain"))
+    assert _path_from(analyze_attack_graph(snapshot), "Vendor App") is None
+    graph = build_attack_graph(snapshot)
+    targets = [graph.nodes[edge.target] for edge in graph.edges if edge.edge == "consented"]
+    assert len(targets) == 2 and not any(node["tier0"] for node in targets)
+    assert all("for plain@contoso.example only" in node["label"] for node in targets), "the edge stays and names the user"
+
+
+@pytest.mark.parametrize(
+    ("grants", "target"),
+    [
+        ([("AllPrincipals", None)], "Microsoft Graph Mail.Send (delegated)"),
+        ([("Principal", "u-plain"), ("AllPrincipals", None)], "Microsoft Graph Mail.Send (delegated)"),
+        ([("Principal", "u-admin")], "Microsoft Graph Mail.Send (delegated, for admin@contoso.example only)"),
+        ([("Principal", "u-nested")], "Microsoft Graph Mail.Send (delegated, for nested@contoso.example only)"),
+    ],
+)
+def test_consent_for_everyone_or_by_an_administrator_stays_a_route(grants: list[tuple[str, str | None]], target: str) -> None:
+    path = _path_from(analyze_attack_graph(_grants(*grants)), "Vendor App")
+    assert path is not None and path["target"] == target
+    assert path["hops"][-1]["consent_type"] == grants[-1][0]

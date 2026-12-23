@@ -179,6 +179,20 @@ def test_rapid_typing_rebuilds_once_and_clear_filters_restores_the_list(single: 
 
 
 @needs_node
+def test_changing_the_run_drops_the_way_back_to_the_other_runs_filters(pair: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, pair, """
+        const api = boot({ script, bundle, view: 'overview' });
+        api.click(api.all(api.get('view-overview'), 'button').find((b) => b.className.includes('ax-fix-row')));
+        const view = api.get('view-findings');
+        const opened = !!api.button(view, 'Back to');
+        const other = api.get('ax-run').value === '0' ? '1' : '0';
+        api.change(api.get('ax-run'), other);
+        return { opened, after: !!api.button(view, 'Back to') };
+    """)
+    assert out == {"opened": True, "after": False}
+
+
+@needs_node
 def test_severity_counts_say_whether_they_are_the_run_or_the_matches(single: dict[str, Any], tmp_path: Path) -> None:
     big = _inflate(single, 300)
     out = _run_js(tmp_path, big, """
@@ -451,6 +465,29 @@ def test_a_single_run_shows_compact_metadata_and_several_runs_keep_the_selector(
 
 
 # ------------------------------------------------------------------------------------------------------ #222 print layout
+
+
+def test_print_keeps_fill_only_marks_and_never_prints_a_colour_in_transition() -> None:
+    rule = next(line for line in _print_css().splitlines() if "; print-color-adjust: exact" in line)
+    for mark in (".ax-area-row .bar", ".ax-sw", ".ax-meter-bar span", ".ax-scale-bands .mark", ".ax-pair .a", ".ax-ss-bar span", ".ax-signals span", ".bars i"):
+        assert mark in rule, mark
+    assert "#ax-root, #ax-root * { transition: none !important; }" in _print_css()
+    assert _rules()["#ax-root.ax-printing, #ax-root.ax-printing *"] == "transition: none !important;"
+
+
+@needs_node
+def test_transitions_are_off_before_the_print_theme_is_applied(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, single, """
+        const api = boot({ script, bundle });
+        const root = api.get('ax-root'), html = global.document.documentElement, seen = [];
+        const set = html.setAttribute.bind(html);
+        html.setAttribute = (k, v) => { if (k === 'data-theme') seen.push([v, root.classList.contains('ax-printing')]); set(k, v); };
+        api.click(api.get('ax-theme'));
+        api.win.listeners.beforeprint.forEach((f) => f());
+        api.win.listeners.afterprint.forEach((f) => f());
+        return { seen, after: root.classList.contains('ax-printing') };
+    """)
+    assert out == {"seen": [["dark", False], ["light", True], ["dark", True]], "after": False}
 
 
 def test_print_sections_flow_without_forced_starts_or_oversized_gaps() -> None:

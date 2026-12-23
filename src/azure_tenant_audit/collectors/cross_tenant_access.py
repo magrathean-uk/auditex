@@ -260,11 +260,12 @@ def sanitise_partner_sync(section: Any, inventory: Any) -> dict[str, Any]:
     return result
 
 
+# Graph policy section of each ``<name>_access`` setting.
 _ACCESS_SECTIONS = {
-    "b2b_collaboration_outbound_access": "b2bCollaborationOutbound",
-    "b2b_collaboration_inbound_access": "b2bCollaborationInbound",
-    "b2b_direct_connect_outbound_access": "b2bDirectConnectOutbound",
-    "b2b_direct_connect_inbound_access": "b2bDirectConnectInbound",
+    "b2b_collaboration_outbound": "b2bCollaborationOutbound",
+    "b2b_collaboration_inbound": "b2bCollaborationInbound",
+    "b2b_direct_connect_outbound": "b2bDirectConnectOutbound",
+    "b2b_direct_connect_inbound": "b2bDirectConnectInbound",
 }
 # The two halves of an access setting, and the target that means all of them.
 _ACCESS_HALVES = {
@@ -312,8 +313,8 @@ def _access_setting(section: Any, key: str) -> dict[str, Any]:
 
 def _access_settings(payload: dict[str, Any]) -> dict[str, Any]:
     settings: dict[str, Any] = {}
-    for key, field in _ACCESS_SECTIONS.items():
-        settings.update(_access_setting(payload.get(field), key))
+    for name, field in _ACCESS_SECTIONS.items():
+        settings.update(_access_setting(payload.get(field), f"{name}_access"))
     return settings
 
 
