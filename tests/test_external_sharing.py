@@ -595,6 +595,37 @@ def test_expiring_view_only_anyone_links_are_medium_and_the_mitigations_are_name
     assert anyone["evidence"]["settings_not_read"] == []
 
 
+_ADMIN_ROW = {
+    "ODBSharingCapability": 0, "DefaultSharingLinkType": 3, "RequireAnonymousLinksExpireInDays": 30,
+    "FileAnonymousLinkType": 1, "FolderAnonymousLinkType": 1,
+}
+
+
+def test_the_sharepoint_admin_read_supplies_the_settings_graph_lacks() -> None:
+    graph = {"sharePointSettings": {"sharingCapability": ANYONE, "sharingDomainRestrictionMode": "allowList"}}
+    snapshot = _snapshot(sharepoint_access=graph, sharepoint_admin={"tenantSettings": {"value": [_ADMIN_ROW], "status": "ok"}})
+
+    found = {item["rule_id"]: item for item in build_findings([], normalized_snapshot=snapshot)}
+
+    assert "onedrive.external_sharing_enabled" not in found
+    assert found["sharepoint.external_sharing_broad"]["severity"] == "medium"
+    assert found["sharepoint.default_link_type_broad"]["severity"] == "high"
+    # The finding stays with the collector the sharing rules need, and cites both reads.
+    assert found["sharepoint.default_link_type_broad"]["collector"] == "sharepoint_access"
+    assert {ref["collector"] for ref in found["sharepoint.default_link_type_broad"]["evidence_refs"]} == {
+        "sharepoint_access", "sharepoint_admin"}
+
+
+def test_a_skipped_sharepoint_admin_read_leaves_the_graph_answers() -> None:
+    graph = {"sharePointSettings": {"sharingCapability": ANYONE, "sharingDomainRestrictionMode": "allowList"}}
+    skipped = {"value": [], "status": "skipped", "reason": "sharepoint_admin_certificate_required", "error": "no certificate"}
+    snapshot = _snapshot(sharepoint_access=graph, sharepoint_admin={"tenantSettings": skipped})
+
+    assert [row["collector"] for row in snapshot[sharing.SECTION]["records"]] == ["sharepoint_access"]
+    found = {item["rule_id"]: item["severity"] for item in build_findings([], normalized_snapshot=snapshot)}
+    assert found["onedrive.external_sharing_enabled"] == "high" and "sharepoint.default_link_type_broad" not in found
+
+
 def test_new_and_existing_guests_are_a_low_finding_that_breaches_scuba_but_not_cis() -> None:
     found = _sharepoint_findings({"sharingCapability": "externalUserSharingOnly", "sharingDomainRestrictionMode": "allowList"})
 

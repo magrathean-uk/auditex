@@ -905,7 +905,6 @@ class _Fanout:
 @pytest.mark.parametrize(
     ("collector", "endpoint", "fanout"),
     [
-        ("sharepoint_access", "/sites", "sitePermissionsFanout"),
         ("teams", "/groups", "teamChannelsFanout"),
     ],
 )
@@ -966,31 +965,6 @@ def test_the_ten_profile_assignment_fanout_of_intune_depth_is_a_section_gap_not_
         "device_configurations_not_read_in_full",
         "policy_assignments_not_read_in_full",
     }
-
-
-def test_a_site_ownership_rule_is_not_assessed_when_only_ten_sites_were_read() -> None:
-    from azure_tenant_audit.collectors.sharepoint_access import (
-        SharePointAccessCollector,
-    )
-
-    rows = [{"id": f"s-{i}", "displayName": f"S{i}"} for i in range(11)]
-    output = CollectorRunner().run(
-        SharePointAccessCollector(), CollectorRunContext(client=_Fanout({"/sites": rows}), top=None, page_size=100)
-    )
-    diagnostics = build_diagnostics([output.result_row], output.coverage_rows, {}, "global-reader")
-    ledger = build_coverage_ledger(
-        capability_rows=[{"collector": "sharepoint_access", "status": "supported_exact_scope"}],
-        result_rows=[output.result_row],
-        diagnostics=diagnostics,
-    )
-
-    alignment = build_baseline_alignment(
-        [], coverage_ledger=ledger, mappings={"sharepoint.site_orphaned": {"cis_m365_v7": ["T.1"]}}
-    )
-
-    (control,) = alignment["frameworks"]["cis_m365_v7"]["controls"]
-    assert control["rule_statuses"][0]["status"] == "not_assessed"
-    assert control["rule_statuses"][0]["reason"] == "collector_not_complete:sharepoint_access"
 
 
 # ---- an absolute first URL is checked like every next link -------------------------------------------

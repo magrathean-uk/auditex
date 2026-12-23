@@ -456,8 +456,8 @@ NIST, ISO, SOC 2, NIS2, DORA and ATT&CK mappings.
 ISO, SOC 2, NIS2 and DORA mappings and claim no CIS or SCuBA control. All three SharePoint rules use the
 `sharepoint` namespace, so they need the `sharepoint_access` collector to read `pass`; a run that read
 the settings only through `onedrive_posture` still raises them but cannot clear them. Microsoft Graph
-returns the sharing capability and the domain restriction mode but not the default link type or the
-anonymous-link settings, so on a Graph-only run `sharepoint.default_link_type_broad` reads
+returns the sharing capability and the domain restriction mode but not OneDrive's own capability, the default link
+type or the anonymous-link settings, which the opt-in `sharepoint_admin` collector reads, so on a Graph-only run `sharepoint.default_link_type_broad` reads
 `not_assessed` (`sharing_setting_not_read:default_sharing_link_type`) and CIS `7.2.7` and SCuBA
 `MS.SHAREPOINT.2.1v1` read `not_assessed` too, instead of passing on a setting nobody read.
 

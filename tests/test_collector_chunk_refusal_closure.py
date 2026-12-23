@@ -149,6 +149,24 @@ def test_onedrive_valid_chunks_stay_complete(tmp_path: Path, monkeypatch: pytest
     assert sorted(name for name, _ in written) == ["oneDriveSites", "teamSites"]
 
 
+@pytest.mark.parametrize("marks", [
+    {"error": "Service unavailable", "error_class": "service_not_available", "collection_truncated": True,
+     "truncation_reason": "pagination_failed"},
+    {"collection_truncated": True, "truncation_reason": "operator_limit"},
+])
+@pytest.mark.parametrize("chunked", [True, False])
+def test_onedrive_lists_are_as_incomplete_as_the_site_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chunked: bool, marks: dict[str, Any],
+) -> None:
+    root = _run(tmp_path)
+    rows = [{"id": "g1", "webUrl": "https://t-my.sharepoint.com/personal/a"}, {"id": "g2", "webUrl": "https://t.sharepoint.com/sites/b"}]
+    sites = _section([_valid(root, "sites-1.jsonl", rows)], rows, 2) if chunked else {"value": rows}
+    result, _written = _onedrive(monkeypatch, root, {**sites, **marks})
+
+    for name in ("oneDriveSites", "teamSites"):
+        assert {key: result.payload[name].get(key) for key in marks} == marks
+
+
 def test_onedrive_genuinely_unchunked_sites_stay_inline(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = [{"id": "i1", "webUrl": "https://t-my.sharepoint.com/personal/a"}, {"id": "i2", "webUrl": "https://t.sharepoint.com/sites/b"}]
     result, written = _onedrive(monkeypatch, None, {"value": rows})

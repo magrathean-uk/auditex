@@ -255,8 +255,10 @@ SETTING_RULES: dict[str, tuple[tuple[str, ...], ...]] = {
     "sharepoint.default_link_type_broad": (("default_sharing_link_type",),),
 }
 
-# Which collector's reading to prefer when both read the same singleton.
-_COLLECTOR_PREFERENCE = ("sharepoint_access", "onedrive_posture")
+ADMIN_COLLECTOR = "sharepoint_admin"
+# Which collector's reading to prefer when more than one read the same setting. The SharePoint admin API is the source
+# of the settings it carries, as in the SCuBA projection.
+_COLLECTOR_PREFERENCE = (ADMIN_COLLECTOR, "sharepoint_access", "onedrive_posture")
 
 
 def _records(snapshot: Mapping[str, Any] | None, section: str) -> list[dict[str, Any]]:
@@ -292,6 +294,8 @@ def tenant_settings(snapshot: Mapping[str, Any] | None) -> dict[str, Any]:
                 merged.setdefault("unrecognised", {}).update({k: v for k, v in value.items() if k not in merged["unrecognised"]})
             elif name not in merged:
                 merged[name] = value
+    # The findings name the first collector: the one whose read the sharing rules need, not the opt-in admin read.
+    merged["collectors"].sort(key=lambda name: name == ADMIN_COLLECTOR)
     if "sharing_capability" not in merged:
         copies = [
             canonical_sharing_capability(site.get("sharing_capability"))
@@ -331,7 +335,8 @@ def onedrive_capability(settings: Mapping[str, Any]) -> tuple[str | None, str]:
     """The OneDrive sharing capability and where it came from.
 
     OneDrive has its own setting (``OneDriveSharingCapability``) that can only be as permissive as
-    SharePoint's. Graph returns SharePoint's value alone, which OneDrive inherits unless set stricter.
+    SharePoint's. Graph returns SharePoint's value alone, which OneDrive inherits unless set stricter; the
+    ``sharepoint_admin`` collector reads OneDrive's own.
     """
     if settings.get("onedrive_sharing_capability"):
         return settings["onedrive_sharing_capability"], "onedrive_setting"

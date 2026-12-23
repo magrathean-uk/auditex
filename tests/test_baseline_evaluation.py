@@ -745,6 +745,11 @@ _CLEAN_RUN_SNAPSHOTS = {
         }
     },
     "ca.break_glass_exclusion_missing": {"break_glass_assessment": {"records": [{"state": "assessed"}]}},
+    # A bundle from a version that read site permissions.
+    **dict.fromkeys(
+        ("sharepoint.site_orphaned", "sharepoint.site_weak_ownership"),
+        {"sharepoint_site_posture_objects": {"records": [{"id": "s1", "ownership_state": "sampled"}]}},
+    ),
 }
 
 

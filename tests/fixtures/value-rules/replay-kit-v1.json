@@ -24,16 +24,16 @@
   "sha256": {
     "a2-label-overrides.jsonl": "5ec93e854ed2d93449e015e93d920c0db23e14616cc4c6c6db54dad97d3cdd6f",
     "a2-vectors.jsonl": "0351259550c0a87d27d65cfac8f98b8547334cbd1d94321af244ad06b622ac0b",
-    "scuba-parity-divergences.json": "2b848e559f5e1ccc6935c64638eb50e8f8b0ea4aec57809df506c158d3cfb490",
+    "scuba-parity-divergences.json": "977e22dce969bdd5796446e4f8d2a48bf824952169a8dd618a703c90b3eb0d5f",
     "scubagear-oracle-v1.jsonl.xz": "cf634beb39951dbefa276b2ee1a5d951aba96765467749bf5ab5b0836d3af492",
     "vectors-s4.jsonl.xz": "f1da8ad4c0f46bcb97b24de1cd980691f2c2ff069856f9410ba84e7c98093b67",
     "vectors-s5.jsonl.xz": "ca1d30219f199d450bd21db36f826011ca200bbc0ee549627eba4c45ba49bf00",
-    "vectors-s6.jsonl.xz": "76f6a652f68f2313524c4d72f67ba97e22d04df5573f77fff3ae3e3f03cd5511",
+    "vectors-s6.jsonl.xz": "d40fed7ab36fa5d701d59a1184026c9abfe004e9e0db3c80f4c9f6913832dfdb",
     "vectors-s7.jsonl.xz": "284b8b73c0c436d40253c1fdc11a49a30ddbacf787735c1fdce5054969f19703",
     "vectors-s8.jsonl.xz": "ce452ecc5110087112c0f205e200816fab1b1192a4cba6824c7be1f821c5b174",
     "vectors-s9.jsonl.xz": "58b4b55d5191d53de1033a4b0a924e9dec682d7c0f1b8156b90f47e98d2ce756",
     "vectors-v2.jsonl.xz": "7d4357fd89eeb5df79b2fd313b9709b454478a08ab6b2074c1f23037bcb038ca",
     "vectors-v39.jsonl.xz": "5ddf984712f8695e31961fcffefccb0ab211b72dbf2c01f305ec0ec8f9ed3f1c",
-    "vectors-v391-sample.jsonl.xz": "d625e956c0204c0e42260b2367543dc7dc60c1384234d5e8d2de943ed26d353e"
+    "vectors-v391-sample.jsonl.xz": "eb895abbb25609370e40986e46e46f6b36b8867741a4b87c4cb3af6b4fd4cf0c"
   }
 }

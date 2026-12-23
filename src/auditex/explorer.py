@@ -896,6 +896,8 @@ def _control_note(control: dict[str, Any], status: str) -> str:
             parts.append(f"No mapped rule could be evaluated: {why}." if why else "No collector in this run evidences this control.")
     elif status == "fail" and _text(control.get("confidence")) == "partial":
         parts.append("The failing rules are a proxy or a subset of this requirement, so the failure is partial evidence.")
+    if status == "pass" and (uncovered := [str(rule) for rule in control.get("rules_not_covered") or []]):
+        parts.append(f"Not covered, because site permissions are not read: {', '.join(uncovered)}.")
     limits = _text(control.get("evidence_limits"))
     if limits:
         parts.append(limits)

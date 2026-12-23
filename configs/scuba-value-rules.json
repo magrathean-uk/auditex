@@ -18612,8 +18612,7 @@
           ],
           "reason_code": "policy_not_applicable_sharing_slider",
           "reason_texts": [
-            "Not applicable: the policy applies only when the external sharing slider is not set to Only people in your organization or Existing guests; the slider is set to Existing guests.",
-            "Not applicable: the policy applies only when the external sharing slider is not set to Only people in your organization or Existing guests; the slider is set to Only people in your organization."
+            "Not applicable: the policy applies only when the external sharing slider is not set to Only people in your organization; the slider is set to Only people in your organization."
           ],
           "verdict": "not_applicable"
         },

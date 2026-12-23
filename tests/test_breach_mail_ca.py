@@ -8,6 +8,7 @@ import pytest
 
 from azure_tenant_audit import breach
 from azure_tenant_audit.breach import conditional_access, mail
+from azure_tenant_audit.conditional_access_audit import minimise_ca_audit_row
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
@@ -186,6 +187,64 @@ def test_ca_audit_diff_promotes_each_added_principal_type(field: str) -> None:
         ("normalized/breach_audit_events.json", "breach_audit_event:Directory_e1"),
         ("normalized/conditional_access_graph.json", "conditional_access_policy:00000000-0000-0000-0000-0000000000a1"),
     }
+
+
+_GUESTS = {"guestOrExternalUserTypes": "internalGuest,b2bCollaborationGuest", "externalTenants": None}
+
+
+@pytest.mark.parametrize(("old", "new", "severity"), [
+    ({"excludeUsers": []}, {"excludeUsers": [], "excludeGuestsOrExternalUsers": _GUESTS}, "high"),
+    ({"excludeUsers": [], "excludeGuestsOrExternalUsers": None},
+     {"excludeUsers": [], "excludeGuestsOrExternalUsers": _GUESTS}, "high"),
+    # Every guest was excluded before, so the named types add nobody.
+    ({"excludeUsers": ["GuestsOrExternalUsers"]}, {"excludeUsers": [], "excludeGuestsOrExternalUsers": _GUESTS}, "medium"),
+    ({"excludeUsers": [], "excludeGuestsOrExternalUsers": _GUESTS},
+     {"excludeUsers": [], "excludeGuestsOrExternalUsers": _GUESTS}, "medium"),
+    ({"excludeUsers": []},
+     {"excludeUsers": [], "excludeGuestsOrExternalUsers": {"guestOrExternalUserTypes": "not a type"}}, "medium"),
+])
+def test_ca_audit_diff_promotes_an_added_guest_scope(old: dict, new: dict, severity: str) -> None:
+    policy = _policy(_POLICY, _RECENT)
+    policy["conditions"]["users"]["excludeGuestsOrExternalUsers"] = _GUESTS
+    audit = _audit(_diff(old, new))
+    row, = _ca_findings(_ca_snapshot([policy], audit=audit))
+    assert row["severity"] == severity
+    # A stored row keeps its answer when it is read again.
+    stored = {**audit, "value": [minimise_ca_audit_row(event) for event in audit["value"]]}
+    assert [minimise_ca_audit_row(event) for event in stored["value"]] == stored["value"]
+    row, = _ca_findings(_ca_snapshot([policy], audit=stored))
+    assert row["severity"] == severity
+
+
+def test_a_policy_never_edited_is_judged_on_its_creation() -> None:
+    created = {**_policy("p1", "", exclude=["user-1"]), "modifiedDateTime": None, "createdDateTime": _RECENT}
+    snapshot = _ca_snapshot([created])
+    row, = _ca_findings(snapshot)
+    assert row["title"] == "Conditional Access policy created recently excludes a non-emergency principal"
+    assert row["returned_value"] == {"created": _RECENT, "excluded": ["user-1"]}
+    assert conditional_access.gaps(snapshot) == {}
+    old = _ca_snapshot([{**created, "createdDateTime": "2024-01-01T00:00:00Z"}])
+    assert _ca_findings(old) == [] and conditional_access.gaps(old) == {}
+
+
+@pytest.mark.parametrize(("members", "raised"), [
+    (["bg-1", "bg-2"], False), (["bg-1", "bg-2", "user-1"], True), ([], True), (None, True),
+])
+def test_a_group_of_listed_emergency_accounts_only_is_no_ordinary_exclusion(members: list[str] | None, raised: bool) -> None:
+    policy = _policy("p1", _RECENT)
+    policy["conditions"]["users"]["excludeGroups"] = ["group-1"]
+    reads = [] if members is None else [{"groupId": "group-1", "members": [{"id": member} for member in members]}]
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme", run_id="r", break_glass_accounts=["bg-1@acme.example", "bg-2@acme.example"],
+        collector_payloads={
+            "conditional_access": {"conditionalAccessPolicies": {"value": [policy]}},
+            "identity": {
+                "users": {"value": [{"id": name, "userPrincipalName": f"{name}@acme.example"} for name in ("bg-1", "bg-2", "user-1")]},
+                "groups": {"value": [{"id": "group-1", "displayName": "Exclusions"}]},
+                "roleAssignableGroupMembers": {"value": reads},
+            },
+        })
+    assert bool(_ca_findings(snapshot)) is raised
 
 
 @pytest.mark.parametrize("activity", ["Update application", "Update service principal"])

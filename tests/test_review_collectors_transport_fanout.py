@@ -7,7 +7,6 @@ from graph_fakes import FakeGraph
 
 from azure_tenant_audit.collectors.app_consent import AppConsentCollector
 from azure_tenant_audit.collectors.intune_depth import IntuneDepthCollector
-from azure_tenant_audit.collectors.sharepoint_access import SharePointAccessCollector
 from azure_tenant_audit.graph import GRAPH_ROOT, GraphError
 
 NEXT = f"{GRAPH_ROOT}/synthetic-next-page?$skiptoken=1"
@@ -70,16 +69,3 @@ def test_intune_depth_keeps_its_sections_when_an_assignment_next_page_fails() ->
     assert row["status"] == "failed" and row["truncation_reason"] == "pagination_failed"
     # Assignment reads are section-scoped by design: the unassigned-policy rule reports their gap itself.
     assert row.get("section_scoped") is True
-
-
-def test_sharepoint_access_keeps_its_sections_when_a_permission_next_page_fails() -> None:
-    fake = _NextPageFails(
-        "/sites/site-1/permissions",
-        lists={"/sites": [{"id": "site-1", "displayName": "Team", "webUrl": "https://contoso.sharepoint.com/sites/team"}]},
-        objects={"/admin/sharepoint/settings": {"sharingCapability": "externalUserSharingOnly"}},
-    )
-    result = SharePointAccessCollector().run({"client": fake, "top": None})
-    assert result.payload["sites"]["value"]
-    row = _row(result, "sitePermissions", site_id="site-1")
-    assert row["status"] == "failed" and row["truncation_reason"] == "pagination_failed"
-    assert result.status == "partial"

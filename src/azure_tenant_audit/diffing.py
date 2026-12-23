@@ -79,6 +79,16 @@ _KIND_VOLATILE_PATHS = {
     "copilot_usage_objects": frozenset({"created"}),
     # The day the end-of-life table was applied; it moves every day without any device changing.
     "device_posture": frozenset({"os_lifecycle_evaluated_on"}),
+    # Tenant-wide registration counts copied into every policy: one new user changes them without any policy changing.
+    "conditional_access_graph": frozenset(
+        {
+            "mfa_enforcement.mfa_registration.data",
+            "mfa_enforcement.mfa_registration.mfa_not_registered",
+            "mfa_enforcement.mfa_registration.mfa_registered",
+            "mfa_enforcement.mfa_registration.sampled_users",
+            "mfa_enforcement.mfa_enrollment_ratio",
+        }
+    ),
 }
 
 

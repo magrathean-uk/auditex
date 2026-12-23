@@ -415,7 +415,7 @@
   },
   "mailbox_forwarding.hide_from_user": {
     "risk_rating": "high",
-    "description": "An inbox rule moves or deletes mail in a way that hides it from the user (RSS Feeds, Junk, Deleted Items, or delete action).",
+    "description": "An inbox rule moves or deletes mail in a way that hides it from the user (RSS Feeds, Junk, Deleted Items, Archive, Conversation History, or delete action). A rule limited to named senders is medium, unless it hides a security sender; any other rule is high.",
     "impact": "Hide-from-user inbox rules are a common BEC technique to suppress visibility of fraud, replies, or forensic alerts.",
     "remediation": "Disable the rule, audit the mailbox for compromise, and review recent inbox-rule mutations in the unified audit log.",
     "references": [
@@ -1558,7 +1558,7 @@
   },
   "breach.ca_exclusion_recent": {
     "risk_rating": "medium",
-    "description": "An enforced Conditional Access policy that grants or blocks was modified within the breach window and excludes at least one user, group, role or guest scope that is not emergency access (an account on the operator's list or, without a list, one named as break-glass).",
+    "description": "An enforced Conditional Access policy that grants or blocks was created or modified within the breach window and excludes at least one user, group, role or guest scope that is not emergency access (an account on the operator's list or, without a list, one named as break-glass).",
     "impact": "An attacker with policy rights can exclude an account from MFA or blocking. A modification time cannot show whether the exclusion itself is new, so this is a prompt to check, not proof.",
     "remediation": "Review the policy's change history in the audit log, confirm each exclusion is approved and time-bound, and remove any that is not. Waive the finding id when the edit was planned.",
     "references": [
@@ -1568,7 +1568,7 @@
     "control_ids": [
       "AUDITEX-BREACH-CA-EXCLUSION-RECENT"
     ],
-    "expected_value": "Recently modified enforced policies exclude only emergency-access accounts or approved principals.",
+    "expected_value": "Recently created or modified enforced policies exclude only emergency-access accounts or approved principals.",
     "severity_variants": {
       "high": {
         "description": "A successful directory audit event shows that an exclusion was added within the breach window. The enforced Conditional Access policy still excludes that principal, who is outside the emergency-access list.",

@@ -74,8 +74,9 @@ BLANK_NAMES = {
 }
 BLANK_NAME_CHARACTERS = frozenset((*BLANK_NAMES.values(), "\u1160"))
 MAIL_DERIVED_FIELDS = (
-    "forwards_to", "forwards_externally", "forwards_internally", "external_recipients", "internal_recipients",
-    "move_to_folder", "delete_action", "hide_from_user", "hide_from_user_state", SECURITY_SENDER_SUPPRESSED,
+    "forwards_to", "forwards_externally", "forwards_internally", "forwards_externally_state", "external_recipients",
+    "internal_recipients", "move_to_folder", "delete_action", "hide_from_user", "hide_from_user_state",
+    SECURITY_SENDER_SUPPRESSED,
 )
 FEDERATION_CHANGES = {"Set domain authentication", "Set federation settings on domain"}
 DOMAIN_ADDITIONS = {"Add unverified domain", "Add verified domain", "Verify domain"}

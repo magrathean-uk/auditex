@@ -923,15 +923,39 @@ def _sharepoint_external_inputs_gap(snapshot: Mapping[str, Any] | None) -> str |
 
 
 _SITE_OWNERSHIP_RULES = frozenset({"sharepoint.site_orphaned", "sharepoint.site_weak_ownership"})
-# Rules judged from the site permission reads: ownership, broad links and external principals.
+# Rules judged from the site permission reads: ownership, broad links and external principals. No current run makes those
+# reads (the reader app's certificate lists app grants there, not user sharing), so these rules judge only a bundle from a
+# version that did.
 _SITE_PERMISSION_RULES = _SITE_OWNERSHIP_RULES | {"sharepoint.broad_link", "sharepoint.external_principal"}
 _SITE_PERMISSION_SOURCES = frozenset(
     {"sharepoint_access.sitePermissions", "sharepoint_access.sitePermissionsFanout"}
 )
 
 
+def _has_site_permissions(snapshot: Mapping[str, Any]) -> bool:
+    return any(_records(snapshot, name) for name in ("sharepoint_site_posture_objects", "sharepoint_permission_edges"))
+
+
+def _rules_not_covered(evaluations: list[dict[str, Any]], snapshot: Mapping[str, Any] | None) -> list[str]:
+    """The site permission rules of a control, in a run that read no site permissions.
+
+    No run could judge them, so they do not keep the control from a verdict on its other rules; the control names them.
+    A finding, open or accepted, and a bundle whose site permissions were read in part still count.
+    """
+    if snapshot is None or _has_site_permissions(snapshot):
+        return []
+    return [
+        evaluation["rule_id"] for evaluation in evaluations
+        if evaluation["rule_id"] in _SITE_PERMISSION_RULES and evaluation["status"] == _NOT_ASSESSED
+    ]
+
+
 def _site_permission_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     """A skipped or cut site permission read is not evidence of no owner, broad link or external principal."""
+    if snapshot is None:
+        return "inputs_not_available"
+    if not _has_site_permissions(snapshot):
+        return "site_permissions_not_read"
     for record in _records(snapshot, "collection_gaps"):
         if record.get("source") in _SITE_PERMISSION_SOURCES:
             return "site_permissions_not_read"
@@ -1388,7 +1412,8 @@ def build_baseline_alignment(
     A control is ``fail`` when any mapped rule has an open finding,
     ``accepted_risk`` when the only findings are waived, ``pass`` when every
     mapped rule was evaluated (its collectors completed and its inputs were
-    present) without a finding, and ``not_assessed`` otherwise. Each rule status
+    present) without a finding, and ``not_assessed`` otherwise. Rules no current
+    run can judge are named in ``rules_not_covered`` and do not decide. Each rule status
     says whether the rule was ``evaluated`` and, if not, the ``reason``. Findings
     with no ``rule_id`` cannot reach a control and are counted in
     ``unmapped_findings``.
@@ -1479,7 +1504,8 @@ def build_baseline_alignment(
                 )
                 if gap:
                     evaluations[index] = {"rule_id": evaluation["rule_id"], "status": _NOT_ASSESSED, "evaluated": False, "reason": gap}
-            statuses = [evaluation["status"] for evaluation in evaluations]
+            not_covered = _rules_not_covered(evaluations, normalized_snapshot)
+            statuses = [evaluation["status"] for evaluation in evaluations if evaluation["rule_id"] not in not_covered]
             finding_ids = sorted({fid for rule_id in rule_ids for fid in open_by_rule.get(rule_id, [])})
             controls.append(
                 {
@@ -1491,6 +1517,7 @@ def build_baseline_alignment(
                     # ``app_credentials.*`` would trip the bundle's
                     # sensitive-key scan if used as object keys.
                     "rule_statuses": evaluations,
+                    **({"rules_not_covered": not_covered} if not_covered else {}),
                     "open_finding_count": len(finding_ids),
                     "finding_ids": finding_ids[:20],
                 }

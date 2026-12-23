@@ -9,6 +9,9 @@ disagrees with the reviewed pin instead of being copied into it (bot review wave
 
 Bot review wave 2 also adds the preset and combined partial_tier_may_cover answers (item 50) and the unknown-order
 rule_unusable text (item 59) to SS 7.1 to 7.3.
+
+SHAREPOINT.1.3v1 is not applicable only at "Only people in your organization", the one exemption the baseline gives; the
+pin also closed the gate at "Existing guests", so its closed-gate cell has one reason text less and the other reworded.
 """
 from __future__ import annotations
 
@@ -69,10 +72,16 @@ UNKNOWN_ORDER_TEXT = ("Data unusable: a partly scoped Safe Links rule whose poli
                       "no numeric Priority, so it may apply before the covering rule; the policy was not assessed.")
 
 
+SP13_GATE_TEXTS = ["Not applicable: the policy applies only when the external sharing slider is not set to Only people in your "
+                   "organization; the slider is set to Only people in your organization."]
+
+
 def review_catalogue(pin: dict) -> dict:
     """The pin with the documented deviation applied: sections, full-list citations, the not-a-list variant and the
-    added and retired cells of SS 7.1 to 7.3, all written out above; every other value stays the pin's."""
+    added and retired cells of SS 7.1 to 7.3, and the SHAREPOINT.1.3v1 gate text, all written out above; every other
+    value stays the pin's."""
     out = deepcopy(pin)
+    out["MS.SHAREPOINT.1.3v1"]["cells"]["closed_gate"]["reason_texts"] = list(SP13_GATE_TEXTS)
     for pid in R003_POLICIES:
         row = out[pid]
         old = list(row["sections"])

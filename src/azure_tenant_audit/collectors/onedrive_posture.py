@@ -88,12 +88,19 @@ class OneDrivePostureCollector(Collector):
         else:
             payload["sites"] = {"value": enriched_sites}
 
+        # The derived lists are only as complete as the list they come from.
+        incomplete = {
+            key: sites_section[key]
+            for key in ("error", "error_class", "collection_truncated", "truncation_reason")
+            if sites_section.get(key)
+        }
         chunk_writer = context.get("chunk_writer")
         for name, rows in (
             ("oneDriveSites", [item for item in enriched_sites if item.get("siteKind") == "personal"]),
             ("teamSites", [item for item in enriched_sites if item.get("siteKind") != "personal"]),
         ):
             payload[name] = self._derived_section(name, rows, chunk_writer if chunked else None)
+            payload[name].update(incomplete)
             if read_issues:
                 payload[name].update(
                     {"error": "The site list could not be read in full.", "error_class": "incomplete_evidence"}

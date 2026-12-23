@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
 
@@ -124,3 +126,34 @@ def test_conditional_access_relationships_have_citable_keys_and_grant_auth_stren
     assert all(record.get("key") and record.get("id") for record in relationships)
     assert len({record["key"] for record in relationships}) == len(relationships)
     assert any(record.get("target_type") == "auth_strength" and record.get("target_id") == "strength-1" for record in relationships)
+
+
+def _policy_record(policy: dict, **conditional_access: dict) -> dict:
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme", run_id="r",
+        collector_payloads={"conditional_access": {"conditionalAccessPolicies": {"value": [policy]}, **conditional_access}},
+    )
+    return snapshot["conditional_access_graph"]["records"][0]
+
+
+@pytest.mark.parametrize(("strength", "expected"), [
+    ({"requirementsSatisfied": "mfa"}, True), ({"allowedCombinations": ["password"]}, False), ({}, None),
+])
+def test_requires_mfa_follows_the_authentication_strength(strength: dict, expected: bool | None) -> None:
+    policy = {"id": "ca-1", "state": "enabled", "conditions": {"users": {"includeUsers": ["All"]}},
+              "grantControls": {"operator": "OR", "authenticationStrength": {"id": "strength-1"}}}
+    record = _policy_record(policy, authenticationStrengthPolicies={"value": [{"id": "strength-1", **strength}]})
+    assert record["mfa_enforcement"]["requires_mfa"] is expected
+
+
+def test_built_in_condition_values_are_not_unresolved_objects() -> None:
+    policy = {"id": "ca-1", "state": "enabled", "grantControls": {"operator": "OR", "builtInControls": ["mfa"]},
+              "conditions": {
+                  "users": {"includeUsers": ["All"], "excludeUsers": ["GuestsOrExternalUsers", "deleted-user"]},
+                  "applications": {"includeApplications": ["Office365"]},
+                  "locations": {"includeLocations": ["All"], "excludeLocations": ["AllTrusted", "deleted-location"]}}}
+    resolution = {row["target_id"]: row["resolution"] for row in _policy_record(policy)["relationships"]}
+    assert resolution == {
+        "GuestsOrExternalUsers": "built_in", "Office365": "built_in", "AllTrusted": "built_in",
+        "deleted-user": "unresolved", "deleted-location": "unresolved",
+    }

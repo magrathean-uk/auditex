@@ -190,15 +190,8 @@ def test_site_permissions_fanout_ignored_by_settings_read_but_not_by_its_own(run
 
 # D7: app-only site permissions
 
-class _Auth:
-    def __init__(self, mode):
-        # app-only means the reader app's certificate is the credential
-        self.certificate = object() if mode == "app" else None
-
-
 class _SiteClient:
-    def __init__(self, mode):
-        self.auth = _Auth(mode)
+    def __init__(self):
         self.permission_reads: list[str] = []
 
     def get_json(self, path, params=None, full_url=False):  # noqa: ANN001, ARG002
@@ -211,8 +204,8 @@ class _SiteClient:
         return []
 
 
-def test_app_only_makes_no_site_permissions_read_and_records_a_skip():
-    client = _SiteClient("app")
+def test_no_site_permissions_are_read_and_the_skip_is_recorded():
+    client = _SiteClient()
     result = SharePointAccessCollector().run({"client": client, "top": None, "audit_logger": None})
     assert client.permission_reads == []
     skip = next(row for row in result.coverage if row["name"] == "sitePermissions")
@@ -222,32 +215,30 @@ def test_app_only_makes_no_site_permissions_read_and_records_a_skip():
     assert result.payload["sitePermissionsBySite"] == {"value": []}
 
 
-def test_a_client_without_a_certificate_keeps_the_site_permissions_read():
-    client = _SiteClient("token")
-    result = SharePointAccessCollector().run({"client": client, "top": None, "audit_logger": None})
-    assert client.permission_reads == ["/sites/site-1/permissions"]
-    assert all(row.get("status") != "skipped" for row in result.coverage)
-
-
 _SITE_PERMISSION_RULES = ("sharepoint.site_orphaned", "sharepoint.site_weak_ownership",
                           "sharepoint.broad_link", "sharepoint.external_principal")
 
 
-def test_app_only_skip_keeps_site_permission_rules_not_assessed():
-    """Collector, normalisation and baseline together: a skipped permission read is never a pass."""
+def test_site_permission_rules_are_not_assessed_and_do_not_block_the_other_rules_of_a_control():
+    """Collector, normalisation and baseline together: a skipped permission read is never a pass of its rules, and the
+    control they share is decided by its other rules and names them."""
     from azure_tenant_audit.baselines import build_baseline_alignment
     from azure_tenant_audit.collector_runner import CollectorRunContext, CollectorRunner
     from azure_tenant_audit.diagnostics import build_diagnostics
     from azure_tenant_audit.normalize import build_normalized_snapshot
     from azure_tenant_audit.run import build_coverage_ledger
 
-    def evaluate(mode):
+    other = "sharepoint.external_sharing_broad"
+
+    def evaluate(permissions=(), rules=(*_SITE_PERMISSION_RULES, other), findings=()):
         output = CollectorRunner().run(SharePointAccessCollector(),
-                                       CollectorRunContext(client=_SiteClient(mode), top=None, page_size=100))
+                                       CollectorRunContext(client=_SiteClient(), top=None, page_size=100))
         assert output.result_row["status"] == "ok"
+        payload = {**output.result.payload, "sitePermissionsBySite": {"value": list(permissions)}}
+        coverage = [row for row in output.coverage_rows if not permissions or row["name"] != "sitePermissions"]
         snapshot = build_normalized_snapshot(
-            tenant_name="acme", run_id="r", collector_payloads={"sharepoint_access": output.result.payload},
-            coverage_rows=output.coverage_rows, result_rows=[output.result_row])
+            tenant_name="acme", run_id="r", collector_payloads={"sharepoint_access": payload},
+            coverage_rows=coverage, result_rows=[output.result_row])
         # the tenant's own domains are known, so the external-principal check is not withheld for that reason
         snapshot["domain_hybrid_objects"] = {"records": [{"id": "acme.invalid", "is_verified": True}]}
         # and the domain collection that reads them completed
@@ -257,16 +248,25 @@ def test_app_only_skip_keeps_site_permission_rules_not_assessed():
             capability_rows=[{"collector": name, "status": "supported_exact_scope"}
                              for name in ("sharepoint_access", "domains_hybrid")],
             result_rows=result_rows, diagnostics=diagnostics)
-        mappings = {rule: {"cis_m365_v7": ["T.1"]} for rule in _SITE_PERMISSION_RULES}
-        alignment = build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=ledger, mappings=mappings)
+        mappings = {rule: {"cis_m365_v7": ["T.1"]} for rule in rules}
+        alignment = build_baseline_alignment(
+            list(findings), normalized_snapshot=snapshot, coverage_ledger=ledger, mappings=mappings)
         (control,) = alignment["frameworks"]["cis_m365_v7"]["controls"]
-        return {row["rule_id"]: row for row in control["rule_statuses"]}
+        return control, {row["rule_id"]: row for row in control["rule_statuses"]}
 
-    skipped = evaluate("app")
-    assert set(skipped) == set(_SITE_PERMISSION_RULES)
-    assert {row["status"] for row in skipped.values()} == {"not_assessed"}
-    assert {row["reason"] for row in skipped.values()} == {"site_permissions_not_read"}
-    # negative control: a read of the same sites without the certificate can pass all four
-    delegated = evaluate("token")
-    assert set(delegated) == set(_SITE_PERMISSION_RULES)
-    assert {row["status"] for row in delegated.values()} == {"pass"}
+    control, statuses = evaluate()
+    assert {statuses[rule]["status"] for rule in _SITE_PERMISSION_RULES} == {"not_assessed"}
+    assert {statuses[rule]["reason"] for rule in _SITE_PERMISSION_RULES} == {"site_permissions_not_read"}
+    assert control["status"] == statuses[other]["status"] == "pass"
+    assert control["rules_not_covered"] == sorted(_SITE_PERMISSION_RULES)
+    # A control that only these rules cover has no verdict.
+    control, _ = evaluate(rules=_SITE_PERMISSION_RULES)
+    assert control["status"] == "not_assessed"
+    # A finding of an older bundle still fails the control.
+    finding = {"id": "f", "rule_id": "sharepoint.broad_link", "status": "open", "severity": "high"}
+    control, _ = evaluate(findings=[finding])
+    assert control["status"] == "fail" and "sharepoint.broad_link" not in control["rules_not_covered"]
+    # A bundle from a version that read the permissions is judged on them.
+    site = {"siteId": "site-1", "siteName": "One", "ownershipState": "sampled", "permissions": []}
+    control, statuses = evaluate(permissions=[site])
+    assert {row["status"] for row in statuses.values()} == {"pass"} and "rules_not_covered" not in control
