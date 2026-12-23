@@ -22,30 +22,29 @@ if ($DryRun) {
   return
 }
 
-$allUsers = @()
-Invoke-BootstrapCommand -Name "load-core-users" -Module "graph" -Step "data" -Action {
+# The action runs in a scope of its own, so it returns what the script needs.
+$allUsers = @(Invoke-BootstrapCommand -Name "load-core-users" -Module "graph" -Step "data" -Action {
   $groupId = Get-GroupId -DisplayName $cfg.groupNames.allUsers
   if ($groupId) {
-    $allUsers = Get-MgGroupMember -GroupId $groupId -All | ForEach-Object { $_.Id }
+    Get-MgGroupMember -GroupId $groupId -All | ForEach-Object { $_.Id }
   }
-}
+})
 
 if (-not $allUsers -or $allUsers.Count -eq 0) {
   throw "No members found in all-users group. Run identities first."
 }
 
 $subjectSamples = @("Budget Check-in", "Customer Escalation", "Quarterly Ops", "Proposal Draft", "Follow-up and Open Actions")
-$teams = @()
-Invoke-BootstrapCommand -Name "load-teams" -Module "graph" -Step "data" -Action {
+$teams = @(Invoke-BootstrapCommand -Name "load-teams" -Module "graph" -Step "data" -Action {
   foreach ($alias in @($cfg.groupNames.itM365, $cfg.groupNames.salesM365, $cfg.groupNames.financeM365)) {
     $group = Get-MgGroup -Filter "displayName eq '$($alias.Replace("'", "''"))'" -ErrorAction SilentlyContinue
     if ($group) {
       try {
-        $teams += Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$($group.Id)/team" -ErrorAction SilentlyContinue
+        Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$($group.Id)/team" -ErrorAction SilentlyContinue
       } catch {}
     }
   }
-}
+})
 
 for ($offset = 0; $offset -lt $days; $offset++) {
   $day = (Get-Date).Date.AddDays(-$offset)

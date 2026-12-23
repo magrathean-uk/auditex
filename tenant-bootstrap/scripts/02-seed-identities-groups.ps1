@@ -119,7 +119,7 @@ function Ensure-Group {
     if ($Type -eq "m365") {
       New-MgGroup -DisplayName $DisplayName -MailEnabled $true -MailNickName (New-MailNickNameSafe -DisplayName $DisplayName) -SecurityEnabled $false -GroupTypes @("Unified")
     } else {
-      New-MgGroup -DisplayName $DisplayName -MailEnabled $false -SecurityEnabled $true
+      New-MgGroup -DisplayName $DisplayName -MailEnabled $false -MailNickName (New-MailNickNameSafe -DisplayName $DisplayName) -SecurityEnabled $true
     }
   }
 }
@@ -137,7 +137,7 @@ function Ensure-DynamicGroup {
   }
 
   Invoke-BootstrapCommand -Name "create-dynamic-group-$DisplayName" -Module "graph" -Step "identity" -Action {
-    New-MgGroup -DisplayName $DisplayName -MailEnabled $false -SecurityEnabled $true -GroupTypes @("DynamicMembership") -MembershipRule $Rule -MembershipRuleProcessingState "On"
+    New-MgGroup -DisplayName $DisplayName -MailEnabled $false -MailNickName (New-MailNickNameSafe -DisplayName $DisplayName) -SecurityEnabled $true -GroupTypes @("DynamicMembership") -MembershipRule $Rule -MembershipRuleProcessingState "On"
   }
 }
 

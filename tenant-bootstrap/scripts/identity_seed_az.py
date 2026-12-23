@@ -92,7 +92,7 @@ def utc_now() -> str:
 class JsonlLogger:
     def __init__(self, path: Path) -> None:
         self.path = path
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def event(self, message: str, status: str, **details: object) -> None:
         entry = {
@@ -436,10 +436,10 @@ def add_group_member(
     group_display: str,
     user_id: str,
     user_upn: str,
-) -> None:
+) -> bool:
     if not group_id or not user_id:
         client.logger.event("group.member.skipped", "warn", group=group_display, upn=user_upn, reason="missing_id")
-        return
+        return False
     try:
         client.request(
             "POST",
@@ -447,11 +447,12 @@ def add_group_member(
             payload={"@odata.id": f"https://graph.microsoft.com/v1.0/directoryObjects/{user_id}"},
         )
         client.logger.event("group.member.added", "success", group=group_display, upn=user_upn)
+        return True
     except RuntimeError as err:
         msg = str(err).lower()
         if "one or more added object references already exist" in msg or "already exists" in msg or "conflict" in msg:
             client.logger.event("group.member.exists", "success", group=group_display, upn=user_upn)
-            return
+            return True
         raise
 
 
@@ -461,10 +462,10 @@ def add_group_owner(
     group_display: str,
     user_id: str,
     user_upn: str,
-) -> None:
+) -> bool:
     if not group_id or not user_id:
         client.logger.event("group.owner.skipped", "warn", group=group_display, upn=user_upn, reason="missing_id")
-        return
+        return False
     try:
         client.request(
             "POST",
@@ -472,11 +473,12 @@ def add_group_owner(
             payload={"@odata.id": f"https://graph.microsoft.com/v1.0/directoryObjects/{user_id}"},
         )
         client.logger.event("group.owner.added", "success", group=group_display, upn=user_upn)
+        return True
     except RuntimeError as err:
         msg = str(err).lower()
         if "one or more added object references already exist" in msg or "already exists" in msg or "conflict" in msg:
             client.logger.event("group.owner.exists", "success", group=group_display, upn=user_upn)
-            return
+            return True
         raise
 
 
@@ -603,21 +605,26 @@ def seed_group_memberships(
     cfg: dict,
     users_by_alias: dict[str, dict],
     resolved_users: list[UserDef],
+    seeded_group_ids: dict[str, str],
 ) -> dict[str, int]:
     counts: dict[str, int] = {}
-    group_ids = get_group_id_map(client)
+    # The group list can lag behind a group that was only just created, so the ids from its creation win.
+    group_ids = {**get_group_id_map(client), **seeded_group_ids}
     internal_users = [record for record in resolved_users if not record.is_guest]
     total_members = 0
     total_owners = 0
+    skipped_members = 0
 
     def add(member_plan: str, alias: str) -> None:
-        nonlocal total_members
+        nonlocal total_members, skipped_members
         if alias not in users_by_alias:
             return
         user_record = users_by_alias[alias]
         group_id = group_ids.get(member_plan)
         upn = f"{alias}@{cfg['tenant']['tenantDomain']}"
-        add_group_member(client, group_id or "", member_plan, user_record["id"], upn)
+        if not add_group_member(client, group_id or "", member_plan, user_record["id"], upn):
+            skipped_members += 1
+            return
         counts[member_plan] = counts.get(member_plan, 0) + 1
         total_members += 1
 
@@ -628,8 +635,8 @@ def seed_group_memberships(
         user_record = users_by_alias[alias]
         group_id = group_ids.get(group_plan)
         upn = f"{alias}@{cfg['tenant']['tenantDomain']}"
-        add_group_owner(client, group_id or "", group_plan, user_record["id"], upn)
-        total_owners += 1
+        if add_group_owner(client, group_id or "", group_plan, user_record["id"], upn):
+            total_owners += 1
 
     # Core security groups
     all_users_group = cfg["groupNames"]["allUsers"]
@@ -687,6 +694,7 @@ def seed_group_memberships(
             add_owner(team_group, alias)
 
     counts["totalMembers"] = total_members
+    counts["skippedMembers"] = skipped_members
     counts["totalOwners"] = total_owners
     return counts
 
@@ -752,14 +760,17 @@ def main(argv: list[str]) -> int:
         resolved_users.append(user)
         if record and record.get("id"):
             users_by_alias[user.alias] = record
+    seeded_group_ids: dict[str, str] = {}
     for group in groups:
-        ensure_group(client, group)
+        record = ensure_group(client, group)
+        if record and record.get("id"):
+            seeded_group_ids[group.display_name] = record["id"]
     for dynamic_group in dynamic_groups:
         ensure_dynamic_group(client, dynamic_group)
 
     membership_summary: dict[str, int] | None = None
     if not args.dry_run and users_by_alias:
-        membership_summary = seed_group_memberships(client, cfg, users_by_alias, resolved_users)
+        membership_summary = seed_group_memberships(client, cfg, users_by_alias, resolved_users, seeded_group_ids)
 
     manifest["completedAt"] = utc_now()
     manifest["status"] = "completed"
@@ -775,4 +786,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    os.umask(0o077)  # the logs and manifests name the tenant's users
     raise SystemExit(main(sys.argv[1:]))

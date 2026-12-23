@@ -19,63 +19,99 @@ $policyPath = Join-Path (Split-Path $PSScriptRoot -Parent) "policies/entra"
 $templates = Get-ChildItem -Path $policyPath -Filter *.json -File | Sort-Object Name | Select-Object -ExpandProperty Name
 
 if (-not $DryRun) {
-  $allUsersGroupId = Get-GroupId -DisplayName $cfg.groupNames.allUsers
-  $adminGroupId = Get-GroupId -DisplayName $cfg.groupNames.admins
-  $breakGlassGroupId = Get-GroupId -DisplayName $cfg.groupNames.breakGlass
-
-  $templatesRequiringDefaultsOff = @()
-  foreach ($template in $templates) {
-    $path = Join-Path $policyPath $template
-    if (-not (Test-Path $path)) { continue }
-    $payload = (Get-Content $path -Raw | ConvertFrom-Json)
-    if ($payload.state -and $payload.state -ne "reportOnly" -and $payload.state -ne "disabled") {
-      $templatesRequiringDefaultsOff += $template
-    }
+  $configuredGroups = @{
+    ALL_USERS_GROUP_ID = $cfg.groupNames.allUsers
+    ADMINS_GROUP_ID = $cfg.groupNames.admins
+    BREAKGLASS_GROUP_ID = $cfg.groupNames.breakGlass
+    REPORTING_GROUP_ID = $cfg.groupNames.reporting
   }
+  $defaultsUri = "https://graph.microsoft.com/v1.0/policies/identitySecurityDefaultsEnforcementPolicy"
 
-  if ($templatesRequiringDefaultsOff.Count -gt 0) {
-    $securityDefaults = Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/policies/identitySecurityDefaultsEnforcementPolicy"
-    Write-BootstrapEvent -Message "security.defaults.detected" -Status "success" -Step "security" -Details @{isEnabled=$securityDefaults.isEnabled}
-    if ($securityDefaults.isEnabled -and $DisableSecurityDefaults) {
-      Invoke-BootstrapCommand -Name "disable-security-defaults" -Module "graph" -Step "security" -Action {
-        Invoke-MgGraphRequest -Method PATCH -Uri "https://graph.microsoft.com/v1.0/policies/identitySecurityDefaultsEnforcementPolicy" -Body '{"isEnabled":false}'
-      } | Out-Null
-    } elseif ($securityDefaults.isEnabled) {
-      Write-BootstrapEvent -Message "security.defaults.blocking" -Status "warn" -Step "security" -Details @{templates=$templatesRequiringDefaultsOff}
-    }
-  }
-
+  $reportOnlyPolicies = @()
+  $enforcedPolicies = @()
+  $unresolved = @()
   foreach ($template in $templates) {
-    $path = Join-Path $policyPath $template
-    if (-not (Test-Path $path)) { continue }
-    $raw = Get-Content $path -Raw
-    $raw = $raw.Replace("{{ALL_USERS_GROUP_ID}}", $allUsersGroupId)
-    $raw = $raw.Replace("{{ADMINS_GROUP_ID}}", $adminGroupId)
-    $raw = $raw.Replace("{{BREAKGLASS_GROUP_ID}}", $breakGlassGroupId)
+    $raw = Get-Content (Join-Path $policyPath $template) -Raw
+    $missing = @()
+    foreach ($token in @([regex]::Matches($raw, "\{\{([A-Za-z0-9_]+)\}\}") | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)) {
+      # Any other placeholder is a group's display name with "_" for "-", as in {{GROUP_SG_RISK_OVERSHARE_01}}.
+      $groupName = if ($configuredGroups.ContainsKey($token)) { $configuredGroups[$token] } else { ($token -replace "^GROUP_", "").Replace("_", "-") }
+      $groupId = Get-GroupId -DisplayName $groupName
+      if ($groupId) { $raw = $raw.Replace("{{$token}}", $groupId) } else { $missing += $groupName }
+    }
+    if ($missing.Count -gt 0) {
+      Write-BootstrapEvent -Message "ca.policy.skipped.missingGroup" -Status "warn" -Step "security" -Details @{file=$template; groups=$missing}
+      $unresolved += $template
+      continue
+    }
     $payload = $raw | ConvertFrom-Json
     if ($payload.state -eq "reportOnly") {
       $payload.state = "enabledForReportingButNotEnforced"
     }
+    if ($payload.state -eq "enabledForReportingButNotEnforced" -or $payload.state -eq "disabled") {
+      $reportOnlyPolicies += $payload
+    } else {
+      $enforcedPolicies += $payload
+    }
+  }
 
-    if ($payload.state -and $payload.state -ne "enabledForReportingButNotEnforced" -and $payload.state -ne "disabled") {
-      $securityDefaults = Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/policies/identitySecurityDefaultsEnforcementPolicy"
-      if ($securityDefaults.isEnabled) {
-        Write-BootstrapEvent -Message "ca.policy.skipped.securityDefaultsEnabled" -Status "warn" -Step "security" -Details @{policy=$payload.displayName}
-        continue
+  # Returns whether the policy is there with the state that its template asks for.
+  function Ensure-CaPolicy {
+    param([psobject]$Payload)
+    $existing = Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies?`$filter=displayName eq '$($Payload.displayName.Replace("'", "''"))'" -OutputType PSObject |
+      Select-Object -ExpandProperty Value |
+      Where-Object displayName -eq $Payload.displayName |
+      Select-Object -First 1
+    if ($existing) {
+      Write-BootstrapEvent -Message "ca.policy.exists" -Status "success" -Step "security" -Details @{policy=$Payload.displayName}
+      return $existing.state -eq $Payload.state
+    }
+    Invoke-BootstrapCommand -Name "create-ca-$($Payload.displayName)" -Module "graph" -Step "security" -Action {
+      Invoke-MgGraphRequest -Method POST -Uri "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies" -Body ($Payload | ConvertTo-Json -Depth 20)
+    } | Out-Null
+    return $true
+  }
+
+  # These work beside the security defaults, so they go first: a tenant or session that takes no Conditional Access
+  # policy stops the step here, with the defaults still on.
+  foreach ($payload in $reportOnlyPolicies) {
+    Ensure-CaPolicy -Payload $payload | Out-Null
+  }
+
+  $defaultsOn = $false
+  $switchedOff = $false
+  if ($enforcedPolicies.Count -gt 0) {
+    $defaultsOn = [bool](Invoke-MgGraphRequest -Method GET -Uri $defaultsUri -OutputType PSObject).isEnabled
+    Write-BootstrapEvent -Message "security.defaults.detected" -Status "success" -Step "security" -Details @{isEnabled=$defaultsOn}
+    if ($defaultsOn -and $DisableSecurityDefaults -and $unresolved.Count -eq 0) {
+      $switchedOff = $true
+    } elseif ($defaultsOn) {
+      Write-BootstrapEvent -Message "security.defaults.blocking" -Status "warn" -Step "security" -Details @{policies=@($enforcedPolicies | ForEach-Object { $_.displayName })}
+    }
+  }
+
+  if (-not $defaultsOn -or $switchedOff) {
+    $enforcedInPlace = $false
+    try {
+      if ($switchedOff) {
+        Invoke-BootstrapCommand -Name "disable-security-defaults" -Module "graph" -Step "security" -Action {
+          Invoke-MgGraphRequest -Method PATCH -Uri $defaultsUri -Body '{"isEnabled":false}'
+        } | Out-Null
+      }
+      foreach ($payload in $enforcedPolicies) {
+        if (Ensure-CaPolicy -Payload $payload) { $enforcedInPlace = $true }
+      }
+    } finally {
+      if ($switchedOff -and -not $enforcedInPlace) {
+        Invoke-BootstrapCommand -Name "restore-security-defaults" -Module "graph" -Step "security" -Action {
+          Invoke-MgGraphRequest -Method PATCH -Uri $defaultsUri -Body '{"isEnabled":true}'
+        } | Out-Null
       }
     }
+  }
 
-    $existing = Invoke-MgGraphRequest -Method GET -Uri "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies?`$filter=displayName eq '$($payload.displayName.Replace("'", "''"))'" |
-      Select-Object -ExpandProperty Value |
-      Where-Object displayName -eq $payload.displayName
-    if ($existing) {
-      Write-BootstrapEvent -Message "ca.policy.exists" -Status "success" -Step "security" -Details @{policy=$payload.displayName}
-      continue
-    }
-
-    Invoke-BootstrapCommand -Name "create-ca-$($payload.displayName)" -Module "graph" -Step "security" -Action {
-      Invoke-MgGraphRequest -Method POST -Uri "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies" -Body ($payload | ConvertTo-Json -Depth 20)
-    } | Out-Null
+  if ($unresolved.Count -gt 0) {
+    throw "The security baseline is incomplete: these Conditional Access policies name a group that was not found: $($unresolved -join ', '). Run identities first."
   }
 
   Write-BootstrapEvent -Message "secure.baseline.pim" -Status "warn" -Step "security" -Details @{
