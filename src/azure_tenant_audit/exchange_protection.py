@@ -233,6 +233,16 @@ def custom_domains(snapshot: Mapping[str, Any] | None) -> list[str]:
     return sorted(set(names))
 
 
+def _domain_type_unknown(snapshot: Mapping[str, Any] | None) -> bool:
+    """Whether an accepted domain that could be a custom one came back without a type this module knows."""
+    known = {name.lower() for name in _DOMAIN_TYPE_BY_NUMBER.values()}
+    return any(
+        (domain_type_text(row.get("domain_type")) or "").lower() not in known
+        for row in source_records(snapshot, SOURCE_DOMAINS)
+        if (name := (domain_text(row.get("domain_name")) or "").lower()) and not name.endswith(_MAILBOX_ONLY_SUFFIXES)
+    )
+
+
 def dns_reports_dkim_missing(record: Mapping[str, Any]) -> bool:
     """Whether ``dns_posture.dkim_missing`` fires for this DNS posture record (kept in step with findings.py)."""
     if "dkim" in unresolved_sections(record):
@@ -291,6 +301,8 @@ def inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return None
     if not source_read_in_full(snapshot, SOURCE_DOMAINS):
         return "acceptedDomains_not_read_in_full"
+    if _domain_type_unknown(snapshot):
+        return "accepted_domain_type_not_returned"
     domains = custom_domains(snapshot)
     if not domains:
         return "no_custom_domains"

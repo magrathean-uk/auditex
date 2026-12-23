@@ -335,9 +335,16 @@ def test_a_throttled_read_is_retried_once_after_retry_after(monkeypatch) -> None
     session = FakeSession(FakeResponse(429, body=b"", headers={"Retry-After": "120"}), FakeResponse())
     result, _, events = collect(FakeClient(), session, monkeypatch)
     assert section(result)["status"] == "ok" and len(session.calls) == 2
-    assert ("sleep", {"seconds": spa.MAX_RETRY_AFTER_SECONDS}) in events  # Retry-After is capped
+    assert ("sleep", {"seconds": 120.0}) in events
     attempts = [details["attempt"] for event, details in events if event == "sharepoint_admin_rest.request"]
     assert attempts == [1, 2]
+
+
+def test_a_retry_after_past_the_bound_sends_nothing_more(monkeypatch) -> None:  # noqa: ANN001
+    session = FakeSession(FakeResponse(429, body=b"", headers={"Retry-After": "121"}), FakeResponse())
+    result, _, events = collect(FakeClient(), session, monkeypatch)
+    assert section(result)["reason"] == "sharepoint_admin_throttled" and len(session.calls) == 1
+    assert not [event for event, _ in events if event == "sleep"]
 
 
 def test_absent_fields_stay_absent_and_null_stays_null() -> None:

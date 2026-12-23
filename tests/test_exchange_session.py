@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
 from types import SimpleNamespace
 
@@ -82,10 +83,13 @@ def test_untrusted_organization_is_never_interpolated(monkeypatch) -> None:  # n
     calls = _capture_run(monkeypatch)
     session = {"kind": "exchange_online", "access_token": "t", "organization": "x.onmicrosoft.com'; Remove-Item -Recurse /"}
 
-    PowerShellGraphAdapter().run("Get-RemoteDomain", session=session)
+    events: list[tuple] = []
+    result = PowerShellGraphAdapter().run("Get-RemoteDomain", session=session, log_event=lambda *event: events.append(event))
 
-    assert "Connect-ExchangeOnline" not in calls[0]["argv"][-1]
-    assert "AUDITEX_EXO_ACCESS_TOKEN" not in calls[0]["env"]
+    # Without a session no cmdlet can answer, so no process starts at all.
+    assert calls == []
+    assert result["error"] == result["error_class"] == "session_not_connected"
+    assert [event[0] for event in events] == ["command.failed"]
 
 
 def test_missing_session_is_labelled_not_command_not_found(monkeypatch) -> None:  # noqa: ANN001
@@ -191,3 +195,105 @@ def test_real_adapter_empty_lists_keep_exchange_collector_ok(monkeypatch, list_s
     assert all(row['status'] == 'ok' or row.get('section_scoped') for row in result.coverage)
     # The Security & Compliance reads open no session without a certificate credential and are never invoked.
     assert len(calls) == len(ExchangePolicyCollector.command_collectors) - len(IPPS_OPERATIONS)
+
+
+EXCHANGE_SESSION = {"kind": "exchange_online", "access_token": "constructed-token", "organization": "constructed.onmicrosoft.com"}
+
+
+@pytest.mark.parametrize("name", ["remoteDomains", "antiPhishPolicies"])
+def test_a_failed_exchange_connect_is_named_and_keeps_the_original_error(monkeypatch, name) -> None:  # noqa: ANN001
+    calls = _capture_run(monkeypatch, stderr="exchange_session_not_opened\nException: Unauthorized", returncode=1)
+    command = dict(ExchangePolicyCollector.command_collectors)[name]
+    result = PowerShellGraphAdapter().run(command, session=EXCHANGE_SESSION)
+    assert result["error_class"] == "session_not_connected"
+    assert "catch { [Console]::Error.WriteLine('exchange_session_not_opened'); throw }" in calls[0]["argv"][-1]
+    if name == "remoteDomains":
+        assert "Unauthorized" in result["stderr"]
+
+
+class _ScriptedAdapter:
+    """Answers each Exchange read with the next error class of ``script`` (None is an empty answer), then with rows."""
+
+    def __init__(self, script: dict[str, str]) -> None:
+        self.script = script
+        self.names = {command: name for name, command in ExchangePolicyCollector.command_collectors}
+        self.started: list[str] = []
+
+    def run(self, command, log_event=None, session=None):  # noqa: ANN001
+        name = self.names[command]
+        self.started.append(name)
+        error = self.script.get(name) or self.script.get("*")
+        return {"error": error, "error_class": error} if error else {"value": []}
+
+
+def _collect_scripted(monkeypatch, script: dict[str, str]):  # noqa: ANN001
+    adapter = _ScriptedAdapter(script)
+    events: list[tuple] = []
+    monkeypatch.setattr("azure_tenant_audit.collectors.exchange_policy.get_adapter", lambda _: adapter)
+    result = ExchangePolicyCollector().run({"audit_logger": lambda *event: events.append(event)})
+    return adapter.started, {row["name"]: row for row in result.coverage}, [event[0] for event in events], result
+
+
+@pytest.mark.parametrize("error", ["session_not_connected", "command_timeout"])
+def test_two_unanswered_exchange_reads_stop_the_rest(monkeypatch, error) -> None:  # noqa: ANN001
+    started, rows, events, result = _collect_scripted(monkeypatch, {"*": error})
+    assert started == ["transportRules", "inboundConnectors"]
+    assert result.status == "partial"
+    later = [row for name, row in rows.items() if name not in {*started, *IPPS_OPERATIONS}]
+    assert len(later) == 26
+    assert all(row["status"] == "failed" and row["error_class"] == "session_not_connected" for row in later)
+    assert events == ["collector.exchange_session.stopped"]
+
+
+def test_a_single_or_whole_tenant_timeout_does_not_stop_the_exchange_reads(monkeypatch) -> None:  # noqa: ANN001
+    script = dict.fromkeys(("inboundConnectors", "mailboxAuditBypass", "malwareFilterPolicy", "casMailboxSmtpAuth"), "command_timeout")
+    started, _, events, _ = _collect_scripted(monkeypatch, script)
+    assert len(started) == len(ExchangePolicyCollector.command_collectors) - len(IPPS_OPERATIONS)
+    assert events == []
+
+
+def test_coverage_holds_the_measured_time_of_each_exchange_read(monkeypatch) -> None:  # noqa: ANN001
+    import time
+
+    class _Slow(_ScriptedAdapter):
+        def run(self, command, log_event=None, session=None):  # noqa: ANN001
+            time.sleep(0.002)
+            return super().run(command)
+
+    monkeypatch.setattr("azure_tenant_audit.collectors.exchange_policy.get_adapter", lambda _: _Slow({}))
+    rows = {row["name"]: row for row in ExchangePolicyCollector().run({}).coverage}
+    assert all((row["duration_ms"] == 0.0) == (name in IPPS_OPERATIONS) for name, row in rows.items())
+
+
+def test_warnings_leave_stdout_before_the_json_is_read(monkeypatch) -> None:  # noqa: ANN001
+    """A pwsh child writes its warning stream to stdout; the script sends it to stderr around the whole pipeline."""
+    calls = _capture_run(monkeypatch, stdout="[]")
+    PowerShellGraphAdapter().run(",@(Get-InboundConnector | Select-Object Name)", session=EXCHANGE_SESSION)
+    script = calls[0]["argv"][-1]
+    body, _, tail = script.partition(" 3>&1 6>$null | ")
+    assert body.index("& { ") < body.index("Connect-ExchangeOnline") < body.index("Get-InboundConnector")
+    assert "WarningRecord" in tail and "[Console]::Error.WriteLine" in tail
+
+
+@pytest.mark.skipif(shutil.which("pwsh") is None, reason="PowerShell 7 is not installed")
+def test_a_real_warning_does_not_cost_the_read(monkeypatch) -> None:  # noqa: ANN001
+    prelude = "function Get-Constructed { Write-Warning 'constructed warning'; Write-Host 'note'; [pscustomobject]@{ Name = 'x' } }; "
+    monkeypatch.setattr(PowerShellGraphAdapter, "_session_prelude", staticmethod(lambda session, env: prelude))
+    events: list[tuple] = []
+    result = PowerShellGraphAdapter().run(",@(Get-Constructed)", log_event=lambda *event: events.append(event))
+    assert result["value"] == [{"Name": "x"}]
+    assert events[-1][2]["stderr_bytes"] > 0
+
+
+@pytest.mark.parametrize("name,sampled", [("dlpCompliancePolicies", False), ("dlpComplianceRules", False),
+                                         ("safeLinksRules", False), ("atpBuiltInProtectionRules", False),
+                                         ("transportConfig", True)])
+def test_reads_that_name_recipients_leave_no_sample_in_the_log(monkeypatch, name, sampled) -> None:  # noqa: ANN001
+    _capture_run(monkeypatch, stdout='[{"Name": "Planted Person"}]')
+    events: list[tuple] = []
+    PowerShellGraphAdapter().run(dict(ExchangePolicyCollector.command_collectors)[name],
+                                 log_event=lambda *event: events.append(event))
+    details = events[-1][2]
+    assert details["stdout_bytes"] > 0
+    assert ("stdout_sample" in details) is sampled
+    assert ("Planted Person" in str(events)) is sampled

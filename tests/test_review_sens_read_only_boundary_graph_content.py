@@ -42,6 +42,10 @@ CONTENT_EXPANSIONS = (
     "Get-MgUserChat -UserId u -ExpandProperty:lastMessagePreview",
     "Get-MgUserChat -UserId u -Expand lastMessagePreview",
     "Get-MgUserChat -UserId u -ExpandProperty members,lastMessagePreview",
+    "Get-MgUserChat -UserId u -ExpandProperty:members,lastMessagePreview",
+    "Get-MgUserChat -UserId u -ExpandProperty:'members','lastMessagePreview'",
+    "Get-MgUserChat -UserId u -ExpandProperty members,\n 'lastMessagePreview'",
+    "Get-MgUserChat -Top (Get-Random) -ExpandProperty lastMessagePreview",
     "Get-MgChat -ExpandProperty messages",
     "Get-MgSiteList -SiteId s -ExpandProperty items",
     "Get-MgUserMailFolder -UserId u -ExpandProperty messages",
@@ -54,6 +58,8 @@ CONTENT_EXPANSIONS = (
 METADATA = (
     "Get-MgUser",
     "Get-MgUserChat -UserId u -ExpandProperty members",
+    "Get-MgUserChat -Top (Get-Random) -ExpandProperty:members,owners",
+    "Get-MgUser -Property @('id', \"displayName\")",
     "Get-MgSite -SiteId s",
     "Get-MgSiteList -SiteId s",
     "Get-MgSiteContentType -SiteId s",
@@ -113,6 +119,10 @@ UNRESOLVED_PROJECTIONS = (
     "Get-MgUserChat -UserId u -ExpandProperty:'lastMessagePreview'",
     "Get-MgSiteList -SiteId s -ExpandProperty 'items($expand=fields)'",
     "Get-MgUserChat -UserId u -ExpandProperty @('members', $x)",
+    "$p = 'lastMessagePreview'; Get-MgUserChat -UserId u -ExpandProperty \"$p\"",
+    "$p = @{ExpandProperty='messages'}; Get-MgChat -Top (Get-Random) @p",
+    "Get-MgUserChat -UserId u -ExpandProperty ('lastMessage' + 'Preview')",
+    "Get-MgUserChat -UserId u -ExpandProperty lastMessage'Preview'",
 )
 
 
