@@ -890,6 +890,8 @@ def _control_note(control: dict[str, Any], status: str) -> str:
     parts: list[str] = []
     if status == "accepted":
         parts.append("Accepted risk recorded in the run.")
+        if why := _not_evaluated_reasons(control):
+            parts.append(f"Not every mapped rule could be evaluated in full: {why}.")
     elif status == "not_assessed":
         if requirement_status and reason == f"requirement_status:{requirement_status}":
             parts.append(f"CE requirement status is {requirement_status.replace('_', ' ')}; Auditex reports no verdict for it.")
@@ -965,7 +967,14 @@ def _baselines(alignment: dict[str, Any]) -> dict[str, Any] | None:
             agreement = _text(control.get("agreement"))
             findings = _count(control.get("auditex_open_finding_count"), 0)
             verdict = {"agrees": "agree", "auditex_only": "disagree", "microsoft_only": "disagree"}.get(agreement, "not_assessed")
-            if agreement == "auditex_only":
+            accepted = _text(control.get("auditex_state")) == "accepted_risk"
+            if accepted and agreement in {"agrees", "auditex_only"}:
+                note = "Auditex found a gap here whose risk is accepted; " + (
+                    "Microsoft reports a gap too." if agreement == "agrees" else "Microsoft scores this control as complete."
+                )
+            elif agreement == "auditex_not_assessed":
+                note = "Microsoft scores this control as complete, but Auditex could not check it in this run."
+            elif agreement == "auditex_only":
                 note = f"Microsoft scores this control as complete, but Auditex has {_plural(findings, 'open finding')} here."
             elif agreement == "microsoft_only":
                 note = "Microsoft reports a gap and Auditex has no open finding; the rule may not have been assessed in this run."

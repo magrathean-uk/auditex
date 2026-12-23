@@ -32,7 +32,7 @@ SIGNAL_CATALOG: dict[str, dict[str, str]] = {
         "source": "exchange_policy.organizationAuditConfig (Get-OrganizationConfig)",
     },
     "mailbox_audit_bypass_clear": {
-        "title": "No mailbox audit bypass",
+        "title": "Mailbox auditing applies to every account",
         "why_it_matters": "Accounts with an audit bypass association can read or change any mailbox they can access without leaving mailbox audit records.",
         "source": "exchange_policy.mailboxAuditBypass (Get-MailboxAuditBypassAssociation, count only)",
     },
@@ -153,10 +153,10 @@ def _mailbox_audit_bypass(payloads: dict[str, Any], diagnostics: list[dict[str, 
     if not rows:
         # Measure-Object always yields a Count row, so an empty payload is not proof of zero.
         return "unknown", "empty_output", None
-    try:
-        count = int(rows[0].get("Count") or 0)
-    except (TypeError, ValueError):
+    text = str(rows[0].get("Count")).strip()
+    if not (text.isascii() and text.isdigit()):
         return "unknown", "property_missing", None
+    count = int(text)
     return ("off", "bypass_associations_present", count) if count > 0 else ("on", "no_bypass_associations", 0)
 
 
@@ -165,8 +165,11 @@ def _alert_policies(payloads: dict[str, Any], diagnostics: list[dict[str, Any]])
     if state != "collected":
         return (*_unknown(state), None)
     rows = _rows(section)
-    enabled = [row for row in rows if _truthy(row.get("Disabled")) is not True]
-    value = {"policy_count": len(rows), "enabled_count": len(enabled)}
+    disabled = [_truthy(row.get("Disabled")) for row in rows]
+    enabled = disabled.count(False)
+    if not enabled and None in disabled:
+        return "unknown", "property_missing", None
+    value = {"policy_count": len(rows), "enabled_count": enabled}
     return ("on", "enabled_alert_policies", value) if enabled else ("off", "no_enabled_alert_policies", value)
 
 
@@ -306,6 +309,16 @@ _SIGNAL_BUILDERS = {
     "defender_alert_api": ("defender", "securityAlerts", _defender_alerts),
     "siem_log_export": ("", "", _siem_export),
 }
+
+
+# Every section a signal reads: its own, and the two more that the Defender signal looks at.
+SIGNAL_SECTIONS = frozenset(
+    {
+        *((collector, key) for collector, key, _builder in _SIGNAL_BUILDERS.values() if collector),
+        ("sentinel_xdr", "xdrAlerts"),
+        ("licensing", "subscribedSkus"),
+    }
+)
 
 
 def build_detection_signals(

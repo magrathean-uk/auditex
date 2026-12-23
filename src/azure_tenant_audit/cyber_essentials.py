@@ -104,6 +104,8 @@ def _requirement_row(
             reason = PARTIAL_NO_GAP_REASON
         elif status == NOT_ASSESSED:
             reason = RULES_NOT_EVALUATED_REASON
+        if status == "accepted_risk" or reason == RULES_NOT_EVALUATED_REASON:
+            # A waiver accepts what was found; what no rule could judge is still named beside it.
             not_assessed_reasons = sorted(
                 {str(item["reason"]) for item in deciding if not item.get("evaluated") and item.get("reason")}
             )

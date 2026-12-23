@@ -546,9 +546,11 @@ def _agreement(auditex_state: str, microsoft_state: str) -> str:
     if microsoft_state == "no_data":
         return "no_microsoft_data"
     microsoft_gap = microsoft_state != "implemented"
-    if auditex_state == "fail":
+    if auditex_state in {"fail", "accepted_risk"}:
         return "agrees" if microsoft_gap else "auditex_only"
-    return "microsoft_only" if microsoft_gap else "agrees"
+    if microsoft_gap:
+        return "microsoft_only"
+    return "agrees" if auditex_state == "no_finding" else "auditex_not_assessed"
 
 
 def build_secure_score_reconciliation(
@@ -556,14 +558,21 @@ def build_secure_score_reconciliation(
     normalized_snapshot: Mapping[str, Any] | None,
     *,
     mappings: Mapping[str, Mapping[str, list[str]]] | None = None,
+    control_statuses: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Compare Microsoft Secure Score control results with Auditex findings.
 
-    ``agreement`` values: ``agrees`` (both flag a gap, or neither does),
-    ``auditex_only`` (Auditex has an open finding but Microsoft scores the
+    ``control_statuses`` maps a control profile id to its status in the ``ms_secure_score`` framework.
+    ``auditex_state`` is ``fail`` (an open finding), ``accepted_risk`` (only waived findings), ``no_finding`` (every
+    mapped rule was evaluated and found nothing) or ``not_assessed`` (no finding, and not every rule was evaluated).
+
+    ``agreement`` values: ``agrees`` (both see a gap, accepted or not, or
+    neither does), ``auditex_only`` (Auditex sees a gap but Microsoft scores the
     control as fully implemented), ``microsoft_only`` (Microsoft reports a gap
-    and Auditex has no open finding, which can also mean the rule was not
-    assessed), ``no_microsoft_data`` (no control score in the snapshot).
+    and Auditex has no finding, which can also mean the rule was not
+    assessed), ``auditex_not_assessed`` (Microsoft scores the control as fully
+    implemented and Auditex could not check it), ``no_microsoft_data`` (no
+    control score in the snapshot).
     """
     mapping_rows = mappings if mappings is not None else _shipped_control_mappings()
     rules_by_control: dict[str, set[str]] = defaultdict(set)
@@ -599,7 +608,8 @@ def build_secure_score_reconciliation(
         maximum = _number(profile.get("max_score"))
         percent = _number(control_score.get("score_in_percentage"))
         microsoft_state = _microsoft_state(score, maximum, percent)
-        auditex_state = "fail" if open_ids else "no_finding"
+        status = (control_statuses or {}).get(control_id)
+        auditex_state = "fail" if open_ids else {"pass": "no_finding", "accepted_risk": "accepted_risk"}.get(str(status), _NOT_ASSESSED)
         rows.append(
             {
                 "control_profile_id": control_id,
@@ -964,10 +974,30 @@ def _risky_signin_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     return "risk_detail_hidden"
 
 
+def sharepoint_principal_domain(edge: Mapping[str, Any]) -> str | None:
+    """The home domain of whoever a site permission names, or ``None`` when the row holds no address.
+
+    A guest's sign-in name is ``name_partner.com#EXT#@tenant.onmicrosoft.com``: the domain at its end is the tenant's own.
+    """
+    for key in ("target_user_principal_name", "target_email", "target_name", "target_id"):
+        text = _lower(edge.get(key))
+        if "#ext#" in text:
+            return text.split("#ext#", 1)[0].rsplit("_", 1)[-1] or "#ext#"
+        if domain := text.rpartition("@")[2].strip() if "@" in text else "":
+            return domain
+    return None
+
+
 def _sharepoint_external_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
-    """Telling an external principal from an internal one needs the tenant's own domain list."""
+    """Telling an external principal from an internal one needs an address and the tenant's own domain list."""
     if snapshot is None:
         return "inputs_not_available"
+    # A group is always the tenant's own, so only a person without an address is undecided.
+    if any(
+        _lower(row.get("target_type")) in {"user", "siteuser"} and sharepoint_principal_domain(row) is None
+        for row in _records(snapshot, "sharepoint_permission_edges")
+    ):
+        return "site_principal_address_not_read"
     for record in _records(snapshot, "domain_hybrid_objects"):
         if record.get("is_verified") is False:
             continue
@@ -1126,6 +1156,17 @@ def _summary(snapshot: Mapping[str, Any], section: str, kind: str) -> Mapping[st
     return next((row for row in _records(snapshot, section) if row.get("kind") == kind), None)
 
 
+def _platform_unknown_gap(snapshot: Mapping[str, Any]) -> str | None:
+    """A device without a recognised platform may belong to the platform a rule judges, and nothing else counts it."""
+    summary = _summary(snapshot, endpoint_posture.DEVICE_SECTION, endpoint_posture.DEVICE_SUMMARY_KIND) or {}
+    unknown = sum(
+        int(row.get("count") or 0)
+        for row in summary.get("os_lifecycle_unknown_reasons") or []
+        if row.get("reason") in {"platform_missing", "platform_unrecognised"}
+    )
+    return f"platform_unknown_for_{unknown}_devices" if unknown else None
+
+
 def _device_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
     if snapshot is None:
         return "inputs_not_available"
@@ -1159,11 +1200,15 @@ def _defender_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> st
         return f"device_list_{summary.get('devices_read_state')}"
     if summary.get("read_state") != "collected":
         return f"defender_state_{summary.get('read_state')}"
+    if gap := _platform_unknown_gap(snapshot):
+        return gap
     if not summary.get("windows_device_count"):
         return "no_windows_devices"
     unavailable = int(summary.get("state_not_reported") or 0) + int(summary.get("state_read_failed") or 0)
     if unavailable:
         return f"defender_state_unavailable_for_{unavailable}_devices"
+    if summary.get("state_out_of_date"):
+        return f"defender_state_out_of_date_for_{summary['state_out_of_date']}_devices"
     field = _DEFENDER_RULE_FIELDS[rule_id]
     unknown = sum(
         1
@@ -1183,6 +1228,8 @@ def _compliance_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
         return f"compliance_policies_{summary.get('policies_read_state')}"
     if summary.get("devices_read_state") != "collected":
         return f"device_list_{summary.get('devices_read_state')}"
+    if gap := _platform_unknown_gap(snapshot):
+        return gap
     platforms = [
         row
         for row in _records(snapshot, endpoint_posture.COMPLIANCE_SECTION)
@@ -1220,17 +1267,18 @@ def _update_ring_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) ->
         if not summary.get("rings_assigned") and (summary.get("profiles_assigned") or summary.get("windows_comanaged_device_count")):
             # Updates may be managed through an update profile or Configuration Manager: no ring is not no management.
             return "update_managed_by_other_means"
-        return None
-    if not summary.get("rings_assigned"):
+    elif not summary.get("rings_assigned"):
         return "no_assigned_update_ring"
     assigned = [
         row
         for row in _records(snapshot, endpoint_posture.UPDATE_SECTION)
         if row.get("kind") == endpoint_posture.UPDATE_RING_KIND and row.get("assigned") is True
     ]
-    if any(not endpoint_posture.ring_settings_known(row) for row in assigned):
+    if rule_id != "intune_depth.update_ring_not_assigned" and any(not endpoint_posture.ring_settings_known(row) for row in assigned):
         return "ring_settings_not_returned"
-    return None
+    # An assigned ring shows that updates are automatic only when it installs them by itself.
+    gaps = {endpoint_posture.ring_automatic_update_gap(row) for row in assigned}
+    return next((gap for gap in (endpoint_posture.RING_NOTIFIES_ONLY, endpoint_posture.RING_MODE_UNKNOWN) if gap in gaps), None)
 
 
 def _teams_federation_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
@@ -1272,6 +1320,32 @@ def _break_glass_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str = _
     return None
 
 
+_SERVICE_ISSUE_RULE = "service_health.active_service_issue"
+# ``serviceHealthStatus`` values of Microsoft Graph, lower-cased, that close an issue. Every other one leaves it open.
+_CLOSED_SERVICE_ISSUE_STATUSES = frozenset(
+    {
+        "serviceoperational", "servicerestored", "falsepositive", "resolved", "resolvedexternal", "mitigated",
+        "mitigatedexternal", "postincidentreviewpublished", "investigationsuspended",
+    }
+)
+_UNREAD_SERVICE_ISSUE_STATUSES = frozenset({"", "unknownfuturevalue"})
+
+
+def service_issue_active(issue: Mapping[str, Any]) -> bool:
+    return _lower(issue.get("status")) not in _CLOSED_SERVICE_ISSUE_STATUSES | _UNREAD_SERVICE_ISSUE_STATUSES
+
+
+def _service_issue_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    if snapshot is None:
+        return "inputs_not_available"
+    if any(
+        row.get("source_name") == "serviceIssues" and _lower(row.get("status")) in _UNREAD_SERVICE_ISSUE_STATUSES
+        for row in _records(snapshot, "service_health_objects")
+    ):
+        return "service_issue_status_not_returned"
+    return None
+
+
 _BREACH_DOMAIN_RULES = frozenset({"breach.domain_added_recent", "breach.domain_federation_changed"})
 
 
@@ -1310,6 +1384,7 @@ def _guest_invite_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
 
 
 _STANDING_PRIVILEGE_RULE = "identity_governance.standing_privilege_only"
+_SCHEDULES_NOT_READ = "role_schedules_not_read_in_full"
 _PERMANENT_EXPIRATION = "noexpiration"
 _TIME_BOUND_EXPIRATIONS = frozenset({"afterdatetime", "afterduration"})
 
@@ -1447,6 +1522,8 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return _teams_federation_inputs_gap(snapshot)
     if rule_id == _APP_CONSENT_RULE:
         return _app_consent_inputs_gap(snapshot)
+    if rule_id == _SERVICE_ISSUE_RULE:
+        return _service_issue_inputs_gap(snapshot)
     if rule_id == _GUEST_INVITE_RULE:
         return _guest_invite_inputs_gap(snapshot)
     if rule_id == _STANDING_PRIVILEGE_RULE:
@@ -1454,7 +1531,7 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
             return "inputs_not_available"
         permanent, undecided = standing_privileged_assignments(snapshot)
         # The finding builder stays silent on permanent assignments only when a schedule read was not complete.
-        return "role_schedules_not_read_in_full" if permanent else undecided
+        return _SCHEDULES_NOT_READ if permanent else undecided
     if rule_id == "secure_score.low_overall":
         if snapshot is None:
             return "inputs_not_available"
@@ -1537,6 +1614,9 @@ def _rule_evaluation(
 ) -> dict[str, Any]:
     """Status of one rule. ``pass`` needs the rule to have been evaluated, not just no finding.
 
+    A waiver accepts the findings that were raised. What the rule could not judge stays open, so ``accepted_risk`` is
+    ``evaluated`` only when the rule's evidence was complete, and gives the ``reason`` when it was not.
+
     ``licence_limited_collectors`` are collectors that are partial only because a licence refused a gated section
     (see ``_licence_limited_collectors``): ``identity`` then counts as complete, and ``identity_governance`` as not
     applicable. The sign-in rules, which read the refused section, are then judged on their inputs: they read
@@ -1546,8 +1626,7 @@ def _rule_evaluation(
     """
     if open_by_rule.get(rule_id):
         return {"rule_id": rule_id, "status": "fail", "evaluated": True}
-    if accepted_by_rule.get(rule_id):
-        return {"rule_id": rule_id, "status": "accepted_risk", "evaluated": True}
+    accepted = bool(accepted_by_rule.get(rule_id))
     collectors = rule_evidence_collectors(rule_id)
     complete_for_rule = set(complete_collectors)
     not_applicable_for_rule = set(not_applicable_collectors or ())
@@ -1562,6 +1641,9 @@ def _rule_evaluation(
     else:
         incomplete = unmet_rule_collectors(rule_id, complete=complete_for_rule, not_applicable=not_applicable_for_rule)
         reason = f"collector_not_complete:{','.join(incomplete)}" if incomplete else _inputs_gap(rule_id, snapshot)
+    if accepted and rule_id == _STANDING_PRIVILEGE_RULE and reason == _SCHEDULES_NOT_READ and snapshot is not None:
+        # The assignments that were found are the accepted finding itself, not a sign of a cut read.
+        reason = standing_privileged_assignments(snapshot)[1]
     if reason is None and "identity" in licence_limited_collectors and rule_id in _SIGNIN_ACTIVITY_RULES:
         # The sign-in read itself was refused (no Microsoft Entra ID P1): even a tenant with no account to judge
         # has no sign-in data, so a stale-account rule is never a pass here.
@@ -1571,8 +1653,8 @@ def _rule_evaluation(
     if reason is None and unevaluated:
         reason = unevaluated.get(rule_id)
     if reason is not None:
-        return {"rule_id": rule_id, "status": _NOT_ASSESSED, "evaluated": False, "reason": reason}
-    return {"rule_id": rule_id, "status": "pass", "evaluated": True}
+        return {"rule_id": rule_id, "status": "accepted_risk" if accepted else _NOT_ASSESSED, "evaluated": False, "reason": reason}
+    return {"rule_id": rule_id, "status": "accepted_risk" if accepted else "pass", "evaluated": True}
 
 
 def _control_status(rule_statuses: list[str]) -> str:
@@ -1786,5 +1868,10 @@ def build_baseline_alignment(
         "assessed_collectors": sorted(item for item in complete if item),
         "frameworks": frameworks,
         "unmapped_findings": unmapped_findings(findings),
-        "secure_score": build_secure_score_reconciliation(findings, normalized_snapshot, mappings=mapping_rows),
+        "secure_score": build_secure_score_reconciliation(
+            findings,
+            normalized_snapshot,
+            mappings=mapping_rows,
+            control_statuses={row["control_id"]: row["status"] for row in frameworks["ms_secure_score"]["controls"]},
+        ),
     }

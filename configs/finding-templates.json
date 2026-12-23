@@ -190,7 +190,7 @@
   },
   "app_credentials.secret_expired": {
     "risk_rating": "low",
-    "description": "An application credential (secret or certificate) has already expired.",
+    "description": "A credential (secret or certificate) of an application or a service principal has already expired.",
     "impact": "An expired credential indicates either an unmaintained app or a credential that should be rotated and removed; leaving expired material attached invites stale state and reuse risk.",
     "remediation": "Remove the expired credential, rotate to a fresh secret or certificate, and confirm the application is still required.",
     "references": [
@@ -203,7 +203,7 @@
   },
   "app_credentials.secret_expiring": {
     "risk_rating": "high",
-    "description": "An application credential will expire within 30 days.",
+    "description": "A secret of an application or a service principal will expire within 30 days.",
     "impact": "Imminent credential expiry can break automation if not rotated proactively.",
     "remediation": "Rotate the secret or certificate, deploy the new value, and remove the soon-to-expire credential.",
     "references": [
@@ -256,7 +256,7 @@
   },
   "app_credentials.certificate_expired": {
     "risk_rating": "low",
-    "description": "An application certificate (keyCredential) has already expired.",
+    "description": "A certificate (keyCredential) of an application or a service principal has already expired.",
     "impact": "Once a cert expires, downstream Microsoft and partner authentication fails; lingering expired certs also indicate weak rotation hygiene and unmaintained apps.",
     "remediation": "Remove the expired certificate, issue a fresh one with a documented validity window, and confirm the application is still required.",
     "references": [
@@ -269,7 +269,7 @@
   },
   "app_credentials.certificate_expiring": {
     "risk_rating": "medium",
-    "description": "An application certificate (keyCredential) will expire within 30 days.",
+    "description": "A certificate (keyCredential) of an application or a service principal will expire within 30 days. On a service principal this can be the SAML signing certificate that single sign-on needs.",
     "impact": "Certificate rotation has more lead time than secret rotation; flagging at 30 days lets the operator schedule reissuance before authentication breaks.",
     "remediation": "Reissue the certificate before expiry, deploy the new value, and remove the soon-to-expire entry.",
     "references": [
@@ -282,7 +282,7 @@
   },
   "app_credentials.secret_long_validity": {
     "risk_rating": "high",
-    "description": "An application secret either has no end_date_time or a validity window that exceeds two years.",
+    "description": "A secret of an application or a service principal either has no end_date_time or a validity window that exceeds two years.",
     "impact": "Long-lived or open-ended secrets violate cryptographic hygiene, magnify blast radius if leaked, and bypass Entra's default 24-month cap. They are a recurring root cause of supply-chain compromise.",
     "remediation": "Replace with a secret bounded to 6-12 months (or move to certificate auth) and rotate on a schedule.",
     "references": [
@@ -1417,9 +1417,9 @@
   },
   "intune_depth.update_ring_deferral_excessive": {
     "risk_rating": "medium",
-    "description": "An assigned Windows Update for Business update ring lets quality updates wait more than 14 days: the deferral alone exceeds 14 days, or the deferral plus the deadline and restart grace period does, or quality updates are paused.",
+    "description": "An assigned Windows Update for Business update ring lets quality updates wait more than 14 days: the deferral alone exceeds 14 days, or the deferral plus the deadline and restart grace period does, or quality updates are paused, or the ring only notifies the user of a download and sets no deadline.",
     "impact": "Security fixes install later than the 14 days Cyber Essentials allows for critical and high-risk updates, so devices on this ring stay exposed longer than the standard permits.",
-    "remediation": "Reduce the quality update deferral so that deferral, deadline and restart grace period add up to 14 days or less, resume paused updates, and use a deadline to force installation. The ring's settings are read from windowsUpdateForBusinessConfiguration.",
+    "remediation": "Reduce the quality update deferral so that deferral, deadline and restart grace period add up to 14 days or less, resume paused updates, choose an automatic update behaviour that installs updates, and use a deadline to force installation. The ring's settings are read from windowsUpdateForBusinessConfiguration.",
     "references": [
       "Microsoft Intune Windows 10 and later update rings",
       "Cyber Essentials Requirements for IT Infrastructure, security update management"
@@ -1427,7 +1427,7 @@
     "control_ids": [
       "AUDITEX-INTUNE-UPDATE-RING-DEFERRAL"
     ],
-    "expected_value": "Assigned update rings defer quality updates by 14 days or less and are not paused."
+    "expected_value": "Assigned update rings install quality updates automatically, defer them by 14 days or less and are not paused."
   },
   "ca.policy_report_only": {
     "risk_rating": "medium",

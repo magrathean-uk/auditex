@@ -465,3 +465,43 @@ def test_r050_an_expired_long_lived_secret_is_not_long_validity() -> None:
     )
     ids = {f["id"] for f in build_findings([], normalized_snapshot=snapshot)}
     assert "app_credentials:app-1:secret_long_validity" not in ids
+
+
+def _service_principal_findings(**fields: object) -> dict[str, dict]:
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme",
+        run_id="run-1",
+        collector_payloads={
+            "app_credentials": {
+                "applicationCredentials": {"value": []},
+                "servicePrincipalCredentials": {"value": [{"id": "sp-1", "display_name": "Vendor app", "app_id": "a1", **fields}]},
+            }
+        },
+    )
+    return {f["rule_id"]: f for f in build_findings([], normalized_snapshot=snapshot) if f["rule_id"].startswith("app_credentials.")}
+
+
+def test_credentials_on_a_service_principal_are_judged_like_those_of_an_application() -> None:
+    long_lived = {"key_id": "s1", "start_date_time": _iso(-10), "end_date_time": _iso(3000)}
+    findings = _service_principal_findings(
+        password_credentials=[long_lived], key_credentials=[{"key_id": "c1", "start_date_time": _iso(-700), "end_date_time": _iso(10)}]
+    )
+    assert set(findings) == {"app_credentials.secret_long_validity", "app_credentials.certificate_expiring"}
+    finding = findings["app_credentials.secret_long_validity"]
+    assert finding["id"] == "app_credentials:service_principal:sp-1:secret_long_validity"
+    assert finding["evidence_refs"][0]["artifact_path"] == "normalized/service_principal_credential_objects.json"
+
+
+def test_a_saml_signing_certificate_is_one_certificate_and_no_long_lived_secret() -> None:
+    dates = {"start_date_time": _iso(-1085), "end_date_time": _iso(10)}
+    findings = _service_principal_findings(
+        key_credentials=[{"key_id": "sign", "type": "X509CertAndPassword", **dates}, {"key_id": "verify", "type": "AsymmetricX509Cert", **dates}],
+        password_credentials=[{"key_id": "sign", **dates}],
+    )
+    assert set(findings) == {"app_credentials.certificate_expiring"}
+
+
+def test_service_principals_microsoft_manages_raise_no_credential_finding() -> None:
+    expiring = [{"key_id": "c1", "start_date_time": _iso(-80), "end_date_time": _iso(10)}]
+    assert not _service_principal_findings(key_credentials=expiring, app_owner_organization_id="f8cdef31-a31e-4b4a-93e4-5f571e91255a")
+    assert not _service_principal_findings(key_credentials=expiring, service_principal_type="ManagedIdentity")

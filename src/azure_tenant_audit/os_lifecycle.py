@@ -11,8 +11,9 @@ This module turns the pair into one of four states and never guesses:
   date has not, or the general date has passed but a Long-Term Servicing (LTSC, LTSB, IoT) edition that
   shares the build is still supported, and ``osVersion`` does not show the edition, so the device may or
   may not be supported.
-* ``unknown`` - the version is missing or cannot be parsed, the platform is not covered, or the release is
-  not in the table. The reason says which. Unknown is never reported as supported.
+* ``unknown`` - the version is missing or cannot be parsed, the platform is not covered, the release is
+  not in the table, or it has no end date and the table was last checked too long ago to say that the vendor
+  still patches it. The reason says which. Unknown is never reported as supported.
 
 The table is shipped with the product and read from disk only; a lookup makes no network call. Dates
 are compared with the ``today`` the caller passes, so a run is reproducible for a fixed date.
@@ -47,6 +48,11 @@ REASON_VERSION_MISSING = "os_version_missing"
 REASON_VERSION_UNPARSABLE = "os_version_unparsable"
 REASON_PLATFORM_NOT_COVERED = "platform_not_covered"
 REASON_NOT_IN_TABLE = "release_not_in_table"
+REASON_TABLE_OUT_OF_DATE = "lifecycle_table_out_of_date"
+
+# Apple and Google publish no end dates, so "still patched" holds only for a while after the table was checked. Each of
+# them ends support for a major release about once a year.
+TABLE_MAX_AGE_DAYS = 180
 
 _WINDOWS_VERSION = re.compile(r"^\s*(\d+)\.(\d+)\.(\d+)(?:\.\d+)*\s*$")
 _LEADING_NUMBER = re.compile(r"^\s*v?(\d+)(?:\.\d+)*")
@@ -103,6 +109,12 @@ def load_table() -> dict[str, Any]:
 def table_verified_on(table: dict[str, Any] | None = None) -> str | None:
     value = (table if table is not None else load_table()).get("verified_on")
     return str(value) if value else None
+
+
+def table_out_of_date(today: date, table: dict[str, Any] | None = None) -> bool:
+    """Whether the table was last checked more than ``TABLE_MAX_AGE_DAYS`` before ``today``, or does not say when."""
+    verified = _iso_date(table_verified_on(table))
+    return verified is None or (today - verified).days > TABLE_MAX_AGE_DAYS
 
 
 def os_family(operating_system: Any) -> str | None:
@@ -195,6 +207,8 @@ def classify(operating_system: Any, os_version: Any, today: date, table: dict[st
     if (end is None and release.get("end_of_support")) or (ltsc is None and release.get("ltsc_end_of_support")):
         # A date that does not parse is not a date; never read it as "still supported".
         state, reason = STATE_UNKNOWN, REASON_NOT_IN_TABLE
+    elif end is None and table_out_of_date(today, table):
+        state, reason = STATE_UNKNOWN, REASON_TABLE_OUT_OF_DATE
     elif end is None:
         state = STATE_SUPPORTED
     elif today > (max(end, ltsc) if ltsc else end):
