@@ -1110,6 +1110,7 @@ def test_an_unchunked_read_keeps_its_prefix_and_marks_the_failed_page() -> None:
     ("dns_posture", "dns_resolver_error", "endpoint unknown"),
     ("dns_posture", "public_lookup_error", "HTTPS read failed"),
     ("exchange_policy", "license_required", "licence"),
+    ("exchange_policy", "insufficient_permissions", "Directory.Read.All"),
 ])
 def test_default_workload_gaps_have_customer_reasons(collector, error_class, phrase):
     from azure_tenant_audit.collection_gaps import refusal_gap_records

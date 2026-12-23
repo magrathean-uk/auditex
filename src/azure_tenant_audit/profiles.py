@@ -155,7 +155,7 @@ PROFILES: dict[str, AuditProfile] = {
         name="exchange-reader",
         description="Focused audit for Exchange Online configuration and mail flow evidence.",
         default_collectors=("exchange_policy", "security", "identity"),
-        delegated_role_hints=("Exchange Reader", "Global Reader"),
+        delegated_role_hints=("Global Reader",),
         app_escalation_permissions=("Exchange.ManageAsApp",),
         supported_planes=("inventory", "full", "export"),
         supported_probe_modes=("app", "response"),
@@ -167,7 +167,7 @@ PROFILES: dict[str, AuditProfile] = {
         name="intune-reader",
         description="Focused audit for Intune devices, compliance, and configuration.",
         default_collectors=("intune", "intune_depth"),
-        delegated_role_hints=("Intune Reader", "Global Reader"),
+        delegated_role_hints=("Global Reader",),
         app_escalation_permissions=(
             "DeviceManagementConfiguration.Read.All",
             "DeviceManagementManagedDevices.Read.All",

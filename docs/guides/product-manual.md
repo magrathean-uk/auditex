@@ -114,14 +114,17 @@ auditex run \
 
 If the run is stopped, repeat the command with `--resume-from <run-folder>`. A resume works per collector: finished collectors are kept, and one that was still running starts again. The mailbox sweep (`mailbox_forwarding`) is the exception: it continues with the mailboxes it had not read in full.
 
-`auditex guided-run --flow app-audit` asks for the same values step by step. It checks the local tools the run
+`auditex guided-run --flow app-audit` asks for the same values step by step. Before it asks, it checks the local tools the run
 needs (PowerShell 7 and `ExchangeOnlineManagement` only when `exchange_policy` or `targeted_users_coverage` is
 selected) and installs missing ones
 only on request: at its prompt, or without that prompt with `--install-tools`, which may use `sudo` with the system package
 manager and installs `ExchangeOnlineManagement` 3.10.1 from PSGallery when no version from 3.8.0 is present. PowerShell
-asks before it installs from that gallery, so this step needs a terminal. In an installed package it installs nothing: it prints
-the manual steps and continues. `--non-interactive` never prompts; missing tools then stop the run with exit status 2
-unless `--install-tools` (install the missing tools) or `--skip-tool-check` is given. `--doh-endpoint URL` names the DNS-over-HTTPS resolver, as on `auditex run`.
+asks before it installs from that gallery, so this step needs a terminal. In an installed package it installs nothing, also not
+with `--install-tools`: it prints the manual steps and asks whether to run without the Exchange checks, which are then
+recorded as coverage gaps. `--non-interactive` never prompts; missing tools then stop the run with exit status 2
+unless `--install-tools` (install the missing tools, in a source checkout only) or `--skip-tool-check` is given. If the
+audit was saved and only the report of `--report-format` could not be written, the closing block still gives the outcome
+and the run folder, and the command exits with status 2. `--doh-endpoint URL` names the DNS-over-HTTPS resolver, as on `auditex run`.
 
 ## Google Workspace Audit Flow
 

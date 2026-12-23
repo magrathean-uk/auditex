@@ -34,22 +34,30 @@ def _hints_with_admin_roles(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize("preset", ["full", None])
-def test_setup_guide_role_hints_are_reader_roles_only(preset: str | None) -> None:
+def test_setup_guide_names_global_reader_and_no_other_role(preset: str | None) -> None:
     guide = build_setup_guide(provider="m365", auditor_profile="global-reader", collector_preset=preset)
-    assert _admin_roles(guide["minimum_role_hints"]) == []
+    assert guide["minimum_role_hints"] == ["Global Reader"]
     for row in guide["collector_permissions"]:
-        assert _admin_roles(row["minimum_role_hints"]) == [], row["collector"]
-    section = render_setup_guide_markdown(guide).split("## Role Hints", 1)[1].split("\n## ", 1)[0]
-    assert "Global Reader" in section and "Administrator" not in section
+        assert row["minimum_role_hints"] == ["Global Reader"], row["collector"]
+    section = render_setup_guide_markdown(guide).split("## Directory Role", 1)[1].split("\n## ", 1)[0]
+    assert [line for line in section.splitlines() if line.startswith("- ")] == ["- Global Reader"]
+
+
+def test_no_shipped_hint_names_a_role_that_microsoft_does_not_offer() -> None:
+    from azure_tenant_audit.profiles import PROFILES
+
+    hints = json.loads((ROOT / "configs" / "collector-permissions.json").read_text(encoding="utf-8"))["collector_permissions"]
+    named = {role for row in hints.values() for role in row["minimum_role_hints"]}
+    named |= {role for profile in PROFILES.values() for role in profile.delegated_role_hints}
+    assert named == {"Global Reader", "Security Reader", "Reports Reader"}
 
 
 def test_setup_guide_drops_administrator_roles_from_a_custom_hint_file(tmp_path: Path) -> None:
     guide = build_setup_guide(
         provider="m365", collectors="identity,exchange_policy", permission_hints_path=_hints_with_admin_roles(tmp_path),
     )
-    assert _admin_roles(guide["minimum_role_hints"]) == []
-    assert all(_admin_roles(row["minimum_role_hints"]) == [] for row in guide["collector_permissions"])
-    assert "Exchange Reader" in guide["minimum_role_hints"]
+    assert guide["minimum_role_hints"] == ["Global Reader"]
+    assert all(row["minimum_role_hints"] == ["Global Reader"] for row in guide["collector_permissions"])
 
 
 def test_blocker_advice_never_recommends_an_administrator_role(tmp_path: Path) -> None:
@@ -77,7 +85,7 @@ def test_only_reader_roles_survive_a_custom_hint_file(tmp_path: Path) -> None:
         ]},
     }}), encoding="utf-8")
     guide = build_setup_guide(provider="m365", collectors="exchange_policy", permission_hints_path=path)
-    assert guide["minimum_role_hints"] == ["Global Reader", "Exchange Reader"]
+    assert guide["minimum_role_hints"] == ["Global Reader"]
     hints = json.loads(path.read_text(encoding="utf-8"))["collector_permissions"]
     failures = build_diagnostics([{"name": "exchange_policy", "status": "failed", "error": "403"}], [], hints, "global-reader")
     assert failures[0]["recommendations"]["recommended_roles"] == ["Exchange Reader", "Global Reader"]

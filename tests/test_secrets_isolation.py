@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_environment_variables_point_at_the_test_tmp_dir() -> None:
-    for name in ("AUDITEX_LOCAL_AUTH_ENV", "AUDITEX_AUTH_CONTEXTS_PATH", "AUDITEX_M365_HOME"):
+    for name in ("AUDITEX_LOCAL_AUTH_ENV", "AUDITEX_M365_HOME"):
         value = os.environ.get(name)
         assert value, f"{name} not set"
         assert "auditex-test-secrets" in value, f"{name} did not redirect to a test tmp dir: {value}"

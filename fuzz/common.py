@@ -39,7 +39,6 @@ def bootstrap() -> None:
     if _ENV_ROOT is None:
         _ENV_ROOT = tempfile.mkdtemp(prefix="auditex-fuzz-env-", dir=os.environ.get("AUDITEX_FUZZ_TMP") or None)
         os.environ["AUDITEX_LOCAL_AUTH_ENV"] = str(Path(_ENV_ROOT) / "m365-auth.env")
-        os.environ["AUDITEX_AUTH_CONTEXTS_PATH"] = str(Path(_ENV_ROOT) / "auditex-auth-contexts.json")
         os.environ["AUDITEX_M365_HOME"] = str(Path(_ENV_ROOT) / "m365-home")
         os.environ["AUDITEX_MODEL_DIR"] = str(Path(_ENV_ROOT) / "model-cache")
         os.environ.pop("AUDITEX_ENABLE_RESPONSE", None)

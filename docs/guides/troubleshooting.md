@@ -72,14 +72,22 @@ Check collector status, permissions, service availability, and the data retentio
 
 ### Exchange coverage missing
 
-Install optional adapter tooling only when Exchange posture is in scope.
+Install optional adapter tooling only when Exchange posture is in scope. In a source checkout:
 
 ```bash
 auditex setup --exchange
-auditex setup --pwsh
 ```
 
-Then rerun probe and check adapter readiness.
+In an installed package (pipx or pip) `auditex setup` installs nothing and only prints the manual steps. Install
+PowerShell 7 with your package manager, then in PowerShell (`pwsh`):
+
+```powershell
+Install-Module ExchangeOnlineManagement -Scope CurrentUser -Repository PSGallery -RequiredVersion 3.10.1
+```
+
+Then run `auditex doctor`, rerun probe and check adapter readiness. If the diagnostics name an `initialDomain`
+read refused with `insufficient_permissions`, the tools are not the cause: the reader app lacks `Directory.Read.All`, without which no Exchange
+session opens.
 
 ## Google Workspace
 

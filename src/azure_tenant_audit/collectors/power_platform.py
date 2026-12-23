@@ -62,7 +62,7 @@ def _object(value: Any) -> dict[str, Any]:
 class PowerPlatformCollector(Collector):
     name = "power_platform"
     description = "Optional Power Platform environments, DLP policy scopes and tenant settings."
-    required_permissions: list[str] = []
+    required_permissions = ["Directory.Read.All"]
 
     def run(self, context: dict[str, Any]) -> CollectorResult:
         coverage: list[dict[str, Any]] = []

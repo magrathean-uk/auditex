@@ -74,4 +74,5 @@ def test_m365_setup_guide_matches_scope_catalog_aggregate() -> None:
     aggregate = aggregate_catalog_rows(catalog, payload["selected_collectors"])
 
     assert payload["graph_permissions"] == aggregate["required_permissions"]
-    assert payload["minimum_role_hints"] == aggregate["minimum_role_hints"]
+    # The plan names the one role the reader app gets, not every role that could read these collectors.
+    assert payload["minimum_role_hints"] == ["Global Reader"]

@@ -76,7 +76,7 @@ the CISA SCuBA baseline policies that depend on it.
 | Microsoft Graph | `DeviceManagementConfiguration.Read.All` | Application | Yes | Reads Intune compliance and configuration policies, update rings and their assignments. | intune, intune_depth | none |
 | Microsoft Graph | `DeviceManagementManagedDevices.Read.All` | Application | Yes | Reads managed device posture and Defender antivirus state. | intune | none |
 | Microsoft Graph | `DeviceManagementScripts.Read.All` | Application | Yes | Reads Intune script names and settings (never the script body). | intune_depth | none |
-| Microsoft Graph | `Directory.Read.All` | Application | Yes | Reads users, groups, roles, domains, organisation, licences and directory settings. | identity, app_consent, conditional_access, consent_policy, domains_hybrid, licensing, identity_governance, dns_posture, app_credentials, directory_relationships | MS.AAD 5.3, 6.1, 7.1-7.3; licence checks |
+| Microsoft Graph | `Directory.Read.All` | Application | Yes | Reads users, groups, roles, domains, organisation, licences and directory settings. | identity, app_consent, conditional_access, consent_policy, domains_hybrid, licensing, identity_governance, dns_posture, app_credentials, directory_relationships, exchange_policy (the tenant's initial domain, without which no Exchange session opens), power_platform (the tenant's own ID) | MS.AAD 5.3, 6.1, 7.1-7.3; licence checks |
 | Microsoft Graph | `EntitlementManagement.Read.All` | Application | Yes | Reads access packages and catalogues. | identity_governance | none |
 | Microsoft Graph | `Group.Read.All` | Application | Yes | Reads groups, their members and owners, and Teams-enabled groups. | identity, teams, directory_relationships | none |
 | Microsoft Graph | `Organization.Read.All` | Application | Yes | Reads tenant details and licence plans. | licensing | MS.AAD 2.1, 2.3, 7.4-7.9, 9.1; MS.POWERBI licence check |
@@ -260,7 +260,7 @@ If something is missing:
 | --- | --- |
 | A certificate message before any collection (key file refused, key unreadable, thumbprint mismatch, certificate not valid, token not acquired) | Step 4: the key file mode, the thumbprint, the expiry, that the certificate was uploaded to this app |
 | `insufficient_permissions` on a Microsoft Graph read | Step 2: the permission, and that admin consent shows **Granted** |
-| `session_not_connected` or `command_not_authenticated` on `exchange_policy` | Step 2 (Office 365 Exchange Online), step 3, and the module version |
+| `session_not_connected` or `command_not_authenticated` on `exchange_policy` | Step 2 (Office 365 Exchange Online, and `Directory.Read.All` if a gap names `initialDomain`), step 3, and the module version |
 | `ipps_session_not_opened` | Step 2 (Microsoft Exchange Online Protection), step 3, and module 3.8.0 or later |
 | `command_not_authenticated` on `teams_policy` | Step 3 |
 | `sharepoint_admin_access_denied` | Step 2 (SharePoint `Sites.FullControl.All` and its consent) |
@@ -332,6 +332,9 @@ below. Without it the `ediscovery` collector fails on the missing permission and
 | identity_protection | `IdentityRiskyUser.Read.All` | Microsoft Graph | Application | Yes | Counts risky users (Microsoft Entra ID P2). |
 | defender_cloud_apps | `ConsentRequest.Read.All` | Microsoft Graph | Application | Yes | Reads app consent requests. |
 | ediscovery | `eDiscovery.Read.All` | Microsoft Graph | Application | Yes | Reads eDiscovery cases with their searches and operations. |
+
+`mailbox_forwarding` also uses `Directory.Read.All` and `User.Read.All`, already granted: the tenant's own domains tell
+an outside forwarding address from an inside one.
 
 `copilot_governance` adds nothing to grant: its usage counts use `Reports.Read.All`, already granted, and its
 limited-mode read needs `CopilotSettings-LimitedMode.Read`, which Microsoft publishes only as a delegated

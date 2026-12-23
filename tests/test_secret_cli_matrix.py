@@ -127,7 +127,6 @@ def test_guided_secret_flow_is_refused_and_keeps_secret_out_of_console_and_writt
         "system": {"os": "test", "machine": "test"}, "readiness": {"core_ready": True},
     })
     monkeypatch.setenv("AUDITEX_LOCAL_AUTH_ENV", str(tmp_path / "local-auth.env"))
-    monkeypatch.setenv("AUDITEX_AUTH_CONTEXTS_PATH", str(tmp_path / "auth-contexts.json"))
     monkeypatch.setenv("AUDITEX_M365_HOME", str(tmp_path / "m365-home"))
     if secret_source == "environment":
         monkeypatch.setenv("AZURE_CLIENT_SECRET", CANARY)
@@ -243,7 +242,6 @@ def test_guided_certificate_flow_passes_through_and_keeps_key_material_out(
         "system": {"os": "test", "machine": "test"}, "readiness": {"core_ready": True},
     })
     monkeypatch.setenv("AUDITEX_LOCAL_AUTH_ENV", str(tmp_path / "local-auth.env"))
-    monkeypatch.setenv("AUDITEX_AUTH_CONTEXTS_PATH", str(tmp_path / "auth-contexts.json"))
     monkeypatch.setenv("AUDITEX_M365_HOME", str(tmp_path / "m365-home"))
     monkeypatch.setenv("AZURE_CLIENT_SECRET", CANARY)  # a saved secret is never read for a certificate run
     entra, seen_tokens = _certificate_run_fixtures(monkeypatch, certificate_material)

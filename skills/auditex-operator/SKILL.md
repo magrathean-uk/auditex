@@ -35,10 +35,11 @@ auditex setup-guide m365 --auditor-profile global-reader --collector-preset full
 auditex setup-guide google --collector-preset everything --format json
 auditex probe live --tenant-name demo --tenant-id <tenant> --mode app \
   --client-id <app-id> --certificate-path <key file> --certificate-thumbprint <sha1>
-auditex google probe --collector-preset everything --top 1 --page-size 1
+auditex google probe --auth domain-delegation --service-account-key <key file> \
+  --subject <admin> --domain <domain> --collector-preset everything --top 1 --page-size 1
 ```
 
-Keep the certificate key and its password file local, owner-only and
+Keep the certificate key, its password file and the service account key local, owner-only and
 Git-excluded. Do not put secrets or tokens into commands, prompts, logs, or
 handoff material; a key password goes in a file or an environment variable,
 never on the command line.

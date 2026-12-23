@@ -131,7 +131,7 @@ REPORT_FORMATS = ("json", "md", "html")
 NOTIFY_SINKS = ("teams", "slack")
 # Environment the sweep starts without: every product and tenant setting except the paths tests/conftest.py redirects.
 SCRUBBED_PREFIXES = ("AUDITEX_", "AUDIT_", "AZURE_")
-KEPT_ENV = {"AUDITEX_LOCAL_AUTH_ENV", "AUDITEX_AUTH_CONTEXTS_PATH", "AUDITEX_M365_HOME", "AUDITEX_MODEL_DIR"}
+KEPT_ENV = {"AUDITEX_LOCAL_AUTH_ENV", "AUDITEX_M365_HOME", "AUDITEX_MODEL_DIR"}
 
 
 # ----------------------------------------------------------------------------------------------------------- planting

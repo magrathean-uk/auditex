@@ -231,10 +231,16 @@ def _step_plan(console: _Console) -> None:
     console.heading("Plan read-only access before asking an admin for anything")
     guide = build_setup_guide(provider="m365", collector_preset="full")
     permissions = guide.get("graph_permissions") or []
-    writable = [name for name in permissions if "Write" in name]
+    write_capable = {row.get("permission"): row for row in guide.get("scope_warnings") or [] if row.get("risk") == "write_capable"}
+    writable = [name for name in permissions if name in write_capable]
+    others = [(str(row.get("permission")), str(row.get("api"))) for row in guide.get("exchange_permission_grants") or []]
+    others += [(name, "Office 365 SharePoint Online") for name in guide.get("sharepoint_application_permissions") or []]
     assertions = guide.get("provider_assertions") or {}
     console.line(f"  Collectors planned:      {len(guide.get('selected_collectors') or [])}")
     console.line(f"  Graph permissions:       {len(permissions)} ({len(writable)} with write access)")
+    for name, api in others:
+        capable = " (write-capable, used only for reading)" if name in write_capable else ""
+        console.wrapped(f"Other API permission: {name} on {api}{capable}", hang=4)
     console.line(f"  Writes to the tenant:    {'no' if not assertions.get('production_writes') else 'YES'}")
     console.line(f"  Reads mail bodies:       {'no' if not assertions.get('mailbox_body_reads') else 'YES'}")
     console.line(f"  Reads file contents:     {'no' if not assertions.get('sharepoint_file_content_reads') else 'YES'}")
@@ -368,12 +374,14 @@ def _step_evidence(console: _Console, run_dir: Path, report_pack: dict[str, Any]
             state = str(row.get("proof_status") or "not recorded")
             states[state] = states.get(state, 0) + 1
     unproven = len(finding_ids - recorded_ids)
+    # A finding can have several proof rows, so the line names both numbers.
+    rows = sum(states.values())
     parts = [f"{count} {state.replace('_', ' ')}" for state, count in sorted(states.items())]
     if unproven:
         parts.append(f"{unproven} with no proof row")
     accepted = sum(1 for item in findings if item.get("status") == "accepted_risk")
     console.line()
-    console.wrapped(f"Proof of {len(findings)} findings: {', '.join(parts) or 'no proof rows recorded'}.", code="1")
+    console.wrapped(f"{rows} proof rows for {len(findings)} findings: {', '.join(parts) or 'none recorded'}.", code="1")
     if accepted:
         console.wrapped(f"{accepted} are accepted risk: a decision to live with them, not proof they are safe.", code="2")
     console.pause()
@@ -474,9 +482,15 @@ def summary_gap_count(summary: Any) -> int | None:
     return len(gaps) if isinstance(gaps, list) else None
 
 
+def _report_gap_count(report_pack: dict[str, Any]) -> int | None:
+    """The coverage gaps of a run. The summary holds the count only when there are gaps; the executive summary always does."""
+    count = summary_gap_count(report_pack.get("summary"))
+    return summary_gap_count(report_pack.get("executive_summary")) if count is None else count
+
+
 def _step_remediation(
-    console: _Console, sample_path: Path, out_dir: Path, findings: list[dict[str, Any]], risk: dict[str, Any], as_of: datetime | None,
-    risk_summary: dict[str, Any] | None = None,
+    console: _Console, sample_path: Path, out_dir: Path, findings: list[dict[str, Any]], report_pack: dict[str, Any],
+    as_of: datetime | None,
 ) -> bool:
     """Re-audit the fixed tenant and show the change; False when the re-audit failed."""
     remediated_path = sample_path.with_name(REMEDIATED_SAMPLE.name)
@@ -492,8 +506,9 @@ def _step_remediation(
     before_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-{DEMO_RUN_NAME}"
     after_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-after-fixes"
     after = _load_json(after_dir / "findings" / "findings.json")
-    after_summary = _load_json(after_dir / "reports" / "report-pack.json").get("summary") or {}
-    after_risk = after_summary.get("risk") or {}
+    after_pack = _load_json(after_dir / "reports" / "report-pack.json")
+    risk = (report_pack.get("summary") or {}).get("risk") or {}
+    after_risk = (after_pack.get("summary") or {}).get("risk") or {}
     before_ids = {item.get("id") for item in findings}
     after_ids = {item.get("id") for item in after}
     # The comparison's own answer, as the explorer shows it: a finding the re-audit could not judge is not resolved.
@@ -514,8 +529,8 @@ def _step_remediation(
         f"   not reassessed {len(delta['not_reassessed'])}   new {len(after_ids - before_ids)}", hang=4)
     console.wrapped(f"Risk: {risk.get('grade')} {risk.get('score')}/100  →  {after_risk.get('grade')} {after_risk.get('score')}/100", hang=4)
     # A finding that is gone from the re-audit is only "resolved" when that run assessed the same ground.
-    before_gaps = summary_gap_count(risk_summary)
-    after_gaps = summary_gap_count(after_summary)
+    before_gaps = _report_gap_count(report_pack)
+    after_gaps = _report_gap_count(after_pack)
     if before_gaps is None or after_gaps is None:
         console.wrapped("Coverage: not recorded for one or both runs, so a finding that disappeared may be unassessed "
                         "rather than fixed.", code="33", hang=4)
@@ -639,8 +654,7 @@ def run_demo(options: DemoOptions) -> int:
     _step_attack_path(console, report_pack)
     _step_detection_and_baselines(console, report_pack)
     remediated = _step_remediation(
-        console, sample_path, out_dir, findings, (report_pack.get("summary") or {}).get("risk") or {}, as_of,
-        report_pack.get("summary") or {})
+        console, sample_path, out_dir, findings, report_pack, as_of)
     handed_over = _step_handoff(console, run_dir, out_dir)
     if options.html:
         _step_explorer(console, run_dir, out_dir)
