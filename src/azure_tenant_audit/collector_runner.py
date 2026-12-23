@@ -19,19 +19,6 @@ ExportSummaryWriter = Callable[[str, str, dict[str, Any]], str | None]
 ExportCheckpointWriter = Callable[..., Any]
 
 
-class CoverageRow(TypedDict, total=False):
-    collector: str
-    type: str
-    name: str
-    endpoint: str
-    status: str
-    item_count: int
-    duration_ms: float
-    error_class: str | None
-    error: str | None
-    doh_endpoint: str
-
-
 class ResultRow(TypedDict, total=False):
     name: str
     status: str

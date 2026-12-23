@@ -55,7 +55,8 @@ def classify_python_version(version: object) -> tuple[str, str | None]:
         return "untested", None
     return "supported", None
 
-# A readiness command that runs longer than this is reported as blocked, so auditex doctor always returns.
+# A local readiness command (version check, select-python.sh) that runs longer than this is reported as blocked,
+# so auditex doctor always returns.
 COMMAND_TIMEOUT_SECONDS = 60
 
 

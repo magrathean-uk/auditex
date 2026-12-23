@@ -28,7 +28,8 @@ For an offline rehearsal, use the three fictional exports in
 `examples/sample_audit_bundle/external_maester.json`,
 `external_scubagear.json` and `external_monkey365.json`. They use tenant ID
 `11111111-1111-4111-8111-111111111111` and each includes a pass, a fail and an
-unknown result. Use those paths as `--input` in the commands above. Their
+unknown result. Use those paths as `--input` in the commands above; they
+work from any folder, because the package ships the files. Their
 unmapped controls intentionally demonstrate comparison limitations.
 
 Output files must be new and outside finalized Auditex run directories.

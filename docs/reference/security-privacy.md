@@ -95,6 +95,12 @@ The ordinary directory audit sample and offline replay apply the same projection
 raw policy JSON and other policy settings are discarded. An unreadable diff keeps its `unparsable` state and the
 policy ID when available. Every ID is tenant metadata and belongs in confidential evidence.
 
+Other events of the directory audit sample keep the event ID, time, activity, category, result, logging service,
+initiator, and each target's ID, type and names, with the names of the changed properties. Old and new values are
+kept only for role, app-permission, domain authentication and federation properties and for the tenant ID of an
+added partner. A changed phone number or address, and the additional details, are dropped before the run folder is
+written.
+
 The application-consent and federated credential streams use the same existing `AuditLog.Read.All` GET.
 Consent events keep the app ID when supplied, the client service principal ID and permission names.
 Federated credential changes keep the target ID, old credential IDs, and the current credential IDs and
@@ -756,7 +762,10 @@ The local rendered report retains the original values. Shareable reports and
 built-in exports, MCP report payloads, customer packs, notifications and the
 explainer profile redact dashed GUIDs and strings under `owner`, `justification`,
 `comment`, `comments` and `notes`, including strings used as keys in nested containers. Domains, group
-names and role names remain. The redactor also masks e-mail local parts, the names of
+names and role names remain. The IP address of an event (`ip_address`, `ipAddress`) and a device's serial number
+(`serial_number`, `serialNumber`) become `Id` plus a digest, one per address or device, so repeated use stays
+visible. The rule reads the field: an address written in free text or in a policy setting, such as an IP allow
+list, remains. The redactor also masks e-mail local parts, the names of
 every person in the run's directory records (see
 [Person names](#person-names)), immutable IDs, credentials and run-directory
 paths. Public baseline example addresses are kept. A pseudonym is keyed with the
@@ -904,8 +913,11 @@ users. A record is a directory person when its normalised kind is `user` or
 `google_user`, its raw type is `#microsoft.graph.user` or `admin#directory#user`,
 it is a privileged-user record, it carries a principal address and a display
 name (a user reference such as an audit-event initiator, which also finds people
-seen only in events), or it is the owner of a Google Drive file, who can be
-outside the organisation. A principal type that is not a user (service principal,
+seen only in events), it is a mailbox with a primary SMTP address and a display name, or it is the owner of a Google Drive file, who can be
+outside the organisation. A record that names a user in prefixed fields (the
+owner of an application, the member of a group, the user who gave a consent, the
+user a permission or policy targets) counts for that person when its type field
+says user, and the name field is pseudonymised. A principal type that is not a user (service principal,
 group, device and similar) is not a person.
 
 Where: the shareable, customer-pack and explainer profiles, in every string the
@@ -949,7 +961,10 @@ counted, never named. When any such person exists, shareable HTML and Markdown
 reports (and so a customer pack's Markdown report) end with one line,
 `Name masking: N directory people have names that cannot be matched safely in
 free text (reason count, ...); their name fields are pseudonymised; a person
-whose name is a vocabulary word is still masked in values and free text.` People are counted once each (by object
+whose name is a vocabulary word is still masked in values and free text.` When the
+run has no user records, or its user list was cut short, the line says that `the
+user directory was not read in full; a person named only in free text can stay
+readable`. People are counted once each (by object
 id, else principal name), under the first applicable reason:
 
 | Reason | Meaning |
@@ -1001,6 +1016,10 @@ the table above.
     masked as one name when that full name is recorded.
 - A name URL-encoded (`Alice%20Smith`), joined by `+` or `/`, or inside an HTML
   tag or attribute of already rendered text, is left as written.
+- A value that is, as a whole, the relative path of a file the product names
+  itself (`normalized/incidents.json`, `source-artifacts/summary.json`) is left as
+  written, whoever has such a name. A file name with any other word in it is
+  masked as usual.
 - A mapping key that is a person written as an identifier (`priya_kovalenko`,
   `PriyaKovalenko`) is masked only when the whole key is that person's name
   (`user-<hex>` for the snake form, `User <hex>` for the camel form). A key whose

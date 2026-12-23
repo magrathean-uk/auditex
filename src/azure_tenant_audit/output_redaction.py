@@ -10,7 +10,7 @@ import stat
 import threading
 import unicodedata
 from collections import deque
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -345,6 +345,8 @@ class RedactionContext:
     # D5: directory people with at least one recorded name spelling that cannot be masked in free text, as
     # ``(reason, count)`` pairs in ``D5_REASONS`` order (never a name). Their name fields are still pseudonymised.
     unmatched_names: tuple[tuple[str, int], ...] = ()
+    # A run has no user records, or its user list was cut short: a person can be named only in free text.
+    directory_partial: bool = False
     # D5: the person-name index (``_NameIndex``), built once per context and shared by every call on it. ``None`` is
     # built on first use from ``protected_names`` and ``vocabulary``.
     _index: Any = field(default=None, compare=False, hash=False, repr=False)
@@ -495,14 +497,16 @@ _D5_FAMILY_FIELDS = ("surname", "familyname")
 _D5_NAME_PART_FIELDS = frozenset({"givenname", "surname", "familyname"})
 _D5_ID_FIELDS = (
     "userprincipalname", "principalname", "primaryemail", "mail", "mailnickname", "onpremisessamaccountname",
-    "emailaddress",
+    "emailaddress", "primarysmtpaddress",
 )
-_D5_ADDRESS_FIELDS = ("userprincipalname", "principalname", "primaryemail", "mail", "emailaddress")
+_D5_ADDRESS_FIELDS = (
+    "userprincipalname", "principalname", "primaryemail", "mail", "emailaddress", "primarysmtpaddress",
+)
 # A person's identity for the unmatched count: the directory object id (a role or assignment record names the user in
 # ``principalId``, so that comes before a record's own ``id``) is authoritative; the user principal name identifies a
 # person only for a record without an object id (see ``_unmatched_people``).
 _D5_OBJECT_ID_FIELDS = ("principalid", "userid", "objectid", "id")
-_D5_PRINCIPAL_FIELDS = ("userprincipalname", "principalname", "primaryemail", "emailaddress")
+_D5_PRINCIPAL_FIELDS = ("userprincipalname", "principalname", "primaryemail", "emailaddress", "primarysmtpaddress")
 
 # A discovered person record: ``(canonical, name strings, given name, family name, id strings, identity)``. The
 # identity is ``(object id, principal name)``, lower-cased, ``""`` for a missing one (or ``()`` for neither); it decides
@@ -512,7 +516,7 @@ _Person = tuple[str, tuple[str, ...], str, str, tuple[str, ...], tuple[str, ...]
 
 def _is_directory_person(keys: Mapping[str, Any]) -> bool:
     """A user record of either normaliser or raw API, a D3 privileged user, or a user reference (an address and a
-    display name, such as an audit initiator). Groups, service principals, applications and devices never are, and
+    display name, such as an audit initiator or a mailbox with its primary SMTP address). Groups, service principals, applications and devices never are, and
     neither is an inbox rule: it carries its owner's address, but its display name is the name of the rule. The owner of
     a Drive file, who can be outside the directory, is one: a record with nothing but the members of a Drive user."""
     if str(keys.get("principaltype", "")).lower() in _NOT_USER_TYPES:
@@ -524,7 +528,7 @@ def _is_directory_person(keys: Mapping[str, Any]) -> bool:
         return True
     if keys.get("odatatype") == _D5_PERSON_ODATA or _privileged_keys(keys):
         return True
-    address = keys.get("userprincipalname", keys.get("principalname"))
+    address = keys.get("userprincipalname", keys.get("principalname", keys.get("primarysmtpaddress")))
     if keys.keys() <= _D5_DRIVE_OWNER_KEYS:
         address = keys.get("emailaddress")
     shown = keys.get("displayname")
@@ -563,6 +567,26 @@ def _person(keys: Mapping[str, Any]) -> _Person | None:
         canonical, tuple(dict.fromkeys(names)), given if _usable(given) else "", family if _usable(family) else "", ids,
         identity,
     )
+
+
+def _referenced_people(keys: Mapping[str, Any]) -> Iterator[tuple[str, _Person]]:
+    """The people a record names in prefixed fields (the owner of an application, the member of a group, the user who
+    consented, the user a permission is granted to), each with the field that holds the name. The field names stay out
+    of module constants, so they never join the field-name exemption."""
+    for kind, shown, address, object_id in (
+        ("ownertype", "ownerdisplayname", "ownerprincipalname", "ownerid"),
+        ("membertype", "memberdisplayname", "memberprincipalname", "memberid"),
+        ("principaltype", "principaldisplayname", "principalname", "principalid"),
+        ("targettype", "targetname", "targetuserprincipalname", "targetid"),
+    ):
+        name = keys.get(shown)
+        if str(keys.get(kind, "")).lower() not in ("user", "siteuser") or not _usable(name):
+            continue
+        if "@" in name or _GUID_RE.fullmatch(name):  # an address or id in place of a name has its own mask
+            continue
+        person = _person({"displayname": name, "userprincipalname": keys.get(address), "id": keys.get(object_id)})
+        if person is not None:
+            yield shown, person
 
 
 @dataclass
@@ -812,6 +836,7 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
                     person = _person(normed)
                     if person is not None:
                         found.persons.add(person)
+                found.persons.update(person for _, person in _referenced_people(normed))
                 for key, member in item.items():
                     norm = _norm(key)
                     if isinstance(key, str) and len(key) <= 64 and "@" not in key:
@@ -1034,6 +1059,8 @@ class _Scan:
         self.fingerprints: list[tuple[str, tuple[int, int, int, int, int]]] = []
         self.files = 0
         self.budget = _MAX_SCAN_BYTES
+        self.users_read = False
+        self.users_cut = False
 
     def problem(self, parts: tuple[str, ...], reason: str) -> None:
         self.problems.append((parts, reason))
@@ -1049,6 +1076,15 @@ class _Scan:
         self.found.merge(local)
         if local.limit_hits:
             self.problem(parts, REASON_LIMIT)
+        records = payload.get("records") if isinstance(payload, dict) else None
+        if parts in (("normalized", "users.json"), ("normalized", "google_users.json")):
+            self.users_read = self.users_read or bool(records)
+        elif parts == ("normalized", "collection_gaps.json"):
+            self.users_cut = any(
+                isinstance(row, dict) and row.get("list") == "users"
+                and row.get("collector") in ("identity", "google_directory")
+                for row in (records if isinstance(records, list) else ())
+            )
 
     def take(self, parts: tuple[str, ...], reader: Callable[[int], bytes], info: os.stat_result) -> None:
         from .guarded_io import UnsafeRunFileError, current_context
@@ -1161,8 +1197,9 @@ class _Frame:
 
 
 @guarded_operation
-def read_normalized_sections(run_dir: str | Path) -> dict[str, Any]:
-    """Read shareable report sections; refuse a failed read even if it later recovers."""
+def read_normalized_sections(run_dir: str | Path, only: frozenset[str] | None = None) -> dict[str, Any]:
+    """Read shareable report sections (those named in ``only``, when given); refuse a failed read even if it later
+    recovers."""
     sections: dict[str, Any] = {}
     try:
         context = current_context()
@@ -1195,7 +1232,7 @@ def read_normalized_sections(run_dir: str | Path) -> dict[str, Any]:
             except OSError:
                 raise ContextIncompleteError((("normalized", REASON_UNREADABLE),)) from None
             for name in names:
-                if not name.lower().endswith(".json"):
+                if not name.lower().endswith(".json") or (only is not None and name[: -len(".json")] not in only):
                     continue
                 try:
                     entry = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
@@ -1239,6 +1276,7 @@ class _Discovery:
     problems: tuple[tuple[str, str], ...] = ()
     snapshot: Snapshot = ()
     persons: frozenset[_Person] = frozenset()
+    directory_partial: bool = False
 
 
 @guarded_operation
@@ -1303,7 +1341,7 @@ def _scan_run_identities(run_path: Path, *, read: bool = True) -> _Discovery:
     found = scan.found
     return _Discovery(
         frozenset(found.names), frozenset(found.ids), frozenset(found.vocabulary), tuple(labelled), tuple(sorted(scan.fingerprints)),
-        frozenset(found.persons),
+        frozenset(found.persons), scan.users_cut or not scan.users_read,
     )
 
 
@@ -1381,7 +1419,7 @@ def _run_context(run_dir: str | Path) -> tuple[RedactionContext, frozenset[_Pers
         "protected_ids": ids,
         "vocabulary": vocabulary,
     }
-    return RedactionContext(**values), discovery.persons
+    return RedactionContext(**values, directory_partial=discovery.directory_partial), discovery.persons
 
 
 def context_for_runs(run_dirs: Iterable[str | Path], paths: Iterable[str | Path] = ()) -> RedactionContext:
@@ -1399,6 +1437,7 @@ def context_for_runs(run_dirs: Iterable[str | Path], paths: Iterable[str | Path]
     omitted = 0
     incomplete = False
     size_limit = False
+    directory_partial = False
     first_run: str | Path | None = None
     snapshot: list[tuple[str, tuple[int, int, int, int, int]]] = []
     persons: set[_Person] = set()
@@ -1410,6 +1449,7 @@ def context_for_runs(run_dirs: Iterable[str | Path], paths: Iterable[str | Path]
         snapshot.extend((f"{index}/{path}", state) for path, state in context.snapshot)
         incomplete = incomplete or context.incomplete
         size_limit = size_limit or context.scan_size_exceeded
+        directory_partial = directory_partial or context.directory_partial
         files.extend((f"run {index + 1}: {label}", reason) for label, reason in context.incomplete_files)
         omitted += context.incomplete_omitted
         first_run = first_run if index else run_dir
@@ -1437,6 +1477,7 @@ def context_for_runs(run_dirs: Iterable[str | Path], paths: Iterable[str | Path]
         incomplete_omitted=omitted,
         scan_size_exceeded=size_limit,
         snapshot=tuple(snapshot),
+        directory_partial=directory_partial,
     )
     # D5: one index over the person records of every run, so a person's records in different runs (and the
     # principal-name references that resolve to them) are one identity, and a role or group name of one run guards the
@@ -1549,6 +1590,31 @@ def _plain_forms(phrase: str) -> list[str]:
     if len(bare) > len(kept) >= 2:
         forms.append(" ".join(kept))
     return forms
+
+
+# Files of a run folder or a customer pack with a word in their name that is not a product field name.
+_PRODUCT_FILES = frozenset({
+    "run-manifest.json", "bundle-hashes.json", "ai_safe/run_summary.json", "raw/sample_input.json", "audit-log.jsonl",
+    "audit-command-log.jsonl", "audit-debug.log", "operator-inputs/.gitignore", "operator-inputs/pseudonym.key",
+    "operator-inputs/partner-domains.txt", "operator-inputs/partner-domains.key", "operator-inputs/sensitive-users.txt",
+    "operator-inputs/sensitive-users.key", "README.md", "checksums.sha256", "ce-plus-practice.md", "ce-plus-practice.json",
+})
+_PRODUCT_PATH_RE = re.compile(
+    r"(?:(?:raw|chunks|checkpoints)/)?(?P<names>[A-Za-z0-9_-]+?(?:/[A-Za-z0-9_-]+?)*?)"
+    r"(?:/part)?(?:-[0-9]{5})?(?:\.meta)?\.(?:json|jsonl|md|sqlite)"
+)
+
+
+def _is_product_path(value: str) -> bool:
+    """Whether ``value`` is, as a whole, the relative path of a file the product names itself: every part of it is a
+    product field name (``_D5_FIELD_NAMES`` holds the section and collector names), or it is in ``_PRODUCT_FILES``. A
+    file name that carries anything else, such as an eDiscovery case id, is not."""
+    value = value.removeprefix("source-artifacts/")
+    if value in _PRODUCT_FILES:
+        return True
+    match = _PRODUCT_PATH_RE.fullmatch(value) if len(value) <= 256 else None
+    return match is not None and all(
+        re.sub(r"[_-]", "", part).lower() in _D5_FIELD_NAMES for part in match["names"].split("/"))
 
 
 def _written_joinable(raw: str) -> bool:
@@ -1799,15 +1865,21 @@ def _context_index(context: RedactionContext) -> _NameIndex:
 
 def unmatched_names_note(context: RedactionContext) -> str:
     """The fixed line a shareable HTML or Markdown report carries when some directory people's names could not be
-    matched safely in free text (``RedactionContext.unmatched_names``); ``""`` otherwise. It never holds a name."""
+    matched safely in free text (``RedactionContext.unmatched_names``) or the run holds no full user list
+    (``RedactionContext.directory_partial``); ``""`` otherwise. It never holds a name."""
+    partial = (
+        "Name masking: the user directory was not read in full; a person named only in free text can stay readable."
+        if context.directory_partial else ""
+    )
     counts = context.unmatched_names
     if not counts:
-        return ""
+        return partial
     total = sum(count for _, count in counts)
     reasons = ", ".join(f"{reason} {count}" for reason, count in counts)
     return (
         f"Name masking: {total} directory people have names that cannot be matched safely in free text "
         f"({reasons}); their name fields are pseudonymised; a person whose name is a vocabulary word is still masked in values and free text."
+        + (f" {partial}" if partial else "")
     )
 
 
@@ -2219,10 +2291,11 @@ class _Redactor:
         value = _GUID_RE.sub(self._mask_guid, value)
         # D5 applies to every string, controlled values and group or role names included (DEC-003); a mapping key
         # shaped as a product identifier is masked only when it is, as a whole, a person's name.
-        if not key or not _D5_STRUCTURAL_KEY_RE.match(value):
-            value = self.matcher.mask(value, self.markup)
-        else:
+        # The path of a product file is no person's name: ``normalized/incidents.json`` stays the file it names.
+        if key and _D5_STRUCTURAL_KEY_RE.match(value):
             value = self.matcher.whole(value)  # a product identifier, unless it is a person's name as a whole
+        elif key or not _is_product_path(value):
+            value = self.matcher.mask(value, self.markup)
         if not key and self.id_re is not None:
             value = self.id_re.sub(self._identifier, value)
         return value
@@ -2348,6 +2421,7 @@ class _Redactor:
         record = shareable_dns_record(_without_local_proof(record), self._dns_name)
         normed = {_norm(k): v for k, v in record.items()}
         person = _person(normed) if _is_directory_person(normed) else None
+        referenced = dict(_referenced_people(normed))
         group = str(normed.get("principaltype", "")).lower() == "group"
         rows: list[tuple[Any, Any, Any]] = []
         for key, item in record.items():
@@ -2367,6 +2441,12 @@ class _Redactor:
                     item = TEXT_PLACEHOLDER
                 elif norm in _IDENTITY_KEYS:
                     item = item if _PSEUDONYM_RE.match(item) else _IMMUTABLE_PREFIX + pseudonym(self.key, item)
+                elif norm in ("ipaddress", "serialnumber"):
+                    # One pseudonym per address or device, so repeated use stays visible. Kept out of a module constant,
+                    # so the names never join the field-name exemption.
+                    item = item if _PSEUDONYM_RE.match(item) else _IMMUTABLE_PREFIX + pseudonym(self.key, item.strip().lower())
+                elif norm in referenced:
+                    item = _USER_PREFIX + pseudonym(self.key, referenced[norm][0])
                 elif norm == _DRIVE_LINK_NORM:
                     item = TEXT_PLACEHOLDER
                 elif norm in _CUSTOMER_ID_KEYS and _GOOGLE_CUSTOMER_ID_RE.fullmatch(item):
@@ -2523,7 +2603,7 @@ def temporary_key_note(context: RedactionContext) -> str:
 
 # -- D5: product field names -----------------------------------------------------------------------------------------
 #
-# Generated: every product field name, lower-case letters and digits only, so ``break_glass``, ``breakGlass`` and
+# Kept by hand: every product field name, lower-case letters and digits only, so ``break_glass``, ``breakGlass`` and
 # ``Break-Glass`` are one entry: property names in ``schemas/``, keys in ``configs/``, and the identifier-shaped
 # strings the code under ``src/`` writes as mapping keys or holds in module-level constants (hex digests left out).
 # ``_NameMatcher.whole`` never renames a mapping key spelled as one of them, and a person with a key equal to one is
@@ -3154,5 +3234,6 @@ serviceprincipalsigninactivities servicerestored servicesource smtpmsa throttleh
 updateringmodenotreturned updateringonlynotifies waiverexpireson xdralerts xdrincidents
 auditexcommandscope improved unreadableartifacts worsened
 fieldskept
+primarysmtpaddress
     """.split()
 )

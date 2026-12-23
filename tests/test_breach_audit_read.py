@@ -445,3 +445,30 @@ def test_an_unknown_licence_is_labelled_a_default_not_a_licence() -> None:
     premium = {"licensing": {"subscribedSkus": {"value": [{"servicePlans": [{"servicePlanName": "AAD_PREMIUM"}]}]}}}
     section = _run(_AuditClient(), **cli._collector_extra("security", premium, None, None)).payload["breachAudits"]
     assert (section["retention_days"], section["retention_basis"]) == (30, "licence")
+
+
+def test_an_ordinary_directory_audit_event_keeps_values_only_where_a_rule_reads_them() -> None:
+    from azure_tenant_audit.data_minimisation import minimise_user_text
+    from azure_tenant_audit.normalize import build_normalized_snapshot
+
+    def event(event_id: str, activity: str, prop: str, value: str) -> dict:
+        return {
+            "id": event_id, "activityDateTime": "2026-09-20T08:00:00Z", "activityDisplayName": activity,
+            "category": "UserManagement", "result": "success",
+            "initiatedBy": {"user": {"id": "u-1", "userPrincipalName": "admin@example.com"}},
+            "additionalDetails": [{"key": "note", "value": "+44 20 7946 0001"}],
+            "targetResources": [{"id": "u-2", "type": "User", "modifiedProperties": [
+                {"displayName": prop, "oldValue": "[]", "newValue": value}]}],
+        }
+
+    section = {"value": [event("e-1", "Update user", "MobilePhone", '["+44 20 7946 0000"]'),
+                         event("e-2", "Add member to role", "Role.DisplayName", '"Global Administrator"')]}
+    written = minimise_user_text({"directoryAudits": section})
+    assert minimise_user_text(written) == written
+    snapshot = build_normalized_snapshot(
+        tenant_name="t", run_id="r", collector_payloads={"security": {"directoryAudits": section}},
+        diagnostics=[], result_rows=[], coverage_rows=[],
+    )
+    for text in (json.dumps(written), json.dumps(snapshot)):
+        assert "7946" not in text
+        assert "MobilePhone" in text and "Global Administrator" in text and "admin@example.com" in text

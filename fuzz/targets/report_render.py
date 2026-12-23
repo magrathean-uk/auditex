@@ -31,8 +31,8 @@ from fuzz import common
 common.bootstrap()
 
 from auditex.reporting import (  # noqa: E402
+    _SECTION_ORDER,
     FORMAT_EXTENSIONS,
-    load_section_registry,
     preview_report,
     render_report,
 )
@@ -93,7 +93,7 @@ def setup() -> None:
         _templates.append(run)
         _names.append(sorted(str(item.relative_to(run)) for item in run.rglob("*.json")
                              if item.is_file() and item.name != "bundle-hashes.json"))
-    _sections = [str(row.get("id") or row.get("name")) for row in load_section_registry() if isinstance(row, dict)]
+    _sections = list(_SECTION_ORDER)
 
 
 def _strings(node: Any, found: list[tuple[Any, Any]], limit: int = 4000) -> None:

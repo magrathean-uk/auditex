@@ -416,35 +416,12 @@ def _resolved_units(index: BaselineIndex, policy_id: str) -> list[Unit]:
     return result
 
 
-def _capped(index: BaselineIndex, policy_id: str, cap: int) -> tuple[list[Unit], dict | None]:
+def instructions(index: BaselineIndex, policy_id: str, *, cap: int = CAP) -> list[Unit]:
+    """Own units, then explicitly resolved target units, capped without mutation."""
     if type(cap) is not int or cap < 2:
         raise ValueError("baseline cap must be an integer of at least 2")
     units = _resolved_units(index, policy_id)
-    # As in S, the cap covers the canonical JSON array of customer strings,
-    # excluding provenance. Count characters, including quotes/escapes/commas.
-    sizes = [len(canon(unit["text"])) for unit in units]
-    full = 2 + sum(sizes) + max(0, len(units) - 1)
-    if full <= cap:
-        return units, None
-    size, count = 2, 0
-    for length in sizes:
-        next_size = size + length + (1 if count else 0)
-        if next_size > cap:
-            break
-        size, count = next_size, count + 1
-    report = {"lines_total": len(units), "lines_kept": count,
-              "own_lines": len(index["policies"].get(policy_id, {}).get("instructions", [])),
-              "chars_full": full, "chars_kept": size,
-              "rule": "whole trailing units dropped; own units before cross-referenced units; no unit cut or summarised"}
-    return units[:count], report
-
-
-def instructions(index: BaselineIndex, policy_id: str, *, cap: int = CAP) -> list[Unit]:
-    """Own units, then explicitly resolved target units, capped without mutation."""
-    return deepcopy(_capped(index, policy_id, cap)[0])
-
-
-def cap_report(index: BaselineIndex, policy_id: str, *, cap: int = CAP) -> dict | None:
-    """Report whole-unit truncation, or None; the default cap hits no pinned policy."""
-    return _capped(index, policy_id, cap)[1]
-
+    # The cap covers the canonical JSON array of customer strings, excluding provenance. Only whole trailing units go.
+    while units and len(canon([unit["text"] for unit in units])) > cap:
+        units.pop()
+    return deepcopy(units)

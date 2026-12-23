@@ -1581,10 +1581,12 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
     return bounded_sample_gap(rule_id, snapshot)
 
 
-def _attack_route_gaps(snapshot: Mapping[str, Any], *, now: datetime | None = None) -> dict[str, str]:
+def _attack_route_gaps(
+    snapshot: Mapping[str, Any], *, now: datetime | None = None, attack_graph: Mapping[str, Any] | None = None
+) -> dict[str, str]:
     """Attack-path rules whose graph holds a route that raised no finding of the rule (rated medium or low, not listed, or
     reported under another rule). The route exists, so the absence of a finding is not a pass."""
-    summary = analyze_attack_graph(dict(snapshot), now=now)["summary"]
+    summary = (attack_graph or analyze_attack_graph(dict(snapshot), now=now))["summary"]
     return {row["rule_id"]: f"attack_routes_without_finding:{row['count']}" for row in summary["routes_without_finding"]}
 
 
@@ -1735,6 +1737,7 @@ def build_baseline_alignment(
     mappings: Mapping[str, Mapping[str, list[str]]] | None = None,
     breach_window: int = DEFAULT_WINDOW_DAYS,
     breach_as_of: datetime | None = None,
+    attack_graph: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Per-framework control status plus Secure Score reconciliation.
 
@@ -1768,7 +1771,7 @@ def build_baseline_alignment(
             gaps, partials = check(snapshot, window_days=breach_window, now=now)
             unevaluated.update({**partials, **gaps})
     if platform != GOOGLE_PLATFORM and normalized_snapshot is not None:
-        unevaluated.update(_attack_route_gaps(normalized_snapshot, now=breach_as_of))
+        unevaluated.update(_attack_route_gaps(normalized_snapshot, now=breach_as_of, attack_graph=attack_graph))
     basis_requirements = _shipped_verdict_basis_requirements() if mappings is None else {}
 
     frameworks: dict[str, Any] = {}

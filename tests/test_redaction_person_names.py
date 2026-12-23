@@ -1158,3 +1158,56 @@ def test_the_name_of_a_drive_file_owner_outside_the_directory_is_masked() -> Non
     # A label beside an address in another record is not a person.
     label = {"display_name": "Room 4", "emailAddress": "room4@contoso.example", "role": "reader"}
     assert redact_output(label, context=_context(label))["display_name"] == "Room 4"
+
+
+# People and identifiers known only from records that refer to them, with no user list in the run.
+
+
+@pytest.mark.parametrize("record", [
+    {"kind": "app_owner_edge", "owner_type": "user", "owner_display_name": NAME, "owner_principal_name": UPN, "owner_id": "o-1"},
+    {"kind": "group_membership_edge", "member_type": "user", "member_display_name": NAME, "member_principal_name": UPN},
+    {"kind": "application_consent", "principal_type": "User", "principal_display_name": NAME, "principal_id": "p-1"},
+    {"kind": "sharepoint_permission_edge", "target_type": "siteUser", "target_name": NAME, "target_id": "7"},
+    {"kind": "exchange_policy_object", "display_name": NAME, "primary_smtp_address": UPN},
+])
+def test_a_person_a_record_refers_to_is_masked_without_a_user_list(record: dict) -> None:
+    out = redact_output({"record": record, "text": f"Reported for {NAME}."})
+    masked = {value for value in out["record"].values() if str(value).startswith("User ")}
+    assert len(masked) == 1
+    assert out["text"] == f"Reported for {masked.pop()}."
+    assert _no_tokens(json.dumps(out))
+
+
+@pytest.mark.parametrize("record", [
+    {"owner_type": "service_principal", "owner_display_name": "Payroll Export"},
+    {"principal_type": "Group", "principal_display_name": "Finance Team"},
+    {"target_type": "application", "target_name": "Payroll Export"},
+])
+def test_a_reference_that_is_not_a_user_keeps_its_name(record: dict) -> None:
+    assert redact_output(record) == record
+
+
+def test_event_addresses_and_serial_numbers_become_stable_pseudonyms() -> None:
+    value = {
+        "sign_ins": [{"ip_address": "203.0.113.9"}, {"ip_address": "203.0.113.9"}, {"ip_address": "203.0.113.10"}],
+        "initiated_by": {"user": {"ipAddress": "203.0.113.9"}},
+        "device": {"serial_number": "SER-1"},
+        "policy": {"allowedIpAddresses": ["203.0.113.9"]},
+    }
+    out = redact_output(value, context=RedactionContext(key=KEY))
+    first, second, third = (row["ip_address"] for row in out["sign_ins"])
+    assert first == second == out["initiated_by"]["user"]["ipAddress"] != third
+    assert all(re.fullmatch(r"Id [0-9a-f]{16}", item) for item in (first, third, out["device"]["serial_number"]))
+    assert out["policy"] == value["policy"]
+    assert redact_output(out, context=RedactionContext(key=KEY)) == out
+
+
+def test_the_note_says_when_the_user_list_was_not_read_in_full(tmp_path: Path) -> None:
+    root = _run(tmp_path / "run", [_user()])
+    assert redaction.unmatched_names_note(redaction.context_for_run(root)) == ""
+    gaps = root / "normalized" / "collection_gaps.json"
+    gaps.write_text(json.dumps({"records": [{"collector": "identity", "list": "users"}]}))
+    assert "not read in full" in redaction.unmatched_names_note(redaction.context_for_run(root))
+    gaps.unlink()
+    (root / "normalized" / "users.json").unlink()
+    assert "not read in full" in redaction.unmatched_names_note(redaction.context_for_run(root))

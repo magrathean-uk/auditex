@@ -148,7 +148,7 @@ def test_pinned_descriptor_failure_has_no_original_exception_or_argument(
 def test_writer_refuses_before_truncating_private_or_multilink_file(
     private_run: Path, tmp_path: Path, target_kind: str,
 ) -> None:
-    from azure_tenant_audit.run_files import (
+    from azure_tenant_audit.guarded_io import (
         GuardContext,
         UnsafeRunFileError,
         open_private_output,
@@ -472,16 +472,14 @@ def test_nested_manifest_never_hides_enclosing_private_pair(
 @pytest.mark.parametrize("outer_manifest", [True, False])
 @pytest.mark.parametrize("decoy_private_dir", [True, False])
 @pytest.mark.parametrize("private_name", ["sensitive-users.key", "sensitive-users.txt"])
-@pytest.mark.parametrize("consumer", ["read", "hash", "copy"])
+@pytest.mark.parametrize("consumer", ["read", "hash"])
 @pytest.mark.parametrize("root_scope", ["private", "run", "parent"])
 def test_run_file_root_inside_private_directory_never_admits_pair(
     private_run: Path, outer_manifest: bool, decoy_private_dir: bool, private_name: str, consumer: str,
     root_scope: str,
 ) -> None:
-    from io import BytesIO
-
     from azure_tenant_audit.guarded_io import UnsafeRunFileError
-    from azure_tenant_audit.run_files import copy_run_file, hash_run_file, read_run_file
+    from azure_tenant_audit.run_files import hash_run_file, read_run_file
 
     private = private_run / "operator-inputs"
     (private / "run-manifest.json").write_text("{}", encoding="utf-8")
@@ -491,15 +489,11 @@ def test_run_file_root_inside_private_directory_never_admits_pair(
         (private_run / "run-manifest.json").unlink()
     root = {"private": private, "run": private_run, "parent": private_run.parent}[root_scope]
     relative = (private / private_name).relative_to(root)
-    destination = BytesIO()
     with pytest.raises(UnsafeRunFileError):
         if consumer == "read":
             read_run_file(root, relative)
-        elif consumer == "hash":
-            hash_run_file(root, relative)
         else:
-            copy_run_file(root, relative, destination)
-    assert destination.getvalue() == b""
+            hash_run_file(root, relative)
 
 
 @pytest.mark.parametrize("outer_manifest", [True, False])

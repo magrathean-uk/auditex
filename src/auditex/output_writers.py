@@ -61,7 +61,7 @@ WRITER_INVENTORY: tuple[WriterEntry, ...] = (
 
 SCAN_LIMITS = (
     "The scan reads source text only. It sees: open()/os.fdopen() with a write mode, os.open() with write flags, "
-    "Path.write_text/write_bytes, write_private_*, copy_private_file, secure_write_*, shutil copies, .write(), "
+    "Path.write_text/write_bytes, write_private_*, secure_write_*, shutil copies, .write(), "
     "json/pickle/yaml dump, print() of a non-literal value, and HTTP/SMTP sends through requests, a session, an "
     "opener, smtplib or urlopen (by call name and receiver name). It does not see: a write reached through an "
     "alias or a callable stored in a variable, os.write on a raw descriptor, sqlite writes, subprocess commands that "
@@ -156,7 +156,6 @@ SINK_INVENTORY: tuple[SinkEntry, ...] = (
     SinkEntry("azure_tenant_audit.power_platform:*", "private", "read-only Power Platform requests"),
     SinkEntry("azure_tenant_audit.private_io:*", "private", "unredacted 0600 file primitives; protection is the caller's"),
     SinkEntry("azure_tenant_audit.probe:run_live_probe", "private", "operator terminal: fixed collection notices, including the default DNS endpoint; no tenant data"),
-    SinkEntry("azure_tenant_audit.run_files:copy_run_file", "private", "guarded unredacted copies to a caller-selected destination"),
     SinkEntry("azure_tenant_audit.run_files:open_run_file", "private", "read-only guarded descriptor; the scanner treats its flags as a write"),
     SinkEntry("azure_tenant_audit.secret_hygiene:_open_lock_file", "private", "creates an empty 0600 lock file beside a credential file; writes no content"),
     SinkEntry("azure_tenant_audit.secret_hygiene:_open_native_lock_file", "private", "creates an empty lock file beside a credential file (native Windows); writes no content"),

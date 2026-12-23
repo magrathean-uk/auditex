@@ -12,7 +12,6 @@ from .guarded_io import (
     UnsafeRunFileError,
     _safe_directory,
     guard_session,
-    open_pinned_binary,
     output_refusal,
 )
 
@@ -186,15 +185,6 @@ def write_private_bytes(path: str | Path, data: bytes, *, no_clobber: bool = Fal
 
 def write_private_text(path: str | Path, content: str, *, encoding: str = "utf-8", no_clobber: bool = False) -> Path:
     return write_private_bytes(path, content.encode(encoding), no_clobber=no_clobber)
-
-
-def copy_private_file(source: str | Path, destination: str | Path) -> Path:
-    """Copy only the admitted source descriptor to an admitted destination."""
-    with guard_session() as context, open_pinned_binary(source, field="input", context=context) as reader:
-        def emit(fd: int) -> None:
-            while data := reader.read(1024 * 1024):
-                _write_all(fd, data)
-        return _write_private(destination, emit)
 
 
 def harden_tree(root: str | Path) -> None:

@@ -60,14 +60,22 @@ def test_customer_pack_refuses_unreadable_normalised_input_before_output(planted
     assert not target.exists()
 
 
-def test_customer_pack_return_redacts_guid_in_run_and_output_names(tmp_path: Path) -> None:
+def test_customer_pack_return_redacts_guid_in_the_output_name(planted_run: Path, tmp_path: Path) -> None:
     from auditex.reporting import write_enterprise_handoff_pack
 
-    run = offline_run(tmp_path, GUID)
     target = tmp_path / f"pack-{GUID}"
-    result = write_enterprise_handoff_pack(run, target)
+    result = write_enterprise_handoff_pack(planted_run, target)
     assert target.exists()
     assert GUID not in json.dumps(result)
+
+
+def test_a_run_name_that_is_masked_for_a_customer_gives_no_pack(tmp_path: Path) -> None:
+    from auditex.reporting import BundleIntegrityError, write_enterprise_handoff_pack
+
+    target = tmp_path / "pack"
+    with pytest.raises(BundleIntegrityError, match="run the audit again with another --run-name"):
+        write_enterprise_handoff_pack(offline_run(tmp_path, GUID), target)
+    assert not target.exists()
 
 
 @pytest.mark.parametrize("route", ["pack", "mcp", "cli"])

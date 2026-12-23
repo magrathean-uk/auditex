@@ -189,7 +189,9 @@
      "auditex_compare_runs": "plain:raw bidi:escaped tag:escaped token:escaped @ /adjacent_diffs/*/changes/application_consents/changed/*/after/principal_display_name (+13)",
      "auditex_diff_runs": "plain:raw bidi:escaped tag:escaped token:escaped @ /changes/application_consents/changed/*/after/principal_display_name (+6)",
      "auditex_proof_table": "plain:raw bidi:escaped tag:escaped token:escaped @ /proof_table/*/affected_objects/* (+1)",
-     "auditex_report_preview[json]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content"
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[md]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content"
     },
     "app_credentials.applicationCredentials.value.*.password_credentials.*.display_name": {
      "auditex_compare_runs": "plain:raw bidi:escaped tag:escaped token:escaped @ /adjacent_diffs/*/changes/application_credential_objects/changed/*/after/password_credentials/*/display_name (+1)",
@@ -234,7 +236,9 @@
      "auditex_compare_runs": "plain:raw bidi:escaped tag:escaped token:escaped @ /adjacent_diffs/*/changes/application_consents/changed/*/after/principal_display_name (+13)",
      "auditex_diff_runs": "plain:raw bidi:escaped tag:escaped token:escaped @ /changes/application_consents/changed/*/after/principal_display_name (+6)",
      "auditex_proof_table": "plain:raw bidi:escaped tag:escaped token:escaped @ /proof_table/*/affected_objects/* (+1)",
-     "auditex_report_preview[json]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content"
+     "auditex_report_preview[html]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[json]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content",
+     "auditex_report_preview[md]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content"
     },
     "identity.groups.value.*.displayName": {
      "auditex_compare_runs": "plain:raw bidi:escaped tag:escaped token:escaped @ /adjacent_diffs/*/changes/break_glass_assessment/changed/*/after/accounts/* (+5)",
@@ -276,8 +280,8 @@
      "auditex_report_preview[json]": "plain:raw bidi:escaped tag:escaped token:escaped @ /content"
     },
     "identity.users.value.*.displayName": {
-     "auditex_compare_runs": "bidi:escaped token:escaped @ /adjacent_diffs/*/changes/conditional_access_graph/changed/*/after/relationships/*/target_name (+5)",
-     "auditex_diff_runs": "bidi:escaped token:escaped @ /changes/conditional_access_graph/changed/*/after/relationships/*/target_name (+2)",
+     "auditex_compare_runs": "bidi:escaped token:escaped @ /adjacent_diffs/*/changes/translation_catalog/changed/*/after/display_name (+1)",
+     "auditex_diff_runs": "bidi:escaped token:escaped @ /changes/translation_catalog/changed/*/after/display_name",
      "auditex_report_preview[json]": "bidi:escaped token:escaped @ /content"
     },
     "identity.users.value.*.mail": {
@@ -498,7 +502,9 @@
      "auditex_compare_runs",
      "auditex_diff_runs",
      "auditex_proof_table",
-     "auditex_report_preview[json]"
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]",
+     "auditex_report_preview[md]"
     ],
     "app_credentials.applicationCredentials.value.*.password_credentials.*.display_name": [
      "auditex_compare_runs",
@@ -543,7 +549,9 @@
      "auditex_compare_runs",
      "auditex_diff_runs",
      "auditex_proof_table",
-     "auditex_report_preview[json]"
+     "auditex_report_preview[html]",
+     "auditex_report_preview[json]",
+     "auditex_report_preview[md]"
     ],
     "identity.groups.value.*.displayName": [
      "auditex_compare_runs",

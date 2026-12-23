@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from azure_tenant_audit.explainer import build_view
-from azure_tenant_audit.explainer.textkit import FAULT, canonical, resolved_units
+from azure_tenant_audit.explainer.baselines import instructions
+from azure_tenant_audit.explainer.textkit import FAULT, canonical
 from azure_tenant_audit.explainer.view import (
     EMAIL,
     VIEW_FIELDS,
@@ -123,13 +124,13 @@ def test_baseline_addresses_and_commands_preserved_in_public_remediation():
     rec = dict(record(), policy_id="MS.EXO.4.3v1", verdict="not_met", cell="synthetic", cited_sections=[])
     view = build(rec)
     assert "reports@dmarc.cyber.dhs.gov" in " ".join(view["approved_remediation"])
-    assert view["approved_remediation"] == [u["text"] for u in resolved_units(B, rec["policy_id"])]
+    assert view["approved_remediation"] == [u["text"] for u in instructions(B, rec["policy_id"])]
     # The builder does not validate catalogue records: the renderer rejects this synthetic cell.
 
 
 def test_xref_own_then_target_children_including_pp_without_a_rule():
     for x in B["xrefs"]:
-        got = resolved_units(B, x["policy_id"])
+        got = instructions(B, x["policy_id"])
         own = B["policies"][x["policy_id"]]["instructions"]
         assert got[:len(own)] == own
         target = B["policies"][x["target"]]["instructions"]

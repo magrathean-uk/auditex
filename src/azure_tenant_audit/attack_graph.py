@@ -201,19 +201,6 @@ class AttackGraph:
         self._edge_keys.add(key)
         self.edges.append(Edge(source, target, edge, evidence_ref, {k: v for k, v in attrs.items() if v is not None}))
 
-    def out_edges(self) -> dict[str, list[Edge]]:
-        result: dict[str, list[Edge]] = {}
-        for edge in self.edges:
-            result.setdefault(edge.source, []).append(edge)
-        return result
-
-    def in_edges(self) -> dict[str, list[Edge]]:
-        result: dict[str, list[Edge]] = {}
-        for edge in self.edges:
-            result.setdefault(edge.target, []).append(edge)
-        return result
-
-
 def _records(snapshot: dict[str, Any], section: str) -> list[dict[str, Any]]:
     payload = snapshot.get(section)
     records = payload.get("records") if isinstance(payload, dict) else None

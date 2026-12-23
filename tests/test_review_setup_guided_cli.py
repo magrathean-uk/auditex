@@ -539,12 +539,12 @@ def test_r162_probe_toolchain_timeout_is_a_blocked_row(monkeypatch) -> None:  # 
 
 
 def test_r162_bootstrap_json_command_has_a_timeout_and_maps_it_to_blocked(monkeypatch) -> None:  # noqa: ANN001
-    from auditex import bootstrap
+    from auditex import auth_runtime, bootstrap
 
     seen: list[dict] = []
-    monkeypatch.setattr(bootstrap.subprocess, "run", _timeout_run(seen))
+    monkeypatch.setattr(auth_runtime.subprocess, "run", _timeout_run(seen))
 
-    result = bootstrap._run_json_command(["bash", "select-python.sh"])
+    result = bootstrap._toolchain_runtime().adapters.run_json_command(["bash", "select-python.sh"])
 
     assert seen and seen[0].get("timeout")
     assert result["status"] == "blocked" and result["error"] == "command_timeout"

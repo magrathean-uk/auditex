@@ -376,6 +376,31 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - The reviewer summary of a handoff names changed files, failed validation and missing permissions beside the coverage
   gaps.
 - The CE+ practice run names every list that was cut short, also one that feeds no Cyber Essentials requirement.
+- The HTML findings register lists the most severe findings first, and the HTML and Markdown registers name the
+  affected objects.
+- A customer pack says that the cited evidence records stay with the auditor, and how a copy of them can be checked.
+- `verify-pack` compares the end date of each accepted risk with today, not only with the day the pack was written.
+- A run whose hash manifest holds text that is masked for a customer is refused before a pack is written, because such
+  a pack could never be verified.
+- An account with a name such as Summary, Incidents or Handoff no longer breaks a customer pack.
+- SARIF and OSCAL give the number of evidence references when they list only the first ten.
+- The Markdown report names the normalized evidence files and the manifest, and says how many collectors it leaves out
+  of the line on what cannot be trusted.
+- Reports other than JSON no longer hold the evidence of a large tenant in memory.
+- The CE+ practice run accepts a Google Workspace run whose 2-step verification policy is unknown or scheduled, or
+  whose lists were cut.
+- Shareable output masks the names of application owners, group members, consenting users and the users a permission
+  or policy names, also when they are not in the user list.
+- Shareable output replaces the IP addresses of events and the serial numbers of devices with pseudonyms, one per
+  address or device.
+- Directory audit events are stored without additional details, and with old and new values only for the role,
+  app-permission, domain and partner properties that a rule reads. Run folders of earlier versions keep the old
+  values.
+- A shareable report says when the run holds no full user list, so that a person named only in free text can stay
+  readable.
+- Large Conditional Access sets are normalised without repeated work, and the attack graph of a Microsoft 365 run is
+  analysed once.
+- `auditex` with an unknown first word names the problem instead of printing the options of the audit command.
 
 #### Notifications
 
@@ -452,6 +477,8 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - The run summary, the explorer and comparisons read each run's manifest, summary, report pack and findings once per
   bundle, and on an encrypted Mac no longer copy the evidence index to read the summary.
 - Finishing a run builds the evidence index once and holds one normalized section in memory at a time.
+- A sensitive-users file that is too large or not a regular file is named as such, as the partner domain list already
+  was.
 
 #### Devices, detection and scores
 
@@ -596,6 +623,15 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - The demo shows the write-capable Exchange permission in its access plan, no longer doubts the coverage of its two
   complete runs, and names both the proof rows and the findings.
 - The operator skill's Google probe command shows the sign-in options it needs.
+- A live Microsoft 365 run that reads SharePoint settings or Power Platform names that write-capable access in
+  `data-handling.json`, the handoff and the explorer.
+- `Group.Read.All` is described and classed as a permission that can also read group conversations. Auditex never
+  reads them.
+- `auditex assessment import` finds the shipped example files from any folder.
+- `verify-pack` says when the copies in a pack can only be checked with a digest that was sent separately.
+- `data-handling.json` says that its provider assertions are declared, not measured.
+- The guides state which checks need PowerShell, what the MCP server lists by default, what `auditex assess` adds to
+  reports and packs, and how the breach sweep is run.
 
 #### SCuBA parity checks
 

@@ -34,7 +34,6 @@ from azure_tenant_audit.contracts import build_validation_report
 from azure_tenant_audit.evidence_refs import (
     EvidenceIndex,
     confidence_for,
-    confined_file,
     resolve_json_pointer,
     seal_findings,
 )
@@ -136,7 +135,6 @@ def test_an_artifact_outside_the_run_directory_is_refused(run_dir: Path, tmp_pat
         result = index.resolve(_ref(artifact, "k"))
         assert not result.resolved and result.reason == "artifact_outside_run_dir", artifact
         assert result.content_hash is None
-    assert confined_file(run_dir, "normalized/users.json")[0] is not None
     assert index.resolve(_ref("normalized/absent.json")).reason == "artifact_missing"
     assert index.resolve(_ref("normalized")).reason == "artifact_missing"
     assert index.resolve(_ref("")).reason == "artifact_missing"

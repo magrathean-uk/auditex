@@ -25,6 +25,7 @@ from azure_tenant_audit.autopilot import (
 )
 from azure_tenant_audit.breach import report as breach_report
 from azure_tenant_audit.bundle_integrity import (
+    BUNDLE_HASHES_PATH,
     BUNDLE_HASHES_SCHEMA_VERSION,
     integrity_failed,
     is_post_finalization_output,
@@ -68,7 +69,6 @@ from azure_tenant_audit.private_io import (
     write_private_bytes,
     write_private_text,
 )
-from azure_tenant_audit.resources import resolve_resource_path
 from azure_tenant_audit.run_files import (
     UnsafeRunFileError,
     hash_run_file,
@@ -87,7 +87,6 @@ from . import report_tokens
 from .google_workspace.customer_id import legacy_google_customer_ids
 from .run_bundle import RunBundle, summarize_recomputed_validation
 
-DEFAULT_SECTION_REGISTRY_PATH = Path("configs/report-sections.json")
 FORMAT_EXTENSIONS = {
     "json": ".json",
     "md": ".md",
@@ -107,13 +106,16 @@ _SARIF_LEVELS = {
 }
 # GitHub Code Scanning accepts at most this many tags for a rule.
 _SARIF_TAG_LIMIT = 20
+# References per finding in a SARIF or OSCAL export; ``auditex.evidence_total`` gives the full number when there are more.
+_EXPORT_EVIDENCE_LIMIT = 10
 _NOT_ASSESSED_REMARK = (
     "The check could not be judged from what the run read: this records missing evidence, not a failed control."
 )
 
 
 class BundleIntegrityError(RuntimeError):
-    """A customer pack was requested for a bundle that changed since it was finalized or no longer validates.
+    """A customer pack was requested for a bundle that changed since it was finalized, no longer validates or has a hash
+    manifest that a customer may not see as it is.
 
     ``integrity`` is the hash check; ``validation`` is the recomputed validation (empty when it passed).
     """
@@ -337,7 +339,7 @@ def _scope_risk_limitation(
         subject = f"{provider} auth included write-capable scopes."
         closing = "reviewers should treat the scope set as a higher-trust limitation."
     elif scope_risk == "content_capable_scope_present":
-        example = "Drive readonly" if platform == "google_workspace" else "Sites.Read.All"
+        example = "Drive readonly" if platform == "google_workspace" else "Sites.Read.All or Group.Read.All"
         subject = f"{provider} auth included scopes that can read content (for example {example})" + (
             "." if no_content_reads is False else "; Auditex uses metadata and list endpoints only."
         )
@@ -479,36 +481,13 @@ def _relative_source(path: Path, run_path: Path) -> str:
         return str(path)
 
 
-def load_section_registry(path: Path | None = None) -> list[dict[str, Any]]:
-    try:
-        payload = _mapping(json.loads(resolve_resource_path(path or DEFAULT_SECTION_REGISTRY_PATH).read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        payload = {}
-    rows = payload.get("sections")
-    if not isinstance(rows, list):
-        return []
-
-    registry: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for item in rows:
-        if not isinstance(item, Mapping):
-            continue
-        section_id = _text(item.get("id")).strip()
-        if not section_id or section_id in seen:
-            continue
-        seen.add(section_id)
-        registry.append(
-            {
-                "id": section_id,
-                "title": _text(item.get("title"), section_id).strip() or section_id,
-                "description": _text(item.get("description")).strip(),
-            }
-        )
-    return registry
+# The one normalized section a report without the evidence itself still reads: the lists cut at a row limit.
+_SAMPLES_ONLY = frozenset({"bounded_samples"})
 
 
-def _load_normalized_sections(run_path: Path) -> tuple[dict[str, Any], list[str]]:
-    """The normalized sections of a run and the files among them that cannot be read as JSON."""
+def _load_normalized_sections(run_path: Path, only: frozenset[str] | None = None) -> tuple[dict[str, Any], list[str]]:
+    """The normalized sections of a run (those named in ``only``, when given) and the files among all of them that
+    cannot be read as JSON."""
     normalized_dir = run_path / "normalized"
     if not normalized_dir.is_dir():
         return {}, []
@@ -521,7 +500,7 @@ def _load_normalized_sections(run_path: Path) -> tuple[dict[str, Any], list[str]
         except (OSError, ValueError, RecursionError):
             unreadable.append(path.relative_to(run_path).as_posix())
             continue
-        if payload not in ({}, [], None):
+        if payload not in ({}, [], None) and (only is None or path.stem in only):
             sections[path.stem] = payload
     return sections, unreadable
 
@@ -621,14 +600,18 @@ def _preview_section_citations(
     return _dedupe_citations(citations), sorted(set(missing))
 
 
-def load_report_bundle(run_dir: str | Path, *, shareable: bool = False) -> dict[str, Any]:
+def load_report_bundle(run_dir: str | Path, *, shareable: bool = False, evidence: bool = True) -> dict[str, Any]:
+    """The sections of a run's report. Without ``evidence`` the ``normalized`` section holds only ``_SAMPLES_ONLY``:
+    the records of a large tenant are for a report that prints them."""
     run_path = Path(run_dir)
+    only = None if evidence else _SAMPLES_ONLY
     bundle = RunBundle(run_path)
     manifest = bundle.manifest()
     fallback_summary = bundle.summary()
     summary = bundle.report_summary()
     integrity = _integrity_summary(bundle.integrity())
-    normalized, unreadable = (read_normalized_sections(run_path), []) if shareable else _load_normalized_sections(run_path)
+    normalized, unreadable = (
+        (read_normalized_sections(run_path, only), []) if shareable else _load_normalized_sections(run_path, only))
     live_readiness = _mapping(bundle.live_readiness()[1])
     if live_readiness:
         summary = {**summary, "live_readiness": live_readiness}
@@ -1985,6 +1968,15 @@ _PACK_FILE_CHECK_NOTE = (
 )
 
 
+def _pack_evidence_note(included: Iterable[str]) -> str:
+    """Why a pack reader cannot open the records that the proof rows cite, and how the auditor's copy can be checked."""
+    note = ("The proof rows cite records in `normalized/` of the original run. Those files stay with the auditor who holds "
+            "the run; this pack does not contain them.")
+    if "bundle-hashes.json" in set(included):
+        note += " Their SHA-256 values are in `source-artifacts/bundle-hashes.json`, so a copy you ask for can be checked."
+    return note
+
+
 def _pack_validation_reference(included: Iterable[str]) -> str:
     """Where a pack reader finds the validation result: the copy under ``source-artifacts/``, or an explicit absence."""
     if "validation.json" in set(included):
@@ -2000,7 +1992,8 @@ def _pack_opening_lines(payload: Mapping[str, Any], included: Iterable[str]) -> 
         f"- Run ID: {_markdown_cell(tenant.get('run_id')) or DATA_NOT_RECORDED}",
         f"- Run date: {_markdown_cell(tenant.get('created_utc')) or DATA_NOT_RECORDED}",
         f"- Provider: {_provider_label(_text(tenant.get('platform')).strip()) if _text(tenant.get('platform')).strip() else DATA_NOT_RECORDED}",
-        "- Handling: customer pack profile (identifiers masked for sharing; a pack-only reader needs nothing else)",
+        "- Handling: customer pack profile (identifiers masked for sharing)",
+        f"- Evidence: {_pack_evidence_note(included)}",
         f"- Readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
         f"- Validation result file: {_pack_validation_reference(included)}",
         "",
@@ -2120,7 +2113,8 @@ def render_enterprise_handoff_markdown(payload: Mapping[str, Any], *, pack_inclu
     if not received:
         lines.append("|  | No run artifacts were copied into this pack. |  |  |  |")
     lines.extend(["", "## Original-Run Material And Unavailable Items", "",
-                  "Not in this pack: available only to the operator who holds the original run.", "", *header])
+                  "Not in this pack: available only to the operator who holds the original run.", "",
+                  _pack_evidence_note(included), "", *header])
     lines.extend(artifact_row(row, "not included (original run only)") for row in withheld)
     if not withheld:
         lines.append("|  | Nothing is withheld from the listed artifacts. |  |  |  |")
@@ -2172,7 +2166,8 @@ def _proof_status_lines(payload: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def render_proof_table_markdown(payload: Mapping[str, Any]) -> str:
+def render_proof_table_markdown(payload: Mapping[str, Any], *, pack: bool = False) -> str:
+    """The proof table; for a customer ``pack`` it says that the cited records are not in the pack."""
     rows = _dict_rows(payload.get("proof_table"))
     lines = [
         "# Auditex Proof Table",
@@ -2181,6 +2176,7 @@ def render_proof_table_markdown(payload: Mapping[str, Any]) -> str:
         f"- Report pack: {_markdown_cell(payload.get('report_pack_path'))}",
         *_proof_status_lines(payload),
         "",
+        *([_pack_evidence_note(()), ""] if pack else []),
         "| Finding | Rule | Proof | Collector | Artifact | Record | Pointer |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
@@ -2554,8 +2550,23 @@ _PACK_RELATIVE_PATHS = "pack_relative_paths"
 _REDACTED_DERIVATIVE = "customer_pack_redaction"
 # The hash manifest is the one artifact that cannot be derived: its bytes are what the run was verified against. It is
 # copied verbatim only when the customer-pack redaction leaves it exactly as it is (it holds paths and digests); a
-# manifest the redaction would alter is left out of the pack and the row says why.
+# run whose manifest the redaction would alter gets no pack, because the pack could not be verified.
 _VERBATIM_IF_UNCHANGED = frozenset({"bundle-hashes.json"})
+# Why the hash manifest leaves a file out (``bundle_integrity``): fixed codes, never a person's name. One string, as in
+# ``ce_plus._KNOWN_RULE_REASONS``, because they are values and not field names.
+_UNHASHED_REASONS = frozenset("redacted_operator_input append_only_log os_metadata".split())
+
+
+def _redaction_changes_hash_manifest(payload: Any, run_path: Path, context: RedactionContext | None) -> bool:
+    """Whether a customer copy of the hash manifest would need masking, so that it could not be the same file."""
+    if isinstance(payload, Mapping) and isinstance(payload.get("excluded"), list):
+        payload = {**payload, "excluded": [
+            {key: value for key, value in row.items() if key != "reason" or value not in _UNHASHED_REASONS}
+            if isinstance(row, Mapping) else row for row in payload["excluded"]]}
+    local_free = _relabel_path_fields(_pack_safe(payload, run_path))
+    return redact_output(local_free, profile=PROFILE_CUSTOMER_PACK, context=context) != payload
+
+
 def _pack_relative_run_manifest(payload: Mapping[str, Any], run_path: Path) -> dict[str, Any]:
     """``run-manifest.json`` for a customer: no absolute path of the machine that ran the audit.
 
@@ -2652,12 +2663,8 @@ def _copy_source_artifact(
         admit_destination(destination)
         text_writer(destination, json.dumps(manifest_copy, indent=2, ensure_ascii=False) + "\n")
     elif isinstance(payload, (Mapping, list)):
-        local_free = _relabel_path_fields(
-            _pack_payload(payload, run_path) if isinstance(payload, Mapping) else _pack_safe(payload, run_path)
-        )
-        derived = settle_citations(redact_output(local_free, profile=PROFILE_CUSTOMER_PACK, context=context))
         if relative in _VERBATIM_IF_UNCHANGED:
-            if derived != payload:
+            if _redaction_changes_hash_manifest(payload, run_path, context):
                 row["customer_safe"] = False
                 row["skipped_reason"] = "redaction_would_change_hash_manifest"
                 return row
@@ -2665,6 +2672,10 @@ def _copy_source_artifact(
             admit_destination(destination)
             bytes_writer(destination, source_bytes)
         else:
+            local_free = _relabel_path_fields(
+                _pack_payload(payload, run_path) if isinstance(payload, Mapping) else _pack_safe(payload, run_path)
+            )
+            derived = settle_citations(redact_output(local_free, profile=PROFILE_CUSTOMER_PACK, context=context))
             row["source_sha256"] = hashlib.sha256(source_bytes).hexdigest()
             row["transformed"] = _REDACTED_DERIVATIVE
             if temporary and isinstance(derived, Mapping):
@@ -2808,9 +2819,9 @@ def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_N
         )
     if not received:
         lines.append("|  |  | No run artifacts were copied into this pack. |")
+    lines.extend(["", "## Not In This Pack", "", _pack_evidence_note(included)])
     if withheld:
-        lines.extend(["", "## Not In This Pack", "",
-                      "These run files are unavailable here: they stay with the original run (or were refused), and "
+        lines.extend(["", "These run files are unavailable here: they stay with the original run (or were refused), and "
                       "nothing in this pack points to them as files you hold.", "",
                       "| File in the run | Why it is not here | Purpose |", "| --- | --- | --- |"])
         for row in withheld:
@@ -2874,9 +2885,6 @@ def _pack_payload(payload: Mapping[str, Any], run_path: Path) -> dict[str, Any]:
     return safe
 
 
-_OPTIONAL_PACK_FILES = ("ce-plus-practice.md", "ce-plus-practice.json")
-
-
 def _settle_ce_plus_json(payload: Mapping[str, Any], text: str) -> str:
     """The CE+ pack JSON after the final text pass, with the payload's own fixed vocabulary put back
     (``ce_plus.restore_fixed_fields``, walked in the file's own key order); text that no longer parses stays as it is."""
@@ -2887,26 +2895,6 @@ def _settle_ce_plus_json(payload: Mapping[str, Any], text: str) -> str:
     except ValueError:
         return text
     return _json(restore_fixed_fields(json.loads(_json(payload)), written)) + "\n"
-
-
-def _previous_generated_ce_plus_files(previous: Mapping[str, Any]) -> set[str]:
-    """The optional CE+ files a previous pack manifest lists as generated. Only a string path counts, read as a
-    pack-relative POSIX path (a leading ``./`` dropped); an absolute path, one with ``..``, a non-string or a
-    malformed row is ignored, never raised on."""
-    from pathlib import PurePosixPath
-
-    names: set[str] = set()
-    for row in _dict_rows(previous.get("generated_files")):
-        path = row.get("path")
-        if not isinstance(path, str) or not path or "\x00" in path:
-            continue
-        pure = PurePosixPath(path)
-        if pure.is_absolute() or ".." in pure.parts:
-            continue
-        normalised = pure.as_posix()  # PurePosixPath drops a leading "./" and repeated slashes
-        if normalised in _OPTIONAL_PACK_FILES:
-            names.add(normalised)
-    return names
 
 
 def _previous_pack_paths(target_dir: Path, previous: Mapping[str, Any]) -> set[str]:
@@ -3134,6 +3122,20 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
             integrity,
             recomputed,
         )
+    # The pack needs the hash manifest to verify, and it cannot carry a masked one: refuse now, not after writing.
+    hash_manifest = _read_json(run_path / BUNDLE_HASHES_PATH, None, root=run_path)
+    if hash_manifest is not None and _redaction_changes_hash_manifest(hash_manifest, run_path, redaction):
+        names = [path for path in sorted(listed_artifact_paths(run_path) or ())
+                 if redact_output(path, profile=PROFILE_CUSTOMER_PACK, context=redaction) != path]
+        raise BundleIntegrityError(
+            f"refusing to create a customer pack from {run_path}: {BUNDLE_HASHES_PATH} holds text that is masked for a "
+            "customer, and without an unchanged copy of it the pack could never be verified"
+            + (f" ({_plural_word(len(names), 'file name')}, first: {names[0]})" if names else "")
+            + (". The run name holds an identifier: run the audit again with another --run-name"
+               if redact_output(run_id := _mapping(hash_manifest).get("run_id"), profile=PROFILE_CUSTOMER_PACK, context=redaction) != run_id
+               else ""),
+            integrity,
+        )
     # Everything the pack carries is pack-relative, free of the operator's local paths and passes the shared
     # output redaction (customer-pack profile) with the run's pseudonym key, so references stay consistent.
     rebuild = _prepare_pack_directory(target_dir)
@@ -3175,7 +3177,7 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
         generated_row("api-calls.json", _json(api_payload) + "\n"),
         generated_row("permissions.md", render_permissions_ledger_markdown(permissions_payload)),
         generated_row("permissions.json", _json(permissions_payload) + "\n"),
-        generated_row("proof-table.md", render_proof_table_markdown(proof_payload)),
+        generated_row("proof-table.md", render_proof_table_markdown(proof_payload, pack=True)),
         generated_row("proof-table.json", _json(proof_payload) + "\n"),
     ]
     # The CE+ practice run joins the pack only for a run whose report pack carries the Cyber Essentials section. No
@@ -3256,6 +3258,11 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
     manifest["pack_manifest_path"] = "pack-manifest.json"
     assert_snapshot_stable(run_path, redaction.snapshot)
     safe_manifest = _settle_citations(redact_output(manifest, profile=PROFILE_CUSTOMER_PACK, context=redaction))
+    # ``verify-pack`` reads these fixed codes, so an account called Handoff or Customer must not rename them.
+    safe_manifest["kind"] = _PACK_KIND
+    for row, written in zip(safe_manifest["source_artifacts"], source_artifacts, strict=True):
+        if "transformed" in written:
+            row["transformed"] = written["transformed"]
     notice = {"pseudonym_notice": TEMPORARY_KEY_NOTICE} if redaction.temporary_key else {}
     rebuild.admit(manifest_path)
     rebuild._write(manifest_path, _json({**safe_manifest, **notice}) + "\n")
@@ -3449,12 +3456,15 @@ def verify_enterprise_handoff_pack(
             add_issue("invalid_accepted_risks", f"{name} accepted_risks stale_count is not a whole number.",
                       path=str(pack_path / name))
             break
-        if stale_count > 0:
+        # ``stale_count`` is from the day the pack was written; a waiver can have expired since.
+        lapsed = [row for row in _dict_rows(risks.get("accepted_risks")) if has_expired_waiver({"waiver": row})]
+        if stale_count > 0 or lapsed:
             add_issue(
                 "stale_accepted_risk",
                 "Customer pack includes accepted risks whose expiry date has passed.",
-                stale_count=stale_count,
-                findings=[row.get("id") for row in _dict_rows(risks.get("stale")) if row.get("id")],
+                stale_count=max(stale_count, len(lapsed)),
+                findings=list(dict.fromkeys(
+                    row["id"] for row in [*_dict_rows(risks.get("stale")), *lapsed] if isinstance(row.get("id"), str) and row["id"])),
             )
             break
     if not manifest_validation_summary:
@@ -3904,6 +3914,14 @@ def verify_enterprise_handoff_pack(
                 elif candidate.resolve() not in listed_paths:
                     add_issue("unexpected_file", "A file in the pack is not listed in pack-manifest.json.", path=str(candidate))
 
+    notices: list[str] = []
+    if transformed_sources and not {"checksums_sha256", "pack_manifest_sha256"} & expected_digests.keys():
+        notices.append(
+            "The copies under source-artifacts/ are derivatives that bundle-hashes.json does not cover. Without the SHA-256 "
+            "of checksums.sha256 received separately (--expect-checksums-sha256), a copy that was edited and re-hashed is "
+            "not detected."
+        )
+
     issues = _merge_pack_issues(issues, pack_path)
     return {
         "pack_dir": str(pack_path),
@@ -3915,7 +3933,7 @@ def verify_enterprise_handoff_pack(
         "generated_file_count": len(generated),
         "source_artifact_count": len(sources),
         "source_integrity_status": integrity_status or None,
-        # Source artifacts copied with their local paths made pack-relative: tied to the run's file by
+        # Source artifacts copied redacted or with their local paths made pack-relative: tied to the run's file by
         # ``source_sha256`` and, as copied, covered by ``checksums.sha256`` only.
         "transformed_source_artifacts": transformed_sources,
         "digests": digests,
@@ -3923,6 +3941,7 @@ def verify_enterprise_handoff_pack(
         "expected_digests": {
             field: {"expected": value, "matched": digests[field] == value} for field, value in expected_digests.items()
         },
+        "notices": notices,
         "issues": issues,
     }
 
@@ -4913,7 +4932,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
                      findings_available: bool = True, profile: str | None = None,
                      temporary_key: bool = False, sampled: Iterable[str] = (), unjudged: str = "",
                      states: Iterable[dict[str, Any]] = (), dispositions: list[str] | None = None,
-                     integrity_warning: str = "") -> str:
+                     integrity_warning: str = "", citations: Iterable[Mapping[str, Any]] = ()) -> str:
     summary = _mapping(selected_sections.get("summary"))
     findings = _dict_rows(selected_sections.get("findings"))
     proof_rows = _dict_rows(selected_sections.get("proof_table"))
@@ -4940,7 +4959,8 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         lines.append(f"- Live readiness: {_markdown_cell(_text(live_readiness.get('trust_level'), 'unknown'))}")
         cannot_trust = live_readiness.get("cannot_trust") or []
         if cannot_trust:
-            lines.append("- Cannot trust: " + ", ".join(_markdown_cell(item) for item in cannot_trust[:5]))
+            more = f" (and {len(cannot_trust) - 5} more not listed)" if len(cannot_trust) > 5 else ""
+            lines.append("- Cannot trust: " + ", ".join(_markdown_cell(item) for item in cannot_trust[:5]) + more)
     lines.append("")
     if surface_coverage:
         lines.append(
@@ -5015,12 +5035,12 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
                 "",
                 "## Findings",
                 "",
-                "| ID | Rule | Severity | Status | Title | Impact | Remediation |",
-                "| --- | --- | --- | --- | --- | --- | --- |",
+                "| ID | Rule | Severity | Status | Title | Affected | Impact | Remediation |",
+                "| --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         if not findings_available:
-            lines.append("|  |  |  |  | Findings source unavailable: no findings are shown and none are concluded. |  |  |")
+            lines.append("|  |  |  |  | Findings source unavailable: no findings are shown and none are concluded. |  |  |  |")
         elif findings:
             for position, row in enumerate(findings):
                 lines.append(
@@ -5032,6 +5052,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
                             _markdown_cell(row.get("severity")),
                             _markdown_cell(_status_text(row, _disposition_at(row, position, dispositions))),
                             _markdown_cell(row.get("title")),
+                            _markdown_value(row.get("affected_objects") or ""),
                             _markdown_cell(row.get("impact")),
                             _markdown_cell(row.get("remediation")),
                         ]
@@ -5039,7 +5060,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
                     + " |"
                 )
         else:
-            lines.append("|  |  |  |  | No findings in the selected report sections. |  |  |")
+            lines.append("|  |  |  |  | No findings in the selected report sections. |  |  |  |")
 
     if "proof_table" in selected_sections:
         lines.extend(
@@ -5049,6 +5070,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
                 "",
                 _proof_rows_headline(proof_rows),
                 "",
+                *([_pack_evidence_note(()), ""] if profile == PROFILE_CUSTOMER_PACK else []),
                 "| Finding | Rule | Proof | Collector | Artifact | Record | Pointer |",
                 "| --- | --- | --- | --- | --- | --- | --- |",
             ]
@@ -5116,6 +5138,13 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         for blocker in _dict_rows(selected_sections.get("blockers")):
             lines.append(f"- {_markdown_cell(blocker.get('collector') or blocker.get('id') or 'blocker')}: {_markdown_cell(blocker.get('message') or blocker.get('error'))}")
     _append_mapping_markdown(lines, "Replay Context", _mapping(selected_sections.get("replay_context")))
+    # Not printed here: the run folder holds them in full.
+    for key in ("normalized", "manifest"):
+        if key in selected_sections:
+            paths = _bundle_reference_paths(key, citations)
+            lines.extend(["", f"## {_BUNDLE_REFERENCES[key][0]}", "",
+                          "In the run bundle: " + ", ".join(_markdown_cell(path) for path in paths) if paths
+                          else "No file recorded in this bundle."])
 
     return "\n".join(lines) + "\n"
 
@@ -5471,12 +5500,15 @@ def _reference_rows(item: Mapping[str, Any], columns: int) -> list[str]:
 
 def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor: str = "",
                            links: Mapping[str, Any] | None = None, dispositions: list[str] | None = None) -> str:
-    """Findings as one block per finding: identity and title, severity, disposition and proof count on top, then the
-    impact and remediation, then one subordinate row per evidence reference carrying its source, key and time."""
+    """Findings as one block per finding, the most severe first and then by title: identity and title, severity,
+    disposition and proof count on top, then the affected objects, impact and remediation, then one subordinate row per
+    evidence reference carrying its source, key and time."""
     rows = list(rows)
     proof_rows = _proof_counts(links)
     body = []
-    for position, item in enumerate(rows):
+    # Anchors and dispositions go by the position in the run, so each row keeps its own.
+    for position, item in sorted(enumerate(rows), key=lambda row: (
+            _SEVERITY_RANK.get(_text(row[1].get("severity")).strip().lower(), 99), _text(row[1].get("title")).casefold())):
         refs = [ref for ref in _dict_rows(item.get("evidence_refs"))
                 if _text(ref.get("artifact_path")).strip() or _text(ref.get("record_key")).strip()]
         if position in proof_rows:
@@ -5490,7 +5522,8 @@ def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor
         ids = [_id_html(item.get(key)) for key in ("id", "rule_id") if item.get(key) not in (None, "")]
         if ids:
             identity.append(f'<p class="finding-ids">{" ".join(ids)}</p>')
-        text = []
+        affected = _scope_html(item)
+        text = [f"<div><strong>Affected:</strong> {affected}</div>"] if affected else []
         for label, key in (("Impact", "impact"), ("Remediation", "remediation")):
             if item.get(key) not in (None, ""):
                 text.append(f"<p><strong>{label}:</strong> {_html(item.get(key))}</p>")
@@ -5688,19 +5721,25 @@ def _render_figures(selected_sections: Mapping[str, Any], *, findings_available:
 
 
 # Raw reference sections the HTML (and so the printed) report names rather than prints: the run bundle and the
-# explorer carry them in full. Of the baseline alignment it prints the counts and what was not assessed. Paths are relative to the bundle, never absolute.
-_HTML_BUNDLE_REFERENCES = {
+# explorer carry them in full. The Markdown report names the last two in the same way. Of the baseline alignment it prints the counts and what was not assessed. Paths are relative to the bundle, never absolute.
+_BUNDLE_REFERENCES = {
     "attack_paths": ("Attack Paths", "Report pack sections used in this preview.", "attack_paths"),
     "baseline_alignment": ("Baseline Alignment", "Report pack sections used in this preview.", "baseline_alignment"),
     "api_inventory": ("API Calls", "API inventory used in this preview.", ""),
     "normalized": ("Normalized Evidence", "Normalized evidence section used in this preview.", ""),
+    "manifest": ("Manifest", "Run identity and artifact pointers for this preview.", ""),
 }
+
+
+def _bundle_reference_paths(key: str, citations: Iterable[Mapping[str, Any]]) -> list[Any]:
+    reason = _BUNDLE_REFERENCES[key][1]
+    return [row.get("artifact_path") for row in citations if row.get("reason") == reason and row.get("artifact_path")]
 
 
 def _render_bundle_reference(key: str, citations: Iterable[Mapping[str, Any]], shown: str = "") -> str:
     """Where the run holds a section in full, under what this report shows of it (``shown``, ready HTML)."""
-    title, reason, field = _HTML_BUNDLE_REFERENCES[key]
-    paths = [row.get("artifact_path") for row in citations if row.get("reason") == reason and row.get("artifact_path")]
+    title, _, field = _BUNDLE_REFERENCES[key]
+    paths = _bundle_reference_paths(key, citations)
     if not paths:
         detail = "No file recorded in this bundle."
     else:
@@ -6235,11 +6274,12 @@ def render_sarif(
                 for key in ("artifact_path", "record_key", "json_pointer", "content_hash", "resolved")
                 if ref.get(key) not in (None, "")
             }
-            for ref in (finding.get("evidence_refs") or [])[:10]
-            if isinstance(ref, Mapping)
+            for ref in _dict_rows(finding.get("evidence_refs"))
         ]
         if evidence:
-            result_entry["properties"]["auditex.evidence"] = evidence
+            result_entry["properties"]["auditex.evidence"] = evidence[:_EXPORT_EVIDENCE_LIMIT]
+        if len(evidence) > _EXPORT_EVIDENCE_LIMIT:
+            result_entry["properties"]["auditex.evidence_total"] = len(evidence)
         results.append(result_entry)
 
     return {
@@ -6312,7 +6352,7 @@ def _oscal_props(*pairs: tuple[str, str], **extra: str) -> list[dict[str, str]]:
 
 
 def _oscal_evidence(refs: Any) -> list[dict[str, Any]]:
-    """``relevant-evidence`` for an observation: where in the bundle the finding's records are."""
+    """``relevant-evidence`` for an observation: where in the bundle the finding's records are, one row each."""
     from urllib.parse import quote
 
     evidence: list[dict[str, Any]] = []
@@ -6336,8 +6376,6 @@ def _oscal_evidence(refs: Any) -> list[dict[str, Any]]:
         if props:
             row["props"] = props
         evidence.append(row)
-        if len(evidence) >= 10:
-            break
     return evidence
 
 
@@ -6456,7 +6494,9 @@ def render_oscal(
             observation["subjects"] = subjects
         evidence = _oscal_evidence(finding.get("evidence_refs"))
         if evidence:
-            observation["relevant-evidence"] = evidence
+            observation["relevant-evidence"] = evidence[:_EXPORT_EVIDENCE_LIMIT]
+        if len(evidence) > _EXPORT_EVIDENCE_LIMIT:
+            observation["props"].extend(_oscal_props(("auditex.evidence_total", str(len(evidence)))))
         observations.append(observation)
         gap = is_evidence_gap(finding)
         finding_entry: dict[str, Any] = {
@@ -6676,7 +6716,10 @@ def preview_report(
     validate_section_names(include_sections, exclude_sections)
     before = snapshot_run(run_dir) if profile != PROFILE_LOCAL else None
 
-    bundle = load_report_bundle(run_dir, shareable=profile != PROFILE_LOCAL)
+    # Only the JSON report prints the normalized records. The redaction context reads the names in them by itself.
+    evidence = (format_name == "json" and "normalized" not in (exclude_sections or [])
+                and (include_sections is None or "normalized" in include_sections))
+    bundle = load_report_bundle(run_dir, shareable=profile != PROFILE_LOCAL, evidence=evidence)
     selected = _select_sections(bundle, include_sections=include_sections, exclude_sections=exclude_sections)
     if format_name in {"csv", "sarif", "oscal"}:
         selected.pop("policy_explanations", None)
@@ -6741,7 +6784,7 @@ def preview_report(
     if profile == PROFILE_LOCAL:
         return ids.scrub_legacy_output({
             "format": format_name,
-            "content": (functools.partial(renderers[format_name], citations=citations) if format_name == "html"
+            "content": (functools.partial(renderers[format_name], citations=citations) if format_name in {"html", "md"}
                         else renderers[format_name])(ids.scrub_legacy_output(selected)),
             "sections": list(selected.keys()),
             "citations": citations,
@@ -6788,7 +6831,7 @@ def preview_report(
     safe_citations = _settle_citations(
         {"citations": redact_output(citations, profile=profile, context=redaction), "citation_summary": None}
     )
-    if format_name == "html":
+    if format_name in {"html", "md"}:
         render = functools.partial(render, citations=safe_citations["citations"])
     content = _final_pass(
         _with_temporary_key_notice(

@@ -14,6 +14,7 @@ from .breach import (
     BREACH_AUDIT_VALUE_LIMIT,
     BREACH_AUDIT_VALUE_PROPERTIES,
     CROSS_TENANT_PARTNER_ADD,
+    minimise_directory_audit_row,
     sanitise_audit_row,
     sanitise_audit_section,
 )
@@ -870,16 +871,6 @@ def _iter_permission_targets(permission: dict[str, Any]) -> list[tuple[str, dict
     return targets
 
 
-def _first_non_empty(item: dict[str, Any], *keys: str) -> Any:
-    for key in keys:
-        if key not in item:
-            continue
-        value = item.get(key)
-        if value is not None and value != "":
-            return value
-    return None
-
-
 def _site_kind_from_web_url(web_url: Any) -> str:
     url = str(web_url or "").lower()
     if "-my.sharepoint.com" in url:
@@ -887,144 +878,6 @@ def _site_kind_from_web_url(web_url: Any) -> str:
     if "/sites/" in url or "/teams/" in url:
         return "team"
     return "other"
-
-
-def _site_permission_summary(
-    item: dict[str, Any],
-    *,
-    default_sharing_capability: Any = None,
-) -> dict[str, Any]:
-    permissions = item.get("permissions")
-    if not isinstance(permissions, list):
-        permissions = []
-
-    user_targets: set[str] = set()
-    group_targets: set[str] = set()
-    application_targets: set[str] = set()
-    link_permission_count = 0
-    anonymous_link_count = 0
-    organization_link_count = 0
-    write_like_permission_count = 0
-
-    for permission in permissions:
-        if not isinstance(permission, dict):
-            continue
-
-        raw_roles = permission.get("roles")
-        roles = [str(role).lower() for role in raw_roles if role is not None] if isinstance(raw_roles, list) else []
-        if any(role not in {"read", "view"} for role in roles):
-            write_like_permission_count += 1
-
-        link = permission.get("link") if isinstance(permission.get("link"), dict) else {}
-        link_scope = str(link.get("scope") or "").lower()
-        if link_scope:
-            link_permission_count += 1
-            if link_scope == "anonymous":
-                anonymous_link_count += 1
-            elif link_scope == "organization":
-                organization_link_count += 1
-
-        for target_type, target in _iter_permission_targets(permission):
-            target_id = str(target.get("id") or target.get("userPrincipalName") or target.get("displayName") or "")
-            if not target_id:
-                continue
-            if target_type == "user":
-                user_targets.add(target_id)
-            elif target_type == "group":
-                group_targets.add(target_id)
-            elif target_type == "application":
-                application_targets.add(target_id)
-
-    permission_count = _first_non_empty(item, "permissionCount", "permission_count")
-    if permission_count is None:
-        permission_count = len(permissions)
-    else:
-        permission_count = int(permission_count)
-
-    principal_count = _first_non_empty(item, "principalCount", "principal_count")
-    if principal_count is None:
-        principal_count = len(user_targets | group_targets | application_targets)
-    else:
-        principal_count = int(principal_count)
-
-    user_principal_count = _first_non_empty(item, "userPrincipalCount", "user_principal_count")
-    if user_principal_count is None:
-        user_principal_count = len(user_targets)
-    else:
-        user_principal_count = int(user_principal_count)
-
-    group_principal_count = _first_non_empty(item, "groupPrincipalCount", "group_principal_count")
-    if group_principal_count is None:
-        group_principal_count = len(group_targets)
-    else:
-        group_principal_count = int(group_principal_count)
-
-    application_principal_count = _first_non_empty(item, "applicationPrincipalCount", "application_principal_count")
-    if application_principal_count is None:
-        application_principal_count = len(application_targets)
-    else:
-        application_principal_count = int(application_principal_count)
-
-    link_permission_count_value = _first_non_empty(item, "linkPermissionCount", "link_permission_count")
-    if link_permission_count_value is None:
-        link_permission_count_value = link_permission_count
-    else:
-        link_permission_count_value = int(link_permission_count_value)
-
-    anonymous_link_count_value = _first_non_empty(item, "anonymousLinkCount", "anonymous_link_count")
-    if anonymous_link_count_value is None:
-        anonymous_link_count_value = anonymous_link_count
-    else:
-        anonymous_link_count_value = int(anonymous_link_count_value)
-
-    organization_link_count_value = _first_non_empty(item, "organizationLinkCount", "organization_link_count")
-    if organization_link_count_value is None:
-        organization_link_count_value = organization_link_count
-    else:
-        organization_link_count_value = int(organization_link_count_value)
-
-    write_like_permission_count_value = _first_non_empty(item, "writeLikePermissionCount", "write_like_permission_count")
-    if write_like_permission_count_value is None:
-        write_like_permission_count_value = write_like_permission_count
-    else:
-        write_like_permission_count_value = int(write_like_permission_count_value)
-
-    site_kind = _first_non_empty(item, "siteKind", "site_kind")
-    if isinstance(site_kind, str) and site_kind:
-        site_kind = site_kind.lower()
-    else:
-        site_kind = _site_kind_from_web_url(_first_non_empty(item, "webUrl", "web_url"))
-
-    sharing_capability = _first_non_empty(item, "sharingCapability", "sharing_capability")
-    if sharing_capability is None:
-        sharing_capability = default_sharing_capability
-
-    ownership_state = _first_non_empty(item, "ownershipState", "ownership_state")
-    if not ownership_state:
-        if permission_count:
-            if principal_count == 0:
-                ownership_state = "orphaned"
-            elif principal_count <= 1:
-                ownership_state = "weak"
-            else:
-                ownership_state = "sampled"
-        else:
-            ownership_state = "unknown"
-
-    return {
-        "site_kind": site_kind,
-        "sharing_capability": sharing_capability,
-        "permission_count": permission_count,
-        "principal_count": principal_count,
-        "user_principal_count": user_principal_count,
-        "group_principal_count": group_principal_count,
-        "application_principal_count": application_principal_count,
-        "link_permission_count": link_permission_count_value,
-        "anonymous_link_count": anonymous_link_count_value,
-        "organization_link_count": organization_link_count_value,
-        "write_like_permission_count": write_like_permission_count_value,
-        "ownership_state": ownership_state,
-    }
 
 
 # Values Conditional Access defines itself. They stand for a set, not for an object a read could return.
@@ -1073,7 +926,7 @@ def _normalize_mfa_registration(user_registration_rows: list[dict[str, Any]]) ->
 
 def _extract_conditional_access_reference(
     *,
-    references: dict[str, list[str]],
+    references: set[str],
     target_type: str,
     source_id: str,
     resolved_target: dict[str, Any] | None,
@@ -1097,10 +950,9 @@ def _extract_conditional_access_reference(
         target_name = None
         status = "unresolved"
     reference_key = f"{source_id}:{direction}:{target_type}:{target_id}:{relationship_type}"
-    if reference_key in references.get("edges", []):
+    if reference_key in references:
         return {}
-    references.setdefault("edges", [])
-    references["edges"].append(reference_key)
+    references.add(reference_key)
     return {
         "kind": "relationship",
         "source_type": "conditional_access_policy",
@@ -1227,9 +1079,10 @@ def _build_conditional_access_graph(
     break_glass_unverified: list[dict[str, Any]] = []
     break_glass_in_scope = 0
 
-    reference_tracker: dict[str, list[str]] = {}
+    reference_tracker: set[str] = set()
     graph_records: list[dict[str, Any]] = []
-    relationship_records: list[dict[str, Any]] = []
+    # Relationships by policy id, each distinct one once.
+    policy_relationships: dict[str, dict[tuple[tuple[str, Any], ...], dict[str, Any]]] = {}
     policy_findings: list[dict[str, Any]] = []
 
     for policy in policies:
@@ -1237,6 +1090,7 @@ def _build_conditional_access_graph(
         if not policy_id:
             continue
 
+        relationship_records: list[dict[str, Any]] = []
         policy_state = str(policy.get("state", "") or "")
         conditions = policy.get("conditions") if isinstance(policy.get("conditions"), dict) else {}
         grant = policy.get("grantControls") if isinstance(policy.get("grantControls"), dict) else {}
@@ -1345,7 +1199,7 @@ def _build_conditional_access_graph(
             direction = "include" if app_id in included_apps else "exclude"
             record, status = _resolve_reference("application", app_id, indices)
             if status != "resolved":
-                record = _build_index(service_principals).get(app_id) or _build_index(service_principals).get(app_id.lower())
+                record = indices["service_principal"].get(app_id) or indices["service_principal"].get(app_id.lower())
                 if record is not None:
                     status = "resolved"
                 else:
@@ -1431,11 +1285,8 @@ def _build_conditional_access_graph(
             )
 
         # Filter out accidental empty placeholder dictionaries from helper paths.
-        relationship_records = [item for item in relationship_records if item]
-        unique_relationship_records = list(
-            {tuple(sorted(record.items())): record for record in relationship_records}.values()
-        )
-        relationship_records = unique_relationship_records
+        relationships = policy_relationships.setdefault(policy_id, {})
+        relationships.update((tuple(sorted(record.items())), record) for record in relationship_records if record)
 
         targeting = policy_targeting(policy)
         requires_mfa: bool | None = "mfa" in built_in_controls
@@ -1539,11 +1390,7 @@ def _build_conditional_access_graph(
                 break_glass_unverified_groups=unverified_groups or None,
                 targeting=compact_targeting(targeting),
                 mfa_enforcement=mfa_enforcement,
-                relationships=[
-                    item
-                    for item in relationship_records
-                    if item.get("source_id") == policy_id
-                ],
+                relationships=list(relationships.values()),
             )
         )
 
@@ -1650,8 +1497,9 @@ def _build_conditional_access_graph(
                 )
             )
 
-    relationship_records = [_keyed_relationship(item) for item in relationship_records if item]
-    unique_relationship_records = list({tuple(sorted(item.items())): item for item in relationship_records}.values())
+    unique_relationship_records = [
+        _keyed_relationship(item) for relationships in policy_relationships.values() for item in relationships.values()
+    ]
 
     summary = {
         "policy_count": len(policies),
@@ -2426,7 +2274,11 @@ def build_normalized_snapshot(
             target_resources=item.get("targetResources") or [],
         )
         for audit in _values(collector_payloads.get("security", {}), "directoryAudits")
-        for item in [sanitise_audit_row(audit) if _has_audit_projection(audit.get("activityDisplayName")) else audit]
+        for item in [
+            sanitise_audit_row(audit)
+            if _has_audit_projection(audit.get("activityDisplayName"))
+            else minimise_directory_audit_row(audit)
+        ]
         if item and item.get("id")
     ]
     exchange_mailbox_records: list[dict[str, Any]] = []
@@ -3953,7 +3805,7 @@ def build_normalized_snapshot(
     }
     for section, records in records_by_section.items():
         if records:
-            normalized[section] = {"kind": section, "records": _ordered_value(records)}
+            normalized[section] = {"kind": section, "records": records}  # ordered with the whole result below
     if privileged_role_rows is not None:
         # The envelope says the read succeeded, so an empty list (no privileged role) is a known empty one.
         normalized[privileged_roles_artifact.SECTION] = {

@@ -6,8 +6,8 @@ can put a request on the wire: ``requests`` functions, ``Session`` and other cli
 ``Request`` / ``urlopen`` / opener ``open``, msal token calls, and the google-auth calls that
 exchange or later refresh a token. Bare names imported from a transport module
 (``from requests import post``) resolve to their origin; an imported transport callable the scanner
-does not know is ``VARIABLE`` (fail closed). A verb method taken as a value (``post = s.post``) or
-through ``getattr(s, "post")`` is a site too. Each site resolves to a method: a literal verb, or
+does not know is ``VARIABLE`` (fail closed). A verb, ``request`` or ``send`` method taken as a value
+(``post = s.post``) or through ``getattr(s, "post")`` is a site too. Each site resolves to a method: a literal verb, or
 ``VARIABLE`` when the verb is chosen at run time.
 
 Any site whose method is not GET must match an ``ALLOW_LIST`` entry (file, enclosing function,
@@ -169,6 +169,8 @@ ALLOW_LIST: tuple[Allowed, ...] = (
             "msal client-credentials token from the certificate credential for Graph and the resource scopes "
             "(Exchange Online, Teams admin, Power BI, Power Platform, SharePoint admin); assertion only to a pinned "
             "Entra authority"),
+    Allowed(_GRAPH, "_certificate_exchange_session", "session.request", VARIABLE, 1, 2, "A1, A2",
+            "adds a timeout to the session msal sends that same certificate token request on; nothing is sent here"),
     Allowed(_GRAPH, "GraphClient._request", "self.session.request", VARIABLE, 1, 3, "A4a, A4b",
             "Graph dispatch: body-free GET, or POST only to /v1.0/$batch or /beta/$batch with GET-only "
             "sub-requests; its first statement is _enforce_read_only, which applies read_only_violation",
@@ -715,6 +717,7 @@ class _Scanner(ast.NodeVisitor):
         self.proven: list[str] = []
         self.functions: dict[str, ast.AST] = {}
         self._called: set[int] = set()
+        self._read_through: set[int] = set()
 
     def _enter(self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         self.scope.append(node.name)
@@ -766,9 +769,15 @@ class _Scanner(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
+        if isinstance(node.value, ast.Attribute) and not node.attr.startswith("__"):
+            self._read_through.add(id(node.value))  # ``response.request.url``: a request object, not a method
         # ``post = session.post`` or ``callback=session.post``: a verb taken as a value.
         if node.attr in _VERB_METHODS and id(node) not in self._called:
             self._add(node, ast.unparse(node), node.attr.upper(), "", "", _receiver(node))
+        elif (node.attr in _METHOD_ARG_CALLS | {"send"} and isinstance(node.ctx, ast.Load)
+              and id(node) not in self._called | self._read_through):
+            # ``send = session.request``: the verb is chosen where the value is called.
+            self._add(node, ast.unparse(node), VARIABLE, "", "", _receiver(node))
         elif node.attr == "open" and not isinstance(node.ctx, ast.Load):
             self._add(node, ast.unparse(node), UNRESOLVED, "", "", _receiver(node),
                       "an object's open method is rebound")
@@ -1059,6 +1068,10 @@ def test_the_scanner_sees_the_known_get_call_sites() -> None:
         ("from requests import unknown_sender\ndef f(u):\n    return unknown_sender(u)\n", VARIABLE),
         ("def f(s):\n    post = s.post\n    return post\n", "POST"),
         ("def f(s, u):\n    return getattr(s, 'delete')(u)\n", "DELETE"),
+        ("def f(self, u):\n    send = self.session.request\n    return send('POST', u)\n", VARIABLE),
+        ("from functools import partial\ndef f(s, u):\n    return partial(s.request, 'POST', u)()\n", VARIABLE),
+        ("def f(self, retry, u):\n    return retry(self._request, 'POST', u)\n", VARIABLE),
+        ("def f(s, retry, prepared):\n    return retry(s.send, prepared)\n", VARIABLE),
         # Review REV-M01-T03 final round item 1: aliased urllib imports resolve by origin.
         ("from urllib.request import urlopen as send\ndef f(u):\n    return send(u, data=b'x')\n", "POST"),
         ("from urllib.request import Request as R\ndef f(u):\n    return R(u, data=b'x')\n", "POST"),
@@ -1108,6 +1121,7 @@ def test_get_calls_and_dict_lookups_are_not_flagged() -> None:
         "    self.session.request('GET', u)\n"
         "    d.get('k')\n"
         "    self._request('GET', u)\n"
+        "    self.request = d.request.url\n"
     )
     scan = scan_source(source, "src/auditex/new_module.py")
     assert all(site.method == "GET" for site in scan.sites)

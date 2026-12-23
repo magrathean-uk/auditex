@@ -509,3 +509,10 @@ def test_successful_compare_prints_no_blocked_line(monkeypatch, capsys, tmp_path
     run_a, run_b = _bundle(tmp_path / "a"), _bundle(tmp_path / "b")
     assert auditex_cli.main(["compare", "--run-dir", run_a, "--run-dir", run_b]) == 0
     assert capsys.readouterr().err == ""
+
+
+def test_an_unknown_command_is_named_as_one_and_never_repeated(capsys) -> None:
+    assert auditex_cli.main(["explan-canary", "--client-secret", "canary-value"]) == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == "auditex: unknown command; run auditex --help for the list\n"

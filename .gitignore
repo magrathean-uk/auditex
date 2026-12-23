@@ -23,6 +23,12 @@ tenant-bootstrap/.secrets/
 .env
 .env.*
 !.env.example
+*.pem
+*.pfx
+*.p12
+client_secret*.json
+oauth-client*.json
+service-account*.json
 
 # Plan Creator state stays local (owner, 22 Nov 2026)
 .plan/
