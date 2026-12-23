@@ -718,6 +718,16 @@ _DRIVE_KEY_FIELDS = frozenset({"key", "recordkey"})
 _DRIVE_EVENT_PARAMETERS = frozenset({"docid", "shareddriveid", "teamdriveid", "destinationfolderid", "sourcefolderid"})
 # An event value shorter than any Drive ID (``unknown``) is a word, which is never masked in a whole report.
 _DRIVE_ID_RE = re.compile(r"[A-Za-z0-9_\-]{15,}")
+# The same in a parameter that is not on the list above. Every Drive ID holds a digit and a capital; the words that
+# parameters also carry (``people_within_domain_with_link``) do not.
+_DRIVE_ID_SHAPE_RE = re.compile(r"(?=[^0-9]*[0-9])(?=[^A-Z]*[A-Z])[A-Za-z0-9_\-]{15,}")
+# A Drive address in any text, to its end: a page, a download or the API, percent-encoded or not.
+_DRIVE_URL_RE = re.compile(
+    r"(?:(?:docs|sheets|slides|script|drive(?:\.usercontent)?)\.google\.com|googleapis\.com/(?:upload/)?drive/)[^\s\"'<>]*",
+    re.IGNORECASE,
+)
+# One part of such an address: an escape, which must not run into the ID after it, or a run of ID characters.
+_DRIVE_URL_PART_RE = re.compile(r"%[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|(?P<id>[A-Za-z0-9_\-]{15,})")
 # The working link of a Drive file, raw or normalised.
 _DRIVE_LINK_NORM = "webviewlink"
 
@@ -737,7 +747,26 @@ def _drive_ids(normed: Mapping[str, Any]) -> set[str]:
     if normed.get("type") == "DRIVE_ITEM":  # a resource that an audit event lists
         named.append(normed.get("id"))
     found.update(member for member in named if isinstance(member, str) and _DRIVE_ID_RE.fullmatch(member))
+    if normed.get("kind") == "google_activity" and normed.get("application") == "drive":
+        found.update(_drive_event_ids(normed.get("events")))
     return {member for member in found if member and not _PSEUDONYM_RE.match(member)}
+
+
+def _drive_event_ids(events: Any) -> set[str]:
+    """The IDs anywhere in the events of a Drive activity: every member of ``resourceIds``, and every other value with
+    the shape of a Drive ID, whatever its parameter is called."""
+    found: set[str] = set()
+    stack = [(events, _DRIVE_ID_SHAPE_RE)]
+    while stack:
+        item, shape = stack.pop()
+        if isinstance(item, str):
+            if shape.fullmatch(item):
+                found.add(item)
+        elif isinstance(item, Mapping):
+            stack.extend((member, _DRIVE_ID_RE if _norm(key) == "resourceids" else shape) for key, member in item.items())
+        elif isinstance(item, (list, tuple)):
+            stack.extend((member, shape) for member in item)
+    return found
 
 
 def _collect(value: Any, found: _Found, *, names: bool) -> None:
@@ -2174,6 +2203,7 @@ class _Redactor:
             embedded = self._embedded_json(value)
             if embedded is not None:
                 return embedded
+        value = _DRIVE_URL_RE.sub(self._drive_url, value)
         if self.roots:
             value = scrub_run_paths(value, self.roots)
         # A DNS-derived id (``dns_posture:<domain>:...``) names its domain wherever it is quoted (DNS-SHAREABLE).
@@ -2254,6 +2284,17 @@ class _Redactor:
 
     def _identifier(self, match: re.Match[str]) -> str:
         return match["keep"] or _IMMUTABLE_PREFIX + pseudonym(self.key, self.id_canonical.get(match["hit"].lower(), match["hit"]))
+
+    def _drive_url(self, match: re.Match[str]) -> str:
+        """A Drive address without the IDs in it, whether or not the run's evidence names them. An ID always holds a
+        digit, which tells it from a long word such as a query parameter."""
+        def part(found: re.Match[str]) -> str:
+            drive_id = found["id"]
+            if drive_id is None or not any(char.isdigit() for char in drive_id):
+                return found[0]
+            return _IMMUTABLE_PREFIX + pseudonym(self.key, self.id_canonical.get(drive_id.lower(), drive_id))
+
+        return _DRIVE_URL_PART_RE.sub(part, match[0])
 
     def _dns_name(self, name: str) -> str:
         """The keyed pseudonym of a DNS name from DNS posture output (``dns_shareable``): one per name whatever its

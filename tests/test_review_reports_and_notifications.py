@@ -458,20 +458,31 @@ def test_drive_ids_are_masked_in_every_shareable_output(tmp_path: Path) -> None:
 
     file_id = "1AbCdEfGhIjKlMnOpQrStUvWxYz-0123456789_example"
     drive_id, event_id = "0AExampleSharedDrivePVA", "1EventOnlyFile-0123456789_example"
+    resource_id, copy_id, nested_id = (f"1{name}-0123456789_Example" for name in ("ResourceOnly", "ImportedInto", "Nested"))
+    linked_id = "1ReplacedCopy-0123456789_Example"  # named nowhere in the evidence, only in a waiver reason
     sample = json.loads(GOOGLE_SAMPLE.read_text(encoding="utf-8"))
     [item] = [row for row in sample["google_drive_posture"]["driveFiles"]["value"] if row["id"] == "file-1"]
     item.update(id=file_id, webViewLink=f"https://docs.google.com/spreadsheets/d/{file_id}/edit")
     sample["google_drive_posture"]["sharedDrives"]["value"][0]["id"] = drive_id
     sample.setdefault("google_reports", {})["driveActivities"] = {"value": [{
         "actor": {"email": "admin@example.com"},
-        "events": [{"name": "change_user_access", "parameters": [{"name": "doc_id", "value": event_id}]}]}]}
+        "events": [{"name": "change_user_access", "resourceIds": [resource_id], "parameters": [
+            {"name": "doc_id", "value": event_id},
+            {"name": "sheets_import_range_recipient_doc", "value": copy_id},
+            {"name": "details", "messageValue": {"parameter": [{"name": "other", "multiValue": [nested_id]}]}},
+            {"name": "visibility", "value": "people_within_domain_with_link"}]}]}]}
     _json(tmp_path / "sample.json", sample)
+    _json(tmp_path / "waivers.json", [{
+        "finding_id": f"google.drive_anyone_with_link:{file_id}", "owner": "x", "expires_on": "2999-01-01",
+        "reason": f"replaces https://docs.google.com/document/d/{linked_id}/edit"}])
     assert main(["google", "run", "--offline", "--sample", str(tmp_path / "sample.json"), "--domain", "example.com",
                  "--customer-id", "my_customer", "--tenant-name", "Example", "--run-name", "drive",
+                 "--waiver-file", str(tmp_path / "waivers.json"),
                  "--out", str(tmp_path / "out")]) == 0
     run = tmp_path / "out" / "Example-drive"
     assert f"google.drive_anyone_with_link:{file_id}" in _content(run, "csv")  # the operator keeps the real id
-    assert drive_id in _content(run, "csv") and event_id in _content(run, "json")
+    secret = (file_id, drive_id, event_id, resource_id, copy_id, nested_id, linked_id)
+    assert drive_id in _content(run, "csv") and all(value in _content(run, "json") for value in secret)
 
     shared = tmp_path / "shared"
     for fmt in ("json", "md", "csv", "html", "sarif", "oscal"):
@@ -479,9 +490,37 @@ def test_drive_ids_are_masked_in_every_shareable_output(tmp_path: Path) -> None:
     write_enterprise_handoff_pack(run, shared / "pack")
     assert verify_enterprise_handoff_pack(shared / "pack")["valid"]
     holding = [path.name for path in shared.rglob("*") if path.is_file()
-               and any(value.encode() in path.read_bytes() for value in (file_id, drive_id, event_id))]
+               and any(value.encode() in path.read_bytes() for value in secret)]
     assert holding == []
     assert "google.drive_anyone_with_link:Id " in (shared / "export.csv").read_text(encoding="utf-8")
+    assert "people_within_domain_with_link" in (shared / "export.json").read_text(encoding="utf-8")
+
+
+def test_the_id_in_a_drive_address_is_masked_in_any_text() -> None:
+    from azure_tenant_audit.output_redaction import RedactionContext, redact_output
+
+    context = RedactionContext()
+    one, two = "1LinkedFile-0123456789_Example", "2PACX-1vPublished-0123456789_Example"
+    masked = redact_output(f"https://drive.google.com/file/d/{one}/view", context=context).split("/d/")[1].split("/view")[0]
+    assert masked.startswith("Id ")
+    for address in (
+        "https://docs.google.com/document/d/{}/edit#heading=h.1", "https://docs.google.com/a/example.com/forms/d/{}/viewform",
+        "https://drive.google.com/drive/u/0/folders/{}?usp=sharing", "https://drive.google.com/open?usp=x&id={}",
+        "https://drive.google.com/uc?export=download&amp;id={}", "HTTPS://DOCS.GOOGLE.COM/spreadsheets/d/{}",
+        "https://drive.usercontent.google.com/download?id={}&export=download", "docs.google.com/document/d/{}",
+        "https://www.googleapis.com/drive/v3/files/{}?supportsAllDrives=true",
+        "https%3A%2F%2Fdocs.google.com%2Fdocument%2Fd%2F{}%2Fedit", r"https:\/\/docs.google.com\/document\/d\/{}\/edit",
+        r"https:\u002F\u002Fdocs.google.com\u002Fdocument\u002Fd\u002F{}",
+    ):
+        text = redact_output(f"see {address.format(one)} now", context=context)
+        assert text == f"see {address.format(masked)} now"
+        assert redact_output(text, context=context) == text
+        assert one not in json.dumps(redact_output({address.format(one): "key"}, context=context))
+    both = redact_output(f"https://docs.google.com/document/d/e/{two}/pub?copy={one}", context=context)
+    assert one not in both and two not in both
+    for kept in ("https://support.google.com/a/answer/60781?hl=en#zippy=%2Cturn-link-sharing-on-or-off-2026",
+                 "https://docs.google.com/spreadsheets/u/0/"):
+        assert redact_output(kept, context=context) == kept
 
 
 # -- customer pack ---------------------------------------------------------------------------------------------------

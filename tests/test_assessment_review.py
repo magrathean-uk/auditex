@@ -310,6 +310,31 @@ def test_a_report_pack_edited_after_finalization_is_refused(tmp_path: Path) -> N
         compare_external_assessments([assessment], run_dir=run_dir)
 
 
+@pytest.mark.parametrize("relative", ["reports/report-pack.json", "run-manifest.json"])
+def test_an_edited_file_put_back_before_the_hash_check_is_refused(tmp_path: Path, monkeypatch, relative: str) -> None:
+    from azure_tenant_audit import contracts
+
+    run_dir = _auditex_bundle(tmp_path / "bundle")
+    assessment = _assessment(tmp_path, "scubagear", [_check("SC.1", control="MS.AAD.3.2v1")])
+    path = run_dir / relative
+    finalized = path.read_bytes()
+    payload = json.loads(finalized)
+    if relative == "run-manifest.json":
+        payload["created_utc"] = "2020-01-01T00:00:00Z"
+    else:
+        payload["baseline_alignment"]["frameworks"]["cisa_scuba"]["controls"][1]["status"] = "pass"
+    path.write_text(json.dumps(payload))
+    validate = contracts.build_validation_report
+
+    def _put_back(**kwargs):  # noqa: ANN003, ANN202
+        path.write_bytes(finalized)
+        return validate(**kwargs)
+
+    monkeypatch.setattr(contracts, "build_validation_report", _put_back)
+    with pytest.raises(ValueError, match="no longer matches the hashes"):
+        compare_external_assessments([assessment], run_dir=run_dir)
+
+
 def test_legacy_bundle_without_baselines_reports_comparison_gap(tmp_path: Path) -> None:
     run_dir = _auditex_bundle(tmp_path / "bundle")
     assessment = _assessment(tmp_path, "scubagear", [_check("SC.1")])

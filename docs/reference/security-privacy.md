@@ -405,6 +405,8 @@ key before any send, and the run folder is checked unchanged before anything is 
   redirect is not followed and counts as a failed send, and a login in `.netrc` is never used.
 - In the text of a Teams or Slack message, names from the run are escaped, so that they cannot add a hidden link or a mention.
   The payload beside it is not escaped.
+- In that text and in the summary of a GitHub issue, web addresses and dotted names are written so that they do not
+  become links: `https[:]//contoso[.]example`, `Directory[.]Read[.]All`.
 - A ticket is cut to what the service accepts (32,767 characters in Jira, 65,536 in GitHub). The last action-plan rows
   are left out first, then the whole payload; the summary and `action_plan_rows_left_out` in the payload say so.
 - SMTP verifies the server certificate and host name against the system CA store. `AUDITEX_SMTP_ALLOW_SELF_SIGNED=1`
@@ -791,8 +793,10 @@ drift mask the legacy customer ID in the result.
 
 The ID of a Drive file opens the file when its link is shared, so the shareable, customer-pack and explainer profiles
 replace the ID of every file and shared drive in the run's Drive evidence, and every file, folder and shared drive ID
-that a Drive audit event names, wherever it is quoted (finding IDs, affected objects, record keys, text). They also
-withhold the file's link. The names of inbox rules are text that a user typed: they are kept, and never taken for the names of people.
+that a Drive audit event names under any parameter or in its `resourceIds`, wherever it is quoted (finding IDs,
+affected objects, record keys, text). They also withhold the file's link, and in every text they replace the IDs in a
+Drive or Docs address, such as one in a waiver reason, whether or not the run read that file. The names of inbox rules
+are text that a user typed: they are kept, and never taken for the names of people.
 
 DNS record text is public data the operator queried. The local report shows what normalisation kept: the full
 Google Workspace SPF, DMARC and DKIM TXT text, DMARC query names and the Microsoft 365 flat fields (DMARC `rua`
@@ -1180,8 +1184,8 @@ No command or MCP tool accepts a bearer token: Microsoft 365 tokens are minted i
 
 An OAuth cache is bound to its OAuth client and to the `--domain` it was signed in for (`auditex_workspace_domain`), so
 two customers of one client never share a sign-in: a run for another domain signs in again and leaves the cache as it
-is. A cache that names no domain is replaced after a new sign-in, and the domain is dropped from the cache of a sign-in
-that turns out to belong to another Workspace.
+is, also when that cache was saved while the browser sign-in was open. A cache that names no domain is replaced after a
+new sign-in, and the domain is dropped from the cache of a sign-in that turns out to belong to another Workspace.
 With `--domain` a run that holds `admin.directory.domain.readonly` reads the Workspace's domains before anything
 else and stops with `workspace_domain_mismatch` when the domain is not among them. An OAuth sign-in asks for that scope
 only when a selected collector requires it (`google_directory`, `google_dns_posture`). `auth-context.json` records the
