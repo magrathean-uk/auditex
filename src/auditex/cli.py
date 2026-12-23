@@ -967,7 +967,7 @@ def _notice(text: str) -> None:
 def _explain_run(run_dir: str, model: str, *, assess_first: bool) -> int:
     """Write the local answer into a finished run and print it; 2 when the run cannot be answered."""
     from .answer_digest import DigestError
-    from .local_answer import LocalAnswerError, explain_run
+    from .local_answer import AnswerNotSavedError, LocalAnswerError, explain_run
 
     try:
         if assess_first or not (Path(run_dir) / "model_assessment.json").exists():
@@ -976,6 +976,10 @@ def _explain_run(run_dir: str, model: str, *, assess_first: bool) -> int:
 
             assess_run(run_dir)
         answer = explain_run(run_dir, model, notice=_notice, progress=_notice)
+    except AnswerNotSavedError as exc:
+        print(exc.answer["text"], end="")
+        _notice(f"auditex explain: {exc}")
+        return 2
     except (DigestError, LocalAnswerError, OSError, ValueError, TypeError) as exc:
         _notice(f"auditex explain: {exc}")
         return 2

@@ -169,7 +169,7 @@ def parse_frames(text: str) -> dict[str, Any]:
         raise FramesError(f"{FRAMES_FILE} is not strict JSON") from None
     if (not isinstance(data, Mapping)
             or set(data) != {"version", "about", "limits", "catalogue", "item", "run", "highlight"}
-            or data["version"] != "answer-frames-v1"):
+            or data["version"] != "answer-frames-v2"):
         raise FramesError(f"{FRAMES_FILE}: unknown layout or version")
     limits = data["limits"]
     if (not isinstance(limits, Mapping) or set(limits) != {"use", "summary", "highlight"}
@@ -190,9 +190,12 @@ def parse_frames(text: str) -> dict[str, Any]:
                              "catalogue": _names(entry.get("catalogue"), SENTENCE_NAMES, "catalogue"),
                              "shows": _names(entry.get("shows"), shown, "shows")}
     for entry in data["run"] if isinstance(data["run"], list) else [None]:
-        entry = _entry(entry, {"id", "text", "min", "max"}, "run")
+        entry = _entry(entry, {"id", "text", "min", "max", "always"}, "run")
+        if type(entry.get("always", False)) is not bool:
+            raise FramesError(f"{FRAMES_FILE}: always is true or false")
         run[entry["id"]] = {"text": _frame_text(entry["text"], COUNT_KEYS),
-                            "min": _bounds(entry.get("min"), "min"), "max": _bounds(entry.get("max"), "max")}
+                            "min": _bounds(entry.get("min"), "min"), "max": _bounds(entry.get("max"), "max"),
+                            "always": entry.get("always", False)}
     highlight = data["highlight"]
     if not isinstance(highlight, Mapping) or set(highlight) != {"verdicts", "heading"}:
         raise FramesError(f"{FRAMES_FILE}: highlight holds verdicts and heading")

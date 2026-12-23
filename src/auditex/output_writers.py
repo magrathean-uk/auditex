@@ -130,6 +130,8 @@ SINK_INVENTORY: tuple[SinkEntry, ...] = (
     SinkEntry("auditex.rule_assessment:assess_scubagear_export", "private", "model assessment file for an imported export; as assess_run"),
     SinkEntry("auditex.local_answer:write_answer", "private", "local_answer.json in the run (0600), as assess_run: the run's own rule facts, catalogue sentences and the model's id selections"),
     SinkEntry("auditex.local_answer:fetch_model", "private", "one-time GET of the pinned model file from the publisher's hub into the user model cache; sends no run or tenant data"),
+    SinkEntry("auditex.local_answer:_open_part", "private", "opens the partial model file in the user model cache; the publisher's file only, no run or tenant data"),
+    SinkEntry("auditex.local_answer:_download_lock", "private", "opens the empty lock file beside the model file in the user model cache; writes nothing into it"),
     SinkEntry("auditex.cli:_explain_run", "private", "operator terminal: the local answer of the operator's own run and the model download progress"),
     SinkEntry("auditex.cli:_notice", "private", "operator terminal (stderr): local answer progress, the model download size and progress, and fixed status lines"),
     SinkEntry("azure_tenant_audit.adapters.powershell_graph:*", "private", "builds PowerShell text for a local command; no I/O of its own"),

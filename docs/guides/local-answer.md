@@ -45,17 +45,23 @@ order; the model only chooses which prepared sentences and values to show for ea
    `small`) on a laptop with 8 GB of memory.
 
 3. The answer is printed and written into the run as `local_answer.json`. Rendered reports (`auditex report render`) show
-   it as a `local_answer` section, and the MCP tool `auditex_local_answer` returns it.
+   it as a `local_answer` section, and the MCP tool `auditex_local_answer` returns it. A run that cannot take the
+   answer (a sealed `local_answer.json`, or a folder you cannot write to) is refused before any model is downloaded or
+   run. If saving still fails at the end, the answer is printed all the same, with a line saying that it was not saved,
+   and the exit status is 2.
 
 Without the runtime, or when a model cannot run, every check shows its fixed text and the answer says what to install or
 why the model did not run. The audit is never lost.
+
+Whatever the model selects, the answer opens with the number of checks per verdict, each check shows its severity and
+the rule's reason, and a check that shows how to meet a requirement shows every step of the baseline instructions.
 
 ## Google Workspace runs
 
 `auditex explain` answers a Google Workspace run the same way. When the run has no rule assessment yet it writes one
 against the 138 policies of the CISA SCuBA Google Workspace baselines (ScubaGoggles v1.1.0), the model is told the
 tenant is a Google Workspace tenant, and the same checks apply to every selection. An assessment that covers only part
-of the catalogue says so in its first line ("Partial: the rules assessed N of the 138 SCuBA Google Workspace checks in
+of the catalogue says so in its first line ("Partial: this answer covers N of the 138 SCuBA Google Workspace checks in
 the shipped catalogue; ..."). A Google run has more checks than the 64-check run timed below, so it takes longer.
 
 ## What it downloads
@@ -64,7 +70,8 @@ The first use of a model downloads one file from the Hugging Face site (`hugging
 the revision Auditex pins, into the user cache: `~/Library/Caches/auditex/models` on macOS, `%LOCALAPPDATA%\auditex\models` on Windows, and
 `$XDG_CACHE_HOME/auditex/models` (or `~/.cache/auditex/models`) elsewhere. Set `AUDITEX_MODEL_DIR` to keep the files
 somewhere else. Before it starts, the command prints the size, the repository and revision, and names the model's licence;
-it then shows progress, and an interrupted download resumes. `local_answer.json` records the licence with the model
+it then shows progress, and an interrupted download resumes. A second `auditex explain` that needs the same file waits
+until the first has finished with it. `local_answer.json` records the licence with the model
 (choice, repository, revision, file, size and SHA-256); an answer saved before the licence was recorded is refused as made
 by another Auditex version, so run `auditex explain` again.
 

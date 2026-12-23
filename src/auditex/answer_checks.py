@@ -22,10 +22,12 @@ Run summary checks: exactly the keys summary and highlight; summary 1 to the ``s
 ``run_bank`` (a run frame whose counts do not hold fails ``precondition``); highlight up to the ``highlight`` limit of
 distinct item numbers, written as integers, of ``highlightable`` (an item of another verdict fails ``precondition``).
 
-Rendering: the Check and Verdict frames; the selected sentences in the model's order, except that remediation steps
-keep their baseline order across the places the model gave steps; then the values listed in show or shown by a
-selected frame, in the item's value order, each quoted and escaped under its fixed label (``LABELS``). The summary
-renders its frames in the model's order and the highlighted items in the rules' order. ``answer_form`` and
+Rendering: the Check and Verdict frames; the selected sentences in the model's order, except that the first remediation
+step, or the frame that announces the steps, brings every step of the item in baseline order, so a fix is never shown
+in part; then the values listed in show or shown by a selected frame, and always the severity and the reason when they
+are shipped catalogue text, in the item's value order, each quoted and escaped under its fixed label (``LABELS``). The
+summary opens with every ``always`` run frame whose counts hold, then the other selected frames in the model's order
+and the highlighted items in the rules' order. ``answer_form`` and
 ``summary_form`` give M10-T03's decoding grammar the JSON schema with the allowed id enums; every answer the schema
 admits passes these checks. Pure and deterministic: no model, no network.
 """
@@ -179,9 +181,17 @@ def _check_name(item: Mapping[str, Any]) -> str:
 def _render(item: Mapping[str, Any], use: list[str], show: list[str]) -> str:
     bank = item_bank(item)
     lines = [f"Check: {quoted(_check_name(item))}", f"Verdict: {VERDICT_TEXT[item['verdict']]}."]
-    steps = iter(sorted((sid for sid in use if bank[sid]["kind"] == "step"), key=lambda sid: int(sid[5:])))
-    lines.extend(bank[next(steps) if bank[sid]["kind"] == "step" else sid]["text"] for sid in use)
+    steps = [entry["text"] for entry in bank.values() if entry["kind"] == "step"]       # in baseline order
+    for sid in use:
+        step = bank[sid]["kind"] == "step"
+        if not step:
+            lines.append(bank[sid]["text"])
+        if step or "step" in frames()["item"].get(sid, {}).get("catalogue", ()):
+            lines.extend(steps)
+            steps = []
     shown = set(show) | {ref_of(item, name) for sid in use for name in bank[sid]["shows"]}
+    shown |= {value["ref"] for value in item["values"]
+              if value["name"] in ("severity", "reason") and value.get("source") == CATALOGUE}
     lines.extend(f"{LABELS[value['name']]}: {quoted(value['text'])}" for value in item["values"]
                  if value["ref"] in shown and value["name"] not in ALWAYS_SHOWN)
     return "\n".join(lines)
@@ -200,9 +210,7 @@ def fallback_text(item: Mapping[str, Any]) -> str:
     """The fixed text an item shows when the model's answer fails the checks: the check and verdict frames, then the
     severity and the reason only when the digest marks them as shipped catalogue text, so tenant data never changes
     it."""
-    show = [value["ref"] for value in item["values"]
-            if value["name"] in ("severity", "reason") and value.get("source") == CATALOGUE]
-    return _render(item, [], show)
+    return _render(item, [], [])
 
 
 def answer_item(answer: Any, item: Mapping[str, Any], digest: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -258,7 +266,8 @@ def check_summary(answer: Any, digest: Mapping[str, Any]) -> dict[str, Any]:
 
 def _render_summary(digest: Mapping[str, Any], summary: list[str], highlight: list[int]) -> str:
     bank = run_bank(digest)
-    lines = [bank[fid] for fid in summary]
+    always = [fid for fid in bank if frames()["run"][fid]["always"]]
+    lines = [bank[fid] for fid in (*always, *(fid for fid in summary if fid not in always))]
     chosen = [item for item in digest["items"] if item["item"] in set(highlight)]
     if chosen:
         lines.append(frames()["highlight"]["heading"])
@@ -268,9 +277,8 @@ def _render_summary(digest: Mapping[str, Any], summary: list[str], highlight: li
 
 
 def fallback_summary(digest: Mapping[str, Any]) -> str:
-    """The fixed run summary: every run frame without a precondition, in the frames file's order."""
-    unconditional = [fid for fid, frame in frames()["run"].items() if not frame["min"] and not frame["max"]]
-    return _render_summary(digest, unconditional, [])
+    """The fixed run summary: every ``always`` run frame whose counts hold, in the frames file's order."""
+    return _render_summary(digest, [], [])
 
 
 def render_summary(answer: Any, digest: Mapping[str, Any]) -> str:

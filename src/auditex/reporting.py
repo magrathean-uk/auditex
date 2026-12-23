@@ -3952,7 +3952,7 @@ GWS_POLICY_EXPLANATIONS_TITLE = "CISA SCuBA Google Workspace (ScubaGoggles v1.1.
 
 
 _GWS_COVERAGE_NOTE = re.compile(
-    r"Partial: the rules assessed \d+ of the \d+ SCuBA Google Workspace checks in the shipped catalogue; "
+    r"Partial: this report covers \d+ of the \d+ SCuBA Google Workspace checks in the shipped catalogue; "
     r"the other \d+ are not in this report\.")
 
 
@@ -3986,7 +3986,7 @@ def _policy_explanations_heading(heading: Any) -> tuple[str, str | None]:
     total, assessed = coverage.get("policies"), coverage.get("assessed")
     note = None
     if type(total) is int and type(assessed) is int and 0 <= assessed < total:
-        note = (f"Partial: the rules assessed {assessed} of the {total} SCuBA Google Workspace checks in the shipped "
+        note = (f"Partial: this report covers {assessed} of the {total} SCuBA Google Workspace checks in the shipped "
                 f"catalogue; the other {total - assessed} are not in this report.")
     return GWS_POLICY_EXPLANATIONS_TITLE, note
 
