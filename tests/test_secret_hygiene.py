@@ -20,7 +20,6 @@ from azure_tenant_audit.secret_hygiene import (
     secure_write_json,
     secure_write_text,
     token_freshness,
-    validate_token_claims,
 )
 
 
@@ -95,20 +94,6 @@ def test_token_claim_sanitization_removes_raw_claims() -> None:
     assert sanitized["tenant_id"] == "tenant-1"
     assert "raw_claims" not in sanitized
     assert "secret" not in str(sanitized)
-
-
-def test_token_freshness_and_validation_blocks_expired_token() -> None:
-    now = datetime(2026, 5, 6, tzinfo=UTC)
-    claims = {
-        "tenant_id": "tenant-1",
-        "audience": "https://graph.microsoft.com",
-        "delegated_scopes": ["User.Read"],
-        "expires_at_utc": (now - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
-    assert token_freshness(claims, now=now)["status"] == "expired"
-    validation = validate_token_claims(claims, tenant_id="tenant-1")
-    assert validation["status"] == "blocked"
-    assert "token_expired" in validation["blockers"]
 
 
 def test_a_new_one_hour_token_is_fresh_and_one_about_to_expire_is_stale() -> None:

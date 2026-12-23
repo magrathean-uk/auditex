@@ -562,27 +562,57 @@ def test_catalogue_is_spec_v391_with_the_unchanged_scubagear_pin():
     loader.catalogue.cache_clear()
 
 
-RELEASED_TEXTS = json.loads((ROOT / "tests/fixtures/value-rules/released-reason-texts.json").read_text(encoding="utf-8"))
+RELEASED_TEXTS_FILE = ROOT / "tests/fixtures/value-rules/released-reason-texts.json"
+RELEASED_TEXTS = json.loads(RELEASED_TEXTS_FILE.read_text(encoding="utf-8"))
 SAFE_LINKS_EARLIER = ["atp_policy_rules", "defender_license", "protection_policy_rules", "safe_links_policies",
                       "safe_links_rules"]
+
+
+def _reason_text_hashes(cell):
+    return {sha256(text.encode()).hexdigest()[:12] for text in cell.get("reason_texts") or cell["reason_texts_by_code"].values()}
+
+
+def _policy_rows(platform):
+    if platform == "gws":
+        return {row["kind"]: row for row in gws_loader.catalogue()["policies"].values()}
+    return {**loader.catalogue()["policies"], **loader.catalogue()["manual"]}
+
+
+def test_the_reason_texts_of_a_release_can_be_recorded():
+    """``AUDITEX_RECORD_RELEASE=2026.12.1 pytest tests/test_value_rules_contract.py -k can_be_recorded`` adds the texts of
+    this checkout to the fixture as those of that release (``docs/development/runbook.md``, Publication)."""
+    recorded = json.loads(json.dumps(RELEASED_TEXTS))
+    for platform in ("m365", "gws"):
+        for name, row in _policy_rows(platform).items():
+            cells = recorded[platform].setdefault(name, {})
+            for cell, entry in row["cells"].items():
+                cells[cell] = sorted({*cells.get(cell, ()), *_reason_text_hashes(entry)})
+    lines = ["{", f'"releases": {json.dumps(recorded["releases"])},']
+    release = os.environ.get("AUDITEX_RECORD_RELEASE")
+    if release:
+        lines[1] = f'"releases": {json.dumps([*recorded["releases"], release])},'
+    for platform, end in (("m365", "},"), ("gws", "}")):
+        rows = [f"{json.dumps(name)}: {json.dumps(cells, sort_keys=True)}" for name, cells in sorted(recorded[platform].items())]
+        lines += [f'"{platform}": {{', ",\n".join(rows), end]
+    text = "\n".join([*lines, "}"]) + "\n"
+    assert json.loads(text)["m365"] == recorded["m365"]
+    if release:
+        RELEASED_TEXTS_FILE.write_text(text, encoding="utf-8")
 
 
 @pytest.mark.parametrize("platform", ["m365", "gws"])
 def test_a_saved_answer_of_every_release_is_still_accepted(platform):
     """The fixture holds, per rule cell, the first 12 hex digits of the SHA-256 of each reason text a release wrote (by
-    policy for Microsoft 365, by rule kind for Google Workspace). Add the texts of a new release to it. A reworded cell
+    policy for Microsoft 365, by rule kind for Google Workspace); each release adds its own (above). A reworded cell
     keeps its released text in ``scuba_assessment``: without it every file that holds one such answer is refused."""
-    policies = {**loader.catalogue()["policies"], **loader.catalogue()["manual"]} if platform == "m365" else {
-        row["kind"]: row for row in gws_loader.catalogue()["policies"].values()}
+    policies = _policy_rows(platform)
     refused = []
     for name, cells in RELEASED_TEXTS[platform].items():
         row = policies[name]
         for cell, released in cells.items():
             detail = {"cell": cell, "section": SAFE_LINKS_EARLIER if name.startswith("MS.SECURITYSUITE.7.") else row["sections"]}
             entry = cell_with_earlier_answers("2026-11-05", name, detail, row, row["cells"].get(cell)) or {"reason_texts": []}
-            accepted = {sha256(text.encode()).hexdigest()[:12] for text in
-                        entry.get("reason_texts") or entry["reason_texts_by_code"].values()}
-            refused += [(name, cell)] if set(released) - accepted else []
+            refused += [(name, cell)] if set(released) - _reason_text_hashes(entry) else []
     assert refused == []
 
 

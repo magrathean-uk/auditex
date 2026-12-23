@@ -386,7 +386,8 @@ def _check_private_key_file(path: Path) -> bytes:
     except CertificateAuthError:
         raise ValueError(
             "service_account_key_refused: the service-account key must be an owner-only regular file "
-            "(chmod 600, not a link) of at most 64 KB."
+            "(chmod 600, not a link, and on macOS no access control list entry that allows anything: chmod -N removes "
+            "the list) of at most 64 KB."
         ) from None
 
 

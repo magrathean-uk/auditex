@@ -927,34 +927,3 @@ def sanitize_token_claims(token_claims: Mapping[str, Any] | None) -> dict[str, A
     freshness = token_freshness(sanitized)
     sanitized["freshness"] = freshness
     return {key: sanitized[key] for key in (*_ALLOWED_TOKEN_CLAIMS, "freshness") if key in sanitized}
-
-
-def validate_token_claims(
-    token_claims: Mapping[str, Any] | None,
-    *,
-    expected_audience: str = "https://graph.microsoft.com",
-    tenant_id: str | None = None,
-) -> dict[str, Any]:
-    claims = sanitize_token_claims(token_claims)
-    blockers: list[str] = []
-    warnings: list[str] = []
-    freshness = claims.get("freshness") or {}
-    if freshness.get("status") == "expired":
-        blockers.append("token_expired")
-    elif freshness.get("status") in {"stale", "unknown"}:
-        warnings.append(f"token_{freshness.get('status')}")
-    audience = claims.get("audience")
-    if audience and expected_audience and audience != expected_audience:
-        warnings.append("unexpected_audience")
-    if tenant_id and claims.get("tenant_id") and str(claims.get("tenant_id")) != str(tenant_id):
-        blockers.append("tenant_mismatch")
-    if not claims.get("tenant_id"):
-        warnings.append("missing_tenant_id")
-    if not claims.get("delegated_scopes") and not claims.get("app_roles"):
-        warnings.append("missing_scopes_or_roles")
-    return {
-        "status": "blocked" if blockers else "warning" if warnings else "ok",
-        "blockers": blockers,
-        "warnings": warnings,
-        "token_claims": claims,
-    }

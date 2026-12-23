@@ -2542,7 +2542,7 @@ def _exchange_command_type(command: str) -> str:
     front = _extract_command_front(command).lower()
     if front == "m365":
         return "m365"
-    if re.match(r"^(New|Set|Get|Remove|Enable|Disable)-", front):
+    if re.match(r"^(new|set|get|remove|enable|disable)-", front):
         return "powershell"
     return "other"
 
