@@ -285,7 +285,7 @@ OAuth is useful for partial review or development, but some domain-wide APIs may
 auditex google run \
   --auth oauth \
   --oauth-client /path/to/oauth-client.json \
-  --token-cache .secrets/google-token.json \
+  --token-cache .secrets/google-token-example.com.json \
   --domain example.com \
   --tenant-name CLIENT-GOOGLE
 ```

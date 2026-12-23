@@ -1167,8 +1167,11 @@ local Git-excluded path. Do not place those paths in repository defaults.
 
 No command or MCP tool accepts a bearer token: Microsoft 365 tokens are minted in memory from the reader app's certificate.
 
-An OAuth cache is bound to its OAuth client only, so two customers signed in with one client and one cache file share a
-sign-in. With `--domain` a run that holds `admin.directory.domain.readonly` reads the Workspace's domains before anything
+An OAuth cache is bound to its OAuth client and to the `--domain` it was signed in for (`auditex_workspace_domain`), so
+two customers of one client never share a sign-in: a run for another domain signs in again and leaves the cache as it
+is. A cache that names no domain is replaced after a new sign-in, and the domain is dropped from the cache of a sign-in
+that turns out to belong to another Workspace.
+With `--domain` a run that holds `admin.directory.domain.readonly` reads the Workspace's domains before anything
 else and stops with `workspace_domain_mismatch` when the domain is not among them. An OAuth sign-in asks for that scope
 only when a selected collector requires it (`google_directory`, `google_dns_posture`). `auth-context.json` records the
 result as `workspace_identity`: `matched`, `unverified` (the list was not read in full) or `not_requested` (no

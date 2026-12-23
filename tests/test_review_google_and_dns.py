@@ -30,6 +30,7 @@ from azure_tenant_audit.collection_gaps import (
     bounded_sample_gap,
     bounded_sample_records,
 )
+from azure_tenant_audit.guarded_io import UnsafeRunFileError
 from azure_tenant_audit.offline_replay import replay_coverage_rows
 from azure_tenant_audit.value_rules import gws
 
@@ -54,9 +55,8 @@ def _oauth_credentials(client_id: str) -> Any:
                        expiry=_helpers.utcnow() + timedelta(hours=1))
 
 
-def test_a_token_cache_of_another_oauth_client_is_never_used_or_replaced(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+def _oauth_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], Any]:
+    """The client IDs that consented, in order, and a sign-in configuration for a client; no token endpoint answers."""
     pytest.importorskip("google_auth_oauthlib")
     from google.auth.exceptions import TransportError
     from google.oauth2.credentials import Credentials
@@ -76,15 +76,22 @@ def test_a_token_cache_of_another_oauth_client_is_never_used_or_replaced(
     monkeypatch.setattr(InstalledAppFlow, "from_client_secrets_file", classmethod(_flow))
     monkeypatch.setattr(google_auth, "ownership_enforced", lambda _path: True)
 
-    def _config(client_id: str) -> google_auth.GoogleAuthConfig:
+    def _config(client_id: str, domain: str | None = None) -> google_auth.GoogleAuthConfig:
         client_file = tmp_path / f"{client_id}.json"
         client_file.write_text(json.dumps({"installed": {"client_id": client_id}}), encoding="utf-8")
         return google_auth.GoogleAuthConfig(auth_mode="oauth", scopes=(SCOPE,), oauth_client=client_file,
-                                            token_cache=tmp_path / "cache" / "token.json")
+                                            token_cache=tmp_path / "cache" / "token.json", workspace_domain=domain)
 
+    (tmp_path / "cache").mkdir(mode=0o700)
+    return consents, _config
+
+
+def test_a_token_cache_of_another_oauth_client_is_never_used_or_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    consents, _config = _oauth_flow(tmp_path, monkeypatch)
     info = {**json.loads(_oauth_credentials("client-a").to_json()), google_auth.VERIFIED_SCOPES_KEY: [SCOPE]}
     cache = tmp_path / "cache" / "token.json"
-    cache.parent.mkdir(mode=0o700)
     cache.write_text(json.dumps(info), encoding="utf-8")
     os.chmod(cache, 0o600)
 
@@ -94,6 +101,31 @@ def test_a_token_cache_of_another_oauth_client_is_never_used_or_replaced(
     assert google_auth.build_google_credentials(_config("client-b")).client_id == "client-b"
     assert consents == ["client-b"]
     assert cache.read_bytes() == before and google_auth.OTHER_CLIENT_CACHE_MESSAGE in caplog.text
+
+
+def test_a_token_cache_is_used_only_for_the_domain_it_was_signed_in_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    consents, _config = _oauth_flow(tmp_path, monkeypatch)
+    cache = tmp_path / "cache" / "token.json"
+
+    # A sign-in without --domain names no customer, so the first run with one signs in again and replaces it.
+    google_auth.build_google_credentials(_config("client-a"))
+    google_auth.build_google_credentials(_config("client-a", "one.example"))
+    assert len(consents) == 2
+    google_auth.build_google_credentials(_config("client-a", "one.example"))
+    assert len(consents) == 2
+    before = cache.read_bytes()
+    google_auth.build_google_credentials(_config("client-a", "two.example"))
+    assert len(consents) == 3
+    assert cache.read_bytes() == before and google_auth.OTHER_CLIENT_CACHE_MESSAGE in caplog.text
+
+    # The Directory showed that the sign-in belongs to another Workspace: the next run signs in again.
+    google_auth.forget_cached_workspace(_config("client-a", "two.example"))
+    assert cache.read_bytes() == before
+    google_auth.forget_cached_workspace(_config("client-a", "one.example"))
+    google_auth.build_google_credentials(_config("client-a", "one.example"))
+    assert len(consents) == 4
 
 
 # ---- the signed-in Workspace, the run name and the collector names, before any collection ---------------------------
@@ -138,6 +170,56 @@ def test_a_run_against_another_workspace_collects_and_writes_nothing(
     assert json.loads(capsys.readouterr().err)["error"] == "workspace_domain_mismatch"
     assert directory.reads == ["domains"]
     assert not (tmp_path / "out" / "Example-one").exists()
+
+
+def test_an_output_folder_that_cannot_be_used_stops_the_run_before_sign_in(
+    tmp_path: Path, directory: _Directory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: pytest.fail("signed in"))
+    (tmp_path / "out").write_text("a file, not a folder", encoding="utf-8")
+    with pytest.raises(UnsafeRunFileError):
+        google_run.run_google_live(_run_config(tmp_path))
+    assert directory.reads == []
+
+
+def test_an_interrupted_run_keeps_what_was_read_and_says_that_it_is_partial(
+    tmp_path: Path, directory: _Directory, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class _Stopped:
+        required_scopes: tuple[str, ...] = ()
+
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def run(self, _context: dict[str, Any]) -> Any:
+            if self.name == "google_groups_settings":
+                pytest.fail("a collector ran after the interrupt")
+            raise KeyboardInterrupt
+
+    names = ["google_directory", "google_devices", "google_groups_settings"]
+    monkeypatch.setattr(google_run, "REGISTRY", {
+        "google_directory": GoogleDirectoryCollector(), **{name: _Stopped(name) for name in names[1:]}})
+    assert google_run.run_google_live(_run_config(tmp_path, collectors=",".join(names))) == 1
+
+    run = tmp_path / "out" / "Example-one"
+    assert json.loads((run / "validation.json").read_text(encoding="utf-8"))["valid"] is True
+    assert (run / "raw" / "google_directory.json").is_file()
+    collectors = json.loads((run / "summary.json").read_text(encoding="utf-8"))["collectors"]
+    assert [(row["name"], row["status"]) for row in collectors] == list(zip(names, ("ok", "failed", "failed"), strict=True))
+    blockers = json.loads((run / "blockers" / "blockers.json").read_text(encoding="utf-8"))
+    assert '"interrupted"' in json.dumps(blockers)
+    printed = capsys.readouterr().err
+    assert "[1/3] google_directory: ok" in printed
+    assert f"Partial: 2 coverage gap(s). Output in {run}" in printed
+
+
+def test_a_complete_run_ends_with_its_outcome_folder_and_report_command(
+    tmp_path: Path, directory: _Directory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert google_run.run_google_live(_run_config(tmp_path)) == 0
+    run = tmp_path / "out" / "Example-one"
+    printed = capsys.readouterr().err
+    assert f"Complete. Output in {run}" in printed and f"auditex report render {run}" in printed
 
 
 def test_the_workspace_state_keeps_matched_mismatch_and_unverified_apart() -> None:

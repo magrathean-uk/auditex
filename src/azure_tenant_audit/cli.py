@@ -80,6 +80,7 @@ from .offline_replay import (
     planned_sections,
     replay_collector_status,
     replay_coverage_rows,
+    replay_refusal,
     replay_source,
     replayed_sample_keys,
 )
@@ -402,6 +403,9 @@ def run_offline(
         return 2
     if not isinstance(sample, dict):
         LOG.error("Sample bundle must be a JSON object.")
+        return 2
+    if refusal := replay_refusal(sample, _OFFLINE_SAMPLE_METADATA_KEYS):
+        LOG.error("%s", refusal)
         return 2
     writer = AuditWriter(out, tenant_name=tenant_name, run_name=run_name, require_new_run=True)
     # The replayed tenant text enters the run here: each lone UTF-16 surrogate becomes U+FFFD, counted for the summary.
@@ -886,6 +890,7 @@ def run_live(
         run_name=run_cfg.run_name,
         run_dir=resume_from,
         event_listener=event_listener,
+        require_new_run=resume_from is None,
     )
     completed_state = writer.load_checkpoint_state() if resume_from else {}
     try:

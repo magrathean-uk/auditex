@@ -520,6 +520,7 @@ POLICY_ERROR_CLASSES = (
     "resource_not_found",
     "rate_limited",
     "google_transient",
+    "api_not_enabled",
     "malformed_response",
 )
 

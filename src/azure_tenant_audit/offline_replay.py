@@ -124,22 +124,58 @@ def planned_sections(collector: str) -> tuple[str, ...]:
     return _collector_sections().get(collector, ())
 
 
-def replayed_sample_keys(sample: Mapping[str, Any], metadata_keys: Collection[str]) -> list[str]:
-    """The top-level sample keys a replay treats as collectors, in sample order.
+def _google_collector_names() -> frozenset[str]:
+    from .provider_registry import provider_collectors
 
-    A key that names no collector (neither provider's, nor a name the bundle validation accepts) is ignored for
-    collection and findings: a failed section under it would otherwise become a finding of a collector the contract
-    does not know, and the bundle would fail its own validation (M18-T03a). The key stays in the ``raw/sample_input.json``
-    copy, which is minimised and sanitised as before. A metadata key is never a collector.
+    try:
+        return frozenset(provider_collectors("google_workspace"))
+    except Exception:  # noqa: BLE001 - the engine runs without the Google provider: no name is Google's then
+        return frozenset()
+
+
+def replayed_sample_keys(
+    sample: Mapping[str, Any], metadata_keys: Collection[str], *, platform: str = "m365"
+) -> list[str]:
+    """The top-level sample keys a replay of ``platform`` treats as collectors, in sample order.
+
+    A key that names no collector of that provider (nor, for Microsoft 365, a name the bundle validation accepts) is
+    ignored for collection and findings: the other provider's evidence would otherwise replay as complete collectors
+    that no rule reads, and a failed section under an unknown name would become a finding of a collector the contract
+    does not know, so that the bundle would fail its own validation (M18-T03a). The key stays in the
+    ``raw/sample_input.json`` copy, which is minimised and sanitised as before. A metadata key is never a collector.
     """
     from .contracts import known_finding_collectors
 
-    known = known_finding_collectors()
+    google = _google_collector_names()
+    if platform == "google_workspace":
+        known: frozenset[str] | None = google
+    else:
+        accepted = known_finding_collectors()
+        known = None if accepted is None else accepted - google
     return [
         key
         for key in sample
         if key not in metadata_keys and (known is None or (isinstance(key, str) and key in known))
     ]
+
+
+def replay_refusal(sample: Mapping[str, Any], metadata_keys: Collection[str], *, platform: str = "m365") -> str | None:
+    """Why ``sample`` cannot be replayed for ``platform``: it holds none of its collectors. ``None`` when it can.
+
+    A run with no collector has no gap to show, so it would end as a complete audit without a finding.
+    """
+    if replayed_sample_keys(sample, metadata_keys, platform=platform):
+        return None
+    google = platform == "google_workspace"
+    other, label, other_label, command = (
+        ("m365", "Google Workspace", "Microsoft 365", "auditex run --offline")
+        if google
+        else ("google_workspace", "Microsoft 365", "Google Workspace", "auditex google run --offline")
+    )
+    message = f"The sample holds no {label} collector, so there is nothing to replay."
+    if replayed_sample_keys(sample, metadata_keys, platform=other):
+        message += f" It holds {other_label} collectors: replay it with {command}."
+    return message
 
 
 def replay_source(sample_path: str | Path, *, data: bytes | None = None) -> dict[str, Any]:

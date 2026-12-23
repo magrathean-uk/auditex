@@ -2474,6 +2474,13 @@ def test_google_preflight_checks_calendar_posture() -> None:
         def list_calendar_resources(self, **_kwargs):
             return [{"resourceId": "room-1"}]
 
+        def list_calendar_list(self, **_kwargs):
+            # The Calendar API is enabled apart from the Directory API that lists the resources.
+            exc = RuntimeError("HTTP 403")
+            exc.status_code = 403
+            exc.error_details = [{"reason": "accessNotConfigured"}]
+            raise exc
+
     rows = build_google_preflight_rows(
         _FakeClient(),
         ["google_calendar_posture"],
@@ -2492,7 +2499,17 @@ def test_google_preflight_checks_calendar_posture() -> None:
             "error_class": None,
             "error": None,
             "authenticated_read": True,
-        }
+        },
+        {
+            "collector": "google_calendar_posture",
+            "type": "google",
+            "name": "calendars",
+            "status": "failed",
+            "item_count": 0,
+            "duration_ms": rows[1]["duration_ms"],
+            "error_class": "api_not_enabled",
+            "error": "HTTP 403",
+        },
     ]
 
 

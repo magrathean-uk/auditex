@@ -54,13 +54,15 @@ GMAIL_SETTINGS_SCOPES: tuple[str, ...] = (
 # The scopes Google's token endpoint actually granted (on the last refresh or consent), kept in the token cache beside
 # google-auth's own fields: google-auth serialises only the scopes asked for, which never prove a grant.
 VERIFIED_SCOPES_KEY = "auditex_verified_scopes"
+# The ``--domain`` the cached sign-in was made for: a cache is one customer's, so a run for another domain signs in again.
+WORKSPACE_DOMAIN_KEY = "auditex_workspace_domain"
 # RFC 6749 section 3.3: scope-token = 1*( %x21 / %x23-5B / %x5D-7E ). ASCII only; no space, control, DEL, quote or backslash.
 _SCOPE_TOKEN = re.compile(r"[\x21\x23-\x5B\x5D-\x7E]+")
-# A grant that differs from the cache's record could not be recorded (the cache's lock was not obtained): fixed text.
 OTHER_CLIENT_CACHE_MESSAGE = (
-    "The Google token cache holds the sign-in of another OAuth client, so it was left as it is and this sign-in was not "
-    "saved. Use one --token-cache file for each customer."
+    "The Google token cache holds the sign-in of another OAuth client or for another --domain, so it was left as it is and "
+    "this sign-in was not saved. Use one --token-cache file for each customer."
 )
+# A grant that differs from the cache's record could not be recorded (the cache's lock was not obtained): fixed text.
 CACHE_BUSY_MESSAGE = (
     "Google sign-in stopped: another Auditex sign-in is updating the Google token cache; nothing was recorded; run again."
 )
@@ -84,6 +86,8 @@ class GoogleAuthConfig:
     token_cache: Path | None = None
     # Scopes in ``scopes`` that domain-wide delegation requests on their own token (see POLICIES_SCOPE).
     isolated_scopes: tuple[str, ...] = ()
+    # The run's ``--domain`` in the form the Directory lists it: an OAuth cache is reused only for the domain it names.
+    workspace_domain: str | None = None
 
     @property
     def supports_user_delegation(self) -> bool:
@@ -189,7 +193,8 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
         credentials = None
         cached: Any = None
         recorded: frozenset[str] | None = None
-        other_client = False
+        other_sign_in = False
+        signed_in_for = config.workspace_domain
         # Read once, through the same folder and file checks as the write: the grant recorded beside the credentials
         # is then one this account saved, never one planted by another account (a fixed refusal otherwise).
         raw_cache = secure_read_text(token_cache)
@@ -205,8 +210,13 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
                     if cached.get("client_id") != _oauth_client_id(config.oauth_client.expanduser()):
                         # Another OAuth client's sign-in, usually another customer's: never used, refreshed, narrowed
                         # or replaced for this run, which signs in with the client it was given.
-                        other_client = bool(cached.get("client_id"))
+                        other_sign_in = bool(cached.get("client_id"))
                         raise ValueError("token cache of another OAuth client")
+                    if config.workspace_domain and cached.get(WORKSPACE_DOMAIN_KEY) != config.workspace_domain:
+                        # One OAuth client can serve several customers: a sign-in made for another domain is treated
+                        # the same way. A cache that names no domain (an older one) proves nothing and is replaced.
+                        other_sign_in = bool(cached.get(WORKSPACE_DOMAIN_KEY))
+                        raise ValueError("token cache of another Workspace domain")
                     recorded = _recorded_grant(cached)
                     if _cache_covers(cached, recorded, config.scopes):
                         # Narrowed to this run's scopes (all of them inside the grant, as just checked): a scope only an
@@ -254,7 +264,10 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
                             token_cache, raw_cache, cached, frozenset(_grant(credentials))
                         )
                         credentials = None
+                    else:
+                        signed_in_for = cached.get(WORKSPACE_DOMAIN_KEY)
             if not credentials or not credentials.valid:
+                signed_in_for = config.workspace_domain
                 flow = _oauth_client_flow(InstalledAppFlow, config.oauth_client.expanduser(), config.scopes)
                 try:
                     credentials = flow.run_local_server(port=0)
@@ -276,7 +289,7 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
         except GoogleAuthError as exc:
             # A fixed message: the library's text can carry token material.
             raise RuntimeError(f"Google sign-in failed ({type(exc).__name__}); run again to sign in.") from None
-        if other_client:
+        if other_sign_in:
             logging.getLogger("auditex.google_workspace").warning("%s", OTHER_CLIENT_CACHE_MESSAGE)
             return credentials
         # Only a successful refresh or a fresh consent is saved, with the grant Google reported for it. The write holds
@@ -285,6 +298,8 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
         # otherwise the record is marked unverified and the run stops.
         saved = json.loads(credentials.to_json())
         saved[VERIFIED_SCOPES_KEY] = sorted(_grant(credentials))
+        if signed_in_for:
+            saved[WORKSPACE_DOMAIN_KEY] = signed_in_for
         with secret_file_lock(token_cache) as locked:
             if locked:
                 # Creates any missing folder owner-only; an existing folder (the working directory, a shared one) keeps
@@ -430,6 +445,25 @@ def _narrow_cached_grant(
         secure_write_text(token_cache, text, mode=0o600)
         clear_secret_unverified(token_cache)
     return text, updated
+
+
+def forget_cached_workspace(config: GoogleAuthConfig) -> None:
+    """Drop the domain from the cache of a sign-in that turned out to belong to another Workspace.
+
+    Without its domain the cache is not used for the next run with ``--domain``, which signs in again. A cache that
+    cannot be read or rewritten is left as it is.
+    """
+    if config.auth_mode != "oauth" or config.token_cache is None:
+        return
+    token_cache = config.token_cache.expanduser()
+    try:
+        with secret_file_lock(token_cache) as locked:
+            cached = json.loads(secure_read_text(token_cache) or "null") if locked else None
+            if isinstance(cached, dict) and cached.get(WORKSPACE_DOMAIN_KEY) == config.workspace_domain:
+                del cached[WORKSPACE_DOMAIN_KEY]
+                secure_write_text(token_cache, json.dumps(cached), mode=0o600)
+    except (OSError, ValueError):
+        pass
 
 
 def _cache_not_updated(token_cache: Path) -> NoReturn:

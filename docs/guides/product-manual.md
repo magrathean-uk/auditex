@@ -206,15 +206,21 @@ The answers need the `google_policies`, `google_setting_events` and `google_sso_
 auditex google run \
   --auth oauth \
   --oauth-client /path/to/oauth-client.json \
-  --token-cache .secrets/google-token.json \
+  --token-cache .secrets/google-token-example.com.json \
   --domain example.com \
   --tenant-name CLIENT-GOOGLE \
   --out outputs/google
 ```
 
+Use one `--token-cache` file for each customer, so that a sign-in for one is never offered to a run for another.
+
+A live Google run prints a line for each collector as it finishes, and at the end the outcome, the run folder and the
+report command. Ctrl-C stops the collection and keeps what the finished collectors read: the run is written as
+`partial`, and each collector that had not finished is recorded as failed with `interrupted`.
+
 ## Row Limits And Coverage Gaps
 
-Without `--top`, Auditex reads every list to its last row except Microsoft 365 `identity.users`, which stops at 250,000 users; that ceiling also applies with `--top 0` and with a `--top` above 250,000. A remaining next-page link ends with an explicit `pagination_not_followed` gap because the safety ceiling was hit. Registration details, role assignments, Conditional Access policies, groups and applications, and Google Workspace users, groups, OAuth tokens and devices are paged to the end. `--top N` on `auditex run` and `auditex google run` caps each list at N rows for a very large tenant; `--top 0` removes the operator limit (not the `identity.users` ceiling), and `--page-size` sets the request size (at least 100 for the Microsoft 365 user inventory without an operator limit).
+Without `--top`, Auditex reads every list to its last row except Microsoft 365 `identity.users`, which stops at 250,000 users; that ceiling also applies with `--top 0` and with a `--top` above 250,000. A remaining next-page link ends with an explicit `pagination_not_followed` gap because the safety ceiling was hit. Registration details, role assignments, Conditional Access policies, groups and applications, and Google Workspace users, groups, OAuth tokens and devices are paged to the end. `--top N` on `auditex run` and `auditex google run` caps each list at N rows for a very large tenant; `--top 0` removes the operator limit (not the `identity.users` ceiling), and `--page-size` sets the request size (at least 100 for the Microsoft 365 user inventory without an operator limit; a Google Workspace list never asks for more than its API takes in one page).
 
 A list that `--top` cuts, a later page that cannot be read, or a next-page link outside Microsoft Graph that is refused is recorded as a coverage gap:
 

@@ -2,6 +2,7 @@
 settings status, shared-drive permissions, user field mask)."""
 from __future__ import annotations
 
+import ssl
 from collections.abc import Callable
 from typing import Any
 
@@ -350,7 +351,7 @@ def _quota_403(reason: str) -> Exception:
         {"domain": "usageLimits", "reason": reason, "message": "Quota exceeded."}]}})
 
 
-@pytest.mark.parametrize("reason", ["userRateLimitExceeded", "rateLimitExceeded"])
+@pytest.mark.parametrize("reason", ["userRateLimitExceeded", "rateLimitExceeded", "quotaExceeded"])
 def test_w2_20_quota_403_is_retried_with_backoff(reason: str, _no_backoff_sleep: list[float]) -> None:
     client = GoogleWorkspaceClient(credentials=None)
     factory = _paged({None: [_quota_403(reason), {"users": [{"id": "u1"}]}]})
@@ -368,6 +369,129 @@ def test_w2_20_a_permission_403_is_still_not_retried(_no_backoff_sleep: list[flo
         client._collect_pages(_paged({None: [denied]}), "users", limit=None)
     assert _no_backoff_sleep == []
     assert google_client.classify_google_error(denied)[0] == "insufficient_permissions"
+
+
+@pytest.mark.parametrize(("reason", "error_class"), [
+    ("dailyLimitExceeded", "rate_limited"), ("accessNotConfigured", "api_not_enabled"), ("SERVICE_DISABLED", "api_not_enabled"),
+])
+def test_a_403_that_is_no_refusal_is_not_retried_and_names_no_missing_scope(
+    reason: str, error_class: str, _no_backoff_sleep: list[float]
+) -> None:
+    from auditex.google_workspace.run import (
+        build_google_capability_rows,
+        build_google_preflight_rows,
+    )
+
+    class _Client:
+        def list_alerts(self, **_kwargs: Any) -> list[dict[str, Any]]:
+            return GoogleWorkspaceClient(credentials=None)._collect_pages(
+                _paged({None: [_quota_403(reason)]}), "alerts", limit=None)
+
+    preflight = build_google_preflight_rows(_Client(), ["google_alert_center"], domain="example.com")
+    assert _no_backoff_sleep == []
+    assert preflight[0]["status"] == "failed" and preflight[0]["error_class"] == error_class
+    [row] = build_google_capability_rows(
+        ["google_alert_center"], auth_mode="domain-delegation", dependency_status={"available": True},
+        coverage_rows=preflight,
+    )
+    assert row["status"] == "partial" and row["missing_permissions"] == []
+    assert row["blocker_kind"] not in {"auth_scope", "admin_role"}
+    assert ("Google Cloud project" in row["next_step"]) is (error_class == "api_not_enabled")
+
+
+def _network_errors() -> list[Exception]:
+    exceptions = pytest.importorskip("google.auth.exceptions")
+    httplib2 = pytest.importorskip("httplib2")
+    return [
+        exceptions.TransportError("connection reset"), exceptions.RefreshError("busy", retryable=True),
+        httplib2.ServerNotFoundError("Unable to find the server"), ssl.SSLError("EOF occurred"),
+        ConnectionResetError("reset"),
+    ]
+
+
+def test_a_network_fault_is_retried_and_named_as_one(_no_backoff_sleep: list[float]) -> None:
+    client = GoogleWorkspaceClient(credentials=None)
+    faults = _network_errors()
+    for fault in faults:
+        rows = client._collect_pages(_paged({None: [fault, {"users": [{"id": "u1"}]}]}), "users", limit=None)
+        assert [row["id"] for row in rows] == ["u1"], fault
+        assert google_client.classify_google_error(fault)[0] == "google_transient", fault
+        assert google_client.classify_google_error(google_client.policy_read_error(fault))[0] == "google_transient", fault
+    assert len(_no_backoff_sleep) == len(faults)
+
+
+def test_a_certificate_that_does_not_verify_is_not_retried() -> None:
+    TransportError = pytest.importorskip("google.auth.exceptions").TransportError
+    for fault in (ssl.SSLCertVerificationError("self-signed"), TransportError("[SSL: CERTIFICATE_VERIFY_FAILED] self-signed")):
+        assert not google_client._retryable(fault)
+        assert google_client.classify_google_error(fault)[0] == "client_error"
+
+
+def test_a_large_page_size_stays_within_what_each_list_takes() -> None:
+    asked: dict[str, int] = {}
+
+    class _Resource:
+        def __init__(self, name: str = "") -> None:
+            self.name = name
+
+        def __getattr__(self, name: str) -> Any:
+            return lambda: _Resource(name)
+
+        def list(self, **kwargs: Any) -> _Request:
+            asked[self.name] = kwargs.get("maxResults") or kwargs.get("pageSize")
+            return _Request({})
+
+    client = GoogleWorkspaceClient(credentials=None, page_size=5000)
+    assert client._services is not None
+    for api in (("admin", "directory_v1"), ("admin", "reports_v1"), ("drive", "v3"), ("calendar", "v3")):
+        client._services[api] = _Resource()
+    for resource in ("users", "groups", "roles", "roleAssignments"):
+        client.list_directory(resource)
+    client.list_group_members("all@example.com")
+    client.list_devices("mobile")
+    client.list_devices("chromeos")
+    client.list_report_activities("login")
+    client.list_drive_files()
+    client.list_shared_drives()
+    client.list_calendar_resources()
+    client.list_calendar_list()
+    client.list_calendar_acl("team@example.com")
+    assert asked == {
+        "users": 500, "groups": 200, "roles": 100, "roleAssignments": 200, "members": 200, "mobiledevices": 100,
+        "chromeosdevices": 300, "activities": 1000, "files": 1000, "drives": 100, "calendars": 500,
+        "calendarList": 250, "acl": 250,
+    }
+
+
+def test_member_and_grant_rows_carry_no_unused_envelope_fields() -> None:
+    asked: list[dict[str, Any]] = []
+    grant = {"clientId": "app-1", "displayText": "App", "scopes": ["scope://a"], "anonymous": True}
+    members = type("M", (), {"list": lambda _self, **kwargs: asked.append(kwargs) or _Request({"members": []})})()
+    tokens = type("T", (), {"list": lambda _self, **_kwargs: _Request(
+        {"items": [{"kind": "admin#directory#token", "etag": "e1", **grant}], "nextPageToken": "p2"})})()
+    client = GoogleWorkspaceClient(credentials=None)
+    assert client._services is not None
+    client._services[("admin", "directory_v1")] = type("D", (), {"members": lambda _self: members, "tokens": lambda _self: tokens})()
+    client.list_group_members("all@example.com")
+    assert asked[0]["fields"] == "nextPageToken,members(id,email,role,type,status)"
+    rows = client.list_user_tokens("u1@example.com")
+    assert rows == [grant]
+    assert getattr(rows, "page_error", None) is not None  # the cursor still marks the list as cut
+
+
+def test_the_gmail_probe_reads_the_first_active_mailbox() -> None:
+    from auditex.google_workspace.run import build_google_preflight_rows
+
+    users = [{"primaryEmail": "a@example.com", "suspended": True}, {"primaryEmail": "b@example.com", "archived": True},
+             {"primaryEmail": "c@example.com"}]
+    client = _delegated_gmail_client({"c@example.com": _GmailSettings({})})
+    client.list_directory = lambda kind, top=1: users[:top]  # type: ignore[method-assign]
+    [row] = build_google_preflight_rows(client, ["google_gmail_settings"], domain="example.com")
+    assert (row["status"], row["item_count"], "note" in row) == ("ok", 1, False)
+    del users[2]
+    [row] = build_google_preflight_rows(client, ["google_gmail_settings"], domain="example.com")
+    assert (row["status"], row["item_count"], row["authenticated_read"]) == ("ok", 0, False)
+    assert "No mailbox was tried" in row["note"]
 
 
 def _refresh_error(error: str, description: str) -> Exception:

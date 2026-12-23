@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -18,18 +19,22 @@ from azure_tenant_audit.collector_runner import (
     CollectorRunContext,
     CollectorRunHooks,
     CollectorRunner,
+    CollectorRunOutput,
 )
+from azure_tenant_audit.collectors.base import CollectorResult
 from azure_tenant_audit.dns_lookup import (
     DOH_ENDPOINT_ENV,
     doh_resolver_disclosure,
     resolve_doh_endpoint,
     sanitise_resolver_fields,
 )
+from azure_tenant_audit.guarded_io import UnsafeRunFileError
 from azure_tenant_audit.offline_replay import (
     absent_section_rows,
     fixture_provenance_for_bundle,
     replay_collector_status,
     replay_coverage_rows,
+    replay_refusal,
     replay_source,
     replayed_sample_keys,
 )
@@ -38,6 +43,7 @@ from azure_tenant_audit.output import (
     RunOutputExistsError,
     validate_bundle_name,
 )
+from azure_tenant_audit.private_io import make_private_dirs
 from azure_tenant_audit.provider_runtime import (
     ProviderFinalizePlan,
     write_provider_bundle,
@@ -52,6 +58,7 @@ from .auth import (
     ISOLATED_GOOGLE_SCOPES,
     GoogleAuthConfig,
     build_google_credentials,
+    forget_cached_workspace,
     google_dependency_status,
     granted_scopes,
     read_service_account_summary,
@@ -222,6 +229,13 @@ def _run_folder_free(config: GoogleRunConfig, ids: CustomerIds) -> bool:
         return True
     LOG.error("%s", RunOutputExistsError())
     return False
+
+
+def _require_output_folder(out: Path) -> None:
+    """Create the output folder and refuse one that a run folder cannot be written to, before sign-in and collection:
+    a live run writes nothing until its reads are done (an unusable folder raises the same fixed error either way)."""
+    if not os.access(make_private_dirs(out, mode=0o755).expanduser(), os.W_OK | os.X_OK):
+        raise UnsafeRunFileError("output-dir")
 
 
 def _workspace_domain(domain: str | None) -> str | None:
@@ -662,15 +676,23 @@ def _collector_preflight_rows(client: Any, collector: str, *, domain: str | None
             if not getattr(client, "per_user_delegation", True):
                 gmail_check.payloads = [client.get_gmail_settings_for_user("me")]  # type: ignore[attr-defined]
                 return gmail_check.payloads  # type: ignore[attr-defined]
-            users = client.list_directory("users", top=1)
-            if not users:
-                return []
-            email = str(users[0].get("primaryEmail") or users[0].get("email") or "")
-            gmail_check.payloads = [client.get_gmail_settings_for_user(email)] if email else []  # type: ignore[attr-defined]
-            return gmail_check.payloads  # type: ignore[attr-defined]
+            # As the collector does: delegation does not act as a suspended or archived account, so the first active one
+            # is tried. A leaver can come first by address, so a few more are read when the first one will not do.
+            for sample in (1, 50):
+                users = client.list_directory("users", top=sample)
+                for user in users:
+                    email = str(user.get("primaryEmail") or user.get("email") or "")
+                    if not user.get("suspended") and not user.get("archived") and gmail_mailbox_identifier(email):
+                        gmail_check.payloads = [client.get_gmail_settings_for_user(email)]  # type: ignore[attr-defined]
+                        return gmail_check.payloads  # type: ignore[attr-defined]
+                if len(users) < sample:
+                    break
+            return []
 
         row = _preflight_call(collector, "mailboxSettings", gmail_check)
         row.update(_gmail_preflight_status(row, gmail_check))
+        if row["status"] == "ok" and not getattr(gmail_check, "payloads", None):
+            row["note"] = "No mailbox was tried: none of the users read is active and has a usable address."
         rows.append(row)
     elif collector == "google_devices":
         rows.append(_preflight_call(collector, "mobileDevices", lambda: client.list_devices("mobile", top=top)))
@@ -693,6 +715,9 @@ def _collector_preflight_rows(client: Any, collector: str, *, domain: str | None
         rows.append(_preflight_call(collector, "groupSettings", group_settings_check))
     elif collector == "google_calendar_posture":
         rows.append(_preflight_call(collector, "calendarResources", lambda: client.list_calendar_resources(top=top)))
+        # The resources come from the Directory API; the calendars and their sharing come from the Calendar API, which is
+        # enabled on its own.
+        rows.append(_preflight_call(collector, "calendars", lambda: client.list_calendar_list(top=top)))
     return rows
 
 
@@ -835,7 +860,14 @@ def _write_google_bundle(
         # never reported as a success, whatever the collectors said. Only the fixed issue codes are logged.
         codes = sorted({str(item.get("code")) for item in (validation or {}).get("issues") or [] if isinstance(item, dict)})
         LOG.error("The run bundle failed its contract validation (%s); see validation.json.", ", ".join(codes) or "unknown")
+        print(f"Not valid. Output in {writer.run_dir}", file=sys.stderr)
         return 1
+    outcome = f"Partial: {len(diagnostics)} coverage gap(s)" if overall_status == "partial" else "Complete"
+    print(
+        f"{outcome}. Output in {writer.run_dir}\n"
+        f"Read the report: auditex report render {shlex.quote(str(writer.run_dir))} --format md",
+        file=sys.stderr,
+    )
     return 1 if overall_status == "partial" else 0
 
 
@@ -1005,6 +1037,9 @@ def run_google_offline(
     if not isinstance(sample, dict):
         LOG.error("Google sample bundle must be a JSON object.")
         return 2
+    if refusal := replay_refusal(sample, _OFFLINE_SAMPLE_METADATA_KEYS, platform="google_workspace"):
+        LOG.error("%s", refusal)
+        return 2
     # Resolver diagnostics in the sample are untrusted (a full resolver URL may carry user info, a path token or a
     # query): every copy below (raw payloads, coverage, diagnostics, normalised records) sees only the safe form.
     sample = sanitise_resolver_fields(sample)
@@ -1059,8 +1094,11 @@ def run_google_offline(
     )
     # ``null``, a list or an empty object under a collector's name is a collector that delivered nothing, not one that is
     # absent from the sample: it stays in the run, with every section it should have carried recorded as absent.
-    # A top-level key that names no collector is ignored: no row, no raw file, no finding.
-    sample_collectors = {key: sample[key] for key in replayed_sample_keys(sample, _OFFLINE_SAMPLE_METADATA_KEYS)}
+    # A top-level key that names no Google collector is ignored: no row, no raw file, no finding.
+    sample_collectors = {
+        key: sample[key]
+        for key in replayed_sample_keys(sample, _OFFLINE_SAMPLE_METADATA_KEYS, platform="google_workspace")
+    }
     collector_payloads = {name: value for name, value in sample_collectors.items() if isinstance(value, dict)}
     result_rows: list[dict[str, Any]] = []
     # A sample section that carries an error or a cut-list marker replays as the failed or partial read it was,
@@ -1153,6 +1191,27 @@ def _auth_config(config: GoogleRunConfig, selected: list[str]) -> GoogleAuthConf
         oauth_client=config.oauth_client,
         token_cache=config.token_cache,
         isolated_scopes=tuple(scope for scope in scopes if scope in ISOLATED_GOOGLE_SCOPES),
+        workspace_domain=_workspace_domain(config.domain),
+    )
+
+
+def _interrupted_output(name: str) -> CollectorRunOutput:
+    """The failed result of a collector that an interrupt stopped or kept from starting."""
+    error = "The run was interrupted before this collector finished; nothing it read was kept."
+    row = {
+        "collector": name, "type": "derived", "name": "collector", "status": "failed", "item_count": 0, "duration_ms": 0,
+        "error_class": "interrupted", "error": error,
+    }
+    return CollectorRunOutput(
+        result=CollectorResult(
+            name=name, status="failed", payload={}, item_count=0, message="interrupted", error=error, coverage=[row],
+        ),
+        result_row={
+            "name": name, "status": "failed", "item_count": 0, "message": "interrupted", "error": error,
+            "coverage_rows": 1, "error_class": "interrupted",
+        },
+        coverage_rows=[row],
+        crashed=True,
     )
 
 
@@ -1182,6 +1241,7 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         except ValueError as exc:
             print(json.dumps({"error": "invalid_doh_endpoint", "message": ids.text(str(exc))}, indent=2), file=sys.stderr)
             return 2
+    _require_output_folder(config.out)
     auth_config = _auth_config(config, selected)
     try:
         credentials = build_google_credentials(auth_config)
@@ -1200,6 +1260,7 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
     with collect_customer_ids(ids):
         domain_state = workspace_domain_state(client, config.domain)
     if domain_state == "mismatch":
+        forget_cached_workspace(auth_config)
         print(json.dumps({"error": "workspace_domain_mismatch", "message": WORKSPACE_MISMATCH_MESSAGE}, indent=2), file=sys.stderr)
         return 2
     # One collector can disclose the ID of a customer another already mentioned in free text.
@@ -1213,27 +1274,35 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         stale_device_days=config.stale_device_days,
         breach_window_days=config.breach_window_days,
     )
+    outputs: list[CollectorRunOutput] = []
+    interrupted = False
     with collect_customer_ids(ids):
-        outputs = [
-            runner.run(
-                REGISTRY[name],
-                CollectorRunContext(
-                    client=_collector_client(client, name),
-                    top=config.top,
-                    page_size=config.page_size,
-                    plane="inventory",
-                    since=config.since,
-                    until=config.until,
-                    hooks=hooks,
-                    extra={
-                        "domain": config.domain, "customer_id": config.customer_id, "doh_endpoint": doh_endpoint,
-                        "rule_parameters": rule_parameters,
-                    },
-                ),
-                name=name,
-            )
-            for name in selected
-        ]
+        for position, name in enumerate(selected, start=1):
+            try:
+                output = _interrupted_output(name) if interrupted else runner.run(
+                    REGISTRY[name],
+                    CollectorRunContext(
+                        client=_collector_client(client, name),
+                        top=config.top,
+                        page_size=config.page_size,
+                        plane="inventory",
+                        since=config.since,
+                        until=config.until,
+                        hooks=hooks,
+                        extra={
+                            "domain": config.domain, "customer_id": config.customer_id, "doh_endpoint": doh_endpoint,
+                            "rule_parameters": rule_parameters,
+                        },
+                    ),
+                    name=name,
+                )
+            except KeyboardInterrupt:
+                # What the earlier collectors read is worth keeping: the run ends as a partial bundle.
+                interrupted = True
+                output = _interrupted_output(name)
+                print("Interrupted: no more is collected; what was read is being written as a partial run.", file=sys.stderr)
+            outputs.append(output)
+            print(f"[{position}/{len(selected)}] {name}: {output.result_row['status']}", file=sys.stderr)
     directory = next(
         (mark_incomplete_sections(name, output.result.payload, output.coverage_rows)
          for name, output in zip(selected, outputs, strict=True) if name == "google_directory"),
@@ -1246,6 +1315,7 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         )
         ids.learn(output.result.payload)
         ids.learn(output.coverage_rows)
+    del directory
     ids.learn([detail for _, _, detail in events])
 
     config = _output_config(config, ids)
@@ -1273,10 +1343,14 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         writer.log_event("run.notice", notice, {"collector": "google_dns_posture", "resolver": ids.text(_resolver_label(doh_endpoint))})
     for event, message, detail in events:
         writer.log_event(event, ids.text(message), ids.scrub(detail))
+    if interrupted:
+        writer.log_event("run.interrupted", "The run was interrupted; the collectors that had not finished are failed", {})
     result_rows: list[dict[str, Any]] = []
     coverage_rows: list[dict[str, Any]] = []
     collector_payloads: dict[str, dict[str, Any]] = {}
-    for name, output in zip(selected, outputs, strict=True):
+    for name in selected:
+        # Each collector's output is let go once its masked copy is made, so a large domain is not held twice.
+        output = outputs.pop(0)
         # A list read that failed, was cut or held unreadable rows is marked on its raw section too, so an offline
         # replay, compare or drift of the raw evidence sees the same gap as this run (LIVE-FIX-6 B1a).
         payload, changed = ids.evidence(mark_incomplete_sections(name, output.result.payload, output.coverage_rows))
@@ -1298,11 +1372,13 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         result_rows.append(row)
         coverage_rows.extend(rows)
         collector_payloads[name] = payload
+    del output
     if placement := _record_policy_placement(writer, collector_payloads, result_rows, coverage_rows):
         writer.write_index_records(placement)
     for row in result_rows:
         writer.write_summary(row)
-    name_missing_scopes(client, coverage_rows)
+    if not interrupted:
+        name_missing_scopes(client, coverage_rows)
     diagnostics = [dict(row) for row in coverage_rows if row.get("status") != "ok"]
     capability_rows = _capability_rows(
         selected,
@@ -1561,6 +1637,7 @@ def run_google_probe(config: GoogleRunConfig, *, command_line: list[str] | None 
         return 2
     dependency_status = google_dependency_status()
     payload = google_doctor(config)
+    _require_output_folder(config.out)
     auth_config = _auth_config(config, selected)
     exit_code = 2
     domain_state = "not_requested" if _workspace_domain(config.domain) is None else "unverified"
@@ -1577,6 +1654,7 @@ def run_google_probe(config: GoogleRunConfig, *, command_line: list[str] | None 
                 )
                 domain_state = workspace_domain_state(client, config.domain)
                 if domain_state == "mismatch":
+                    forget_cached_workspace(auth_config)
                     raise ValueError(WORKSPACE_MISMATCH_MESSAGE)
                 preflight_rows = build_google_preflight_rows(
                     client, selected, domain=config.domain, top=5 if config.top is None else max(1, min(config.top, 5)),
