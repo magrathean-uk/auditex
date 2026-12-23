@@ -1,9 +1,9 @@
 """D5: every directory person's name is masked in shareable output, using synthetic values only."""
 from __future__ import annotations
 
-import ast
 import json
 import re
+import runpy
 from pathlib import Path
 
 import pytest
@@ -722,111 +722,15 @@ def test_initial_title_and_mapping_key_pseudonyms_come_from_the_matcher_key(monk
 # 19. product field names, derived forms and recorded spellings (M04-T04 repair)
 
 
-# The CE+ practice run keeps its own field names through its path-scoped exemption (``ce_plus.restore_fixed_fields``,
-# tests/test_ce_plus_practice.py), never through the shared one, so its sources are not scanned here.
-CE_PLUS_SOURCES = frozenset({
-    "schemas/ce_plus_practice.schema.json", "configs/ce-plus-practice.json", "src/auditex/ce_plus.py",
-})
-
-
-def _product_field_names() -> set[str]:
-    """Every product field name, normalised as ``_D5_FIELD_NAMES`` holds them: property names in ``schemas/``, keys
-    in ``configs/``, and the identifier-shaped strings the code under ``src/`` writes as mapping keys (dict displays,
-    ``dict()`` keywords, subscript stores) or holds in a module-level constant (surface and collector names). A hex
-    digest (eight or more hex characters, one a digit) is neither a field name nor a person's key and is left out.
-    ``CE_PLUS_SOURCES`` are left out."""
-    root = Path(__file__).resolve().parents[1]
-
-    def scanned(paths: list[Path]) -> list[Path]:
-        # release_verify's keys describe downloaded release files; its output never reaches the redaction.
-        local = {"src/auditex/report_tokens.py", "src/auditex/release_verify.py"}
-        return [path for path in paths if path.relative_to(root).as_posix() not in CE_PLUS_SOURCES | local]
-    names: set[str] = set()
-
-    def walk(node: object, schema: bool) -> None:
-        if isinstance(node, dict):
-            if not schema:
-                names.update(node)
-            elif isinstance(node.get("properties"), dict):
-                names.update(node["properties"])
-            if schema and isinstance(node.get("required"), list):
-                names.update(name for name in node["required"] if isinstance(name, str))
-            for item in node.values():
-                walk(item, schema)
-        elif isinstance(node, list):
-            for item in node:
-                walk(item, schema)
-
-    for path in scanned(sorted((root / "schemas").glob("*.json"))):
-        walk(json.loads(path.read_text(encoding="utf-8")), True)
-    for path in scanned(sorted((root / "configs").rglob("*.json"))):
-        walk(json.loads(path.read_text(encoding="utf-8")), False)
-    def ce_plus_renderer(statement: ast.stmt) -> bool:
-        """A CE+ renderer helper or its constants (``_ce_plus_tables``, ``_CE_PLUS_TEST_COLUMNS``): they lay out an
-        already redacted payload as text, so their row keys never reach the redaction as mapping keys."""
-        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            return "ce_plus" in statement.name.lower()
-        targets = statement.targets if isinstance(statement, ast.Assign) else [getattr(statement, "target", None)]
-        return any(isinstance(target, ast.Name) and "ce_plus" in target.id.lower() for target in targets)
-
-    for path in scanned(sorted((root / "src").rglob("*.py"))):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        # These constants describe internal state values and projection keys carried as values, not output fields.
-        internal_constants = {
-            "src/azure_tenant_audit/federation_evidence.py": {"_UNASSESSED_REASONS", "_ROW_ERRORS", "_REFUSAL_CLASSES"},
-            "src/azure_tenant_audit/scuba_assessment.py": {"COLLECTOR_ERROR_CLASSES"},
-            "src/auditex/report_html.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
-            # Gmail search operators are parsed in memory and never written as keys.
-            "src/auditex/google_workspace/security_senders.py": {"_NON_SENDER_OPERATORS"},
-            "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},
-            # An environment variable name the MCP command runner sets, not an output field.
-            "src/azure_tenant_audit/output.py": {"RUN_DIR_RECORD_ENV"},
-            # A key of the operator's own token cache file, which is never output.
-            "src/auditex/google_workspace/auth.py": {"WORKSPACE_DOMAIN_KEY"},
-            # Error classes: values, never keys.
-            "src/azure_tenant_audit/data_minimisation.py": {"POLICY_ERROR_CLASSES"},
-        }.get(path.relative_to(root).as_posix(), set())
-        tree.body = [statement for statement in tree.body if not ce_plus_renderer(statement)
-                     and not (isinstance(statement, ast.Assign) and any(
-                         isinstance(target, ast.Name) and target.id in internal_constants
-                         for target in statement.targets))]
-        for statement in tree.body:
-            if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
-                names.update(node.value for node in ast.walk(statement.value) if isinstance(node, ast.Constant))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Dict):
-                names.update(key.value for key in node.keys if isinstance(key, ast.Constant))
-            elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store) and isinstance(node.slice, ast.Constant):
-                names.add(node.slice.value)
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "dict":
-                names.update(keyword.arg for keyword in node.keywords if keyword.arg)
-    return {
-        redaction._norm(name) for name in names
-        if isinstance(name, str) and redaction._D5_STRUCTURAL_KEY_RE.match(name)
-        and len(redaction._norm(name)) >= redaction._D5_MIN_KEY_CHARS
-        and not re.fullmatch(r"(?=[a-f]*[0-9])[0-9a-f]{8,}", redaction._norm(name))
-    }
-
-
-def test_every_product_field_name_is_exempt_from_whole_key_masking() -> None:
+def test_every_product_field_name_is_exempt_from_whole_key_masking(capsys: pytest.CaptureFixture[str]) -> None:
+    generator = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "generate-field-names.py"))
+    assert generator["main"](["--check"]) == 0, capsys.readouterr().out
     exempt = redaction._D5_FIELD_NAMES
     assert all(redaction._norm(name) == name for name in exempt)
     assert "partnerlistunreadable" not in exempt  # An error value does not protect a matching tenant key.
     assert "newer" not in exempt  # A Gmail search operator does not protect a matching tenant key.
-    # These Google fields are structural within their own records. Elsewhere they can be people (``parameters`` is also
-    # a Google Reports name, so the breach catalogue's key of that name stays maskable).
-    # ``pointers`` is the per-field count in the MCP paging marker (``mcp_text``); a generic English word, so a tenant key
-    # of that spelling stays maskable.
-    # ``malformed`` is a federation-read status value (breach W2-4); a generic word, so a tenant key of that spelling
-    # stays maskable.
-    # ``mismatch`` is a pack integrity status value (``mcp_server``), and as generic a word.
-    # ``confidential`` and ``general`` are the Power Platform names of two connector groups, ``mitigated`` a service issue
-    # status, ``always`` a key of the shipped answer frames and ``progress`` a key of the collectors' run context: none is
-    # a field of an output, and a tenant group can have such a name.
-    missing = sorted(_product_field_names() - exempt - {"asof", "region", "securityupdate", "inherited", "selectors", "parameters",
-                                                        "pointers", "malformed", "mismatch", "confidential", "general",
-                                                        "mitigated", "always", "progress"})
-    assert not missing, "regenerate _D5_FIELD_NAMES in src/azure_tenant_audit/output_redaction.py; missing: " + " ".join(missing)
+    assert exempt.isdisjoint(generator["MASKABLE"])
+    assert generator["KEPT"].isdisjoint(generator["scanned_field_names"]())  # a name the scan finds needs no line there
 
 
 @pytest.mark.parametrize("field", ["alias", "domainAliases", "domainAliasName", "query_name"])

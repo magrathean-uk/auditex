@@ -380,7 +380,8 @@ def test_release_check_runs_every_step_the_runbook_names() -> None:
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nrelease-check:\n", 1)[1].split("\n\n", 1)[0]
     assert re.findall(r"^\t\$\(MAKE\) (\S+)$", recipe, flags=re.M) == [
         "lint", "test", "acceptance", "contract-smoke", "release-archive", "repro-check"]
-    for command in ("generate-rule-packs.py --check", "generate-report-tokens.py --check", "oss-taint-scan.sh", "gitleaks"):
+    for command in ("generate-rule-packs.py --check", "generate-report-tokens.py --check", "generate-field-names.py --check",
+                    "oss-taint-scan.sh", "gitleaks"):
         assert command in recipe, command
 
 
