@@ -124,17 +124,21 @@ def test_recent_evidence_sits_inside_the_window_and_clean_has_none(tmp_path: Pat
 
 
 def _check_replay(out: Path, run: Path) -> None:
-    """The replayed bundle is valid, every planted rule fired, no trapped rule did, and the breach block agrees."""
+    """The replayed bundle is valid, every planted rule fired, no trapped rule did beyond the severity its label
+    expects, and the breach block agrees."""
     labels = _read(out / "t00000" / "labels.json")
     assert _read(run / "validation.json")["valid"] is True
     findings_path = run / "findings" / "findings.json"
-    raised = {row["rule_id"] for row in _read(findings_path)} if findings_path.exists() else set()
+    findings = _read(findings_path) if findings_path.exists() else []
+    raised = {row["rule_id"] for row in findings}
     sweep = {row["id"]: row for row in _read(run / "reports" / "report-pack.json")["breach_sweep"]["signals"]}
     for plant in labels["plants"]:
         assert set(plant["rule_ids"]) <= raised, plant
         assert sweep[plant["signal"]]["status"] == "found", plant
+    kept = {trap["signal"] for trap in labels["traps"] if trap.get("expected_severity")}
     for trap in labels["traps"]:
-        assert not set(trap["rule_ids"]) & raised, trap
+        severities = {row["severity"] for row in findings if row["rule_id"] in trap["rule_ids"]}
+        assert severities == ({trap["expected_severity"]} if "expected_severity" in trap else set()), trap
     for gap in labels["gaps"]:
         row = sweep[gap["signal"]]
         assert (row["status"], str(row["reason"]).startswith(gap["reason"])) == (gap["status"], True), (gap, row)
@@ -142,7 +146,8 @@ def _check_replay(out: Path, run: Path) -> None:
         # A signal with a part no wave 1 rule checks (Apps Script on the Google OAuth signal) reads partial, never clear.
         unchecked = {s["id"]: (s.get("parameters") or {}).get("not_assessed_reasons") for s in breach.catalogue()}
         for row in (row for row in sweep.values() if row["wave"] == 1 or row["id"] == "m365.partner_relationship"):
-            expected = ("partial", unchecked[row["id"]][0]) if unchecked.get(row["id"]) else ("clear", None)
+            expected = ("partial", unchecked[row["id"]][0]) if unchecked.get(row["id"]) else (
+                ("found", None) if row["id"] in kept else ("clear", None))
             assert (row["status"], row["reason"]) == expected, row
 
 
@@ -180,6 +185,9 @@ def test_the_audit_section_is_the_collectors_shape_with_allowlisted_rows(tmp_pat
         ("Set domain authentication", "ok"), ("Set federation settings on domain", "ok"), ("Add partner to company", "ok"),
         ("Update conditional access policy", "ok"), ("Consent to application", "ok"),
         ("Update application", "ok"), ("Update service principal", "ok"),
+        ("Update application - Certificates and secrets management", "ok"),
+        ("Update application \u2013 Certificates and secrets management ", "ok"),
+        ("Add service principal credentials", "ok"),
         ("Add a partner to cross-tenant access setting", "ok"),
     ]
     for row in section["value"]:

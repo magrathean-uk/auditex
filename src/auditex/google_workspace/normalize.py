@@ -533,6 +533,9 @@ def _scuba_read_records(
                           "retention_days": REPORTS_RETENTION_DAYS}
                 if complete:
                     complete, incomplete_reason = False, f"retention_limited:{REPORTS_RETENTION_DAYS}"
+        failed_events = [name for name, item in streams.items() if item["status"] == "failed"]
+        if len(failed_events) == len(BREACH_ADMIN_EVENTS):
+            incomplete_reason = "activity_read_failed"
         if malformed:
             complete, removal_complete, incomplete_reason = False, False, "malformed_section"
         for activity in rows:
@@ -577,7 +580,9 @@ def _scuba_read_records(
                 "google_sso_assignment", source, str(len(records) + 1), target_org_unit=row.get("targetOrgUnit"),
                 target_group=row.get("targetGroup"), sso_mode=row["ssoMode"],
             ))
-    extra = {"removal_stream_complete": removal_complete} if collector == "google_breach_events" else {}
+    extra = {}
+    if collector == "google_breach_events":
+        extra = {"removal_stream_complete": removal_complete, "failed_events": failed_events}
     if collector == "google_breach_events" and incomplete_reason:
         extra["incomplete_reason"] = incomplete_reason
     records.append(_record(f"{collector}_read_state", source, "read_state",

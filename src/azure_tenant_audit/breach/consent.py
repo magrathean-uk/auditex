@@ -1,9 +1,10 @@
 """Breach sweep rules for OAuth consent (signal ``m365.consent_grant``).
 
-Reads ``application_consents`` (delegated grants only) and the client's ``service_principals`` record
-(``verified_publisher_state``, ``app_owner_organization_id``), judged per high-risk grant. Nothing is raised for a
-grant whose client, publisher state or owner tenant was not read, or when this tenant's own id cannot be told: each
-such grant is a coverage gap (:func:`gaps`), never clear.
+Reads ``application_consents`` (delegated grants and application permissions) and the client's ``service_principals``
+record (``verified_publisher_state``, ``app_owner_organization_id``), judged per high-risk grant. Nothing is raised for
+a grant whose client, publisher state or owner tenant was not read, whose application permission is not one the shipped
+classification knows, or when this tenant's own id cannot be told: each such grant is a coverage gap (:func:`gaps`),
+never clear.
 
 Recent consents use the bounded directory audit read and its minimised grant scopes.
 """
@@ -24,6 +25,9 @@ SIGNAL_ID = "m365.consent_grant"
 RULE_ID = "breach.unverified_app_high_scope_consent"
 RECENT_RULE_ID = "breach.consent_granted_recent"
 RISKY_PERMISSIONS_PATH = "configs/risky-delegated-permissions.json"
+RISKY_APP_PERMISSIONS_PATH = "configs/risky-application-permissions.json"
+# An assignment with this id grants access to the resource itself and none of its permissions.
+DEFAULT_ACCESS_ROLE_ID = "00000000-0000-0000-0000-000000000000"
 EXTRA_HIGH_SCOPES = frozenset({"Mail.Send", "full_access_as_user", "EWS.AccessAsUser.All"})
 HIGH_RISK_LEVELS = frozenset({"High", "Critical"})
 
@@ -44,6 +48,29 @@ def high_scopes() -> frozenset[str]:
 @lru_cache(maxsize=1)
 def _folded_high_scopes() -> frozenset[str]:
     return frozenset(name.casefold() for name in high_scopes())
+
+
+@lru_cache(maxsize=1)
+def _application_permissions() -> tuple[dict[str, str], dict[str, bool]]:
+    """The shipped classification: permission id to name, and case-folded name to whether any resource rates it High
+    or Critical."""
+    payload = json.loads(resolve_resource_path(RISKY_APP_PERMISSIONS_PATH).read_text(encoding="utf-8"))
+    names: dict[str, str] = {}
+    high: dict[str, bool] = {}
+    for resource in payload["permissions"].values():
+        for permission_id, permission in resource["Application"].items():
+            name = str(permission["Name"])
+            names[permission_id.lower()] = name
+            high[name.casefold()] = high.get(name.casefold(), False) or permission["RiskLevel"] in HIGH_RISK_LEVELS
+    return names, high
+
+
+def app_role_name(assignment: dict[str, Any]) -> str | None:
+    """The permission an app role assignment grants. Graph returns the role's id only, so the name is looked up."""
+    value = assignment.get("app_role_value")
+    if isinstance(value, str) and value:
+        return value
+    return _application_permissions()[0].get(str(assignment.get("app_role_id") or "").lower())
 
 
 def _records(snapshot: dict[str, Any], section: str) -> list[dict[str, Any]]:
@@ -87,10 +114,38 @@ def _delegated_grants(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     return [row for row in _records(snapshot, "application_consents") if row.get("source_name") in (None, "oauth2PermissionGrants")]
 
 
-def _judge(snapshot: dict[str, Any]) -> tuple[list[tuple[dict[str, Any], dict[str, Any], str, list[str]]], list[str]]:
-    """Each risky delegated grant judged on its own client: (hits, ids of grants that could not be judged).
+def _app_role_grants(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        row for row in _records(snapshot, "application_consents")
+        if row.get("source_name") == "servicePrincipalAppRoleAssignments"
+        and str(row.get("principal_type") or "ServicePrincipal").lower() == "serviceprincipal"
+        and str(row.get("app_role_id") or "").lower() != DEFAULT_ACCESS_ROLE_ID
+    ]
 
-    A hit is (grant, client, owner tenant, high-risk scopes). A grant with a high-risk scope cannot be judged when its
+
+def _risky_grants(snapshot: dict[str, Any]) -> list[tuple[dict[str, Any], str, list[str] | None]]:
+    """(grant, client principal id, high-risk permissions) for each grant that needs judging. The permissions are None
+    for an application permission the classification does not know."""
+    risky = _folded_high_scopes()
+    grants: list[tuple[dict[str, Any], str, list[str] | None]] = []
+    for grant in _delegated_grants(snapshot):
+        scope = grant.get("scope")
+        scopes = sorted({token for token in scope.split() if token.casefold() in risky}) if isinstance(scope, str) else []
+        if scopes:
+            grants.append((grant, str(grant.get("service_principal_id") or ""), scopes))
+    high = _application_permissions()[1]
+    for grant in _app_role_grants(snapshot):
+        name = app_role_name(grant)
+        rated = high.get(name.casefold()) if name else None
+        if rated is not False:
+            grants.append((grant, str(grant.get("principal_id") or ""), [name] if name and rated else None))
+    return grants
+
+
+def _judge(snapshot: dict[str, Any]) -> tuple[list[tuple[dict[str, Any], dict[str, Any], str, list[str]]], list[str]]:
+    """Each risky grant judged on its own client: (hits, why the grants that could not be judged were not).
+
+    A hit is (grant, client, owner tenant, high-risk permissions). A grant with a high-risk scope cannot be judged when its
     client principal was not read, or when the publisher state or owner tenant the verdict needs is unknown: a
     verified publisher or a trusted owner (this tenant, Microsoft) clears a grant on its own, an unverified one needs
     a known third-party owner. Every grant cannot be judged while this tenant's own id is unknown.
@@ -99,24 +154,20 @@ def _judge(snapshot: dict[str, Any]) -> tuple[list[tuple[dict[str, Any], dict[st
     own = _own_tenants(snapshot, owners)
     trusted = own | _microsoft_tenants()
     clients = {str(record["id"]): record for record in _records(snapshot, "service_principals") if record.get("id")}
-    risky = _folded_high_scopes()
     hits: list[tuple[dict[str, Any], dict[str, Any], str, list[str]]] = []
     unknown: list[str] = []
-    for grant in _delegated_grants(snapshot):
-        scope = grant.get("scope")
-        scopes = sorted({token for token in scope.split() if token.casefold() in risky}) if isinstance(scope, str) else []
-        if not scopes:
-            continue
-        client_id = str(grant.get("service_principal_id") or "")
+    for grant, client_id, scopes in _risky_grants(snapshot):
         client = clients.get(client_id)
         owner = owners.get(client_id)
         state = client.get("verified_publisher_state") if client is not None else None
         if client is None or not own:
-            unknown.append(str(grant.get("id")))
+            unknown.append("client_state_unknown")
         elif state == "verified" or (owner is not None and owner in trusted):
             continue
         elif state != "unverified" or owner is None:
-            unknown.append(str(grant.get("id")))
+            unknown.append("client_state_unknown")
+        elif scopes is None:
+            unknown.append("app_role_unresolved")
         else:
             hits.append((grant, client, owner, scopes))
     return hits, unknown
@@ -124,14 +175,13 @@ def _judge(snapshot: dict[str, Any]) -> tuple[list[tuple[dict[str, Any], dict[st
 
 def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     """Rule id to why it could not judge: this tenant's own id unknown (no registered application read, so a third
-    party cannot be told), or a high-risk grant whose client, publisher state or owner tenant was not read. Either is
-    a gap, never a clean read; the rule still raises what it could judge."""
-    grants = _delegated_grants(snapshot)
-    if grants and not _own_tenants(snapshot, _owner_tenants(snapshot)):
+    party cannot be told), a high-risk grant whose client, publisher state or owner tenant was not read, or an
+    unverified third party's application permission that the classification does not know. Each is a gap, never a clean
+    read; the rule still raises what it could judge."""
+    unknown = _judge(snapshot)[1]
+    if (unknown or _delegated_grants(snapshot)) and not _own_tenants(snapshot, _owner_tenants(snapshot)):
         return {RULE_ID: "own_tenant_unknown"}
-    if _judge(snapshot)[1]:
-        return {RULE_ID: "client_state_unknown"}
-    return {}
+    return {RULE_ID: "client_state_unknown" if "client_state_unknown" in unknown else unknown[0]} if unknown else {}
 
 
 @register_coverage
@@ -141,14 +191,18 @@ def coverage(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> tu
 
 @register
 def unverified_app_high_scope_consent(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
-    """A delegated grant of a high-risk scope to a third-party client with no verified publisher."""
+    """A high-risk delegated scope or application permission held by a third-party client with no verified publisher."""
     from .. import findings as core
 
     findings = []
     for grant, client, owner, scopes in _judge(snapshot)[0]:
-        client_id = str(grant.get("service_principal_id") or "")
+        # An app role assignment names the resource as its service principal; the holder is the client judged here.
+        client_id = str(client["id"])
+        delegated = grant.get("source_name") != "servicePrincipalAppRoleAssignments"
+        name = grant.get("service_principal_name") if delegated else grant.get("principal_display_name")
         returned = {
             "high_risk_scopes": scopes,
+            "permission_type": "delegated" if delegated else "application",
             "consent_type": grant.get("consent_type"),
             "client_app_id": client.get("app_id"),
             "client_owner_tenant_id": owner,
@@ -164,7 +218,7 @@ def unverified_app_high_scope_consent(snapshot: dict[str, Any], *, now: datetime
                     "title": "High-scope consent granted to an unverified application",
                     "status": "open",
                     "collector": "app_consent",
-                    "affected_objects": [grant.get("service_principal_name") or client.get("display_name") or client_id],
+                    "affected_objects": [name or client.get("display_name") or client_id],
                     "evidence": {"grant_id": grant.get("id"), "client_id": client_id, **returned},
                     "returned_value": returned,
                     "evidence_refs": core._normalized_evidence_refs("application_consents", grant, "app_consent"),

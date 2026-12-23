@@ -1,10 +1,10 @@
-"""The internal read contract leaves the existing projection format intact."""
+"""A failed or older read is never evidence: the eligibility table of the output contract at two projections."""
 import json
 from pathlib import Path
 
 from auditex.rule_assessment import policy_catalogue
 from auditex.scubagear_export import load_export, project_export
-from azure_tenant_audit.collection_markers import NOT_COLLECTED, EvidenceRead
+from azure_tenant_audit.collection_markers import NOT_COLLECTED
 
 
 def test_failed_sharing_read_with_a_present_value_is_not_evidence(tmp_path: Path) -> None:
@@ -18,8 +18,6 @@ def test_failed_sharing_read_with_a_present_value_is_not_evidence(tmp_path: Path
     assert projection.rule_sections["sharing_policy"] == {"collection_status": "not_collected"}
     assert projection.report["sections"]["sharing_policy"]["reason"] == "collector_error"
     assert NOT_COLLECTED == {"collection_status": "not_collected"}
-    read = EvidenceRead(state="denied", scope="sharing_policy", observed_at=None)
-    assert (read.state, read.scope, read.observed_at) == ("denied", "sharing_policy", None)
 
 
 def test_before_change_read_has_no_implied_timestamp_or_completeness(tmp_path: Path) -> None:
@@ -51,5 +49,3 @@ def test_before_change_read_has_no_implied_timestamp_or_completeness(tmp_path: P
     projection = project_gws_run(run)
     assert verdict(projection, "GWS.GMAIL.11.1v1") == ("met", "no_unit_violates")
     assert verdict(projection, "GWS.GROUPS.1.2v1") == ("not_assessed", "data_unusable_setting_value")
-    read = EvidenceRead(state="before_change", scope="gmail_auto_forwarding", observed_at=None)
-    assert (read.state, read.scope, read.observed_at) == ("before_change", "gmail_auto_forwarding", None)

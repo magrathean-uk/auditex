@@ -1659,9 +1659,23 @@
     ],
     "expected_value": "Privileged applications gain credentials only through planned rotation."
   },
+  "breach.app_credential_added": {
+    "risk_rating": "medium",
+    "description": "A secret or certificate was added inside the breach window: to an application that holds no tier-0 role, or, seen in the directory audit log, to any application or service principal whose credential has a start date outside the window or was removed again.",
+    "impact": "Whoever holds the credential can sign in as the application without a user or MFA and use every application permission it holds, which can include reading all mailboxes or files.",
+    "remediation": "Confirm with the application's owner that the credential was planned (a rotation shows another credential on the app ending close to the new start). If not, remove the credential, review the application's permissions and sign-ins, and check what else the initiator changed.",
+    "references": [
+      "https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities",
+      "MITRE ATT&CK T1098.001 Additional Cloud Credentials"
+    ],
+    "control_ids": [
+      "AUDITEX-BREACH-APP-CREDENTIAL-ADDED"
+    ],
+    "expected_value": "Applications gain credentials only through planned changes."
+  },
   "breach.unverified_app_high_scope_consent": {
     "risk_rating": "high",
-    "description": "A third-party application with no verified publisher holds a delegated grant of a high-risk scope such as Mail.Send, Mail.ReadWrite, EWS.AccessAsUser.All or full_access_as_user.",
+    "description": "A third-party application with no verified publisher holds a high-risk delegated scope or application permission such as Mail.Send, Mail.ReadWrite, EWS.AccessAsUser.All or full_access_as_app.",
     "impact": "Illicit consent grants are a common breach technique: the application keeps mailbox, file or directory access with refresh tokens even after the user changes their password or MFA is enforced.",
     "remediation": "Review the grant and the application's publisher. If it is not a known business application, revoke the grant, delete the enterprise application and review the sign-ins of the users who consented.",
     "references": [

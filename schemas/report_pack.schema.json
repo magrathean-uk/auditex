@@ -77,6 +77,7 @@
               "status": { "enum": ["found", "clear", "partial", "not_assessed"] },
               "reason": { "type": ["string", "null"] },
               "finding_count": { "type": "integer", "minimum": 0 },
+              "accepted_finding_count": { "type": "integer", "minimum": 1 },
               "finding_ids": { "type": "array", "items": { "type": "string" } },
               "supporting_finding_ids": { "type": "array", "items": { "type": "string" } },
               "context_rows": {

@@ -18,6 +18,7 @@ from .m365 import (
     add_app,
     add_domain,
     audit_event,
+    key_credential,
     message_rule,
     password_credential,
 )
@@ -31,6 +32,7 @@ from .plants_m365 import (
     consent_event,
     federated_credential,
     federation_event,
+    key_event,
 )
 
 
@@ -42,14 +44,14 @@ def _trap(t: Tenant, name: str, signal: str, rule_ids: list[str], object_ids: li
 
 
 def trap_rotation(t: Tenant) -> None:
-    """A planned secret rotation on an ordinary integration app: new secret inside the window, the old one ending close by."""
+    """A planned secret rotation on an ordinary integration app: new secret inside the window, the old one ending close
+    by. An attacker can copy that shape, so it stays a finding, at low severity."""
     start = t.recent(5, 20)
     old = password_credential(t, "primary-2025", t.old(300, 500), start + timedelta(days=t.rng.uniform(-25, 25)))
     new = password_credential(t, "primary-2026", start, t.later(300, 700))
     ref = add_app(t, "Rotation Sync", app_creds=[old, new])
     _trap(t, "rotation", "m365.app_credential",
-          ["breach.first_party_sp_credential", "breach.sp_credential_added", "breach.privileged_app_credential_added"],
-          [ref.object_id, new["key_id"]])
+          ["breach.app_credential_added"], [ref.object_id, new["key_id"]], expected_severity="low")
 
 
 def trap_internal_forward(t: Tenant) -> None:
@@ -130,11 +132,11 @@ def trap_old_consent(t: Tenant) -> None:
 
 
 def trap_app_certificate_update(t: Tenant) -> None:
+    """An expired certificate is taken off an application: the key list changes and nothing is added."""
     ref = add_app(t, "Certificate rotation integration")
-    audit_event(t, ACTIVITY_UPDATE_APP, t.recent(), {
-        "id": ref.object_id, "modifiedProperties": [{"displayName": "KeyDescription"}],
-    }, category="ApplicationManagement")
-    _trap(t, "app_certificate_update", "m365.app_credential", ["breach.federated_credential_added"], [ref.object_id])
+    key_event(t, ACTIVITY_UPDATE_APP, ref.object_id, [key_credential(t, "CN=old", t.old(400, 600), t.old(40, 60))], [])
+    _trap(t, "app_certificate_update", "m365.app_credential",
+          ["breach.federated_credential_added", "breach.app_credential_added"], [ref.object_id])
 
 
 def trap_federated_credential_removed(t: Tenant) -> None:

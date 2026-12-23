@@ -50,7 +50,7 @@ workspace's data and third-party areas.
 
 | Source | Licence | Vendored subset |
 | --- | --- | --- |
-| ScubaGear `2446ad723b7f55031cc02c8aca244d731d468cba` | CC0 1.0 Universal | `configs/risky-delegated-permissions.json`: the resource map and delegated risky permission ids with `Name` and `RiskLevel`, from `PowerShell/ScubaGear/schemas/RiskyAppPermissions.json`; application permissions omitted. |
+| ScubaGear `2446ad723b7f55031cc02c8aca244d731d468cba` | CC0 1.0 Universal | `configs/risky-delegated-permissions.json`: the resource map and delegated risky permission ids with `Name` and `RiskLevel`, from `PowerShell/ScubaGear/schemas/RiskyAppPermissions.json`; application permissions omitted. `configs/risky-application-permissions.json`: the same resource map and the application permission ids of that file, for the breach sweep. |
 
 Oracle case builders, removed with the model layer, produced model-development
 cases whose labels are the deterministic output of CISA's ScubaGear policy engine, run offline.

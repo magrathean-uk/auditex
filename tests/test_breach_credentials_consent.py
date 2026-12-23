@@ -15,6 +15,7 @@ OWN = "11111111-0000-4000-8000-000000000001"
 OTHER = "22222222-0000-4000-8000-000000000002"
 GLOBAL_ADMIN = "62e90394-69f5-4237-9190-012177145e10"
 ROLE_MANAGEMENT_RW = "9e3f62cf-ca93-4989-b6ce-bf83c28f9fe8"
+MAIL_READ = "810c84a8-4a9e-49e6-bf7d-12d183f40d01"
 
 
 def _ago(days: float) -> str:
@@ -40,12 +41,13 @@ def _sp_cred(sp_id: str, owner: str, *, password=(), key=(), tags=(), app_id: st
 
 def test_the_rules_register_on_import_and_the_catalogue_names_them() -> None:
     names = {rule.__name__ for rule in breach._REGISTRY["m365"]}
-    assert {"first_party_sp_credential", "sp_credential_added", "privileged_app_credential_added",
+    assert {"first_party_sp_credential", "sp_credential_added", "privileged_app_credential_added", "app_credential_added",
             "unverified_app_high_scope_consent", "federated_credential_added", "consent_granted_recent"} <= names
     ids = {rule_id for signal in breach.catalogue("m365") if signal["id"] in (credentials.SIGNAL_ID, consent.SIGNAL_ID)
            for rule_id in signal["rule_ids"]}
     assert {"breach.first_party_sp_credential", "breach.sp_credential_added",
-            "breach.privileged_app_credential_added", "breach.unverified_app_high_scope_consent",
+            "breach.privileged_app_credential_added", "breach.app_credential_added",
+            "breach.unverified_app_high_scope_consent",
             "breach.federated_credential_added", "breach.consent_granted_recent"} == ids
 
 
@@ -133,6 +135,42 @@ def test_privileged_app_credential_is_high_and_a_rotation_is_medium() -> None:
 
 def test_privileged_app_credential_without_privilege_evidence_raises_nothing() -> None:
     assert _run(credentials.privileged_app_credential_added, _privileged_app_snapshot([_cred("new", 4)], with_privilege=False)) == []
+
+
+def test_a_new_credential_on_an_ordinary_application_is_medium_and_a_rotation_is_low() -> None:
+    snapshot = _privileged_app_snapshot([_cred("tier0", 4)])
+    snapshot["application_consents"]["records"].append({
+        "source_name": "servicePrincipalAppRoleAssignments", "principal_id": "sp-quiet", "app_role_id": MAIL_READ,
+    })
+    # The tier-0 application is the privileged rule's; this one raises the other.
+    found = _run(credentials.app_credential_added, snapshot)
+    assert [(f["id"], f["severity"]) for f in found] == [("breach:app_credential_added:obj-2:q", "medium")]
+    assert found[0]["returned_value"]["application_permissions"] == ["Mail.Read"]
+    assert found[0]["returned_value"]["privileged"] is False
+
+    snapshot["application_credential_objects"]["records"][1]["key_credentials"] = [_cred("old", 200, end=-10)]
+    assert [f["severity"] for f in _run(credentials.app_credential_added, snapshot)] == ["low"]
+    snapshot["application_credential_objects"]["records"][1]["password_credentials"] = [_cred("q", 90)]
+    assert _run(credentials.app_credential_added, snapshot) == []
+
+    # With no privilege evidence every new application credential is raised, and the privilege is not claimed either way.
+    unread = _run(credentials.app_credential_added, _privileged_app_snapshot([_cred("new", 4)], with_privilege=False))
+    assert [(f["severity"], f["returned_value"].get("privileged")) for f in unread] == [("medium", None)] * 2
+
+
+def test_a_credential_whose_start_date_cannot_be_judged_leaves_its_rule_partial() -> None:
+    def partials(*rows: dict[str, Any], **sections: Any) -> dict[str, str]:
+        snapshot = {"service_principal_credential_objects": _section(*rows), **sections}
+        return credentials.credential_coverage(snapshot, now=NOW, window_days=30)[1]
+
+    unusable = "credential_start_unusable"
+    for start in (None, "", "soon", _ago(-3)):
+        cred = {**_cred("k", 5), "start_date_time": start}
+        assert partials(_sp_cred("sp", OTHER, key=[cred])) == {credentials.SP_RULE_ID: unusable}
+        assert partials(_sp_cred("ms", MICROSOFT, key=[cred])) == {credentials.FIRST_PARTY_RULE_ID: unusable}
+        assert partials(**_privileged_app_snapshot([cred])) == {credentials.PRIVILEGED_APP_RULE_ID: unusable}
+        assert partials(**_privileged_app_snapshot([cred], with_privilege=False)) == {credentials.APP_RULE_ID: unusable}
+    assert partials(_sp_cred("sp", OTHER, key=[_cred("k", 5)], password=[_cred("p", 500)])) == {}
 
 
 def _consent_snapshot(*, scope="Mail.Send offline_access", verified="unverified", owner=OTHER, own_known=True) -> dict[str, Any]:
@@ -243,3 +281,40 @@ def test_a_risky_grant_whose_client_state_was_not_read_is_a_gap_never_clear() ->
     assert [f["id"] for f in _run(consent.unverified_app_high_scope_consent, mixed)] == [
         "breach:unverified_app_high_scope_consent:g1"]
     assert consent.gaps(mixed) == {consent.RULE_ID: "client_state_unknown"}
+
+
+def _role_snapshot(role: dict[str, Any], **client: Any) -> dict[str, Any]:
+    snapshot = _consent_snapshot(**client)
+    snapshot["application_consents"] = _section({
+        "id": "r1", "source_name": "servicePrincipalAppRoleAssignments", "service_principal_id": "graph",
+        "service_principal_name": "Microsoft Graph", "principal_id": "client", "principal_type": "ServicePrincipal", **role,
+    })
+    return snapshot
+
+
+def test_an_unverified_third_party_application_permission_is_judged_like_a_delegated_scope() -> None:
+    # Graph returns the role id only; the name is looked up.
+    for role, name in (({"app_role_id": MAIL_READ.upper()}, "Mail.Read"), ({"app_role_value": "Mail.ReadWrite"}, "Mail.ReadWrite"),
+                       ({"app_role_id": "dc890d15-9560-4a4c-9b7f-a736ec74ec40"}, "full_access_as_app")):
+        snapshot = _role_snapshot(role)
+        finding, = _run(consent.unverified_app_high_scope_consent, snapshot)
+        assert (finding["id"], finding["severity"]) == ("breach:unverified_app_high_scope_consent:r1", "high")
+        assert finding["affected_objects"] == ["Mail Helper"]
+        assert finding["returned_value"]["high_risk_scopes"] == [name]
+        assert finding["returned_value"]["permission_type"] == "application"
+        assert consent.gaps(snapshot) == {}
+        for trusted in ({"verified": "verified"}, {"owner": MICROSOFT}, {"owner": OWN}):
+            quiet = _role_snapshot(role, **trusted)
+            assert _run(consent.unverified_app_high_scope_consent, quiet) == [] and consent.gaps(quiet) == {}
+
+
+def test_an_application_permission_that_cannot_be_named_is_a_gap_only_on_an_unverified_third_party() -> None:
+    unknown = {"app_role_id": "00000000-0000-4000-8000-0000000000ff"}
+    assert consent.gaps(_role_snapshot(unknown)) == {consent.RULE_ID: "app_role_unresolved"}
+    assert consent.gaps(_role_snapshot(unknown, own_known=False)) == {consent.RULE_ID: "own_tenant_unknown"}
+    assert consent.gaps(_role_snapshot(unknown, verified="")) == {consent.RULE_ID: "client_state_unknown"}
+    assert consent.gaps(_role_snapshot(unknown, owner=OWN)) == {}
+    # A permission rated low, the bare default access and a user's assignment need no judging.
+    for harmless in ({"app_role_value": "MailboxSettings.Read"}, {"app_role_id": consent.DEFAULT_ACCESS_ROLE_ID},
+                     {**unknown, "principal_type": "User"}):
+        assert consent.gaps(_role_snapshot(harmless)) == {}

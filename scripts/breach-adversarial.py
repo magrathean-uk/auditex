@@ -189,11 +189,7 @@ class Round:
                 for counter in (*totals, self.by_signal[signal]):
                     counter["false_alarms"] += 1
                 self.false_alarms.append({**context, "signal": signal, "rule_ids": alarm["rule_ids"]})
-        reads = [*row["non_clear"], *(
-            {"signal": signal, "status": "absent", "reason": "signal_absent"}
-            for signal in signals if signal not in statuses
-        )]
-        for read in reads:
+        for read in row["non_clear"]:
             for counter in (*totals, self.by_signal[read["signal"]]):
                 counter["benign_non_clear"] += 1
             self.benign_non_clear.append({**context, **read})

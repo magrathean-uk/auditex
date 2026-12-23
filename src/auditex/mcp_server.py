@@ -769,7 +769,7 @@ def _sweep_count(value: Any) -> int | None:
 
 
 def _compact_breach_sweep(sweep: dict[str, Any]) -> dict[str, Any]:
-    """Each signal's id, status, reason and finding count, bounded to a few kilobytes (R2 MCP cap)."""
+    """Each signal's id, status, reason and finding counts, bounded to a few kilobytes (R2 MCP cap)."""
     rows = [row for row in sweep.get("signals") or [] if isinstance(row, dict)] if isinstance(sweep.get("signals"), list) else []
     counts = sweep.get("counts") if isinstance(sweep.get("counts"), dict) else {}
     out: dict[str, Any] = {
@@ -781,6 +781,9 @@ def _compact_breach_sweep(sweep: dict[str, Any]) -> dict[str, Any]:
                 "status": _sweep_text(row.get("status")),
                 "reason": _sweep_text(row.get("reason")),
                 "finding_count": _sweep_count(row.get("finding_count")),
+                # A clear row whose findings were waived says so.
+                **({"accepted_finding_count": accepted}
+                   if (accepted := _sweep_count(row.get("accepted_finding_count"))) else {}),
             }
             for row in rows[:_SWEEP_MAX_SIGNALS]
         ],

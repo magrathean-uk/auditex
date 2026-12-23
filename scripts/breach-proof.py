@@ -16,11 +16,16 @@ Local files only, no network. Each tenant is replayed in-process through the off
 * gaps: the labelled signal must exist in the block and read the labelled status and reason (a labelled reason matches
   the block's reason exactly or as a prefix before ``:``). A missing signal row, ``clear``, ``found`` or any other
   status, or a different reason is a gap mismatch and fails the proof; ``clear`` also counts as wrongly clear. A label
-  without status or reason still needs the row and accepts ``partial`` or ``not_assessed``.
+  without status or reason still needs the row and accepts ``partial`` or ``not_assessed``;
+* clean tenants: every assessed signal must have its row and read ``clear``, except for a part the catalogue says no
+  rule checks;
+* framework tables: a rule that a signal's limits name as not judged must not read ``pass`` in any framework table of
+  the same report pack.
 
 ``--spec`` takes a generator spec or a wrapper ``{"specs": [<spec>, ...]}`` (one spec per provider). Writes
 ``breach-proof.json`` and ``breach-proof.md`` to ``--out``. Exit 0 when every plant is found with no false alarm, no
-wrongly clear gap, no gap mismatch and no replay failure; 1 when not; 2 for a usage or spec error.
+wrongly clear gap, no gap mismatch, no clean tenant that does not read clear, no unjudged rule that passes a framework
+table and no replay failure; 1 when not; 2 for a usage or spec error.
 """
 from __future__ import annotations
 
@@ -135,14 +140,22 @@ def replay(tenant: Path, meta: dict[str, Any], runs: Path) -> tuple[Path, int]:
 
 
 def load_run(run: Path) -> dict[str, Any]:
-    """What the score needs from a run: bundle validity, every finding and the breach block's signal rows."""
+    """What the score needs from a run: bundle validity, every finding, the breach block's signal rows and the
+    frameworks each rule passes."""
     findings_path = run / "findings" / "findings.json"
     pack_path = run / "reports" / "report-pack.json"
     validation_path = run / "validation.json"
+    pack = _read(pack_path) if pack_path.is_file() else {}
+    passes: dict[str, list[str]] = {}
+    for framework, table in ((pack.get("baseline_alignment") or {}).get("frameworks") or {}).items():
+        for rule in (rule for control in table.get("controls") or [] for rule in control.get("rule_statuses") or []):
+            if rule.get("status") == "pass" and framework not in passes.setdefault(rule["rule_id"], []):
+                passes[rule["rule_id"]].append(framework)
     return {
         "valid": bool(_read(validation_path).get("valid")) if validation_path.is_file() else False,
         "findings": _read(findings_path) if findings_path.is_file() else [],
-        "block": (_read(pack_path).get("breach_sweep") if pack_path.is_file() else None) or {},
+        "block": pack.get("breach_sweep") or {},
+        "passes": passes,
     }
 
 
@@ -193,13 +206,15 @@ def gap_misses(gap: dict[str, Any], item: dict[str, Any] | None) -> list[str]:
 def score_tenant(name: str, meta: dict[str, Any], labels: dict[str, Any], run: dict[str, Any] | None, rc: int | None,
                  catalogue: dict[str, list[str]], unchecked: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """One tenant's row. ``run`` is None when the replay crashed. ``unchecked`` is each signal's catalogue
-    ``not_assessed_reasons`` (parts no rule checks): a clean tenant reading partial for one of them is expected."""
+    ``not_assessed_reasons`` (parts no rule checks): a clean tenant reading partial for one of them is expected. A
+    signal of ``catalogue`` with no row on a clean or trap tenant reads ``absent``."""
     variant = str(meta.get("variant", ""))
     kind = variant.partition(":")[0]
     row: dict[str, Any] = {
         "tenant": name, "provider": meta["provider"], "seed": meta.get("seed"), "index": meta.get("index"),
         "variant": variant, "kind": kind, "rc": rc, "valid": bool(run and run["valid"]),
         "plants": [], "false_alarms": [], "gaps": [], "non_clear": [], "trap_mismatches": [],
+        "framework_passes": [],
     }
     if run is None:
         return row
@@ -237,6 +252,12 @@ def score_tenant(name: str, meta: dict[str, Any], labels: dict[str, Any], run: d
         row["non_clear"] = [{"signal": sig, "status": item.get("status"), "reason": item.get("reason")}
                             for sig, item in sorted(statuses.items()) if item.get("status") != "clear"
                             and not (item.get("status") == "partial" and item.get("reason") in expected.get(sig, []))]
+        row["non_clear"] += [{"signal": sig, "status": "absent", "reason": "signal_absent"} for sig in sorted(catalogue)
+                             if sig.startswith(f"{meta['provider']}.") and sig not in statuses]
+    passes = run.get("passes") or {}
+    for sig, item in sorted(statuses.items()):
+        for rule_id in sorted({str(limit).partition(":")[0] for limit in item.get("limits") or []} & set(passes)):
+            row["framework_passes"].append({"signal": sig, "rule_id": rule_id, "frameworks": passes[rule_id]})
     for trap in labels.get("traps", []):
         signal = trap["signal"]
         expected_status = trap.get("status")
@@ -259,6 +280,7 @@ def summarise(rows: list[dict[str, Any]], signals: list[str]) -> dict[str, Any]:
     misses, false_alarms, wrongly_clear, replay_failures, clean_non_clear = [], [], [], [], []
     gap_mismatches: list[dict[str, Any]] = []
     trap_mismatches: list[dict[str, Any]] = []
+    framework_passes: list[dict[str, Any]] = []
     counts = Counter()
     for row in rows:
         counts[row["kind"]] += 1
@@ -278,6 +300,7 @@ def summarise(rows: list[dict[str, Any]], signals: list[str]) -> dict[str, Any]:
         for alarm in row["false_alarms"]:
             false_alarms.append({**where, **alarm})
         trap_mismatches.extend({**where, **mismatch} for mismatch in row["trap_mismatches"])
+        framework_passes.extend({**where, **item} for item in row["framework_passes"])
         if row["kind"] == "clean" and row["non_clear"]:
             clean_non_clear.append({**where, "signals": row["non_clear"]})
         for gap in row["gaps"]:
@@ -296,11 +319,12 @@ def summarise(rows: list[dict[str, Any]], signals: list[str]) -> dict[str, Any]:
         "missed": planted - found, "found_rate": round(found / planted, 4) if planted else None,
         "false_alarms": len(false_alarms), "gap_reads": gap_total, "wrongly_clear": len(wrongly_clear),
         "gap_mismatches": len(gap_mismatches),
-        "trap_mismatches": len(trap_mismatches),
+        "trap_mismatches": len(trap_mismatches), "framework_passes": len(framework_passes),
         "clean_tenants_not_clear": len(clean_non_clear), "replay_failures": len(replay_failures),
     }
     ok = bool(planted) and not totals["missed"] and not false_alarms and not wrongly_clear \
-        and not gap_mismatches and not trap_mismatches and not replay_failures
+        and not gap_mismatches and not trap_mismatches and not framework_passes and not clean_non_clear \
+        and not replay_failures
     return {
         "ok": ok, "totals": totals, "signals": dict(sorted(per_signal.items())),
         "traps": dict(sorted(traps.items())),
@@ -308,7 +332,7 @@ def summarise(rows: list[dict[str, Any]], signals: list[str]) -> dict[str, Any]:
         "problems": {
             "misses": misses[:MAX_LISTED], "false_alarms": false_alarms[:MAX_LISTED],
             "wrongly_clear": wrongly_clear[:MAX_LISTED], "gap_mismatches": gap_mismatches[:MAX_LISTED],
-            "trap_mismatches": trap_mismatches[:MAX_LISTED],
+            "trap_mismatches": trap_mismatches[:MAX_LISTED], "framework_passes": framework_passes[:MAX_LISTED],
             "replay_failures": replay_failures[:MAX_LISTED],
             "clean_non_clear": clean_non_clear[:MAX_LISTED],
         },
@@ -330,6 +354,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Trap reads that miss the labelled status: {totals['trap_mismatches']}",
         f"- Gap variants wrongly read clear: {totals['wrongly_clear']} of {totals['gap_reads']}",
         f"- Gap reads that miss the labelled signal row, status or reason: {totals['gap_mismatches']} of {totals['gap_reads']}",
+        f"- Rules not judged that pass a framework table: {totals['framework_passes']}",
         f"- Clean tenants with a signal not clear: {totals['clean_tenants_not_clear']}",
         f"- Replay failures: {totals['replay_failures']}",
         f"- Time: {timing['seconds']} s for {totals['tenants']} tenants ({timing['seconds_per_tenant']} s each)", "",
@@ -342,6 +367,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines += [f"| {sig} | " + ", ".join(f"{count} {status}" for status, count in reads.items()) + " |" for sig, reads in report["gaps"].items()]
     for title, key in (("Misses", "misses"), ("False alarms", "false_alarms"), ("Wrongly clear", "wrongly_clear"),
                        ("Gap mismatches", "gap_mismatches"), ("Trap mismatches", "trap_mismatches"),
+                       ("Unjudged rules that pass a framework table", "framework_passes"),
                        ("Replay failures", "replay_failures"), ("Clean tenants not clear", "clean_non_clear")):
         rows = report["problems"][key]
         if rows:
@@ -443,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"breach-proof: {'PASS' if report['ok'] else 'FAIL'} - found {totals['found']}/{totals['planted']}, "
           f"false alarms {totals['false_alarms']}, wrongly clear {totals['wrongly_clear']}, "
           f"gap mismatches {totals['gap_mismatches']}, trap mismatches {totals['trap_mismatches']}, "
+          f"framework passes {totals['framework_passes']}, clean tenants not clear {totals['clean_tenants_not_clear']}, "
           f"replay failures {totals['replay_failures']}, {report['timing']['seconds']} s")
     return 0 if report["ok"] else 1
 

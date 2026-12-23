@@ -405,7 +405,10 @@ def token_authorize_spread(snapshot: dict[str, Any], *, now: datetime, window_da
 def token_authorize_coverage(
     snapshot: dict[str, Any], *, now: datetime, window_days: int,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    _, gap = _token_read(snapshot, now, window_days)
+    events, gap = _token_read(snapshot, now, window_days)
+    if gap == "token_authorise_read_incomplete" and not events:
+        # An incomplete read that returned nothing usable judged nothing; one with usable events is a lower bound.
+        return {TOKEN_SPREAD_RULE: "activity_read_failed"}, {}
     if gap in ("token_authorise_read_incomplete", "token_authorise_window_short"):
         return {}, {TOKEN_SPREAD_RULE: gap}
     return ({TOKEN_SPREAD_RULE: gap} if gap else {}), {}
