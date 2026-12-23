@@ -200,6 +200,9 @@ class AdminScope:
     # Administrators whose guest status the set cannot tell (an assignment to a principal the users list did not
     # resolve, or a user without a user type): a guest-type exclusion may reach them.
     guest_unknown_principal_ids: frozenset[str] = frozenset()
+    # Principal id -> the roles in ``principal_roles`` it is only eligible for. A role-targeted policy applies once the
+    # role is active, so these never show that a policy reaches the principal.
+    eligible_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -271,6 +274,76 @@ def _strength_reference(grant: Mapping[str, Any]) -> dict[str, Any] | None:
     return reference
 
 
+# The conditions ``policy_targeting`` reads. Any other populated condition may narrow a policy in a way the verdicts
+# cannot see, so it is listed as unread and never dropped.
+_READ_LIST_CONDITIONS = frozenset(
+    {"clientAppTypes", "signInRiskLevels", "userRiskLevels", "servicePrincipalRiskLevels", "insiderRiskLevels"}
+)
+_READ_CONDITION_FIELDS: Mapping[str, frozenset[str]] = {
+    "users": frozenset(
+        {
+            "includeUsers",
+            "excludeUsers",
+            "includeGroups",
+            "excludeGroups",
+            "includeRoles",
+            "excludeRoles",
+            "includeGuestsOrExternalUsers",
+            "excludeGuestsOrExternalUsers",
+        }
+    ),
+    "applications": frozenset(
+        {
+            "includeApplications",
+            "excludeApplications",
+            "includeUserActions",
+            "includeAuthenticationContextClassReferences",
+            "applicationFilter",
+        }
+    ),
+    "platforms": frozenset({"includePlatforms", "excludePlatforms"}),
+    "locations": frozenset({"includeLocations", "excludeLocations"}),
+    "devices": frozenset({"deviceFilter"}),
+    "authenticationFlows": frozenset({"transferMethods"}),
+}
+# Read for the verdicts only: not part of the published ``targeting`` block.
+_UNPUBLISHED_TARGETING = frozenset({"application_filter_mode", "unread_conditions"})
+
+
+def _populated(value: Any) -> bool:
+    """Whether a condition carries something: not null, blank, an empty list, or an object of absent values."""
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, (list, tuple)):
+        return any(_populated(item) for item in value)
+    if isinstance(value, Mapping):
+        return any(_populated(item) for key, item in value.items() if "@odata" not in str(key))
+    return True
+
+
+def _unread_conditions(conditions: Mapping[str, Any]) -> list[str]:
+    """Names of the populated conditions the verdicts do not read, or cannot read in the shape they came in."""
+    unread: list[str] = []
+    for key, value in conditions.items():
+        if "@odata" in str(key) or not _populated(value):
+            continue
+        fields = _READ_CONDITION_FIELDS.get(key)
+        if fields is None:
+            if key not in _READ_LIST_CONDITIONS or not isinstance(value, (str, list, tuple)):
+                unread.append(str(key))
+        elif not isinstance(value, Mapping):
+            unread.append(str(key))
+        else:
+            unread.extend(
+                f"{key}.{name}"
+                for name, item in value.items()
+                if name not in fields and "@odata" not in str(name) and _populated(item)
+            )
+    return sorted(unread)
+
+
 def policy_targeting(policy: Mapping[str, Any]) -> dict[str, Any]:
     """Who, what and how a Conditional Access policy applies, with raw include and exclude values.
 
@@ -285,6 +358,7 @@ def policy_targeting(policy: Mapping[str, Any]) -> dict[str, Any]:
     flows = _mapping(conditions.get("authenticationFlows"))
     grant = _mapping(policy.get("grantControls"))
     device_filter = _mapping(devices.get("deviceFilter"))
+    application_filter = applications.get("applicationFilter")
     return {
         "state": str(policy.get("state") or ""),
         "include_users": _strings(users.get("includeUsers")),
@@ -299,6 +373,10 @@ def policy_targeting(policy: Mapping[str, Any]) -> dict[str, Any]:
         "exclude_applications": _strings(applications.get("excludeApplications")),
         "include_user_actions": _strings(applications.get("includeUserActions")),
         "include_authentication_contexts": _strings(applications.get("includeAuthenticationContextClassReferences")),
+        "application_filter_mode": (
+            str(_mapping(application_filter).get("mode") or "unknown").lower() if _populated(application_filter) else None
+        ),
+        "unread_conditions": _unread_conditions(conditions),
         "client_app_types": _strings(conditions.get("clientAppTypes")) or ["all"],
         "include_platforms": _strings(platforms.get("includePlatforms")),
         "exclude_platforms": _strings(platforms.get("excludePlatforms")),
@@ -325,6 +403,8 @@ def compact_targeting(targeting: Mapping[str, Any]) -> dict[str, Any]:
     """The targeting block without empty values, for the normalized policy record."""
     result: dict[str, Any] = {}
     for key, value in targeting.items():
+        if key in _UNPUBLISHED_TARGETING:
+            continue
         if key == "grant":
             grant = {name: item for name, item in _mapping(value).items() if item not in (None, [], {}, "")}
             if grant:
@@ -334,11 +414,39 @@ def compact_targeting(targeting: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _narrowing_reasons(targeting: Mapping[str, Any]) -> list[str]:
-    """Conditions that shrink a policy's reach: narrower includes, and exclusions of platforms, devices or apps.
+# Internal marker for a policy with a populated condition the verdicts do not read. It keeps the policy from counting
+# and makes the verdict ``unknown``. It is not a published reason code: ``basis_summary`` names the conditions.
+_CONDITIONS_UNREAD = "conditions_unread"
 
-    Excluded principals and excluded locations are not here: they are listed on the verdict as the
-    exceptions to a qualifying policy.
+
+def _published_reasons(reasons: Iterable[str]) -> list[str]:
+    return [reason for reason in reasons if reason != _CONDITIONS_UNREAD]
+
+
+def _unread_conditions_note(names: Collection[str]) -> str:
+    if not names:
+        return ""
+    return (
+        " An enabled policy that might count carries conditions that Auditex does not evaluate "
+        f"({', '.join(sorted(set(names)))})."
+    )
+
+
+def _exempt_locations_note(policies: Iterable[Mapping[str, Any]]) -> str:
+    """Names the locations that alone keep an MFA policy from counting."""
+    locations = sorted(
+        {str(item) for policy in policies if policy.get("reasons") == ["excludes_locations"] for item in policy["excluded_locations"]}
+    )
+    if not locations:
+        return ""
+    listed = ", ".join(locations[:5]) + (f" and {len(locations) - 5} more" if len(locations) > 5 else "")
+    return f" A policy that would otherwise count does not require MFA for sign-ins from its excluded locations ({listed})."
+
+
+def _narrowing_reasons(targeting: Mapping[str, Any]) -> list[str]:
+    """Conditions that shrink a policy's reach: narrower includes, and exclusions of platforms, locations, devices or apps.
+
+    Excluded principals are not here: they are listed on the verdict as the exceptions to a qualifying policy.
     """
     reasons: list[str] = []
     platforms = targeting["include_platforms"]
@@ -349,6 +457,8 @@ def _narrowing_reasons(targeting: Mapping[str, Any]) -> list[str]:
     locations = targeting["include_locations"]
     if locations and not _has_all(locations):
         reasons.append("narrowed_by_location")
+    if targeting["exclude_locations"]:
+        reasons.append("excludes_locations")
     if any(
         targeting[key]
         for key in ("sign_in_risk_levels", "user_risk_levels", "service_principal_risk_levels", "insider_risk_levels")
@@ -358,22 +468,30 @@ def _narrowing_reasons(targeting: Mapping[str, Any]) -> list[str]:
         reasons.append("narrowed_by_device_filter")
     if targeting["device_filter_mode"] == "exclude":
         reasons.append("device_filter_excludes_devices")
-    if targeting["exclude_applications"]:
+    if targeting["exclude_applications"] or targeting["application_filter_mode"] == "exclude":
         reasons.append("excludes_applications")
     if targeting["authentication_flows"]:
         reasons.append("narrowed_by_authentication_flow")
+    if targeting["unread_conditions"]:
+        reasons.append(_CONDITIONS_UNREAD)
     return reasons
+
+
+def _covers_all_cloud_apps(targeting: Mapping[str, Any]) -> bool:
+    """All cloud apps are included, with no user action, authentication context or include-mode application filter."""
+    return (
+        _has_all(targeting["include_applications"])
+        and not targeting["include_user_actions"]
+        and not targeting["include_authentication_contexts"]
+        and targeting["application_filter_mode"] in (None, "exclude")
+    )
 
 
 def _scope_reasons(targeting: Mapping[str, Any], *, client_types_cover: bool) -> list[str]:
     reasons: list[str] = []
     if not _has_all(targeting["include_users"]):
         reasons.append("not_all_users")
-    if (
-        not _has_all(targeting["include_applications"])
-        or targeting["include_user_actions"]
-        or targeting["include_authentication_contexts"]
-    ):
+    if not _covers_all_cloud_apps(targeting):
         reasons.append("not_all_cloud_apps")
     if not client_types_cover:
         reasons.append("client_app_types_not_covered")
@@ -432,8 +550,10 @@ def _phishing_resistant(targeting: Mapping[str, Any], strengths: Evidence) -> bo
     strength = grant["authentication_strength"]
     if not strength or "block" in grant["built_in_controls"]:
         return False
-    if str(grant["operator"] or "").upper() != "AND" and grant["built_in_controls"]:
-        # "Require one of": the user may pick the built-in control, so the strength is not the only way in.
+    if str(grant["operator"] or "").upper() != "AND" and (
+        grant["built_in_controls"] or grant["terms_of_use"] or grant["custom_authentication_factors"]
+    ):
+        # "Require one of": the user may pick the other control, so the strength is not the only way in.
         return False
     strength_id = str(strength.get("id") or "")
     combinations = list(strength.get("allowed_combinations") or [])
@@ -459,6 +579,8 @@ def _mfa_grant(targeting: Mapping[str, Any], strengths: Evidence) -> tuple[str, 
     if "block" in controls:
         return "not_mfa", None
     alternatives = ["mfa" if control == "mfa" else "other" for control in controls]
+    # Terms of use and custom controls are one more way to satisfy the grant, and neither is MFA.
+    alternatives.extend("other" for _ in (*grant["terms_of_use"], *grant["custom_authentication_factors"]))
     strength = grant["authentication_strength"]
     if strength:
         alternatives.append(_strength_class(strength, strengths))
@@ -551,8 +673,9 @@ def _policy_summary(
         }
     if policy_id:
         summary["key"] = f"conditional_access_policy:{policy_id}"
-    if reasons:
-        summary["reasons"] = list(reasons)
+    published = _published_reasons(reasons)
+    if published:
+        summary["reasons"] = published
     return summary
 
 
@@ -566,6 +689,7 @@ class _Directory:
 
     def __init__(self, scope: AdminScope | None, principals: Mapping[str, frozenset[str]] | None = None) -> None:
         self._roles: dict[str, frozenset[str]] = dict(principals if principals is not None else (scope.principal_roles if scope else {}))
+        self._eligible: Mapping[str, frozenset[str]] = scope.eligible_roles if scope is not None else {}
         self._holders: dict[str, set[str]] = {}
         for principal, roles in self._roles.items():
             for role in roles:
@@ -582,6 +706,10 @@ class _Directory:
 
     def roles(self, principal: str) -> frozenset[str]:
         return self._roles.get(principal, frozenset())
+
+    def active_roles(self, principal: str) -> frozenset[str]:
+        """The roles the principal holds now, without those it is only eligible for."""
+        return self.roles(principal) - self._eligible.get(principal, frozenset())
 
     def knows_principal(self, principal: str) -> bool:
         """Whether the set lists the principal as an administrator (so its roles are known)."""
@@ -866,6 +994,7 @@ def evaluate_effective_mfa(
     near_miss: list[dict[str, Any]] = []
     report_only: list[dict[str, Any]] = []
     unverified: list[dict[str, Any]] = []
+    unread_conditions: list[str] = []
     coverers: list[_Coverer] = []
     for policy in policy_rows:
         targeting = policy_targeting(policy)
@@ -882,8 +1011,9 @@ def evaluate_effective_mfa(
             reasons.append(grant_reason)
         if targeting["state"].lower() == "enabledforreportingbutnotenforced":
             report_only.append(_policy_summary(policy, targeting, lookups, ["report_only", *reasons], sanctioned))
-        elif grant_class == "unverified" and reasons == [grant_reason]:
-            # Would qualify if its authentication strength could be shown to require MFA.
+        elif reasons and set(reasons) <= _MFA_UNVERIFIED_REASONS:
+            # Would qualify if its authentication strength could be shown to require MFA, or its other conditions be read.
+            unread_conditions.extend(targeting["unread_conditions"])
             unverified.append(_policy_summary(policy, targeting, lookups, reasons, sanctioned))
         elif reasons:
             summary = _policy_summary(policy, targeting, lookups, reasons, sanctioned)
@@ -935,11 +1065,12 @@ def evaluate_effective_mfa(
         verdict = VERDICT_NOT_ENFORCED
         basis_summary = (
             "Security defaults are off and no enabled Conditional Access policy requires MFA for all users on all cloud apps."
+            + _exempt_locations_note(near_miss)
         )
     else:
         verdict = VERDICT_UNKNOWN
-        basis_summary = "The evidence does not establish whether MFA is enforced."
-        if unverified:
+        basis_summary = "The evidence does not establish whether MFA is enforced." + _unread_conditions_note(unread_conditions)
+        if any("authentication_strength_unverified" in policy.get("reasons", []) for policy in unverified):
             reasons.append("authentication_strength_unverified")
 
     record: dict[str, Any] = {
@@ -1016,6 +1147,7 @@ def evaluate_legacy_authentication_block(
     near_miss: list[dict[str, Any]] = []
     report_only: list[dict[str, Any]] = []
     split_candidates: list[tuple[dict[str, Any], set[str]]] = []
+    unread_conditions: list[str] = []
     for policy in policy_rows:
         targeting = policy_targeting(policy)
         if targeting["state"].lower() not in _ENFORCING_STATES:
@@ -1040,8 +1172,6 @@ def evaluate_legacy_authentication_block(
             for reason in reasons
         ]
         reasons.extend(_narrowing_reasons(targeting))
-        if targeting["exclude_locations"]:
-            reasons.append("excludes_locations")
         if targeting["state"].lower() == "enabledforreportingbutnotenforced":
             report_only.append(_policy_summary(policy, targeting, lookups, ["report_only", *reasons], sanctioned))
         elif reasons:
@@ -1049,6 +1179,9 @@ def evaluate_legacy_authentication_block(
             near_miss.append(summary)
             if reasons == ["legacy_client_app_types_incomplete"]:
                 split_candidates.append((summary, lowered_types & set(_LEGACY_CLIENT_APP_TYPES)))
+            elif reasons == [_CONDITIONS_UNREAD]:
+                # Would block if its other conditions could be read.
+                unread_conditions.extend(targeting["unread_conditions"])
         else:
             blocking.append(_policy_summary(policy, targeting, lookups, [], sanctioned))
 
@@ -1073,7 +1206,7 @@ def evaluate_legacy_authentication_block(
             f"but every qualifying policy excludes {_plural_principals(len(gap))} that "
             f"{'is' if len(gap) == 1 else 'are'} not an emergency access account the operator listed."
         )
-    elif not reasons and defaults_enabled is False:
+    elif not reasons and defaults_enabled is False and not unread_conditions:
         verdict = VERDICT_NOT_BLOCKED
         basis_summary = (
             "Security defaults are off and no enabled Conditional Access policy blocks the Exchange ActiveSync and "
@@ -1081,7 +1214,9 @@ def evaluate_legacy_authentication_block(
         )
     else:
         verdict = VERDICT_UNKNOWN
-        basis_summary = "The evidence does not establish whether legacy authentication is blocked."
+        basis_summary = "The evidence does not establish whether legacy authentication is blocked." + _unread_conditions_note(
+            unread_conditions
+        )
 
     split: list[dict[str, Any]] = []
     if verdict == VERDICT_NOT_BLOCKED and len(split_candidates) > 1:
@@ -1110,15 +1245,15 @@ def evaluate_legacy_authentication_block(
     }
 
 
-_ADMIN_UNVERIFIED_REASONS = frozenset({"authentication_strength_unverified", "administrator_set_unknown"})
+_MFA_UNVERIFIED_REASONS = frozenset({"authentication_strength_unverified", _CONDITIONS_UNREAD})
+_ADMIN_UNVERIFIED_REASONS = _MFA_UNVERIFIED_REASONS | {"administrator_set_unknown"}
 # An MFA policy that is only a near miss for "all users" for these reasons still requires MFA of the roles it names.
 _MFA_ROLE_POLICY_REASONS = frozenset({"not_all_users", "authentication_strength_unverified"})
 # A policy that carries only these reasons still requires MFA of the administrators it reaches: it names some of the
 # roles an administrator holds, or the set is not known well enough to say who it reaches, or its authentication
-# strength cannot be rated. Each such policy counts for the administrators it does reach (see ``_coverage``).
-_ADMIN_COVERAGE_REASONS = frozenset(
-    {"covers_only_some_administrator_roles", "administrator_set_unknown", "authentication_strength_unverified"}
-)
+# strength cannot be rated or a condition cannot be read. Each such policy counts for the administrators it does reach
+# (see ``_coverage``).
+_ADMIN_COVERAGE_REASONS = _ADMIN_UNVERIFIED_REASONS | {"covers_only_some_administrator_roles"}
 _LEGACY_GUEST_EXCLUSION = "guestsorexternalusers"
 
 
@@ -1137,9 +1272,26 @@ def _administrator_reach(targeting: Mapping[str, Any], scope: AdminScope | None)
         return None, ["not_all_administrators"]
     if scope is None or not scope.complete:
         return None, ["administrator_set_unknown"]
-    if scope.held_role_ids - include_roles:
+    if scope.held_role_ids - include_roles or _only_eligible(include_roles, scope):
         return None, ["covers_only_some_administrator_roles"]
     return "administrator_roles", []
+
+
+def _only_eligible(roles: Collection[str], scope: AdminScope) -> bool:
+    """Whether an administrator holds ``roles`` only as eligible, so a policy for them does not apply until activation."""
+    return any(
+        not (scope.principal_roles.get(principal, frozenset()) - eligible) & set(roles)
+        for principal, eligible in scope.eligible_roles.items()
+    )
+
+
+def _eligible_only_note(policies: Iterable[Mapping[str, Any]], scope: AdminScope | None) -> str:
+    """Says why a policy that names every held role still leaves an administrator out."""
+    if scope is None or not any("covers_only_some_administrator_roles" in policy.get("reasons", []) for policy in policies):
+        return ""
+    if not _only_eligible(scope.held_role_ids, scope):
+        return ""
+    return " A policy for a role does not apply to an administrator who is only eligible for it until the role is activated."
 
 
 def _admin_principals(scope: AdminScope | None) -> dict[str, frozenset[str]]:
@@ -1168,6 +1320,14 @@ class _Coverer:
     strength_unverified: bool
     phishing_resistant: bool
     full_reach: bool
+    conditions_unread: bool = False
+
+    @property
+    def unverified_reason(self) -> str | None:
+        """Why the policy only might require MFA of the administrators it reaches."""
+        if self.strength_unverified:
+            return "authentication_strength_unverified"
+        return _CONDITIONS_UNREAD if self.conditions_unread else None
 
 
 def _principal_excluded(
@@ -1193,15 +1353,30 @@ def _principal_excluded(
     return None if unsure else False
 
 
-def _reaches(targeting: Mapping[str, Any], principal: str, directory: _Directory) -> bool:
-    """Whether a policy includes ``principal``: all users, or a role the principal holds."""
+def _reaches(
+    targeting: Mapping[str, Any], principal: str, directory: _Directory, activated: frozenset[str] = frozenset()
+) -> bool:
+    """Whether a policy includes ``principal``: all users, or a role the principal holds now.
+
+    Entra applies a role-targeted policy only to an active role, so a role the principal is only eligible for does not
+    count unless the question is about the time it is ``activated``.
+    """
     if _has_all(targeting["include_users"]):
         return True
-    return bool(set(_lower(targeting["include_roles"])) & directory.roles(principal))
+    return bool(set(_lower(targeting["include_roles"])) & (directory.active_roles(principal) | activated))
+
+
+def _sanctioned_people(directory: _Directory, sanctioned: Collection[str]) -> set[str]:
+    """The emergency-access accounts the operator listed, and the members the run read of the groups they listed."""
+    return set(sanctioned).union(*(directory.members(item) for item in sanctioned))
 
 
 def _coverage(
-    coverers: Iterable[_Coverer], principal: str, directory: _Directory, sanctioned: Collection[str]
+    coverers: Iterable[_Coverer],
+    principal: str,
+    directory: _Directory,
+    sanctioned: Collection[str],
+    activated: frozenset[str] = frozenset(),
 ) -> tuple[str, list[_Coverer], list[str]]:
     """``yes`` when a verified policy requires MFA of ``principal``, ``maybe`` when one might, else ``no``.
 
@@ -1211,7 +1386,7 @@ def _coverage(
     maybe: list[_Coverer] = []
     reasons: list[str] = []
     for coverer in coverers:
-        if not _reaches(coverer.targeting, principal, directory):
+        if not _reaches(coverer.targeting, principal, directory, activated):
             continue
         excluded = _principal_excluded(coverer.targeting, principal, directory, sanctioned)
         if excluded is True:
@@ -1219,9 +1394,9 @@ def _coverage(
         if excluded is None:
             maybe.append(coverer)
             reasons.append("administrator_exclusion_unresolved")
-        elif coverer.strength_unverified:
+        elif coverer.unverified_reason:
             maybe.append(coverer)
-            reasons.append("authentication_strength_unverified")
+            reasons.append(coverer.unverified_reason)
         else:
             return "yes", [coverer], []
     return ("maybe" if maybe else "no"), maybe, reasons
@@ -1247,9 +1422,9 @@ def _role_coverage(
         if others or targeting["exclude_guests_or_external_users"]:
             maybe.append(coverer)
             reasons.append("administrator_exclusion_unresolved")
-        elif coverer.strength_unverified:
+        elif coverer.unverified_reason:
             maybe.append(coverer)
-            reasons.append("authentication_strength_unverified")
+            reasons.append(coverer.unverified_reason)
         else:
             return "yes", [coverer], []
     return ("maybe" if maybe else "no"), maybe, reasons
@@ -1269,12 +1444,16 @@ def _exclusion_coverage(
     One outcome per administrator the row reaches (``yes``, ``maybe`` or ``no``, see ``_coverage``). A role is also
     judged as a whole when the administrator set is not complete or nobody is known to hold it: the set may be missing
     a holder (a PIM-eligible user, say), and a policy that includes the role but excludes a user cannot be shown to
-    reach him. ``None`` when the row is not an administrator role or user.
+    reach him. The exclusion of a role applies while the role is active, so its holders are judged with it active. The
+    operator's emergency-access accounts are left out: they are excluded on purpose. ``None`` when the row is not an
+    administrator role or user.
     """
     row_id = str(row["id"]).lower()
     if row["type"] == "role":
-        holders = sorted(directory.holders(row_id))
-        outcomes = [_coverage(coverers, principal, directory, sanctioned) for principal in holders]
+        holders = sorted(directory.holders(row_id) - _sanctioned_people(directory, sanctioned))
+        outcomes = [
+            _coverage(coverers, principal, directory, sanctioned, frozenset({row_id})) for principal in holders
+        ]
         if not known or not holders or not (administrators_only or directory.knows_every_holder(row_id)):
             # For an all-users verdict a non-privileged role (Global Reader) is held by people the set does not
             # list, so the role is judged as a whole, not only through the administrators who also hold it.
@@ -1341,8 +1520,17 @@ def _administrator_outcome(
     if not qualifying:
         if not (known and principals and coverers):
             return None, [], [], []
-        outcomes = [_coverage(coverers, principal, directory, sanctioned_ids) for principal in sorted(principals)]
-        if any(state == "no" for state, _, _ in outcomes):
+        # The operator's emergency-access accounts are excluded on purpose. A role only they hold is judged as a whole.
+        people = _sanctioned_people(directory, sanctioned_ids)
+        outcomes = [
+            _coverage(coverers, principal, directory, sanctioned_ids) for principal in sorted(principals) if principal not in people
+        ]
+        outcomes.extend(
+            _role_coverage(role, coverers, sanctioned_ids)
+            for role in sorted(scope.held_role_ids if scope is not None else ())
+            if directory.holders(role) and not directory.holders(role) - people
+        )
+        if not outcomes or any(state == "no" for state, _, _ in outcomes):
             return None, [], [], []
         used = [coverer for _, items, _ in outcomes for coverer in items]
         if all(state == "yes" for state, _, _ in outcomes):
@@ -1377,8 +1565,9 @@ def _administrator_outcome(
         else:
             continue
         outcomes = _exclusion_coverage(row, coverers, directory, known=known, sanctioned=sanctioned_ids) or []
-        if row["type"] == "role" and not known and not directory.holders(row_id):
-            # Nobody known holds the role, but the set is not complete: a holder may be missing from it.
+        if row["type"] == "role" and not known and not directory.holders(row_id) - _sanctioned_people(directory, sanctioned_ids):
+            # Nobody known holds the role, other than an emergency-access account, but the set is not complete: a holder
+            # may be missing from it.
             state, items, why = outcomes[0]
             if state == "yes":
                 used.extend(items)
@@ -1420,7 +1609,7 @@ def _role_catalog(coverers: Iterable[_Coverer], roles: Mapping[str, str]) -> tup
             if role_id in set(_lower(targeting["exclude_roles"])):
                 why = "excluded"
                 continue
-            if coverer.strength_unverified:
+            if coverer.unverified_reason:
                 state = "maybe"
                 continue
             state = "yes"
@@ -1468,6 +1657,7 @@ def evaluate_administrator_mfa(
     near_miss: list[dict[str, Any]] = []
     report_only: list[dict[str, Any]] = []
     unverified: list[dict[str, Any]] = []
+    unread_conditions: list[str] = []
     coverers: list[_Coverer] = []
     for policy in policy_rows:
         targeting = policy_targeting(policy)
@@ -1477,11 +1667,7 @@ def evaluate_administrator_mfa(
         if grant_class == "not_mfa":
             continue
         reach, reasons = _administrator_reach(targeting, admin_scope)
-        if (
-            not _has_all(targeting["include_applications"])
-            or targeting["include_user_actions"]
-            or targeting["include_authentication_contexts"]
-        ):
+        if not _covers_all_cloud_apps(targeting):
             reasons.append("not_all_cloud_apps")
         if not _client_types_cover(targeting["client_app_types"], _MODERN_CLIENT_APP_TYPES):
             reasons.append("client_app_types_not_covered")
@@ -1503,6 +1689,7 @@ def evaluate_administrator_mfa(
             summary["phishing_resistant"] = _phishing_resistant(targeting, authentication_strengths)
             qualifying.append(summary)
         if set(reasons) <= _ADMIN_COVERAGE_REASONS:
+            unread_conditions.extend(targeting["unread_conditions"])
             coverers.append(
                 _Coverer(
                     targeting=targeting,
@@ -1510,6 +1697,7 @@ def evaluate_administrator_mfa(
                     strength_unverified="authentication_strength_unverified" in reasons,
                     phishing_resistant=_phishing_resistant(targeting, authentication_strengths),
                     full_reach=not reasons,
+                    conditions_unread=_CONDITIONS_UNREAD in reasons,
                 )
             )
 
@@ -1560,10 +1748,15 @@ def evaluate_administrator_mfa(
         basis_summary = (
             "Security defaults are off and no enabled Conditional Access policy requires MFA of all users, or of every "
             "administrator role, on all cloud apps."
+            + _exempt_locations_note(near_miss)
+            + _eligible_only_note(near_miss, admin_scope)
         )
     else:
         verdict = VERDICT_UNKNOWN
-        basis_summary = "The evidence does not establish whether MFA is enforced for administrators."
+        basis_summary = (
+            "The evidence does not establish whether MFA is enforced for administrators."
+            + _unread_conditions_note(unread_conditions)
+        )
         reasons.extend(
             reason for policy in unverified for reason in policy.get("reasons", []) if reason in _ADMIN_UNVERIFIED_REASONS
         )
@@ -1588,7 +1781,7 @@ def evaluate_administrator_mfa(
         "verdict": verdict,
         "basis": basis,
         "basis_summary": basis_summary,
-        "reasons": sorted(set(reasons)),
+        "reasons": sorted(set(_published_reasons(reasons))),
         "evaluated_scope": _ADMIN_MFA_SCOPE,
         "limitations": [] if verdict == VERDICT_ENFORCED else [_PER_USER_MFA_LIMITATION],
         "administrator_set": (

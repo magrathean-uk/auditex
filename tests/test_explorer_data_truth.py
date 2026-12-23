@@ -400,9 +400,10 @@ def _collector(name: str, status: str) -> dict[str, str]:
 
 def test_route_evaluation_distinguishes_unevaluated_partial_and_evaluated_empty() -> None:
     graph = {"node_count": 10, "edge_count": 9}
-    full = [_collector(n, "verified") for n in ("identity", "app_consent", "app_credentials", "auth_methods")]
-    skipped = [*full[:3], _collector("auth_methods", "not_selected")]
-    partial = [*full[:3], _collector("auth_methods", "not_verified")]
+    names = ("identity", "app_consent", "app_credentials", "directory_relationships", "identity_governance", "auth_methods")
+    full = [_collector(n, "verified") for n in names]
+    skipped = [*full[:-1], _collector("auth_methods", "not_selected")]
+    partial = [*full[:-1], _collector("auth_methods", "not_verified")]
 
     assert _route_evaluation([], skipped, graph)["state"] == "not_evaluated"
     assert _route_evaluation([], full, {})["state"] == "not_evaluated", "an empty graph evaluated nothing"

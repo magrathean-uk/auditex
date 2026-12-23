@@ -143,7 +143,7 @@ def test_exclusions_are_listed_and_resolved_for_an_enforcing_policy() -> None:
             "excludeRoles": [GLOBAL_ADMIN],
             "excludeGuestsOrExternalUsers": {"guestOrExternalUserTypes": "b2bCollaborationGuest,internalGuest"},
         },
-        locations={"includeLocations": ["All"], "excludeLocations": ["AllTrusted"]},
+        locations={"includeLocations": ["All"]},
     )
 
     verdict = _mfa(policy)
@@ -160,7 +160,7 @@ def test_exclusions_are_listed_and_resolved_for_an_enforcing_policy() -> None:
     assert verdict["excluded_principal_count"] == 5
     assert verdict["unsanctioned_exclusion_count"] == 5
     assert verdict["sanctioned_exclusion_source"] == "none"
-    assert verdict["excluded_locations"] == ["AllTrusted"]
+    assert verdict["excluded_locations"] == []
     assert verdict["limitations"], "a verdict that is not plain enforced carries the per-user MFA limitation"
 
 

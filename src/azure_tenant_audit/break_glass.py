@@ -37,6 +37,16 @@ from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from .effective_admins import (
+    EVIDENCE_NOT_APPLICABLE,
+    SOURCE_GROUP_FANOUT,
+    SOURCE_NOT_NEEDED,
+    SOURCE_ROLE_ASSIGNMENTS,
+    SOURCE_ROLE_DEFINITIONS,
+    SUMMARY_KIND,
+)
+from .identity_controls import EVIDENCE_COLLECTED
+
 ENV_VAR = "AUDITEX_BREAK_GLASS_ACCOUNTS"
 SECTION = "break_glass_assessment"
 KIND = "break_glass_assessment"
@@ -119,6 +129,22 @@ def configured_accounts(explicit: Sequence[str] | None = None) -> list[str]:
     return parse_accounts(os.environ.get(ENV_VAR))
 
 
+# The reads that say which roles an account holds now. PIM eligibility is not among them: a role-targeted policy applies
+# to an active role only, and the role assignment list holds every active one.
+_ACTIVE_ROLE_SOURCES = frozenset({SOURCE_ROLE_DEFINITIONS, SOURCE_ROLE_ASSIGNMENTS, SOURCE_GROUP_FANOUT})
+
+
+def _active_roles_incomplete(admin_rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the administrator set's own summary says a read of the active roles was refused, cut or not made."""
+    return any(
+        source.get("source") in _ACTIVE_ROLE_SOURCES
+        and source.get("state") not in {EVIDENCE_COLLECTED, EVIDENCE_NOT_APPLICABLE, SOURCE_NOT_NEEDED}
+        for row in admin_rows
+        if row.get("kind") == SUMMARY_KIND
+        for source in row.get("sources") or []
+    )
+
+
 def _lower(values: Iterable[Any]) -> list[str]:
     return [str(value).lower() for value in values if value not in (None, "")]
 
@@ -162,7 +188,8 @@ class BreakGlassAccounts:
         # The same, active assignments only: a role exclusion leaves out its active holders, and an account that is
         # only eligible for the role signs in without it.
         self.active_roles_held = {key: set(value) for key, value in (active_roles_held or {}).items()}
-        # True when an account is a group or an object the run did not collect: its roles cannot be listed.
+        # True when an account is a group or an object the run did not collect, or the role reads are incomplete: its
+        # roles cannot be listed.
         self.roles_unknown = roles_unknown
         self.global_admin_role_ids = global_admin_role_ids or set()
         # Lower-case group ID -> lower-case ids of the members the run read.
@@ -225,7 +252,7 @@ def resolve_accounts(
     not in the collected users or groups is still matched against the policies' exclusions as given, and listed
     as unverified. An entry that matches nothing, or a display name more than one account carries, is unresolved.
 
-    ``admin_rows`` (the effective administrator set's rows) and ``role_assignments`` give the roles each
+    ``admin_rows`` (the effective administrator set's rows, its summary included) and ``role_assignments`` give the roles each
     user holds, so a role-targeted policy is judged only when it can reach an account. ``membership_edges``
     (members of role-assignable groups) let a group the policy excludes cover the accounts in it.
     ``read_member_groups`` names the groups whose member read succeeded, empty or not (by default the groups with
@@ -251,6 +278,7 @@ def resolve_accounts(
     # A role definition with no id cannot be matched to an assignment, and it might be Global Administrator: it is
     # skipped and the roles of every account read as unknown (never as a clean, complete list).
     role_definitions_malformed = any(not role.get("id") for role in role_definitions)
+    roles_incomplete = role_definitions_malformed or _active_roles_incomplete(admin_rows)
     global_admin_role_ids = {
         str(role["id"]).lower()
         for role in role_definitions
@@ -340,7 +368,7 @@ def resolve_accounts(
                 unresolved.append(entry)
                 unresolved_detail.append({"entry": entry, "reason": "not_found"})
         held, unknown = role_view(label_of)
-        unknown = unknown or role_definitions_malformed
+        unknown = unknown or roles_incomplete
         return BreakGlassAccounts(
             source=SOURCE_OPERATOR,
             state=STATE_ASSESSED if label_of else STATE_UNRESOLVED,
@@ -376,7 +404,7 @@ def resolve_accounts(
             user = user_by_key.get(identifier)
             label_of.setdefault(identifier, str((user or {}).get("userPrincipalName") or principal))
     held, unknown = role_view(label_of)
-    unknown = unknown or role_definitions_malformed
+    unknown = unknown or roles_incomplete
     return BreakGlassAccounts(
         source=SOURCE_INFERRED if label_of else SOURCE_NONE,
         state=STATE_ASSESSED if label_of else STATE_NO_ACCOUNTS,
@@ -414,7 +442,8 @@ def applies_to_accounts(targeting: Mapping[str, Any], accounts: BreakGlassAccoun
 
     ``all_users`` and ``administrator_roles`` are certain reaches (the latter only when the policy includes
     a role one of the accounts holds); ``administrator_roles_unverified`` is a role-targeted policy when the
-    roles of the accounts cannot be listed (a group, or an object the run did not collect); ``names_account``
+    roles of the accounts cannot be listed (a group, an object the run did not collect, or a role read that was refused
+    or cut); ``names_account``
     is a policy whose include list names an account or group directly. A policy aimed at other groups or
     users, or at roles none of the accounts holds, is not judged: the membership of a group the run did not
     read cannot be assumed.
