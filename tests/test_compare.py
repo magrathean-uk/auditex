@@ -492,6 +492,49 @@ def test_a_breach_finding_is_dated_by_the_time_its_rule_judged(rule_id: str, old
     assert _breach_window_gap({"rule_id": rule_id, **recent}, later, {}) is None
 
 
+def _credential_finding(started: str) -> tuple[dict, dict]:
+    credential = {"key_id": "k1", "start_date_time": started}
+    return credential, {
+        "id": "breach:sp_credential_added:sp1:k1", "rule_id": "breach.sp_credential_added", "severity": "high",
+        "collector": "app_credentials", "returned_value": credential, "evidence": {"object_id": "sp1", **credential},
+    }
+
+
+def test_a_resumed_run_is_judged_and_ordered_by_its_last_session(tmp_path: Path) -> None:
+    """``created_utc`` stays the first session's date, but the rules were judged, and the reads ended, on the resume."""
+    from auditex.compare import compare_runs, render_compare_markdown
+
+    credential, finding = _credential_finding("2026-10-28T00:00:00Z")
+    window = {"rule_parameters": {"breach_window_days": 30}}
+    sections = {"service_principal_credential_objects": [{"id": "sp1", "password_credentials": [credential]}]}
+    before = _finding_run(tmp_path, "before", "2026-11-01T00:00:00Z", [finding], **window)
+    resumed = _finding_run(tmp_path, "resumed", "2026-11-10T00:00:00Z", [], sections=sections,
+                           resumed_utc="2026-12-23T00:00:00Z", **window)
+    assert _reasons(_delta(before, resumed), "not_reassessed") == {finding["id"]: "breach_window_moved"}
+
+    december = _finding_run(tmp_path, "december", "2026-12-01T00:00:00Z", [], **window)
+    result = compare_runs([str(resumed), str(december)])
+    assert [run["run_id"] for run in result["runs"]] == ["december", "resumed"]
+    assert "2026-11-10T00:00:00Z, resumed 2026-12-23T00:00:00Z" in render_compare_markdown(result)
+
+
+@pytest.mark.parametrize(("baseline", "resolved"), [
+    ({"created_utc": "2026-11-05T00:00:00Z"}, True),
+    ({"created_utc": "2026-12-01T00:00:00Z"}, False),
+    ({"created_utc": "2026-11-05T00:00:00Z", "resumed_utc": "2026-12-01T00:00:00Z"}, False),
+])
+def test_a_resumed_run_that_spans_the_baseline_resolves_nothing(tmp_path: Path, baseline: dict, resolved: bool) -> None:
+    """What the resumed run carried from 10 November cannot show that a finding of 1 December is gone."""
+    finding = {"id": "f1", "rule_id": "teams.example_rule", "severity": "high", "collector": "teams_policy"}
+    before = _finding_run(tmp_path, "before", findings=[finding], **baseline)
+    after = _finding_run(tmp_path, "after", "2026-11-10T00:00:00Z", [], resumed_utc="2026-12-23T00:00:00Z")
+
+    delta = _delta(before, after)
+
+    assert [row["id"] for row in delta["resolved"]] == (["f1"] if resolved else [])
+    assert _reasons(delta, "not_reassessed") == ({} if resolved else {"f1": "run_evidence_overlaps"})
+
+
 def test_a_failed_breach_audit_read_leaves_consent_and_partner_findings_open(tmp_path: Path) -> None:
     window = {"rule_parameters": {"breach_window_days": 30}}
     findings = [

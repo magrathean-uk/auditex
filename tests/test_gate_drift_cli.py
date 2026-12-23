@@ -427,6 +427,24 @@ def test_gate_drift_blocks_swapped_runs_one_run_twice_and_an_undated_run(baselin
     assert _drift(baseline, current)[1]["code"] == "run_order_invalid"
 
 
+def test_gate_drift_orders_a_resumed_run_by_its_last_session(baseline_and_current: tuple[Path, Path]) -> None:
+    baseline, current = baseline_and_current
+    write_findings(baseline, [finding("f1", "high")])
+    write_findings(current, [])
+    for run_dir, dates in ((baseline, {"created_utc": "2026-12-01T00:00:00Z"}),
+                           (current, {"created_utc": "2026-11-10T00:00:00Z", "resumed_utc": "2026-12-23T00:00:00Z"})):
+        manifest = {**read_json(run_dir / "run-manifest.json"), **dates}
+        (run_dir / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        rehash(run_dir)
+
+    _, payload = _drift(baseline, current)
+    assert payload["resolved_count"] == 0
+    assert [(row["id"], row["reason"]) for row in payload["not_reassessed"]] == [("f1", "run_evidence_overlaps")]
+
+    swapped = _drift(current, baseline)[1]
+    assert swapped["code"] == "run_order_invalid" and swapped["baseline_resumed_utc"] == "2026-12-23T00:00:00+00:00"
+
+
 def test_gate_drift_does_not_fail_on_a_rule_the_baseline_release_did_not_have(
     baseline_and_current: tuple[Path, Path],
 ) -> None:

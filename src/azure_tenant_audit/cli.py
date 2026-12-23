@@ -822,10 +822,39 @@ def _collector_extra(
     return {}
 
 
+def _read_at(state: dict[str, Any]) -> Any:
+    """When a checkpointed collector's evidence was read: the oldest part counts when some was kept from earlier."""
+    return state.get("collected_at") or state.get("ts_utc")
+
+
+def _kept_from_earlier(
+    payload: Any, retained: dict[str, Any] | None, state: dict[str, Any], operations: dict[str, dict[str, Any]],
+) -> str | None:
+    """The date of the oldest evidence that a collector's new payload keeps from an earlier session, or ``None``.
+
+    That is a section of the ``retained`` payload that a staged re-run could not replace, or an export operation that
+    the collector took over from its own checkpoint.
+    """
+    sections = payload if isinstance(payload, dict) else {}
+    kept = [_read_at(state)] if any(
+        isinstance(section, dict) and sections.get(name) is section for name, section in (retained or {}).items()) else []
+    kept.extend(
+        operations.get(name, {}).get("ts_utc")
+        for name, section in sections.items() if isinstance(section, dict) and section.get("source") == "checkpoint"
+    )
+    return min((str(stamp) for stamp in kept if stamp), default=None)
+
+
+def _describes_checkpoint(row: dict[str, Any], state: dict[str, Any]) -> bool:
+    """Whether a summary row and a checkpoint come from the same read: a session that was interrupted before it was
+    finalised leaves a newer checkpoint beside the summary of an older session."""
+    return all(row.get(key) == state.get(key) for key in ("status", "item_count", "message", "error", "error_class"))
+
+
 def _resumed_row(name: str, state: dict[str, Any], coverage_rows: list[dict[str, Any]]) -> dict[str, object]:
     """The result row of a collector carried over from the checkpoint, with the status it finished with."""
     previous_message = str(state.get("message") or "").strip()
-    collected_at = state.get("ts_utc")
+    collected_at = _read_at(state)
     return {
         "name": name,
         "status": str(state.get("status")),
@@ -1115,15 +1144,15 @@ def run_live(
     if resume_from:
         # The rows an earlier session wrote for a collector that is not carried no longer describe this bundle: a stale
         # ``ok`` beside this session's rows would read as a complete surface. A partial or failed collector that this
-        # session does not run keeps its rows, which already say what is missing.
-        summarised = {row.get("name") for row in writer.summary["collectors"]}
+        # session does not run keeps its rows, which already say what is missing, if they are of its last read.
+        summarised = {row.get("name"): row for row in writer.summary["collectors"]}
         replaced: set[str] = set()
         for name, state in collector_checkpoint_state.items():
             if name in completed_collectors:
                 continue
             if name in selected or name in preflight_skipped:
                 replaced.add(name)
-            elif name not in summarised or state.get("status") not in {"partial", "failed"}:
+            elif state.get("status") not in {"partial", "failed"} or not _describes_checkpoint(summarised.get(name, {}), state):
                 replaced.add(name)
                 summary_rows.append(_not_read_again_row(name, state))
         writer.summary["collectors"] = [row for row in writer.summary["collectors"] if row.get("name") not in replaced]
@@ -1218,6 +1247,10 @@ def run_live(
         if resume_from:
             # The earlier session may have read further than this one: its extra pages belong to no section any more.
             writer.discard_unreferenced_chunks(name)
+        kept_from = _kept_from_earlier(payload, retained_payloads.get(name), collector_checkpoint_state.get(name, {}),
+                                       operation_checkpoint_state.get(name, {}))
+        if kept_from:
+            output.result_row["collected_at"] = kept_from
         # The window this collector was read over, so a resume under another window re-runs it (see _window_changed).
         writer.write_checkpoint(name, {**output.result_row, "since": run_cfg.since, "until": run_cfg.until})
         if output.result.status != "ok":
@@ -1242,7 +1275,7 @@ def run_live(
     duration = round(time.time() - start, 2)
     if resume_from:
         writer.collected_at = {
-            name: str(state["ts_utc"]) for name, state in writer.load_collector_checkpoint_state().items() if state.get("ts_utc")
+            name: str(_read_at(state)) for name, state in writer.load_collector_checkpoint_state().items() if _read_at(state)
         }
     # A collector that was checkpointed incomplete and is not part of this session keeps the run partial:
     # its gap is in the bundle's coverage rows and summary, so the headline status must not read ok over it.

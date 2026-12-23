@@ -265,6 +265,60 @@ def test_a_resumed_run_keeps_the_date_its_evidence_was_read_on(
     assert "collected_at" not in rows["licensing"]
 
 
+def _date_back(run_dir: Path, stamp: str, *, created: str | None = None) -> None:
+    path, state = _state(run_dir)
+    for collector in state["collectors"].values():
+        collector["ts_utc"] = stamp
+    path.write_text(json.dumps(state), encoding="utf-8")
+    manifest_path = run_dir / "run-manifest.json"
+    manifest_path.write_text(json.dumps({**load(manifest_path), "created_utc": created or stamp}), encoding="utf-8")
+
+
+def test_a_run_that_an_earlier_version_resumed_gets_the_date_of_its_oldest_evidence_back(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    registry = {"licensing": Scripted("licensing", ok_step("licensing", _LICENCES))}
+    run_scripted(monkeypatch, tmp_path, registry, "licensing", run_name="resume")
+    run_dir = _run_dir(tmp_path)
+    _date_back(run_dir, "2026-03-01T09:00:00Z", created="2026-12-20T09:00:00Z")  # it wrote the date of the resume
+
+    run_scripted(monkeypatch, tmp_path, registry, "licensing", "--resume-from", str(run_dir), run_name="resume")
+
+    assert load(run_dir / "run-manifest.json")["created_utc"] == "2026-03-01T09:00:00Z"
+
+
+def test_sections_kept_from_an_earlier_session_keep_their_date_when_the_new_read_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = sample("known_bad_result.json")["exchange_policy"]
+    registry = {"exchange_policy": Scripted("exchange_policy", ok_step("exchange_policy", payload), RuntimeError("no session"))}
+    run_scripted(monkeypatch, tmp_path, registry, "exchange_policy", run_name="resume")
+    run_dir = _run_dir(tmp_path)
+    _date_back(run_dir, "2026-03-01T09:00:00Z")
+    users = tmp_path / "users.txt"
+    users.write_text("ceo@contoso.test\n", encoding="utf-8")
+    users.chmod(0o600)
+
+    run_scripted(monkeypatch, tmp_path, registry, "exchange_policy", "--resume-from", str(run_dir),
+                 "--sensitive-users", str(users), run_name="resume")
+
+    assert registry["exchange_policy"].calls == 2
+    dates = {ref["collected_at"] for item in load(run_dir / "findings" / "findings.json") for ref in item["evidence_refs"]
+             if ref["artifact_path"] == "normalized/exchange_policy_objects.json"}
+    assert dates == {"2026-03-01T09:00:00Z"}
+    assert load(run_dir / "summary.json")["collectors"][0]["collected_at"] == "2026-03-01T09:00:00Z"
+    assert _state(run_dir)[1]["collectors"]["exchange_policy"]["collected_at"] == "2026-03-01T09:00:00Z"
+
+
+def test_an_export_operation_taken_from_the_checkpoint_keeps_its_date() -> None:
+    from azure_tenant_audit.cli import _kept_from_earlier
+
+    payload = {"auditLog": {"source": "checkpoint", "status": "ok"}, "labels": {"source": "command", "value": []}}
+    operations = {"auditLog": {"ts_utc": "2026-03-01T09:00:00Z"}, "labels": {"ts_utc": "2026-02-01T09:00:00Z"}}
+    assert _kept_from_earlier(payload, None, {}, operations) == "2026-03-01T09:00:00Z"
+    assert _kept_from_earlier({"labels": payload["labels"]}, None, {}, operations) is None
+
+
 def test_evidence_references_of_a_resumed_run_say_when_each_collector_was_read(tmp_path: Path) -> None:
     from azure_tenant_audit.evidence_refs import seal_findings
 
@@ -298,6 +352,40 @@ def test_a_run_is_not_resumed_with_another_tenant(monkeypatch: pytest.MonkeyPatc
     assert run_scripted(monkeypatch, tmp_path, registry, "security", "--resume-from", str(run_dir), "--tenant-id", "T-123", run_name="resume") == 0
 
 
+_TENANT_A, _TENANT_B = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.mark.parametrize(("session", "refused"), [
+    ({"tenant_id": _TENANT_B}, True),
+    ({"tenant_id": "fabrikam.example", "auth_context": {"token_claims": {"tenant_id": _TENANT_B}}}, True),
+    ({"tenant_id": "contoso.example", "auth_context": {"token_claims": {"tenant_id": _TENANT_A.upper()}}}, False),
+])
+def test_a_folder_that_an_earlier_version_continued_with_another_tenant_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, session: dict[str, Any], refused: bool
+) -> None:
+    organisation = {"organization": {"value": [{"id": _TENANT_A, "displayName": "A"}]}, "users": {"value": []}}
+    registry = {"identity": Scripted("identity", ok_step("identity", organisation)),
+                "licensing": Scripted("licensing", ok_step("licensing", _LICENCES))}
+    run_scripted(monkeypatch, tmp_path, registry, "identity", "--tenant-id", _TENANT_A, run_name="resume")
+    run_dir = _run_dir(tmp_path)
+    assert load(run_dir / "run-manifest.json")["tenant_id"] == _TENANT_A
+    AuditWriter(tmp_path, "acme", run_dir=run_dir).log_event("run.started", "Live run started", session)
+    path, state = _state(run_dir)
+    state.pop("tenant_id", None)
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+    def resume() -> int:
+        return run_scripted(monkeypatch, tmp_path, registry, "licensing", "--resume-from", str(run_dir),
+                            "--tenant-id", _TENANT_A, run_name="resume")
+
+    if refused:
+        with pytest.raises(UnsafeRunFileError, match="more than one tenant"):
+            resume()
+        assert registry["licensing"].calls == 0
+    else:
+        assert resume() == 0
+
+
 def test_a_folder_that_names_no_tenant_is_not_resumed(tmp_path: Path) -> None:
     first = AuditWriter(tmp_path, "acme", run_name="resume")
     first.write_checkpoint("identity", {"status": "ok"})
@@ -324,6 +412,41 @@ def test_a_collector_whose_earlier_result_does_not_stand_leaves_no_complete_surf
     assert [gap["collectors"] for gap in manifest["coverage_gaps"]] == [["security"]]
     assert [row["name"] for row in load(run_dir / "summary.json")["collectors"]].count("security") == 1
     assert "security" not in {row["collector"] for row in load(run_dir / "coverage.json")}
+
+
+@pytest.mark.parametrize("second", [RuntimeError("boom"), failed_step("security", "signIns", "directoryAudits")],
+                         ids=["crashed", "partial"])
+def test_a_collector_that_failed_in_an_interrupted_session_leaves_no_complete_surface(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, second: Any
+) -> None:
+    registry = {"security": Scripted("security", ok_step("security", _SECURITY), second, windowed=True),
+                "licensing": Scripted("licensing", ok_step("licensing", _LICENCES)),
+                "identity": Scripted("identity", KeyboardInterrupt())}
+    assert run_scripted(monkeypatch, tmp_path, registry, "security,licensing", run_name="resume") == 0
+    run_dir = _run_dir(tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        run_scripted(monkeypatch, tmp_path, registry, "security,identity", "--since", "2026-10-01T00:00:00Z",
+                     "--resume-from", str(run_dir), run_name="resume")
+    assert _state(run_dir)[1]["collectors"]["security"]["status"] != "ok"
+
+    assert run_scripted(monkeypatch, tmp_path, registry, "licensing", "--resume-from", str(run_dir), run_name="resume") == 1
+
+    manifest = load(run_dir / "run-manifest.json")
+    assert {row["surface"]: row["status"] for row in manifest["surface_coverage"]}["security"] == "blocked"
+    assert [gap["collectors"] for gap in manifest["coverage_gaps"]] == [["security"]]
+    assert "security" not in {row["collector"] for row in load(run_dir / "coverage.json")}
+
+
+def test_a_partial_collector_that_is_not_read_again_keeps_its_rows(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    registry = {"security": Scripted("security", failed_step("security", "signIns")),
+                "licensing": Scripted("licensing", ok_step("licensing", _LICENCES))}
+    run_scripted(monkeypatch, tmp_path, registry, "security,licensing", run_name="resume")
+    run_dir = _run_dir(tmp_path)
+
+    run_scripted(monkeypatch, tmp_path, registry, "licensing", "--resume-from", str(run_dir), run_name="resume")
+
+    assert {row["name"]: row["status"] for row in load(run_dir / "summary.json")["collectors"]}["security"] == "partial"
+    assert "signIns" in {row["name"] for row in load(run_dir / "coverage.json")}
 
 
 def test_a_collector_read_again_leaves_no_page_of_the_earlier_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

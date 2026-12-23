@@ -63,10 +63,22 @@ def _parse_utc(value: Any) -> datetime | None:
         return None
 
 
+def last_session_started(manifest: Mapping[str, Any]) -> datetime | None:
+    """When the session that finished a run began: its last resume, else its creation.
+
+    ``created_utc`` of a resumed run stays the date of its first session, so it says how old the oldest evidence is and
+    not when the run was judged or which of two runs is the later one.
+    """
+    return _parse_utc(manifest.get("resumed_utc") or manifest.get("created_utc"))
+
+
 def _run_metadata(run_dir: Path, expected_digest: str | None = None) -> dict[str, Any]:
     bundle = RunBundle(run_dir)
     metadata = bundle.metadata()
-    metadata["_created_at"] = _parse_utc(metadata.get("created_utc"))
+    resumed = bundle.manifest().get("resumed_utc")
+    if resumed:
+        metadata["resumed_utc"] = resumed
+    metadata["_ordered_at"] = last_session_started(metadata)
     metadata["verification"] = run_verification(bundle, expected_digest)
     return metadata
 
@@ -171,14 +183,16 @@ def require_same_tenant_runs(run_dirs: Iterable[str | Path]) -> dict[str, Any]:
 def _sort_runs(runs: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Dated runs in time order (run id breaks a tie), then undated runs in the order the caller gave them.
 
+    A resumed run counts from its last resume (see ``last_session_started``).
+
     A run id says nothing about when a run was made, so undated runs are never ordered by it (R132).
     """
     return sorted(
         list(runs),
         key=lambda item: (
-            item.get("_created_at") is None,
-            item.get("_created_at") or datetime.max.replace(tzinfo=UTC),
-            str(item.get("run_id") or item.get("path") or "") if item.get("_created_at") is not None else "",
+            item.get("_ordered_at") is None,
+            item.get("_ordered_at") or datetime.max.replace(tzinfo=UTC),
+            str(item.get("run_id") or item.get("path") or "") if item.get("_ordered_at") is not None else "",
         ),
     )
 
@@ -206,7 +220,7 @@ def _blocked_diff(left_run: dict[str, Any], right_run: dict[str, Any], reason: s
 
 def _public_run(run: dict[str, Any]) -> dict[str, Any]:
     payload = dict(run)
-    payload.pop("_created_at", None)
+    payload.pop("_ordered_at", None)
     return payload
 
 
@@ -356,7 +370,7 @@ def compare_run_directories(
     def ordered_pair(left_run: dict[str, Any], right_run: dict[str, Any]) -> dict[str, Any]:
         # A run without a creation time cannot be placed in time, so it never silently becomes the baseline or the
         # current run (R132). That holds for two undated runs too: the caller's argument order is not a time order.
-        if left_run.get("_created_at") is None or right_run.get("_created_at") is None:
+        if left_run.get("_ordered_at") is None or right_run.get("_ordered_at") is None:
             return _blocked_diff(left_run, right_run, "run_created_utc_missing")
         return _compare_pair(left_run, right_run, compare_context, allow_cross_tenant=allow_cross_tenant, classic=classic)
 
@@ -572,13 +586,26 @@ def _evaluated_at(manifest: Mapping[str, Any]) -> datetime | None:
     as_of = _parse_utc(manifest.get("as_of"))
     if as_of is not None:
         return as_of
-    created, duration = _parse_utc(manifest.get("created_utc")), manifest.get("duration_seconds")
-    if created is None or isinstance(duration, bool) or not isinstance(duration, (int, float)):
-        return created
+    # ``duration_seconds`` is the length of the last session, and that session judged the rules on all the evidence.
+    started, duration = last_session_started(manifest), manifest.get("duration_seconds")
+    if started is None or isinstance(duration, bool) or not isinstance(duration, (int, float)):
+        return started
     try:
-        return created + timedelta(seconds=duration)
+        return started + timedelta(seconds=duration)
     except (OverflowError, ValueError):
-        return created
+        return started
+
+
+def _evidence_overlaps(baseline: Mapping[str, Any], later: Mapping[str, Any]) -> bool:
+    """Whether a resumed later run can hold evidence that is older than the baseline's.
+
+    What it carried from its first session was read before the baseline, so a finding it does not raise can be one that
+    appeared in between.
+    """
+    if not later.get("resumed_utc"):
+        return False
+    first, before = _parse_utc(later.get("created_utc")), last_session_started(baseline)
+    return first is None or before is None or first <= before
 
 
 def _breach_coverage_gaps(manifest: Mapping[str, Any], sections: Mapping[str, Any]) -> dict[str, str]:
@@ -755,11 +782,14 @@ class LaterRun:
         self._parameters = (recorded_rule_parameters(baseline), recorded_rule_parameters(self._manifest))
         self._unevaluated = unevaluated_rules(rows)
         self._breach_checked = False
+        self._overlaps = _evidence_overlaps(baseline, self._manifest)
 
     def gap(self, finding: dict[str, Any]) -> str | None:
         rule_id = str(finding.get("rule_id") or "")
         if rule_only_in(rule_id, self._baseline, self._manifest):
             return "rule_not_in_current"
+        if self._overlaps:
+            return "run_evidence_overlaps"
         if is_breach_rule(rule_id) and self._sections is not None and not self._breach_checked:
             self._unevaluated.update(_breach_coverage_gaps(self._manifest, self._sections))
             self._breach_checked = True
@@ -958,6 +988,11 @@ def _md(value: Any) -> str:
     return markdown_inline(value)
 
 
+def _run_date(run: Mapping[str, Any]) -> str:
+    resumed = run.get("resumed_utc")
+    return _md(run.get("created_utc")) + (f", resumed {_md(resumed)}" if resumed else "")
+
+
 def _severity_counts(rows: list[dict[str, Any]]) -> str:
     counts = {severity: 0 for severity in _SEVERITY_ORDER}
     for row in rows:
@@ -992,6 +1027,8 @@ def reason_text(code: Any, *, side: str = "later") -> str:
         cause = f"The event is outside the days the {run} looked back over; nothing shows that the change was undone"
     elif text in ("rule_not_in_baseline", "rule_not_in_current"):
         cause = f"The Auditex version of the {run} does not have this rule"
+    elif text == "run_evidence_overlaps":
+        cause = f"The {run} was resumed, and part of its evidence can be older than the run it is compared with"
     elif head == "run_unverified":
         cause = "A compared run failed its bundle check"
     else:
@@ -1069,8 +1106,8 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
         lines += [f"**Blocked{code}: no comparison was made.** Reason: {_md(baseline.get('reason') or 'not recorded')}", ""]
     lines += [
         f"- Tenant: {_md(context.get('tenant_key') or before.get('tenant_name') or before.get('tenant_id'))}",
-        f"- Before: {_md(before.get('run_id') or before.get('path'))} ({_md(before.get('created_utc'))})",
-        f"- After: {_md(after.get('run_id') or after.get('path'))} ({_md(after.get('created_utc'))})",
+        f"- Before: {_md(before.get('run_id') or before.get('path'))} ({_run_date(before)})",
+        f"- After: {_md(after.get('run_id') or after.get('path'))} ({_run_date(after)})",
         f"- Runs compared: {len(compared)} of {len(runs)}" if blocked_pairs else f"- Runs compared: {len(runs)}",
         *(
             f"- Not compared: {_md((pair.get('left_run') or {}).get('run_id') or (pair.get('left_run') or {}).get('path'))} and "
