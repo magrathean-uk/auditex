@@ -1,64 +1,64 @@
 {
-  "commit": "d7602599ee96166fb8e15e457c4a14e1edcc053b",
+  "commit": "a6ac6b086ac15dd6247b83eb3649d2c0e543f055",
   "runs": {
     "ci-admin-set": {
       "findings/findings.json": "11bafcd1aaaaef717df8948c51bcc5327d31ce1562e6925930de518ec3c7a47c",
       "reports/action-plan.json": "b188e014ef449e95b82f5b0f335d5e7301a659e0263d91f3a63af02f9bc42ac8",
-      "reports/report-pack.json": "a495c17771a9edc636df9b60ac1079ab4c0b6f7f26ff3ba3f081f972d1aa23ef",
+      "reports/report-pack.json": "47abf83a6e40d205922357a7f0b07a0ecac5ca4975d3525d7353e8f818c3a6e4",
       "summary.json": "e5abf5398776152a915dbe7e0b21c4929991e2158319c794a9c8228d4816a2eb",
-      "summary.md": "50edd27a64b209c198fd3ad2d1a0565f3910f6d0ef825dd08401f9d3fde03c51"
+      "summary.md": "dc1f21c4eb61f1bf59e1df1a363074651b594c08772f31ee1349a46a0cb1c3e4"
     },
     "ci-contract": {
       "findings/findings.json": "2945b046f8c3c1adefbb266e9874e1ef45d0d6afc68e3437d691c8a3d1ebf6c9",
       "reports/action-plan.json": "49eb8c39945270153af4909e8afc46cc04ade3b20e458d0fab6f2496cae83c90",
-      "reports/report-pack.json": "859316d34d85e51f109f815d6b9d1ccf176306141138dd635b80766549d9246d",
+      "reports/report-pack.json": "5be2b2f895aae9efca3244c2e7e3e3734c9dd71f6c23b2ab3076f5e9ae0c8c3e",
       "summary.json": "14e54d40bb78a93fa370439ec822409073862c3c759b2cf68d4120774eb30b63",
-      "summary.md": "c68da6c35089039dc5975d254a00858b57dca3fe57d19f9ed1ab9ed2e3ff82ca"
+      "summary.md": "1139009fd0db9ccc7bb8e160042ea396137fc8e3692e43276b39974f2efe080a"
     },
     "ci-endpoint-posture": {
-      "findings/findings.json": "bc2a2ca433c118dc3c8422152b011c852d5e3f15beeb57172dd29e182f24f1b6",
-      "reports/action-plan.json": "8eb8dfc91901db7fb0442c59429fa7942c1f1df28cb7696ca8fd7d9ac779c6e8",
-      "reports/report-pack.json": "ebe318c935dabb3896ce5d5bc568f7d5bb5c2cbc6ded656db4cfe705aaa2cce0",
+      "findings/findings.json": "3fe025402b9b8040ca0de9e58a78d46a8f734bf20496e3c6e4172bd6465dc90a",
+      "reports/action-plan.json": "03d9bbfae24119a39800eaead5815080866881d947ff88908a7ab70c8f200863",
+      "reports/report-pack.json": "aba55f0503f1efe18855dba4d922061aa2d9bfed616fc2611613b469cfb194ed",
       "summary.json": "309db63e216f911afd2863432c2838faa2f1c22c9c5532c9c31be466b69597a5",
-      "summary.md": "b60a71a03826d33e066cff124e1efd3a90fd445284bd9acce4553459152411ea"
+      "summary.md": "7d16a8003d76a01025414c480413862690e401a2b74f3dbddd92a8b71a0116b3"
     },
     "ci-google": {
-      "findings/findings.json": "66be88e470a98c9585e89b1dc6a3e992a2ff3f35a6f197dfff1b86b3eaf16dc8",
-      "reports/action-plan.json": "5df09904569d53d29d94a4cdecde2dd72525a3e6fbfd05f7f6bb6ec40b1d6630",
-      "reports/report-pack.json": "ed256e4bb33cb621deadb994efd95b136939bc7df4be219a6214a368e0ccb500",
-      "summary.json": "e824f5a03fda3d792736ec4b01eb65e603e6d15c915b23f4f1b866583c55c526",
-      "summary.md": "b99fcd5a47faead76f8bc76def45a6ba98c9f4f1dbdf1c4795082c00a83c702f"
+      "findings/findings.json": "f24dcc21b09da76de4bb52e74d476394af2751ef426de315dbb881a5d0b6cccb",
+      "reports/action-plan.json": "e30d11917cb09c641d5073646ff49013fdf5e9ed2769bd674606e69e6c0398cb",
+      "reports/report-pack.json": "487a4a95dd7ec73fcc626ec2175b7d7f3e10036e2eff426de4f8264875a28086",
+      "summary.json": "d7c6a29f773879259dfaf2f64aa4b7e4af1fc919a8d53f802034574529aea5d2",
+      "summary.md": "a8d52e0a7421e050c3fd263af5d076cd0b862a32fc0e0aa57bb2496d32d792e6"
     },
     "ci-identity-controls": {
-      "findings/findings.json": "8c7a541d4e63979fad351a50e55e4083adcb8ba7e81fe4f881d743020466294f",
+      "findings/findings.json": "535e4d5a46cd913d672f58f99173ab3585229f6614ea34dda76d916834ded7a3",
       "reports/action-plan.json": "1cfcd46534b9524ae433034dbbb5968e654aac1a220ea9b12f7261dc38606471",
-      "reports/report-pack.json": "d7aca7974bdb478d9de37fa43498b36cd54f400b7c23def00a6918bb7531df87",
+      "reports/report-pack.json": "465197220b3c3ee9f9d25f22aeb84a8305692cb8a33a7e333bda3f7f60ba6610",
       "summary.json": "9f95583b010ba4c4fea7707d25ae6ac9d87998a5b97e518fba28f3fed72d73e4",
-      "summary.md": "54d75acac7e513456c644383dadf614ef20eb3f0dda874cd94ef8d34adbadd32"
+      "summary.md": "18cbaa3fe7a4c98fff545da2f5077660a66c0f7802d9726d575595e2262fb84b"
     },
     "ci-partial": {
       "findings/findings.json": "ed25806ec2b0c613229861a25ceea7c75cb7ab0a808cca7c4666a884e1bd303c",
       "reports/action-plan.json": "5a0428ef3ae6015e8988bebe3fff848f5df1d484f6c5d5e687081fca0747ca88",
-      "reports/report-pack.json": "4655327e237f2a45adf33ff9e9dc7454c5e91fa3560868ab2610673804680f07",
-      "summary.json": "782ed7a88ab90d6c367e9442271efe1c85e74f666c33bf84fe7af1543c2baf4d",
-      "summary.md": "a1fed9b5316d46f73004bfc52d28c8e462773a58109f3ef3e8152ce05eaceda3"
+      "reports/report-pack.json": "47d9036ca51c15ff240df0b5ff6cde708c0f1afafe9e930012f1b42ff3a21cca",
+      "summary.json": "281107550c1234249d10c5e29be3a94d51269fb1d2151b40796d3f9b98ca3ea0",
+      "summary.md": "0072edeed0dc033a7f87203137aa2ef433a35ed301b21880ad3aeb786d9424b7"
     },
     "ci-projection-demo": {
-      "explainer:policy_explanations": "4afa10318ca450bd58fad08b01b6c1349b4aaebc9a492ba20ac5d1b03df80693",
-      "findings/findings.json": "bfb12314515fafb7f17a6cd4c253df13bfebf701ae38df94a3768fd22ba0e7b8",
-      "model_assessment.json": "c54c16b2f8a916829f653b33a30ffa30759f7cb5386d84a168cf5d01bca674eb",
-      "projection:project_run.report": "8a163b6178124370192889163b83446dffa20efd474a119d8fff216fb68a7b1a",
-      "reports/action-plan.json": "8c9326b625787ecd7b8647c51b4a9f9c038b53b17a60fd2eb71005fe5818fb9e",
-      "reports/report-pack.json": "14bf01bee10310a775ba227a8a6a3f39be691051d5265846d8a9b14ec6739fc8",
-      "summary.json": "a23ee271c72f21b94868ef5932b24ec2e300b1361f163dd6ed93c9aafd59ebf4",
-      "summary.md": "5e771929bbee9409625259d3d84e529149ca60b34dbcf9fc843f9a3e4ea61311"
+      "explainer:policy_explanations": "9cc8ea81a927b726c57934034b63341279dc337d4e18b1e81ea41503f214406e",
+      "findings/findings.json": "d51a87c3859add25bb661577e6d1248b5eda1a59b6136d3d71b1b481e7c00db8",
+      "model_assessment.json": "173210c3ff7f441f9e0987a3d486bb473e8ec4d0fd11ff1bf1e43e7e6d4b402d",
+      "projection:project_run.report": "4fa92e9fc6d9c82f7b7954ff71763f2d85999d9618a0eab4dce4e806b8a2426d",
+      "reports/action-plan.json": "e9e152a8b2dfeb4a79ba12b74cec9e3dc73b64b1123ba54d3adca955947b8b2a",
+      "reports/report-pack.json": "fb926dad29e39d4656120c4af71ebf4913d1d59ccf74505a4b9deeea9a5a9b2c",
+      "summary.json": "a4005d3d461c1aef3910422d76514da1675d1040830f36d9b6ed6e3fcdef0972",
+      "summary.md": "eb220f8e4a5006bfa4a82911fdfc187bf904f2c5b067b0211e6507ab6ab83518"
     },
     "ci-update-rings-missing": {
       "findings/findings.json": "ad1ef34c7185157207a263bb94085c513f0bf276d8efb97c032b9a8fa12cb80b",
       "reports/action-plan.json": "5a41ef2e586eda1a78e0b0c9bb3b112cc1eca62026bd3f16b952b271a87f8a51",
-      "reports/report-pack.json": "33255db30c0bd1245f12718b7560d37d89495e037c1f7d6e8e20ba110ef067b3",
+      "reports/report-pack.json": "886ed38204a93d34624dbea556bd2826c83c345a27c97ace95c6f260e4e34811",
       "summary.json": "0a47f65a7aa26619bad3dc74724705d440d7de5c543f0c9c08e5cc75b5cdd84a",
-      "summary.md": "abb49d1f5f1425a21833388bb52b4b79318747a3d4e4a98c5f0a810abb93df07"
+      "summary.md": "8405e9325f3f09f900e203331aca9874aecb6e5971ebd780876d722315cf5444"
     }
   },
   "schema": 1
