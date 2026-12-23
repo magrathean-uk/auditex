@@ -51,6 +51,15 @@ def listed(target: Any, *, mode: str = "legacy") -> list[types.Tool]:
     return _ask(target, mode, lambda session: session.list_tools()).tools
 
 
+def server_info(target: Any, *, mode: str = "legacy") -> types.Implementation:
+    """What the server says about itself when a client connects."""
+
+    async def told(session: Client) -> types.Implementation:
+        return session.server_info
+
+    return _ask(target, mode, told)
+
+
 def text(result: types.CallToolResult) -> str:
     """The text content the client hands the model."""
     return "".join(block.text for block in result.content if isinstance(block, types.TextContent))

@@ -14,6 +14,7 @@ from auditex import mcp_registry, mcp_text
 from auditex.mcp_registry import McpToolEntry, _tool_decorator, serve_handler
 from auditex.mcp_special_tokens import NUMBERED, SOURCES, TOKENS
 from azure_tenant_audit.resources import resolve_resource_path
+from azure_tenant_audit.versioning import package_version
 
 
 def _payload(result):
@@ -131,6 +132,11 @@ def test_a_failing_handler_error_is_shaped_and_bounded() -> None:
     shown = client.text(client.call(server, "auditex_probe", {}))
     assert "<|im_start|>" not in shown and "<U+003C>|im_start|>" in shown
     assert len(shown) <= 2_100
+
+
+@pytest.mark.parametrize("mode", client.MODES)
+def test_the_server_names_the_auditex_version_not_the_sdks(mode: str) -> None:
+    assert client.server_info(client.server(), mode=mode).version == package_version()
 
 
 @pytest.mark.parametrize("mode", client.MODES)
