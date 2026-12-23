@@ -21,6 +21,7 @@ The fixture is ``autouse=True`` and ``session``-scoped so:
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -51,6 +52,7 @@ def _isolate_auditex_secrets():
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = prev
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 MODEL_HUBS = ("https://huggingface.co/", "http://huggingface.co/", "https://hf.co/", "http://hf.co/")

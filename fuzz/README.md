@@ -65,4 +65,5 @@ use Atheris wherever it installs.
 - Default output: `fuzz/out/corpus/<target>/` and `fuzz/out/crashes/<target>/` (git-ignored). In the crash directory:
   `crash-<site>-<input>` is the input, `crash-....txt` its traceback, plus `run.log`, `stats.json`, `summary.json`. One file per distinct
   `ExceptionType|path:line`. Keep crash inputs out of the repo. `stats.json` appears once import, instrumentation and `setup()`
-  are done (`phase` `fuzzing`, `startup_seconds`), before the first input, and ends with `phase` `done`.
+  are done (`phase` `fuzzing`, `startup_seconds`), before the first input, is written again at every
+  new crash, and with the fallback engine ends with `phase` `done`.

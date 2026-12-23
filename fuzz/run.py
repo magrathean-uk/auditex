@@ -130,6 +130,7 @@ class Runner:
         self.signatures[signature] = stem
         label = "CRASH (known)" if signature in self.known else "CRASH"
         print(f"{label} {signature} -> {stem}", file=sys.stderr, flush=True)
+        self.flush(force=True)   # the parent reads the exit code from stats.json, and atheris.Fuzz() does not return
 
     def call(self, data: bytes) -> None:
         self.execs += 1

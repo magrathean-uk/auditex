@@ -10,7 +10,8 @@ name: publish
 # fails the run instead. Once it exists, the build job checks the tag, builds with make dist (wheel, sdist, a CycloneDX
 # SBOM for each and SHA256SUMS), checks that the release key signed the tag and that the SHA-256 list in its message
 # equals this build, proves two more clean builds give the same SHA256SUMS, and records GitHub build provenance and
-# SBOM attestations. The publish job then uploads the wheel and sdist with PEP 740 attestations. The pypi environment
+# SBOM attestations. The install job installs that wheel on the oldest and the newest supported Python and runs it. The
+# publish job then uploads the wheel and sdist with PEP 740 attestations. The pypi environment
 # only admits release tags (the calendar pattern, and v* for the releases before 2026.12.0).
 # Every action is pinned to a full commit SHA; each job gets only the permissions it uses.
 on:
@@ -154,9 +155,49 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+  # PyPI never takes a corrected file under the same name, so the built wheel must install and run on both ends of the
+  # supported Python range first. Wheels only: a dependency without one for a version fails here, not at a user.
+  install:
+    name: install and run the wheel on py${{ matrix.python }}
+    needs: [gate, build]
+    if: needs.gate.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    strategy:
+      matrix:
+        python: ["3.11", "3.15"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the wheel, then doctor, an offline run and the demo
+        run: |
+          python -m venv "${RUNNER_TEMP}/venv"
+          "${RUNNER_TEMP}/venv/bin/python" -m pip install --quiet --only-binary :all: dist/auditex-*.whl
+          mkdir run && cd run
+          "${RUNNER_TEMP}/venv/bin/auditex" --version
+          "${RUNNER_TEMP}/venv/bin/auditex" doctor --json > doctor.json
+          python -c "import json, sys; sys.exit(0 if json.load(open('doctor.json'))['readiness']['core_ready'] else 1)"
+          "${RUNNER_TEMP}/venv/bin/auditex" run --offline --tenant-name demo --out outputs/offline
+          "${RUNNER_TEMP}/venv/bin/auditex" demo --no-pause
+      - name: The google and mcp extras install and start
+        run: |
+          "${RUNNER_TEMP}/venv/bin/python" -m pip install --quiet --only-binary :all: "$(ls dist/auditex-*.whl)[google,mcp]"
+          cd run
+          "${RUNNER_TEMP}/venv/bin/auditex" google doctor --json
+          "${RUNNER_TEMP}/venv/bin/auditex-mcp" < /dev/null
+
   publish:
     name: upload to PyPI
-    needs: [gate, build]
+    needs: [gate, build, install]
     if: needs.gate.outputs.ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -2,20 +2,20 @@
 
 Checks, each reported on its own:
 
-* ``tag``: inside a git checkout, the annotated release tag (``YYYY.M.N`` from 2026.12.0, ``vX.Y.Z`` before) through
-  ``git verify-tag``, trusting only the Auditex release signing key (or an allowed-signers file the operator names),
+* ``tag``: inside a git checkout of Auditex, the annotated release tag (``YYYY.M.N`` from 2026.12.0, ``vX.Y.Z``
+  before) through ``git verify-tag``, trusting only the Auditex release signing key (or an allowed-signers file the operator names),
   the signer it reports, and the SHA256SUMS list the release step writes into the signed tag message: every file must
   be listed there with its SHA-256.
 * ``attestation``: PEP 740 provenance for each file, read from ``<file>.provenance``, ``<file>.provenance.json`` or
   ``<file>.publish.attestation`` next to it, from ``--provenance``, or only from PyPI's integrity API when the operator
-  passes ``--fetch-provenance``. Its signing identity must be this project's Trusted Publisher (GitHub Actions,
+  passes ``--fetch-provenance``. The signing certificate must name this project's Trusted Publisher (GitHub Actions,
   ``publish.yml``, environment ``pypi``, ref ``refs/tags/<release tag>``). The full Sigstore check needs the optional
   ``pypi-attestations`` package; without it the identity, file name, digest and DSSE signature are checked and the
   result is ``partial``.
 * ``sha256``: every wheel and sdist against the signed tag's list when there is one, else against a ``SHA256SUMS``
   file (given, or next to the files). A match with an unsigned ``SHA256SUMS`` is only ``partial``.
 * ``sbom``: a CycloneDX JSON SBOM next to the files, by its hash (signed list or ``SHA256SUMS``), the name and version
-  it describes and the artefact digest it names.
+  it describes and the artefact digest it names. Each wheel and sdist has an SBOM of its own.
 
 Exit 0 needs every file vouched for by a source the operator did not download beside it: the signed tag's list or a
 verified attestation. Matching an unsigned ``SHA256SUMS`` alone is "consistent, not authenticated" (exit 2).
@@ -38,6 +38,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import tomllib
 import urllib.parse
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
@@ -80,6 +81,8 @@ _JSON_LIMIT = 16 * 1024 * 1024
 _FETCH_TIMEOUT = 30
 _GIT_TIMEOUT = 60
 _CHUNK = 1024 * 1024
+# What json.loads raises on a file made to break it: bad text or syntax, an over-long number, too deep a nesting.
+_JSON_ERRORS = (ValueError, RecursionError)
 
 # This project's PyPI Trusted Publisher: the only signing identity an attestation may carry. The repository can be
 # changed with --expect-repository (a fork); the workflow, the environment and the tag ref cannot.
@@ -88,11 +91,12 @@ TRUSTED_ENVIRONMENT = "pypi"
 GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com"
 
 # Fulcio certificate extensions (Sigstore OID registry), DER-string forms: the OIDC issuer, the source repository and
-# ref, and the build config URI (the top-level workflow file at a ref).
+# ref, the build config URI (the top-level workflow file at a ref) and the job's deployment environment.
 _OID_ISSUER_V2 = "1.3.6.1.4.1.57264.1.8"
 _OID_SOURCE_REPOSITORY_URI = "1.3.6.1.4.1.57264.1.12"
 _OID_SOURCE_REPOSITORY_REF = "1.3.6.1.4.1.57264.1.14"
 _OID_BUILD_CONFIG_URI = "1.3.6.1.4.1.57264.1.18"
+_OID_DEPLOYMENT_ENVIRONMENT = "1.3.6.1.4.1.57264.1.23"
 _DSSE_PAYLOAD_TYPE = b"application/vnd.in-toto+json"
 _FULL_CHECK_HINT = "certificate chain and transparency log not checked: install pypi-attestations for the full Sigstore check"
 
@@ -136,9 +140,10 @@ def _read_limited(path: Path, limit: int) -> bytes:
 
 
 def _read_json(path: Path) -> Any:
+    data = _read_limited(path, _JSON_LIMIT)
     try:
-        return json.loads(_read_limited(path, _JSON_LIMIT).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        return json.loads(data.decode("utf-8"))
+    except _JSON_ERRORS:
         raise _Unreadable(f"{path.name} is not JSON") from None
 
 
@@ -229,39 +234,54 @@ def _find_sboms(folder: Path) -> list[Path]:
     return found
 
 
+def _sbom_component(doc: Any, filename: str) -> tuple[dict[str, Any], set[str]]:
+    """The component a CycloneDX document describes and the SHA-256 digests it gives for it."""
+    if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX":
+        raise _Unreadable("not a CycloneDX JSON SBOM")
+    metadata = doc.get("metadata", {})
+    component = metadata.get("component", {}) if isinstance(metadata, dict) else None
+    if (not isinstance(component, dict) or not isinstance(component.get("hashes", []), list)
+            or not all(isinstance(component.get(key, ""), str) for key in ("name", "version"))):
+        raise _Unreadable(f"{filename} has an unexpected shape for a CycloneDX SBOM")
+    return component, {str(item.get("content", "")).lower() for item in component.get("hashes", [])
+                       if isinstance(item, dict) and str(item.get("alg", "")).upper().replace("-", "") == "SHA256"}
+
+
 def check_sbom(path: Path, sums: dict[str, str] | None, sums_note: str, versions: set[str],
-               signed: dict[str, tuple[str, str]] | None = None, digests: dict[str, str] | None = None) -> dict[str, Any]:
+               signed: dict[str, tuple[str, str]] | None = None,
+               digests: dict[str, str] | None = None) -> tuple[dict[str, Any], set[str]]:
+    """The SBOM's row and the checked files (keys of ``digests``) it describes, by its file name or the SHA-256 it names."""
+    digests = digests or {}
+    described = path.name[:-len(".cdx.json")] if path.name.endswith(".cdx.json") else ""
+    covers = {described} & set(digests)
     if not path.is_file():
-        return _check("sbom", path.name, NOT_CHECKED, "no such file")
+        return _check("sbom", path.name, NOT_CHECKED, "no such file"), covers
     hashed = _hash_check("sbom", path, sha256_file(path), sums, sums_note, signed)
     if hashed["status"] == MISMATCH:
-        return hashed
+        return hashed, covers
     try:
         doc = _read_json(path)
+        component, hashes_listed = _sbom_component(doc, path.name)
     except _Unreadable as exc:
-        return _check("sbom", path.name, NOT_CHECKED, str(exc), sha256=hashed["sha256"])
-    if not isinstance(doc, dict) or doc.get("bomFormat") != "CycloneDX":
-        return _check("sbom", path.name, NOT_CHECKED, "not a CycloneDX JSON SBOM", sha256=hashed["sha256"])
-    component = (doc.get("metadata") or {}).get("component") or {}
+        return _check("sbom", path.name, NOT_CHECKED, str(exc), sha256=hashed["sha256"]), covers
+    covers |= {name for name, digest in digests.items() if digest in hashes_listed}
     name, version = component.get("name"), component.get("version")
     if name != PROJECT or version not in versions:
         return _check("sbom", path.name, MISMATCH,
                       f"describes {name or 'no component'} {version or ''}".rstrip() + f", not {PROJECT} "
-                      + " or ".join(sorted(versions)), sha256=hashed["sha256"])
+                      + " or ".join(sorted(versions)), sha256=hashed["sha256"]), covers
     # The SBOM names its artefact by SHA-256; it must be the file its own name points at, when that file is here.
-    described = path.name[:-len(".cdx.json")] if path.name.endswith(".cdx.json") else None
-    hashes_listed = {str(item.get("content", "")).lower() for item in component.get("hashes") or []
-                     if isinstance(item, dict) and str(item.get("alg", "")).upper().replace("-", "") == "SHA256"}
-    if described and digests and described in digests and hashes_listed and digests[described] not in hashes_listed:
+    if described in digests and hashes_listed and digests[described] not in hashes_listed:
         return _check("sbom", path.name, MISMATCH, f"describes a file with another SHA-256 than {described}",
-                      sha256=hashed["sha256"])
+                      sha256=hashed["sha256"]), covers
     spec = doc.get("specVersion")
     if hashed["status"] != VERIFIED:
         status = PARTIAL if hashed["status"] == PARTIAL else NOT_CHECKED
         return _check("sbom", path.name, status,
-                      f"CycloneDX {spec} for {PROJECT} {version}; hash {hashed['detail']}", sha256=hashed["sha256"])
+                      f"CycloneDX {spec} for {PROJECT} {version}; hash {hashed['detail']}",
+                      sha256=hashed["sha256"]), covers
     return _check("sbom", path.name, VERIFIED, f"CycloneDX {spec} for {PROJECT} {version}; hash {hashed['detail']}",
-                  sha256=hashed["sha256"])
+                  sha256=hashed["sha256"]), covers
 
 
 # --- signed tag ---------------------------------------------------------------------------------------------------
@@ -282,6 +302,14 @@ def _git(repo: Path, *args: str, extra: Iterable[str] = ()) -> subprocess.Comple
 
 def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "no output")
+
+
+def _is_auditex_checkout(checkout: Path) -> bool:
+    try:
+        project = tomllib.loads(_read_limited(checkout / "pyproject.toml", _SUMS_LIMIT).decode("utf-8")).get("project")
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(project, dict) and project.get("name") == PROJECT
 
 
 def check_tag(version: str, *, repo: Path | None, allowed_signers: Path | None,
@@ -311,6 +339,10 @@ def _check_tag_signature(version: str, *, repo: Path | None, allowed_signers: Pa
                   else "not run inside a git checkout of Auditex; run from a clone or pass --repo")
         return _check("tag", tag, NOT_CHECKED, detail), None
     checkout = Path(top.stdout.strip())
+    if repo is None and not _is_auditex_checkout(checkout):
+        # Another project's tag of the same name says nothing about these files.
+        return _check("tag", tag, NOT_CHECKED, "the current folder is in a git checkout of another project; run from a "
+                      "clone of Auditex or pass --repo"), None
     ref = f"refs/tags/{tag}"
     kind = _git(checkout, "cat-file", "-t", ref)
     if kind.returncode != 0:
@@ -477,7 +509,7 @@ def _inspect_attestation(att: Any, filename: str, digest: str, version: str, exp
     signature = _b64(envelope.get("signature"), "signature")
     try:
         statement = json.loads(statement_bytes)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except _JSON_ERRORS:
         raise _Unreadable("attestation statement is not JSON") from None
     subjects = statement.get("subject") if isinstance(statement, dict) else None
     if not isinstance(subjects, list):
@@ -504,6 +536,7 @@ def _inspect_attestation(att: Any, filename: str, digest: str, version: str, exp
     repository = _cert_extension(cert, _OID_SOURCE_REPOSITORY_URI)
     ref = _cert_extension(cert, _OID_SOURCE_REPOSITORY_REF)
     config = _cert_extension(cert, _OID_BUILD_CONFIG_URI)
+    environment = _cert_extension(cert, _OID_DEPLOYMENT_ENVIRONMENT)
     if repository:
         info["repository"] = repository
     if ref:
@@ -519,6 +552,8 @@ def _inspect_attestation(att: Any, filename: str, digest: str, version: str, exp
         return MISMATCH, f"published from {ref or 'no ref'}, not {expected['ref']}", info
     if config is None or config.strip() != expected["config"]:
         return MISMATCH, f"signed by workflow {config or 'none'}, not {TRUSTED_WORKFLOW} at {expected['ref']}", info
+    if environment != TRUSTED_ENVIRONMENT:
+        return MISMATCH, f"signed from environment {environment or 'none'}, not {TRUSTED_ENVIRONMENT}", info
     return PARTIAL, f"file name, digest, signature and publisher identity match; {_FULL_CHECK_HINT}", info
 
 
@@ -526,6 +561,7 @@ def _trusted_publisher_policy(repository: str, version: str) -> Any:
     """The sigstore-python policy for this project's Trusted Publisher at the release tag's ref.
 
     Stricter than pypi-attestations' own GitHub publisher policy, which pins neither the ref nor the environment.
+    sigstore-python has no policy for the environment; ``_inspect_attestation`` reads it from the same certificate.
     """
     from sigstore.verify import policy  # type: ignore[import-not-found]
 
@@ -646,7 +682,7 @@ def _fetch_provenance(filename: str, version: str) -> tuple[Any | None, str]:
         return None, f"could not fetch provenance from PyPI: {type(exc).__name__}"
     try:
         return json.loads(b"".join(body).decode("utf-8")), "PyPI integrity API"
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except _JSON_ERRORS:
         return None, "PyPI provenance is not JSON"
 
 
@@ -752,10 +788,17 @@ def verify_release(
     for path in artefacts:
         checks.append(_hash_check("sha256", path, digests[path.name], sums_map, sums_note, signed))
     sbom_paths = [Path(sbom)] if sbom is not None else _find_sboms(folder)
+    without_sbom = set(digests)
     for path in sbom_paths:
-        checks.append(check_sbom(path, sums_map, sums_note, versions, signed, digests))
+        row, covers = check_sbom(path, sums_map, sums_note, versions, signed, digests)
+        checks.append(row)
+        without_sbom -= covers
     if not sbom_paths:
         checks.append(_check("sbom", "-", NOT_CHECKED, "no CycloneDX SBOM next to the files; pass --sbom"))
+    else:
+        # The release has one SBOM per file: another file's SBOM says nothing about this one.
+        checks.extend(_check("sbom", name, NOT_CHECKED, "none of the SBOMs checked here describes this file")
+                      for name in sorted(without_sbom))
     checks.extend(tag_rows)
     for path in artefacts:
         checks.append(check_attestation(path, digests[path.name], release_version(path.name) or "",

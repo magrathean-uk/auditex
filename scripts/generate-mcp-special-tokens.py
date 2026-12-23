@@ -7,16 +7,20 @@ writes (Qwen, Hermes and GLM mark ``<tool_call>`` and ``<think>`` non-special bu
 that are only vocabulary, such as Gemma 3's HTML tags and whitespace runs, do not. Numbered runs (``<SPECIAL_20>`` .. ``<SPECIAL_999>``) are kept as a prefix and suffix around
 digits. Run it after adding a family or moving a revision:
 
-    python3 scripts/generate-mcp-special-tokens.py [--cache DIR]
+    python3 scripts/generate-mcp-special-tokens.py [--cache DIR] [--accept-changed-files]
 
-It downloads each file once into ``--cache`` (default: a temporary directory) and checks the recorded SHA-256 of a
-file already there. Offline afterwards: the generated module is the only thing the product reads.
+It downloads each file once into ``--cache`` (default: a temporary directory). Every file it reads, downloaded or
+already there, must have the SHA-256 that the generated module records for that revision; otherwise it names the files
+and writes nothing, until ``--accept-changed-files`` records what it read. A new family or revision needs no flag.
+A repository that asks for a sign-in (EuroLLM does) is not downloaded: put its files into ``--cache`` first.
+Offline afterwards: the generated module is the only thing the product reads.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import re
+import runpy
 import sys
 import tempfile
 import urllib.error
@@ -74,6 +78,25 @@ def _fetch(repo: str, revision: str, name: str, cache: Path, *, optional: bool =
     return target.read_bytes()
 
 
+def _recorded() -> dict[tuple[str, str, str], str | None]:
+    """(repository, revision, file) to the SHA-256 in the generated module, ``None`` for a file the revision lacks."""
+    if not OUTPUT.is_file():
+        return {}
+    module = runpy.run_path(str(OUTPUT))
+    files = {(repo, revision, name): digest for _, repo, revision, digest, name, _ in module["SOURCES"]}
+    return files | {(repo, revision, name): digest for repo, revision, digest, name in module["TEMPLATE_FILES"]}
+
+
+def _unexpected(read: dict[tuple[str, str, str], str | None],
+                recorded: dict[tuple[str, str, str], str | None]) -> list[str]:
+    """The files whose content is not the recorded one, among the revisions the generated module already covers."""
+    known = {(repo, revision) for repo, revision, _ in recorded}
+    return [f"{repo}@{revision[:12]} {name}: recorded {recorded.get((repo, revision, name), 'nothing') or 'as absent'}, "
+            f"read {digest or 'nothing'}"
+            for (repo, revision, name), digest in read.items()
+            if (repo, revision) in known and recorded.get((repo, revision, name), "") != digest]
+
+
 def _added(name: str, data: dict) -> list[tuple[str, bool]]:
     """(token, special) for every added token the file defines."""
     if name == "tekken.json":
@@ -83,17 +106,15 @@ def _added(name: str, data: dict) -> list[tuple[str, bool]]:
     return [(entry["content"], bool(entry.get("special"))) for entry in data.get("added_tokens_decoder", {}).values()]
 
 
-def _template(repo: str, revision: str, cache: Path) -> str:
+def _template(config: bytes | None, jinja: bytes | None) -> str:
     """The family's chat template text: tokenizer_config.json's chat_template and chat_template.jinja, when present."""
     parts = []
-    config = _fetch(repo, revision, "tokenizer_config.json", cache, optional=True)
     if config:
         template = json.loads(config).get("chat_template")
         if isinstance(template, list):
             parts.extend(str(item.get("template", "")) for item in template if isinstance(item, dict))
         elif isinstance(template, str):
             parts.append(template)
-    jinja = _fetch(repo, revision, "chat_template.jinja", cache, optional=True)
     if jinja:
         parts.append(jinja.decode("utf-8"))
     return "\n".join(parts)
@@ -117,17 +138,33 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = build_argument_parser(prog="generate-mcp-special-tokens", description=__doc__.splitlines()[0])
     parser.add_argument("--cache", type=Path, default=None)
+    parser.add_argument("--accept-changed-files", action="store_true",
+                        help="Record the SHA-256 of files that differ from the generated module's record.")
     args = parser.parse_args(argv)
     cache = args.cache or Path(tempfile.mkdtemp(prefix="mcp-tokens-"))
     records, everything = [], set()
+    read: dict[tuple[str, str, str], str | None] = {}
     for family, repo, revision, name in SOURCES:
         revision = revision or _revision(repo)
-        raw = _fetch(repo, revision, name, cache)
-        template = _template(repo, revision, cache)
+        files = {file: _fetch(repo, revision, file, cache, optional=file != name)
+                 for file in dict.fromkeys((name, "tokenizer_config.json", "chat_template.jinja"))}
+        read |= {(repo, revision, file): None if data is None else hashlib.sha256(data).hexdigest()
+                 for file, data in files.items()}
+        raw = files[name]
+        template = _template(files["tokenizer_config.json"], files["chat_template.jinja"])
         found = {token for token, special in _added(name, json.loads(raw))
                  if token.strip() and (special or token in template)}
         everything |= found
         records.append((family, repo, revision, hashlib.sha256(raw).hexdigest(), name, len(found)))
+    unexpected = _unexpected(read, _recorded())
+    if unexpected:
+        print("files differ from the SHA-256 recorded in the generated module:\n  " + "\n  ".join(unexpected),
+              file=sys.stderr)
+        if not args.accept_changed_files:
+            print("nothing was written; check them, then pass --accept-changed-files", file=sys.stderr)
+            return 1
+    sources = {(repo, revision, name) for _, repo, revision, _, name, _ in records}
+    templates = [(*key[:2], digest, key[2]) for key, digest in read.items() if key not in sources]
     exact, numbered = _collapse(everything)
     lines = [
         '"""Chat-template special tokens of the supported agent families, for ``mcp_text`` to escape.',
@@ -139,6 +176,11 @@ def main(argv: list[str] | None = None) -> int:
         "# (family, repository, revision, SHA-256 of the file, file, tokens it defines)",
         "SOURCES: tuple[tuple[str, str, str, str, str, int], ...] = (",
         *(f"    {record!r}," for record in records),
+        ")",
+        "# The other files a family's chat template was read from: (repository, revision, SHA-256, file); the SHA-256 is None when",
+        "# the revision has no such file.",
+        "TEMPLATE_FILES: tuple[tuple[str, str, str | None, str], ...] = (",
+        *(f"    {template!r}," for template in templates),
         ")",
         "# Every token the sources define, numbered runs aside.",
         "TOKENS: tuple[str, ...] = (",

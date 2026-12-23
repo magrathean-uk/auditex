@@ -32,9 +32,9 @@ make contract-smoke
 ./scripts/oss-taint-scan.sh
 ```
 
-The first command is an example of a focused test. Select the test modules for the affected provider or behavior. `make lint` checks Python compilation and then runs Ruff (`ruff check .`, the pre-commit hook's rules, at the version pinned in the `dev` extra: `python -m pip install -e '.[dev]'`); it does not check formatting or types. `make contract-smoke` deletes and recreates `outputs/ci-contract`; use it for changes to collectors, normalization, schemas, reports, evidence references, or customer packs. Do not store valuable runs there.
+The first command is an example of a focused test. Select the test modules for the affected provider or behavior. `make lint` checks Python compilation and then runs Ruff (`ruff check .`, the pre-commit hook's rules, at the version pinned in the `dev` extra: `python -m pip install -e '.[dev]'`); it does not check formatting or types. `make contract-smoke` deletes and recreates `outputs/ci-contract` and compares the outputs with recorded digests, which an intended output change has to record again (the runbook gives the command); use it for changes to collectors, normalization, schemas, reports, evidence references, or customer packs. Do not store valuable runs there.
 
-Run `pre-commit install` once so Ruff, the whitespace checks and a staged-file gitleaks scan run on every commit. Before a release, `make release-check` chains lint, tests, contract smoke, the archive build, the reproducible-build check (`make repro-check`), the rule-pack drift check, the taint scan and a gitleaks scan of the tree.
+Run `pre-commit install` once so Ruff, the whitespace checks and a staged-file gitleaks scan run on every commit. Before a release, `make release-check` chains lint, tests, the acceptance replays, contract smoke, the archive build, the reproducible-build check (`make repro-check`), the rule-pack drift check, the taint scan and a gitleaks scan of the tree.
 
 For documentation-only changes, check command definitions, relative links, and agreement with the output contract. State which checks were run and which were skipped. Offline checks do not establish live tenant coverage.
 

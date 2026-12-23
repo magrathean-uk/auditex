@@ -113,7 +113,7 @@ Releases made before that workflow existed (2.6.0 and earlier) have none; steps 
 PyPI attestations (PEP 740), with the [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) tool:
 
 ```sh
-python3 -m pip install --quiet pypi-attestations
+python3 -m pip install --quiet 'pypi-attestations>=0.0.32,<0.1'
 pypi-attestations verify pypi --repository https://github.com/magrathean-uk/auditex \
   "pypi:auditex-$v-py3-none-any.whl" "pypi:auditex-$v.tar.gz"
 ```

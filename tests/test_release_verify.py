@@ -8,6 +8,7 @@ import base64
 import datetime as dt
 import hashlib
 import json
+import lzma
 import os
 import shutil
 import subprocess
@@ -28,7 +29,9 @@ from azure_tenant_audit.secret_hygiene import SENSITIVE_ARG_FLAGS
 VERSION = "9.8.7"
 WHEEL = f"auditex-{VERSION}-py3-none-any.whl"
 SDIST = f"auditex-{VERSION}.tar.gz"
-SBOM = f"auditex-{VERSION}.cdx.json"
+SBOM = f"{WHEEL}.cdx.json"
+SDIST_SBOM = f"{SDIST}.cdx.json"
+GENUINE = Path(__file__).parent / "fixtures" / "pypi-provenance"
 
 
 def _sha(data: bytes) -> str:
@@ -42,10 +45,13 @@ def _release(tmp_path: Path, *, sbom: bool = False, sums: bool = True) -> Path:
     (folder / SDIST).write_bytes(b"constructed sdist bytes")
     names = [WHEEL, SDIST]
     if sbom:
-        doc = {"bomFormat": "CycloneDX", "specVersion": "1.6",
-               "metadata": {"component": {"type": "application", "name": "auditex", "version": VERSION}}}
-        (folder / SBOM).write_text(json.dumps(doc), encoding="utf-8")
-        names.append(SBOM)
+        for name, sbom_name in ((WHEEL, SBOM), (SDIST, SDIST_SBOM)):
+            digest = _sha((folder / name).read_bytes())
+            doc = {"bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": {"component": {
+                "type": "library", "name": "auditex", "version": VERSION,
+                "hashes": [{"alg": "SHA-256", "content": digest}]}}}
+            (folder / sbom_name).write_text(json.dumps(doc), encoding="utf-8")
+            names.append(sbom_name)
     if sums:
         lines = [f"{_sha((folder / name).read_bytes())}  {name}" for name in sorted(names)]
         (folder / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="ascii")
@@ -190,7 +196,7 @@ def test_sbom_listed_in_unsigned_sums_is_only_partial(tmp_path, capsys) -> None:
     folder = _release(tmp_path, sbom=True)
     code, payload = _run([str(folder), "--require", "sbom"], capsys)
     assert code == 2, payload
-    assert _statuses(payload, "sbom") == {SBOM: "partial"}
+    assert _statuses(payload, "sbom") == {SBOM: "partial", SDIST_SBOM: "partial"}
 
 
 def test_sbom_hash_mismatch(tmp_path, capsys) -> None:
@@ -200,7 +206,7 @@ def test_sbom_hash_mismatch(tmp_path, capsys) -> None:
     (folder / SBOM).write_text(json.dumps(doc))
     code, payload = _run([str(folder)], capsys)
     assert code == 1
-    assert _statuses(payload, "sbom") == {SBOM: "mismatch"}
+    assert _statuses(payload, "sbom") == {SBOM: "mismatch", SDIST_SBOM: "partial"}
 
 
 def test_sbom_for_another_version_is_a_mismatch(tmp_path, capsys) -> None:
@@ -208,11 +214,11 @@ def test_sbom_for_another_version_is_a_mismatch(tmp_path, capsys) -> None:
     doc = json.loads((folder / SBOM).read_text())
     doc["metadata"]["component"]["version"] = "0.0.1"
     (folder / SBOM).write_text(json.dumps(doc))
-    lines = [f"{_sha((folder / name).read_bytes())}  {name}" for name in (WHEEL, SDIST, SBOM)]
+    lines = [f"{_sha((folder / name).read_bytes())}  {name}" for name in (WHEEL, SDIST, SBOM, SDIST_SBOM)]
     (folder / "SHA256SUMS").write_text("\n".join(lines) + "\n")
     code, payload = _run([str(folder)], capsys)
     assert code == 1
-    assert _statuses(payload, "sbom") == {SBOM: "mismatch"}
+    assert _statuses(payload, "sbom") == {SBOM: "mismatch", SDIST_SBOM: "partial"}
 
 
 def test_missing_sbom_is_reported_and_only_fails_when_required(tmp_path, capsys, signed_repo) -> None:
@@ -292,10 +298,33 @@ def test_signed_tag_verifies_and_reports_signer(tmp_path, capsys, signed_repo) -
 def test_tag_from_current_checkout(tmp_path, capsys, signed_repo, monkeypatch) -> None:
     folder = _release(tmp_path)
     signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
+    (signed_repo.repo / "pyproject.toml").write_text('[project]\nname = "auditex"\n')
     monkeypatch.chdir(signed_repo.repo)
     code, payload = _run([str(folder), "--allowed-signers", str(signed_repo.allowed)], capsys)
     assert code == 0, payload
     assert _statuses(payload, "tag") == {f"v{VERSION}": "verified"}
+
+
+@pytest.mark.parametrize("pyproject", [None, '[project]\nname = "another-project"\n', "not toml ["])
+def test_a_tag_of_another_project_in_the_current_folder_is_not_judged(tmp_path, capsys, monkeypatch, pyproject) -> None:
+    if not shutil.which("git"):
+        pytest.skip("git is needed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env = _git_env(tmp_path)
+    _git(repo, env, "init", "-q")
+    _git(repo, env, "commit", "-q", "--allow-empty", "-m", "constructed")
+    _git(repo, env, "tag", f"v{VERSION}")
+    if pyproject is not None:
+        (repo / "pyproject.toml").write_text(pyproject)
+    folder = _release(tmp_path)
+    monkeypatch.chdir(repo)
+    code, payload = _run([str(folder)], capsys)
+    assert code == 2, payload
+    assert _statuses(payload, "tag") == {f"v{VERSION}": "not_checked"}
+    # A checkout the operator names is judged as asked.
+    code, payload = _run([str(folder), "--repo", str(repo)], capsys)
+    assert code == 1 and _statuses(payload, "tag") == {f"v{VERSION}": "mismatch"}
 
 
 @pytest.mark.parametrize("kind", ["other-key", "unsigned", "lightweight"])
@@ -469,11 +498,49 @@ def test_sbom_is_verified_only_through_the_signed_list(tmp_path, capsys, signed_
     folder = _release(tmp_path, sbom=True)
     code, payload = _run([str(folder), "--require", "sbom"], capsys)
     assert code == 2, payload
-    assert _statuses(payload, "sbom") == {SBOM: "partial"}
+    assert _statuses(payload, "sbom") == {SBOM: "partial", SDIST_SBOM: "partial"}
     signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
     code, payload = _run([str(folder), *_signed_args(signed_repo), "--require", "sbom", "--require", "tag"], capsys)
     assert code == 0, payload
-    assert _statuses(payload, "sbom") == {SBOM: "verified"}
+    assert _statuses(payload, "sbom") == {SBOM: "verified", SDIST_SBOM: "verified"}
+
+
+@pytest.mark.parametrize("target,present,missing", [("folder", SBOM, SDIST), ("wheel", SDIST_SBOM, WHEEL)])
+def test_required_sbom_needs_one_for_every_checked_file(tmp_path, capsys, signed_repo, target, present, missing) -> None:
+    folder = _release(tmp_path, sbom=True, sums=False)
+    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
+    for name in {SBOM, SDIST_SBOM} - {present}:
+        (folder / name).unlink()
+    path = folder if target == "folder" else folder / WHEEL
+    code, payload = _run([str(path), *_signed_args(signed_repo), "--require", "sbom"], capsys)
+    assert code == 2, payload
+    assert _statuses(payload, "sbom") == {present: "verified", missing: "not_checked"}
+    assert missing in payload["authenticated"]
+
+
+def test_an_sbom_under_another_name_covers_the_file_whose_digest_it_gives(tmp_path) -> None:
+    folder = _release(tmp_path, sbom=True, sums=False)
+    digests = {name: _sha((folder / name).read_bytes()) for name in (WHEEL, SDIST)}
+    saved = folder / "saved-sbom.json"
+    (folder / SBOM).rename(saved)
+    _, covers = release_verify.check_sbom(saved, None, "", {VERSION}, None, digests)
+    assert covers == {WHEEL}
+
+
+@pytest.mark.parametrize("body", [
+    json.dumps({"bomFormat": "CycloneDX", "metadata": metadata}) for metadata in (
+        [], ["x"], "x", {"component": "auditex"}, {"component": [1]}, {"component": {"name": "auditex", "version": [1]}},
+        {"component": {"name": {"a": 1}, "version": VERSION}},
+        {"component": {"name": "auditex", "version": VERSION, "hashes": 5}})
+] + ["[" * 200_000, "9" * 5000, "[]"], ids=["metadata-empty-list", "metadata-list", "metadata-text", "component-text",
+      "component-list", "version-list", "name-object", "hashes-number", "deep-nesting", "long-number", "list"])
+def test_odd_sbom_shapes_are_not_checked_and_never_crash(tmp_path, capsys, body) -> None:
+    folder = _release(tmp_path)
+    (folder / SBOM).write_text(body)
+    code, payload = _run([str(folder)], capsys)
+    assert code == 2, payload
+    assert _statuses(payload, "sbom")[SBOM] == "not_checked"
+    assert _statuses(payload, "sha256") == {WHEEL: "partial", SDIST: "partial"}
 
 
 def test_sbom_naming_another_artefact_digest_is_a_mismatch(tmp_path, capsys) -> None:
@@ -505,7 +572,8 @@ _GITHUB_ISSUER = "https://token.actions.githubusercontent.com"
 
 def _attestation(name: str, digest: str, *, repository: str | None = "magrathean-uk/auditex",
                  ref: str | None = f"refs/tags/v{VERSION}", tamper: bool = False, issuer: str | None = _GITHUB_ISSUER,
-                 workflow: str | None = "publish.yml", config_ref: str | None = None) -> dict:
+                 workflow: str | None = "publish.yml", config_ref: str | None = None,
+                 environment: str | None = "pypi") -> dict:
     key = ec.generate_private_key(ec.SECP256R1())
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "constructed")])
     now = dt.datetime.now(dt.UTC)
@@ -515,7 +583,8 @@ def _attestation(name: str, digest: str, *, repository: str | None = "magrathean
               f"@{config_ref or ref}") if workflow else None
     for oid, value in (("1.3.6.1.4.1.57264.1.8", issuer),
                        ("1.3.6.1.4.1.57264.1.12", repository and f"https://github.com/{repository}"),
-                       ("1.3.6.1.4.1.57264.1.14", ref), ("1.3.6.1.4.1.57264.1.18", config)):
+                       ("1.3.6.1.4.1.57264.1.14", ref), ("1.3.6.1.4.1.57264.1.18", config),
+                       ("1.3.6.1.4.1.57264.1.23", environment)):
         if value is not None:
             builder = builder.add_extension(x509.UnrecognizedExtension(x509.ObjectIdentifier(oid), _der_utf8(value)),
                                             False)
@@ -739,7 +808,9 @@ def test_a_publisher_other_than_the_trusted_publisher_is_a_mismatch(tmp_path, ca
 @pytest.mark.parametrize("cert", [
     {"ref": "refs/heads/dev"}, {"ref": None}, {"issuer": None}, {"issuer": "https://accounts.google.com"},
     {"workflow": None}, {"workflow": "release.yml"}, {"config_ref": "refs/heads/main"}, {"repository": None},
-], ids=["branch-ref", "no-ref", "no-issuer", "google-issuer", "no-config", "other-workflow", "config-ref", "no-repo"])
+    {"environment": None}, {"environment": "staging"},
+], ids=["branch-ref", "no-ref", "no-issuer", "google-issuer", "no-config", "other-workflow", "config-ref", "no-repo",
+        "no-environment", "other-environment"])
 def test_a_certificate_other_than_the_trusted_publisher_is_a_mismatch(tmp_path, capsys, monkeypatch, fake_policy,
                                                                        cert) -> None:
     calls: list = []
@@ -761,6 +832,81 @@ def test_bare_attestation_gets_the_full_check_against_the_trusted_publisher(tmp_
     code, payload = _run([str(folder / WHEEL)], capsys)
     assert _statuses(payload, "attestation") == {WHEEL: "verified"}, payload
     assert calls[0][0] == ("policy", "magrathean-uk/auditex", VERSION)
+
+
+@pytest.mark.parametrize("environment", [None, "staging"])
+def test_a_bare_attestation_from_another_environment_is_a_mismatch(tmp_path, capsys, no_pypi_attestations,
+                                                                   environment) -> None:
+    # A bare attestation has no publisher object, so only the certificate can say which environment signed it.
+    folder = _release(tmp_path)
+    digest = _sha((folder / WHEEL).read_bytes())
+    (folder / f"{WHEEL}.publish.attestation").write_text(
+        json.dumps(_attestation(WHEEL, digest, environment=environment)))
+    code, payload = _run([str(folder / WHEEL)], capsys)
+    assert code == 1, payload
+    assert _statuses(payload, "attestation") == {WHEEL: "mismatch"}
+
+
+# --- the real pypi-attestations package (tests/requirements-verify.txt) -----------------------------------------------
+
+# Sigstore signs with short-lived certificates and a public log, so a genuine provenance cannot be constructed. This is
+# PyPI's for a public release of requests, which its publish.yml also uploads from a version tag.
+_REQUESTS = "requests-2.34.2-py3-none-any.whl"
+_REQUESTS_SHA256 = "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
+
+
+@pytest.fixture
+def real_sigstore(tmp_path, monkeypatch):
+    pytest.importorskip("pypi_attestations", reason="pip install -r tests/requirements-verify.txt")
+    for name in ("HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setattr(release_verify, "TRUSTED_ENVIRONMENT", "publish")
+
+
+def _check_genuine(**changes) -> dict:
+    doc = json.loads(lzma.decompress((GENUINE / f"{_REQUESTS}.provenance.xz").read_bytes()))
+    args = {"filename": _REQUESTS, "digest": _REQUESTS_SHA256, "version": "2.34.2", "expected_repo": "psf/requests",
+            **changes}
+    return release_verify.check_provenance_doc(doc, args["filename"], args["digest"], args["version"],
+                                               expected_repo=args["expected_repo"], offline=True, source="saved")
+
+
+def test_a_genuine_provenance_verifies_offline_with_the_real_library(real_sigstore) -> None:
+    row = _check_genuine()
+    assert (row["status"], row["detail"]) == ("verified", "Sigstore verification passed (pypi-attestations)")
+
+
+def test_the_full_check_itself_refuses_another_tag_repository_or_digest(real_sigstore) -> None:
+    doc = json.loads(lzma.decompress((GENUINE / f"{_REQUESTS}.provenance.xz").read_bytes()))
+    attestations = doc["attestation_bundles"][0]["attestations"]
+    genuine = (_REQUESTS, _REQUESTS_SHA256, "2.34.2", "psf/requests")
+    assert release_verify._full_check(attestations, *genuine, True)[0] == "verified"
+    for index, value in ((1, "0" * 64), (2, "2.34.1"), (3, "magrathean-uk/auditex")):
+        changed = [*genuine[:index], value, *genuine[index + 1:]]
+        status, detail = release_verify._full_check(attestations, *changed, True)
+        assert status == "mismatch" and "Sigstore verification failed" in detail, (value, detail)
+
+
+@pytest.mark.parametrize("changes", [{"version": "2.34.1"}, {"expected_repo": "magrathean-uk/auditex"}])
+def test_a_genuine_provenance_of_another_release_is_a_mismatch(changes) -> None:
+    assert _check_genuine(**changes)["status"] == "mismatch"
+
+
+def test_the_environment_is_read_from_a_genuine_certificate(monkeypatch) -> None:
+    doc = json.loads(lzma.decompress((GENUINE / f"{_REQUESTS}.provenance.xz").read_bytes()))
+    (attestation,) = doc["attestation_bundles"][0]["attestations"]
+    args = (attestation, _REQUESTS, _REQUESTS_SHA256, "2.34.2", "psf/requests")
+    status, detail, _ = release_verify._inspect_attestation(*args)
+    assert (status, detail) == ("mismatch", "signed from environment publish, not pypi")
+    monkeypatch.setattr(release_verify, "TRUSTED_ENVIRONMENT", "publish")
+    assert release_verify._inspect_attestation(*args)[0] == "partial"
+
+
+def test_the_manual_names_the_tested_library_range() -> None:
+    root = Path(__file__).resolve().parents[1]
+    (requirement,) = [line for line in (root / "tests/requirements-verify.txt").read_text().splitlines()
+                      if line and not line.startswith("#")]
+    assert f"'{requirement}'" in (root / "docs/reference/verify-command.md").read_text(encoding="utf-8")
 
 
 def test_fetch_provenance_ignores_a_local_provenance_file(tmp_path, capsys, monkeypatch, fake_policy) -> None:

@@ -1857,8 +1857,8 @@ def test_no_public_cli_mcp_or_customer_document_surface(monkeypatch):
         assert all("assess-scubagear" not in name and "scubagear" not in name for name in names)
         assert "assess-scubagear-export" not in json.dumps(specs).lower()
     for args in ((), ("assess",)):
-        proc = subprocess.run([str(ROOT / ".venv/bin/auditex"), *args, "--help"],
-                              capture_output=True, text=True, timeout=30)
+        proc = subprocess.run([sys.executable, "-m", "auditex", *args, "--help"], capture_output=True, text=True,
+                              timeout=30, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
         assert proc.returncode == 0
         assert "assess-scubagear" not in proc.stdout.lower() and "scubagear" not in proc.stdout.lower()
     for folder in ("docs/guides", "docs/reference", "docs/provenance"):

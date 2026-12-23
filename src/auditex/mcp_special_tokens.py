@@ -22,6 +22,28 @@ SOURCES: tuple[tuple[str, str, str, str, str, int], ...] = (
     ('Granite', 'ibm-granite/granite-3.3-8b-instruct', '51dd4bc2ade4059a6bd87649d68aa11e4fb2529b', 'f65a6a5a911424c85f157c40cfbdf06e025814c755480ba2e998d7fba1178664', 'tokenizer_config.json', 26),
     ('Kimi', 'moonshotai/Kimi-K2-Instruct', 'fd1984e2b7a3350dbf7305fe73a4ede25c14de50', '5ba77d5822137ac3cb9337d2b84561d10425562cf8b8f2c74c91a832516a778d', 'tokenizer_config.json', 17),
 )
+# The other files a family's chat template was read from: (repository, revision, SHA-256, file); the SHA-256 is None when
+# the revision has no such file.
+TEMPLATE_FILES: tuple[tuple[str, str, str | None, str], ...] = (
+    ('mistralai/Ministral-3-8B-Instruct-2512', 'd2ff65a33fc5f72d77a65a2bc366feefd44ca320', 'b4888324bec5bc9317e00d45f634f830cde556cfc878999ff2d8e578963c9b14', 'tokenizer_config.json'),
+    ('mistralai/Ministral-3-8B-Instruct-2512', 'd2ff65a33fc5f72d77a65a2bc366feefd44ca320', '338c134a61cf54e1d250a8f6c2e974c788c14ae97dd6e7b2491d5446ec472490', 'chat_template.jinja'),
+    ('mistralai/Magistral-Small-2509', 'a31cc96ab10cf19bc42c628fedf1e359e0853c49', None, 'tokenizer_config.json'),
+    ('mistralai/Magistral-Small-2509', 'a31cc96ab10cf19bc42c628fedf1e359e0853c49', None, 'chat_template.jinja'),
+    ('mistralai/Mistral-7B-Instruct-v0.3', 'c170c708c41dac9275d15a8fff4eca08d52bab71', None, 'chat_template.jinja'),
+    ('Qwen/Qwen3.5-9B', 'c202236235762e1c871ad0ccb60c8ee5ba337b9a', 'a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715', 'chat_template.jinja'),
+    ('google/gemma-4-E4B-it', '4ecc2ba63bcac23ba4a767fc87025b1450f84c9c', '9f4fec4b1dc6ecddf8f4a92e9caea5971c0e67d81309f3f9066a2bee8c362633', 'tokenizer_config.json'),
+    ('google/gemma-4-E4B-it', '4ecc2ba63bcac23ba4a767fc87025b1450f84c9c', '0a2c8073c878ab1da004bee933a998606537bbb62016310352c7285c3f01c5b5', 'chat_template.jinja'),
+    ('unsloth/gemma-3-4b-it', 'bf46152c47f5dd20b896357cb51abc4c03b8ee8c', '7de1c58e208eda46e9c7f86397df37ec49883aeece39fb961e0a6b24088dd3c4', 'chat_template.jinja'),
+    ('unsloth/Llama-3.2-1B-Instruct', '5a8abab4a5d6f164389b1079fb721cfab8d7126c', '5816fce10444e03c2e9ee1ef8a4a1ea61ae7e69e438613f3b17b69d0426223a4', 'chat_template.jinja'),
+    ('NousResearch/Hermes-3-Llama-3.1-8B', '896ea440e5a9e6070e3d8a2774daf2b481ab425b', None, 'chat_template.jinja'),
+    ('openai/gpt-oss-20b', '6cee5e81ee83917806bbde320786a8fb61efebee', 'a4c9919cbbd4acdd51ccffe22da049264b1b73e59055fa58811a99efbd7c8146', 'chat_template.jinja'),
+    ('deepseek-ai/DeepSeek-V3.1', 'c0781d039fb7a1ba2abc4add0bdc293e92d2b8db', 'f3d66f405ce0315c754a3cc041f13be863fefcd62c240068098efdbd1924f8b5', 'tokenizer_config.json'),
+    ('deepseek-ai/DeepSeek-V3.1', 'c0781d039fb7a1ba2abc4add0bdc293e92d2b8db', None, 'chat_template.jinja'),
+    ('microsoft/Phi-4-mini-instruct', 'cfbefacb99257ffa30c83adab238a50856ac3083', None, 'chat_template.jinja'),
+    ('zai-org/GLM-4.6', 'be72194883d968d7923a07e2f61681ea9a2826d1', '44f815868bf02fa458dd2f741a338046f4bf45f398eb6d067766726b9d96cce3', 'chat_template.jinja'),
+    ('ibm-granite/granite-3.3-8b-instruct', '51dd4bc2ade4059a6bd87649d68aa11e4fb2529b', None, 'chat_template.jinja'),
+    ('moonshotai/Kimi-K2-Instruct', 'fd1984e2b7a3350dbf7305fe73a4ede25c14de50', '39e8c195b474c1a4148046f41fedd177b2ff8f420fa376e52fcdddb829e8f0c5', 'chat_template.jinja'),
+)
 # Every token the sources define, numbered runs aside.
 TOKENS: tuple[str, ...] = (
     '/nothink',
