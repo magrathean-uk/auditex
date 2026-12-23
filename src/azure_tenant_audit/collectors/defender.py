@@ -39,6 +39,8 @@ class DefenderCollector(Collector):
             },
             "defenderIncidents": {
                 "endpoint": "/security/incidents",
+                # Graph documents no largest page for incidents: a small one cannot be refused.
+                "max_top": 50,
                 "params": query_params,
             },
             # Reference lists: paged to the last row through the shared paging path (secureScoreControlProfiles

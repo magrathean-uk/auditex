@@ -6,26 +6,27 @@ from typing import Any
 from ..collection_gaps import (
     FANOUT_OBJECT_LIMIT,
     REASON_INPUT_LIMITED,
-    REASON_PAGINATION_FAILED,
     TRUNCATION_ERROR_CLASS,
     fanout_gap_row,
     section_total,
 )
 from ..data_minimisation import minimise_device_configurations, minimising_chunk_writer
 from ..endpoint_posture import UPDATE_RING_FIELDS, is_update_ring, project
-from ..graph import GraphClient, GraphError
+from ..graph import GraphClient
 from ._endpoint_reads import (
+    STATUS_OK,
+    ObjectRead,
     assignment_fanout,
     collector_partial,
     input_rows,
+    list_coverage_row,
     mark_section_scoped,
+    read_endpoints,
     scoped_gap_message,
 )
 from .base import (
     Collector,
     CollectorResult,
-    _classify_graph_error,
-    record_truncation,
     run_graph_endpoints,
 )
 
@@ -50,18 +51,6 @@ _UPDATE_PROFILE_LISTS = frozenset(list_name for list_name, _assignments, _scope 
 # The per-policy assignment reads of the first device configuration profiles (and the fan-out gap past them) belong to the
 # unassigned-policy rule alone: a tenant with more than ten profiles must not lose its update ring rules over them.
 _POLICY_ASSIGNMENT_SECTIONS = frozenset({"deviceConfigurationAssignments", "deviceConfigurationAssignmentsFanout"})
-
-
-def _follow_next_link(client: Any, rows: list[Any], next_link: str) -> tuple[list[Any], Exception | None]:
-    """Rows of a fan-out item plus its later pages; a failed page ends the list with the rows read so far and the error
-    (R045), so one page never crashes the collector and loses the sections already read."""
-    rows = list(rows)
-    try:
-        for item in client.iter_items(next_link):
-            rows.append(item)
-    except Exception as exc:  # noqa: BLE001
-        return rows, exc
-    return rows, None
 
 
 class IntuneDepthCollector(Collector):
@@ -128,157 +117,27 @@ class IntuneDepthCollector(Collector):
         configuration_rows = payload.get("deviceConfigurations", {}).get("value", [])
         if not isinstance(configuration_rows, list):
             configuration_rows = []
+        policies = [
+            policy for policy in configuration_rows[:FANOUT_OBJECT_LIMIT] if isinstance(policy.get("id"), str) and policy["id"]
+        ]
+        endpoints = [f"/deviceManagement/deviceConfigurations/{policy['id']}/assignments" for policy in policies]
         assignment_rows: list[dict[str, Any]] = []
-        fanout_specs: list[dict[str, Any]] = []
-        for policy in configuration_rows[:FANOUT_OBJECT_LIMIT]:
-            policy_id = policy.get("id")
-            if not isinstance(policy_id, str) or not policy_id:
-                continue
-            fanout_specs.append(
-                {
-                    "policy": policy,
-                    "policy_id": policy_id,
-                    "endpoint": f"/deviceManagement/deviceConfigurations/{policy_id}/assignments",
-                }
+        failures: list[ObjectRead] = []
+        started = time.perf_counter()
+        results = read_endpoints(client, endpoints, rows=True)
+        for policy, endpoint, result in zip(policies, endpoints, results, strict=True):
+            if result.rows is not None:
+                entry = {"policyId": policy["id"], "displayName": policy.get("displayName"), "assignments": result.rows}
+                if result.later_page_failed:
+                    entry["collection_truncated"] = True
+                assignment_rows.append(entry)
+            if result.status != STATUS_OK:
+                failures.append(result)
+            coverage.append(
+                list_coverage_row(
+                    self.name, "deviceConfigurationAssignments", endpoint, result, started, policy_id=policy["id"]
+                )
             )
-
-        batch_results: list[dict[str, Any]] | None = None
-        if fanout_specs and hasattr(client, "get_batch"):
-            batch_start = time.perf_counter()
-            try:
-                batch_results = client.get_batch(
-                    [
-                        {
-                            "path": spec["endpoint"],
-                            "params": {"$top": "50"},
-                        }
-                        for spec in fanout_specs
-                    ]
-                )
-            except Exception:  # noqa: BLE001
-                batch_results = None
-
-        if batch_results is not None and len(batch_results) == len(fanout_specs):
-            for spec, result in zip(fanout_specs, batch_results, strict=False):
-                endpoint = spec["endpoint"]
-                policy = spec["policy"]
-                policy_id = spec["policy_id"]
-                status = result.get("status") if isinstance(result, dict) else None
-                body = result.get("body") if isinstance(result, dict) else None
-                if status == 200 and isinstance(body, dict):
-                    assignments = body.get("value", [])
-                    if not isinstance(assignments, list):
-                        assignments = []
-                    next_link = body.get("@odata.nextLink")
-                    page_error: Exception | None = None
-                    if isinstance(next_link, str) and next_link:
-                        assignments, page_error = _follow_next_link(client, assignments, next_link)
-                    entry = {
-                        "policyId": policy_id,
-                        "displayName": policy.get("displayName"),
-                        "assignments": assignments,
-                    }
-                    row = {
-                        "collector": self.name,
-                        "type": "graph",
-                        "name": "deviceConfigurationAssignments",
-                        "endpoint": endpoint,
-                        "policy_id": policy_id,
-                        "status": "ok",
-                        "item_count": len(assignments),
-                        "duration_ms": round((time.perf_counter() - batch_start) * 1000, 2),
-                        "error_class": None,
-                        "error": None,
-                    }
-                    if page_error is not None:
-                        # The assignments read so far stay, marked cut; the policy's read is a failed, truncated gap.
-                        entry["collection_truncated"] = True
-                        error_class, error = _classify_graph_error(page_error)
-                        row.update(status="failed", error_class=error_class, error=error)
-                        record_truncation(row, list_name="deviceConfigurationAssignments", rows=len(assignments),
-                                          limit=None, reason=REASON_PAGINATION_FAILED)
-                    assignment_rows.append(entry)
-                    coverage.append(row)
-                    continue
-
-                error_code = result.get("error_code") if isinstance(result, dict) else None
-                error_message = result.get("error") if isinstance(result, dict) else None
-                if isinstance(body, dict):
-                    error = body.get("error")
-                    if isinstance(error, dict):
-                        error_code = error_code or error.get("code")
-                        error_message = error_message or error.get("message")
-                    elif isinstance(error, str):
-                        error_message = error_message or error
-                error_exc = GraphError(
-                    str(error_message or "Graph batch request failed."),
-                    status=status if isinstance(status, int) else None,
-                    request=endpoint,
-                    error_code=error_code if isinstance(error_code, str) else None,
-                )
-                error_class, error = _classify_graph_error(error_exc)
-                coverage.append(
-                    {
-                        "collector": self.name,
-                        "type": "graph",
-                        "name": "deviceConfigurationAssignments",
-                        "endpoint": endpoint,
-                        "policy_id": policy_id,
-                        "status": "failed",
-                        "item_count": 0,
-                        "duration_ms": round((time.perf_counter() - batch_start) * 1000, 2),
-                        "error_class": error_class,
-                        "error": error,
-                    }
-                )
-        else:
-            for policy in configuration_rows[:FANOUT_OBJECT_LIMIT]:
-                policy_id = policy.get("id")
-                if not isinstance(policy_id, str) or not policy_id:
-                    continue
-                endpoint = f"/deviceManagement/deviceConfigurations/{policy_id}/assignments"
-                start = time.perf_counter()
-                try:
-                    assignments = client.get_all(endpoint, params={"$top": "50"})
-                    if not isinstance(assignments, list):
-                        assignments = []
-                    assignment_rows.append(
-                        {
-                            "policyId": policy_id,
-                            "displayName": policy.get("displayName"),
-                            "assignments": assignments,
-                        }
-                    )
-                    coverage.append(
-                        {
-                            "collector": self.name,
-                            "type": "graph",
-                            "name": "deviceConfigurationAssignments",
-                            "endpoint": endpoint,
-                            "policy_id": policy_id,
-                            "status": "ok",
-                            "item_count": len(assignments),
-                            "duration_ms": round((time.perf_counter() - start) * 1000, 2),
-                            "error_class": None,
-                            "error": None,
-                        }
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    error_class, error = _classify_graph_error(exc)
-                    coverage.append(
-                        {
-                            "collector": self.name,
-                            "type": "graph",
-                            "name": "deviceConfigurationAssignments",
-                            "endpoint": endpoint,
-                            "policy_id": policy_id,
-                            "status": "failed",
-                            "item_count": 0,
-                            "duration_ms": round((time.perf_counter() - start) * 1000, 2),
-                            "error_class": error_class,
-                            "error": error,
-                        }
-                    )
 
         configuration_total = section_total(payload.get("deviceConfigurations"), configuration_rows)
         if configuration_total > FANOUT_OBJECT_LIMIT:
@@ -292,7 +151,13 @@ class IntuneDepthCollector(Collector):
                     scope="Device configuration assignments",
                 )
             )
-        payload["deviceConfigurationAssignments"] = {"value": assignment_rows}
+        assignments: dict[str, Any] = {"value": assignment_rows}
+        if failures:
+            # The section says it too: a replay has no coverage rows, and an unread list is not "nothing is assigned".
+            assignments.update(status="partial", failed_operation_count=len(failures))
+            if not assignment_rows:
+                assignments.update(status="failed", error=failures[0].error, error_class=failures[0].error_class)
+        payload["deviceConfigurationAssignments"] = assignments
         # The beta update profile lists and everything derived from the update rings are evidence of their own:
         # a failed or cut one stays in its section (the update rules and the summary read it) and does not make
         # the rest of the collector, such as the unassigned-policy rule, not assessed. The converse holds for the

@@ -7,19 +7,18 @@ from ..chunk_reader import iter_endpoint_records
 from ..collection_gaps import (
     REASON_FANOUT_LIMIT,
     REASON_INPUT_LIMITED,
-    REASON_PAGINATION_FAILED,
     fanout_gap_row,
     section_total,
     section_was_cut,
 )
-from ..graph import INCOMPLETE_EVIDENCE, GraphClient, GraphError
+from ..graph import GraphClient
+from ._endpoint_reads import list_coverage_row, read_endpoints
 from .base import (
     Collector,
     CollectorResult,
     _classify_graph_error,
     _InvalidCollectionPage,
     _validated_collection,
-    record_truncation,
     run_graph_endpoints,
 )
 
@@ -28,17 +27,6 @@ _MICROSOFT_GRAPH_APP_ID = "00000003-0000-0000-c000-000000000000"
 _SERVICE_PRINCIPAL_FANOUT_LIMIT = 1000
 _RELATIONSHIP_BATCH_SIZE = 100
 
-
-def _follow_next_link(client: Any, rows: list[Any], next_link: str) -> tuple[list[Any], Exception | None]:
-    """Rows of a fan-out item plus its later pages; a failed page ends the list with the rows read so far and the error
-    (R030, R045), so one page never crashes the collector and loses the sections already read."""
-    rows = list(rows)
-    try:
-        for item in client.iter_items(next_link):
-            rows.append(item)
-    except Exception as exc:  # noqa: BLE001
-        return rows, exc
-    return rows, None
 
 # Resource identifiers from ScubaGear's RiskyAppPermissions.json, revision 2446ad72.
 RISKY_RESOURCE_APP_IDS = (
@@ -277,160 +265,16 @@ class AppConsentCollector(Collector):
         name: str, relation: str, property_name: str,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """One relationship list per service principal, with one coverage row for each read."""
-        target_list: list[dict[str, Any]] = []
+        started = time.perf_counter()
+        endpoints = [f"/servicePrincipals/{sp_id}/{relation}" for sp_id in sp_ids]
+        rows: list[dict[str, Any]] = []
         coverage: list[dict[str, Any]] = []
-        for offset in range(0, len(sp_ids), _RELATIONSHIP_BATCH_SIZE):
-            specs = [
-                {
-                    "name": name,
-                    "endpoint": f"/servicePrincipals/{sp_id}/{relation}",
-                    "service_principal_id": sp_id,
-                    "displayName": principals[sp_id]["displayName"],
-                    "property_name": property_name,
-                    "target_list": target_list,
-                }
-                for sp_id in sp_ids[offset:offset + _RELATIONSHIP_BATCH_SIZE]
-            ]
-            self._read_specs(client, specs, coverage)
-        return target_list, coverage
-
-    def _read_specs(self, client: GraphClient, fanout_specs: list[dict[str, Any]], coverage: list[dict[str, Any]]) -> None:
-        batch_results: list[dict[str, Any]] | None = None
-        if hasattr(client, "get_batch"):
-            batch_start = time.perf_counter()
-            try:
-                batch_results = client.get_batch(
-                    [
-                        {
-                            "path": spec["endpoint"],
-                            "params": {"$top": "50"},
-                        }
-                        for spec in fanout_specs
-                    ]
-                )
-            except Exception:  # noqa: BLE001
-                batch_results = None
-
-        if batch_results is not None and len(batch_results) == len(fanout_specs):
-            for spec, result in zip(fanout_specs, batch_results, strict=False):
-                endpoint = spec["endpoint"]
-                target_list = spec["target_list"]
-                status = result.get("status") if isinstance(result, dict) else None
-                body = result.get("body") if isinstance(result, dict) else None
-                # A 200 answer is a read only when it carries a value list; one without (a missing or null value) is a
-                # failed read, never an empty list, so an unread owner list is not reported as zero owners.
-                if status == 200 and isinstance(body, dict) and isinstance(body.get("value"), list):
-                    rows = body["value"]
-                    next_link = body.get("@odata.nextLink")
-                    page_error: Exception | None = None
-                    if isinstance(next_link, str) and next_link:
-                        rows, page_error = _follow_next_link(client, rows, next_link)
-                    entry = {
-                        "servicePrincipalId": spec["service_principal_id"],
-                        "displayName": spec["displayName"],
-                        spec["property_name"]: rows,
-                    }
-                    row = {
-                        "collector": self.name,
-                        "type": "graph",
-                        "name": spec["name"],
-                        "endpoint": endpoint,
-                        "service_principal_id": spec["service_principal_id"],
-                        "status": "ok",
-                        "item_count": len(rows),
-                        "duration_ms": round((time.perf_counter() - batch_start) * 1000, 2),
-                        "error_class": None,
-                        "error": None,
-                    }
-                    if page_error is not None:
-                        # The rows read so far stay, marked cut; the object's read is a failed, truncated gap.
-                        entry["collection_truncated"] = True
-                        error_class, error = _classify_graph_error(page_error)
-                        row.update(status="failed", error_class=error_class, error=error)
-                        record_truncation(row, list_name=spec["name"], rows=len(rows), limit=None,
-                                          reason=REASON_PAGINATION_FAILED)
-                    target_list.append(entry)
-                    coverage.append(row)
-                    continue
-
-                error_code = result.get("error_code") if isinstance(result, dict) else None
-                error_message = result.get("error") if isinstance(result, dict) else None
-                if isinstance(body, dict):
-                    error = body.get("error")
-                    if isinstance(error, dict):
-                        error_code = error_code or error.get("code")
-                        error_message = error_message or error.get("message")
-                    elif isinstance(error, str):
-                        error_message = error_message or error
-                if status == 200 and not error_message:
-                    error_code, error_message = INCOMPLETE_EVIDENCE, "Graph answered without a value list."
-                error_text = str(error_message or "Graph batch request failed.")
-                error_status = status if isinstance(status, int) else None
-                error_exc = GraphError(
-                    error_text,
-                    status=error_status,
-                    request=endpoint,
-                    error_code=error_code if isinstance(error_code, str) else None,
-                )
-                error_class, error = _classify_graph_error(error_exc)
-                coverage.append(
-                    {
-                        "collector": self.name,
-                        "type": "graph",
-                        "name": spec["name"],
-                        "endpoint": endpoint,
-                        "service_principal_id": spec["service_principal_id"],
-                        "status": "failed",
-                        "item_count": 0,
-                        "duration_ms": round((time.perf_counter() - batch_start) * 1000, 2),
-                        "error_class": error_class,
-                        "error": error,
-                    }
-                )
-        else:
-            for spec in fanout_specs:
-                start = time.perf_counter()
-                endpoint = spec["endpoint"]
-                target_list = spec["target_list"]
-                try:
-                    rows = client.get_all(endpoint, params={"$top": "50"})
-                    if not isinstance(rows, list):
-                        raise GraphError("Graph answered without a value list.", status=200, request=endpoint,
-                                         error_code=INCOMPLETE_EVIDENCE)
-                    target_list.append(
-                        {
-                            "servicePrincipalId": spec["service_principal_id"],
-                            "displayName": spec["displayName"],
-                            spec["property_name"]: rows,
-                        }
-                    )
-                    coverage.append(
-                        {
-                            "collector": self.name,
-                            "type": "graph",
-                            "name": spec["name"],
-                            "endpoint": endpoint,
-                            "service_principal_id": spec["service_principal_id"],
-                            "status": "ok",
-                            "item_count": len(rows),
-                            "duration_ms": round((time.perf_counter() - start) * 1000, 2),
-                            "error_class": None,
-                            "error": None,
-                        }
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    error_class, error = _classify_graph_error(exc)
-                    coverage.append(
-                        {
-                            "collector": self.name,
-                            "type": "graph",
-                            "name": spec["name"],
-                            "endpoint": endpoint,
-                            "service_principal_id": spec["service_principal_id"],
-                            "status": "failed",
-                            "item_count": 0,
-                            "duration_ms": round((time.perf_counter() - start) * 1000, 2),
-                            "error_class": error_class,
-                            "error": error,
-                        }
-                    )
+        results = read_endpoints(client, endpoints, rows=True, batch_size=_RELATIONSHIP_BATCH_SIZE)
+        for sp_id, endpoint, result in zip(sp_ids, endpoints, results, strict=True):
+            if result.rows is not None:
+                entry = {"servicePrincipalId": sp_id, "displayName": principals[sp_id]["displayName"], property_name: result.rows}
+                if result.later_page_failed:
+                    entry["collection_truncated"] = True
+                rows.append(entry)
+            coverage.append(list_coverage_row(self.name, name, endpoint, result, started, service_principal_id=sp_id))
+        return rows, coverage

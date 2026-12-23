@@ -32,7 +32,15 @@ class _Client:
             return list(DOMAINS)
         raise AssertionError(path)
 
+    def _single_answer(self, path):
+        try:
+            return {"status": 200, "body": self.get_json(path)}
+        except GraphError as exc:
+            return {"status": exc.status, "body": {"error": {"code": exc.error_code, "message": str(exc)}}}
+
     def get_batch(self, requests):
+        if not any(spec["path"].endswith("/mailFolders") for spec in requests):
+            return [self._single_answer(spec["path"]) for spec in requests]
         self.paths.extend(spec["path"] for spec in requests)
         if self.folders_error:
             raise self.folders_error

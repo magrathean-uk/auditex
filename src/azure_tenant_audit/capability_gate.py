@@ -4,6 +4,8 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
+from .collection_gaps import section_was_cut
+
 BLOCKER_KINDS = (
     "none",
     "auth_scope",
@@ -32,6 +34,9 @@ _TRUSTED_STATUSES = {
 # (subscribedSkus) disambiguates the two.
 INTUNE_COLLECTORS = frozenset({"intune", "intune_depth"})
 _INTUNE_SERVICE_PLAN_PREFIXES = ("INTUNE",)
+# Plans of that name without Intune itself: Basic Mobility and Security, which the Office 365 plans carry, and the security
+# settings management of Defender for Endpoint.
+_NOT_INTUNE_SERVICE_PLANS = frozenset({"INTUNE_O365", "INTUNE_DEFENDER"})
 _INTUNE_SKU_PART_NUMBERS = frozenset(
     {
         "EMS",
@@ -74,6 +79,8 @@ def _sku_has_intune(sku: Mapping[str, Any]) -> bool:
             continue
         name = _text(plan.get("servicePlanName") or plan.get("service_plan_name")).upper()
         provisioning = _text(plan.get("provisioningStatus") or plan.get("provisioning_status")).lower()
+        if name in _NOT_INTUNE_SERVICE_PLANS:
+            continue
         if name.startswith(_INTUNE_SERVICE_PLAN_PREFIXES) and provisioning != "disabled":
             return True
     return False
@@ -82,8 +89,8 @@ def _sku_has_intune(sku: Mapping[str, Any]) -> bool:
 def intune_license_state(collector_payloads: Mapping[str, Any] | None) -> str:
     """Return "present", "absent", or "unknown" for Intune-capable licensing.
 
-    "unknown" means licensing was not collected or the subscribedSkus read failed,
-    in which case callers must not infer a licence gap.
+    "unknown" means licensing was not collected, or the subscribedSkus read failed or was cut before an
+    Intune licence appeared, in which case callers must not infer a licence gap.
     """
     licensing = (collector_payloads or {}).get("licensing")
     if not isinstance(licensing, Mapping):
@@ -94,7 +101,7 @@ def intune_license_state(collector_payloads: Mapping[str, Any] | None) -> str:
     skus = [item for item in section["value"] if isinstance(item, Mapping)]
     if any(_sku_is_active(sku) and _sku_has_intune(sku) for sku in skus):
         return "present"
-    return "absent"
+    return "unknown" if section_was_cut(section) else "absent"
 
 
 def _is_intune_forbidden(row: Mapping[str, Any]) -> bool:
@@ -144,18 +151,23 @@ def _strings(value: Any) -> list[str]:
     return [str(item) for item in value if str(item)]
 
 
+# A read that failed only for the moment: the words of its error say nothing about a licence, a role or a missing service.
+_TRANSIENT_CLASSES = frozenset({"graph_transient", "graph_http_429", "google_transient", "rate_limited"})
+
+
 def _haystack(row: Mapping[str, Any]) -> str:
-    values: list[str] = []
-    for key in ("status", "reason", "notes", "error_class", "error", "message"):
-        value = row.get(key)
-        if value:
-            values.append(str(value))
+    """What the reads answered. ``notes`` and endpoint names are the collector's own text, so they are left out."""
+    values = [str(row.get(key) or "") for key in ("status", "reason", "error_class", "message")]
+    if _text(row.get("error_class")) not in _TRANSIENT_CLASSES:
+        values.append(str(row.get("error") or ""))
     endpoint_statuses = row.get("endpoint_statuses")
     if isinstance(endpoint_statuses, list):
         for item in endpoint_statuses:
             if not isinstance(item, Mapping):
                 continue
-            values.extend(str(item.get(key) or "") for key in ("name", "status", "error_class", "error"))
+            values.extend(str(item.get(key) or "") for key in ("status", "error_class"))
+            if _text(item.get("error_class")) not in _TRANSIENT_CLASSES:
+                values.append(str(item.get("error") or ""))
     return " ".join(values).lower()
 
 

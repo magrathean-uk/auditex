@@ -8,6 +8,7 @@ import random
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode, urljoin, urlparse
@@ -42,6 +43,12 @@ NEXT_LINK_REFUSED = "NextLinkRefused"
 INCOMPLETE_EVIDENCE = "IncompleteEvidence"
 # Error code of a request the client refused because it is not a read (see read_only_violation).
 READ_ONLY_VIOLATION = "ReadOnlyViolation"
+# Error code of a read that was not sent, because its service asked for a longer wait than may be spent on it.
+THROTTLE_HOLD = "ThrottleHold"
+# Error code of a $batch item whose chunk got no usable answer because batching itself failed: it may be read alone.
+BATCH_UNAVAILABLE = "BatchUnavailable"
+# A run may spend this many times ``max_retry_wait_seconds`` on waits that a service announced to an earlier read.
+_HOLD_WAITS_PER_RUN = 5
 # Error code of a redirect the client refused to follow (a host that is not Microsoft, a loop, a downgrade).
 REDIRECT_REFUSED = "RedirectRefused"
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
@@ -281,6 +288,39 @@ def _licence_refusal(response: Any) -> bool:
     return any(phrase in lower for phrase in _LICENCE_PHRASES)
 
 
+def _token_refused(response: Any) -> bool:
+    """Whether a 401 answer refuses the token itself. Intune and Defender also answer 401 for a missing scope or service."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    error = payload.get("error") if isinstance(payload, dict) else None
+    return isinstance(error, dict) and error.get("code") == "InvalidAuthenticationToken"
+
+
+def error_only_body(payload: Any) -> bool:
+    """Whether an answer holds an error object and no data, whatever its HTTP status says."""
+    return (
+        isinstance(payload, dict) and bool(payload.get("error"))
+        and all(key == "error" or str(key).startswith("@") for key in payload)
+    )
+
+
+def _retry_after_seconds(value: str | None) -> float | None:
+    """The seconds a ``Retry-After`` header asks for; None for an HTTP date, NaN or infinity, which give no usable delay."""
+    try:
+        seconds = float(value) if value else math.nan
+    except ValueError:
+        return None
+    return seconds if math.isfinite(seconds) else None
+
+
+def _path_parts(url: str) -> list[str]:
+    """The path segments of a Graph URL without the API version and without function arguments."""
+    parts = [item.split("(", 1)[0] for item in urlparse(url).path.split("/") if item]
+    return parts[1:] if parts and parts[0] in {"v1.0", "beta"} else parts
+
+
 def _off_graph_reason(response: Any) -> str:
     """An error from the download host after a redirect: its body can echo the signed URL (a credential), so only the
     host and status are kept (R158)."""
@@ -347,9 +387,16 @@ class GraphClient:
     _next_request_not_before: float = field(default=0.0, init=False)
     _permission_failures: dict[str, int] = field(default_factory=dict, init=False)
     _token_claims: dict[str, Any] | None = field(default=None, init=False)
-    # Certificate credential runtime, process memory only: one msal app and scope -> (token, refresh deadline).
+    # Service -> monotonic time before which it asked not to be called, from a Retry-After that was not waited out.
+    _hold_until: dict[str, float] = field(default_factory=dict, init=False)
+    _hold_budget: _WaitBudget | None = field(default=None, init=False)
+    _shared_wait: _WaitBudget | None = field(default=None, init=False)
+    # Certificate credential runtime, process memory only: one msal app and
+    # scope -> (token, monotonic refresh deadline, wall-clock refresh deadline).
     _certificate_app: Any = field(default=None, init=False, repr=False, compare=False)
-    _certificate_tokens: dict[str, tuple[str, float]] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _certificate_tokens: dict[str, tuple[str, float, float]] = field(default_factory=dict, init=False, repr=False, compare=False)
+    # Set when a freshly minted token was refused as well: minting again would not help.
+    _new_token_refused: bool = field(default=False, init=False, repr=False, compare=False)
     _certificate_lock: Any = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
     # Injected clock for tests: a monotonic reading and a wait; None uses time.monotonic and time.sleep.
     clock: Callable[[], float] | None = field(default=None, repr=False, compare=False)
@@ -384,14 +431,79 @@ class GraphClient:
     def _throttle_policy(self) -> ThrottlePolicy:
         return THROTTLE_POLICIES.get(self.auth.throttle_mode, THROTTLE_POLICIES["safe"])
 
-    def _request_family(self, url: str) -> str:
-        path = urlparse(url).path
-        parts = [item for item in path.split("/") if item]
-        if parts and parts[0] in {"v1.0", "beta"}:
-            parts = parts[1:]
-        # Two segments: /security/alerts_v2 and /security/secureScores need different permissions,
-        # so a 403 on one must not stop the other.
-        return "/".join(part.split("(", 1)[0] for part in parts[:2]) if parts else "root"
+    def _request_family(self, url: str, params: Any = None) -> str:
+        """What a permission refusal counts for: the whole path, and ``signInActivity``, which needs its own permission.
+
+        Neighbouring paths often need different permissions (serviceAnnouncement/issues and /messages), and one object can
+        be refused where the next one is not, so a refusal never stops the read of another path.
+        """
+        family = "/".join(_path_parts(url)) or "root"
+        selected = f"{urlparse(url).query} {params.get('$select') if isinstance(params, dict) else ''}"
+        return f"{family}?signInActivity" if "signinactivity" in selected.lower() else family
+
+    @staticmethod
+    def _throttle_service(url: str) -> str:
+        """The service whose throttling a read shares: the first path segment, or one mailbox (Exchange limits each)."""
+        parts = _path_parts(url)
+        if len(parts) > 2 and parts[0] == "users" and parts[2].lower() in {"mailfolders", "mailboxsettings"}:
+            return f"users/{parts[1]}/mailbox"
+        return parts[0] if parts else "root"
+
+    def _note_throttle(self, url: str, retry_after: str | None) -> None:
+        """Remember a ``Retry-After`` that is not waited out, so that the next read of the service does not ignore it."""
+        seconds = _retry_after_seconds(retry_after)
+        if seconds is not None and seconds > 0:
+            service = self._throttle_service(url)
+            self._hold_until[service] = max(self._hold_until.get(service, 0.0), self._monotonic() + seconds)
+
+    def _held_seconds(self, url: str) -> float:
+        return max(self._hold_until.get(self._throttle_service(url), 0.0) - self._monotonic(), 0.0)
+
+    def _wait_for_holds(self, urls: list[str], wait_budget: _WaitBudget) -> list[str]:
+        """Wait until the services of ``urls`` may be called again; return the urls whose wait is too long to spend."""
+        if self._hold_budget is None:
+            self._hold_budget = _WaitBudget(self._throttle_policy().max_retry_wait_seconds * _HOLD_WAITS_PER_RUN)
+        waits = {url: seconds for url in urls if (seconds := self._held_seconds(url)) > 0}
+        refused = [url for url, seconds in waits.items() if not (wait_budget.allows(seconds) and self._hold_budget.allows(seconds))]
+        seconds = max((seconds for url, seconds in waits.items() if url not in refused), default=0.0)
+        if seconds > 0:
+            services = sorted({self._throttle_service(url) for url in waits if url not in refused})
+            self._emit(
+                "graph.request.throttle_wait",
+                "Waiting until a throttled service may be called again",
+                {"services": services, "wait_seconds": seconds, "mode": self.auth.throttle_mode},
+            )
+            self._take_wait(wait_budget, seconds)
+            self._hold_budget.take(seconds)
+            for service in services:
+                self._hold_until.pop(service, None)
+        if refused:
+            self._emit(
+                "graph.request.throttle_hold",
+                "Not sent: the service asked for a longer wait",
+                {
+                    "urls": refused,
+                    "services": sorted({self._throttle_service(url) for url in refused}),
+                    "remaining_seconds": round(max(waits[url] for url in refused), 3),
+                    "mode": self.auth.throttle_mode,
+                },
+            )
+        return refused
+
+    def _hold_message(self, url: str) -> str:
+        return (
+            f"Not sent: Microsoft Graph asked to wait {math.ceil(self._held_seconds(url))} more seconds before the next "
+            f"request to '{self._throttle_service(url)}', longer than throttle mode '{self.auth.throttle_mode}' allows."
+        )
+
+    @contextmanager
+    def shared_wait(self) -> Iterator[None]:
+        """The single reads inside the block share one retry-wait allowance, as the items of a ``$batch`` chunk do."""
+        previous, self._shared_wait = self._shared_wait, _WaitBudget(self._throttle_policy().max_retry_wait_seconds)
+        try:
+            yield
+        finally:
+            self._shared_wait = previous
 
     def _apply_pacing(self, *, method: str, url: str, attempt: int) -> None:
         now = self._monotonic()
@@ -423,14 +535,9 @@ class GraphClient:
 
     def _retry_delay(self, attempt: int, *, retry_after: str | None = None) -> float:
         policy = self._throttle_policy()
-        if retry_after:
-            try:
-                seconds = float(retry_after)
-            except ValueError:
-                seconds = math.nan
-            # An HTTP date, NaN or infinity is not a usable delay: the policy back-off applies instead.
-            if math.isfinite(seconds):
-                return max(seconds, policy.base_backoff_seconds)
+        seconds = _retry_after_seconds(retry_after)
+        if seconds is not None:
+            return max(seconds, policy.base_backoff_seconds)
         return round(policy.base_backoff_seconds * (2 ** max(0, attempt - 1)), 2)
 
     def ensure_token(self) -> str:
@@ -462,11 +569,12 @@ class GraphClient:
         """An app token from the certificate credential, cached in memory until its refresh deadline."""
         with self._certificate_lock:
             cached = self._certificate_tokens.get(scope)
-            if cached is not None and time.monotonic() < cached[1]:
+            # The monotonic clock stands still while the computer sleeps, the wall clock can be set back: either one expires it.
+            if cached is not None and time.monotonic() < cached[1] and time.time() < cached[2]:
                 return cached[0]
             self._certificate_tokens.pop(scope, None)
             check_single_credential(self.auth)
-            started = time.monotonic()
+            started, started_wall = time.monotonic(), time.time()
             # Events name the mode, endpoint and scope only: no assertion, key, token or vendor diagnostic.
             self._emit(
                 "graph.token.requested",
@@ -484,7 +592,8 @@ class GraphClient:
                 # A GraphError, so each Graph read fails as it does for a refused secret, with a fixed message.
                 code = failure if failure == "certificate_authority_refused" else "certificate_token_failed"
                 raise GraphError(CERTIFICATE_ERRORS[code], error_code=code)
-            self._certificate_tokens[scope] = (token, started + max(0.0, lifetime - _CERTIFICATE_REFRESH_MARGIN_SECONDS))
+            usable = max(0.0, lifetime - _CERTIFICATE_REFRESH_MARGIN_SECONDS)
+            self._certificate_tokens[scope] = (token, started + usable, started_wall + usable)
             if scope == self.auth.graph_scope:
                 self._token = token
             self._emit(
@@ -493,6 +602,18 @@ class GraphClient:
                 {"mode": "certificate", "scope": scope, "duration_ms": duration_ms},
             )
             return token
+
+    def _drop_refused_token(self, token: str) -> bool:
+        """Forget a Graph token that Graph refused, so that the next one is minted; False when a new one cannot help."""
+        if self.auth.certificate is None or self._new_token_refused:
+            return False
+        with self._certificate_lock:
+            cached = self._certificate_tokens.get(self.auth.graph_scope)
+            if cached is not None and cached[0] == token:
+                del self._certificate_tokens[self.auth.graph_scope]
+                # msal keeps the token in its own cache and would hand it out again.
+                self._certificate_app = None
+        return True
 
     def _certificate_exchange(self, scope: str) -> tuple[str | None, float, str | None]:
         """Run msal inside one frame; every failure comes back as a fixed code, never an exception or body.
@@ -570,9 +691,10 @@ class GraphClient:
         if wait_budget is None:
             # Every read has a retry-wait bound, not only a $batch chunk (R104): a Retry-After past it is not slept, and
             # the throttled answer is returned so the read becomes a recorded gap instead of a run that looks hung.
-            wait_budget = _WaitBudget(self._throttle_policy().max_retry_wait_seconds)
+            wait_budget = self._shared_wait or _WaitBudget(self._throttle_policy().max_retry_wait_seconds)
         attempt = 0
-        family = self._request_family(url)
+        reauthenticated = False
+        family = self._request_family(url, kwargs.get("params"))
         permission_stop_after = self._throttle_policy().permission_stop_after
         while True:
             attempt += 1
@@ -588,6 +710,8 @@ class GraphClient:
                     request=url,
                     error_code="PermissionStop",
                 )
+            if attempt == 1 and self._wait_for_holds([url], wait_budget):
+                raise GraphError(self._hold_message(url), status=429, request=url, error_code=THROTTLE_HOLD)
             self._apply_pacing(method=method, url=url, attempt=attempt)
             request_start = time.time()
             started: dict[str, Any] = {
@@ -635,6 +759,19 @@ class GraphClient:
                     # link, within the same bound as a blip on Graph itself (R033). The error is already redacted.
                     self._retry_transport_error(exc, method=method, url=url, attempt=attempt, wait_budget=wait_budget)
                     continue
+            if response.status_code == 401 and _token_refused(response):
+                if reauthenticated:
+                    self._new_token_refused = True
+                elif self._drop_refused_token(token):
+                    reauthenticated = True
+                    token = self.ensure_token()
+                    headers["Authorization"] = f"Bearer {token}"
+                    self._emit(
+                        "graph.request.retry",
+                        "Token refused, retrying once with a new one",
+                        {"method": method, "url": url, "attempt": attempt, "backoff_seconds": 0.0, "reason": "token_refused"},
+                    )
+                    continue
             if response.status_code == 403 and permission_stop_after:
                 # A licence answer is not a permission refusal: sibling reads of the family may still be licensed or
                 # take another path (R004), so only genuine authorisation refusals count toward the stop.
@@ -646,6 +783,7 @@ class GraphClient:
             if response.status_code == 429 and attempt <= self._throttle_policy().rate_limit_retries:
                 retry_after = self._retry_delay(attempt, retry_after=response.headers.get("Retry-After"))
                 if self._over_wait_budget(wait_budget, retry_after, method=method, url=url, attempt=attempt):
+                    self._note_throttle(url, response.headers.get("Retry-After"))
                     self._arm_next_request_delay()
                     return response
                 LOG.warning("Graph rate limit. Retry in %s seconds.", retry_after)
@@ -664,8 +802,9 @@ class GraphClient:
                 self._take_wait(wait_budget, retry_after)
                 continue
             if response.status_code >= 500 and attempt <= self._throttle_policy().server_error_retries:
-                backoff_seconds = self._retry_delay(attempt)
+                backoff_seconds = self._retry_delay(attempt, retry_after=response.headers.get("Retry-After"))
                 if self._over_wait_budget(wait_budget, backoff_seconds, method=method, url=url, attempt=attempt):
+                    self._note_throttle(url, response.headers.get("Retry-After"))
                     self._arm_next_request_delay()
                     return response
                 LOG.warning(
@@ -688,6 +827,8 @@ class GraphClient:
                 )
                 self._take_wait(wait_budget, backoff_seconds)
                 continue
+            if response.status_code == 429 or response.status_code >= 500:
+                self._note_throttle(url, response.headers.get("Retry-After"))
             self._arm_next_request_delay()
             return response
 
@@ -841,7 +982,16 @@ class GraphClient:
                 },
             )
             raise GraphError(reason, status=response.status_code, request=error_url, error_code=error_code)
-        return response.json()
+        body = response.json()
+        if error_only_body(body):
+            # An error object under a success status is a failed read, never an object without settings.
+            error = body["error"]
+            reason = str((error.get("message") or error.get("code")) if isinstance(error, dict) else error)
+            raise GraphError(
+                f"Graph answered HTTP {response.status_code} with an error object: {reason}",
+                status=response.status_code, request=url, error_code=INCOMPLETE_EVIDENCE,
+            )
+        return body
 
     def get_content(self, path: str, params: dict[str, Any] | None = None, full_url: bool = False) -> str:
         url = path if full_url else f"{GRAPH_ROOT}{path}"
@@ -947,6 +1097,8 @@ class GraphClient:
         request (``rate_limit_retries`` for 429, ``server_error_retries`` for 503 and 504) and the total wait by
         ``max_retry_wait_seconds``, which the transport retries of the chunk's POSTs share. An item whose delay would
         pass the remaining wait, or whose re-send fails, is returned with ``retry_exhausted`` set; settled answers stay.
+        A chunk whose first POST fails marks its own items as failed and leaves the other chunks alone. Their error code
+        is ``BATCH_UNAVAILABLE`` only when batching itself failed, so that a throttled chunk is not sent again item by item.
         """
         if not requests:
             return []
@@ -980,7 +1132,17 @@ class GraphClient:
         policy = self._throttle_policy()
         budget = _WaitBudget(policy.max_retry_wait_seconds)
         entries: list[dict[str, Any]] = [{} for _ in chunk]
-        pending = list(range(len(chunk)))
+        paths = [item["url"] for item in batch_requests]
+        held = set(self._wait_for_holds(paths, budget))
+        for index, path in enumerate(paths):
+            if path in held:
+                entries[index] = {
+                    "request": chunk[index], "status": 429, "body": {}, "error_code": THROTTLE_HOLD,
+                    "error": self._hold_message(path), "retry_exhausted": True,
+                }
+        pending = [index for index, path in enumerate(paths) if path not in held]
+        if not pending:
+            return entries
         attempt = 0
         while True:
             attempt += 1
@@ -988,7 +1150,15 @@ class GraphClient:
                 responses_by_id = self._post_batch([batch_requests[index] for index in pending], wait_budget=budget)
             except Exception as exc:  # noqa: BLE001
                 if attempt == 1:
-                    raise  # nothing settled yet: the caller decides how to read the chunk
+                    failure = self._batch_failure(exc)
+                    for index in pending:
+                        entries[index] = {"request": chunk[index], "body": {}, **failure}
+                    self._emit(
+                        "graph.batch.failed",
+                        "A $batch request failed; its items were not read",
+                        {"urls": [paths[index] for index in pending], "error": str(exc), "error_code": failure["error_code"]},
+                    )
+                    return entries
                 # The re-send failed: the settled answers stay, and only the pending items become named gaps.
                 for index in pending:
                     entries[index]["error"] = f"{entries[index].get('error') or ''} Retry request failed: {exc}".strip()
@@ -1032,9 +1202,13 @@ class GraphClient:
             LOG.warning("Graph batch: %s items throttled or unavailable. Retry in %s seconds.", len(retry), wait)
             self._take_wait(budget, wait)
             pending = retry
-        exhausted = [index for index, entry in enumerate(entries) if entry.get("status") in BATCH_RETRY_STATUSES]
+        exhausted = [
+            index for index, entry in enumerate(entries)
+            if entry.get("status") in BATCH_RETRY_STATUSES and entry.get("error_code") != THROTTLE_HOLD
+        ]
         for index in exhausted:
             entry = entries[index]
+            self._note_throttle(paths[index], _header(entry.get("headers"), "Retry-After"))
             entry["retry_exhausted"] = True
             entry["error"] = (
                 f"Graph batch item still answered HTTP {entry['status']} after {entry.get('attempts', 1)} attempts"
@@ -1055,6 +1229,20 @@ class GraphClient:
                 },
             )
         return entries
+
+    @staticmethod
+    def _batch_failure(exc: Exception) -> dict[str, Any]:
+        """The status and error of every item of a chunk whose POST failed."""
+        # A reply that is not JSON raises a ValueError that is a RequestException too.
+        if isinstance(exc, RequestException) and not isinstance(exc, ValueError):
+            return {"status": 502, "error_code": "BatchTransportError", "error": f"The $batch request failed: {exc}"}
+        status = exc.status if isinstance(exc, GraphError) else None
+        code = exc.error_code if isinstance(exc, GraphError) else None
+        no_token = code is not None and code.startswith("certificate_")
+        if no_token or status in {401, 429} or (status is not None and status >= 500):
+            failure = {"status": status, "error_code": code, "error": f"The $batch request failed: {exc}"}
+            return {**failure, "retry_exhausted": True} if status in BATCH_RETRY_STATUSES else failure
+        return {"status": status, "error_code": BATCH_UNAVAILABLE, "error": f"The $batch request got no usable answer: {exc}"}
 
     @staticmethod
     def _batch_item_retryable(status: Any, attempt: int, policy: ThrottlePolicy) -> bool:

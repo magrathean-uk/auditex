@@ -344,7 +344,7 @@ def run_preflight_probe(
     rows: list[dict[str, Any]] = []
     runnable: list[str] = []
     preflight_top = 5 if run_cfg.top_items is None else max(1, min(5, run_cfg.top_items))
-    preflight_page_size = max(1, min(5, run_cfg.page_size))
+    preflight_page_size = max(1, min(5, run_cfg.page_size or 5))
     writer.log_event(
         "preflight.started",
         "Collector preflight started",

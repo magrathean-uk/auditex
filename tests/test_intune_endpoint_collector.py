@@ -489,7 +489,7 @@ def test_custom_profile_payload_is_stripped_from_both_collectors_and_every_outpu
     assert rows[0]["hasPayload"] is True and "payloadFileName" not in rows[0] and "payloadName" not in rows[0]
     assert "payload" not in rows[1] and rows[2]["hasPayload"] is True and "payload" not in rows[2]
     # The read itself is unchanged: no $select on the polymorphic collection.
-    assert all(not params for path, params in client.requests if path == "/deviceManagement/deviceConfigurations")
+    assert all("$select" not in params for path, params in client.requests if path == "/deviceManagement/deviceConfigurations")
     snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads=payloads)
     assert _SENTINEL not in json.dumps(snapshot, default=str)
     writer = AuditWriter(tmp_path, "t")

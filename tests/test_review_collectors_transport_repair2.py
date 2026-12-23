@@ -135,9 +135,8 @@ def test_the_declared_folder_scope_is_the_grant_documented_for_the_routes_the_co
     def _request(method, url, headers=None, timeout=None, params=None, json=None, **kwargs):  # noqa: ARG001
         path = urlparse(url).path.removeprefix("/v1.0").removeprefix("/beta")
         if path == "/$batch":
-            folder_paths.extend(urlparse(item["url"]).path for item in json["requests"])
             return graph_response(200, {"responses": [
-                {"id": item["id"], "status": 200, "body": {"id": "AAMkFOLDER", "value": []}} for item in json["requests"]
+                {"id": item["id"], "status": 200, "body": _request("GET", item["url"]).json()} for item in json["requests"]
             ]})
         if path == "/users":
             return graph_response(200, {"value": [{"id": "u1", "mail": "u1@contoso.com", "userType": "Member"}]})

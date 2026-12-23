@@ -535,6 +535,8 @@ class _Mailboxes:
 
 
 def _sweep(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, graph: _Mailboxes, *extra: str) -> int:
+    # The sweep reads twenty mailboxes in one request; one at a time lets four show what an interruption leaves.
+    monkeypatch.setattr("azure_tenant_audit.collectors.mailbox_forwarding.GRAPH_BATCH_CHUNK_SIZE", 1)
     collector = MailboxForwardingCollector()
 
     class _Answered:

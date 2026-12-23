@@ -29,6 +29,8 @@ class _SecurityClient:
         if path == "/security/alerts_v2":
             return [{"id": "alert-1"}]
         if path == "/security/incidents":
+            if int(self.calls[path].get("$top", 0)) > 50:
+                raise GraphError("The limit of '50' for Top query has been exceeded.", status=400, request=path)
             return [{"id": "incident-1"}]
         if path == "/security/secureScores":
             return [{"id": "score-1"}]
@@ -93,6 +95,7 @@ def test_defender_collector_collects_security_alerts_incidents_scores_and_time_f
         {
             "client": client,
             "top": 200,
+            "page_size": 200,
             "since": "2026-04-01T00:00:00Z",
             "until": "2026-04-02T00:00:00Z",
             "audit_logger": None,

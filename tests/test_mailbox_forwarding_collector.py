@@ -417,6 +417,8 @@ class _FolderClient(_FakeClient):
         self.batches: list[list[dict[str, Any]]] = []
 
     def get_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not any(spec["path"].endswith("/mailFolders") for spec in requests):
+            return [{"status": 200, "body": self.get_json(spec["path"])} for spec in requests]
         self.batches.append(requests)
         answers: list[dict[str, Any]] = []
         for spec in requests:
@@ -537,3 +539,79 @@ def test_a_hiding_rule_for_named_senders_only_is_graded_lower(conditions: dict[s
     _result, snapshot = _collect({"actions": {"delete": True}, "conditions": conditions})
     found = {item["rule_id"]: item for item in build_findings([], normalized_snapshot=snapshot)}
     assert found["mailbox_forwarding.hide_from_user"]["severity"] == severity
+
+
+class _SweepClient(_FakeClient):
+    """``count`` mailboxes behind ``$batch``; ``posts`` holds the paths of each batch and ``listed`` the users handed out."""
+
+    def __init__(self, count: int) -> None:
+        guest = {"id": "g", "userPrincipalName": "g", "mail": "g@partner.example", "userType": "Guest"}
+        users = [{"id": f"u{n}", "userPrincipalName": f"u{n}@contoso.com", "mail": f"u{n}@contoso.com"} for n in range(count)]
+        super().__init__([guest, *users], [{"id": "contoso.com", "isVerified": True}], {})
+        self.posts: list[list[str]] = []
+        self.listed = 0
+
+    def iter_items(self, path: str, params: dict[str, Any] | None = None, result_limit: int | None = None) -> Any:
+        for user in self.get_all(path, params):
+            self.listed += 1
+            yield user
+
+    def get_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        self.posts.append([item["path"] for item in requests])
+        return [{"status": 200, "body": {"value": []} if item["path"].endswith("messageRules") else {}} for item in requests]
+
+
+def test_the_sweep_reads_twenty_mailboxes_in_two_requests() -> None:
+    client = _SweepClient(45)
+    result = MailboxForwardingCollector().run({"client": client, "top": None})
+
+    assert result.status == "ok"
+    assert [len(post) for post in client.posts] == [20, 20, 20, 20, 5, 5]
+    assert not [path for path, _ in client.calls if path.startswith("/users/")], "no mailbox is read alone"
+    assert client.calls[0][1]["$top"] == "500"
+    names = [row["name"] for row in result.coverage]
+    assert names[2:6] == ["messageRules:u0", "mailboxSettings:u0", "messageRules:u1", "mailboxSettings:u1"]
+    assert len(names) == 2 + 90
+
+
+def test_top_limits_the_sweep_and_is_recorded_as_a_cut() -> None:
+    from azure_tenant_audit.collection_gaps import sample_only
+
+    client = _SweepClient(45)
+    result = MailboxForwardingCollector().run({"client": client, "top": 5})
+
+    assert [len(post) for post in client.posts] == [5, 5] and client.listed == 7
+    users = result.coverage[0]
+    assert (users["status"], users["truncation_reason"], users["error_class"]) == ("partial", "operator_limit", "collection_limit")
+    assert result.status == "partial"
+    for section in ("messageRules", "mailboxSettings"):
+        assert result.payload[section]["collection_truncated"] is True
+        assert result.payload[section]["truncation_reason"] == "operator_limit"
+
+    assert MailboxForwardingCollector().run({"client": _SweepClient(5), "top": 5}).status == "ok"
+    with sample_only():
+        sampled = MailboxForwardingCollector().run({"client": _SweepClient(45), "top": 5})
+    assert sampled.status == "ok" and sampled.coverage[0]["bounded_sample"] is True
+
+
+def test_a_mailbox_that_is_refused_or_missing_leaves_the_others_of_its_batch_alone() -> None:
+    class Mixed(_SweepClient):
+        def get_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            special = {
+                "/users/u0/mailFolders/inbox/messageRules": (404, "MailboxNotEnabledForRESTAPI"),
+                "/users/u1/mailFolders/inbox/messageRules": (403, "ErrorAccessDenied"),
+            }
+            answers = super().get_batch(requests)
+            for item, answer in zip(requests, answers, strict=True):
+                if item["path"] in special:
+                    status, code = special[item["path"]]
+                    answer.update(status=status, body={"error": {"code": code, "message": "refused"}})
+            return answers
+
+    client = Mixed(3)
+    result = MailboxForwardingCollector().run({"client": client, "top": None})
+    rows = {row["name"]: row for row in result.coverage}
+    assert rows["messageRules:u0"]["reason"] == rows["mailboxSettings:u0"]["reason"] == "no_mailbox"
+    assert rows["messageRules:u1"]["error_class"] == "insufficient_permissions"
+    assert rows["mailboxSettings:u1"]["status"] == rows["messageRules:u2"]["status"] == "ok"
+    assert client.posts[1] == ["/users/u1/mailboxSettings", "/users/u2/mailboxSettings"]

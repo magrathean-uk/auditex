@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..collection_gaps import sampling
 from ..data_minimisation import (
     SECURITY_SENDER_SUPPRESSED,
     graph_security_sender_suppressed,
@@ -25,8 +26,22 @@ from ..data_minimisation import (
     minimise_mailbox_settings,
     rule_sender_address,
 )
-from ..graph import GRAPH_ROOT, GraphClient, GraphError, graph_host_url
-from .base import Collector, CollectorResult, _classify_graph_error
+from ..graph import (
+    GRAPH_BATCH_CHUNK_SIZE,
+    GRAPH_ROOT,
+    GraphClient,
+    GraphError,
+    graph_host_url,
+)
+from ._endpoint_reads import STATUS_NOT_FOUND, STATUS_OK, ObjectRead, read_endpoints
+from .base import (
+    USER_PAGE_SIZE,
+    Collector,
+    CollectorResult,
+    _classify_graph_error,
+    context_limit,
+    record_truncation,
+)
 
 _USER_SELECT = "id,userPrincipalName,mail,accountEnabled,userType"
 _HIDE_FROM_USER_FOLDERS = {
@@ -65,7 +80,10 @@ class MailboxForwardingCollector(Collector):
             "mailboxSettings": {"value": []},
         }
 
-        users = self._fetch_users(client, coverage, log_event)
+        users = self._fetch_users(
+            client, coverage, log_event, limit=context_limit(context), page_size=context.get("page_size")
+        )
+        users_cut = coverage[-1].get("collection_truncated") is True
         accepted_domains = self._fetch_accepted_domains(client, coverage, log_event)
         domains_complete = coverage[-1]["status"] == "ok"
 
@@ -75,25 +93,22 @@ class MailboxForwardingCollector(Collector):
         recipients_unknown = False
         # A mailbox read in full is stored at once, so an interrupted sweep is continued after it (CollectorProgress).
         progress = context.get("progress") if domains_complete else None
-        for user in users:
-            mail = user.get("mail")
-            user_id = user.get("id")
-            if not user_id or not mail:
+        domains = sorted(accepted_domains)
+        mailboxes = [user for user in users if _can_have_mailbox(user)]
+        kept = {
+            user["id"]: stored for user in mailboxes
+            if progress is not None and (stored := progress.get(user["id"], [domains, user])) is not None
+        }
+        reads = self._read_mailboxes(client, [user for user in mailboxes if user["id"] not in kept], log_event)
+        for user in mailboxes:
+            user_id = user["id"]
+            if (stored := kept.get(user_id)) is not None:
+                all_rules.extend(stored["rules"])
+                all_settings.extend(stored["settings"])
+                coverage.extend(stored["coverage"])
                 continue
-            if str(user.get("userType") or "").strip().lower() == "guest":
-                # A B2B guest's mail is its home address: it has no mailbox in this tenant to read (R046).
-                continue
-            basis = [sorted(accepted_domains), user]
-            kept = progress.get(user_id, basis) if progress is not None else None
-            if kept is not None:
-                all_rules.extend(kept["rules"])
-                all_settings.extend(kept["settings"])
-                coverage.extend(kept["coverage"])
-                continue
+            (user_rules, rules_status), settings_read = next(reads)
             first_rule, first_setting, first_row = len(all_rules), len(all_settings), len(coverage)
-            user_rules, rules_status = self._fetch_inbox_rules(
-                client, user_id, log_event=log_event
-            )
             coverage.append(rules_status)
             # Graph returns moveToFolder as a folder ID, so the user's hide-from-user folders are resolved to IDs,
             # but only when a rule moves mail somewhere a display name does not already settle.
@@ -125,14 +140,7 @@ class MailboxForwardingCollector(Collector):
                             error="An inbox rule has actions or a forwarding recipient that could not be read.",
                         )
 
-            if rules_status.get("reason") == NO_MAILBOX:
-                # The rules read already showed there is no mailbox; its settings are not requested.
-                user_settings, settings_status = None, {
-                    **rules_status, "name": f"mailboxSettings:{user_id}", "endpoint": f"/users/{user_id}/mailboxSettings",
-                    "duration_ms": 0.0,
-                }
-            else:
-                user_settings, settings_status = self._fetch_mailbox_settings(client, user_id)
+            user_settings, settings_status = settings_read
             if user_settings is not None:
                 all_settings.append(
                     {
@@ -141,11 +149,10 @@ class MailboxForwardingCollector(Collector):
                         "settings": user_settings,
                     }
                 )
-            if settings_status is not None:
-                coverage.append(settings_status)
+            coverage.append(settings_status)
             if (progress is not None and hide_folder_ids is not None
                     and all(row["status"] in {"ok", "skipped"} for row in coverage[first_row:])):
-                progress.save(user_id, basis, {
+                progress.save(user_id, [domains, user], {
                     "rules": all_rules[first_rule:], "settings": all_settings[first_setting:],
                     "coverage": coverage[first_row:],
                 })
@@ -157,6 +164,9 @@ class MailboxForwardingCollector(Collector):
         )
         payload["messageRules"] = {"value": all_rules, **({"status": "partial"} if rules_incomplete else {})}
         payload["mailboxSettings"] = {"value": all_settings}
+        if users_cut:
+            for section in payload.values():
+                section.update({"collection_truncated": True, "truncation_reason": coverage[0]["truncation_reason"]})
 
         # A user without a mailbox is a skipped row, not a failed read, so it does not make the collection partial.
         partial = any(row.get("status") not in {"ok", "skipped"} for row in coverage)
@@ -174,21 +184,40 @@ class MailboxForwardingCollector(Collector):
         client: GraphClient | None,
         coverage: list[dict[str, Any]],
         log_event: Callable[[str, str, dict[str, Any] | None], None] | None,
+        *,
+        limit: int | None,
+        page_size: int | None,
     ) -> list[dict[str, Any]]:
+        """The users to sweep. ``limit`` counts those that can have a mailbox, because each of them costs two reads."""
         start = time.perf_counter()
         users: list[dict[str, Any]] = []
+        mailboxes = 0
+        cut = False
         status = "ok"
         error_class: str | None = None
         error: str | None = None
         try:
             if client is None or not hasattr(client, "get_all"):
                 raise GraphError("graph client unavailable", request="/users")
-            raw = client.get_all("/users", params={"$select": _USER_SELECT})
-            if isinstance(raw, list) and all(isinstance(item, dict) and item.get("id") for item in raw):
-                users = raw
+            params = {"$select": _USER_SELECT, "$top": str(min(page_size or USER_PAGE_SIZE, USER_PAGE_SIZE))}
+            if limit is not None and hasattr(client, "iter_items"):
+                raw = client.iter_items("/users", params=params)
             else:
-                status, error_class, error = "partial", "malformed_response", "The mailbox user list was unreadable."
+                raw = client.get_all("/users", params=params)
+            for user in raw:
+                if not isinstance(user, dict) or not user.get("id"):
+                    raise TypeError("a row without a user id")
+                if _can_have_mailbox(user):
+                    if mailboxes == limit:
+                        cut = True
+                        break
+                    mailboxes += 1
+                users.append(user)
+        except TypeError:
+            users = []
+            status, error_class, error = "partial", "malformed_response", "The mailbox user list was unreadable."
         except Exception as exc:  # noqa: BLE001
+            users = []
             status = "failed"
             error_class, error = _classify_graph_error(exc)
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
@@ -205,6 +234,12 @@ class MailboxForwardingCollector(Collector):
                 "error": error,
             }
         )
+        if cut and sampling():
+            # The preflight asks whether mailboxes can be read, so its row limit is a sample, not a gap.
+            coverage[-1]["bounded_sample"] = True
+        elif cut:
+            record_truncation(coverage[-1], list_name="users", rows=len(users), limit=limit)
+            status, error_class = coverage[-1]["status"], coverage[-1]["error_class"]
         if log_event:
             log_event(
                 "collector.endpoint.finished",
@@ -276,27 +311,55 @@ class MailboxForwardingCollector(Collector):
             )
         return accepted
 
-    def _fetch_inbox_rules(
+    def _read_mailboxes(
+        self,
+        client: GraphClient | None,
+        mailboxes: list[dict[str, Any]],
+        log_event: Callable[[str, str, dict[str, Any] | None], None] | None,
+    ) -> Iterator[tuple[tuple[list[dict[str, Any]], dict[str, Any]], tuple[dict[str, Any] | None, dict[str, Any]]]]:
+        """The inbox rules and the settings of each user in ``mailboxes``, in that order, each with a coverage row.
+
+        One ``$batch`` request carries the rules of twenty mailboxes and a second one their settings.
+        """
+        for offset in range(0, len(mailboxes), GRAPH_BATCH_CHUNK_SIZE):
+            group = mailboxes[offset : offset + GRAPH_BATCH_CHUNK_SIZE]
+            start = time.perf_counter()
+            answers = read_endpoints(client, [_rules_path(user["id"]) for user in group], rows=False)
+            rules = {
+                user["id"]: self._inbox_rules(client, user["id"], answer, start, log_event=log_event)
+                for user, answer in zip(group, answers, strict=True)
+            }
+            # The rules read already shows who has no mailbox; their settings are not requested.
+            with_mailbox = [user["id"] for user in group if rules[user["id"]][1].get("reason") != NO_MAILBOX]
+            start = time.perf_counter()
+            settings = dict(zip(
+                with_mailbox, read_endpoints(client, [_settings_path(user_id) for user_id in with_mailbox], rows=False),
+                strict=True,
+            ))
+            for user in group:
+                user_id = user["id"]
+                yield rules[user_id], self._mailbox_settings(user_id, settings.get(user_id), start)
+
+    def _inbox_rules(
         self,
         client: GraphClient | None,
         user_id: str,
+        answer: ObjectRead,
+        start: float,
         *,
         log_event: Callable[[str, str, dict[str, Any] | None], None] | None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        start = time.perf_counter()
         rules: list[dict[str, Any]] = []
         status = "ok"
         error_class: str | None = None
         error: str | None = None
-        path = f"/users/{user_id}/mailFolders/inbox/messageRules"
+        path = _rules_path(user_id)
         try:
-            if client is None or not hasattr(client, "get_json"):
-                raise GraphError("graph client unavailable", request=path)
-            response = client.get_json(path)
+            response = answer.body
             expected_path = urlsplit(GRAPH_ROOT + path).path
             visited: set[str] = set()
             values = []
-            while True:
+            while answer.status == STATUS_OK:
                 if not isinstance(response, dict) or not isinstance(page_values := response.get("value"), list):
                     raise ValueError("The inbox rule page was unreadable.")
                 values.extend(page_values)
@@ -314,12 +377,15 @@ class MailboxForwardingCollector(Collector):
             if not all(isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"] for item in values):
                 raise ValueError("An inbox rule identifier was unreadable.")
             rules = values
+            if _no_mailbox(answer):
+                status = "skipped"
+            elif answer.status != STATUS_OK:
+                status, error_class, error = "failed", answer.error_class, answer.error
         except ValueError:
             status, error_class, error = "failed", "malformed_response", "The inbox rule list was unreadable."
         except Exception as exc:  # noqa: BLE001
-            status = "skipped" if _no_mailbox(exc) else "failed"
-            if status == "failed":
-                error_class, error = _classify_graph_error(exc)
+            status = "failed"
+            error_class, error = _classify_graph_error(exc)
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
         coverage_row = {
             "collector": self.name,
@@ -416,58 +482,32 @@ class MailboxForwardingCollector(Collector):
             row["unresolved_user_count"] = 1
         return ids, deleted, row
 
-    def _fetch_mailbox_settings(
-        self,
-        client: GraphClient | None,
-        user_id: str,
-    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        if client is None or not hasattr(client, "get_json"):
-            return None, None
-        path = f"/users/{user_id}/mailboxSettings"
-        start = time.perf_counter()
-        try:
-            response = client.get_json(path)
-        except Exception as exc:  # noqa: BLE001
-            duration_ms = round((time.perf_counter() - start) * 1000, 2)
-            if _no_mailbox(exc):
-                return None, {
-                    "collector": self.name,
-                    "type": "graph",
-                    "name": f"mailboxSettings:{user_id}",
-                    "endpoint": path,
-                    "status": "skipped",
-                    "reason": NO_MAILBOX,
-                    "item_count": 0,
-                    "duration_ms": duration_ms,
-                    "error_class": None,
-                    "error": None,
-                }
-            error_class, error = _classify_graph_error(exc)
-            return None, {
-                "collector": self.name,
-                "type": "graph",
-                "name": f"mailboxSettings:{user_id}",
-                "endpoint": path,
-                "status": "failed",
-                "item_count": 0,
-                "duration_ms": duration_ms,
-                "error_class": error_class,
-                "error": error,
-            }
-        duration_ms = round((time.perf_counter() - start) * 1000, 2)
-        if not isinstance(response, dict):
-            response = {}
-        return minimise_mailbox_settings(response), {
+    def _mailbox_settings(
+        self, user_id: str, answer: ObjectRead | None, start: float,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """The settings kept from one answer; ``None`` for an answer means that the user has no mailbox."""
+        row: dict[str, Any] = {
             "collector": self.name,
             "type": "graph",
             "name": f"mailboxSettings:{user_id}",
-            "endpoint": path,
+            "endpoint": _settings_path(user_id),
             "status": "ok",
-            "item_count": 1,
-            "duration_ms": duration_ms,
+            "item_count": 0,
+            "duration_ms": round((time.perf_counter() - start) * 1000, 2) if answer else 0.0,
             "error_class": None,
             "error": None,
         }
+        if answer is None or _no_mailbox(answer):
+            row.update(status="skipped", reason=NO_MAILBOX)
+            return None, row
+        if answer.status != STATUS_OK:
+            row.update(status="failed", error_class=answer.error_class, error=answer.error)
+            return None, row
+        if not isinstance(answer.body, dict):
+            row.update(status="failed", error_class="malformed_response", error="The mailbox settings were unreadable.")
+            return None, row
+        row["item_count"] = 1
+        return minimise_mailbox_settings(answer.body), row
 
 
 NO_MAILBOX = "no_mailbox"
@@ -476,13 +516,22 @@ _FOLDER_REFUSAL_CLASSES = frozenset({"insufficient_permissions", "unauthenticate
 _NO_MAILBOX_CODES = frozenset({"mailboxnotenabledforrestapi", "errornonexistentmailbox"})
 
 
-def _no_mailbox(exc: Exception) -> bool:
+def _no_mailbox(answer: ObjectRead) -> bool:
     """Graph's answer for a mail-enabled user with no Exchange Online mailbox (a 404 with a named code)."""
-    return (
-        isinstance(exc, GraphError)
-        and exc.status == 404
-        and str(exc.error_code or "").lower() in _NO_MAILBOX_CODES
-    )
+    return answer.status == STATUS_NOT_FOUND and str(answer.error_code or "").lower() in _NO_MAILBOX_CODES
+
+
+def _can_have_mailbox(user: dict[str, Any]) -> bool:
+    """Whether the user has a mail address of this tenant. A B2B guest's mail is its home address."""
+    return bool(user.get("mail")) and str(user.get("userType") or "").strip().lower() != "guest"
+
+
+def _rules_path(user_id: str) -> str:
+    return f"/users/{user_id}/mailFolders/inbox/messageRules"
+
+
+def _settings_path(user_id: str) -> str:
+    return f"/users/{user_id}/mailboxSettings"
 
 
 def _needs_folder_resolution(rule: dict[str, Any]) -> bool:
