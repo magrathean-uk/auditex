@@ -24,7 +24,11 @@
           "item_count": { "type": "integer" },
           "message": { "type": ["string", "null"] },
           "error": { "type": ["string", "null"] },
-          "coverage_rows": { "type": ["integer", "null"] }
+          "coverage_rows": { "type": ["integer", "null"] },
+          "collected_at": {
+            "type": "string",
+            "description": "When a collector carried forward by a resumed run was read."
+          }
         }
       }
     }

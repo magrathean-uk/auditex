@@ -4,6 +4,7 @@ All vectors here are constructed canaries; no pack rows are used.
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import json
@@ -543,6 +544,40 @@ def test_resume_replaces_or_removes_private_copy(tmp_path, umask_022):
     resumed.write_bundle({"collectors": [], "overall_status": "ok"})
     assert (resumed.run_dir / KEY_PATH).read_bytes() != key
     assert verify_sensitive_users(resumed.run_dir)
+
+
+@pytest.mark.parametrize("supplied", [(), CANARIES[:1]], ids=["no list", "another list"])
+@pytest.mark.parametrize("step", ["write", "rename"])
+def test_a_resume_that_cannot_write_the_manifest_leaves_a_run_that_still_opens(tmp_path, monkeypatch, supplied, step):
+    from azure_tenant_audit import private_io
+    from azure_tenant_audit.output import AuditWriter
+
+    writer = AuditWriter(tmp_path, "test", "full-disk")
+    writer.write_sensitive_users(SensitiveUsers(CANARIES))
+    before = {path.name: path.read_bytes() for path in (writer.run_dir / "operator-inputs").iterdir()}
+    resumed = AuditWriter(tmp_path, "test", run_dir=writer.run_dir)
+    write_all, replace = private_io._write_all, os.replace
+
+    def full_write(fd, data):
+        if b'"operator_inputs"' in data:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write_all(fd, data)
+
+    def full_replace(source, target, **kwargs):
+        if target == "run-manifest.json":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        replace(source, target, **kwargs)
+
+    if step == "write":
+        monkeypatch.setattr(private_io, "_write_all", full_write)
+    else:
+        monkeypatch.setattr(os, "replace", full_replace)
+    with pytest.raises(SensitiveUsersError):
+        resumed.write_sensitive_users(SensitiveUsers(supplied))
+    monkeypatch.undo()
+
+    assert {path.name: path.read_bytes() for path in (writer.run_dir / "operator-inputs").iterdir()} == before
+    assert verify_sensitive_users(writer.run_dir)
 
 
 def test_same_list_has_different_hmac_per_run(tmp_path):

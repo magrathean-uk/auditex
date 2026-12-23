@@ -4512,6 +4512,8 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
         date = f"{_text(manifest.get('as_of')).strip()} (evidence as of)"
     elif _text(manifest.get("created_utc")).strip():
         date = f"{_text(manifest.get('created_utc')).strip()} (run created)"
+        if resumed := _text(manifest.get("resumed_utc")).strip():
+            date += f", resumed {resumed}"
     else:
         date = "not recorded in this bundle"
     lines.append(("Date", date))

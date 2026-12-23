@@ -77,6 +77,11 @@ def build_live_run_plan(
         until=args.until,
     )
     available = [name for name in collector_config.default_order if name in collector_config.collectors]
+    # A misspelt name would leave a surface unread, or read one the operator meant to leave out, with no word of it.
+    for option, names in (("--collectors", selected_collector_names or []), ("--exclude", exclude_collector_names)):
+        unknown = sorted({name for name in names if name not in available})
+        if unknown:
+            raise ValueError(f"Unknown collector in {option}: {', '.join(unknown)}. Available: {', '.join(available)}.")
     selected = select_collectors(
         available=available,
         profile_default_collectors=profile.default_collectors,

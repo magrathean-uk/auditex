@@ -632,6 +632,37 @@ def test_a_clean_log_and_a_plain_event_list_are_complete(tmp_path: Path) -> None
         assert inventory["safety"]["read_only"] is True
 
 
+@pytest.mark.parametrize(("tail", "read_only"), [
+    ('{"event": "graph.request.completed", "message": "x", "details": {"method": "GET", "url": "/us', True),
+    ('{"event": "collector.finished", "mess', True),
+    ('{"event": "graph.request.started", "message": "x", "details": {"method": "PATCH", "url": "/us', False),
+    ('{"event": "graph.request.refused", "message": "x", "details": {"method": "GET", "url": "/us', False),
+    ('{"event": "command.started", "message": "x", "deta', False),
+    ('{"ts_utc": "2026-10', False),
+])
+def test_a_log_line_cut_by_an_interrupted_session_is_set_aside_and_judged_on_what_is_left(
+    tmp_path: Path, tail: str, read_only: bool
+) -> None:
+    first = AuditWriter(tmp_path, "contoso", "torn")
+    log, index = first.run_dir / "audit-log.jsonl", first.run_dir / "index" / "coverage.jsonl"
+    first.write_index_records([{"collector": "identity", "name": "users", "status": "ok"}])
+    for path in (log, index):
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(tail)
+
+    writer = AuditWriter(tmp_path, "contoso", run_dir=first.run_dir)
+    writer.write_index_records([{"collector": "licensing", "name": "skus", "status": "ok"}])
+    path = writer.write_json_artifact("api-inventory.json", build_api_call_inventory(
+        platform="m365", selected_collectors=[], capability_rows=[], coverage_rows=[], data_handling={}))
+
+    assert [json.loads(line)["collector"] for line in index.read_text(encoding="utf-8").splitlines()] == ["identity", "licensing"]
+    kept = [event["details"] for event in read_audit_events(log) if event["event"] == "run.log_line.interrupted"]
+    assert {"file": "audit-log.jsonl", "text": tail} in kept and read_audit_events(log).malformed_lines == 0
+    inventory = json.loads(path.read_text(encoding="utf-8"))
+    assert inventory["observed_ledger"]["log"]["interrupted_lines"] == 1
+    assert inventory["safety"]["read_only"] is read_only
+
+
 def test_the_writer_reports_malformed_lines_in_the_written_inventory(tmp_path: Path) -> None:
     writer = AuditWriter(tmp_path, tenant_name="contoso", run_name="r1")
     with writer.audit.jsonl_path.open("a", encoding="utf-8") as handle:

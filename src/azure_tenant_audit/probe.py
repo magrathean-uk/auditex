@@ -40,7 +40,7 @@ from .diagnostics import build_diagnostics as _build_diagnostics
 from .diagnostics import load_permission_hints as _load_permission_hints
 from .findings import build_findings
 from .graph import GraphClient
-from .output import AuditWriter
+from .output import AuditWriter, validate_bundle_name
 from .profiles import get_profile
 from .secret_hygiene import redact_output
 
@@ -547,6 +547,12 @@ def run_live_probe(cfg: ProbeConfig) -> int:
     profile = get_profile(cfg.auditor_profile)
     if cfg.mode != "response" and cfg.mode not in profile.supported_probe_modes:
         raise ValueError(f"Audit profile '{cfg.auditor_profile}' does not support probe mode '{cfg.mode}'.")
+    try:
+        validate_bundle_name(cfg.tenant_name, "tenant name")
+        validate_bundle_name(cfg.run_name, "run name")
+    except ValueError as exc:
+        print(f"auditex probe: {exc}", file=sys.stderr)
+        return 2
     # A mistyped explicit --permission-hints stops the probe before its run folder exists (the shipped default
     # still falls back silently).
     try:

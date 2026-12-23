@@ -270,6 +270,19 @@ def test_an_unreadable_evidence_date_gives_no_age(created: Any) -> None:
     assert "stale" not in payload["evidence_quality"]["flags"]
 
 
+@pytest.mark.parametrize(("dates", "collected", "stale"), [
+    ({"as_of": "2026-08-01T12:00:00Z"}, "2026-08-01T12:00:00Z", True),
+    ({"as_of": "2026-11-01T09:30:05Z"}, None, False),
+    ({}, None, False),
+], ids=["given as-of date", "the replay's own clock", "no as-of date"])
+def test_a_replay_is_dated_by_its_as_of_date_never_by_the_day_it_was_replayed(dates: dict, collected: Any, stale: bool) -> None:
+    manifest = {**GOOGLE, "mode": "offline", "replay_source": {"file": "export.json"}, **dates}
+    payload = build_practice_run(_full_section(), manifest, CATALOGUE, as_of=date(2026, 11, 2))
+
+    assert payload["run"]["evidence_collected_utc"] == collected
+    assert ("stale" in payload["evidence_quality"]["flags"]) is stale
+
+
 def test_age_needs_an_as_of_date_and_is_never_negative() -> None:
     assert evidence_age_days("2026-11-01T09:30:00Z", None) is None
     assert evidence_age_days("2026-11-01T09:30:00Z", date(2026, 10, 31)) is None
@@ -653,7 +666,8 @@ def test_cli_writes_the_practice_run(runs: dict[str, Path], tmp_path: Path, caps
         assert len(payload["requirements"]) == 30 and len(payload["assessor_tests"]) == 5
         assert payload["run"]["platform"] == platform
         assert payload["run"]["as_of"] == as_of
-        assert payload["run"]["evidence_age_days"] == 3
+        # A replay without --as-of: the folder's date says when the export was replayed, not when it was read.
+        assert (payload["run"]["evidence_collected_utc"], payload["run"]["evidence_age_days"]) == (None, None)
     elif fmt == "md":
         assert printed.startswith("# Auditex CE+ practice run\n")
         for heading in ("## Evidence quality", "## Next proof to gather", "## Requirements", "### Firewalls",

@@ -161,6 +161,9 @@ COLLECTION_GAP_SECTION = "collection_gaps"
 # It is not a gap, but a rule whose "nothing found" reads that list cannot call its absence of a finding a pass.
 BOUNDED_SAMPLE_SECTION = "bounded_samples"
 BOUNDED_SAMPLE_GAP_PREFIX = "bounded_sample"
+# An event log read only between ``--since`` and ``--until`` is a sample too: its section names the window.
+TIME_WINDOW_KEY = "time_window"
+TIME_WINDOW_GAP_PREFIX = "time_window_limited"
 # Rules that read an event log: rule id -> (collector, list). A finding raised from the sample is real evidence and
 # still fails the rule; with no finding the rule is not_assessed, because older events were never read.
 SAMPLE_JUDGED_RULES: dict[str, tuple[str, str]] = {
@@ -583,11 +586,31 @@ def bounded_sample_records(
         }
         record.update((spans or {}).get((collector, name)) or {})
         records.append(record)
+    for collector, payload in sorted(collector_payloads.items()):
+        for name, section in sorted(payload.items()) if isinstance(payload, Mapping) else ():
+            window = section.get(TIME_WINDOW_KEY) if isinstance(section, Mapping) else None
+            if not isinstance(window, Mapping):
+                continue
+            source = f"{collector}.{name}"
+            value, count = section.get("value"), section.get("item_count")
+            records.append({
+                "kind": TIME_WINDOW_KEY,
+                "source": source,
+                "id": source,
+                "key": f"{TIME_WINDOW_KEY}:{source}",
+                "collector": str(collector),
+                "list": str(name),
+                "rows_collected": count if type(count) is int else len(value) if isinstance(value, list) else 0,
+                "since": window.get("since"),
+                "until": window.get("until"),
+            })
     return records
 
 
 def bounded_sample_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
-    """``bounded_sample:<collector>.<list>`` when ``rule_id`` reads an event log that was cut at the sample bound."""
+    """Why ``rule_id`` cannot read "nothing found" from the event log it judges, or ``None``: the log was cut at the
+    sample bound (``bounded_sample:<collector>.<list>``) or read only over a given window (``time_window_limited:...``).
+    """
     target = SAMPLE_JUDGED_RULES.get(rule_id)
     if target is None or not isinstance(snapshot, Mapping):
         return None
@@ -595,5 +618,6 @@ def bounded_sample_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str 
     rows = section.get("records") if isinstance(section, Mapping) else None
     for record in rows if isinstance(rows, list) else []:
         if isinstance(record, Mapping) and (record.get("collector"), record.get("list")) == target:
-            return f"{BOUNDED_SAMPLE_GAP_PREFIX}:{target[0]}.{target[1]}"
+            windowed = record.get("kind") == TIME_WINDOW_KEY
+            return f"{TIME_WINDOW_GAP_PREFIX if windowed else BOUNDED_SAMPLE_GAP_PREFIX}:{target[0]}.{target[1]}"
     return None

@@ -1005,6 +1005,9 @@ def run_google_offline(
     if not isinstance(sample, dict):
         LOG.error("Google sample bundle must be a JSON object.")
         return 2
+    if not replayed_sample_keys(sample, _OFFLINE_SAMPLE_METADATA_KEYS):
+        LOG.error("The sample file holds no collector section, so there is nothing to replay.")
+        return 2
     # Resolver diagnostics in the sample are untrusted (a full resolver URL may carry user info, a path token or a
     # query): every copy below (raw payloads, coverage, diagnostics, normalised records) sees only the safe form.
     sample = sanitise_resolver_fields(sample)

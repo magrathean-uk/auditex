@@ -895,6 +895,7 @@ def test_run_live_resume_skips_completed_collectors(tmp_path: Path, monkeypatch)
         json.dumps(
             {
                 "run_id": "resume-run",
+                "tenant_id": "t-123",
                 "collectors": {
                     "identity": {
                         "status": "ok",
@@ -1166,7 +1167,7 @@ def test_run_live_dns_accepted_domain_handoff(tmp_path: Path, monkeypatch, resum
             {"name": "exchange_policy", "status": "ok", "item_count": 1, "message": "ok"}
         ]}))
         (run_dir / "checkpoints/checkpoint-state.json").write_text(json.dumps({
-            "run_id": "handoff", "collectors": {"exchange_policy": {
+            "run_id": "handoff", "tenant_id": "tenant-id", "collectors": {"exchange_policy": {
                 "status": "ok", "item_count": 1, "message": "ok",
             }},
         }))

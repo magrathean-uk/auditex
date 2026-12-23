@@ -344,6 +344,24 @@ def _request_params(url: str, params: Any) -> dict[str, Any]:
     return merged
 
 
+# The event that holds the unfinished last line an interrupted session left in one of the run's logs.
+INTERRUPTED_LINE_EVENT = "run.log_line.interrupted"
+
+
+def _interrupted_line_names_a_read(text: str) -> bool:
+    """Whether what is left of an unfinished log line shows that its event was no write: a GET, or no call at all.
+
+    Anything less (cut before its event or method, a command, a refused call) could have been a write, so it counts
+    as a line that could not be read.
+    """
+    event = re.search(r'"event": "([^"]+)"', text)
+    if event is None or "refused" in event[1] or event[1].startswith("command."):
+        return False
+    if not event[1].startswith(("graph.request.", "teams_admin_rest.", "sharepoint_admin_rest.")):
+        return True
+    return re.search(r'"method": "GET"', text) is not None
+
+
 class AuditEvents(list):
     """Events of one audit log, plus what could not be read: the ledger reports both.
 
@@ -541,6 +559,8 @@ def observe_audit_events(
     replayed_from: str | None = None
     replayed = False
     events_seen = 0
+    interrupted_lines = 0
+    malformed_lines = int(getattr(events_source, "malformed_lines", 0))
     for event in events:
         if not isinstance(event, Mapping):
             continue
@@ -551,6 +571,12 @@ def observe_audit_events(
             # An offline run replays a saved sample: it has no transport, so its log cannot observe anything.
             replayed = True
             replayed_from = Path(_text(details.get("sample"))).name or replayed_from
+        elif name == INTERRUPTED_LINE_EVENT:
+            if _text(details.get("file")) != LEDGER_SOURCE:
+                continue  # the command log and the debug log repeat what the audit log holds
+            interrupted_lines += 1
+            if not _interrupted_line_names_a_read(_text(details.get("text"))):
+                malformed_lines += 1
         elif name == "graph.request.started":
             method = _text(details.get("method")).upper()
             url = _text(details.get("url"))
@@ -700,7 +726,6 @@ def observe_audit_events(
 
     instrumented = platform != "google_workspace"
     log_readable = bool(getattr(events_source, "readable", True))
-    malformed_lines = int(getattr(events_source, "malformed_lines", 0))
     outside_graph: list[dict[str, Any]] = []
     outside_commands: list[dict[str, Any]] = []
     declared_templates = _declared_graph_templates(declared)
@@ -745,7 +770,8 @@ def observe_audit_events(
         "basis": basis,
         **({"replay": {"source_file": replayed_from, "tenant_contact": False}} if replayed else {}),
         "instrumentation": {"graph": instrumented, "teams_admin_rest": instrumented, "commands": instrumented, "google_api": False},
-        "log": {"readable": log_readable, "malformed_lines": malformed_lines, **({"empty": True} if silent_log else {})},
+        "log": {"readable": log_readable, "malformed_lines": malformed_lines, **({"empty": True} if silent_log else {}),
+                **({"interrupted_lines": interrupted_lines} if interrupted_lines else {})},
         "graph": {
             "request_attempts": attempts,
             "methods_seen": sorted(methods_seen),
@@ -823,6 +849,8 @@ def _apply_ledger(inventory: dict[str, Any], ledger: dict[str, Any]) -> dict[str
     )
     safety["observed_log_complete"] = log_complete and graph["unverified_batch_requests"] == 0
     safety["malformed_log_lines"] = int(log.get("malformed_lines", 0))
+    if log.get("interrupted_lines"):
+        safety["interrupted_log_lines"] = int(log["interrupted_lines"])
     # A refused call is a call that tried something that is not a read: nothing reached the tenant (write_actions
     # stays as observed), but the run was not read-only. So is a run whose log cannot be fully read.
     safety["read_only"] = (

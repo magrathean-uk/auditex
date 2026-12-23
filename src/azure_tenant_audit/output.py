@@ -15,6 +15,7 @@ from typing import Any
 
 from .api_inventory import (
     API_INVENTORY_ARTIFACT,
+    INTERRUPTED_LINE_EVENT,
     read_audit_events,
     with_observed_ledger,
 )
@@ -29,7 +30,7 @@ from .data_minimisation import minimise_user_text
 from .evidence_db import register_run_log
 from .federation_evidence import FEDERATION_KEY, sanitise_federation_section
 from .findings import apply_coverage_gaps_to_report_pack
-from .guarded_io import UnsafeRunFileError
+from .guarded_io import RunFolderLock, UnsafeRunFileError, lock_run_folder
 from .partner_domains import (
     BUNDLE_PATH as PARTNER_DOMAINS_PATH,
 )
@@ -51,7 +52,7 @@ from .sensitive_users import (
     SensitiveUsers,
     SensitiveUsersError,
 )
-from .tenant_identity import IDENTITY_FIELDS
+from .tenant_identity import IDENTITY_FIELDS, canonical_tenant_uuid
 from .text_validity import lone_surrogate_note
 from .text_validity import valid_text as _valid_text
 
@@ -131,6 +132,25 @@ def harden_bundle(run_dir: Path) -> None:
                         context._pinned.pop(context._absolute(target), None)
 
 
+def _cut_interrupted_line(path: Path) -> str | None:
+    """Remove and return the unfinished last line that an interrupted append left in ``path``, if there is one.
+
+    The next row would otherwise be joined to it, and both would be unreadable.
+    """
+    from .guarded_io import guard_session, open_private_output, read_guarded_bytes
+
+    try:
+        data = read_guarded_bytes(path, field="output")
+    except FileNotFoundError:
+        return None
+    if not data or data.endswith(b"\n"):
+        return None
+    kept = data.rfind(b"\n") + 1
+    with guard_session() as context, open_private_output(path, field="output", context=context, append=True) as fd:
+        os.ftruncate(fd, kept)
+    return data[kept:].decode("utf-8", errors="replace")
+
+
 class AuditLogger:
     """Persistent event logger for a run."""
 
@@ -143,10 +163,15 @@ class AuditLogger:
         self.listener = listener
         # Called with how many lone UTF-16 surrogates an event's text had replaced (the writer's run count).
         self.on_replaced = on_replaced
+        interrupted = {path.name: _cut_interrupted_line(path) for path in (self.jsonl_path, self.command_log_path, self.debug_path)}
         for path in (self.jsonl_path, self.command_log_path, self.debug_path):
             with _open_private(path, "a"):
                 pass
         register_run_log(run_dir)
+        for name, text in interrupted.items():
+            if text is not None:
+                self.log(INTERRUPTED_LINE_EVENT, "An unfinished last line of an earlier session was moved here",
+                         {"file": name, "text": text})
 
     def log(self, event: str, message: str, details: dict[str, Any] | None = None) -> None:
         payload = {
@@ -196,6 +221,20 @@ SESSION_SCOPED_MANIFEST_KEYS = frozenset(
         "probe_surface",
     }
 )
+
+
+class RunTenantError(UnsafeRunFileError):
+    """A run folder that was read from another tenant than the one this session names, or from an unknown one."""
+
+    def __init__(self, *, recorded: bool) -> None:
+        super().__init__("run", reason="tenant")
+        self.recorded = recorded
+
+    def __str__(self) -> str:
+        if self.recorded:
+            return ("Refusing run: the run folder was started with another --tenant-id. "
+                    "Continue it with the same --tenant-id, or start a new run.")
+        return "Refusing run: the run folder does not record which tenant it was read from. Start a new run."
 
 
 class ResumeRefusedError(UnsafeRunFileError):
@@ -248,6 +287,10 @@ class AuditWriter:
     # A class default as well, so a writer made without __init__ (a test double) can still count.
     lone_surrogates_replaced = 0
     lone_surrogates_escaped = 0
+    tenant_id: str | None = None
+    _run_lock: RunFolderLock | None = None
+    # When each collector's evidence was read, in a resumed run (see ``finalize.seal_run_findings``).
+    collected_at: dict[str, str] | None = None
 
     def __init__(
         self,
@@ -258,8 +301,11 @@ class AuditWriter:
         run_dir: Path | None = None,
         event_listener: Any = None,
         require_new_run: bool = False,
+        tenant_id: str | None = None,
     ):
         self.base_dir = base_dir
+        # The tenant ID this run is read with, kept in the checkpoint so that a resume can compare it.
+        self.tenant_id = tenant_id
         ts = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
         created_utc = _now_iso()
         if run_dir is None:
@@ -303,6 +349,7 @@ class AuditWriter:
         self.checkpoints_dir = self.run_dir / "checkpoints"
         self._mkdir_private(self.checkpoints_dir)
         self.checkpoint_state_path = self.checkpoints_dir / "checkpoint-state.json"
+        self._run_lock = lock_run_folder(self.checkpoints_dir)
         existing_manifest_path = self.run_dir / "run-manifest.json"
         existing_manifest = self._safe_load_json(existing_manifest_path)
         if run_dir is not None and isinstance(existing_manifest, dict):
@@ -310,6 +357,9 @@ class AuditWriter:
                 # R051: only a live session resumes a folder, and an offline replay's folder would label the live
                 # evidence as replayed with no tenant contact (its audit log keeps the replay's run.started).
                 raise ResumeRefusedError()
+        if tenant_id is not None:
+            self._refuse_other_tenant(existing_manifest, resuming=run_dir is not None)
+        if run_dir is not None and isinstance(existing_manifest, dict):
             # R114: a resumed run keeps the identity its manifest recorded, whatever the folder is called now or the
             # tenant name this session was given, so the manifest, summary and checkpoints name one run.
             recorded_run_id = existing_manifest.get("run_id")
@@ -320,7 +370,11 @@ class AuditWriter:
                 tenant_name = recorded_tenant
             self._remove_post_finalization_outputs()
         self._checkpoint_state: dict[str, dict[str, Any]] = self._load_checkpoint_state()
+        resumed = run_dir is not None and (isinstance(existing_manifest, dict) or bool(self._checkpoint_state["collectors"]))
+        if resumed:
+            created_utc = self._recorded_creation(existing_manifest) or created_utc
         self.coverage_index_path = self.index_dir / "coverage.jsonl"
+        interrupted_row = _cut_interrupted_line(self.coverage_index_path)
         self.summary: dict[str, Any] = {"schema_version": SUMMARY_SCHEMA_VERSION, "tenant_name": tenant_name, "run_id": self.run_id, "collectors": []}
         self.coverage: list[dict[str, Any]] = []
         # Lone UTF-16 surrogates replaced in tenant text this run (a resumed run carries the earlier sessions' count).
@@ -351,9 +405,11 @@ class AuditWriter:
                 "audit-debug.log",
             ],
         }
+        if resumed:
+            self._manifest["resumed_utc"] = _now_iso()
         if isinstance(existing_manifest, dict):
             for key, value in existing_manifest.items():
-                if key in {"created_utc", "run_dir", "audit_log_path", "audit_command_log_path", "debug_log_path", "collectors"}:
+                if key in {"created_utc", "resumed_utc", "run_dir", "audit_log_path", "audit_command_log_path", "debug_log_path", "collectors"}:
                     continue
                 if key in SESSION_SCOPED_MANIFEST_KEYS:
                     # R051: these describe the session that wrote them; this session records its own or none.
@@ -361,6 +417,49 @@ class AuditWriter:
                 self._manifest[key] = value
             if existing_manifest.get("tenant_name"):
                 self._manifest["tenant_name"] = existing_manifest["tenant_name"]
+        if interrupted_row is not None:
+            self.audit.log(INTERRUPTED_LINE_EVENT, "An unfinished last line of an earlier session was moved here",
+                           {"file": "index/coverage.jsonl", "text": interrupted_row})
+        if not self._run_lock.supported:
+            self.audit.log("run_lock.unavailable", "The storage does not support locking: nothing stops a second "
+                           "Auditex process from writing this run at the same time.")
+        if tenant_id is not None:
+            # Before the first read, so that an interrupted run names its tenant even when it has no manifest.
+            self._write_checkpoint_state(self._checkpoint_payload())
+
+    def _refuse_other_tenant(self, manifest: Any, *, resuming: bool) -> None:
+        """Refuse a run folder that already holds the evidence of another tenant than the one this session names."""
+        checkpoint = self._safe_load_json(self.checkpoint_state_path)
+        checkpoint = checkpoint if isinstance(checkpoint, dict) else {}
+        requested = _tenant_label(self.tenant_id)
+        if isinstance(manifest, dict) and requested in {_tenant_label(manifest.get("tenant_id"))} - {None}:
+            return  # the tenant's own directory ID, whatever name the first session gave it
+        recorded = {_tenant_label(checkpoint.get("tenant_id"))} - {None}
+        if not recorded:
+            # A folder from before the checkpoint named the tenant: every live session logged it when it started.
+            recorded = {
+                _tenant_label((event.get("details") or {}).get("tenant_id"))
+                for event in read_audit_events(self.run_dir / "audit-log.jsonl")
+                if event.get("event") == "run.started" and isinstance(event.get("details"), dict)
+            } - {None}
+        if recorded and recorded != {requested}:
+            raise RunTenantError(recorded=True)
+        if not recorded and resuming and self._normalize_checkpoint_payload(checkpoint)["collectors"]:
+            raise RunTenantError(recorded=False)
+
+    def _recorded_creation(self, manifest: Any) -> str | None:
+        """When a resumed run was created: its evidence is that old, whatever day it is resumed on. An interrupted run
+        may have no manifest; its earliest checkpoint then stands for the start."""
+        recorded = manifest.get("created_utc") if isinstance(manifest, dict) else None
+        if isinstance(recorded, str) and recorded.strip():
+            return recorded
+        stamps = [state.get("ts_utc") for state in self._checkpoint_state["collectors"].values()]
+        return min((stamp for stamp in stamps if isinstance(stamp, str) and stamp), default=None)
+
+    def release_run_lock(self) -> None:
+        """Let another process write this run: call it once the bundle is sealed."""
+        if self._run_lock is not None:
+            self._run_lock.release()
 
     def _remove_post_finalization_outputs(self) -> None:
         """Remove the answers, previews and reports written after an earlier session was finalised (R052).
@@ -575,9 +674,14 @@ class AuditWriter:
     def _write_operator_pair(
         self, stem: str, entries: tuple[str, ...], supplied: SensitiveUsers | PartnerDomains,
     ) -> dict[str, object]:
-        """Publish an operator pair and register its identities before rename; return the manifest entry written."""
+        """Publish an operator pair and register its identities before rename; return the manifest entry written.
+
+        The manifest and the pair must name each other, or no guarded read opens the run again. So everything that
+        needs disk space is written first, under temporary names; then the pair and the manifest are swapped by
+        renames, and the old pair is kept until the manifest is in place, so that a failure puts it back.
+        """
         from .guarded_io import _safe_directory, guard_session
-        from .private_io import _write_all
+        from .private_io import _write_all, _write_private
 
         private_paths = ((SENSITIVE_USERS_PATH, SENSITIVE_USERS_KEY_PATH) if stem == "sensitive-users"
                          else (PARTNER_DOMAINS_PATH, PARTNER_DOMAINS_KEY_PATH))
@@ -589,15 +693,32 @@ class AuditWriter:
         with guard_session() as context:
             descriptor = None
             temporaries: list[str] = []
+            prepared: list[tuple[str, str, int]] = []
+            existing: dict[str, tuple[int, int]] = {}
+            replaced: list[tuple[str, str]] = []  # (temporary name of the old file, its own name)
+            manifest_path = self.run_dir / "run-manifest.json"
+            old_manifest = None
+
+            def swap_pair() -> None:
+                """Set the old pair aside and rename the prepared one into place; no step here needs disk space."""
+                for name in (stem + ".txt", stem + ".key"):
+                    if name in existing:
+                        aside = "." + name + "." + os.urandom(12).hex() + ".tmp"
+                        os.rename(name, aside, src_dir_fd=descriptor, dst_dir_fd=descriptor)
+                        replaced.append((aside, name))
+                for temporary, name, _ in prepared:
+                    os.replace(temporary, name, src_dir_fd=descriptor, dst_dir_fd=descriptor)
+                    temporaries.remove(temporary)
+
             try:
                 with context._lock:
                     root_key = context._absolute(self.run_dir)
-                    manifest_exists = os.path.lexists(self.run_dir / "run-manifest.json")
+                    manifest_exists = os.path.lexists(manifest_path)
                     if not manifest_exists and entries:
                         # Establish an empty run before publishing its private
                         # pair, then replace this manifest under the same lock.
                         # The guarded write refuses a pre-existing unmarked pair.
-                        write_private_text(self.run_dir / "run-manifest.json", json.dumps(self._manifest, indent=2))
+                        write_private_text(manifest_path, json.dumps(self._manifest, indent=2))
                         manifest_exists = True
                     if manifest_exists:
                         context.bind_run(self.run_dir)
@@ -611,7 +732,6 @@ class AuditWriter:
                     if descriptor is not None:
                         if not _safe_directory(os.fstat(descriptor)):
                             raise OSError("unsafe private directory")
-                        existing = {}
                         for name in (stem + ".key", stem + ".txt", ".gitignore"):
                             try:
                                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -631,7 +751,6 @@ class AuditWriter:
                             key = registry.get(root_key) or secrets.token_bytes(32)
                             values = {".gitignore": b"*\n", stem + ".key": key,
                                       stem + ".txt": ("\n".join(entries) + "\n").encode("utf-8")}
-                            prepared: list[tuple[str, str, int]] = []
                             for name, data in values.items():
                                 temporary = "." + name + "." + os.urandom(12).hex() + ".tmp"
                                 fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
@@ -653,16 +772,9 @@ class AuditWriter:
                                 if name != ".gitignore":
                                     info = os.fstat(pinned)
                                     context._identities.add((info.st_dev, info.st_ino))
-                            for temporary, name, _ in prepared:
-                                os.replace(temporary, name, src_dir_fd=descriptor, dst_dir_fd=descriptor)
-                                temporaries.remove(temporary)
                         else:
-                            for name in (stem + ".txt", stem + ".key"):
-                                if name in existing:
-                                    os.unlink(name, dir_fd=descriptor)
-                            keep_ignore = any(name != ".gitignore" for name in os.listdir(descriptor))
-                            if not keep_ignore and ".gitignore" in existing:
-                                os.unlink(".gitignore", dir_fd=descriptor)
+                            keep_ignore = any(name not in {".gitignore", stem + ".txt", stem + ".key"}
+                                              for name in os.listdir(descriptor))
                     if entries:
                         for relative in (*private_paths, "operator-inputs/.gitignore"):
                             self._record_artifact(self.run_dir / relative)
@@ -677,11 +789,35 @@ class AuditWriter:
                     redacted = [item for item in self._manifest.get("redacted_artifacts", []) if item not in private_paths]
                     self._manifest["redacted_artifacts"] = redacted + (list(private_paths) if entries else [])
                     if manifest_exists:
-                        write_private_text(self.run_dir / "run-manifest.json", json.dumps(self._manifest, indent=2))
+                        content = json.dumps(self._manifest, indent=2).encode("utf-8")
+                        old_manifest = os.lstat(manifest_path).st_ino
+
+                        def write_then_swap(fd: int) -> None:
+                            _write_all(fd, content)
+                            os.fsync(fd)
+                            swap_pair()
+
+                        _write_private(manifest_path, write_then_swap)
+                    else:
+                        swap_pair()
+                    if not entries and not keep_ignore and ".gitignore" in existing:
+                        os.unlink(".gitignore", dir_fd=descriptor)
             except (OSError, ValueError, TypeError):
                 failed = True
             finally:
                 if descriptor is not None:
+                    if failed and old_manifest is not None and os.lstat(manifest_path).st_ino == old_manifest:
+                        # The manifest on disk still names the old pair: put it back, or take the new one away.
+                        for _, name, _ in prepared:
+                            if name != ".gitignore" and name not in existing:
+                                temporaries.append(name)
+                        for aside, name in replaced:
+                            try:
+                                os.replace(aside, name, src_dir_fd=descriptor, dst_dir_fd=descriptor)
+                            except OSError:
+                                pass
+                    else:
+                        temporaries.extend(aside for aside, _ in replaced)
                     for temporary in temporaries:
                         try:
                             os.unlink(temporary, dir_fd=descriptor)
@@ -744,13 +880,16 @@ class AuditWriter:
             "collectors": collectors,
             "operations": operations,
         }
-        checkpoint_payload = {
+        return self._write_checkpoint_state(self._checkpoint_payload())
+
+    def _checkpoint_payload(self) -> dict[str, Any]:
+        return {
             "run_dir": self.run_dir.name,
             "run_id": self.run_id,
-            "collectors": collectors,
-            "operations": operations,
+            **({"tenant_id": self.tenant_id} if self.tenant_id is not None else {}),
+            "collectors": self._checkpoint_state["collectors"],
+            "operations": self._checkpoint_state["operations"],
         }
-        return self._write_checkpoint_state(checkpoint_payload)
 
     def write_checkpoint(self, collector_name: str, payload: dict[str, Any]) -> Path:
         state = self.load_checkpoint_state()
@@ -768,13 +907,7 @@ class AuditWriter:
             # The time window the collector was read over: a resumed run under another window re-runs a windowed one.
             collectors[str(collector_name)].update(since=payload.get("since"), until=payload.get("until"))
         self._checkpoint_state = {"collectors": collectors, "operations": operations}
-        checkpoint_payload = {
-            "run_dir": self.run_dir.name,
-            "run_id": self.run_id,
-            "collectors": collectors,
-            "operations": operations,
-        }
-        return self._write_checkpoint_state(checkpoint_payload)
+        return self._write_checkpoint_state(self._checkpoint_payload())
 
     def _write_checkpoint_state(self, checkpoint_payload: dict[str, Any]) -> Path:
         # The running replacement count goes with the checkpoint, so a session interrupted before summary.json
@@ -842,6 +975,18 @@ class AuditWriter:
                 remove_guarded_output(artifact)
                 name = str(artifact.relative_to(self.run_dir))
                 self._manifest["artifacts"] = [item for item in self._manifest["artifacts"] if item != name]
+
+    def discard_unreferenced_chunks(self, collector: str) -> None:
+        """Remove the collector's stored pages that its raw payload does not name: an earlier session read them."""
+        folder = self.chunks_dir / collector
+        if not folder.is_dir():
+            return
+        referenced = _chunk_references(self._safe_load_json(self.raw_dir / f"{collector}.json"))
+        stored = {
+            f"chunks/{collector}/{path.name.removesuffix('.jsonl').removesuffix('.meta.json')}.jsonl"
+            for path in folder.iterdir() if path.name.endswith((".jsonl", ".meta.json"))
+        }
+        self.discard_chunk_records(sorted(stored - referenced))
 
     def write_export_records(
         self,
@@ -1213,11 +1358,33 @@ def summary_outcome_lines(manifest: dict[str, Any], coverage_gaps: Any, collecto
         f"- Evidence date: {summary_cell(evidence) if evidence else 'not recorded'}",
         f"- Coverage gaps: {len(gaps)}",
     ]
+    if manifest.get("resumed_utc"):
+        lines.insert(3, f"- Resumed: {summary_cell(manifest['resumed_utc'])} (a collector carried forward says when it was read)")
     for gap in gaps[:SUMMARY_GAP_LIMIT]:
         lines.append(f"  - {summary_cell(gap.get('severity'))}: {summary_cell(gap.get('message'))}")
     if len(gaps) > SUMMARY_GAP_LIMIT:
         lines.append(f"  - and {len(gaps) - SUMMARY_GAP_LIMIT} more in the Coverage Gaps section below")
     return lines
+
+
+def _tenant_label(value: Any) -> str | None:
+    """A tenant ID or domain in one spelling, so two sessions can be compared."""
+    return canonical_tenant_uuid(value) or (value.strip().casefold() or None if isinstance(value, str) else None)
+
+
+def _chunk_references(payload: Any) -> set[str]:
+    """Every stored page a raw payload names under ``chunk_files``, at any depth."""
+    found: set[str] = set()
+    pending = [payload]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            files = item.get("chunk_files")
+            found.update(name for name in files if isinstance(name, str)) if isinstance(files, list) else None
+            pending.extend(value for key, value in item.items() if key != "chunk_files")
+        elif isinstance(item, list):
+            pending.extend(item)
+    return found
 
 
 def _sensitive_users_binding(supplied: SensitiveUsers, entry: object) -> Any:

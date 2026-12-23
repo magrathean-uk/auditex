@@ -298,6 +298,19 @@ def _as_of_date(as_of: date | datetime | None) -> date | None:
     return as_of if isinstance(as_of, date) else None
 
 
+def _evidence_collected(manifest: Mapping[str, Any]) -> datetime | None:
+    """The run's evidence date: ``as_of`` when recorded, else ``created_utc``; ``None`` when neither establishes it.
+
+    A replay's folder is made when an old export is replayed, so ``created_utc`` says nothing about its evidence. Its
+    ``as_of`` counts only when the operator gave it: a replay without ``--as-of`` records its own clock, which is
+    never before the folder was made.
+    """
+    as_of, created = _parse_utc(manifest.get("as_of")), _parse_utc(manifest.get("created_utc"))
+    if manifest.get("replay_source") or manifest.get("mode") == "offline":
+        return as_of if as_of is not None and created is not None and as_of < created else None
+    return as_of or created
+
+
 def evidence_age_days(created_utc: Any, as_of: date | datetime | None) -> int | None:
     """Whole days from the run's evidence date to ``as_of``; ``None`` when either is not established."""
     created = _parse_utc(created_utc)
@@ -465,8 +478,8 @@ def build_practice_run(
     """The practice-run payload (``schemas/ce_plus_practice.schema.json``)."""
     manifest = manifest if isinstance(manifest, Mapping) else {}
     platform = _platform(manifest)
-    created = _parse_utc(manifest.get("created_utc"))
-    age = evidence_age_days(manifest.get("created_utc"), as_of)
+    collected = _evidence_collected(manifest)
+    age = evidence_age_days(collected.isoformat() if collected else None, as_of)
     stale = age is not None and age > int(catalogue["stale_after_days"])
     state_weights = {row["state"]: int(row["weight"]) for row in catalogue["state_weights"]}
     effort_weights = {row["id"]: int(row["weight"]) for row in catalogue["effort_bands"]}
@@ -636,7 +649,7 @@ def build_practice_run(
         "run": {
             "run_id": _text(manifest.get("run_id")),
             "platform": platform,
-            "evidence_collected_utc": created.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if created else None,
+            "evidence_collected_utc": collected.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if collected else None,
             "as_of": _as_of_date(as_of).isoformat() if _as_of_date(as_of) else None,
             "evidence_age_days": age,
         },

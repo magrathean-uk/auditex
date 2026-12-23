@@ -82,6 +82,44 @@ def test_explicit_collectors_override_preset(tmp_path: Path) -> None:
     assert resolved == ["security"]
 
 
+@pytest.mark.parametrize("option", ["--collectors", "--exclude"])
+def test_an_unknown_collector_name_stops_the_plan(tmp_path: Path, option: str) -> None:
+    from azure_tenant_audit.config import CollectorConfig
+    from azure_tenant_audit.run import build_live_run_plan
+
+    args = cli.build_parser().parse_args([option, "identity,conditional_acess"])
+    with pytest.raises(ValueError, match=f"{option}: conditional_acess"):
+        build_live_run_plan(args, output_dir=tmp_path, permission_hints={},
+                            collector_config=CollectorConfig.from_path(Path("configs/collector-definitions.json")))
+
+
+@pytest.mark.parametrize("extra", [
+    ["--since", "yesterday"], ["--since", "2026-10-02", "--until", "2026-10-01"], ["--since", "2999-01-01"],
+    ["--tenant-name", "Contoso/UK"], ["--run-name", "a/b"], ["--config", "missing.json"], ["--env", "missing.env"],
+], ids=" ".join)
+def test_an_unusable_option_ends_with_a_message_and_exit_2_before_a_run_folder_exists(
+    tmp_path: Path, monkeypatch, caplog, extra: list[str]
+) -> None:
+    from support import FAKE_CERTIFICATE_ARGS, use_fake_certificate
+
+    use_fake_certificate(monkeypatch)
+    code = cli.main(["--tenant-name", "acme", "--tenant-id", "t-1", "--client-id", "app", *FAKE_CERTIFICATE_ARGS,
+                     "--collectors", "identity", "--out", str(tmp_path / "out"), *extra])
+
+    assert code == 2 and [record for record in caplog.records if record.levelname == "ERROR"]
+    assert not list((tmp_path / "out").glob("*"))
+
+
+def test_audit_collectors_gives_way_to_a_typed_preset_and_is_named_when_it_decides(monkeypatch, caplog) -> None:
+    monkeypatch.setenv("AUDIT_COLLECTORS", "identity,teams")
+    typed = cli.apply_run_defaults(cli.build_parser().parse_args(["--collector-preset", "full"]))
+    with caplog.at_level("INFO"):
+        plain = cli.apply_run_defaults(cli.build_parser().parse_args([]))
+
+    assert typed.collectors is None and plain.collectors == "identity,teams"
+    assert "AUDIT_COLLECTORS: identity,teams" in caplog.text
+
+
 def test_rule_inventory_lists_sorted_rows(monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         "auditex.cli.list_rule_inventory",
