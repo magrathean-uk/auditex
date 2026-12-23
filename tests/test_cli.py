@@ -8,6 +8,7 @@ from support import FAKE_CERTIFICATE_ARGS, use_fake_certificate
 
 from azure_tenant_audit import cli
 from azure_tenant_audit.collectors.base import CollectorResult
+from azure_tenant_audit.output import RunOutputExistsError
 
 # The reader app and its certificate for live runs; use_fake_certificate makes the certificate load.
 CERTIFICATE = ("--client-id", "constructed-app", *FAKE_CERTIFICATE_ARGS)
@@ -432,6 +433,11 @@ def test_resume_does_not_trust_stale_success_after_all_reads_are_skipped(tmp_pat
     assert readiness["trust_level"] == "setup_only"
     assert readiness["unverified_collectors"] == ["identity"]
     assert [row["status"] for row in coverage] == ["skipped"]
+    # Without --resume-from, a used run name would mix this run's evidence with the earlier run's.
+    before = (run_dir / "summary.json").read_bytes()
+    with pytest.raises(RunOutputExistsError):
+        cli.run_live(cli.build_parser().parse_args(argv))
+    assert (run_dir / "summary.json").read_bytes() == before
 
 
 def test_run_live_app_mode_uses_client_token_claims(tmp_path: Path, monkeypatch) -> None:

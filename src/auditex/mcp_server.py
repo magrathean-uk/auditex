@@ -259,7 +259,7 @@ def setup_guide(
     subject: str = "admin@example.com",
     service_account_key: str = "/path/to/service-account.json",
     oauth_client: str = "/path/to/oauth-client.json",
-    token_cache: str = ".secrets/google-token.json",
+    token_cache: str = "",
     auditor_profile: str = "global-reader",
     plane: str = "full",
 ) -> dict[str, Any]:
@@ -276,7 +276,7 @@ def setup_guide(
         subject=subject,
         service_account_key=service_account_key,
         oauth_client=oauth_client,
-        token_cache=token_cache,
+        token_cache=token_cache or None,
         auditor_profile=auditor_profile,
         plane=plane,
     )
@@ -1279,7 +1279,7 @@ def tool_handlers() -> dict[str, Any]:
         subject: str = "admin@example.com",
         service_account_key: str = "/path/to/service-account.json",
         oauth_client: str = "/path/to/oauth-client.json",
-        token_cache: str = ".secrets/google-token.json",
+        token_cache: str = "",
         auditor_profile: str = "global-reader",
         plane: str = "full",
     ) -> dict[str, Any]:

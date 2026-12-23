@@ -447,3 +447,14 @@ def test_command_values_with_line_breaks_or_control_characters_are_refused(argum
     """Review round 1: a line break could close the Markdown command fence of the rendered guide."""
     with pytest.raises(ValueError, match="control character"):
         build_setup_guide(**arguments)
+
+
+def test_the_google_guide_names_one_token_cache_for_each_customer_and_refuses_an_unknown_exclude() -> None:
+    def _run_command(**fields: str) -> str:
+        return build_setup_guide(provider="google", auth="oauth", **fields)["commands"]["run"]
+
+    assert "--token-cache .secrets/google-token-one.example.json" in _run_command(domain="one.example")
+    assert "--token-cache .secrets/google-token-two.example.json" in _run_command(domain="two.example")
+    assert "--token-cache mine.json" in _run_command(domain="one.example", token_cache="mine.json")
+    with pytest.raises(ValueError, match="google_dns_postur$"):
+        build_setup_guide(provider="google", exclude="google_dns_postur")

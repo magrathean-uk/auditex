@@ -412,9 +412,19 @@ def _add_google_selection_args(parser: argparse.ArgumentParser) -> None:
             "A list cut by this limit is recorded as a coverage gap and the run is partial."
         ),
     )
-    parser.add_argument("--page-size", type=int, default=100)
+    parser.add_argument("--page-size", type=_google_page_size, default=100)
     parser.add_argument("--since", default=None)
     parser.add_argument("--until", default=None)
+
+
+def _google_page_size(value: str) -> int:
+    try:
+        size = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number") from exc
+    if size < 1:
+        raise argparse.ArgumentTypeError("page size must be at least 1")
+    return size
 
 
 def _add_google_run_args(parser: argparse.ArgumentParser, *, offline: bool = True) -> None:
@@ -589,7 +599,7 @@ def _build_setup_guide_parser() -> argparse.ArgumentParser:
     google.add_argument("--subject", default="admin@example.com")
     google.add_argument("--service-account-key", default="/path/to/service-account.json")
     google.add_argument("--oauth-client", default="/path/to/oauth-client.json")
-    google.add_argument("--token-cache", default=".secrets/google-token.json")
+    google.add_argument("--token-cache", default=None)
     google.add_argument("--format", choices=("json", "md"), default="md")
     google.add_argument("--output", default=None)
 
@@ -1258,7 +1268,7 @@ def main(argv: list[str] | None = None) -> int:
                 subject=getattr(args, "subject", "admin@example.com"),
                 service_account_key=getattr(args, "service_account_key", "/path/to/service-account.json"),
                 oauth_client=getattr(args, "oauth_client", "/path/to/oauth-client.json"),
-                token_cache=getattr(args, "token_cache", ".secrets/google-token.json"),
+                token_cache=getattr(args, "token_cache", None),
                 auditor_profile=getattr(args, "auditor_profile", "global-reader"),
                 plane=getattr(args, "plane", "full"),
                 config_path=getattr(args, "config", "configs/collector-definitions.json"),

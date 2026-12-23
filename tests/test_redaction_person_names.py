@@ -782,6 +782,10 @@ def _product_field_names() -> set[str]:
             "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},
             # An environment variable name the MCP command runner sets, not an output field.
             "src/azure_tenant_audit/output.py": {"RUN_DIR_RECORD_ENV"},
+            # A key of the operator's own token cache file, which is never output.
+            "src/auditex/google_workspace/auth.py": {"WORKSPACE_DOMAIN_KEY"},
+            # Error classes: values, never keys.
+            "src/azure_tenant_audit/data_minimisation.py": {"POLICY_ERROR_CLASSES"},
         }.get(path.relative_to(root).as_posix(), set())
         tree.body = [statement for statement in tree.body if not ce_plus_renderer(statement)
                      and not (isinstance(statement, ast.Assign) and any(
