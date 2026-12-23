@@ -277,16 +277,6 @@ def test_verifier_streams_files_above_reader_limits(
     assert read_sizes and max(read_sizes) <= 1024 * 1024
 
 
-def test_section_registry_is_not_a_run_file(tmp_path: Path) -> None:
-    from auditex.reporting import load_section_registry
-
-    registry = tmp_path / "sections.json"
-    registry.write_text('{"sections": [{"id": "example", "title": "Example"}]}', encoding="utf-8")
-    link = tmp_path / "link.json"
-    link.symlink_to(registry.name)
-    assert load_section_registry(link)[0]["id"] == "example"
-
-
 @pytest.mark.parametrize("fail_open", (False, True))
 def test_closed_index_uses_private_streamed_copy_and_cleans_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_open: bool,

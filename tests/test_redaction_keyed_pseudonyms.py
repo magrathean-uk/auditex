@@ -1285,14 +1285,9 @@ def _remove(path: Path) -> None:
     guarded_io.remove_guarded_output(path)
 
 
-def _remove_folder(path: Path) -> None:
-    guarded_io.remove_guarded_tree(path)
-
-
 @pytest.mark.parametrize("operation,selected", [
     (_read, PSEUDONYM_KEY_PATH), (_overwrite, PSEUDONYM_KEY_PATH), (_remove, PSEUDONYM_KEY_PATH),
-    (_remove_folder, "operator-inputs"),
-], ids=["read", "overwrite", "remove", "remove-folder"])
+], ids=["read", "overwrite", "remove"])
 def test_dec_023_a1_a_key_published_between_discovery_and_open_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation, selected: str,
 ) -> None:
@@ -1382,18 +1377,6 @@ def test_dec_024_stdin_from_a_key_is_refused_with_no_run_bound(sealed: Path, tmp
         assert _python(_UNBOUND_STDIN_CHILD, stdin=handle).stdout == b"REFUSED\n"
 
 
-def test_dec_024_removing_a_tree_never_removes_a_nested_runs_key(tmp_path: Path) -> None:
-    """``remove_guarded_tree`` discovers upwards from the tree it removes; a run nested inside the tree is bound by
-    the discovery each file gets after its open, so the run's key refuses the removal and nothing is removed."""
-    tree = tmp_path / "pack" / "source-artifacts"
-    run = _keyed(tree / "run")
-    key = _key(run)
-    before = _tree(tree)
-    with pytest.raises(UnsafeRunFileError):
-        guarded_io.remove_guarded_tree(tree)
-    assert _key(run) == key and _tree(tree) == before
-
-
 _NO_RUN_ID = object()
 
 
@@ -1426,8 +1409,7 @@ def test_dec_024_a_keyless_run_without_a_usable_run_id_never_shares_its_temporar
 def test_dec_024_write_private_cannot_overwrite_a_key_published_after_discovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest_at_discovery: bool,
 ) -> None:
-    """Why ``private_io._write_private`` (behind ``write_private_bytes``, ``write_private_text`` and
-    ``copy_private_file``) never replaces the key in its discovery-to-open window without a second discovery of its
+    """Why ``private_io._write_private`` (behind ``write_private_bytes`` and ``write_private_text``) never replaces the key in its discovery-to-open window without a second discovery of its
     own. It creates the destination's folder before discovery, so ``operator-inputs/`` is there when discovery runs.
     With the run's manifest there too, discovery binds the run; the write's temporary then carries a key temporary's
     name in the key's folder and is refused at its first admission, and a key published afterwards is registered

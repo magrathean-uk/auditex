@@ -357,9 +357,10 @@ printed in the HTML report: each of those sections names the run-bundle file tha
 (`reports/report-pack.json` for attack paths and baseline alignment, `api-inventory.json`, `normalized/`). Baseline
 Alignment also counts the controls of each framework by status and lists those not assessed, with the reason. The JSON
 report keeps all four and the explorer shows attack paths and baselines; excluding one with `--exclude-section` drops
-its section. Each finding row shows its full ID and rule ID (one click selects either whole), severity
-and status as words, its evidence references (artifact and record key) and the time each source was collected. Web
-addresses appear as links whose text is the destination. The JSON, Markdown and CSV outputs keep their own layout.
+its section. The findings register lists the most severe findings first, then by title. Each finding row shows its full ID and rule ID (one click selects either whole), severity
+and status as words, the affected objects, its evidence references (artifact and record key) and the time each source was collected. Web
+addresses appear as links whose text is the destination. The JSON, Markdown and CSV outputs keep their own layout; the
+Markdown findings table has an "Affected" column, and its Normalized Evidence and Manifest sections name the run files too.
 
 `auditex export run` takes the same formats (`csv`, `html`, `json`, `md`, `oscal`, `sarif`) and the same
 `--include-section` and `--exclude-section` options. Both commands refuse an unknown section name with exit status 2:
@@ -390,7 +391,7 @@ The header switches between embedded runs, toggles light and dark themes, and pr
 
 ## Customer Pack
 
-Create the pack in a fresh directory (a non-empty directory that holds no earlier pack, or an earlier pack with any file or folder its own manifest does not list, is refused before anything changes, exit status 2), verify its integrity, and review its content before sharing. Generated packs may contain tenant identifiers and other sensitive metadata; verification is not a disclosure approval.
+Create the pack in a fresh directory (a non-empty directory that holds no earlier pack, or an earlier pack with any file or folder its own manifest does not list, is refused before anything changes, exit status 2; so is a run whose `bundle-hashes.json` holds text that is masked for a customer, such as a file name with a person's name or an identifier in it, because its pack could never be verified), verify its integrity, and review its content before sharing. Generated packs may contain tenant identifiers and other sensitive metadata; verification is not a disclosure approval.
 
 ```bash
 auditex report customer-pack <run-dir> --output-dir customer-pack
@@ -398,7 +399,7 @@ auditex report verify-pack customer-pack
 ```
 
 If `verify-pack` returns `valid: false`, do not send the pack. Recreate it from the run directory or investigate missing or tampered files. `verify-pack` also checks the pack's copy of `bundle-hashes.json` (its digest against `integrity.manifest_sha256`, and every copied source artifact against its row, whatever integrity status the pack's own manifest claims), reports files the pack does not list (`unexpected_file`) and prints `digests`; `--expect-manifest-sha256`, `--expect-checksums-sha256` and `--expect-pack-manifest-sha256` take values you received through a separate channel. The issue codes added are `source_artifact_bundle_hash_mismatch`, `source_artifact_not_in_bundle_hashes`, `source_integrity_status_inconsistent`, `bundle_hashes_digest_mismatch`, `missing_bundle_hashes`, `invalid_bundle_hashes`, `expected_manifest_sha256_mismatch`, `expected_checksums_sha256_mismatch`, `expected_pack_manifest_sha256_mismatch`, `file_not_in_checksums`, `manifest_source_mismatch` and `unexpected_file`. Packs use paths relative to the pack and carry no absolute path of the machine that wrote them, including in `source-artifacts/run-manifest.json`. A run with a symbolic link, or with a file the hash manifest does not list where the product reads, reads `bundle_integrity_mismatch` and is refused.
-`stale_accepted_risk` means the bundle still marks a finding as accepted even though its waiver expiry date has passed.
+`stale_accepted_risk` means the bundle still marks a finding as accepted even though its waiver expiry date has passed. The date is compared with the day you run `verify-pack`, so a pack that was valid when it was written can report it later.
 
 For targeted review, render single artifacts outside the verified pack. Changing pack files invalidates its recorded hashes:
 

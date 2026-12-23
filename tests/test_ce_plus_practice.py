@@ -503,6 +503,20 @@ def test_rule_reasons_map_to_a_closed_set_of_codes(rule_id: str, reason: str, ex
     ]
 
 
+@pytest.mark.parametrize(("rule_id", "state"), [
+    ("google.org_2sv_policy_not_enforced", {}),
+    ("google.org_2sv_policy_not_enforced", {"two_step_policy_status": "scheduled"}),
+    ("google.admin_2sv_not_enforced", {"truncated_sections": ["google_directory.users"]}),
+    ("google.chromeos_device_past_aue", {"truncated_sections": ["google_devices.chromeosDevices"]}),
+])
+def test_a_google_input_gap_is_a_known_reason(rule_id: str, state: dict[str, Any]) -> None:
+    from auditex.ce_plus import _reason_code
+    from azure_tenant_audit.baselines import rule_inputs_gap
+
+    reason = rule_inputs_gap(rule_id, {"snapshot": state})
+    assert reason and _reason_code(rule_id, reason) == reason
+
+
 def test_tenant_text_and_unrecognised_reasons_never_reach_the_payload() -> None:
     manifest = {**M365, "tenant_name": TENANT_LABEL}
     row = _row(PARTIAL, "not_assessed", [_rule("ca.mfa_not_enforced", "not_assessed", reason=LEAKY_REASON)],
@@ -1120,14 +1134,6 @@ def test_previous_ce_plus_files_listed_with_a_leading_dot_slash_go_on_a_ce_less_
 
     assert ((pack / "ce-plus-practice.md").exists(), (pack / "ce-plus-practice.json").exists()) == (False, False)
     assert (rc, json.loads(verified)["valid"]) == (0, True)
-
-
-@pytest.mark.parametrize("entry", [["ce-plus-practice.md"], None, 7, "/ce-plus-practice.md", "../pack/ce-plus-practice.md"])
-def test_previous_generated_ce_plus_files_ignore_malformed_entries(entry: Any) -> None:
-    from auditex.reporting import _previous_generated_ce_plus_files
-
-    manifest = {"generated_files": [{"path": entry}, {"path": "./ce-plus-practice.json"}, "x", None]}
-    assert _previous_generated_ce_plus_files(manifest) == {"ce-plus-practice.json"}
 
 
 # -- round 4: the CE+ restorer never puts back a value with a bundle-supplied part -----------------------------------

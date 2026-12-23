@@ -30,7 +30,7 @@ _REDACTION_CALLS = {
     "_redacted_report_payload", "_redact_envelope", "render_report",
 }
 _WRITE_NAMES = {
-    "write_text", "write_bytes", "copy_private_file", "secure_write_text", "secure_write_json", "copyfile",
+    "write_text", "write_bytes", "secure_write_text", "secure_write_json", "copyfile",
     "copyfileobj", "copy2", "copytree", "writelines", "write",
 }
 _NET_VERBS = {"get", "post", "put", "patch", "delete", "request", "head", "send", "sendmail", "send_message", "starttls"}

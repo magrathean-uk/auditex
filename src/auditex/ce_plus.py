@@ -82,7 +82,7 @@ _ID_MAX_LENGTH = 128
 # (``output_redaction._D5_FIELD_NAMES``): a person with one of these names is still masked wherever it is a key.
 _KNOWN_RULE_REASONS = frozenset(
     """
-    accepted_domain_type_not_returned admin_set_not_collected
+    accepted_domain_type_not_returned admin_set_not_collected chromeosDevices_truncated
     break_glass_accounts_not_identified break_glass_accounts_unresolved
     break_glass_exclusion_unverified compliance_policies_not_collected default_malware_policy_not_identified
     defender_state_not_collected device_configurations_not_collected device_configurations_not_read_in_full
@@ -95,8 +95,8 @@ _KNOWN_RULE_REASONS = frozenset(
     ring_assignments_not_read_for_every_ring ring_settings_not_returned risk_detail_hidden
     sharepoint_settings_not_collected signal_not_collected signin_activity_unavailable site_permissions_not_read
     smtp_auth_setting_not_returned status_unreadable subject_scoped tenant_domains_unknown tls_rpt_not_collected
-    transport_config_not_returned update_managed_by_other_means update_management_not_collected
-    update_ring_mode_not_returned update_ring_only_notifies
+    transport_config_not_returned two_step_policy_scheduled two_step_policy_unknown
+    update_managed_by_other_means update_management_not_collected update_ring_mode_not_returned update_ring_only_notifies users_truncated
     """.split()
 )
 # Engine reasons of the form ``code:detail``. Only two details are kept, and only when they hold what the engine

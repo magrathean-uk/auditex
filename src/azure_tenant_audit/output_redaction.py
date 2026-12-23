@@ -1161,8 +1161,9 @@ class _Frame:
 
 
 @guarded_operation
-def read_normalized_sections(run_dir: str | Path) -> dict[str, Any]:
-    """Read shareable report sections; refuse a failed read even if it later recovers."""
+def read_normalized_sections(run_dir: str | Path, only: frozenset[str] | None = None) -> dict[str, Any]:
+    """Read shareable report sections (those named in ``only``, when given); refuse a failed read even if it later
+    recovers."""
     sections: dict[str, Any] = {}
     try:
         context = current_context()
@@ -1195,7 +1196,7 @@ def read_normalized_sections(run_dir: str | Path) -> dict[str, Any]:
             except OSError:
                 raise ContextIncompleteError((("normalized", REASON_UNREADABLE),)) from None
             for name in names:
-                if not name.lower().endswith(".json"):
+                if not name.lower().endswith(".json") or (only is not None and name[: -len(".json")] not in only):
                     continue
                 try:
                     entry = os.stat(name, dir_fd=root_fd, follow_symlinks=False)
@@ -1549,6 +1550,31 @@ def _plain_forms(phrase: str) -> list[str]:
     if len(bare) > len(kept) >= 2:
         forms.append(" ".join(kept))
     return forms
+
+
+# Files of a run folder or a customer pack with a word in their name that is not a product field name.
+_PRODUCT_FILES = frozenset({
+    "run-manifest.json", "bundle-hashes.json", "ai_safe/run_summary.json", "raw/sample_input.json", "audit-log.jsonl",
+    "audit-command-log.jsonl", "audit-debug.log", "operator-inputs/.gitignore", "operator-inputs/pseudonym.key",
+    "operator-inputs/partner-domains.txt", "operator-inputs/partner-domains.key", "operator-inputs/sensitive-users.txt",
+    "operator-inputs/sensitive-users.key", "README.md", "checksums.sha256", "ce-plus-practice.md", "ce-plus-practice.json",
+})
+_PRODUCT_PATH_RE = re.compile(
+    r"(?:(?:raw|chunks|checkpoints)/)?(?P<names>[A-Za-z0-9_-]+?(?:/[A-Za-z0-9_-]+?)*?)"
+    r"(?:/part)?(?:-[0-9]{5})?(?:\.meta)?\.(?:json|jsonl|md|sqlite)"
+)
+
+
+def _is_product_path(value: str) -> bool:
+    """Whether ``value`` is, as a whole, the relative path of a file the product names itself: every part of it is a
+    product field name (``_D5_FIELD_NAMES`` holds the section and collector names), or it is in ``_PRODUCT_FILES``. A
+    file name that carries anything else, such as an eDiscovery case id, is not."""
+    value = value.removeprefix("source-artifacts/")
+    if value in _PRODUCT_FILES:
+        return True
+    match = _PRODUCT_PATH_RE.fullmatch(value) if len(value) <= 256 else None
+    return match is not None and all(
+        re.sub(r"[_-]", "", part).lower() in _D5_FIELD_NAMES for part in match["names"].split("/"))
 
 
 def _written_joinable(raw: str) -> bool:
@@ -2219,10 +2245,11 @@ class _Redactor:
         value = _GUID_RE.sub(self._mask_guid, value)
         # D5 applies to every string, controlled values and group or role names included (DEC-003); a mapping key
         # shaped as a product identifier is masked only when it is, as a whole, a person's name.
-        if not key or not _D5_STRUCTURAL_KEY_RE.match(value):
-            value = self.matcher.mask(value, self.markup)
-        else:
+        # The path of a product file is no person's name: ``normalized/incidents.json`` stays the file it names.
+        if key and _D5_STRUCTURAL_KEY_RE.match(value):
             value = self.matcher.whole(value)  # a product identifier, unless it is a person's name as a whole
+        elif key or not _is_product_path(value):
+            value = self.matcher.mask(value, self.markup)
         if not key and self.id_re is not None:
             value = self.id_re.sub(self._identifier, value)
         return value

@@ -62,25 +62,6 @@ def file_sha256(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def confined_file(run_dir: str | Path, relative: Any) -> tuple[Path | None, str | None]:
-    """The regular file ``relative`` names inside ``run_dir``, or ``(None, reason)``."""
-    from .guarded_io import guard_session, open_pinned_binary
-
-    text = relative if isinstance(relative, str) else ""
-    if not text:
-        return None, REASON_ARTIFACT_MISSING
-    candidate = PurePosixPath(text)
-    if candidate.is_absolute() or ".." in candidate.parts or "\\" in text:
-        return None, REASON_OUTSIDE_RUN
-    path = Path(run_dir) / candidate.as_posix()
-    try:
-        with guard_session() as context, open_pinned_binary(path, field="evidence", context=context):
-            pass
-    except FileNotFoundError:
-        return None, REASON_ARTIFACT_MISSING
-    return path, None
-
-
 def resolve_json_pointer(document: Any, pointer: str) -> tuple[bool, Any]:
     """Follow an RFC 6901 pointer. ``(False, None)`` when any step is missing."""
     if pointer == "":
