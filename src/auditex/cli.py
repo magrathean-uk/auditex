@@ -573,7 +573,8 @@ def _build_rules_parser() -> argparse.ArgumentParser:
     inventory.add_argument("--path-prefix", default=None, help="Optional path prefix filter.")
     inventory.add_argument("--platform", default=None, help="Optional platform filter.")
     inventory.add_argument("--product-family", default=None, help="Optional product family filter.")
-    inventory.add_argument("--license-tier", default=None, help="Optional license tier filter.")
+    inventory.add_argument("--license-tier", default=None,
+                           help="Optional license tier filter: rules that name the tier, and rules that apply to every tier.")
     inventory.add_argument("--audit-level", default=None, help="Optional audit level filter.")
     packs = subparsers.add_parser("packs", allow_abbrev=False, help="List rule packs by product area and framework.")
     packs.add_argument("--kind", choices=("area", "framework"), default=None, help="Optional pack kind filter.")
@@ -1355,10 +1356,14 @@ def main(argv: list[str] | None = None) -> int:
                 filters["license_tier"] = args.license_tier
             if args.audit_level is not None:
                 filters["audit_level"] = args.audit_level
-            rows = sorted(
-                list_rule_inventory(**filters),
-                key=lambda item: item.get("name", ""),
-            )
+            try:
+                rows = sorted(
+                    list_rule_inventory(**filters),
+                    key=lambda item: item.get("name", ""),
+                )
+            except ValueError as exc:
+                print(f"auditex rules inventory: {exc}", file=sys.stderr)
+                return 2
             print(json.dumps({"count": len(rows), "rules": rows}, indent=2))
             return 0
         if args.rules_command == "packs":
@@ -1383,6 +1388,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(json.dumps(result, indent=2))
         _announce_blocked("compare", result.get("baseline_diff"))
+        pairs = result.get("adjacent_diffs") or []
+        for position, pair in enumerate(pairs if len(pairs) > 1 else [], start=1):
+            if isinstance(pair, dict) and pair.get("status") == "blocked":
+                print(f"auditex compare: runs {position} and {position + 1} in time order were not compared: "
+                      f"{pair.get('reason') or 'no reason recorded'}.", file=sys.stderr)
         return 0
     if argv[0] == "report":
         parser = _build_report_parser()

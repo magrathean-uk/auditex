@@ -3,16 +3,21 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Iterable, Iterator, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from azure_tenant_audit.baselines import (
+    _SIGNIN_ACTIVITY_RULES,
     _findings_unevaluated_rules,
+    _licence_limited_collectors,
     rule_inputs_gap,
     rule_judged_on_inputs,
     unmet_rule_collectors,
 )
+from azure_tenant_audit.breach import coverage_checks, is_breach_rule, window_days
+from azure_tenant_audit.breach._build import AUDIT_SPAN_TOLERANCE, records
+from azure_tenant_audit.breach.conditional_access import _policies, _relevant
 from azure_tenant_audit.bundle_integrity import (
     integrity_failed,
     manifest_digest_problem,
@@ -26,7 +31,9 @@ from azure_tenant_audit.diffing import (
     shared_finding_drift,
 )
 from azure_tenant_audit.rule_parameters import (
+    recorded_product_version,
     recorded_rule_parameters,
+    rule_only_in,
     rule_parameter_gap,
 )
 from azure_tenant_audit.run_files import read_run_file
@@ -50,7 +57,10 @@ def _parse_utc(value: Any) -> datetime | None:
             return None
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
+    try:
+        return parsed.astimezone(UTC)
+    except OverflowError:
+        return None
 
 
 def _run_metadata(run_dir: Path, expected_digest: str | None = None) -> dict[str, Any]:
@@ -354,7 +364,10 @@ def compare_run_directories(
         ordered_pair(left_run, right_run) for left_run, right_run in zip(ordered_runs, ordered_runs[1:], strict=False)
     ]
 
-    if len(ordered_runs) >= 2:
+    if len(ordered_runs) == 2:
+        # The first and the last run are the one adjacent pair.
+        baseline_diff = adjacent_diffs[0]
+    elif len(ordered_runs) > 2:
         baseline_diff = ordered_pair(ordered_runs[0], ordered_runs[-1])
     else:
         baseline_diff = _blocked_diff(
@@ -539,6 +552,129 @@ def unevaluated_rules(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     return _findings_unevaluated_rules([{**row, "status": "open"} for row in rows])
 
 
+def rule_coverage(bundle: RunBundle) -> dict[str, dict[str, Any]]:
+    """``RunBundle.collector_coverage`` with the collectors that only a licence kept partial marked ``licence_limited``.
+
+    Baseline alignment counts such a collector as read for every rule that does not need the refused section, so a
+    comparison has to do the same or it contradicts the baseline tables of the same run.
+    """
+    coverage = bundle.collector_coverage()
+    _, ledger = bundle.coverage_ledger()
+    rows = ledger.get("records") if isinstance(ledger, Mapping) else None
+    for name in _licence_limited_collectors(rows if isinstance(rows, list) else []):
+        if name in coverage:
+            coverage[name] = {**coverage[name], "licence_limited": True}
+    return coverage
+
+
+def _evaluated_at(manifest: Mapping[str, Any]) -> datetime | None:
+    """The instant a run judged its rules at: its recorded ``as_of``, else the end of the run."""
+    as_of = _parse_utc(manifest.get("as_of"))
+    if as_of is not None:
+        return as_of
+    created, duration = _parse_utc(manifest.get("created_utc")), manifest.get("duration_seconds")
+    if created is None or isinstance(duration, bool) or not isinstance(duration, (int, float)):
+        return created
+    try:
+        return created + timedelta(seconds=duration)
+    except (OverflowError, ValueError):
+        return created
+
+
+def _breach_coverage_gaps(manifest: Mapping[str, Any], sections: Mapping[str, Any]) -> dict[str, str]:
+    """Breach rule id -> why the run could not judge it, from the coverage checks the breach sweep uses.
+
+    A refused or short audit read is kept out of the collector's status, so only these checks show it.
+    """
+    provider = "m365"
+    if manifest.get("platform") == "google_workspace":
+        from .google_workspace import breach_rules  # noqa: F401  (registers the Google checks)
+
+        provider = "gws"
+    now, days = _evaluated_at(manifest) or datetime.now(UTC), window_days(recorded_rule_parameters(manifest))
+    found: dict[str, str] = {}
+    for check in coverage_checks(provider):
+        gaps, partials = check(sections, window_days=days, now=now)
+        found.update({**partials, **gaps})
+    return found
+
+
+# Breach rules judged on when something happened -> the finding field that holds that time. The change itself can
+# still be in place when the time has left the window. ``None``: the finding holds no single time that decides it
+# (a creation or a grant, or several authorisations), so while its object is there it is never called resolved.
+_BREACH_EVENT_TIMES: dict[str, tuple[str, str] | None] = {
+    "breach.domain_added_recent": ("evidence", "activity_time"),
+    "breach.domain_federation_changed": ("evidence", "activity_time"),
+    "breach.consent_granted_recent": ("evidence", "activity_time"),
+    "breach.federated_credential_added": ("evidence", "activity_time"),
+    "breach.partner_added_recent": ("evidence", "activity_time"),
+    "breach.first_party_sp_credential": ("returned_value", "start_date_time"),
+    "breach.sp_credential_added": ("returned_value", "start_date_time"),
+    "breach.privileged_app_credential_added": ("returned_value", "start_date_time"),
+    "breach.ca_exclusion_recent": ("returned_value", "modified"),
+    "google.breach_dwd_client_authorized": ("returned_value", "authorised_at"),
+    "google.breach_super_admin_recent": None,
+    "google.breach_token_authorize_spread": None,
+}
+_BREACH_CREDENTIAL_SECTIONS = {
+    "breach.first_party_sp_credential": "service_principal_credential_objects",
+    "breach.sp_credential_added": "service_principal_credential_objects",
+    "breach.privileged_app_credential_added": "application_credential_objects",
+}
+_SUPER_ADMIN_RULE = "google.breach_super_admin_recent"
+
+
+def _breach_object_gone(rule_id: str, finding: Mapping[str, Any], sections: Mapping[str, Any]) -> bool:
+    """Whether the later run shows that the credential, exclusion or super admin a breach finding named is gone."""
+    evidence = finding.get("evidence") if isinstance(finding.get("evidence"), Mapping) else {}
+    if rule_id in _BREACH_CREDENTIAL_SECTIONS:
+        object_id, key_id = evidence.get("object_id"), evidence.get("key_id")
+        if not object_id or not key_id:
+            return False
+        return not any(
+            isinstance(credential, Mapping) and credential.get("key_id") == key_id
+            for record in records(sections, _BREACH_CREDENTIAL_SECTIONS[rule_id]) or []
+            if record.get("id") == object_id
+            for kind in ("password_credentials", "key_credentials")
+            for credential in record.get(kind) or []
+        )
+    if rule_id == "breach.ca_exclusion_recent":
+        policy_id = evidence.get("id")
+        return bool(policy_id) and not any(
+            policy.get("id") == policy_id and _relevant(policy) for policy in _policies(sections) or []
+        )
+    if rule_id == _SUPER_ADMIN_RULE:
+        name = str(finding.get("id") or "").removeprefix(f"{_SUPER_ADMIN_RULE}:")
+        return bool(name) and not any(
+            user.get("is_admin") is True and name in (str(user.get("id")), str(user.get("primary_email") or "").lower())
+            for user in records(sections, "google_users") or []
+        )
+    return False
+
+
+def _breach_window_gap(
+    finding: Mapping[str, Any], manifest: Mapping[str, Any], sections: Mapping[str, Any]
+) -> str | None:
+    """Why a vanished breach finding only shows that time passed, or ``None``.
+
+    These rules look back a fixed number of days, so an old event leaves the window while the credential, the
+    federation or the consent it added is still there. The finding is resolved when the later run shows the object is
+    gone, or when its window still holds the time and the rule no longer raises it.
+    """
+    rule_id = str(finding.get("rule_id") or "")
+    if rule_id not in _BREACH_EVENT_TIMES or _breach_object_gone(rule_id, finding, sections):
+        return None
+    field = _BREACH_EVENT_TIMES[rule_id]
+    holder = finding.get(field[0]) if field else None
+    moment = _parse_utc(holder.get(field[1])) if field and isinstance(holder, Mapping) else None
+    now = _evaluated_at(manifest)
+    if field and moment and now:
+        start = now - timedelta(days=window_days(recorded_rule_parameters(manifest)))
+        if start + AUDIT_SPAN_TOLERANCE <= moment <= now + AUDIT_SPAN_TOLERANCE:
+            return None
+    return "breach_window_moved"
+
+
 def reassessment_gap(
     finding: dict[str, Any],
     coverage: dict[str, dict[str, Any]],
@@ -558,7 +694,9 @@ def reassessment_gap(
     is the later run's normalized sections; without it, a rule that has an input check is not
     reassessed. ``parameters`` is the (baseline, later) pair of ``rule_parameters`` the two runs
     recorded: a rule judged with a larger window in the later run, or whose window one of the runs did
-    not record, cannot be called resolved. ``unevaluated`` is ``unevaluated_rules`` of the later run: a rule whose
+    not record, cannot be called resolved. A collector marked ``licence_limited`` (``rule_coverage``) counts as in
+    baseline alignment: ``identity`` as read for every rule but the sign-in rules, ``identity_governance`` as not
+    applicable. ``unevaluated`` is ``unevaluated_rules`` of the later run: a rule whose
     field Google did not return there was not judged for every object.
     """
     collector = str(finding.get("collector") or "")
@@ -568,16 +706,19 @@ def reassessment_gap(
     if row is None:
         return "collector_not_run"
     rule_id = str(finding.get("rule_id") or "")
+    limited = {name for name, item in coverage.items() if item.get("licence_limited")}
+    complete = {name for name, item in coverage.items() if item["complete"]} | (limited & {"identity"})
+    not_applicable = {name for name, item in coverage.items() if item["status"] == "not_applicable"}
     # A rule judged on its own input rows (the Exchange mail protection rules) is reassessed whenever those rows were
     # read, even if another command of its collector was not available; its input check below decides.
-    if not row["complete"] and not rule_judged_on_inputs(rule_id):
+    if collector not in complete and not rule_judged_on_inputs(rule_id):
         return f"collector_{row['status']}"
     if not rule_id:
         return None
     unmet = unmet_rule_collectors(
         rule_id,
-        complete={name for name, item in coverage.items() if item["complete"]},
-        not_applicable={name for name, item in coverage.items() if item["status"] == "not_applicable"},
+        complete=complete,
+        not_applicable=not_applicable | (limited & {"identity_governance"}),
     )
     if unmet:
         status = coverage[unmet[0]]["status"] if unmet[0] in coverage else "not_run"
@@ -585,6 +726,8 @@ def reassessment_gap(
     inputs = rule_inputs_gap(rule_id, snapshot)
     if inputs:
         return f"rule_inputs:{inputs}"
+    if "identity" in limited and rule_id in _SIGNIN_ACTIVITY_RULES:
+        return "rule_inputs:signin_activity_unavailable"
     if rule_id.startswith("google."):
         google_gap = google_reassessment_gap(rule_id, coverage, snapshot)
         if google_gap:
@@ -594,6 +737,85 @@ def reassessment_gap(
     if parameters is not None:
         return rule_parameter_gap(rule_id, parameters[0], parameters[1])
     return None
+
+
+class LaterRun:
+    """The later run of a pair, read once, to say why a baseline finding it does not raise is not resolved.
+
+    ``auditex compare`` and ``auditex gate-drift`` both ask it, so that they give one answer.
+    """
+
+    def __init__(self, baseline: Mapping[str, Any], bundle: RunBundle | None, rows: list[dict[str, Any]]) -> None:
+        self._baseline = baseline
+        self._manifest = bundle.manifest() if bundle else {}
+        self._coverage = rule_coverage(bundle) if bundle else {}
+        self._sections = NormalizedSections(bundle) if bundle else None
+        self._parameters = (recorded_rule_parameters(baseline), recorded_rule_parameters(self._manifest))
+        self._unevaluated = unevaluated_rules(rows)
+        self._breach_checked = False
+
+    def gap(self, finding: dict[str, Any]) -> str | None:
+        rule_id = str(finding.get("rule_id") or "")
+        if rule_only_in(rule_id, self._baseline, self._manifest):
+            return "rule_not_in_current"
+        if is_breach_rule(rule_id) and self._sections is not None and not self._breach_checked:
+            self._unevaluated.update(_breach_coverage_gaps(self._manifest, self._sections))
+            self._breach_checked = True
+        gap = reassessment_gap(
+            finding, self._coverage, self._sections, parameters=self._parameters, unevaluated=self._unevaluated
+        )
+        if gap is None and self._sections is not None:
+            gap = _breach_window_gap(finding, self._manifest, self._sections)
+        return gap
+
+
+# Findings whose id a release changed -> the ids they have now. Each is one finding for the whole tenant.
+_TENANT_FINDING_IDS: dict[str, tuple[str, ...]] = {
+    "ca.break_glass_exclusion_missing": ("conditional_access:ca_break_glass_exclusion:tenant",),
+    "onedrive.external_sharing_enabled": ("onedrive_posture:tenant:external_sharing_enabled",),
+    "teams.external_federation_open": (
+        "teams_policy:Global:external_federation_open",
+        "teams_policy:tenantFederationConfiguration:Global:external_federation_open",
+    ),
+}
+
+
+def match_renamed_findings(
+    baseline: Mapping[str, dict[str, Any]], current: Mapping[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
+    """``baseline`` with a finding whose id a release changed filed under the id the current run gives it.
+
+    Without this an unchanged exposure reads resolved under its old id and new under its current one. Several old
+    findings that became one tenant finding are represented by the most severe of them.
+    """
+    matched = dict(baseline)
+    for rule_id, ids in _TENANT_FINDING_IDS.items():
+        now = next((key for key in ids if key in current and key not in baseline), None)
+        old = [key for key, row in baseline.items() if row.get("rule_id") == rule_id and key not in current]
+        if now is None or not old:
+            continue
+        matched[now] = min((baseline[key] for key in old), key=lambda row: _SEVERITY_ORDER.index(_severity(row)))
+        for key in old:
+            del matched[key]
+    return matched
+
+
+def product_versions(baseline: Mapping[str, Any], current: Mapping[str, Any]) -> dict[str, str | None]:
+    """The Auditex version of each run, and a warning when they differ or one is not known."""
+    before, after = recorded_product_version(baseline), recorded_product_version(current)
+    warning = None
+    if before is None or after is None:
+        side = "either run" if before is None and after is None else "the baseline run" if before is None else "the current run"
+        warning = (
+            f"the Auditex version of {side} is not recorded; a finding that is new or gone can come from a different "
+            "release instead of a change in the tenant"
+        )
+    elif before != after:
+        warning = (
+            f"the runs were made by different Auditex versions ({before} and {after}); a finding that is new or gone "
+            "can come from a changed rule instead of a change in the tenant"
+        )
+    return {"baseline": before, "current": after, "warning": warning}
 
 
 def run_verification(bundle: RunBundle, expected_digest: str | None = None) -> dict[str, Any]:
@@ -637,9 +859,10 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
 
     A finding that is absent from the later run is ``resolved`` only if its collector
     completed there, its rule's inputs were known and it was judged with the same or a stricter
-    window; otherwise it is ``not_reassessed`` with a ``reason``. A finding only the later run has is
-    ``new`` only if the baseline could have raised it: its collector completed there, its inputs were
-    known and the baseline's window was no larger; otherwise it is ``newly_assessed``. When either run fails
+    window (for a breach rule, one that still holds the event); otherwise it is ``not_reassessed`` with a
+    ``reason``. A finding only the later run has is ``new`` only if the baseline could have raised it: its
+    release had the rule, its collector completed there, its inputs were known and the baseline's window was
+    no larger; otherwise it is ``newly_assessed``. When either run fails
     ``run_verification`` (its hash manifest or recorded contract), no finding is called resolved.
     """
     left_bundle = RunBundle(Path(str(left_run.get("path")))) if left_run.get("path") else None
@@ -656,17 +879,14 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
     unverified = next(
         (f"run_unverified:{side}:{item['problem']}" for side, item in verification.items() if item["problem"]), None
     )
-    parameters = (
-        recorded_rule_parameters(left_bundle.manifest()) if left_bundle else None,
-        recorded_rule_parameters(right_bundle.manifest()) if right_bundle else None,
-    )
-    right_coverage = right_bundle.collector_coverage() if right_bundle else {}
-    right_sections = NormalizedSections(right_bundle) if right_bundle else None
-    left_coverage = left_bundle.collector_coverage() if left_bundle else {}
+    left_manifest = left_bundle.manifest() if left_bundle else {}
+    right_manifest = right_bundle.manifest() if right_bundle else {}
+    parameters = (recorded_rule_parameters(left_manifest), recorded_rule_parameters(right_manifest))
+    later = LaterRun(left_manifest, right_bundle, right_rows)
+    left_coverage = rule_coverage(left_bundle) if left_bundle else {}
     left_sections = NormalizedSections(left_bundle) if left_bundle else None
-    right_unevaluated = unevaluated_rules(right_rows)
-    left = {_finding_key(row): row for row in left_rows}
     right = {_finding_key(row): row for row in right_rows}
+    left = match_renamed_findings({_finding_key(row): row for row in left_rows}, right)
 
     def _summary(row: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -686,7 +906,10 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
         # run without coverage reassesses nothing on the resolved side.
         # The later run is the reference here: a baseline that judged the rule with a larger window (or a window
         # either run did not record) could not have raised a finding the later, stricter window did.
-        gap = reassessment_gap(right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]))
+        if rule_only_in(str(right[key].get("rule_id") or ""), right_manifest, left_manifest):
+            gap: str | None = "rule_not_in_baseline"
+        else:
+            gap = reassessment_gap(right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]))
         # A finding that names no collector gives no evidence either way about the baseline; it stays new.
         if gap is None or gap == "collector_unknown":
             new.append(_summary(right[key]))
@@ -695,9 +918,7 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
     resolved: list[dict[str, Any]] = []
     not_reassessed: list[dict[str, Any]] = []
     for key in sorted(set(left) - set(right)):
-        gap = unverified or reassessment_gap(
-            left[key], right_coverage, right_sections, parameters=parameters, unevaluated=right_unevaluated
-        )
+        gap = unverified or later.gap(left[key])
         if gap is None:
             resolved.append(_summary(left[key]))
         else:
@@ -723,6 +944,7 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
         "not_reassessed": not_reassessed,
         "changed": changed,
         "verification": verification,
+        "product_versions": product_versions(left_manifest, right_manifest),
         "risk_before": _risk_snapshot(left_run, left_rows),
         "risk_after": _risk_snapshot(right_run, right_rows),
     }
@@ -764,6 +986,10 @@ def reason_text(code: Any, *, side: str = "later") -> str:
         cause = f"An input the rule needs was not known in the {run}"
     elif head.startswith("rule_parameters_"):
         cause = "The rule was judged with different or unrecorded settings in the two runs"
+    elif text == "breach_window_moved":
+        cause = f"The event is outside the days the {run} looked back over; nothing shows that the change was undone"
+    elif text in ("rule_not_in_baseline", "rule_not_in_current"):
+        cause = f"The Auditex version of the {run} does not have this rule"
     elif head == "run_unverified":
         cause = "A compared run failed its bundle check"
     else:
@@ -829,6 +1055,12 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
     if len(runs) < 2:
         return "\n".join(lines + ["At least two runs are needed for a comparison.", ""])
     before, after = runs[0], runs[-1]
+    pairs = [row for row in result.get("adjacent_diffs") or [] if isinstance(row, dict)]
+    blocked_pairs = [row for row in pairs if row.get("status") == "blocked"] if len(runs) > 2 else []
+    compared = {
+        str((pair.get(side) or {}).get("path"))
+        for pair in [*pairs, baseline] if pair.get("status") == "ok" for side in ("left_run", "right_run")
+    }
     if baseline.get("status") == "blocked":
         # The recorded reason comes first: a blocked pair is not a comparison that found nothing.
         code = f" [{_md(baseline.get('code'))}]" if baseline.get("code") else ""
@@ -837,7 +1069,13 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
         f"- Tenant: {_md(context.get('tenant_key') or before.get('tenant_name') or before.get('tenant_id'))}",
         f"- Before: {_md(before.get('run_id') or before.get('path'))} ({_md(before.get('created_utc'))})",
         f"- After: {_md(after.get('run_id') or after.get('path'))} ({_md(after.get('created_utc'))})",
-        f"- Runs compared: {len(runs)}",
+        f"- Runs compared: {len(compared)} of {len(runs)}" if blocked_pairs else f"- Runs compared: {len(runs)}",
+        *(
+            f"- Not compared: {_md((pair.get('left_run') or {}).get('run_id') or (pair.get('left_run') or {}).get('path'))} and "
+            f"{_md((pair.get('right_run') or {}).get('run_id') or (pair.get('right_run') or {}).get('path'))} "
+            f"({_md(pair.get('reason') or 'no reason recorded')})"
+            for pair in blocked_pairs
+        ),
         f"- Tenant identity: {_md(context.get('identity_basis', 'unknown'))} (verified: {str(bool(context.get('identity_verified'))).lower()})",
     ]
     if baseline.get("status") == "blocked":
@@ -851,7 +1089,9 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
     # The arrow is Auditex's own text: escape only the grades, so the terminal shows '->' and not '-&gt;'.
     risk_change = "unchanged" if grade_before == grade_after else f"{_md(grade_before)} -> {_md(grade_after)}"
     summary = baseline.get("summary") if isinstance(baseline.get("summary"), dict) else {}
-    if not any(delta[key] for key in ("new", "resolved", "newly_assessed", "not_reassessed", "changed")) and not any(
+    versions = delta.get("product_versions") or {}
+    not_compared = [row for row in baseline.get("not_compared") or [] if isinstance(row, dict)]
+    if not not_compared and not any(delta[key] for key in ("new", "resolved", "newly_assessed", "not_reassessed", "changed")) and not any(
         summary.get(key) for key in ("added", "removed", "changed")
     ):
         compared_status = "compared; no differences found"
@@ -864,7 +1104,15 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
         f"- Not reassessed findings: {len(delta['not_reassessed'])} ({_severity_counts(delta['not_reassessed'])})",
         f"- Changed findings: {len(delta['changed'])} ({_severity_counts(delta['changed'])})",
         f"- Object changes: {_md(summary.get('added', 0))} added, {_md(summary.get('removed', 0))} removed, {_md(summary.get('changed', 0))} changed",
+        *(
+            f"- Objects not compared: {_md(row.get('count'))} in {_md(row.get('kind'))} are only in the "
+            f"{'baseline' if row.get('direction') == 'removed' else 'current'} run, and the {_md(row.get('run_without_evidence'))} "
+            f"run did not read them ({_md(row.get('reason'))}); they are not counted as {_md(row.get('direction'))}"
+            for row in not_compared
+        ),
         "- Run verification: " + _md(_verification_text(delta["verification"])),
+        f"- Auditex version: {_md(versions.get('baseline') or 'not recorded')} -> {_md(versions.get('current') or 'not recorded')}"
+        + (f" (warning: {_md(versions['warning'])})" if versions.get("warning") else ""),
         "",
     ]
     lines += _finding_table("New findings", delta["new"])

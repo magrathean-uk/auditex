@@ -399,3 +399,11 @@ def test_the_2026_12_03_schema_rejects_what_the_reader_rejects(tmp_path: Path, m
         jsonschema.validate(body, _schema("2026-12-03"))
     with pytest.raises(ValueError):
         validate_assessment(body, strict=True)
+
+
+@pytest.mark.parametrize("value", ["0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"])
+def test_a_timestamp_with_no_utc_equivalent_is_refused_as_bad_input(value: str) -> None:
+    from auditex.external_assessments import _timestamp
+
+    with pytest.raises(ValueError, match="outside the years"):
+        _timestamp(value)

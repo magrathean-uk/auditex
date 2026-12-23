@@ -409,3 +409,41 @@ def test_gate_drift_reports_a_rule_collector_that_was_not_run_at_all(baseline_an
 
     assert rc == 0
     assert payload["not_reassessed"][0]["reason"] == "rule_collector_not_run:identity"
+
+
+def test_gate_drift_blocks_swapped_runs_one_run_twice_and_an_undated_run(baseline_and_current: tuple[Path, Path]) -> None:
+    baseline, current = baseline_and_current
+    write_findings(current, [finding("f1", "high")])
+    assert _drift(baseline, current)[1]["status"] == "fail"
+
+    for older, newer in ((current, baseline), (baseline, baseline)):
+        rc, payload = _drift(older, newer)
+        assert (rc, payload["status"], payload["code"]) == (2, "blocked", "run_order_invalid")
+
+    manifest = read_json(current / "run-manifest.json")
+    manifest["created_utc"] = "soon"
+    (current / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    rehash(current)
+    assert _drift(baseline, current)[1]["code"] == "run_order_invalid"
+
+
+def test_gate_drift_does_not_fail_on_a_rule_the_baseline_release_did_not_have(
+    baseline_and_current: tuple[Path, Path],
+) -> None:
+    baseline, current = baseline_and_current
+    rule_id = "dns_posture.dmarc_multiple_records"
+    write_findings(current, [finding("f1", "high", rule_id=rule_id)])
+    assert _drift(baseline, current)[1]["new_count_at_or_above_threshold"] == 1
+
+    manifest = read_json(baseline / "run-manifest.json")
+    assert rule_id in manifest["rule_ids"] and manifest["product_version"]
+    manifest["product_version"] = "1.0.0"
+    manifest["rule_ids"].remove(rule_id)
+    (baseline / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    rehash(baseline)
+
+    rc, payload = _drift(baseline, current)
+    assert rc == 0 and payload["new"] == []
+    assert [(row["id"], row["reason"]) for row in payload["newly_assessed"]] == [("f1", "rule_not_in_baseline")]
+    assert any("different Auditex versions" in text for text in payload["warnings"])
+    assert any("newly_assessed" in text for text in payload["warnings"])

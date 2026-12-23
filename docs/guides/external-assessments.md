@@ -46,8 +46,10 @@ auditex assessment compare --assessment outputs/review/scuba.json --run-dir outp
 Only exact control identifiers are compared. Different control versions,
 untagged checks, unavailable workloads, errors and unknown results remain
 visible as limitations. The comparison requires matching tenant identities.
-An optional Auditex run must be finalized and valid. Existing bundles are
-never changed by import or comparison.
+An optional Auditex run must be finalized and valid, and its files must still
+match its `bundle-hashes.json`: a run edited after it was finalized is refused.
+A run from before that file existed is compared with a caveat, because it
+cannot be checked. Existing bundles are never changed by import or comparison.
 
 ScubaGear's versioned policy IDs can match Auditex's CISA baseline rows.
 Maester's unversioned CISA test IDs remain distinct, and Monkey365's OCSF

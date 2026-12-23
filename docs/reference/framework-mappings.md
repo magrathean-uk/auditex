@@ -228,7 +228,8 @@ rules, `attack_path.no_mfa_to_tier0`, the Global Administrator and privileged MF
 rules, which also need role assignments from `identity`) and `_NAMESPACE_COLLECTORS` for the rest
 (`ca` maps to `conditional_access`). A rule that appears in neither reports `not_assessed` unless
 it fails. A finding that is gone from a later run counts as resolved in `gate-drift` and
-`compare` only if its own collector and every collector its rule needs completed there.
+`compare` only if its own collector and every collector its rule needs completed there; a collector
+that only a licence kept partial counts as described above.
 
 ## Secure Score reconciliation
 

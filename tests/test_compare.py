@@ -416,3 +416,167 @@ def test_compare_markdown_keeps_its_own_risk_arrow_readable(tmp_path: Path, caps
     output = capsys.readouterr().out
     assert "(high -> critical; score" in output
     assert "&gt;" not in output
+
+
+def _finding_run(
+    root: Path,
+    run_id: str,
+    created_utc: str,
+    findings: list[dict],
+    *,
+    ledger: list[dict] | None = None,
+    sections: dict[str, list[dict]] | None = None,
+    **manifest: object,
+) -> Path:
+    run_dir = root / run_id
+    _write_json(
+        run_dir / "run-manifest.json",
+        {"tenant_name": "acme", "run_id": run_id, "created_utc": created_utc, "overall_status": "ok", **manifest},
+    )
+    rows = ledger or [{"collector": name, "coverage_status": "complete"} for name in _COLLECTORS]
+    for kind, records in {"coverage_ledger": rows, **(sections or {})}.items():
+        _write_json(run_dir / "normalized" / f"{kind}.json", {"kind": kind, "records": records})
+    _write_json(run_dir / "reports" / "report-pack.json", {"summary": {"tenant_name": "acme"}, "findings": findings})
+    return run_dir
+
+
+_COLLECTORS = ("identity", "app_credentials", "app_consent", "conditional_access", "teams_policy", "dns_posture")
+
+
+def _delta(before: Path, after: Path) -> dict:
+    from auditex.compare import build_finding_delta
+
+    return build_finding_delta({"path": str(before)}, {"path": str(after)})
+
+
+def _reasons(delta: dict, group: str) -> dict[str, str]:
+    return {row["id"]: row["reason"] for row in delta[group]}
+
+
+def test_an_old_credential_is_resolved_only_when_its_key_is_gone(tmp_path: Path) -> None:
+    """Forty days on, an equal window no longer holds the start date, whether or not the credential was removed."""
+    credential = {"key_id": "k1", "start_date_time": "2026-09-20T00:00:00Z"}
+    finding = {
+        "id": "breach:sp_credential_added:sp1:k1", "rule_id": "breach.sp_credential_added", "severity": "high",
+        "collector": "app_credentials", "returned_value": credential, "evidence": {"object_id": "sp1", **credential},
+    }
+    window = {"rule_parameters": {"breach_window_days": 30}}
+
+    def later(name: str, credentials: list[dict]) -> Path:
+        rows = [{"id": "sp1", "password_credentials": credentials, "key_credentials": []}]
+        return _finding_run(
+            tmp_path, name, "2026-11-10T00:00:00Z", [], sections={"service_principal_credential_objects": rows}, **window
+        )
+
+    before = _finding_run(tmp_path, "before", "2026-10-01T00:00:00Z", [finding], **window)
+    assert _reasons(_delta(before, later("kept", [credential])), "not_reassessed") == {finding["id"]: "breach_window_moved"}
+    assert [row["id"] for row in _delta(before, later("removed", []))["resolved"]] == [finding["id"]]
+
+
+def test_a_failed_breach_audit_read_leaves_consent_and_partner_findings_open(tmp_path: Path) -> None:
+    window = {"rule_parameters": {"breach_window_days": 30}}
+    findings = [
+        {"id": rule_id, "rule_id": rule_id, "severity": "high", "collector": "security",
+         "evidence": {"activity_time": "2026-09-30T00:00:00Z"}}
+        for rule_id in ("breach.consent_granted_recent", "breach.federated_credential_added", "breach.partner_added_recent")
+    ]
+    ledger = [{"collector": "security", "coverage_status": "complete"}]
+    before = _finding_run(tmp_path, "before", "2026-10-01T00:00:00Z", findings, ledger=ledger, **window)
+    failed = {"kind": "breach_audit_window", "state": "not_assessed", "reason": "graph_error"}
+    after = _finding_run(
+        tmp_path, "after", "2026-10-02T00:00:00Z", [], ledger=ledger, sections={"breach_audit_events": [failed]}, **window
+    )
+    delta = _delta(before, after)
+    assert delta["resolved"] == []
+    assert set(_reasons(delta, "not_reassessed")) == {row["id"] for row in findings}
+
+
+def test_a_missing_p1_licence_does_not_stop_identity_findings_from_being_resolved_or_new(tmp_path: Path) -> None:
+    def ledger(error_class: str) -> list[dict]:
+        diagnostics = [{"item": "userSignInActivity", "error_class": error_class}]
+        return [{"collector": "identity", "coverage_status": "partial_success", "diagnostics": diagnostics}]
+
+    def finding(name: str, rule_id: str = "identity.global_admin_sprawl") -> dict:
+        return {"id": name, "rule_id": rule_id, "severity": "high", "collector": "identity"}
+
+    sections = {"effective_admin_set": [{"kind": "effective_admin_set_summary", "state": "complete"}]}
+    parameters = {"rule_parameters": {"stale_guest_days": 90}}
+
+    def pair(name: str, error_class: str) -> dict:
+        before, after = (
+            _finding_run(
+                tmp_path / name, run_id, created, findings, ledger=ledger(error_class), sections=sections, **parameters
+            )
+            for run_id, created, findings in (
+                ("a", "2026-10-01T00:00:00Z", [finding("old"), finding("stale", "identity.stale_guest")]),
+                ("b", "2026-10-02T00:00:00Z", [finding("fresh")]),
+            )
+        )
+        return _delta(before, after)
+
+    unlicensed = pair("unlicensed", "license_required")
+    assert [row["id"] for row in unlicensed["resolved"]] == ["old"]
+    assert [row["id"] for row in unlicensed["new"]] == ["fresh"]
+    assert _reasons(unlicensed, "not_reassessed") == {"stale": "rule_inputs:signin_activity_unavailable"}
+    # Any other cause of the partial collector still leaves its findings open.
+    refused = pair("refused", "insufficient_permissions")
+    assert refused["resolved"] == [] and refused["new"] == []
+
+
+def test_a_renamed_finding_and_a_new_rule_are_not_changes_of_the_tenant(tmp_path: Path) -> None:
+    from auditex.compare import render_compare_markdown
+
+    teams = {"rule_id": "teams.external_federation_open", "severity": "medium", "collector": "teams_policy"}
+    old_id = "teams_policy:tenantFederationConfiguration:external_federation_open"
+    new_id = "teams_policy:Global:external_federation_open"
+    added = {
+        "id": "dns_posture:contoso.example:dmarc_multiple_records", "rule_id": "dns_posture.dmarc_multiple_records",
+        "severity": "high", "collector": "dns_posture",
+    }
+    rules = [teams["rule_id"]]
+    before = _finding_run(
+        tmp_path, "before", "2026-10-01T00:00:00Z", [{**teams, "id": old_id}], product_version="1.0.0", rule_ids=rules
+    )
+    after = _finding_run(
+        tmp_path, "after", "2026-10-02T00:00:00Z", [{**teams, "id": new_id}, added],
+        product_version="2.0.0", rule_ids=[*rules, added["rule_id"]],
+    )
+    result = compare_runs([before, after])
+    delta = result["baseline_diff"]["finding_delta"]
+    assert delta["resolved"] == [] and delta["new"] == [] and delta["not_reassessed"] == []
+    assert _reasons(delta, "newly_assessed") == {added["id"]: "rule_not_in_baseline"}
+    assert (delta["product_versions"]["baseline"], delta["product_versions"]["current"]) == ("1.0.0", "2.0.0")
+    assert "different Auditex versions" in render_compare_markdown(result)
+    # Once the exposure is closed, the old id is resolved.
+    closed = _finding_run(tmp_path, "closed", "2026-10-03T00:00:00Z", [], sections={"teams_policy_objects": [
+        {"source_name": "tenantFederationConfiguration", "allow_federated_users": False, "allowed_domains_state": "open"}
+    ]}, product_version="2.0.0", rule_ids=rules)
+    assert [row["id"] for row in _delta(before, closed)["resolved"]] == [old_id]
+
+
+def test_two_runs_are_compared_once(tmp_path: Path, monkeypatch) -> None:
+    from auditex import compare as compare_module
+
+    pairs = []
+    diff = compare_module.diff_run_directories
+    monkeypatch.setattr(
+        compare_module, "diff_run_directories", lambda *args, **kwargs: pairs.append(args) or diff(*args, **kwargs)
+    )
+    runs = [_finding_run(tmp_path, name, f"2026-10-0{day}T00:00:00Z", []) for day, name in enumerate(("a", "b"), 1)]
+    result = compare_runs(runs)
+    assert len(pairs) == 1
+    assert result["baseline_diff"] == result["adjacent_diffs"][0] and result["baseline_diff"]["status"] == "ok"
+
+
+def test_a_blocked_middle_run_is_named_in_the_markdown_and_on_stderr(tmp_path: Path, capsys) -> None:
+    from auditex import cli as auditex_cli
+
+    runs = [_finding_run(tmp_path, name, f"2026-10-0{day}T00:00:00Z", []) for day, name in enumerate(("a", "b", "c"), 1)]
+    _write_json(runs[1] / "validation.json", {"valid": False})
+    argv = [item for run in runs for item in ("--run-dir", str(run))]
+    assert auditex_cli.main(["compare", *argv, "--format", "md"]) == 0
+    captured = capsys.readouterr()
+    assert "- Runs compared: 2 of 3" in captured.out
+    assert "- Not compared: a and b (run_unverified:current:contract_invalid)" in captured.out
+    assert "- Not compared: b and c (run_unverified:baseline:contract_invalid)" in captured.out
+    assert "runs 1 and 2 in time order were not compared" in captured.err

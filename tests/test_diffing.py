@@ -336,3 +336,44 @@ def test_changed_mfa_registration_counts_do_not_change_the_policies(tmp_path: Pa
     diff = diff_run_directories(tmp_path / "a", tmp_path / "b")
 
     assert [row["key"] for row in diff["changes"]["conditional_access_graph"]["changed"]] == ["p:2"]
+
+
+def test_rows_of_a_collector_the_later_run_could_not_read_are_not_removed(tmp_path: Path) -> None:
+    users = [{"key": f"user:{name}", "source": "identity.users"} for name in ("alice", "bob")]
+    groups = [{"key": "group:ops", "source": "identity.groups"}]
+    sites = [{"key": "site:hr", "source": "sharepoint.sites"}]
+
+    def run(name: str, identity: str, **sections: list[dict]) -> Path:
+        run_dir = tmp_path / name
+        _write_json(run_dir / "run-manifest.json", {"tenant_name": "acme", "run_id": name})
+        ledger = [{"collector": "identity", "coverage_status": identity}, {"collector": "sharepoint", "coverage_status": "complete"}]
+        for kind, records in {"coverage_ledger": ledger, **sections}.items():
+            _write_json(run_dir / "normalized" / f"{kind}.json", {"kind": kind, "records": records})
+        return run_dir
+
+    whole = run("whole", "complete", users=users, groups=groups, sites=sites)
+    blocked = run("blocked", "blocked_permission")
+    diff = diff_run_directories(whole, blocked)
+    # The site is really gone: its collector completed in the later run.
+    assert (diff["summary"]["added"], diff["summary"]["removed"]) == (0, 1)
+    assert diff["changes"]["users"]["removed"] == [] and diff["changes"]["sites"]["removed"] == sites
+    reason = "collector_blocked_permission:identity"
+    assert diff["not_compared"] == [
+        {"kind": "groups", "direction": "removed", "count": 1, "run_without_evidence": "current", "reason": reason},
+        {"kind": "users", "direction": "removed", "count": 2, "run_without_evidence": "current", "reason": reason},
+    ]
+    back = diff_run_directories(blocked, whole)
+    assert back["summary"]["added"] == 1
+    assert {(row["direction"], row["run_without_evidence"]) for row in back["not_compared"]} == {("added", "baseline")}
+
+    # A partial collector still answers for the sections it read whole.
+    partial = run(
+        "partial", "partial_success", sites=sites, users=users[:1],
+        normalization_coverage=[{
+            "key": "normalization:identity.users", "source": "identity.users", "source_name": "users",
+            "complete": True, "collection_status": "collected",
+        }],
+    )
+    diff = diff_run_directories(whole, partial)
+    assert diff["changes"]["users"]["removed"] == users[1:]
+    assert [row["kind"] for row in diff["not_compared"]] == ["groups"]
