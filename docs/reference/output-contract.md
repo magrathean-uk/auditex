@@ -429,6 +429,324 @@ Version `2026-10-20` records every list that was cut short as a coverage gap (se
 
 Auditex treats completed run directories as product contracts, not incidental implementation output. Public `run` and `probe` flows must finish through the shared bundle finalizer so the same required artifacts and validation semantics are applied.
 
+### Added or changed after 2026.12.1, by area
+
+`CONTRACT_VERSION` is unchanged. A line says so where a field was removed or a value changed its meaning.
+
+#### Microsoft 365 identity, consent and policy rules
+
+- `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json`, and the raw
+  `cross_tenant_access` sections: each `b2b_*_access` value can now also be scoped or unknown; new
+  `b2b_*_access_scope` with `access_type` and targets for `users_and_groups` and applications.
+- `normalized/identity_control_verdicts.json`, `administrator_mfa`: new `undecided_reasons` (per narrower verdict
+  field) and `undecided_conditions`. `ca.enforcement_unverified` adds the same reason codes to
+  `returned_value.reasons` after the existing `<field>_unknown` entries.
+- `normalized/exchange_policy_objects.json`, transportRules records: new `add_to_recipients` and
+  `recipient_actions_read`.
+- `normalized/governance_objects.json`, role schedule records: new `expiration_type` and `end_date_time`.
+- `normalized/break_glass_assessment.json`: new `operator_account_ids`, only when the operator gave a list.
+- New finding id `app_consent:<principal-id>:application_permissions` under the existing rule
+  `app_consent.high_privilege`; `returned_value` lists the permission names and recommendations carries
+  `high_risk_application_permissions`.
+- `identity_governance:standing_privilege_only` keeps its id and rule. Its title changed, `affected_objects` names the
+  principals instead of `role_assignment_schedules`, and `returned_value` now carries `permanent_assignment_count` and
+  `permanent_assignments`.
+- `app_consent` fan-out: `fanout_scope` is now `role_grants_of_risky_resources_and_service_principal_owners`,
+  `fanout_limit` is 1000, new `role_grant_resource_count`; `fanout_target_count` and `rows_collected` count the
+  principals whose owners were read. servicePrincipalAppRoleAssignments covers only the eight Microsoft services with
+  risky permissions, no longer the first ten principals, and its rows carry appRoleValue when the resource names the
+  role.
+- New `not_assessed` reasons in `rule_statuses`: `superseded_by:ca.admin_mfa_not_enforced`,
+  `application_permission_not_identified`, `consent_client_owners_not_read`, `cross_tenant_access_scoped`,
+  `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded`, `cross_tenant_default_policy_not_read`,
+  `partner_mfa_trust_not_read`, `guest_invite_setting_not_read`, `secure_score_not_returned`,
+  `role_schedules_not_read_in_full`, `role_assignment_schedules_not_returned`, `role_assignment_schedule_incomplete`,
+  `role_assignment_end_date_not_read`, `role_group_members_not_known`, `remoteDomains_not_read_in_full`,
+  `remote_domains_not_returned`, `remote_domain_auto_forward_not_returned`, `transportRules_not_read_in_full`,
+  `transport_rule_recipients_not_returned`, `transport_rule_recipient_without_address`,
+  `transport_rule_state_not_recognised`, `accepted_domain_names_not_returned`. `acceptedDomains_not_read_in_full` is
+  now also used by `exchange.transport_external_redirect`.
+- Compare and gate-drift: a vanished `identity_governance.standing_privilege_only` finding is resolved only when both
+  runs recorded the same emergency-access list.
+- Bundles recorded before this version read not assessed for a blocked cross-tenant setting without recorded targets,
+  and for enforced transport rules without AddToRecipients.
+- `normalized/privileged_roles.json`: `Notification_*` rules gain NotificationLevel (as Graph returned it). The raw
+  role policy rule rows gain notificationLevel.
+- `collection_gaps`, `identity_governance.privileged_roles`, reasons: new cause
+  `assignments_without_schedule:<role-id>`; `unreadable_schedule` can now appear without a role id when an instance
+  names no role.
+- `normalized/effective_admin_set.json`: a role held at two scopes has one entry in roles for each scope; the record's
+  scope no longer depends on the order of the rows.
+- `normalized/teams_policy_objects.json`: federation records gain `customize_federation`. New not-assessed reason
+  `federation_user_policies_not_read` for `teams.external_federation_open`.
+- Raw Exchange evidence: transport rules gain ConditionCount and ExceptionCount, DLP policies gain
+  <location>LimitCount, Safe Attachments policies gain Enable. Raw Teams federation gains CustomizeFederation.
+- `model_assessment.json`: met rows of MS.TEAMS.5.1v2 to 5.3v2 can carry the limitation
+  `required_evidence_section_not_collected:tenant_app_settings` and a longer reason text. This is the first met row
+  with a limitation; its value already matches the schema pattern.
+- Projection report: `privileged_users` and `privileged_roles` can be `not_collected` with detail roleDefinitions or
+  RoleTemplateId and `missing_field` when one of the eight role definitions is missing; Rules.NotificationLevel can
+  appear in `ignored_fields`. A populated NotificationLevel of All, Critical or None no longer withholds the section.
+- Runs made before this change read not assessed for the affected policies, because the new fields are missing from
+  them. Imported ScubaGear exports that lack the fields keep their answers.
+
+#### DNS and mail records
+
+- New rule ids: `dns_posture.dmarc_policy_invalid` (high), `dns_posture.dmarc_not_reject` (low),
+  `dns_posture.dmarc_rua_missing` (low). `dns_posture.dmarc_missing` and `dns_posture.dmarc_multiple_records` now also
+  map to MS.EXO.4.2v1 and MS.EXO.4.4v1.
+- Raw `dns_posture.domainPosture` gains `unresolved_records` (names of the record sections that were not answered;
+  `resolver_error` then holds the first failure), `dmarc.inherited` and `dmarc.query_name` for a parent's record, and
+  `mta_sts.record_invalid` and `tls_rpt.record_invalid`. Changed meaning: a `resolver_error` with `unresolved_records`
+  no longer means that every section is unknown.
+- `dkim.selectors_unresolved` can now appear beside found selectors, on a record without a `resolver_error`.
+- Normalised `dns_posture_objects` records gain `unresolved_records`, `spf_all_missing`, `dmarc_inherited`,
+  `dmarc_policy_absent`, `dmarc_rua_count`, `mta_sts_record_invalid` and `tls_rpt_record_invalid`. The flags are
+  written only when true.
+- Changed values: `mta_sts.dns_present` and `tls_rpt.present` are false for a record that senders ignore.
+  `dns_posture.mta_sts_missing` and `dns_posture.tls_rpt_missing` then return `invalid_record`.
+  `dns_posture.spf_passthrough` returns `absent` for a record without an `all` term. `dns_posture.dmarc_monitor_only`
+  returns the policy that applies to the domain.
+- New MTA-STS policy `fetch_status` value `certificate_error`. `dns_posture.mta_sts_policy_invalid` is no longer
+  raised for `unreachable`, HTTP 429 or 5xx; the rule reads `not_assessed` with `mta_sts_policy_not_fetched`.
+- `publicFootprint` and `public_footprint_objects` have a row for every verified domain; new `discovery_status` value
+  `not_looked_up`. `report_pack.public_footprint` gains `not_looked_up_count`, and `tenant_id_public` is null for such
+  a domain, as it is in the finding's returned value. The limit is recorded as `dns_posture.public_footprint` in
+  `normalized/bounded_samples.json` and does not make the collector partial.
+- New `not_assessed` reasons in `baseline_alignment`: `dmarc_record_unreadable`, `spf_all_unreadable` and
+  `public_footprint_incomplete`.
+- `ignored_failures` of a projected SCuBA section can list `dns_posture.posture`, `dns_posture.public_footprint` and
+  the failed copy of a duplicate Graph read.
+
+#### SharePoint, mailboxes and Conditional Access
+
+- `normalized/sharepoint_tenant_settings.json`: new record `sharepoint_tenant_settings:sharepoint_admin`, only when
+  that opt-in read succeeded. Its values win over the Graph records.
+- Conditional Access audit diff (raw `ca_exclusion_diff`, normalised `ca_exclusion_diffs[]`): new fields
+  `old_excluded_guest_types` and `new_excluded_guest_types`, present when either side excludes guests and both sides
+  were readable.
+- `conditional_access_graph`: new `created_date_time`; `mfa_enforcement.requires_mfa` can be null and is true for an
+  authentication strength that requires MFA; relationship `resolution` has the new value `built_in`, which
+  `dangling_references` does not count.
+- `breach.ca_exclusion_recent`: for a policy never edited, `returned_value` carries `created` in place of `modified`.
+- Inbox rules (raw `messageRules`): new `forwards_externally_state` (`resolved` or `unknown`) and
+  `limited_to_named_senders`; `forwards_externally` and `forwards_internally` are null when unknown.
+- `inbox_rule_objects`: new `forwards_externally_state: unknown` and `limited_to_named_senders: true`; the forwarding
+  fields are left out when unknown.
+- `mailbox_forwarding.hide_from_user` can be medium as well as high.
+- `mailbox_forwarding` is partial (`incomplete_evidence` on the mailbox's `messageRules` row) when an enabled rule has
+  unreadable actions or a forwarding recipient without a readable address.
+- `ai_safe/run_summary.json`: `top_findings[]` rows lose `id` and `title` and gain `rule_id`. The removal is needed
+  because both can hold personal data.
+- `baseline_alignment` controls: new `rules_not_covered`, listing site permission rules no current run can judge. Such
+  a control can now be `pass`; the rules stay `not_assessed` in `rule_statuses`.
+- Site permission rules read `site_permissions_not_read` whenever a snapshot holds no site permission rows, also in a
+  replay that lost the skip row.
+- `sharepoint_access` no longer writes per-site `sitePermissions` rows or a `sitePermissionsFanout` row; the skip row
+  and the empty `sitePermissionsBySite` section stay.
+- `onedrive_posture` raw `oneDriveSites` and `teamSites` carry `error`, `error_class`, `collection_truncated` and
+  `truncation_reason` of the `sites` read.
+- Rule inventory and rule packs: new optional field `coverage_note`.
+- MS.SHAREPOINT.1.3v1: `not_applicable` only for SharingCapability 0, with a new reason text. Saved assessments with
+  the earlier texts or value 3 still validate.
+- `external_identity_objects` and `consent_policy_objects` no longer hold a record for a refused read.
+
+#### Attack paths and the explorer
+
+- New fields in `attack_graph` of `reports/report-pack.json`: `routes_found` (each shared route counted once; above
+  `path_count` when some routes are not listed) and `routes_without_finding` (a list of `{rule_id, count}`).
+- New rule reason `attack_routes_without_finding:<n>` for `attack_path.app_owner_to_tier0`,
+  `attack_path.no_mfa_to_tier0` and `attack_path.privilege_escalation`. These rules read `not_assessed` where they
+  could read `pass` before. `auditex compare` and `gate-drift` report a vanished finding of such a rule as
+  `not_reassessed` (`rule_inputs:attack_routes_without_finding:<n>`), and the CE+ practice run keeps the code with its
+  count.
+- `attack_paths`: a delegated grant for one user has a target of its own, with the id
+  `graph_delegated:<permission>@<user-id>` and a name that contains the user. Path and finding ids of routes through
+  an administrator's own grant therefore change once; ids of routes through grants for everyone do not.
+- `attack_paths`: at most ten paths as before, but the best path of each attack-path rule always keeps a place, and
+  footholds share a path only when they belong to the same rule. Findings for routes that rest on an ordinary user's
+  own consent are no longer raised.
+
+#### Google Workspace
+
+- New `error_class` values on Google Workspace coverage rows, blockers and capability `endpoint_statuses`:
+  `api_not_enabled` (HTTP 403 `accessNotConfigured` or `SERVICE_DISABLED`, before `insufficient_permissions`) and
+  `interrupted` (a collector that an operator's interrupt stopped or kept from starting; one failed row named
+  `collector`).
+- Changed `error_class` on Google Workspace reads: HTTP 403 `quotaExceeded` and `dailyLimitExceeded` are
+  `rate_limited` (before `insufficient_permissions`); timeouts, dropped connections, DNS, TLS and token exchange
+  network faults are `google_transient` (before `client_error`).
+- A capability row whose only failures are `api_not_enabled` is `partial` with `blocker_kind` `service_absent`, no
+  `missing_permissions` and a next step to enable the API (before `blocked_by_scope` with every scope of the
+  collector).
+- The Google probe writes a second row, `calendars`, for `google_calendar_posture`. The `mailboxSettings` probe row
+  can carry a `note` when no mailbox was tried.
+- An interrupted live Google run logs the event `run.interrupted` and exits 1 as `partial`; before, it left no bundle.
+- Exit status 2 before any run folder is written: an offline sample without a collector of the provider it is replayed
+  for, and a Microsoft 365 live run whose run folder already exists (without `--resume-from`).
+- An offline replay ignores top-level sample keys that name the other provider's collectors; before, they were
+  replayed as complete collectors.
+- New stderr text of `auditex google run`: one line per collector (live only) and the closing outcome lines. Stdout is
+  unchanged.
+- New reason code `data_unavailable_unit_without_event` (verdict `not_assessed`, cell `unit_without_event`) for the
+  `setting_event` kind.
+- Changed reason text of the `setting_event` met answer (`no_unit_violates`). It now says that the last logged change
+  is compliant at the top level and in every organisational unit in scope, and that an override on a group older than
+  the log would not show.
+- Changed answers, codes unchanged: SITES.1.1, COMMONCONTROLS.16.1 and 16.2 give `data_unavailable_setting_absent`
+  instead of met without a top-level state; COMMONCONTROLS.10.1 gives `unit_violates` when the top unit's list or any
+  unit's or group's own list leaves a service unrestricted; COMMONCONTROLS.10.1 and 10.2 give
+  `data_unavailable_setting_absent` instead of met without the top unit's list.
+- New optional field `unrecognised_field: true` inside a policy `value` in `raw/google_policies.json` and
+  `normalized/google_policy_settings.json`, set when the value held a field outside its schema. A known field missing
+  from such a value reads as `data_unusable_setting_value`.
+- The value of `provisioning.conflicting_accounts_management` can now carry `conflictingAccountsManagement` as well as
+  `option`.
+- New finding rule `google.dns_dmarc_pct_partial` (medium, category `dns`, collector `google_dns_posture`,
+  `returned_value` is the percentage).
+- New rule ids: `google.dns_spf_passthrough` (high; `returned_value` is the qualifier, or `absent`) and
+  `google.dns_spf_multiple_records` (high; `returned_value` is the domain).
+- New diagnostic finding `google.evidence_unknown:user_admin_flag`.
+- `normalized/google_users.json`: `is_admin` and `is_delegated_admin` are left out when Google did not return a
+  boolean; before, they were written as `false` or `true`. `is_privileged` stays a boolean.
+- `breach_sweep.signals[].context_rows` is now also written for `gws.super_admin`, with `artifact_path`
+  `normalized/google_breach_events.json`. The shape is unchanged.
+- New breach reasons and limits: `internal_domains_unknown`, `no_mailbox_read` and `admin_flag_unreadable`.
+  `inactive_mailboxes_not_read:<n>` now also applies to `gws.gmail_forwarding_filter`, and
+  `token_authorise_window_short` now reads `partial` instead of `not_assessed`.
+- A signal answered only by mapped hygiene rules (`gws.gmail_forwarding_filter`) lists the gaps of those rules in
+  `limits` as `<rule-id>:<reason>`.
+- New rule reasons in the framework tables and the practice run: `no_users` and `subject_scoped`. Clean Drive and
+  Calendar rules change from `pass` to `not_assessed`.
+- `google.super_admin_singleton`: `returned_value` is an object with `active_super_admin` and `inactive_super_admins`
+  when inactive super admins exist, otherwise the address as before.
+- `google.suspended_admin` is also raised for archived admins. `google.super_admin_sprawl` counts active accounts
+  only.
+- A run whose Google users list is empty is `partial` and exits with status 1.
+
+#### Breach sweep
+
+- New rule id `breach.app_credential_added` (signal `m365.app_credential`), mapped to the same frameworks as its
+  sibling credential rules.
+- `breach_sweep.signals[]`: new optional field `accepted_finding_count` (integer, 1 or more) and new limit
+  `waived_findings:<n>`; also in the shortened MCP summary. `schemas/report_pack.schema.json` is updated.
+- New per-rule reasons `credential_start_unusable` and `app_role_unresolved`. `activity_read_failed` is now also used
+  for Google Workspace signals.
+- `breach_sweep.audit_span` is null when every Google breach event stream failed.
+- The reason `wave_2_planned` is no longer written; older bundles can still hold it.
+- `m365.mail_forwarding_rule` reads `found` for an open `mailbox_forwarding.external_inbox_rule` finding, which moves
+  from `supporting_finding_ids` to `finding_ids`.
+- `breach.unverified_app_high_scope_consent` also covers application permissions; its returned value gains
+  `permission_type` (`delegated` or `application`).
+- `normalized/breach_audit_events.json` events gain `key_credential_diffs[]` (`object_id`, `old_key_ids`, `new_keys[]`
+  with `key_id` and `key_type`); raw targets gain `key_credential_diff`. Key names are never kept.
+- The `google_breach_events_read_state` record gains `failed_events`, present only when a stream failed, and
+  `incomplete_reason` can be `activity_read_failed`.
+- Microsoft 365 bundles saved before this change did not read the new audit activities, so a replay reads the
+  credential signal partial instead of clear.
+
+#### Comparison and the drift gate
+
+- Object diff (`compare`, `diff`, `auditex_diff_runs`, `auditex_compare_runs`) gains `not_compared`: a list of `kind`,
+  `direction` (`added` or `removed`), `count`, `run_without_evidence` (`baseline` or `current`) and `reason`
+  (`collector_<status>:<collector>`, `collector_not_run:<collector>`, `section_failed:<collector>.<section>`). Those
+  rows are no longer in `changes.<kind>.added`, `changes.<kind>.removed` or the `summary` totals.
+- `finding_delta` gains `product_versions` (`baseline`, `current`, `warning`).
+- New `not_reassessed` reasons: `breach_window_moved`, `rule_not_in_current`, and `rule_inputs:<reason>` from the
+  breach coverage checks. The sign-in rules in a tenant without P1 now give `rule_inputs:signin_activity_unavailable`
+  instead of `collector_partial_success`. New `newly_assessed` reason: `rule_not_in_baseline`.
+- The gate-drift result gains `product_versions`, `newly_assessed` and `newly_assessed_count`. Findings listed there
+  are not in `new` and do not fail the gate.
+- New gate-drift code `run_order_invalid` (status `blocked`, exit status 2), with `baseline_created_utc` and
+  `current_created_utc` when both are readable.
+- For two runs `baseline_diff` equals `adjacent_diffs[0]`; both keys stay.
+- The Auditex entry of an external assessment comparison gains `integrity` (`status`, `manifest_sha256`); a run that
+  fails the hash check is refused with exit status 2.
+- `auditex rules inventory --license-tier` with a tier that no rule names exits with status 2 instead of printing an
+  empty list; the MCP tool `auditex_rules_inventory` returns an error for it.
+
+#### Reports and exports
+
+- `coverage_gaps[]` (`run-manifest.json`, `summary.json`, report pack) gains `unread_collectors`: `collector`,
+  `status`, `error_classes`. `collectors` still holds every collector of the surface; the gap's `message` now names
+  only the unread ones.
+- The `collectors` of the report pack's coverage limitations now name only the collectors that were not read in full.
+- JSON report: new top-level fields beside `sections`: `findings_available` (always), and `sampled_lists`,
+  `unjudged_policies` and `policies_without_explanation` (only when they hold something). `limitations` can have a row
+  with `surface` `scuba_policies` and `status` `not_judged`.
+- The receipt of `auditex report render` gains `evidence_missing`.
+- SARIF results: new `physicalLocation`, `partialFingerprints.primaryLocationLineHash`, `auditex.impact`,
+  `auditex.remediation` and `auditex.returned_value`; `message.text` now holds title and description; repeated
+  `logicalLocations` are written once.
+- SARIF: findings that only record missing evidence have `kind` `open` and `level` `none` (before: no kind and the
+  severity level).
+- SARIF rules: `tags` holds at most 20 entries, and a rule with more has the full list in `auditex.tags`; rule texts
+  come from the shipped rule.
+- SARIF run: new `invocations` entry and the properties `auditex.run_status`, `auditex.coverage_complete` and
+  `auditex.incomplete_surfaces`.
+- OSCAL: findings that only record missing evidence have the target reason `other` (before: `fail`), a remark and the
+  property `auditex.assessment` `not_assessed`. The result gains the properties `auditex.run_status`,
+  `auditex.coverage_complete` and `auditex.incomplete_surface`, and a remark when coverage was not complete.
+- SARIF and OSCAL carry platform, tenant name, run ID, dates and coverage of the run, under the active redaction
+  profile, also when the manifest and summary sections are left out.
+- `normalized/coverage_ledger.json`: a collector that ended `ok` but skipped every read has `coverage_status`
+  `not_run` (before: a `complete_*` status), with the shared skip reason or `every_read_skipped` as `coverage_reason`.
+- `assurance.score` loses three points for each skipped section, so its `grade` can change.
+- `surface_coverage`: `sharepoint_admin` moves from `other` to `collaboration` and `data_exposure`,
+  `directory_relationships` from `other` to `identity`.
+- The attack path summary and the control simulator no longer count `google.collector_issue`,
+  `google.evidence_unknown` and `google.internal_domains_unknown` as weaknesses, as was already so for the Microsoft
+  365 equivalents.
+
+#### Notifications
+
+- Exit code: `auditex notify send --execute` returns 1 for the statuses `failed`, `blocked` and `partially_sent` (0
+  before); `sent`, `commented` and `deduped` return 0. The preview without `--execute` still returns 0.
+- Notification payload, new fields: `contract_status` (`valid`, `invalid` or null), `contract_issue_count`, `as_of`
+  and `created_utc` (from the manifest, null when absent).
+- Notification payload: `finding_count`, `open_count`, `accepted_count`, `blocker_count` and `coverage_gap_count` are
+  null when no source of the run recorded them; they were 0 before.
+- Notification result, new status for the smtp sink: `partially_sent`, with `refused_recipient_count` and `reason`.
+- Notification result for jira and github: a 2xx reply that names no issue key, issue number or comment id is `failed`
+  with a `reason`; it was `sent` or `commented` with a null key or number before.
+- Notification preview (`auditex_notify_preview` and dry run): an unknown sink gives status `blocked` with a reason
+  that lists the sinks; it was `planned` before. The reason text of the blocked result for an unknown sink changed as
+  well.
+- The payload JSON inside a Jira or GitHub ticket can hold fewer `action_plan` rows, and then has the additional field
+  `action_plan_rows_left_out`; when even that is too long the ticket holds the summary only. The payload in the
+  command's own result stays whole.
+
+#### Commands and runs
+
+- Manifest, additive: `resumed_utc` on a resumed run. Changed meaning: `created_utc` of a resumed run stays the date
+  of its first session instead of the resume date.
+- Manifest: a Microsoft 365 replay records `as_of` when `--as-of` was given.
+- `summary.json`, additive: `collected_at` on the row of a collector carried forward; its message says when it was
+  read. `summary.md` has a `Resumed:` line on a resumed run.
+- `summary.json`: a checkpointed collector whose earlier result does not stand, and that the resumed session does not
+  run, has a `failed` row with the reason (`error_class` `incomplete_evidence` unless the checkpoint names one).
+- `checkpoints/checkpoint-state.json`, additive: `tenant_id` on live Microsoft 365 runs, written before the first
+  read.
+- `normalized/bounded_samples.json`, additive: records of `kind` `time_window` (key `time_window:<collector>.<list>`,
+  `rows_collected`, `since`, `until`). The raw `signIns` and `directoryAudits` sections carry `time_window`.
+- New rule reason `time_window_limited:<collector>.<list>` with status `not_assessed` for `security.risky_signin` and
+  `security.privilege_change_event`.
+- `api-inventory.json`, additive: `observed_ledger.log.interrupted_lines` and `safety.interrupted_log_lines`, present
+  only when a line was cut off.
+- New audit log events `run.log_line.interrupted` (`file`, `text`) and `run_lock.unavailable`. `run.aborted` is no
+  longer written when the preflight blocks every collector; that run is finalised with blockers, gaps and
+  `validation.json`, and still exits 1.
+- CE+ practice run: `evidence_collected_utc` and `evidence_age_days` are `null` for an offline replay without a given
+  `--as-of` date, and use `as_of` before `created_utc` otherwise.
+- Exit status 2 instead of 0: offline replay of a file with no collector section (both platforms); Microsoft 365 runs
+  with an unknown name in `--collectors` or `--exclude`, an unusable `--since`/`--until` window or a missing `--env`
+  file.
+- Exit status 2 instead of 1 with a traceback: a tenant or run name that is no folder name, and a missing `--config`
+  file.
+- New refusals with exit status 2: a run folder in use by another process, a run folder started with another tenant
+  ID, and a resume of a folder that records no tenant.
+
+
 ## Breach sweep block (optional, additive)
 
 `reports/report-pack.json` may carry `breach_sweep` (closed sub-schema in `schemas/report_pack.schema.json`), built by

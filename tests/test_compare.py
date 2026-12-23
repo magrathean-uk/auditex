@@ -4,6 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from auditex.compare import compare_run_directories, compare_runs
 from auditex.evidence_db import build_run_evidence_index
 
@@ -471,6 +473,23 @@ def test_an_old_credential_is_resolved_only_when_its_key_is_gone(tmp_path: Path)
     before = _finding_run(tmp_path, "before", "2026-10-01T00:00:00Z", [finding], **window)
     assert _reasons(_delta(before, later("kept", [credential])), "not_reassessed") == {finding["id"]: "breach_window_moved"}
     assert [row["id"] for row in _delta(before, later("removed", []))["resolved"]] == [finding["id"]]
+
+
+@pytest.mark.parametrize(("rule_id", "old", "recent"), [
+    ("breach.app_credential_added",
+     {"evidence": {"activity_time": "2026-09-20T00:00:00Z"}, "returned_value": {"start_date_time": "2026-11-01T00:00:00Z"}},
+     {"evidence": {"activity_time": "2026-11-01T00:00:00Z"}, "returned_value": {"start_date_time": "2020-01-01T00:00:00Z"}}),
+    ("breach.app_credential_added",
+     {"returned_value": {"start_date_time": "2026-09-20T00:00:00Z"}}, {"returned_value": {"start_date_time": "2026-11-01T00:00:00Z"}}),
+    ("breach.ca_exclusion_recent",
+     {"returned_value": {"created": "2026-09-20T00:00:00Z"}}, {"returned_value": {"created": "2026-11-01T00:00:00Z"}}),
+])
+def test_a_breach_finding_is_dated_by_the_time_its_rule_judged(rule_id: str, old: dict, recent: dict) -> None:
+    from auditex.compare import _breach_window_gap
+
+    later = {"created_utc": "2026-11-10T00:00:00Z", "rule_parameters": {"breach_window_days": 30}}
+    assert _breach_window_gap({"rule_id": rule_id, **old}, later, {}) == "breach_window_moved"
+    assert _breach_window_gap({"rule_id": rule_id, **recent}, later, {}) is None
 
 
 def test_a_failed_breach_audit_read_leaves_consent_and_partner_findings_open(tmp_path: Path) -> None:

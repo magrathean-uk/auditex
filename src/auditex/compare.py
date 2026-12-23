@@ -599,20 +599,22 @@ def _breach_coverage_gaps(manifest: Mapping[str, Any], sections: Mapping[str, An
     return found
 
 
-# Breach rules judged on when something happened -> the finding field that holds that time. The change itself can
-# still be in place when the time has left the window. ``None``: the finding holds no single time that decides it
-# (a creation or a grant, or several authorisations), so while its object is there it is never called resolved.
-_BREACH_EVENT_TIMES: dict[str, tuple[str, str] | None] = {
-    "breach.domain_added_recent": ("evidence", "activity_time"),
-    "breach.domain_federation_changed": ("evidence", "activity_time"),
-    "breach.consent_granted_recent": ("evidence", "activity_time"),
-    "breach.federated_credential_added": ("evidence", "activity_time"),
-    "breach.partner_added_recent": ("evidence", "activity_time"),
-    "breach.first_party_sp_credential": ("returned_value", "start_date_time"),
-    "breach.sp_credential_added": ("returned_value", "start_date_time"),
-    "breach.privileged_app_credential_added": ("returned_value", "start_date_time"),
-    "breach.ca_exclusion_recent": ("returned_value", "modified"),
-    "google.breach_dwd_client_authorized": ("returned_value", "authorised_at"),
+# Breach rules judged on when something happened -> the finding fields that hold that time; the first one set counts.
+# The change itself can still be in place when the time has left the window. ``None``: the finding holds no single time
+# that decides it (a creation or a grant, or several authorisations), so while its object is there it is never called
+# resolved.
+_BREACH_EVENT_TIMES: dict[str, tuple[tuple[str, str], ...] | None] = {
+    "breach.domain_added_recent": (("evidence", "activity_time"),),
+    "breach.domain_federation_changed": (("evidence", "activity_time"),),
+    "breach.consent_granted_recent": (("evidence", "activity_time"),),
+    "breach.federated_credential_added": (("evidence", "activity_time"),),
+    "breach.partner_added_recent": (("evidence", "activity_time"),),
+    "breach.first_party_sp_credential": (("returned_value", "start_date_time"),),
+    "breach.sp_credential_added": (("returned_value", "start_date_time"),),
+    "breach.privileged_app_credential_added": (("returned_value", "start_date_time"),),
+    "breach.app_credential_added": (("evidence", "activity_time"), ("returned_value", "start_date_time")),
+    "breach.ca_exclusion_recent": (("returned_value", "modified"), ("returned_value", "created")),
+    "google.breach_dwd_client_authorized": (("returned_value", "authorised_at"),),
     "google.breach_super_admin_recent": None,
     "google.breach_token_authorize_spread": None,
 }
@@ -620,6 +622,7 @@ _BREACH_CREDENTIAL_SECTIONS = {
     "breach.first_party_sp_credential": "service_principal_credential_objects",
     "breach.sp_credential_added": "service_principal_credential_objects",
     "breach.privileged_app_credential_added": "application_credential_objects",
+    "breach.app_credential_added": "application_credential_objects",
 }
 _SUPER_ADMIN_RULE = "google.breach_super_admin_recent"
 
@@ -664,11 +667,10 @@ def _breach_window_gap(
     rule_id = str(finding.get("rule_id") or "")
     if rule_id not in _BREACH_EVENT_TIMES or _breach_object_gone(rule_id, finding, sections):
         return None
-    field = _BREACH_EVENT_TIMES[rule_id]
-    holder = finding.get(field[0]) if field else None
-    moment = _parse_utc(holder.get(field[1])) if field and isinstance(holder, Mapping) else None
+    holders = [(finding.get(part), name) for part, name in _BREACH_EVENT_TIMES[rule_id] or ()]
+    moment = next((_parse_utc(holder[name]) for holder, name in holders if isinstance(holder, Mapping) and holder.get(name)), None)
     now = _evaluated_at(manifest)
-    if field and moment and now:
+    if moment and now:
         start = now - timedelta(days=window_days(recorded_rule_parameters(manifest)))
         if start + AUDIT_SPAN_TOLERANCE <= moment <= now + AUDIT_SPAN_TOLERANCE:
             return None
