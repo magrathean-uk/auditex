@@ -67,6 +67,18 @@ def _resolve(payload: object, pointer: str) -> object:
     return current
 
 
+@pytest.mark.parametrize("source", ["maester", "scubagear", "monkey365"])
+def test_shipped_example_is_found_outside_a_checkout(source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    example = f"examples/sample_audit_bundle/external_{source}.json"
+    assert import_assessment(source, example)["provenance"]["input_name"] == f"external_{source}.json"
+    own = tmp_path / example
+    own.parent.mkdir(parents=True)
+    own.write_text("[", encoding="utf-8")
+    with pytest.raises(ValueError, match="valid JSON"):
+        import_assessment(source, example)
+
+
 def test_maester_preserves_nondecisive_states_and_strips_context(tmp_path: Path) -> None:
     payload = _maester(("Passed", "Failed", "Skipped", "Investigate", "Error", "NotRun", "FutureResult"))
     path = _write(tmp_path, payload)

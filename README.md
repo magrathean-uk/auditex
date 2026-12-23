@@ -13,7 +13,7 @@
   <a href="https://magrathean.uk/solutions/auditex/privacy/">Privacy</a>
 </p>
 
-- A **Python** command-line tool and local MCP server for Microsoft 365 and Google Workspace tenant audits. It needs Python 3.11, 3.12, 3.13, 3.14 or 3.15, on Linux, macOS or Windows through WSL2.
+- A **Python** command-line tool and local MCP server for Microsoft 365 and Google Workspace tenant audits. It needs Python 3.11, 3.12, 3.13, 3.14 or 3.15, on Linux, macOS or Windows through WSL2. The Exchange Online, Defender and data loss prevention checks of a Microsoft 365 audit also need PowerShell 7 and the ExchangeOnlineManagement module 3.8.0 or later on the audit machine; see the [setup guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/setup-guide.md).
 - Audit runs write nothing to a production tenant and read no message bodies or file contents.
 - Evidence stays in a run folder on your own computer, and Auditex sends no telemetry.
 - A report is evidence from an automated run, not a certificate, assurance opinion or penetration test. Run it only against a tenant you own or have the owner's written authorisation to audit.
@@ -42,7 +42,7 @@ auditex --version
 auditex doctor
 ```
 
-`auditex doctor` ends with `Core ready: yes` on a working install. Optional extras add Google Workspace audits (`google`), the local MCP server (`mcp`) and the local model summary (`local-answer`). To add extras over an existing install, list every extra you want to keep:
+`auditex doctor` shows `Core ready: yes` on a working install; `Exchange ready: yes` shows that PowerShell 7 and the Exchange module are there too. Optional extras add Google Workspace audits (`google`), the local MCP server (`mcp`) and the local model summary (`local-answer`). To add extras over an existing install, list every extra you want to keep:
 
 ```bash
 pipx install --force "auditex[google,mcp]"
@@ -80,6 +80,7 @@ Run the repository checks with `make lint`, `make test` and `make contract-smoke
 - Rule-only answers to the CISA SCuBA baselines. Evidence that could not be read never counts as a pass.
 - Offline import and control-by-control review of Maester, ScubaGear and Monkey365 assessments.
 - A read-only privilege graph from users, groups and applications to tier-0 control, with evidence per hop.
+- A breach sweep for signs that a tenant was already compromised: `auditex run --collector-preset breach-sweep` for Microsoft 365 and `auditex google run --collector-preset breach-sweep` for Google Workspace. Each signal reads found, clear, partial or not assessed, and only for the period the logs still cover. See the [breach sweep guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/breach-sweep.md).
 - Detection coverage and the tenant's public footprint, including MTA-STS and TLS-RPT.
 - Mapping of findings to CIS, CISA SCuBA, Secure Score, Zero Trust, the Microsoft cloud security benchmark and the NCSC Cyber Essentials requirements. A mapping shows which control a finding relates to; it is not an assessment against that framework. See [framework mappings](https://github.com/magrathean-uk/auditex/blob/main/docs/reference/framework-mappings.md).
 - `auditex demo`, a guided walkthrough on a fictional company, and `auditex report explorer`, an interactive HTML view of any run.

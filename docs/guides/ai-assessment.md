@@ -1,11 +1,15 @@
 # AI assessment
 
 `auditex assess <run-dir>` writes an optional rule-only assessment against the CISA SCuBA baselines from a finished
-Microsoft 365 run's local evidence. Despite the page name, no AI model takes part. It is Auditex's own reading of
+Microsoft 365 or Google Workspace run's local evidence. Despite the page name, no AI model takes part. It is Auditex's own reading of
 the published baselines: it is not a CISA or ScubaGear result and CISA has not reviewed or endorsed it. It writes private `model_assessment.json` (the file name is kept for
-compatibility) without changing findings, scores, reports, exports or customer packs. Nothing is sent anywhere:
-the assessment is computed locally from the run bundle.
+compatibility). Nothing is sent anywhere: the assessment is computed locally from the run bundle.
 
+Findings and scores do not change, but what you share afterwards does. Once the file is in the run, each validated
+answer that has an explanation is added, with its verdict, to the JSON, Markdown and HTML reports and exports and to
+the report in a customer pack; CSV, SARIF and OSCAL leave these rows out. To keep them out of a report or export, add
+`--exclude-section policy_explanations`. A customer pack has no such option: write the pack before you run
+`auditex assess`.
 
 ## Entra evidence boundaries
 

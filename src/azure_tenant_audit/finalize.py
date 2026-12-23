@@ -88,6 +88,24 @@ def _auth_scopes_from_capabilities(capability_rows: list[dict[str, Any]]) -> lis
     return sorted(scopes)
 
 
+def _access_outside_graph(platform: str, mode: str, capability_rows: list[dict[str, Any]]) -> list[str]:
+    """Write-capable access that selected Microsoft 365 collectors need on other APIs, each named with its API: the
+    token claims in the capability rows hold Microsoft Graph roles only. An offline replay held no access."""
+    if platform != "m365" or mode == "offline":
+        return []
+    selected = {str(row.get("collector")) for row in capability_rows if isinstance(row, dict)}
+    catalog = _collector_scope_catalog(platform)
+    access = [
+        f"{permission} (SharePoint)"
+        for collector in sorted(selected)
+        for permission in catalog.get(collector, {}).get("sharepoint_permissions") or []
+    ]
+    if "power_platform" in selected:
+        # Not a permission: Microsoft treats a registered app like a Power Platform Administrator, read and write.
+        access.append("Management application (Power Platform)")
+    return access
+
+
 def _collector_scope_catalog(platform: str) -> dict[str, dict[str, Any]]:
     if platform == "google_workspace":
         try:
@@ -230,7 +248,12 @@ def finalize_bundle_contract(
             mode=str(metadata.get("mode") or run_metadata.get("mode") or ""),
             plane=str(metadata.get("plane") or run_metadata.get("plane") or ""),
             collectors=selected_collectors,
-            auth_scopes=_auth_scopes_from_capabilities(capability_rows),
+            auth_scopes=[
+                *_auth_scopes_from_capabilities(capability_rows),
+                *_access_outside_graph(
+                    platform, str(metadata.get("mode") or run_metadata.get("mode") or ""), capability_rows
+                ),
+            ],
             events=metadata.get("data_handling_events") if isinstance(metadata.get("data_handling_events"), list) else [],
             response_execute=bool(metadata.get("response_execute")),
             response_allow_write=bool(metadata.get("response_allow_write")),

@@ -306,15 +306,18 @@ def test_an_edited_derivative_that_keeps_its_transformed_row_is_caught_only_by_t
     ``checksums.sha256``, so an editor who re-hashes the pack and keeps the row is invisible to ``verify-pack`` unless
     the ``checksums.sha256`` digest was recorded elsewhere (``--expect-checksums-sha256``)."""
     pack = _write_pack(bundle, tmp_path)
-    genuine = verify_enterprise_handoff_pack(pack)["digests"]["checksums_sha256"]
+    digests = verify_enterprise_handoff_pack(pack)["digests"]
+    genuine = digests["checksums_sha256"]
     target = pack / "source-artifacts" / "reports" / "report-pack.json"
     document = _json(target)
     document["summary"]["edited"] = True
     target.write_text(json.dumps(document), encoding="utf-8")
     _rehash(pack, "source-artifacts/reports/report-pack.json")
-    assert verify_enterprise_handoff_pack(pack)["valid"] is True
+    unproved = verify_enterprise_handoff_pack(pack, expect_manifest_sha256=digests["bundle_hashes_sha256"])
+    assert unproved["valid"] is True and "--expect-checksums-sha256" in unproved["notices"][0]
     result = verify_enterprise_handoff_pack(pack, expect_checksums_sha256=genuine)
     assert result["valid"] is False and "expected_checksums_sha256_mismatch" in {item["code"] for item in result["issues"]}
+    assert result["notices"] == []
 
 
 def test_verify_pack_catches_a_replaced_bundle_hash_manifest(bundle: Path, tmp_path: Path) -> None:
