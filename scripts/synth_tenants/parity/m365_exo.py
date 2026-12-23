@@ -337,9 +337,26 @@ def envelope(rows: Any, *, name: str = "") -> dict[str, Any]:
     return {"value": value, "status": "ok"}
 
 
+# What a run reads beside the fields an export carries: whether a rule or policy covers less than its settings say. The
+# model holds none of it, so the sample states the plain case.
+RUN_ONLY_FIELDS: dict[str, dict[str, Any]] = {
+    "transport_rule": {"ConditionCount": 1, "ExceptionCount": 0},
+    "safe_attachment_policies": {"Enable": True},
+    "dlp_compliance_policies": {f"{location}LimitCount": 0 for location in (
+        "ExchangeLocation", "SharePointLocation", "OneDriveLocation", "TeamsLocation", "EndpointDlpLocation")},
+}
+
+
+def with_run_fields(section: str, rows: Any) -> Any:
+    fields = RUN_ONLY_FIELDS.get(section)
+    if not fields or not isinstance(rows, list):
+        return rows
+    return [{**fields, **row} if isinstance(row, dict) else row for row in rows]
+
+
 def sample_view(sections: dict[str, Any]) -> dict[str, Any]:
     """The offline sample's ``exchange_policy`` and ``dns_posture`` operations for the sections this module owns."""
-    policy = {EXO_OPERATIONS[s]: envelope(sections[s], name=EXO_OPERATIONS[s]) for s in EXO_OPERATIONS if s in sections}
+    policy = {EXO_OPERATIONS[s]: envelope(with_run_fields(s, sections[s]), name=EXO_OPERATIONS[s]) for s in EXO_OPERATIONS if s in sections}
     dns = {s: envelope(sections[s]) for s in DNS_SECTIONS if s in sections}
     view: dict[str, Any] = {}
     if policy:

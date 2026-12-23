@@ -212,7 +212,7 @@ def _payloads(
         "roleAssignments": _endpoint(
             root,
             "roleAssignments",
-            [{"id": f"ra-{index}", "principalId": principal, "roleDefinitionId": role} for index, (principal, role) in enumerate(assigned)],
+            [{"id": f"ra-{index}", "principalId": principal, "roleDefinitionId": role, "directoryScopeId": "/"} for index, (principal, role) in enumerate(assigned)],
         ),
         "servicePrincipals": _endpoint(root, "servicePrincipals", service_principals or []),
     }

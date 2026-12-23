@@ -9,6 +9,7 @@ from typing import Any
 
 from auditex.demo import DEMO_AS_OF
 from azure_tenant_audit.cli import run_offline
+from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
 from azure_tenant_audit.resources import shipped_resource_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -134,8 +135,8 @@ def test_demo_carries_the_pim_role_policies_of_the_roles_its_schedules_name(tmp_
     scheduled = {row["roleDefinitionId"] for row in governance["roleAssignmentSchedules"]["value"]}
     policies = {row["roleDefinitionId"]: row["policyId"] for row in governance["roleManagementPolicyAssignments"]["value"]}
     rules = governance["roleManagementPolicyRules"]
-    # The same roles as the schedules: the demo's posture is unchanged, it only gains the policies that govern those roles.
-    assert scheduled == set(policies)
+    # The roles of the schedules and the eight highly privileged ones, which every tenant defines and governs by a policy.
+    assert scheduled | set(SCUBA_PRIVILEGED_ROLES) == set(policies)
     assert {row["policyId"] for row in rules["value"]} == set(policies.values())
     assert rules["fanout"]["fanout_complete"] is True and rules["collection_truncated"] is False
 
@@ -143,13 +144,13 @@ def test_demo_carries_the_pim_role_policies_of_the_roles_its_schedules_name(tmp_
     assert _load(run_dir, "validation.json")["valid"] is True
     objects = _load(run_dir, "normalized/governance_objects.json")["records"]
     kinds = Counter(row["kind"] for row in objects)
-    assert (kinds["role_management_policy_assignment"], kinds["role_management_policy_rule"]) == (5, len(rules["value"]))
+    assert (kinds["role_management_policy_assignment"], kinds["role_management_policy_rule"]) == (10, len(rules["value"]))
     assert len({row["key"] for row in objects}) == len(objects)
     artefact = _load(run_dir, "normalized/privileged_roles.json")
     assert (artefact["collection_status"], artefact["complete"]) == ("collected", True)
     # Security Reader holds a schedule and a policy, but is not a privileged role (its name does not say administrator).
     assert {row["DisplayName"] for row in artefact["records"]} == {
-        "Global Administrator", "Exchange Administrator", "Helpdesk Administrator", "Privileged Role Administrator"}
+        "Helpdesk Administrator", *SCUBA_PRIVILEGED_ROLES.values()}
     assert not (run_dir / "normalized/collection_gaps.json").exists(), "the demo's policy reads are complete, so no gap is recorded"
 
 

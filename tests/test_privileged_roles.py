@@ -40,6 +40,7 @@ from azure_tenant_audit.config import CollectorConfig
 from azure_tenant_audit.contracts import _validate_record_key_uniqueness
 from azure_tenant_audit.diagnostics import build_diagnostics, load_permission_hints
 from azure_tenant_audit.graph import GraphError
+from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
 from azure_tenant_audit.normalize import build_normalized_snapshot
 from azure_tenant_audit.profiles import get_profile
 from azure_tenant_audit.run import (
@@ -51,9 +52,9 @@ from azure_tenant_audit.scope_catalog import build_m365_scope_catalog
 
 RULES_ENDPOINT = "/policies/roleManagementPolicies/{id}/rules"
 # What a rule may carry in the export shape; the projection rejects any other key.
-RULE_KEYS = {"Id", "IsExpirationRequired", "MaximumDuration", "NotificationRecipients", "NotificationType", "RuleSource",
-             "RuleSourceType", "Setting"}
-DROPPED = ("target", "recipientType", "notificationLevel", "enabledRules", "approvalStages", "isEnabled", "claimValue",
+RULE_KEYS = {"Id", "IsExpirationRequired", "MaximumDuration", "NotificationLevel", "NotificationRecipients", "NotificationType",
+             "RuleSource", "RuleSourceType", "Setting"}
+DROPPED = ("target", "recipientType", "enabledRules", "approvalStages", "isEnabled", "claimValue",
            "isDefaultRecipientsEnabled", "isApprovalRequiredForExtension", "isRequestorJustificationRequired", "approvalMode")
 
 
@@ -63,7 +64,8 @@ def _rules(name: str, *, approval: bool, recipients: list[str]) -> list[dict[str
         {"Id": "Approval_EndUser_Assignment", "Setting": {"IsApprovalRequired": approval}, **base},
         {"Id": "Expiration_Admin_Assignment", "IsExpirationRequired": False, "MaximumDuration": "P365D", **base},
         {"Id": "Expiration_Admin_Eligibility", "IsExpirationRequired": True, "MaximumDuration": "P180D", **base},
-        {"Id": "Notification_Admin_EndUser_Assignment", "NotificationRecipients": recipients, "NotificationType": "Email", **base},
+        {"Id": "Notification_Admin_EndUser_Assignment", "NotificationLevel": "All", "NotificationRecipients": recipients,
+         "NotificationType": "Email", **base},
     ]
 
 
@@ -89,6 +91,9 @@ EXPECTED = [
 
 # The artefact rows also carry the ``key`` every normalized record has (the bundle contract and run comparison need it).
 ARTEFACT = [{"key": f"privileged_role:{row['RoleTemplateId']}", **row} for row in EXPECTED]
+# The model view of the same rows: the frozen shape has no field for the notification level.
+PROJECTED = [{**row, "Rules": [{key: value for key, value in rule.items() if key != "NotificationLevel"} for rule in row["Rules"]]}
+             for row in EXPECTED]
 
 INSTANCES_PATH = "/roleManagement/directory/roleAssignmentScheduleInstances"
 # The active schedule instances of the three schedules: the dates sit at the top level, and an end that never comes is null.
@@ -145,7 +150,7 @@ def test_rule_rows_carry_the_policy_id_and_only_the_fields_the_artefacts_read() 
     assert {row["policyId"] for row in rows} == {policy_id(role) for role in (GA, EXO, READER)}
     for row in rows:
         assert set(row) <= {"policyId", "id", "@odata.type", "isExpirationRequired", "maximumDuration", "notificationType",
-                            "notificationRecipients", "setting"}
+                            "notificationLevel", "notificationRecipients", "setting"}
         assert not any(name in row for name in DROPPED)
         assert row.get("setting", {}).keys() <= {"isApprovalRequired"}, "the approvers' names and ids are not kept"
     ga = {row["id"]: row for row in rows if row["policyId"] == policy_id(GA)}
@@ -502,7 +507,7 @@ def test_a_licence_refusal_of_the_instances_keeps_the_pim_licence_exemption() ->
 
 FAMILY_KEYS = {
     "Expiration_": {"Id", "IsExpirationRequired", "MaximumDuration", "RuleSource", "RuleSourceType"},
-    "Notification_": {"Id", "NotificationRecipients", "NotificationType", "RuleSource", "RuleSourceType"},
+    "Notification_": {"Id", "NotificationLevel", "NotificationRecipients", "NotificationType", "RuleSource", "RuleSourceType"},
     "Approval_": {"Id", "RuleSource", "RuleSourceType", "Setting"},
 }
 
@@ -544,7 +549,9 @@ def test_no_frozen_pack_rule_shape_holds_an_expiration_or_approval_rule_as_graph
     written = {}
     for role in snapshot(collect())["privileged_roles"]["records"]:
         for rule in role["Rules"]:
-            written.setdefault(rule["Id"].split("_")[0], set()).add(_json(_shape(rule)))
+            # The projection leaves the notification level out of the shape it compares.
+            shown = {key: value for key, value in rule.items() if key != "NotificationLevel"}
+            written.setdefault(rule["Id"].split("_")[0], set()).add(_json(_shape(shown)))
     assert all(item in frozen for item in written["Notification"])
     assert not any(item in frozen for item in written["Expiration"] | written["Approval"])
 
@@ -623,7 +630,7 @@ def test_the_artefact_is_what_the_projection_adapter_accepts(tmp_path: Path) -> 
     # Only the coverage evidence of the run is missing here; the adapter itself reads every field of every row.
     bundle.collector_health = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
 
-    assert _roles(bundle) == EXPECTED
+    assert _roles(bundle) == PROJECTED
 
 
 # ---- scope: the policy reads need nothing beyond the set a registration already holds ------------------------------
@@ -798,6 +805,8 @@ WITHHELD = [
     pytest.param(PolicyClient(instances=[{**INSTANCES[0], "principalId": None}]), [f"unreadable_schedule:{GA}"], id="instance-without-principal"),
     pytest.param(PolicyClient(instances=[{**INSTANCES[0], "endDateTime": "never"}]), [f"unreadable_schedule:{GA}"], id="instance-with-unparseable-end"),
     pytest.param(PolicyClient(instances=[{**INSTANCES[0], "startDateTime": "yesterday"}]), [f"unreadable_schedule:{GA}"], id="instance-with-unparseable-date"),
+    pytest.param(PolicyClient(instances=[*INSTANCES, {**INSTANCES[0], "roleDefinitionId": None}]), ["unreadable_schedule"],
+                 id="instance-without-role"),
     # Every failing role is named, in a stable order, not only the first one found.
     pytest.param(PolicyClient(assignments=_EXO_AND_READER, instances=[INSTANCES[0], _EXO_INSTANCE_WITHOUT_PRINCIPAL]),
                  [f"role_without_policy:{GA}", f"unreadable_schedule:{EXO}"], id="several-roles"),
@@ -844,6 +853,22 @@ def test_the_builder_returns_the_rows_or_every_reason() -> None:
     assert built.reasons == sorted([f"role_without_policy:{GA}", f"policy_without_rules:{EXO}"])
     complete = artefact.build_privileged_roles(role_definitions=[], policy_assignments=[], policy_rules=[], assignment_instances=[])
     assert (complete.rows, complete.reasons) == ([], []), "no privileged role: a known empty artefact, not a reason"
+
+
+def test_a_role_the_assignment_list_shows_as_held_needs_a_schedule_instance() -> None:
+    def build(instances: list[dict[str, Any]], held: list[str]) -> artefact.Built:
+        return artefact.build_privileged_roles(
+            role_definitions=[{"id": role, "display_name": name} for role, name in ((GA, "Global Administrator"), (EXO, "Exchange Administrator"))],
+            policy_assignments=PolicyClient().assignments,
+            policy_rules=[{**rule, "policyId": policy_id(role)} for role in (GA, EXO) for rule in graph_rules(role)],
+            assignment_instances=instances,
+            role_assignments=[{"principal_id": PRINCIPALS["a"], "role_definition_id": role} for role in held])
+
+    assert build([], [GA]).reasons == [f"assignments_without_schedule:{GA}"]
+    assert build(INSTANCES[2:], [GA, EXO]).rows is None
+    # Both lists agree: nobody holds a role, or every held role has its instance.
+    assert [row["Assignments"] for row in build([], []).rows or []] == [[], []]
+    assert build(INSTANCES, [GA, EXO]).reasons == []
 
 
 def test_a_complete_artefact_and_a_failed_or_missing_read_record_no_withheld_gap() -> None:
@@ -972,3 +997,126 @@ def test_demo_instances_match_the_assignment_schedules_and_no_disabled_account_k
         disabled = {user["id"] for user in data["identity"]["users"]["value"] if user.get("accountEnabled") is False}
         global_admins = {principal for principal, role in pairs["roleAssignmentScheduleInstances"] if role == GA}
         assert disabled and not global_admins & disabled, "the remediated demo removed Global Administrator from the disabled account"
+
+
+# ---- the rules judge the eight highly privileged roles, their alerts and the groups that hold them -------------------
+
+TEAMS_ADMIN = "69091246-20e8-4a56-aa4d-066075b2a7a8"
+ALERTS = ("Notification_Admin_Admin_Assignment", "Notification_Admin_Admin_Eligibility", "Notification_Admin_EndUser_Assignment")
+
+
+class _AlertClient(PolicyClient):
+    """Every role alerts one recipient about each event; ``level`` is the notification level of the rules of ``role``."""
+
+    def __init__(self, role: str = GA, level: str | None = "All", **kwargs: Any) -> None:
+        super().__init__(roles=(*SCUBA_PRIVILEGED_ROLES, TEAMS_ADMIN), instances=[], schedules=[], **kwargs)
+        self.role, self.level = role, level
+
+    def _answer(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        rows = super()._answer(path, params)
+        if not path.startswith("/policies/roleManagementPolicies/"):
+            return rows
+        level = self.level if path == POLICY_PATH.format(policy_id(self.role)) else "All"
+        alert = {"notificationType": "Email", "notificationRecipients": [RECIPIENT], **({} if level is None else {"notificationLevel": level})}
+        return [row for row in rows if not row["id"].startswith("Notification_")] + [{"id": rule, **alert} for rule in ALERTS]
+
+
+def _verdicts(tmp_path: Path, holders: dict[str, str], *, client: PolicyClient | None = None, groups: tuple[str, ...] = (),
+              definitions: dict[str, str] | None = None, policies: list[dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
+    """The value-rule answers of an offline run in which ``holders`` (principal to role) hold one active role each."""
+    from auditex.scuba_projection import project_run, rule_policy_section
+    from azure_tenant_audit import cli
+    from azure_tenant_audit.value_rules import assess
+
+    definitions = {**SCUBA_PRIVILEGED_ROLES, TEAMS_ADMIN: "Teams Administrator"} if definitions is None else definitions
+    rows = [{"id": f"ra-{who}", "principalId": who, "roleDefinitionId": role, "directoryScopeId": "/"} for who, role in holders.items()]
+    governance = collect(client or _AlertClient()).payload
+    governance["roleAssignmentScheduleInstances"] = {"value": [
+        {**row, "startDateTime": "2026-10-01T09:30:00Z", "endDateTime": None} for row in rows]}
+    sample = {
+        "identity": {
+            "users": {"value": [{"id": who, "displayName": f"Name {who}", "userPrincipalName": f"{who}@example.invalid", "accountEnabled": True,
+                                 "userType": "Member", "onPremisesImmutableId": None} for who in holders if who not in groups]},
+            "groups": {"value": [{"id": group, "displayName": group, "isAssignableToRole": True} for group in groups]},
+            "servicePrincipals": {"value": []},
+            "roleDefinitions": {"value": [{"id": role, "displayName": name} for role, name in definitions.items()]},
+            "roleAssignments": {"value": rows},
+            "roleAssignableGroupMembers": {"value": [{"groupId": group, "displayName": group, "members": []} for group in groups],
+                                           "fanout": {"fanout_complete": True, "collection_truncated": False}},
+            "roleAssignableGroupOwners": {"value": []},
+        },
+        "identity_governance": governance,
+        "conditional_access": {"conditionalAccessPolicies": {"value": policies or []}},
+        "licensing": {"subscribedSkus": {"value": [{"skuPartNumber": "SPE_E5", "servicePlans": [{
+            "servicePlanId": "eec0eb4f-6444-4f95-aba0-50c24d67f998", "servicePlanName": "AAD_PREMIUM_P2",
+            "provisioningStatus": "Success", "appliesTo": "User"}]}]}},
+    }
+    source = tmp_path / "sample.json"
+    source.write_text(json.dumps(sample))
+    cli.run_offline(source, tmp_path / "runs", "acme", "roles")
+    projection = project_run(tmp_path / "runs" / "acme-roles")
+
+    def answer(policy: str) -> dict[str, Any]:
+        sections = dict(projection.rule_sections)
+        sections["scuba_config"] = rule_policy_section(projection, policy, "scuba_config")
+        return assess(policy, sections)
+
+    return {policy: answer(policy) for policy in ("MS.AAD.3.6v1", *(f"MS.AAD.7.{n}v1" for n in range(1, 10)))}
+
+
+def _role_policy(roles: list[str]) -> dict[str, Any]:
+    """An enabled policy that requires phishing-resistant MFA of the roles on every app."""
+    return {
+        "id": "ca-1", "displayName": "Administrators", "state": "enabled",
+        "conditions": {
+            "applications": {"includeApplications": ["All"], "excludeApplications": [], "includeUserActions": []},
+            "users": {"includeUsers": [], "excludeUsers": [], "includeGroups": [], "excludeGroups": [], "includeRoles": roles, "excludeRoles": [],
+                      "includeGuestsOrExternalUsers": None, "excludeGuestsOrExternalUsers": None},
+            "clientAppTypes": ["all"], "signInRiskLevels": [], "userRiskLevels": [], "agentIdRiskLevels": None, "authenticationFlows": None,
+            "clientApplications": None,
+        },
+        "grantControls": {"operator": "OR", "builtInControls": [], "authenticationStrength": {"allowedCombinations": ["fido2"]}},
+    }
+
+
+def test_other_administrator_roles_neither_balance_the_global_administrators_nor_need_the_role_policy(tmp_path: Path) -> None:
+    holders = {**{f"ga-{n}": GA for n in range(6)}, **{f"teams-{n}": TEAMS_ADMIN for n in range(6)}}
+    answers = _verdicts(tmp_path, holders, policies=[_role_policy(list(SCUBA_PRIVILEGED_ROLES))])
+
+    assert answers["MS.AAD.7.1v1"]["verdict"] == "met"
+    assert answers["MS.AAD.7.2v1"]["verdict"] == "not_met", "six Teams Administrators are not highly privileged users"
+    assert answers["MS.AAD.3.6v1"]["verdict"] == "met", "the policy targets the eight roles the baseline names"
+
+
+def test_a_missing_definition_of_a_highly_privileged_role_leaves_the_role_rules_not_assessed(tmp_path: Path) -> None:
+    definitions = {role: name for role, name in SCUBA_PRIVILEGED_ROLES.items() if role != EXO}
+    answers = _verdicts(tmp_path, {"ga-1": GA, "ga-2": GA}, definitions=definitions)
+
+    assert {answer["verdict"] for answer in answers.values()} == {"not_assessed"}
+
+
+@pytest.mark.parametrize(("role", "policy"), [(GA, "MS.AAD.7.8v1"), (EXO, "MS.AAD.7.9v1")])
+@pytest.mark.parametrize("level", ["All", "Critical", None])
+def test_an_alert_rule_that_sends_critical_emails_only_or_has_no_level_is_never_met(tmp_path: Path, role: str, policy: str, level: str | None) -> None:
+    answers = _verdicts(tmp_path, {"ga-1": GA, "ga-2": GA}, client=_AlertClient(role, level))
+
+    expected = "met" if level == "All" else "not_assessed"
+    assert (answers[policy]["verdict"], answers["MS.AAD.7.7v1"]["verdict"]) == (expected, expected)
+    assert ("critical emails only" in answers[policy]["reason_text"]) is (level == "Critical")
+    assert answers["MS.AAD.7.6v1"]["verdict"] == "met", "the approval rule does not depend on the alerts"
+
+
+def test_a_group_that_holds_a_role_leaves_the_rules_it_could_change_not_assessed(tmp_path: Path) -> None:
+    holders = {"ga-1": GA, "ga-2": GA, "exo-1": EXO, "exo-2": EXO, "g-admins": GA}
+    answers = _verdicts(tmp_path, holders, groups=("g-admins",))
+
+    for policy in ("MS.AAD.7.1v1", "MS.AAD.7.2v1", "MS.AAD.7.3v1", "MS.AAD.7.6v1", "MS.AAD.7.7v1", "MS.AAD.7.8v1"):
+        assert answers[policy]["verdict"] == "not_assessed" and "PIM for Groups" in answers[policy]["reason_text"], policy
+    assert answers["MS.AAD.7.9v1"]["verdict"] == "met", "the group holds Global Administrator only"
+
+
+def test_a_violation_a_group_cannot_undo_stays_not_met(tmp_path: Path) -> None:
+    holders = {**{f"ga-{n}": GA for n in range(9)}, "g-admins": GA}
+    answers = _verdicts(tmp_path, holders, groups=("g-admins",))
+
+    assert (answers["MS.AAD.7.1v1"]["verdict"], answers["MS.AAD.7.2v1"]["verdict"]) == ("not_met", "not_met")

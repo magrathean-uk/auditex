@@ -1364,3 +1364,16 @@ def test_guest_exclusion_is_not_proven_harmless_while_an_administrator_is_unreso
         conditional_access=_all_users_mfa(excludeGuestsOrExternalUsers=guests),
     )
     assert _admin_mfa_verdict(resolved)["verdict"] == "enforced"
+
+
+@pytest.mark.parametrize("unit_first", [True, False])
+def test_a_role_held_for_the_tenant_and_for_a_unit_keeps_both_scopes_in_either_order(unit_first: bool) -> None:
+    rows = [
+        {**_assignment("u1", USER_ADMIN, directoryScopeId="/administrativeUnits/au-1"), "id": "ra-unit"},
+        {**_assignment("u1", USER_ADMIN, directoryScopeId="/"), "id": "ra-tenant"},
+    ]
+    row = _rows(_snapshot(_identity(["u1"], rows if unit_first else rows[::-1])))["u1"]
+
+    assert row["scope"] == "tenant" and row["role_names"] == ["User Administrator"]
+    assert {(role["scope"], role["records"][0]["key"]) for role in row["roles"]} == {
+        ("/administrativeUnits/au-1", "role_assignment:ra-unit"), ("/", "role_assignment:ra-tenant")}

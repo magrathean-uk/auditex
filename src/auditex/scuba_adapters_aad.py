@@ -6,6 +6,7 @@ never change the model adapter's diagnostics or its shape-gated evidence.
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
 
 from auditex.scuba_projection import (
@@ -22,6 +23,7 @@ from auditex.scuba_projection import (
     spo_with_admin,
 )
 from azure_tenant_audit.external_sharing import ENUM_NAME_KEYS
+from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
 from azure_tenant_audit.resources import load_json_resource
 
 
@@ -151,7 +153,8 @@ def _default_app_policy(bundle: Bundle) -> Any:
     rows = bundle.operation("consent_policy", "defaultAppManagementPolicy")
     _require(len(rows) == 1)
     row = rows[0]
-    item = _select(row, ("id", "displayName", "isEnabled"))
+    # The switch decides whether the restrictions are enforced: null, not absent, when this run did not read it.
+    item = {**_select(row, ("id", "displayName")), "IsEnabled": row.get("isEnabled")}
     for key in ("applicationRestrictions", "servicePrincipalRestrictions"):
         if key in row:
             item[key[0].upper() + key[1:]] = _scope(row[key])
@@ -317,6 +320,60 @@ def _ca_rule(bundle: Bundle) -> Any:
     # A disabled or report-only policy cannot change a verdict, so it keeps the model view and its extras never withhold.
     return base if model_safe else [item if item.get("State") in {"disabled", "enabledForReportingButNotEnforced"}
                                     else convert(row, spec, variant=True) for row, item in zip(rows, base, strict=True)]
+
+
+def _scuba_role(entry: Any) -> str | None:
+    """The SCuBA name of a role entry's highly privileged role, by role template id; None for any other role."""
+    role_id = entry.get("role_definition_id") if isinstance(entry, dict) else None
+    return SCUBA_PRIVILEGED_ROLES.get(role_id.lower()) if isinstance(role_id, str) else None
+
+
+def _privileged_users_rule(bundle: Bundle, value: Any) -> Any:
+    """The users who hold one of the eight highly privileged roles, each with those roles alone.
+
+    ``effective_admin_set`` also counts every other role named administrator, which the baseline does not cover.
+    """
+    defined = {str(row.get("id") or "").lower() for row in bundle.scan("identity", "roleDefinitions")}
+    _require(set(SCUBA_PRIVILEGED_ROLES) <= defined, "roleDefinitions", "missing_field")
+    admins = sorted((row for row in bundle.normalised("effective_admin_set") if row.get("is_user") is True),
+                    key=lambda row: row.get("principal_id", ""))
+    result: dict[str, Any] = {}
+    for admin, item in zip(admins, value.values(), strict=True):
+        roles = sorted({name for name in map(_scuba_role, admin["roles"]) if name})
+        if roles:
+            result[f"User{len(result) + 1}"] = {**deepcopy(item), "roles": roles}
+    return result
+
+
+def _privileged_roles_rule(bundle: Bundle, value: Any) -> Any:
+    """The eight highly privileged roles, every notification rule with its level (null when the run did not read it)."""
+    rows = bundle.normalised("privileged_roles")
+    result = []
+    for source, item in zip(rows, value, strict=True):
+        if item["RoleTemplateId"].lower() not in SCUBA_PRIVILEGED_ROLES:
+            continue
+        rules = [{**rule, "NotificationLevel": raw.get("NotificationLevel")} if rule["Id"].startswith("Notification_") else rule
+                 for raw, rule in zip(source["Rules"], item["Rules"], strict=True)]
+        result.append({**item, "DisplayName": SCUBA_PRIVILEGED_ROLES[item["RoleTemplateId"].lower()], "Rules": rules})
+    _require({item["RoleTemplateId"].lower() for item in result} == set(SCUBA_PRIVILEGED_ROLES), "RoleTemplateId", "missing_field")
+    return result
+
+
+# What the rules read of a section where the model view holds more roles than the baseline covers. A view that cannot be
+# built withholds the section from both.
+RULE_VIEWS: dict[str, Callable[[Bundle, Any], Any]] = {
+    "privileged_users": _privileged_users_rule,
+    "privileged_roles": _privileged_roles_rule,
+}
+
+
+def privileged_role_groups(bundle: Bundle) -> Any:
+    """The highly privileged roles a group holds, active or eligible, for the rules only."""
+    rows = bundle.normalised("effective_admin_set")
+    summaries = [row for row in rows if row.get("kind") == "effective_admin_set_summary"]
+    _require(len(summaries) == 1 and summaries[0].get("state") == "complete", "state")
+    return sorted({name for row in rows if row.get("principal_type") == "group"
+                   for name in map(_scuba_role, row.get("roles") or []) if name})
 
 
 _SPO_RULE_OPTIONAL = ("RequireAnonymousLinksExpireInDays", "EmailAttestationRequired", "EmailAttestationReAuthDays")

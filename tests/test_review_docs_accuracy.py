@@ -110,8 +110,7 @@ def test_admin_guide_teams_section_matches_the_collector_and_adapter():
     # The adapter supplies ScubaGear's certificate marker on the certificate skip and decides TEAMS 5.1-5.3.
     assert "no certificate marker is synthesised" not in section
     assert "TEAMS 5.1-5.3 remain not assessed" not in section
-    (marker,) = CERTIFICATE_AUTH_MARKER
-    assert marker in section
+    assert "CertificateBasedAuth" in CERTIFICATE_AUTH_MARKER and "CertificateBasedAuth" in section
 
 
 # R076 ------------------------------------------------------------------------------------------------------------

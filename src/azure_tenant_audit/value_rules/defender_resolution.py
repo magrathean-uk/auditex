@@ -12,10 +12,12 @@ from .helpers import (
     BUILTIN,
     EXCEPT_KEYS,
     PRESET_RE,
+    RECIPIENT_PLACEHOLDER,
     _accepted,
     _cover,
     _empty3,
     _licence_cell,
+    _state,
 )
 from .record import _A, BAD_SECTION_LIST, ITEM_VALUE, _not_collected, _rec
 
@@ -23,6 +25,11 @@ from .record import _A, BAD_SECTION_LIST, ITEM_VALUE, _not_collected, _rec
 def _is_num(value):
     """Reference numeric Priority contract: booleans are not numbers."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _rule_state(rule):
+    """Enabled, Disabled, or None when the State does not say. A plain false is a readable off."""
+    return "Disabled" if rule.get("State") is False else _state(rule)
 
 
 def _safelinks(policy_id, sp, sections):
@@ -49,12 +56,10 @@ def _preset_states(rules, accepted, trace):
         tiers = [n for n, rx in zip(("Strict", "Standard"), PRESET_RE, strict=False) if rx.search(ident)]
         if not tiers:
             continue
-        if "State" not in r:
-            s = "u"
-        elif r["State"] != "Enabled":
+        st = _rule_state(r)
+        if st == "Disabled":
             continue
-        else:
-            s = _cover(r, accepted, trace)
+        s = "u" if st is None else _cover(r, accepted, trace)
         for n in tiers:
             by[n].append(s)
     return by, anyu
@@ -104,9 +109,14 @@ def _safelinks_core(policy_id, sp, sections, trace):
     rules = [e for e in sections["safe_links_rules"] if isinstance(e, dict)]
     cand, unk, partial = [], False, []
     for r in rules:
-        if "State" not in r:
+        st = _rule_state(r)
+        if st is None:
+            if "State" in r:
+                return _A(policy_id, "data_unusable_safe_links_rule",
+                          "Data unusable: the State of a Safe Links rule is not exactly Enabled or Disabled; the policy was not assessed.",
+                          "rule_unusable", ["safe_links_rules"])
             unk = True
-        elif r["State"] == "Enabled":
+        elif st == "Enabled":
             c = _cover(r, accepted, trace)
             if c == "q":
                 cand.append(r)
@@ -225,10 +235,15 @@ _SCOPE_IN = ("SentTo", "SentToMemberOf", "RecipientDomainIs")
 
 
 def _scope_values(rule, key):
-    """A scope condition's values: an empty frozenset when unset, None when unreadable."""
+    """A scope condition's values: an empty frozenset when unset, None when unreadable or not comparable.
+
+    A run keeps no recipient names: the same placeholder stands for different users and groups, so two scopes that hold
+    it can never be shown to be the same."""
     value = rule.get(key)
     if value is None or value == []:
         return frozenset()
+    if key != "RecipientDomainIs" and key != "ExceptIfRecipientDomainIs" and isinstance(value, list) and RECIPIENT_PLACEHOLDER in value:
+        return None
     if isinstance(value, list) and all(type(v) is str for v in value):
         return frozenset(value)
     return None
@@ -412,9 +427,10 @@ def _preset_reach(sections, excluded):
                 tiers, may = list(reach), excluded
             else:
                 tiers = [n for n, rx in zip(reach, PRESET_RE, strict=False) if rx.search(ident)]
-                if not tiers or ("State" in r and r["State"] != "Enabled"):
+                st = _rule_state(r)
+                if not tiers or st == "Disabled":
                     continue
-                may = _may_cover(r, excluded) if "State" in r else excluded
+                may = excluded if st is None else _may_cover(r, excluded)
             for tier in tiers:
                 seen[tier][part] = True
                 if excluded is not None:

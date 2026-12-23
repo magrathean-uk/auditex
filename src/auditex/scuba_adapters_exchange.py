@@ -52,12 +52,17 @@ def remote_domains(bundle: Bundle) -> list[dict[str, Any]]:
 
 
 def transport_rule(bundle: Bundle) -> list[dict[str, Any]]:
-    """Project the four fields read by MS.EXO.7.1 without rule names, priorities, recipients or disclaimer text."""
+    """Project the fields read by MS.EXO.7.1 without rule names, priorities, recipients or disclaimer text.
+
+    The two counts say whether the rule covers all mail from outside; null when this run did not read them.
+    """
     result = []
     for row in _exchange_rows(bundle, 'transportRules'):
         item = _fields(row, {'State': _text, 'Mode': _text,
                              'FromScope': _nullable_text, 'PrependSubject': _nullable_text})
-        allowed = {'Name', 'State', 'Priority', 'Mode', 'RedirectMessageTo', 'BlindCopyTo', 'CopyTo',
+        for key in ('ConditionCount', 'ExceptionCount'):
+            item[key] = row.get(key)
+        allowed = {'ConditionCount', 'ExceptionCount', 'Name', 'State', 'Priority', 'Mode', 'RedirectMessageTo', 'BlindCopyTo', 'CopyTo',
                    'FromScope', 'PrependSubject', 'source_name', 'key', 'kind'}
         bundle.known_fields(row, allowed)
         # Record deliberately dropped collector fields by their fixed names, never their values.

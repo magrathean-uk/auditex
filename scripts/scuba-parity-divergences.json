@@ -18,7 +18,8 @@
     "parity-triage-commoncontrols": "SCuBA parity triage wave T6 (GWS Common Controls, D3000-D3199; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe) or an upstream limit; the rows text gives the reason and the evidence",
     "parity-f1t": "SCuBA parity F1 triage (100k M365 plus 100k GWS generated tenants on Isambard, run f1-20261130; 30 Nov 2026): one entry per policy for each lane A cluster left open by the full run whose reading is a design choice, an upstream limit or upstream bug; the rows text gives the reason, the upstream file and line and a reproducer (seed and index)",
     "m365-followup": "Auditex W09 follow-up: intended divergence for malformed role entries, recorded in the v3.9.1 replay kit",
-    "parity-coverage": "SCuBA parity coverage slice (F1 coverage criterion, 1 Dec 2026): generator draws for the read-level states a collector writes (GWS: a Policy API read absent or failed, rows on an org unit the Directory read does not list, a user read that repeats an account; Microsoft 365: a section absent from the export); one entry per policy for each non-agreement class they produce; the rows text gives the reason and the evidence"
+    "parity-coverage": "SCuBA parity coverage slice (F1 coverage criterion, 1 Dec 2026): generator draws for the read-level states a collector writes (GWS: a Policy API read absent or failed, rows on an org unit the Directory read does not list, a user read that repeats an account; Microsoft 365: a section absent from the export); one entry per policy for each non-agreement class they produce; the rows text gives the reason and the evidence",
+    "parity-run-limits": "Microsoft 365 runs read more than the pinned ScubaGear rule does about whether a setting covers everyone, and answer not assessed where it may not; the rows text gives the reason"
   },
   "rows": {
     "gws-design": {
@@ -144,6 +145,10 @@
       "D3401": "SECURITYSUITE.1.3 with the Strict preset's safe attachments rule beside a custom safe attachments rule that names a policy the policy read does not list: ScubaGear's HighestPriorityActiveSafeAttachmentPolicyName has no value, so SecurySuite_1_3_Result is undefined and the 1.3 test row is never written (SecuritySuiteConfig.rego:149-202); its reporter shows the control as an error. Auditex judges the Strict preset that covers every recipient. Reproducer: parity-full seed 7101 index 45705",
       "D3402": "A Teams policy that does not apply in the tenant's government cloud (M365Environment gcc, gcchigh or dod) with its Teams configuration read missing: Auditex answers not_applicable from the environment alone; ScubaGear's rule reads the missing configuration, stays undefined and writes no test row (its reporter shows Error). Reproducer: parity-full seed 7101 index 54334",
       "D3305": "GMAIL.14.1 with Gmail off in every unit and a malformed IP allow-list row (a value of the wrong type the normaliser attributes to its scope): Auditex answers not_applicable from the service gate before it reads the list (lists.py:256-261); ScubaGoggles' allow-list rule cannot read the value, stays undefined and writes no 14.1 test row (Gmail.rego:1422-1448; its reporter shows Error). Reproducer: parity-full seed 7102 index 2934"
+    },
+    "parity-run-limits": {
+      "D3500": "A group holds a highly privileged role and the run does not read its PIM for Groups settings and eligible members, so the count, the ratio, the cloud-only check and the PIM rules of the role are not shown for people who get the role through the group.",
+      "D3501": "The transport rule that marks external mail has further conditions or exceptions, or their number was not read, so the evidence does not show that all external mail is marked."
     }
   },
   "entries": [
@@ -26449,6 +26454,133 @@
         "service_off_everywhere"
       ],
       "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-run-limits D3500",
+      "id": "D3500",
+      "policy_id": "MS.AAD.7.1v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-run-limits D3500",
+      "id": "D3500",
+      "policy_id": "MS.AAD.7.2v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-run-limits D3500",
+      "id": "D3500",
+      "policy_id": "MS.AAD.7.3v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-run-limits D3500",
+      "id": "D3500",
+      "policy_id": "MS.AAD.7.6v1",
+      "reason_codes": [
+        "data_unavailable_rule_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-run-limits D3500",
+      "id": "D3500",
+      "policy_id": "MS.AAD.7.7v1",
+      "reason_codes": [
+        "data_unavailable_rule_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-run-limits D3500",
+      "id": "D3500",
+      "policy_id": "MS.AAD.7.8v1",
+      "reason_codes": [
+        "data_unavailable_rule_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-run-limits D3500",
+      "id": "D3500",
+      "policy_id": "MS.AAD.7.9v1",
+      "reason_codes": [
+        "data_unavailable_rule_absent"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-run-limits D3501",
+      "id": "D3501",
+      "policy_id": "MS.EXO.7.1v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ],
+      "kind": "intended"
     }
   ]
 }

@@ -300,3 +300,31 @@ def test_defender_licence_ledger_does_not_change_existing_baseline_verdicts(monk
     monkeypatch.delitem(baselines._LICENCE_GATED_SECTIONS, "exchange_policy")
     without_entry = baselines.build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=ledger)
     assert with_entry == without_entry
+
+
+@pytest.mark.parametrize("earlier", ["rule", "preset"])
+def test_a_minimised_scope_never_hides_a_weaker_safe_links_rule_for_another_group(earlier):
+    from test_review_value_rules_defender_dns import (
+        BI_ALL,
+        SCOPE_ALL,
+        SL_BUILTIN,
+        SL_FLAGS,
+        _safelinks,
+        _sl_rule,
+    )
+
+    from azure_tenant_audit.value_rules import assess
+    pilot, finance = {**SCOPE_ALL, "SentToMemberOf": ["pilot"]}, {**SCOPE_ALL, "SentToMemberOf": ["finance"]}
+    rules = [_sl_rule("good", pilot, priority=0)] if earlier == "rule" else []
+    rules.append(_sl_rule("weak", finance, priority=1))
+    policies = [SL_BUILTIN, {"Identity": "good", **SL_FLAGS}, {"Identity": "weak", **{flag: False for flag in SL_FLAGS}}]
+    sections = _safelinks(rules, policies, BI_ALL)
+    if earlier == "preset":
+        preset = {"Identity": "Standard Preset Security Policy1", "State": "Enabled", **pilot}
+        sections = {**sections, "protection_policy_rules": [preset], "atp_policy_rules": [dict(preset)]}
+    for section, operation in (("safe_links_rules", "safeLinksRules"), ("protection_policy_rules", "eopProtectionPolicyRules"),
+                               ("atp_policy_rules", "atpProtectionPolicyRules")):
+        defender.minimise_recipients(operation, {"value": sections[section]})
+    assert sections["safe_links_rules"][-1]["SentToMemberOf"] == ["recipient"]
+    for number in (1, 2, 3):
+        assert assess(f"MS.SECURITYSUITE.7.{number}v1", sections)["cell"] == "partial_rule_noncompliant"

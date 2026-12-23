@@ -97,18 +97,25 @@ def _app_policies(bundle: Bundle) -> list:
 
 
 def _federation_configuration(bundle: Bundle) -> list:
-    rows = _rows(bundle, "tenantFederationConfiguration", {
+    spec = {
         "Identity": _text, "AllowFederatedUsers": _boolean, "AllowTeamsConsumer": _boolean,
         "AllowTeamsConsumerInbound": _boolean, "AllowedDomains": lambda value: True,
-    })
-    for item in rows:
+    }
+    result = []
+    for row in bundle.operation("teams_policy", "tenantFederationConfiguration"):
+        item = _fields(row, spec)
+        bundle.known_fields(row, set(spec) | {"CustomizeFederation", "source_name", "key", "kind"})
         item["AllowedDomains"] = _allowed_domains_value(item["AllowedDomains"])
-    return rows
+        # Null, not absent: this run did not read whether user policies may replace the organisation-wide list.
+        item["CustomizeFederation"] = row.get("CustomizeFederation")
+        result.append(item)
+    return result
 
 
 # ScubaGear's tenant_app_settings input for certificate authentication: the org-wide unified app settings
 # cannot be read app-only, so MS.TEAMS 5.1-5.3 are judged from the legacy app permission policies.
-CERTIFICATE_AUTH_MARKER = {"CertificateBasedAuth": True}
+# ``OrgSettingsRead`` makes a met answer say that the deciding setting was not read.
+CERTIFICATE_AUTH_MARKER = {"CertificateBasedAuth": True, "OrgSettingsRead": False}
 
 
 APP_SETTINGS_OPERATION = "tenantAppSettings"

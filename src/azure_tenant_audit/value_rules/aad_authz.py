@@ -6,7 +6,7 @@ Names and identity values never enter a record.
 """
 from __future__ import annotations
 
-from .helpers import _scan_bad_wins
+from .helpers import _role_groups, _scan_bad_wins
 from .record import _A, BAD_SECTION_LIST, EMPTY_SECTION, ITEM_VALUE, _rec
 
 RESTRICTED_GUEST = "2af84b1e-32c8-42b7-82bc-daa82404023b"
@@ -58,7 +58,13 @@ def authz(policy_id: str, row: dict, sections: dict) -> dict:
                           lambda item: type(item.get("Id")) is str)
 
 
-def _cloud_only(policy_id: str, users: list[dict]) -> dict:
+GROUP_MEMBERS_UNREAD = ("Data unusable: a group holds a highly privileged role and its eligible members in PIM for Groups are not read, "
+                        "so the users who can get the role are not all known; the policy was not assessed.")
+GROUP_MEMBERS_UNKNOWN = ("Data unusable: the run could not tell whether a group holds a highly privileged role, and the eligible members "
+                         "of such a group in PIM for Groups are not read; the policy was not assessed.")
+
+
+def _cloud_only(policy_id: str, users: list[dict], sections: dict) -> dict:
     labelled = unlabelled = unknown = 0
     for user in users:
         if "OnPremisesImmutableId" not in user:
@@ -76,6 +82,10 @@ def _cloud_only(policy_id: str, users: list[dict]) -> dict:
         return _A(policy_id, ITEM_VALUE,
                   "Data unusable: a privileged user has no OnPremisesImmutableId value or no DisplayName beside one; "
                   "the policy was not assessed.", "user_record_unusable", ["privileged_users"])
+    groups = _role_groups(sections)
+    if groups is None or groups.ga or groups.other:
+        return _A(policy_id, ITEM_VALUE, GROUP_MEMBERS_UNKNOWN if groups is None else GROUP_MEMBERS_UNREAD,
+                  "user_record_unusable", ["privileged_users"])
     return _rec(policy_id, "met", "all_cloud_only",
                 "Requirement met: no privileged user has an on-premises identity.", "all_cloud_only")
 
@@ -99,7 +109,7 @@ def privileged_users(policy_id: str, row: dict, sections: dict) -> dict:
                   "no_usable_items", [name])
     leaf = row["params"]["leaf"]
     if leaf == "cloud_only":
-        return _cloud_only(policy_id, users)
+        return _cloud_only(policy_id, users, sections)
     global_admins, other_admins, unknown = [], [], []
     for user in users:
         roles = user.get("roles")
@@ -118,6 +128,16 @@ def privileged_users(policy_id: str, row: dict, sections: dict) -> dict:
                 {min(global_counts) <= max(other_counts), max(global_counts) <= min(other_counts)})
     if len(verdicts) == 1:
         met = verdicts.pop()
+        # Unread eligible members of a role-holding group can only add users: more Global Administrators, or (7.2)
+        # more of the others. An answer such an addition cannot change stands.
+        groups = _role_groups(sections)
+        if leaf == "ga_count":
+            may_change = (groups is None or groups.ga) and max(global_counts) <= 8
+        else:
+            may_change = groups is None or (groups.ga if met else groups.other)
+        if may_change:
+            return _A(policy_id, ITEM_VALUE, GROUP_MEMBERS_UNKNOWN if groups is None else GROUP_MEMBERS_UNREAD,
+                      "count_ambiguous", [name])
         if leaf == "ga_count":
             if met:
                 return _rec(policy_id, "met", "ga_count_in_range",

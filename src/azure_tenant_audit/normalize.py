@@ -2807,6 +2807,7 @@ def build_normalized_snapshot(
             policy_assignments=policy_assignment_rows,
             policy_rules=policy_rule_rows,
             assignment_instances=assignment_instances,
+            role_assignments=role_assignments,
         )
     intune_assignment_objects: list[dict[str, Any]] = []
     # One row per policy the assignment read returned, with how many assignments it has. A policy with
@@ -2862,6 +2863,7 @@ def build_normalized_snapshot(
                     "allowed_domains_state": allowed_state,
                     "allowed_domain_count": allowed_count if allowed_state != external_sharing.FEDERATION_UNKNOWN else None,
                     "blocked_domain_count": external_sharing.federation_block_count(item.get("BlockedDomains")),
+                    "customize_federation": item.get("CustomizeFederation"),
                 }
             teams_policy_objects.append(
                 _record(

@@ -303,7 +303,7 @@ def test_r164_disclosure_names_the_resolver_in_use():
 PHISH_DEFAULT = {"Identity": "Office365 AntiPhish Default", "Name": "Office365 AntiPhish Default", "IsDefault": True,
                  "Enabled": True, "EnableOrganizationDomainsProtection": True, "TargetedDomainProtectionAction": "Quarantine"}
 SCOPE_ALL = {**EVERYONE, "ExceptIfSentTo": [], "ExceptIfSentToMemberOf": [], "ExceptIfRecipientDomainIs": []}
-GROUP_ONLY = {**SCOPE_ALL, "SentToMemberOf": ["recipient"]}
+GROUP_ONLY = {**SCOPE_ALL, "SentToMemberOf": ["pilot"]}
 
 
 def _phish(policies, rules, presets=(), atp=()):
@@ -399,7 +399,7 @@ def _sl_rule(policy, scope, priority=0, state="Enabled"):
 SL_POLICY = "MS.SECURITYSUITE.7.2v1"
 BI_ALL = [{"Identity": "ATP Built-In Protection Rule", "ExceptIfSentTo": None, "ExceptIfSentToMemberOf": None,
            "ExceptIfRecipientDomainIs": None}]
-BI_EXCLUDES = [{**BI_ALL[0], "ExceptIfSentTo": ["recipient"]}]
+BI_EXCLUDES = [{**BI_ALL[0], "ExceptIfSentTo": ["excluded"]}]
 BI_UNREADABLE = [{"Identity": "ATP Built-In Protection Rule"}]
 SL_SCOPE_ALL = SCOPE_ALL
 

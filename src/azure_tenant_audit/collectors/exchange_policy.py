@@ -72,7 +72,7 @@ No mailbox enumeration or message/file content reads are added:
 * ``Get-ATPBuiltInProtectionRule`` -> built-in protection exclusions.
 * ``Get-AtpPolicyForO365`` -> SharePoint, Teams and OneDrive ATP policy setting.
 * ``Get-MalwareFilterRule`` -> anti-malware policy assignment, priority, state and scope.
-* ``Get-SafeAttachmentPolicy`` -> attachment protection action.
+* ``Get-SafeAttachmentPolicy`` -> whether the policy is on and its attachment protection action.
 * ``Get-SafeAttachmentRule`` -> attachment policy assignment, priority, state and scope.
 * ``Get-AntiPhishPolicy`` -> protection flags, actions and domains, plus ``TargetedUsersToProtect`` for SS 2.1. The
   list stays in memory: the adapter rebuilds each policy row from the other selected fields and a per-policy
@@ -119,11 +119,38 @@ REASON_LARGE_TENANT_AGGREGATE_TIMEOUT = "large_tenant_aggregate_timeout"
 # Security & Compliance PowerShell: the Microsoft Exchange Online Protection resource (Exchange.ManageAsApp on it).
 COMPLIANCE_SCOPE = "https://ps.compliance.protection.outlook.com/.default"
 
+# How many conditions and exceptions a rule has says whether it covers all mail from outside; what they name is not read.
+TRANSPORT_RULE_COMMAND = (
+    ",@(Get-TransportRule | Select-Object Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,FromScope,PrependSubject,"
+    "@{Name='ConditionCount';Expression={@($_.Conditions | Where-Object {$_}).Count}},"
+    "@{Name='ExceptionCount';Expression={@($_.Exceptions | Where-Object {$_}).Count}})"
+)
+
 # DLP reads ScubaGear's rules use. Location entries are cast to text, as ScubaGear's JSON export writes them.
 DLP_LOCATIONS = ("ExchangeLocation", "SharePointLocation", "OneDriveLocation", "TeamsLocation", "EndpointDlpLocation")
+# What narrows a location that is set to All: exceptions, sender groups and administrative units. Only their number is read,
+# and only when the session returns the first property of the location; null otherwise.
+DLP_LOCATION_LIMITS = {
+    "ExchangeLocation": ("ExchangeSenderMemberOf", "ExchangeSenderMemberOfException", "ExchangeAdaptiveScopesException"),
+    "SharePointLocation": ("SharePointLocationException", "SharePointAdaptiveScopesException"),
+    "OneDriveLocation": ("OneDriveLocationException", "OneDriveAdaptiveScopesException", "OneDriveSharedBy", "OneDriveSharedByMemberOf",
+                         "ExceptIfOneDriveSharedBy", "ExceptIfOneDriveSharedByMemberOf"),
+    "TeamsLocation": ("TeamsLocationException", "TeamsAdaptiveScopesException"),
+    "EndpointDlpLocation": ("EndpointDlpLocationException", "EndpointDlpAdaptiveScopesException"),
+}
+
+
+def _dlp_limit_count(location: str) -> str:
+    limits = DLP_LOCATION_LIMITS[location]
+    listed = ";".join(f"$_.{name}" for name in (*limits, "PolicyRBACScopes"))
+    return (f"@{{Name='{location}LimitCount';Expression={{if ($_.PSObject.Properties.Name -contains '{limits[0]}') "
+            f"{{@(@({listed}) | Where-Object {{$_}}).Count}}}}}}")
+
+
 DLP_POLICY_COMMAND = (
     ",@(Get-DlpCompliancePolicy | Select-Object Name,Enabled,Mode,Workload,"
     + ",".join(f"@{{Name='{name}';Expression={{[string[]]$_.{name}}}}}" for name in DLP_LOCATIONS)
+    + "," + ",".join(_dlp_limit_count(name) for name in DLP_LOCATIONS)
     + ")"
 )
 DLP_RULE_COMMAND = (
@@ -259,7 +286,7 @@ class ExchangePolicyCollector(Collector):
     command_collectors = [
         (
             "transportRules",
-            ",@(Get-TransportRule | Select-Object Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,FromScope,PrependSubject)",
+            TRANSPORT_RULE_COMMAND,
         ),
         ("inboundConnectors", ",@(Get-InboundConnector | Select-Object Name,Enabled,ConnectorType)"),
         ("outboundConnectors", ",@(Get-OutboundConnector | Select-Object Name,Enabled,ConnectorType)"),

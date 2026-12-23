@@ -992,7 +992,7 @@ def test_non_global_admin_role_holder_without_mfa_gets_the_privileged_rule() -> 
     # fell through to the generic medium user finding with no sign that it was privileged.
     snapshot = _registration_snapshot(
         [_live_row("u-exo", "exo@example.test", isAdmin=False, userType="member")],
-        [{"id": "a1", "roleDefinitionId": EXCHANGE_ADMIN, "principalId": "u-exo"}],
+        [{"id": "a1", "roleDefinitionId": EXCHANGE_ADMIN, "principalId": "u-exo", "directoryScopeId": "/"}],
     )
 
     findings = build_findings([], normalized_snapshot=snapshot)
@@ -1081,7 +1081,7 @@ def test_guest_holding_an_administrator_role_without_mfa_gets_the_privileged_rul
             _live_row("g-flag", "flag.guest@example.test", isAdmin=True, userType="guest"),
             _live_row("g-plain", "plain.guest@example.test", isAdmin=False, userType="guest"),
         ],
-        [{"id": "a1", "roleDefinitionId": EXCHANGE_ADMIN, "principalId": "g-role"}],
+        [{"id": "a1", "roleDefinitionId": EXCHANGE_ADMIN, "principalId": "g-role", "directoryScopeId": "/"}],
     )
 
     findings = build_findings([], normalized_snapshot=snapshot)

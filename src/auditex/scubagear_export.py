@@ -42,6 +42,7 @@ from .scuba_projection import (
     _blank,
     _fields,
     _json,
+    _notification_level,
     _oversize,
     _redact,
     _role_date,
@@ -518,6 +519,7 @@ def qualifier_check(section: str, value: Any) -> dict[str, str] | None:
                 checks.append((rule, {"Id", "RuleSource", "RuleSourceType", "IsExpirationRequired",
                                       "MaximumDuration", "NotificationRecipients", "NotificationType", "Setting"},
                                "Rules", {"Target": _rule_target(rule.get("Id")),
+                                         "NotificationLevel": _notification_level,
                                          "RecipientType": lambda item, p=parts: len(p) == 4 and isinstance(item, str)
                                          and item.lower() == p[1].lower()}))
                 if isinstance(rule.get("Setting"), dict):
@@ -789,6 +791,11 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                     # a capture copy because model redaction rewrites them in place.
                     if users_ok:
                         projection.rule_sections[section] = deepcopy(value) if section == "privileged_users" else value
+                    if section == "tenant_app_settings" and isinstance(value, list):
+                        # A certificate export has not read the org-wide app settings; the rule says so.
+                        projection.rule_sections[section] = [
+                            {**row, "OrgSettingsRead": False}
+                            if isinstance(row, dict) and row.get("CertificateBasedAuth") is True else row for row in value]
                     if section in proof:
                         value, pruning[section]["pruned_keys"] = prune_section(
                             section, value, proof, removed_paths=removed)

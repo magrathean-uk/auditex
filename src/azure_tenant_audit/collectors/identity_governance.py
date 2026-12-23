@@ -50,7 +50,9 @@ POLICY_RULES_BATCH_SIZE = 5
 POLICY_ASSIGNMENT_FILTER = "scopeId eq '/' and scopeType eq 'DirectoryRole'"
 # Only the fields the normalized artefacts read are kept of a rule: the rest of a rule is the approvers' names and ids
 # (``approvalStages``), the targets and the enablement and authentication context settings.
-_RULE_FIELDS = ("@odata.type", "isExpirationRequired", "maximumDuration", "notificationType", "notificationRecipients")
+_RULE_FIELDS = (
+    "@odata.type", "isExpirationRequired", "maximumDuration", "notificationType", "notificationLevel", "notificationRecipients",
+)
 
 
 def _rule_row(policy_id: str, rule: dict[str, Any]) -> dict[str, Any]:

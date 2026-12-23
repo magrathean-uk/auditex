@@ -1151,6 +1151,9 @@ def _teams_federation_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | No
             return "federation_setting_not_read"
         if federated is True and row.get("allowed_domains_state") in (None, FEDERATION_UNKNOWN):
             return "federation_allow_list_not_read"
+        # User-level external access policies may then replace the organisation-wide list, and they are not read.
+        if row.get("customize_federation") is True:
+            return "federation_user_policies_not_read"
     return None
 
 

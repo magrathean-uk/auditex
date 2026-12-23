@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..value_rules.helpers import RECIPIENT_PLACEHOLDER
+
 RULE_SCOPE = (
     "SentTo", "SentToMemberOf", "RecipientDomainIs",
     "ExceptIfSentTo", "ExceptIfSentToMemberOf", "ExceptIfRecipientDomainIs",
@@ -41,7 +43,7 @@ DEFENDER_COMMANDS: list[tuple[str, str]] = [
     ("malwareFilterRules", _listing("Get-MalwareFilterRule", (
         "Identity", "State", "Priority", "MalwareFilterPolicy", *RULE_SCOPE,
     ))),
-    ("safeAttachmentPolicies", _listing("Get-SafeAttachmentPolicy", ("Identity", "Action"))),
+    ("safeAttachmentPolicies", _listing("Get-SafeAttachmentPolicy", ("Identity", "Enable", "Action"))),
     ("safeAttachmentRules", _listing("Get-SafeAttachmentRule", (
         "Identity", "State", "Priority", "SafeAttachmentPolicy", *RULE_SCOPE,
     ))),
@@ -72,7 +74,8 @@ _RECIPIENT_KEYS = ("SentTo", "SentToMemberOf", "ExceptIfSentTo", "ExceptIfSentTo
 def minimise_recipients(name: str, response: dict[str, Any]) -> None:
     """Replace rule recipients in place, dispatching on the collector operation name.
 
-    Rules use only emptiness; domains, nulls and empty values retain their meaning.
+    The rules read whether a list is empty and never compare two placeholders; domains, nulls and empty values retain
+    their meaning.
     The adapter has already logged its output sample through shared diagnostic masking.
     """
     if name not in _RULE_OPERATIONS:
@@ -87,11 +90,11 @@ def minimise_recipients(name: str, response: dict[str, Any]) -> None:
             for key in _RECIPIENT_KEYS:
                 value = row.get(key)
                 if isinstance(value, list):
-                    row[key] = ["recipient"] * len(value)
+                    row[key] = [RECIPIENT_PLACEHOLDER] * len(value)
                 elif isinstance(value, str) and value:
-                    row[key] = "recipient"
+                    row[key] = RECIPIENT_PLACEHOLDER
                 elif isinstance(value, dict) and value:
-                    row[key] = ["recipient"]
+                    row[key] = [RECIPIENT_PLACEHOLDER]
 
 
 LICENCE_GATED_OPERATIONS = ("atpProtectionPolicyRules", "atpPolicyForO365")

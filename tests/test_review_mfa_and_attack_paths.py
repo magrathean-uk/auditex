@@ -100,7 +100,7 @@ def _scope(
     """The scope the pipeline builds from the administrator set's own records."""
     rows = []
     for principal in {**held, **(eligible or {})}:
-        roles = [{"role_definition_id": role, "route": "direct_active"} for role in held.get(principal, ())]
+        roles = [{"role_definition_id": role, "route": "direct_active", "scope": "/"} for role in held.get(principal, ())]
         roles += [{"role_definition_id": role, "route": "pim_eligible"} for role in (eligible or {}).get(principal, ())]
         rows.append({"kind": "effective_admin", "counted": True, "principal_id": principal, "is_guest": False, "roles": roles})
     return _scope_of(rows, groups)
@@ -229,7 +229,7 @@ def test_terms_of_use_or_a_custom_control_beside_mfa_is_an_alternative_only_unde
     ],
 )
 def test_a_role_policy_does_not_reach_an_administrator_who_is_only_eligible_for_the_role(eligible: dict[str, Any]) -> None:
-    active = {"role_definition_id": EXCHANGE_ADMIN, "route": "direct_active"}
+    active = {"role_definition_id": EXCHANGE_ADMIN, "route": "direct_active", "scope": "/"}
     row = {"kind": "effective_admin", "counted": True, "principal_id": ADMIN, "is_guest": False}
     for_global_admins = _policy("ca-ga", users=_roles(GLOBAL_ADMIN))
 
@@ -555,3 +555,19 @@ def test_lost_findings_are_never_shown_as_no_findings(demo_bundle: str, tmp_path
         assert "Findings not available" in text and f"is {state}, so no finding count is known" in text
         for clear in ("No open findings", "Nothing to fix", "No findings in what was checked", "collectors ran"):
             assert clear not in text, (view, clear)
+
+
+@pytest.mark.parametrize(
+    ("scopes", "verdict"),
+    [(["/"], "enforced"), (["/administrativeUnits/au-1"], "not_enforced"), (["/administrativeUnits/au-1", "/"], "enforced"), ([None], "unknown")],
+)
+def test_a_role_policy_reaches_only_an_administrator_who_holds_the_role_for_the_whole_tenant(scopes: list[str | None], verdict: str) -> None:
+    held = [{"role_definition_id": EXCHANGE_ADMIN, "route": "direct_active", **({} if scope is None else {"scope": scope})} for scope in scopes]
+    row = {"kind": "effective_admin", "counted": True, "principal_id": ADMIN, "is_guest": False, "roles": held}
+    other = {**row, "principal_id": "u-other", "roles": [{"role_definition_id": GLOBAL_ADMIN, "route": "direct_active", "scope": "/"}]}
+    answer = _admin(_policy(users=_roles(GLOBAL_ADMIN, EXCHANGE_ADMIN)), scope=_scope_of([row, other]))
+
+    assert answer["verdict"] == verdict
+    assert ("administrative unit" in answer["basis_summary"]) is (verdict == "not_enforced")
+    # A policy for all users does not depend on how the role is held.
+    assert _admin(_policy(), scope=_scope_of([row, other]))["verdict"] == "enforced"

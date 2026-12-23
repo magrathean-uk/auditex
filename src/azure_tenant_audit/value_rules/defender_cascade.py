@@ -45,6 +45,7 @@ CASCADE = {"malware": dict(ad="accepted_domains", pol="anti_malware_policies", c
            "attachment": dict(ad="accepted_domains", pol="safe_attachment_policies", cr="safe_attachment_rules", pp="atp_policy_rules", link="SafeAttachmentPolicy",
                               fallback="Built-In Protection Policy", bi="built_in_protection_rules", label="builtin")}
 FILE_REQUIRED = ("exe", "cmd", "vbe")
+ENABLE_UNUSABLE = "Enable of the applied safe attachments policy is not a boolean, so it is unknown whether the policy scans attachments"
 ATTACH_OK, ATTACH_BAD = ("Block", "DynamicDelivery"), ("Allow", "Replace")
 CASCADE_MET = {"Strict": ("strict_covers_compliant", "strict_preset_covers_all_recipients_compliant"),
                "Standard": ("standard_covers_compliant", "standard_preset_covers_all_recipients_compliant"),
@@ -72,7 +73,8 @@ def _cover_custom(item, accepted, trace):
 def _cascade_leaf(sp, pol):
     """Class of one judged policy: 'ok', 'bad' (evidence of non-compliance) or 'unusable'. 1.1: EnableFileFilter true and exe, cmd, vbe in FileTypes (exact
     strings, as the Rego); EnableFileFilter false, or a required type missing from a FileTypes list, is bad; a non-boolean flag or FileTypes not a list is unusable.
-    1.2: ZapEnabled. 1.3: Action Block or DynamicDelivery ok, Allow or Replace bad, any other value unusable (closed enum, C8)."""
+    1.2: ZapEnabled. 1.3: Action Block or DynamicDelivery ok, Allow or Replace bad, any other value unusable (closed enum, C8); a policy with
+    Enable false scans nothing whatever its Action says. An export may leave Enable out; a run that did not read it says null."""
     leaf = sp["leaf"]
     if leaf == "file_types":
         f, ft = pol.get("EnableFileFilter"), pol.get("FileTypes")
@@ -85,6 +87,8 @@ def _cascade_leaf(sp, pol):
     if leaf == "zap":
         z = pol.get("ZapEnabled")
         return "unusable" if type(z) is not bool else ("ok" if z else "bad")
+    if "Enable" in pol and pol["Enable"] is not True:
+        return "bad" if pol["Enable"] is False else "unusable"
     a = pol.get("Action")
     if type(a) is str and a in ATTACH_OK:
         return "ok"
@@ -259,7 +263,8 @@ def _cascade(policy_id, sp, sections):
         return _rec(policy_id, "not_met", "partial_tier_policy_noncompliant",
                     f"Requirement not met: a policy that applies to some recipients only is non-compliant ({sp['bad']}).", "partial_tier_violation", None, **fl)
     if cls == "unusable":
-        return A(sp["leaf_code"], f"Data unusable: {sp['leaf_text']}; the policy was not assessed.", "policy_leaf_unusable", [POL], **fl)
+        what = ENABLE_UNUSABLE if type(pol.get("Enable", True)) is not bool else sp["leaf_text"]
+        return A(sp["leaf_code"], f"Data unusable: {what}; the policy was not assessed.", "policy_leaf_unusable", [POL], **fl)
     if any(s != "ok" for s in side_cls):
         return A("data_unusable_partial_tier", "Data unusable: a policy that applies to some recipients only cannot be read; only the policy "
                  "that applies to everyone is judged; the policy was not assessed.", "partial_tier_noncompliant", [POL, PP, CR], **fl)

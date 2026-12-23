@@ -48,7 +48,7 @@ TEAMS_OPERATION_DEADLINE_SECONDS = 90.0
 TEAMS_MAX_JSON_DEPTH = 32
 
 # Explicit REST retention; PowerShell selects are a separate contract. Optional
-# federation fields below are consumed by normalisation, not the rule adapters.
+# federation fields below are consumed by normalisation; the rule adapter reads CustomizeFederation.
 TEAMS_REQUIRED_FIELDS = {
     "meetingPolicies": {
         "Identity": str, "AllowCloudRecording": bool,
@@ -69,7 +69,8 @@ TEAMS_REQUIRED_FIELDS = {
     "tenantAppSettings": {"SettingName": str},
 }
 TEAMS_FIELDS = {name: tuple(fields) for name, fields in TEAMS_REQUIRED_FIELDS.items()}
-TEAMS_FIELDS["tenantFederationConfiguration"] += ("AllowPublicUsers", "BlockedDomains")
+# CustomizeFederation: whether user-level external access policies may replace the organisation-wide domain list.
+TEAMS_FIELDS["tenantFederationConfiguration"] += ("AllowPublicUsers", "BlockedDomains", "CustomizeFederation")
 # The rules read SettingValue and judge a missing or non-string one themselves; Users and Groups are never kept.
 TEAMS_FIELDS["tenantAppSettings"] += ("SettingValue",)
 # Operations whose answer may be a bare JSON array and may be empty (no org-wide setting configured).

@@ -20,7 +20,10 @@ from azure_tenant_audit.normalize import build_normalized_snapshot
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = {
     "acceptedDomains": "Get-AcceptedDomain | Select-Object Name,DomainName,DomainType,Default,IsCoexistenceDomain",
-    "transportRules": ",@(Get-TransportRule | Select-Object Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,FromScope,PrependSubject)",
+    "transportRules": (
+        ",@(Get-TransportRule | Select-Object Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,FromScope,PrependSubject,"
+        "@{Name='ConditionCount';Expression={@($_.Conditions | Where-Object {$_}).Count}},"
+        "@{Name='ExceptionCount';Expression={@($_.Exceptions | Where-Object {$_}).Count}})"),
     "remoteDomains": "Get-RemoteDomain | Select-Object Name,DomainName,TrustedMailOutboundEnabled,AutoReplyEnabled,AutoForwardEnabled",
     "organizationAuditConfig": "Get-OrganizationConfig | Select-Object Identity,Name,AuditDisabled",
     "transportConfig": "Get-TransportConfig | Select-Object Name,SmtpClientAuthenticationDisabled",
