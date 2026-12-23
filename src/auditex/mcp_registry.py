@@ -464,7 +464,9 @@ def serve_handler(entry: McpToolEntry, handler: Handler) -> Handler:
                 raise McpToolError(shape_text(_scrub_host_paths(message, _response_root(), error_text=True))) from None
             raise
         # The rendered report combines evidence and host diagnostics in a single string.
-        tenant_paths = tuple(path for path in TENANT_TEXT_PATHS.get(entry.name, ()) if path != "/content")
+        # So may a finding's returned value: for a failed read it is the error text.
+        tenant_paths = tuple(path for path in TENANT_TEXT_PATHS.get(entry.name, ())
+                             if path != "/content" and not path.endswith("/returned_value/**"))
         result = _add_path_references(result, mcp_root()) if entry.path_args else result
         result = _scrub_host_paths(result, _response_root(), tenant_paths=tenant_paths)
         return fit_result(entry.name, shape_result(entry.name, result), page=page, pageable=pageable)

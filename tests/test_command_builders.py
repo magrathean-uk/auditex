@@ -26,6 +26,7 @@ def test_offline_audit_command_is_stable_and_does_not_include_auth() -> None:
     )
     assert command == [
         "python",
+        "-P",
         "-m",
         "azure_tenant_audit",
         "--tenant-name",
@@ -165,7 +166,7 @@ def test_google_run_command_builds_domain_delegation_path() -> None:
         )
     )
 
-    assert command[:4] == ["python", "-m", "auditex", "google"]
+    assert command[:5] == ["python", "-P", "-m", "auditex", "google"]
     assert "run" in command
     assert command[command.index("--auth") + 1] == "domain-delegation"
     assert command[command.index("--service-account-key") + 1] == "/creds/key.json"

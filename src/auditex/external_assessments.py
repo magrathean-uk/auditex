@@ -34,7 +34,11 @@ SOURCES = ("maester", "scubagear", "monkey365")
 STATUSES = {"pass", "fail", "unknown", "not_applicable", "error"}
 SEVERITIES = {"critical", "high", "medium", "low", "info", "unknown"}
 _SHA = re.compile(r"^[0-9a-f]{64}$")
-_POINTER = re.compile(r"^(?:/(?:[^~]|~[01])*)*$")
+# The slash is left out of the inner class, so a pointer splits into segments in one way only and matching is linear.
+_POINTER = re.compile(r"^(?:/(?:[^~/]|~[01])*)*$")
+# The importer writes at most one control ID per check. A comparison repeats a check under each of its control IDs, so
+# an unbounded list would make its output grow with the square of the file.
+_MAX_CONTROL_IDS = 16
 # A tool version as ScubaGear, Maester and Monkey365 write it: dotted numbers, an optional leading "v" and an
 # optional short pre-release or build suffix. Nothing else (no space, colon or newline) can ride in a version.
 _VERSION = re.compile(r"^v?[0-9]+(?:\.[0-9]+){0,3}(?:[-+][0-9A-Za-z]+(?:[.-][0-9A-Za-z]+){0,5})?$")
@@ -132,6 +136,48 @@ def _pairs(pairs: list[tuple[str, Any]]) -> dict:
 
 def _invalid_constant(value: str) -> None:
     raise ValueError(f"invalid JSON constant: {value}")
+
+
+_EMPTY_ARRAY_MARKER = "__external_assessment_empty_array_5d1c__"
+
+
+def _scubagear_json(raw: bytes) -> Any:
+    """A ScubaResults file as JSON, allowing the two shapes ScubaGear writes inside its embedded export ``Raw``.
+
+    The Exchange and Security Suite exporters both write ``accepted_domains`` directly in ``Raw``, and PowerShell writes
+    an empty array as nothing (``"key": ,``). Neither is read here. A repeated key or an empty value anywhere else,
+    ``Results`` and ``MetaData`` included, is refused: it would leave open what the report says.
+    """
+    from .scubagear_export import _REPAIR, _matches_inside_strings, _Pairs
+
+    def parse(text: str) -> Any:
+        return json.loads(text, object_pairs_hook=_Pairs, parse_constant=_invalid_constant)
+
+    text = raw.decode(json.detect_encoding(raw), "surrogatepass")  # as json.loads reads bytes
+    repaired = False
+    try:
+        payload = parse(text)
+    except json.JSONDecodeError:
+        matches = list(_REPAIR.finditer(text))
+        if not matches or _EMPTY_ARRAY_MARKER in text or _matches_inside_strings(text, matches):
+            raise
+        payload = parse(_REPAIR.sub(lambda match: match[1] + json.dumps(_EMPTY_ARRAY_MARKER), text))
+        repaired = True
+    stack = [(payload, False, False)]  # value, whether it sits inside Raw, whether it is Raw itself
+    while stack:
+        node, in_raw, is_raw = stack.pop()
+        if isinstance(node, _Pairs):
+            for key, value in node.items():
+                values = node.duplicates.get(key, [value])
+                if len(values) > 1 and not (is_raw and key == "accepted_domains"):
+                    raise ValueError(f"duplicate JSON key: {key_label(key)}")
+                raw_export = node is payload and key == "Raw" and isinstance(value, dict)
+                stack.extend((item, in_raw or raw_export, raw_export) for item in values)
+        elif isinstance(node, list):
+            stack.extend((item, in_raw, False) for item in node)
+        elif repaired and not in_raw and node == _EMPTY_ARRAY_MARKER:
+            raise ValueError("input must be a valid JSON assessment")
+    return payload
 
 
 def _status(value: Any, mapping: dict[str, str]) -> str:
@@ -320,6 +366,8 @@ def validate_assessment(payload: Any, *, strict: bool = False) -> dict:
         if (not isinstance(check["status"], str) or check["status"] not in STATUSES
                 or not isinstance(check["severity"], str) or check["severity"] not in SEVERITIES):
             raise ValueError("invalid canonical check status or severity")
+        if len(_list(check["control_ids"], "control_ids")) > _MAX_CONTROL_IDS:
+            raise ValueError(f"a check must not hold more than {_MAX_CONTROL_IDS} control_ids")
         for key in ("control_ids", "resource_ids"):
             for value in _list(check[key], key):
                 _text(value, key)
@@ -352,7 +400,8 @@ def import_assessment(source: str, input_path: str | Path, tenant_id: str | None
         # json.loads recognizes PowerShell UTF-8/UTF-16 BOMs as well as UTF-8. A JSON \ud800 escape decodes to a lone
         # surrogate: the parsers read the payload as written, a malformed ID is refused (``_join_id``), titles are
         # made visible (``_display``) and a pointer that would need one is refused (``_pointer``).
-        payload = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid_constant)
+        payload = (_scubagear_json(raw) if source == "scubagear" else
+                   json.loads(raw, object_pairs_hook=_pairs, parse_constant=_invalid_constant))
     except (UnicodeError, json.JSONDecodeError, RecursionError):
         invalid = True
     if invalid:

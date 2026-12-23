@@ -53,7 +53,8 @@ def test_mcp_summary_of_a_large_run_fits_a_client_output_cap_and_points_at_the_o
     assert "report_pack" not in summary
     omitted = summary["omitted_sections"]["report_pack"]
     assert omitted["path"].endswith("reports/report-pack.json")
-    assert omitted["read_with"] == "auditex_report_analyze"
+    assert "read_with" not in omitted  # no tool returns the whole report pack
+    assert omitted["artifact"] == "reports/report-pack.json"
     assert summary["manifest"]["tenant_name"]
     assert summary["summary_truncated"] is True
 

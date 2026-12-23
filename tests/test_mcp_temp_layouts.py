@@ -99,12 +99,8 @@ def test_demo_index_in_common_tmp_layouts(
 def test_demo_summary_lists_its_tenant_text_paths(demo_run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import mcp_client_view as client
 
+    from auditex.mcp_text import TENANT_TEXT_PATHS
+
     monkeypatch.setenv("AUDITEX_MCP_ROOT", str(demo_run.parent))
     result = client.payload(client.call(client.server(), "auditex_summarize_run", {"run_dir": "ci-demo"}))
-    assert result["tenant_text_paths"] == [
-        "/action_plan/*/id",
-        "/action_plan/*/title",
-        "/metadata/risk/top_open_findings/**",
-        "/breach_sweep/signals/*/finding_ids/*",
-        "/breach_sweep/signals/*/supporting_finding_ids/*",
-    ]
+    assert result["tenant_text_paths"] == list(TENANT_TEXT_PATHS["auditex_summarize_run"])
