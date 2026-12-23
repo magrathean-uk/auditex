@@ -582,6 +582,7 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 
 - The MCP server keeps answering while an audit or probe runs. Cancelling the request, or closing the connection,
   stops the command. A second command is refused until the first has finished.
+- A stopped MCP server ends at once. A stop signal that arrived at the wrong moment left it waiting for five seconds.
 - The result of an MCP audit tool carries the run's own status and its partial-run notice, and a long log keeps its
   last lines.
 - `auditex_summarize_run` gives the summary of an ordinary run in one response instead of about eleven pages, and

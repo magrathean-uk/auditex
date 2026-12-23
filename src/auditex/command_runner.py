@@ -261,13 +261,15 @@ def install_signal_stop(signal_names: tuple[str, ...] = ("SIGTERM", "SIGHUP")) -
         first.append(signum)
         stop_running_commands()
         stopped.set()
-        # To the main thread by name: a signal sent to the process can land on this thread and leave the main one asleep.
-        if hasattr(signal, "pthread_kill"):
-            signal.pthread_kill(threading.main_thread().ident or 0, signum)
-        else:
-            os.kill(os.getpid(), signum)
-        # The main thread ends the process from the handler; if it cannot run the handler, end it here.
-        threading.Event().wait(_SIGNAL_EXIT_GRACE_SECONDS)
+        # The main thread ends the process from the handler. A signal that reaches it just before it goes to sleep does
+        # not wake it, so the signal is sent again; if the handler cannot run at all, the process is ended here.
+        for _ in range(_SIGNAL_EXIT_GRACE_SECONDS * 10):
+            # To the main thread by name: sent to the process, it can land on this thread and leave the main one asleep.
+            if hasattr(signal, "pthread_kill"):
+                signal.pthread_kill(threading.main_thread().ident or 0, signum)
+            else:
+                os.kill(os.getpid(), signum)
+            threading.Event().wait(0.1)
         os._exit(128 + signum)
 
     threading.Thread(target=stop_on_signal, name="auditex-signal-stop", daemon=True).start()
