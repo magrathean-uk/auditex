@@ -87,6 +87,8 @@ def test_every_shipped_m365_command_is_a_read(command: str) -> None:
         "Get-Mailbox | ForEach ('Delete')",
         "Get-Mailbox |\n foreach ('Delete')",
         "foreach Delete; Get-Mailbox",
+        "foreach ($u in Remove-Mailbox alice) { Get-Mailbox }",
+        "foreach (\n$u IN\nRemove-Mailbox alice) { Get-Mailbox }",
         "Get-Mailbox; if Delete",
         "Invoke-Expression 'Remove-Mailbox alice'",
         "iex 'Remove-Mailbox alice'",
@@ -463,6 +465,7 @@ def test_ordinary_member_access_and_string_helpers_are_still_allowed() -> None:
 def test_loops_and_conditions_are_still_allowed() -> None:
     script = "foreach ($d in (Get-AcceptedDomain)) { if ($d.Default) { $d.Name } else { $null } }"
     assert check_command("powershell_graph", script) == ("Get-AcceptedDomain",)
+    assert check_command("powershell_graph", "foreach ($d in Get-AcceptedDomain) { $d.Name }") == ("Get-AcceptedDomain",)
 
 
 def test_m365_adapter_refuses_a_stray_word_before_execution(monkeypatch) -> None:

@@ -312,7 +312,8 @@ def finalize_bundle_contract(
     for relative in ("index/evidence.sqlite", "ai_context.json", "validation.json", BUNDLE_HASHES_PATH):
         writer.record_artifact(writer.run_dir / relative)
 
-    # Items of a collector that was interrupted and not run again are no evidence of this run.
+    # Items of a collector that was interrupted and not run again are no evidence of this run. Those of one that ran and
+    # could not use them stay for the next resume (``AuditWriter.keep_collector_progress``).
     clear_progress = getattr(writer, "clear_collector_progress", None)
     if clear_progress is not None:
         clear_progress()

@@ -130,6 +130,8 @@ class CollectorProgress:
         self._writer = writer
         self._collector = collector
         self._stored: dict[str, dict[str, Any]] = writer.load_collector_progress(collector)
+        # The stored items that this session neither took over nor read again.
+        self.unused = set(self._stored)
         self.kept_count = 0
         self.kept_since: str | None = None
 
@@ -141,11 +143,13 @@ class CollectorProgress:
         row = self._stored.get(key)
         if row is None or row.get("basis") != self._digest(basis):
             return None
+        self.unused.discard(key)
         self.kept_count += 1
         self.kept_since = min(self.kept_since or row["ts_utc"], row["ts_utc"])
         return row["result"]
 
     def save(self, key: str, basis: Any, result: dict[str, Any]) -> None:
+        self.unused.discard(key)
         self._writer.append_collector_progress(self._collector, key, self._digest(basis), result)
 
 
@@ -194,6 +198,9 @@ class AuditWriterCollectorAdapter:
 
     def clear_progress(self, collector_name: str) -> None:
         self.writer.clear_collector_progress(collector_name)
+
+    def keep_progress(self, collector_name: str) -> None:
+        self.writer.keep_collector_progress(collector_name)
 
     def hooks(self) -> CollectorRunHooks:
         return CollectorRunHooks(
@@ -338,11 +345,17 @@ class CollectorRunner:
                 "Items an interrupted session had finished were not read again",
                 {"collector": collector_name, "item_count": progress.kept_count, "read_since": progress.kept_since},
             )
+        if progress is not None and progress.kept_since:
+            # In the first checkpoint already: a session stopped right after it must not make kept items look new.
+            row["collected_at"] = progress.kept_since
         if options.write_checkpoint:
             self._write_checkpoint(collector_name, row)
         if progress is not None:
-            # The raw file holds every item now.
-            self.writer.clear_progress(collector_name)
+            if progress.unused and result.status != "ok":
+                # The user list, say, could not be read, so stored mailboxes were never asked for: the next resume needs them.
+                self.writer.keep_progress(collector_name)
+            else:
+                self.writer.clear_progress(collector_name)  # the raw file holds every item now
         return CollectorRunOutput(
             result=result, result_row=row, coverage_rows=coverage_rows,
             kept_since=progress.kept_since if progress is not None else None,

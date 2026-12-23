@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from .api_inventory import _access_mode
 from .bundle_integrity import evidence_index_is_hashed
 from .collection_gaps import list_truncations, section_gap_records
 from .evidence_db import (
@@ -839,7 +840,9 @@ def _validate_api_inventory(run_dir: Path, manifest: Mapping[str, Any], issues: 
             issues.append(_issue("invalid_api_inventory_shape", path=str(relative), details={"observed_call_index": index}))
             continue
         method = str(call.get("method") or "").upper()
-        if str(manifest.get("plane") or "inventory") != "response" and method in {"POST", "PUT", "PATCH", "DELETE"}:
+        # Judged again here: the file's own ``access_mode`` is not proof that a POST only reads.
+        writes = _access_mode(method, collector=str(call.get("collector") or ""), endpoint=str(call.get("endpoint") or "")) == "write"
+        if str(manifest.get("plane") or "inventory") != "response" and writes:
             issues.append(
                 _issue(
                     "invalid_api_inventory_safety",

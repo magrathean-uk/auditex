@@ -265,6 +265,23 @@ def test_coverage_holds_the_measured_time_of_each_exchange_read(monkeypatch) -> 
     assert all((row["duration_ms"] == 0.0) == (name in IPPS_OPERATIONS) for name, row in rows.items())
 
 
+@pytest.mark.parametrize("name", ["acceptedDomains", "antiPhishPolicies"])
+def test_a_list_that_exchange_cut_is_not_read_as_the_whole_list(monkeypatch, name) -> None:  # noqa: ANN001
+    warning = "WARNING: There are more results available than are currently displayed. To view them, increase the value for the ResultSize parameter."
+    _capture_run(monkeypatch, stdout='[{"Name": "x"}]', stderr=warning)
+    events: list[tuple] = []
+    result = PowerShellGraphAdapter().run(dict(ExchangePolicyCollector.command_collectors)[name],
+                                          session=EXCHANGE_SESSION, log_event=lambda *event: events.append(event))
+    assert (result["error"], result["error_class"]) == ("command_output_cut", "incomplete_evidence")
+    assert "value" not in result and events[-1][2]["status"] == "failed"
+
+
+def test_a_read_that_sets_its_number_of_rows_judges_the_count_itself(monkeypatch) -> None:  # noqa: ANN001
+    _capture_run(monkeypatch, stdout='[{"Name": "x"}]', stderr="WARNING: There are more results available")
+    command = dict(ExchangePolicyCollector.command_collectors)["mailboxForwarding"]
+    assert PowerShellGraphAdapter().run(command, session=EXCHANGE_SESSION)["value"] == [{"Name": "x"}]
+
+
 def test_warnings_leave_stdout_before_the_json_is_read(monkeypatch) -> None:  # noqa: ANN001
     """A pwsh child writes its warning stream to stdout; the script sends it to stderr around the whole pipeline."""
     calls = _capture_run(monkeypatch, stdout="[]")

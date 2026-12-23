@@ -573,6 +573,51 @@ def test_an_interrupted_mailbox_sweep_is_continued_after_its_last_finished_mailb
     assert not kept.exists()
 
 
+@pytest.mark.parametrize("path", ["/users", "/domains"])
+def test_a_sweep_that_cannot_start_keeps_the_stored_mailboxes_for_the_next_resume(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+) -> None:
+    with pytest.raises(KeyboardInterrupt):
+        _sweep(monkeypatch, tmp_path, _Mailboxes(stop_at="u4"))
+    run_dir = _run_dir(tmp_path)
+    graph = _Mailboxes()
+    answer = graph.get_all
+
+    def refused(asked: str, **options: Any) -> list[dict[str, Any]]:
+        if asked == path:
+            raise GraphError("unavailable", status=503)
+        return answer(asked, **options)
+
+    graph.get_all = refused  # type: ignore[method-assign]
+    assert _sweep(monkeypatch, tmp_path, graph, "--resume-from", str(run_dir)) == 1
+
+    graph = _Mailboxes()
+    assert _sweep(monkeypatch, tmp_path, graph, "--resume-from", str(run_dir)) == 0
+    assert graph.read == ["u2", "u4"]
+    assert not list((run_dir / "checkpoints").glob("*-progress.jsonl"))
+
+
+def test_the_first_checkpoint_of_a_resumed_sweep_already_names_the_age_of_its_mailboxes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from azure_tenant_audit.output import AuditWriter
+
+    with pytest.raises(KeyboardInterrupt):
+        _sweep(monkeypatch, tmp_path, _Mailboxes(stop_at="u4"))
+    run_dir = _run_dir(tmp_path)
+    kept = run_dir / "checkpoints" / "mailbox_forwarding-progress.jsonl"
+    oldest = min(json.loads(line)["ts_utc"] for line in kept.read_text(encoding="utf-8").splitlines() if line)
+
+    def stopped(*_: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(AuditWriter, "discard_unreferenced_chunks", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        _sweep(monkeypatch, tmp_path, _Mailboxes(), "--resume-from", str(run_dir))
+    state = load(run_dir / "checkpoints" / "checkpoint-state.json")["collectors"]["mailbox_forwarding"]
+    assert state["collected_at"] == oldest
+
+
 def test_a_kept_mailbox_is_read_again_when_what_it_was_judged_with_changed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

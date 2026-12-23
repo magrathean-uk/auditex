@@ -4,7 +4,7 @@ from typing import Any
 
 from ..data_minimisation import minimise_security_alerts, minimising_chunk_writer
 from ..graph import GraphClient
-from .base import Collector, CollectorResult, run_graph_endpoints
+from .base import INCIDENTS_PAGE_SIZE, Collector, CollectorResult, run_graph_endpoints
 
 
 class DefenderCollector(Collector):
@@ -40,8 +40,7 @@ class DefenderCollector(Collector):
             },
             "defenderIncidents": {
                 "endpoint": "/security/incidents",
-                # Graph documents no largest page for incidents: a small one cannot be refused.
-                "max_top": 50,
+                "max_top": INCIDENTS_PAGE_SIZE,
                 "params": query_params,
             },
             # Reference lists: paged to the last row through the shared paging path (secureScoreControlProfiles

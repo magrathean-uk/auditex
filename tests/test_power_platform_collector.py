@@ -197,6 +197,27 @@ def test_coverage_names_the_method_and_the_inventory_counts_the_post_as_a_read()
     assert build_api_call_inventory(coverage_rows=[other], **arguments)["safety"]["read_only"] is False
 
 
+def test_a_run_that_read_the_tenant_settings_still_meets_the_contract(tmp_path):
+    from azure_tenant_audit.api_inventory import build_api_call_inventory
+    from azure_tenant_audit.contracts import _validate_api_inventory
+
+    inventory = build_api_call_inventory(
+        coverage_rows=_run(_FakeBapClient()).coverage, platform="m365", selected_collectors=["power_platform"],
+        capability_rows=[], data_handling={})
+
+    def refused_calls():
+        issues = []
+        (tmp_path / "api-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+        _validate_api_inventory(tmp_path, {"api_inventory_path": "api-inventory.json"}, issues)
+        return [issue["details"]["observed_call_index"] for issue in issues if issue["code"] == "invalid_api_inventory_safety"]
+
+    assert refused_calls() == []
+    # The file's own word for a call is not believed: a POST anywhere else is a write.
+    settings = next(i for i, call in enumerate(inventory["observed_calls"]) if call["name"] == "tenantSettings")
+    inventory["observed_calls"][settings]["endpoint"] = "/providers/Microsoft.BusinessAppPlatform/other"
+    assert refused_calls() == [settings]
+
+
 @pytest.mark.parametrize("constraint,expected", [
     (None, {"environmentType": "AllEnvironments", "environments": []}),
     ({"parameters": {"filterType": "include", "environments": [{"name": "env", "id": "drop@example.test"}, {}, "invalid", None]}},

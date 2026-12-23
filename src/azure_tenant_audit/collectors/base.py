@@ -40,6 +40,8 @@ STRICT_MAX_PAGES = 5000
 DEFAULT_PAGE_SIZE = 100
 # For lists of ``/users``, which returns at most 999 rows in one page, and 500 with ``signInActivity``.
 USER_PAGE_SIZE = 500
+# Graph documents no largest page for ``/security/incidents``: a small one cannot be refused.
+INCIDENTS_PAGE_SIZE = 50
 
 
 def _validated_collection(client: GraphClient, endpoint: str, params: dict[str, Any]) -> list[dict[str, Any]]:

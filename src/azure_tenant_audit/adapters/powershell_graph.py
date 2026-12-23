@@ -477,6 +477,10 @@ class PowerShellGraphAdapter(Adapter):
                     "stderr": redact_output(stderr),
                 }
 
+            if _cut_by_the_service(script, stderr):
+                completed(INCOMPLETE_LIST)
+                return {"error": "command_output_cut", "error_class": INCOMPLETE_LIST, "command": safe_command}
+
             completed(None)
             response = self._normalize_payload(parsed)
             response["command"] = safe_command
@@ -603,6 +607,9 @@ class PowerShellGraphAdapter(Adapter):
                 except (ValueError, RecursionError):
                     completed("command_parse_error")
                     return failure("command_output_parse_error", "command_parse_error", numbers)
+            if _cut_by_the_service(script, stderr):
+                completed(INCOMPLETE_LIST)
+                return failure("command_output_cut", INCOMPLETE_LIST, numbers)
             del stdout, combined, stderr
             from ..collectors.anti_phish_admission import (
                 ADMITTED,
@@ -666,6 +673,17 @@ def _json_success(returncode: int | None, stdout: str | None) -> bool:
     except (ValueError, RecursionError):
         return False
     return True
+
+
+# Exchange answers a read that asks for no number of rows with its first page and only a warning that there is more. The
+# rows of such an answer are not the whole list, so the read fails. A read that sets a number judges its own count.
+INCOMPLETE_LIST = "incomplete_evidence"
+_MORE_ROWS = re.compile(r"more results available|\bresultsize\b", re.IGNORECASE)
+_ROW_NUMBER = re.compile(r"-(?:resultsize|pagesize)\b", re.IGNORECASE)
+
+
+def _cut_by_the_service(script: str, stderr: str) -> bool:
+    return _MORE_ROWS.search(stderr) is not None and _ROW_NUMBER.search(script) is None
 
 
 # Reads whose rows the collector minimises after the adapter returns them (DLP locations and notified users, Defender

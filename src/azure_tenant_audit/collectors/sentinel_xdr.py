@@ -5,7 +5,7 @@ from typing import Any
 
 from ..data_minimisation import minimise_security_alerts, minimising_chunk_writer
 from ._capability_gated import build_collector_result, run_capability_gated_endpoints
-from .base import Collector, context_limit, run_graph_endpoints
+from .base import INCIDENTS_PAGE_SIZE, Collector, context_limit, run_graph_endpoints
 
 INCIDENTS_ENDPOINT = "/security/incidents"
 ALERTS_ENDPOINT = "/security/alerts_v2"
@@ -45,7 +45,7 @@ class SentinelXdrCollector(Collector):
                 self.name,
                 client,
                 {
-                    "xdrIncidents": {"endpoint": INCIDENTS_ENDPOINT, "params": query_params},
+                    "xdrIncidents": {"endpoint": INCIDENTS_ENDPOINT, "params": query_params, "max_top": INCIDENTS_PAGE_SIZE},
                     "xdrAlerts": {"endpoint": ALERTS_ENDPOINT, "params": query_params},
                 },
                 top=context_limit(context),

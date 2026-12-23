@@ -504,6 +504,13 @@ def _language_word_in_place(tokens: list[_Token], index: int) -> bool:
     return text(-1) != "|" and text(1) == _LANGUAGE_WORD_FOLLOWERS[tokens[index].text.lower()]
 
 
+def _after_foreach_in(tokens: list[_Token], index: int) -> bool:
+    """Whether ``tokens[index]`` follows ``foreach ($name in``, where PowerShell runs a command as it does after a pipe."""
+    before = [token for token in tokens[:index] if token.text != "\n"][-4:]
+    return (len(before) == 4 and before[3].text.lower() == "in" and before[2].kind == "var" and before[1].text == "("
+            and before[0].text.lower() == "foreach")
+
+
 def _command_words(script: str, adapter: str, extra: frozenset[str]) -> list[str]:
     """Words at a command position; raises CommandRefused for the first one that is not a read."""
     tokens = _tokenize(script, adapter)
@@ -537,7 +544,8 @@ def _command_words(script: str, adapter: str, extra: frozenset[str]) -> list[str
         if token.text.endswith("."):
             # PowerShell allows white space after the dot, so the member named next would be judged as a plain word.
             raise CommandRefused("a member name must follow its dot directly", adapter=adapter)
-        at_command = previous is None or (previous.kind == "op" and previous.text in _SEPARATORS)
+        at_command = (previous is None or (previous.kind == "op" and previous.text in _SEPARATORS)
+                      or _after_foreach_in(tokens, index))
         if not at_command:
             if current.startswith(_GRAPH_PREFIX) and _graph_property_parameter(token.text):
                 names, unresolved = _graph_property_values(tokens, index)

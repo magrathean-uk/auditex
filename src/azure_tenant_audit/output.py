@@ -441,6 +441,7 @@ class AuditWriter:
                 tenant_name = recorded_tenant
             self._remove_post_finalization_outputs()
         self._checkpoint_state: dict[str, dict[str, Any]] = self._load_checkpoint_state()
+        self._progress_kept: set[str] = set()
         self._progress_started = [
             min(row["ts_utc"] for row in rows.values()) for path in self._progress_paths()
             if (rows := self.load_collector_progress(path.name.removesuffix(_PROGRESS_SUFFIX)))
@@ -980,12 +981,17 @@ class AuditWriter:
             # The line break comes first, so that a line an earlier session did not finish never swallows this one.
             handle.write("\n" + json.dumps(row, default=str))
 
+    def keep_collector_progress(self, collector: str) -> None:
+        """Leave the stored items of ``collector`` in the finished run: it ended partial without using them all."""
+        self._progress_kept.add(collector)
+
     def clear_collector_progress(self, collector: str = "*") -> None:
-        """Remove the stored items of ``collector``, or of every collector: a finished run never holds them."""
+        """Remove the stored items of ``collector``, or of every collector except those to keep."""
         from .guarded_io import remove_guarded_output
 
         for path in self._progress_paths(collector):
-            remove_guarded_output(path)
+            if collector != "*" or path.name.removesuffix(_PROGRESS_SUFFIX) not in self._progress_kept:
+                remove_guarded_output(path)
 
     def write_export_checkpoint(
         self,

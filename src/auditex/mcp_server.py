@@ -567,6 +567,16 @@ def _cap_summary(result: dict[str, Any], budget: int = SUMMARY_RESPONSE_BUDGET_B
     return _cap_kept_sections(capped, omitted, budget)
 
 
+# What the audit says it cannot vouch for is read before anything else, so it stays when the evidence gates are dropped.
+_READINESS_VERDICT = ("trust_level", "statement", "cannot_trust")
+_READINESS_VERDICT_BYTES = 2_000
+
+
+def _readiness_verdict(value: Any) -> dict[str, Any]:
+    verdict = {name: value[name] for name in _READINESS_VERDICT if name in value} if isinstance(value, dict) else {}
+    return verdict if _json_size(verdict) <= _READINESS_VERDICT_BYTES else {}
+
+
 def _drop_whole_sections(capped: dict[str, Any], omitted: dict[str, Any], fits: Callable[[], bool]) -> bool:
     """Drop the droppable sections from ``capped``, largest first, until ``fits``; whether it does in the end."""
     sizes = sorted(
@@ -585,6 +595,9 @@ def _drop_whole_sections(capped: dict[str, Any], omitted: dict[str, Any], fits: 
         else:
             value = capped.pop(key)
             entry = {"bytes": size}
+            if key == "live_readiness" and (verdict := _readiness_verdict(value)):
+                capped[key] = verdict
+                entry["fields_kept"] = list(verdict)
             reader = _SUMMARY_DROPPABLE_SECTIONS[key]
             if reader is not None:
                 entry["read_with"] = reader
