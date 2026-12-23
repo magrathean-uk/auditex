@@ -3234,5 +3234,6 @@ serviceprincipalsigninactivities servicerestored servicesource smtpmsa throttleh
 updateringmodenotreturned updateringonlynotifies waiverexpireson xdralerts xdrincidents
 auditexcommandscope improved unreadableartifacts worsened
 fieldskept
+primarysmtpaddress
     """.split()
 )

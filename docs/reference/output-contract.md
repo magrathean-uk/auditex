@@ -742,6 +742,20 @@ Auditex treats completed run directories as product contracts, not incidental im
   `collectors_with_unchecked_permissions`.
 - `handoff.json`: counts gains `observed_sharepoint_admin_rest_requests`. `reviewer_summary.known_limits` now also
   holds the limitations found at handoff time when the report pack lists limits of its own.
+- SARIF result property and OSCAL observation property `auditex.evidence_total`: the number of evidence references,
+  only when there are more than ten.
+- `verify-pack`: `stale_accepted_risk` is also raised for an accepted risk whose `expires_on` has passed since the
+  pack was written; `stale_count` and `findings` include it. The result of the same pack can therefore change with
+  time.
+- `auditex report customer-pack` and the MCP pack tool refuse a run whose `bundle-hashes.json` would have to be masked
+  (exit status 2). Such a pack was written before and could not be verified.
+- `configs/report-sections.json` is no longer shipped; nothing read it.
+- Raw `security.directoryAudits` rows lose the old and new values of properties that no rule reads, and
+  `additionalDetails`. The property names stay.
+- Shareable output: `ip_address`, `ipAddress`, `serial_number` and `serialNumber` hold a pseudonym, and the name
+  fields of owners, members, principals and targets of type user hold one as well.
+- `auditex` with an unknown first word exits with status 2 and prints `auditex: unknown command; run auditex --help
+  for the list`.
 
 #### Notifications
 
@@ -977,6 +991,12 @@ Auditex treats completed run directories as product contracts, not incidental im
 - Exit status 2 of `auditex guided-run` when the audit was saved but the requested report could not be written.
 - Exit status 2 for an explicit `--permission-hints` file that is not valid JSON, cannot be read, has no
   `collector_permissions` object or holds an entry that is not an object.
+- `verify-pack` result: new field `notices` (list of text), also from the MCP tool.
+- `data-handling.json`: new field `provider_assertions.basis` (`declared`). `write_capable_scopes` can hold
+  `Sites.FullControl.All (SharePoint)` and `Management application (Power Platform)`, and `scope_risk` then reads
+  `write_capable_scope_present`.
+- `data-handling.json`: a run whose token holds `Group.Read.All` and no write-capable scope reads
+  `content_capable_scope_present` instead of `read_only_scopes`.
 
 #### SCuBA parity checks
 
