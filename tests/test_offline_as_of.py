@@ -95,6 +95,12 @@ LIFECYCLE_PAIRS = {
 }
 
 
+def test_a_microsoft_replay_records_the_date_it_was_judged_as_of(tmp_path) -> None:
+    for as_of, recorded in ((_utc(2025, 10, 1), "2025-10-01T12:00:00Z"), (None, None)):
+        run = _run("endpoint-posture", tmp_path / str(recorded), as_of)
+        assert json.loads((run / "run-manifest.json").read_text(encoding="utf-8")).get("as_of") == recorded
+
+
 @pytest.mark.parametrize("kind", sorted(LIFECYCLE_PAIRS))
 def test_same_as_of_gives_equal_digests_either_side_of_a_lifecycle_date(kind, tmp_path) -> None:
     before, after = LIFECYCLE_PAIRS[kind]

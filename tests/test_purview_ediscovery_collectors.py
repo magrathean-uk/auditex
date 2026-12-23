@@ -705,7 +705,7 @@ def test_resume_drops_historical_chunks_when_case_searches_are_withheld(tmp_path
     from azure_tenant_audit.graph import GRAPH_ROOT, GraphClient
     from azure_tenant_audit.output import AuditWriter
 
-    writer = AuditWriter(tmp_path, "acme", "resume")
+    writer = AuditWriter(tmp_path, "acme", "resume", tenant_id="constructed-tenant")
     run_dir = writer.run_dir
     cases = "/security/cases/ediscoveryCases"
     search_url = f"{GRAPH_ROOT}{cases}/c1/searches"

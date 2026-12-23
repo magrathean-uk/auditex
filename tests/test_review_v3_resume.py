@@ -7,6 +7,8 @@ time window behind, so it could report on half a bundle. These tests resume real
 from __future__ import annotations
 
 import json
+import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,8 @@ from scripted_collectors import (
 )
 
 from auditex.gate import gate_findings
+from azure_tenant_audit.guarded_io import UnsafeRunFileError
+from azure_tenant_audit.output import AuditWriter
 
 ADMIN_COLLECTORS = ("identity", "identity_governance", "auth_methods", "licensing")
 
@@ -219,3 +223,162 @@ def test_a_resume_re_probes_a_collector_the_preflight_skipped(monkeypatch: pytes
     ledger = {row["collector"]: row["coverage_status"] for row in load(run_dir / "normalized" / "coverage_ledger.json")["records"]}
     assert ledger["auth_methods"].startswith("complete")
     assert not (run_dir / "blockers" / "blockers.json").exists()
+
+
+# ---- what a resumed run may say about evidence of an earlier session ------------------------------------------------
+
+_SECURITY = {"signIns": {"value": [{"id": "s1"}]}, "directoryAudits": {"value": []}}
+_LICENCES = {"subscribedSkus": {"value": [{"skuId": "s"}]}}
+
+
+def _state(run_dir: Path) -> tuple[Path, dict[str, Any]]:
+    path = run_dir / "checkpoints" / "checkpoint-state.json"
+    return path, json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("manifest_left", [True, False], ids=["finalised run", "interrupted run"])
+def test_a_resumed_run_keeps_the_date_its_evidence_was_read_on(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, manifest_left: bool
+) -> None:
+    registry = {"identity": Scripted("identity", ok_step("identity", {"users": {"value": []}})),
+                "licensing": Scripted("licensing", ok_step("licensing", _LICENCES))}
+    assert run_scripted(monkeypatch, tmp_path, registry, "identity", run_name="resume") == 0
+    run_dir = _run_dir(tmp_path)
+    path, state = _state(run_dir)
+    state["collectors"]["identity"]["ts_utc"] = "2026-03-01T09:00:00Z"
+    path.write_text(json.dumps(state), encoding="utf-8")
+    manifest_path = run_dir / "run-manifest.json"
+    if manifest_left:
+        manifest_path.write_text(json.dumps({**load(manifest_path), "created_utc": "2026-03-01T08:59:00Z"}), encoding="utf-8")
+    else:
+        # What finalisation writes last: an interrupted session has neither.
+        manifest_path.unlink()
+        shutil.rmtree(run_dir / "operator-inputs")
+
+    assert run_scripted(monkeypatch, tmp_path, registry, "licensing", "--resume-from", str(run_dir), run_name="resume") == 0
+
+    manifest = load(manifest_path)
+    assert manifest["created_utc"] == ("2026-03-01T08:59:00Z" if manifest_left else "2026-03-01T09:00:00Z")
+    assert manifest["resumed_utc"] > manifest["created_utc"]
+    rows = {row["name"]: row for row in load(run_dir / "summary.json")["collectors"]}
+    assert rows["identity"]["collected_at"] == "2026-03-01T09:00:00Z" and "2026-03-01" in rows["identity"]["message"]
+    assert "collected_at" not in rows["licensing"]
+
+
+def test_evidence_references_of_a_resumed_run_say_when_each_collector_was_read(tmp_path: Path) -> None:
+    from azure_tenant_audit.evidence_refs import seal_findings
+
+    (tmp_path / "raw").mkdir()
+    findings = []
+    for name in ("identity", "licensing"):
+        (tmp_path / "raw" / f"{name}.json").write_text('{"rows": {"value": []}}', encoding="utf-8")
+        findings.append({"id": name, "collector": name, "evidence_refs": [
+            {"artifact_path": f"raw/{name}.json", "artifact_kind": "raw_json", "collector": name}]})
+
+    sealed = seal_findings(tmp_path, findings, created_utc="2026-03-01T08:59:00Z", collected_at={"licensing": "2026-05-01T09:00:00Z"})
+
+    assert [item["evidence_refs"][0]["collected_at"] for item in sealed] == ["2026-03-01T08:59:00Z", "2026-05-01T09:00:00Z"]
+
+
+@pytest.mark.parametrize("old_folder", [False, True], ids=["tenant in the checkpoint", "tenant only in the audit log"])
+def test_a_run_is_not_resumed_with_another_tenant(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, old_folder: bool) -> None:
+    registry = {"security": Scripted("security", ok_step("security", _SECURITY)), "defender": Scripted("defender", KeyboardInterrupt())}
+    with pytest.raises(KeyboardInterrupt):
+        run_scripted(monkeypatch, tmp_path, registry, "security,defender", run_name="resume")
+    run_dir = _run_dir(tmp_path)
+    path, state = _state(run_dir)
+    assert state["tenant_id"] == "t-123" and not (run_dir / "run-manifest.json").exists()
+    if old_folder:
+        del state["tenant_id"]
+        path.write_text(json.dumps(state), encoding="utf-8")
+
+    with pytest.raises(UnsafeRunFileError, match="another --tenant-id"):
+        run_scripted(monkeypatch, tmp_path, registry, "security", "--resume-from", str(run_dir), "--tenant-id", "t-999", run_name="resume")
+    assert registry["security"].calls == 1
+    assert run_scripted(monkeypatch, tmp_path, registry, "security", "--resume-from", str(run_dir), "--tenant-id", "T-123", run_name="resume") == 0
+
+
+def test_a_folder_that_names_no_tenant_is_not_resumed(tmp_path: Path) -> None:
+    first = AuditWriter(tmp_path, "acme", run_name="resume")
+    first.write_checkpoint("identity", {"status": "ok"})
+
+    with pytest.raises(UnsafeRunFileError, match="does not record which tenant"):
+        AuditWriter(tmp_path, "acme", run_dir=first.run_dir, tenant_id="t-123")
+
+
+@pytest.mark.parametrize("case", ["not selected", "blocked by the preflight"])
+def test_a_collector_whose_earlier_result_does_not_stand_leaves_no_complete_surface(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
+) -> None:
+    steps = [ok_step("security", _SECURITY), failed_step("security", "signIns", error_class="insufficient_permissions")]
+    registry = {"security": Scripted("security", *steps, windowed=True), "licensing": Scripted("licensing", ok_step("licensing", _LICENCES))}
+    assert run_scripted(monkeypatch, tmp_path, registry, "security,licensing", run_name="resume") == 0
+    run_dir = _run_dir(tmp_path)
+    selection = ["licensing"] if case == "not selected" else ["security,licensing", "--probe-first"]
+
+    assert run_scripted(monkeypatch, tmp_path, registry, *selection, "--since", "2026-10-01T00:00:00Z",
+                        "--resume-from", str(run_dir), run_name="resume") == 1
+
+    manifest = load(run_dir / "run-manifest.json")
+    assert {row["surface"]: row["status"] for row in manifest["surface_coverage"]}["security"] == "blocked"
+    assert [gap["collectors"] for gap in manifest["coverage_gaps"]] == [["security"]]
+    assert [row["name"] for row in load(run_dir / "summary.json")["collectors"]].count("security") == 1
+    assert "security" not in {row["collector"] for row in load(run_dir / "coverage.json")}
+
+
+def test_a_collector_read_again_leaves_no_page_of_the_earlier_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class Paged:
+        name = "identity"
+        pages = 3
+
+        def run(self, context: dict[str, Any]) -> Any:
+            files = [context["chunk_writer"]("identity", "users", page, [{"id": f"u{page}"}], {"page": page})
+                     for page in range(1, self.pages + 1)]
+            step = ("partial" if self.pages > 1 else "ok", [ok_row("identity", "users")], {"users": {"chunk_files": files}})
+            return Scripted("identity", step).run(context)
+
+    collector = Paged()
+    run_scripted(monkeypatch, tmp_path, {"identity": collector}, "identity", run_name="resume")
+    run_dir = _run_dir(tmp_path)
+    assert len(list((run_dir / "chunks" / "identity").glob("*.jsonl"))) == 3
+    collector.pages = 1
+
+    assert run_scripted(monkeypatch, tmp_path, {"identity": collector}, "identity", "--resume-from", str(run_dir), run_name="resume") == 0
+
+    kept = ["chunks/identity/users-00001.jsonl", "chunks/identity/users-00001.meta.json"]
+    assert sorted(str(path.relative_to(run_dir)) for path in (run_dir / "chunks" / "identity").iterdir()) == kept
+    assert sorted(item for item in load(run_dir / "run-manifest.json")["artifacts"] if item.startswith("chunks/identity/")) == kept
+
+
+def test_a_run_folder_is_written_by_one_process_at_a_time(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    writer = AuditWriter(tmp_path, "acme", run_name="resume")
+    script = (
+        "import sys; from pathlib import Path; from azure_tenant_audit.output import AuditWriter\n"
+        "try: AuditWriter(Path(sys.argv[1]).parent, 'acme', run_dir=Path(sys.argv[1]))\n"
+        "except OSError as exc: sys.exit(str(exc))\n"
+    )
+
+    def second() -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-c", script, str(writer.run_dir)], capture_output=True, text=True,
+                              env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}, check=False)
+
+    refused = second()
+    assert refused.returncode == 1 and "in use by another Auditex process" in refused.stderr
+    writer.release_run_lock()
+    assert second().returncode == 0
+
+
+def test_a_preflight_that_blocks_everything_still_reports_its_gaps(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert run_scripted(monkeypatch, tmp_path, {"auth_methods": _blocked_auth_methods()}, "auth_methods", "--probe-first",
+                        run_name="resume") == 1
+
+    run_dir = _run_dir(tmp_path)
+    assert "nothing was read: auth_methods" in caplog.text
+    assert load(run_dir / "validation.json")["valid"] is True
+    assert [item["collector"] for item in load(run_dir / "blockers" / "blockers.json")] == ["auth_methods"]
+    assert [gap["collectors"] for gap in load(run_dir / "run-manifest.json")["coverage_gaps"]] == [["auth_methods"]]

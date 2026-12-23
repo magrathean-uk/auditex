@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from functools import wraps
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 _ORIGINAL_OPEN = os.open
 _CURRENT: ContextVar[GuardContext | None] = ContextVar("auditex_guard_context", default=None)
@@ -114,6 +115,69 @@ _PSEUDONYM_KEY_MESSAGES = {
         "cannot be created there; copy the run to local storage and run auditex report prepare-key."
     ),
 }
+
+
+class RunInUseError(UnsafeRunFileError):
+    """Another process is writing the run folder."""
+
+    def __init__(self) -> None:
+        super().__init__("run", reason="in_use")
+        self.args = ("Refusing run: this run is in use by another Auditex process. Wait until it ends, then try again.",)
+
+    def __reduce__(self):
+        return type(self), ()
+
+
+class RunFolderLock:
+    """One process's exclusive claim on the run folder it writes; released when dropped, or when the process ends."""
+
+    def __init__(self, descriptor: int, *, supported: bool) -> None:
+        self._descriptor: int | None = descriptor
+        self.supported = supported
+
+    @property
+    def held(self) -> bool:
+        return self._descriptor is not None
+
+    def release(self) -> None:
+        descriptor, self._descriptor = self._descriptor, None
+        if descriptor is not None:
+            os.close(descriptor)
+
+    def __del__(self) -> None:
+        self.release()
+
+
+_RUN_LOCKS: WeakValueDictionary[tuple[int, int], RunFolderLock] = WeakValueDictionary()
+
+
+def lock_run_folder(checkpoints_dir: str | Path) -> RunFolderLock:
+    """Claim a run for writing through its ``checkpoints`` folder, or raise ``RunInUseError``.
+
+    The lock is on that folder, not on the run folder, which the creator of the pseudonym key locks. It adds no file to
+    the bundle. Writers of one process share it. On storage without locking the claim is not ``supported``: the run
+    goes on and the caller records that nothing guards it.
+    """
+    import fcntl
+
+    with guard_session() as context:
+        descriptor = context._directory(checkpoints_dir)
+    identity = _identity(os.fstat(descriptor))
+    shared = _RUN_LOCKS.get(identity)
+    if shared is not None and shared.held:
+        os.close(descriptor)
+        return shared
+    supported = True
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno in _LOCK_RETRY:
+            os.close(descriptor)
+            raise RunInUseError() from None
+        supported = False
+    lock = RunFolderLock(descriptor, supported=supported)
+    _RUN_LOCKS[identity] = lock
+    return lock
 
 
 class PseudonymKeyError(UnsafeRunFileError):

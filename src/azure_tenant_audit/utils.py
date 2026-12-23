@@ -18,16 +18,13 @@ def load_env_file(path: Path | None, *, guarded: bool = False) -> None:
         from .guarded_io import UnsafeRunFileError, read_guarded_bytes
         invalid = False
         try:
+            # A named file that is absent is the caller's error to report (FileNotFoundError), never an empty one.
             text = read_guarded_bytes(path, field="env").decode("utf-8")
-        except FileNotFoundError:
-            return
         except UnicodeError:
             invalid = True
         if invalid:
             raise UnsafeRunFileError("env") from None
     else:
-        if not path.exists():
-            return
         text = path.read_text(encoding="utf-8")
     for raw_line in text.splitlines():
         line = raw_line.strip()

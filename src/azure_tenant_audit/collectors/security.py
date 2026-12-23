@@ -10,7 +10,7 @@ from ..breach import (
     sanitise_audit_row,
 )
 from ..breach._build import parse_time
-from ..collection_gaps import REASON_OPERATOR_LIMIT
+from ..collection_gaps import REASON_OPERATOR_LIMIT, TIME_WINDOW_KEY
 from ..graph import GraphClient
 from .base import Collector, CollectorResult, record_truncation, run_graph_endpoints
 
@@ -43,6 +43,16 @@ def _window_days(context: dict[str, Any]) -> int:
 
 def _odata_quote(value: str) -> str:
     return value.replace("'", "''")
+
+
+def mark_time_window(payload: dict[str, Any], since: str | None, until: str | None) -> None:
+    """Name the ``--since``/``--until`` window on each event log read over it: events outside it were not read, so a
+    rule that finds nothing in the log has not passed."""
+    if not (since or until):
+        return
+    for key in ("signIns", "directoryAudits"):
+        if isinstance(payload.get(key), dict):
+            payload[key][TIME_WINDOW_KEY] = {"since": since or None, "until": until or None}
 
 
 def _breach_note(coverage: list[dict[str, Any]]) -> str:
@@ -102,6 +112,7 @@ class SecurityCollector(Collector):
             chunk_writer=context.get("chunk_writer"),
             log_event=context.get("audit_logger"),
         )
+        mark_time_window(payload, since, until)
         if "entra_retention_days" in context and context["entra_retention_days"] is None and not context.get("licensing_read_attempted"):
             # Reuse the existing directory-read grant when licensing has not supplied a usable SKU read.
             # A denied or malformed read remains unknown and the audit uses its conservative default.

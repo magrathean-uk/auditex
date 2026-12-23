@@ -8,6 +8,7 @@ collection and findings: no row, no finding, and the bundle validates.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +99,16 @@ def test_unknown_key_that_is_not_a_plain_name_never_reaches_the_google_bundle(tm
     assert _validation(run)["valid"] is True
     text = "".join(p.read_text(encoding="utf-8", errors="ignore") for p in run.rglob("*.json"))
     assert "C01a2b3c4d" not in text and "someone" not in text
+
+
+@pytest.mark.parametrize("sample", [{}, {"overall_status": "ok", "summary": {}}], ids=["empty", "another file"])
+@pytest.mark.parametrize("replay", [_run_m365, _run_google])
+def test_a_sample_with_no_collector_section_is_refused_before_a_run_folder_exists(
+    tmp_path: Path, replay: Callable[..., tuple[int, Path]], sample: dict[str, Any]
+) -> None:
+    code, run = replay(tmp_path, sample)
+
+    assert code == 2 and not run.exists()
 
 
 def test_replayed_sample_keys_keeps_only_known_collectors_in_sample_order() -> None:

@@ -38,7 +38,9 @@ def seal_run_findings(writer: AuditWriter, findings: list[dict[str, Any]]) -> li
         return findings
     manifest = getattr(writer, "_manifest", None)
     created_utc = manifest.get("created_utc") if isinstance(manifest, dict) else None
-    sealed = seal_findings(writer.run_dir, findings, created_utc=created_utc)
+    sealed = seal_findings(
+        writer.run_dir, findings, created_utc=created_utc, collected_at=getattr(writer, "collected_at", None),
+    )
     writer.write_findings(sealed)
     return sealed
 
@@ -364,6 +366,10 @@ def finalize_bundle_contract(
             {"reason": "nolock"},
         )
     _write_bundle_hash_manifest(writer)
+    # The bundle is sealed: another process may resume it now.
+    release = getattr(writer, "release_run_lock", None)
+    if release is not None:
+        release()
 
     return {
         "evidence_db_path": str(Path(evidence_db_path).relative_to(writer.run_dir)),

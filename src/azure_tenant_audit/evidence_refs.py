@@ -366,11 +366,13 @@ def seal_findings(
     findings: list[dict[str, Any]],
     *,
     created_utc: str | None = None,
+    collected_at: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Copies of ``findings`` whose references carry what the bundle shows.
 
     Each reference gets ``resolved`` (and ``unresolved_reason`` when false), ``content_hash``
-    (SHA-256 of the artifact bytes) and ``collected_at`` (kept when already set). Each finding's
+    (SHA-256 of the artifact bytes) and ``collected_at`` (kept when already set). In a resumed run the
+    ``collected_at`` argument says when each collector was read; ``created_utc`` stands for the rest. Each finding's
     ``confidence`` is derived from its references: the builder's own value is replaced.
     """
     index = EvidenceIndex(run_dir)
@@ -396,7 +398,8 @@ def seal_findings(
             if result.content_hash:
                 row["content_hash"] = result.content_hash
                 if not str(row.get("collected_at") or "").strip():
-                    stamp = result.collected_at or created_utc
+                    collector = str(ref.get("collector") or finding.get("collector") or "")
+                    stamp = result.collected_at or (collected_at or {}).get(collector) or created_utc
                     if stamp:
                         row["collected_at"] = stamp
             else:
