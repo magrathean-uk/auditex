@@ -50,6 +50,7 @@ from .distinct_records import (
     conflicting_rows_issue,
     distinct_record_keys,
 )
+from .dns_lookup import dmarc_without_policy, spf_without_all, unresolved_sections
 from .effective_admins import (
     SECTION as EFFECTIVE_ADMIN_SECTION,
 )
@@ -2134,8 +2135,8 @@ def _update_profiles_gap(
 
 
 def _dns_presence(item: dict[str, Any], section: str) -> bool | None:
-    """Whether a DNS record section is published; ``None`` (unknown) when the resolver could not answer for the domain."""
-    if item.get("resolver_error"):
+    """Whether a DNS record section is published; ``None`` (unknown) when the resolver could not answer for it."""
+    if section in unresolved_sections(item):
         return None
     return bool((item.get(section) or {}).get("present"))
 
@@ -2156,7 +2157,7 @@ def _readable_dns_posture(item: dict[str, Any]) -> dict[str, Any]:
     )
     if not unreadable:
         return item
-    kept = {key: value for key, value in item.items() if key not in _DNS_RECORD_SECTIONS}
+    kept = {key: value for key, value in item.items() if key not in (*_DNS_RECORD_SECTIONS, "unresolved_records")}
     return {**kept, "resolver_error": item.get("resolver_error") or DNS_EVIDENCE_UNREADABLE}
 
 
@@ -2165,10 +2166,16 @@ def _dmarc_present(item: dict[str, Any]) -> bool | None:
     DMARC section is unreadable (``None``), never coerced. No section at all, or an unanswered resolver, is as for the
     other record sections."""
     section = item.get("dmarc")
-    if section is None or item.get("resolver_error"):
+    if section is None or "dmarc" in unresolved_sections(item):
         return _dns_presence(item, "dmarc")
     present = section.get("present") if isinstance(section, dict) else None
     return present if isinstance(present, bool) else None
+
+
+def _dmarc_rua_count(item: dict[str, Any]) -> int | None:
+    """How many aggregate report addresses a published DMARC record lists; ``None`` when that was not read."""
+    addresses = (item.get("dmarc") or {}).get("aggregate_addresses")
+    return len(addresses) if _dmarc_present(item) is True and isinstance(addresses, list) else None
 
 
 def build_normalized_snapshot(
@@ -3295,25 +3302,31 @@ def build_normalized_snapshot(
             authentication_type=item.get("authentication_type") or item.get("authenticationType"),
             is_default=item.get("isDefault"),
             resolver_error=item.get("resolver_error"),
+            unresolved_records=sorted(unresolved_sections(item)),
             spf_present=_dns_presence(item, "spf"),
             spf_all_qualifier=_scalar_or_none((item.get("spf") or {}).get("all_qualifier")),
             spf_mechanisms=(item.get("spf") or {}).get("mechanisms"),
+            spf_all_missing=spf_without_all(item.get("spf")),
             spf_multiple_records=bool((item.get("spf") or {}).get("multiple_records")),
             dmarc_present=_dmarc_present(item),
             dmarc_multiple_records=bool((item.get("dmarc") or {}).get("multiple_records")) or None,
             dmarc_record_count=_scalar_or_none((item.get("dmarc") or {}).get("record_count")),
+            dmarc_inherited=True if (item.get("dmarc") or {}).get("inherited") is True else None,
+            dmarc_policy_absent=dmarc_without_policy(item.get("dmarc")),
             dmarc_policy=_scalar_or_none((item.get("dmarc") or {}).get("policy")),
             dmarc_subdomain_policy=_scalar_or_none((item.get("dmarc") or {}).get("subdomain_policy")),
             dmarc_pct=_scalar_or_none((item.get("dmarc") or {}).get("pct")),
             dmarc_pct_partial=bool((item.get("dmarc") or {}).get("pct_partial")),
+            dmarc_rua_count=_dmarc_rua_count(item),
             dmarc_aggregate_addresses=(item.get("dmarc") or {}).get("aggregate_addresses"),
             dmarc_aggregate_invalid=(item.get("dmarc") or {}).get("aggregate_addresses_invalid") or [],
             dkim_selectors_present=(item.get("dkim") or {}).get("selectors_present") or [],
             dkim_selectors_missing=(item.get("dkim") or {}).get("selectors_missing") or [],
             dkim_selectors_unresolved=(item.get("dkim") or {}).get("selectors_unresolved") or [],
             mta_sts_dns_present=(
-                None if item.get("resolver_error") else bool((item.get("mta_sts") or {}).get("dns_present"))
+                None if "mta_sts" in unresolved_sections(item) else bool((item.get("mta_sts") or {}).get("dns_present"))
             ),
+            mta_sts_record_invalid=True if (item.get("mta_sts") or {}).get("record_invalid") is True else None,
             mta_sts_id=(item.get("mta_sts") or {}).get("id"),
             mta_sts_policy_fetch_status=((item.get("mta_sts") or {}).get("policy") or {}).get("fetch_status"),
             mta_sts_policy_mode=((item.get("mta_sts") or {}).get("policy") or {}).get("mode"),
@@ -3322,6 +3335,7 @@ def build_normalized_snapshot(
             tls_rpt_present=(
                 _dns_presence(item, "tls_rpt") if isinstance(item.get("tls_rpt"), dict) else None
             ),
+            tls_rpt_record_invalid=True if (item.get("tls_rpt") or {}).get("record_invalid") is True else None,
             tls_rpt_rua=(item.get("tls_rpt") or {}).get("rua") if isinstance(item.get("tls_rpt"), dict) else None,
             bimi_present=_dns_presence(item, "bimi"),
             bimi_logo_https=(item.get("bimi") or {}).get("logo_url_is_https"),

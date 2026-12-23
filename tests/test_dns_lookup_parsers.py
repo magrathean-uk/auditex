@@ -182,7 +182,7 @@ def test_parse_mta_sts_extracts_id() -> None:
 
 
 def test_parse_mta_sts_id_missing_returns_record_without_id() -> None:
-    """The DNS record is allowed to advertise STS without an id; policy fetch happens out-of-band."""
+    """The parser reports the record as written; the summary decides that senders ignore one without an id."""
     parsed = parse_mta_sts("v=STSv1")
     assert parsed is not None
     assert parsed["id"] is None

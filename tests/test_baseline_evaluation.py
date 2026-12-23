@@ -72,6 +72,7 @@ def _domain(**fields: Any) -> dict[str, Any]:
         "mta_sts_dns_present": True,
         "mta_sts_policy_fetch_status": "ok",
         "tls_rpt_present": True,
+        "dmarc_present": True,
         **fields,
     }
 
@@ -893,3 +894,104 @@ def test_partner_addition_baseline_uses_the_report_window(days: int, status: str
     (identities,) = [control for control in controls if control["control_id"] == "identities"]
     (row,) = [rule for rule in identities["rule_statuses"] if rule["rule_id"] == "breach.partner_added_recent"]
     assert (row["status"], row.get("reason")) == (status, reason)
+
+
+# ---- the DMARC and SPF controls of a domain whose record enforces nothing --------------------------------
+
+
+def _email_controls(dmarc: dict[str, Any], spf: dict[str, Any] | None = None) -> dict[str, str]:
+    """The SCuBA e-mail control statuses for one domain, from its raw posture through the shipped mappings."""
+    from azure_tenant_audit.findings import build_findings
+    from azure_tenant_audit.normalize import build_normalized_snapshot
+
+    posture = {
+        "domain": "contoso.example", "managed_by_microsoft": False,
+        "spf": spf or {"present": True, "all_qualifier": "-", "mechanisms": ["-all"]}, "dmarc": dmarc,
+        "dkim": {"selectors_present": ["selector1"], "selectors_missing": []},
+        "mta_sts": {"dns_present": False}, "tls_rpt": {"present": False}, "bimi": {"present": False},
+    }
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme", run_id="r", collector_payloads={"dns_posture": {"domainPosture": {"value": [posture]}}})
+    alignment = build_baseline_alignment(
+        build_findings([], normalized_snapshot=snapshot), normalized_snapshot=snapshot, coverage_ledger=_ledger("dns_posture"))
+    controls = {row["control_id"]: row["status"] for row in alignment["frameworks"]["cisa_scuba"]["controls"]}
+    return {name: controls[f"MS.EXO.{name}"] for name in ("2.2v3", "4.1v1", "4.2v1", "4.4v1")}
+
+
+@pytest.mark.parametrize(("records", "expected"), [
+    ([], ("fail", "fail", "fail")),
+    (["v=DMARC1; p=reject; rua=mailto:d@contoso.example", "v=DMARC1; p=none"], ("fail", "fail", "fail")),
+    (["v=DMARC1; p=rejected; rua=mailto:d@contoso.example"], ("fail", "fail", "pass")),
+    (["v=DMARC1; rua=mailto:d@contoso.example"], ("fail", "fail", "pass")),
+    (["v=DMARC1; p=quarantine; rua=mailto:d@contoso.example"], ("pass", "fail", "pass")),
+    (["v=DMARC1; p=reject"], ("pass", "pass", "fail")),
+    (["v=DMARC1; p=reject; rua=mailto:d@contoso.example"], ("pass", "pass", "pass")),
+])
+def test_dmarc_controls_pass_only_on_what_the_record_enforces(records: list[str], expected: tuple[str, ...]) -> None:
+    from azure_tenant_audit.dns_lookup import _summarize_dmarc
+
+    controls = _email_controls(_summarize_dmarc(records))
+
+    assert (controls["4.1v1"], controls["4.2v1"], controls["4.4v1"]) == expected
+
+
+def test_dmarc_evidence_that_was_not_read_never_passes_a_control() -> None:
+    unread_policy = _email_controls({"present": True, "policy": ["reject"], "pct": 100, "aggregate_addresses": None})
+    assert (unread_policy["4.2v1"], unread_policy["4.4v1"]) == ("not_assessed", "not_assessed")
+    assert _email_controls({"present": "true", "policy": "reject", "pct": 100})["4.1v1"] == "not_assessed"
+
+
+@pytest.mark.parametrize(("record", "expected"), [
+    ("v=spf1 include:spf.protection.outlook.com", "fail"),
+    ("v=spf1", "fail"),
+    ("v=spf1 redirect=_spf.contoso.example", "pass"),
+    ("v=spf1 include:spf.protection.outlook.com ~all", "pass"),
+])
+def test_an_spf_record_without_an_all_term_fails_the_spf_control(record: str, expected: str) -> None:
+    from azure_tenant_audit.dns_lookup import _summarize_dmarc, _summarize_spf
+
+    dmarc = _summarize_dmarc(["v=DMARC1; p=reject; rua=mailto:d@contoso.example"])
+
+    assert _email_controls(dmarc, _summarize_spf([record]))["2.2v3"] == expected
+    assert _email_controls(dmarc, {"present": True})["2.2v3"] == "not_assessed"
+
+
+def test_an_unanswered_section_leaves_only_its_own_rules_unassessed() -> None:
+    from azure_tenant_audit.baselines import rule_inputs_gap
+
+    failed = _domain(resolver_error="SERVFAIL", unresolved_records=["bimi", "tls_rpt"], spf_present=True,
+                     spf_all_qualifier="-", tls_rpt_present=None)
+    snapshot = {"dns_posture_objects": _section(_domain(), failed)}
+
+    assert rule_inputs_gap("dns_posture.tls_rpt_missing", snapshot) == "resolver_error"
+    assert rule_inputs_gap("dns_posture.bimi_logo_insecure", snapshot) == "resolver_error"
+    assert rule_inputs_gap("dns_posture.spf_missing", snapshot) is None
+    assert rule_inputs_gap("dns_posture.dmarc_missing", snapshot) is None
+
+
+@pytest.mark.parametrize(("fields", "gap"), [
+    ({"mta_sts_policy_fetch_status": "unreachable"}, "mta_sts_policy_not_fetched"),
+    ({"mta_sts_policy_fetch_status": "http_error", "mta_sts_policy_http_status": 503}, "mta_sts_policy_not_fetched"),
+    ({"mta_sts_policy_fetch_status": "http_error", "mta_sts_policy_http_status": 429}, "mta_sts_policy_not_fetched"),
+    ({"mta_sts_policy_fetch_status": "http_error", "mta_sts_policy_http_status": 404}, None),
+    ({"mta_sts_policy_fetch_status": "certificate_error"}, None),
+])
+def test_a_failed_policy_fetch_is_a_gap_and_an_answer_is_not(fields: dict[str, Any], gap: str | None) -> None:
+    from azure_tenant_audit.baselines import rule_inputs_gap
+
+    snapshot = {"dns_posture_objects": _section(_domain(**fields))}
+
+    assert rule_inputs_gap("dns_posture.mta_sts_policy_invalid", snapshot) == gap
+
+
+def test_the_public_footprint_rule_needs_a_row_for_every_verified_domain() -> None:
+    from azure_tenant_audit.baselines import rule_inputs_gap
+
+    rule = "exposure.federated_domain_metadata_public"
+    rows = [{"domain": "contoso.com", "authentication_type": "Managed"}]
+    snapshot = {"public_footprint_objects": _section(*rows), "dns_posture_objects": _section(_domain(), _domain(domain="b.com"))}
+    assert rule_inputs_gap(rule, snapshot) == "public_footprint_incomplete"
+
+    rows.append({"domain": "b.com", "authentication_type": "Managed", "discovery_status": "not_looked_up"})
+    snapshot["public_footprint_objects"] = _section(*rows)
+    assert rule_inputs_gap(rule, snapshot) is None

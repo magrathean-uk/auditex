@@ -15,6 +15,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from .dns_lookup import unresolved_sections
+
 SOURCE_MALWARE = "malwareFilterPolicy"
 SOURCE_TRANSPORT = "transportConfig"
 SOURCE_DKIM = "dkimSigningConfig"
@@ -233,7 +235,7 @@ def custom_domains(snapshot: Mapping[str, Any] | None) -> list[str]:
 
 def dns_reports_dkim_missing(record: Mapping[str, Any]) -> bool:
     """Whether ``dns_posture.dkim_missing`` fires for this DNS posture record (kept in step with findings.py)."""
-    if record.get("resolver_error"):
+    if "dkim" in unresolved_sections(record):
         return False
     return not record.get("managed_by_microsoft") and not record.get("dkim_selectors_present")
 

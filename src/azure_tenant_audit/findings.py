@@ -44,6 +44,12 @@ from .baselines import (
 )
 from .break_glass import SECTION as _BREAK_GLASS_SECTION
 from .distinct_records import rows_by_id
+from .dns_lookup import (
+    DNS_RECORD_SECTIONS,
+    applied_dmarc_policy,
+    dmarc_policy_valid,
+    unresolved_sections,
+)
 from .effective_admins import (
     ROUTE_DIRECT as _ADMIN_ROUTE_DIRECT,
 )
@@ -65,6 +71,7 @@ from .effective_admins import (
 from .effective_admins import (
     SUMMARY_KIND as _ADMIN_SUMMARY_KIND,
 )
+from .exposure_lookup import NOT_LOOKED_UP, mta_sts_policy_answered
 from .identity_controls import SECTION as _IDENTITY_CONTROL_SECTION
 from .resources import resolve_resource_path
 from .waivers import apply_waivers, load_waivers
@@ -4052,12 +4059,13 @@ def _normalized_findings(
         domain = str(item.get("domain") or item.get("id") or "")
         if not domain:
             continue
-        if item.get("resolver_error"):
-            # The resolver did not answer for this domain (SERVFAIL, REFUSED, timeout), so nothing it published is known:
-            # no record is called missing. Baseline alignment reads the rules not_assessed with reason resolver_error.
+        # A section the resolver did not answer for (SERVFAIL, REFUSED, timeout) is unknown: no record in it is called
+        # missing, and baseline alignment reads its rules not_assessed with reason resolver_error.
+        unresolved = unresolved_sections(item)
+        if len(unresolved) == len(DNS_RECORD_SECTIONS):
             continue
         evidence_refs = _normalized_evidence_refs("dns_posture_objects", item, "dns_posture")
-        if not item.get("spf_present"):
+        if "spf" not in unresolved and not item.get("spf_present"):
             findings.append(
                 _finalize_finding(
                     {
@@ -4075,7 +4083,7 @@ def _normalized_findings(
                     }
                 )
             )
-        elif item.get("spf_all_qualifier") in weak_spf_qualifiers:
+        elif item.get("spf_all_qualifier") in weak_spf_qualifiers or item.get("spf_all_missing") is True:
             findings.append(
                 _finalize_finding(
                     {
@@ -4089,11 +4097,12 @@ def _normalized_findings(
                         "affected_objects": [domain],
                         "evidence": item,
                         "evidence_refs": evidence_refs,
-                        "returned_value": item.get("spf_all_qualifier"),
+                        "returned_value": "absent" if item.get("spf_all_missing") is True else item.get("spf_all_qualifier"),
                         **_metadata_for("dns_posture.spf_passthrough"),
                     }
                 )
             )
+        applied_policy = applied_dmarc_policy(item)
         if item.get("dmarc_multiple_records"):
             # RFC 7489 6.6.3: more than one DMARC record means no policy applies. The fix is to remove the
             # duplicates, not to publish a record, so this is its own rule rather than dmarc_missing.
@@ -4133,7 +4142,46 @@ def _normalized_findings(
                     }
                 )
             )
-        elif str(item.get("dmarc_policy") or "").lower() == "none":
+        elif item.get("dmarc_present") is True and dmarc_policy_valid(item) is False:
+            # RFC 7489 6.6.3: receivers enforce nothing for a record without a valid p=, a misspelt one included.
+            findings.append(
+                _finalize_finding(
+                    {
+                        "id": f"dns_posture:{domain}:dmarc_policy_invalid",
+                        "rule_id": "dns_posture.dmarc_policy_invalid",
+                        "severity": "high",
+                        "category": "mail_flow",
+                        "title": "DMARC record has no valid policy",
+                        "status": "open",
+                        "collector": "dns_posture",
+                        "affected_objects": [domain],
+                        "evidence": item,
+                        "evidence_refs": evidence_refs,
+                        "returned_value": item.get("dmarc_policy") or "absent",
+                        **_metadata_for("dns_posture.dmarc_policy_invalid"),
+                    }
+                )
+            )
+        elif applied_policy == "quarantine":
+            findings.append(
+                _finalize_finding(
+                    {
+                        "id": f"dns_posture:{domain}:dmarc_not_reject",
+                        "rule_id": "dns_posture.dmarc_not_reject",
+                        "severity": "low",
+                        "category": "mail_flow",
+                        "title": "DMARC policy is quarantine, not reject",
+                        "status": "open",
+                        "collector": "dns_posture",
+                        "affected_objects": [domain],
+                        "evidence": item,
+                        "evidence_refs": evidence_refs,
+                        "returned_value": applied_policy,
+                        **_metadata_for("dns_posture.dmarc_not_reject"),
+                    }
+                )
+            )
+        elif applied_policy == "none":
             findings.append(
                 _finalize_finding(
                     {
@@ -4147,12 +4195,12 @@ def _normalized_findings(
                         "affected_objects": [domain],
                         "evidence": item,
                         "evidence_refs": evidence_refs,
-                        "returned_value": item.get("dmarc_policy"),
+                        "returned_value": applied_policy,
                         **_metadata_for("dns_posture.dmarc_monitor_only"),
                     }
                 )
             )
-        if not item.get("dkim_selectors_present"):
+        if "dkim" not in unresolved and not item.get("dkim_selectors_present"):
             findings.append(
                 _finalize_finding(
                     {
@@ -4193,10 +4241,9 @@ def _normalized_findings(
         # Partial enforcement from a readable percentage below 100, whatever the companion flag says: the flag alone
         # neither proves nor disproves it.
         if item.get("dmarc_present") is True and type(pct) is int and 0 <= pct < 100:
-            policy = str(item.get("dmarc_policy") or "").lower()
             # ``p=none`` already captured by dmarc_monitor_only — only flag partial
             # enforcement when the policy is meant to enforce.
-            if policy in {"quarantine", "reject"}:
+            if applied_policy in {"quarantine", "reject"}:
                 findings.append(
                     _finalize_finding(
                         {
@@ -4231,6 +4278,24 @@ def _normalized_findings(
                         "evidence_refs": evidence_refs,
                         "returned_value": item.get("dmarc_aggregate_invalid"),
                         **_metadata_for("dns_posture.dmarc_rua_invalid"),
+                    }
+                )
+            )
+        if item.get("dmarc_present") is True and item.get("dmarc_rua_count") == 0:
+            findings.append(
+                _finalize_finding(
+                    {
+                        "id": f"dns_posture:{domain}:dmarc_rua_missing",
+                        "rule_id": "dns_posture.dmarc_rua_missing",
+                        "severity": "low",
+                        "category": "mail_flow",
+                        "title": "DMARC record names no aggregate report address",
+                        "status": "open",
+                        "collector": "dns_posture",
+                        "affected_objects": [domain],
+                        "evidence": item,
+                        "evidence_refs": evidence_refs,
+                        **_metadata_for("dns_posture.dmarc_rua_missing"),
                     }
                 )
             )
@@ -4274,7 +4339,9 @@ def _normalized_findings(
                     "evidence": item,
                     "returned_value": {
                         "authentication_type": item.get("authentication_type"),
-                        "tenant_id_public": bool(item.get("tenant_id")),
+                        "tenant_id_public": (
+                            None if item.get("discovery_status") == NOT_LOOKED_UP else bool(item.get("tenant_id"))
+                        ),
                     },
                     "evidence_refs": _normalized_evidence_refs("public_footprint_objects", item, "dns_posture"),
                     **_metadata_for("exposure.federated_domain_metadata_public"),
@@ -4511,11 +4578,11 @@ def _build_transport_security_findings(
 ) -> list[dict[str, Any]]:
     """MTA-STS (RFC 8461) and TLS-RPT (RFC 8460) findings for one custom domain.
 
-    Fires only on evidence that was collected: a resolver error, a bundle without
-    TLS-RPT data, or an MTA-STS policy that was never fetched never yields a finding.
+    Fires only on evidence that was collected: a section the resolver did not answer for,
+    a bundle without TLS-RPT data, or an MTA-STS policy that was never read never yields a
+    finding. A published record that senders ignore because it is not valid is reported by
+    the rule for a missing one.
     """
-    if item.get("resolver_error"):
-        return []
     rows: list[dict[str, Any]] = []
 
     def _add(spec: dict[str, str], returned_value: Any) -> None:
@@ -4540,17 +4607,26 @@ def _build_transport_security_findings(
         )
 
     fetch_status = item.get("mta_sts_policy_fetch_status")
+    http_status = item.get("mta_sts_policy_http_status")
     mode = str(item.get("mta_sts_policy_mode") or "").lower()
     if item.get("mta_sts_dns_present") is False:
-        _add({"rule_id": "dns_posture.mta_sts_missing", "severity": "low", "title": "MTA-STS is not published"}, None)
-    elif fetch_status and fetch_status not in {"ok", "skipped"}:
+        invalid = item.get("mta_sts_record_invalid") is True
+        _add(
+            {
+                "rule_id": "dns_posture.mta_sts_missing",
+                "severity": "low",
+                "title": "MTA-STS TXT record is not valid" if invalid else "MTA-STS is not published",
+            },
+            "invalid_record" if invalid else None,
+        )
+    elif fetch_status != "ok" and mta_sts_policy_answered(fetch_status, http_status):
         _add(
             {
                 "rule_id": "dns_posture.mta_sts_policy_invalid",
                 "severity": "medium",
-                "title": "MTA-STS TXT record exists but the policy file is unreachable or invalid",
+                "title": "MTA-STS TXT record exists but the policy file is missing or invalid",
             },
-            {"fetch_status": fetch_status, "http_status": item.get("mta_sts_policy_http_status")},
+            {"fetch_status": fetch_status, "http_status": http_status},
         )
     elif fetch_status == "ok" and mode in {"testing", "none"}:
         _add(
@@ -4558,13 +4634,17 @@ def _build_transport_security_findings(
             mode,
         )
     if item.get("tls_rpt_present") is False:
+        invalid = item.get("tls_rpt_record_invalid") is True
         _add(
             {
                 "rule_id": "dns_posture.tls_rpt_missing",
                 "severity": "low",
-                "title": "SMTP TLS reporting (TLS-RPT) is not published",
+                "title": (
+                    "SMTP TLS reporting (TLS-RPT) record is not valid" if invalid
+                    else "SMTP TLS reporting (TLS-RPT) is not published"
+                ),
             },
-            None,
+            "invalid_record" if invalid else None,
         )
     return rows
 

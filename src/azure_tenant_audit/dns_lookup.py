@@ -10,7 +10,7 @@ import ipaddress
 import logging
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Protocol
 from urllib.parse import urlsplit
@@ -612,8 +612,9 @@ def parse_dmarc(record: str) -> dict[str, Any] | None:
 
 
 def parse_mta_sts(record: str) -> dict[str, Any] | None:
+    """Parse an MTA-STS TXT record (RFC 8461 section 3.1), which begins with the exact text ``v=STSv1``."""
     text = record.strip()
-    if "v=stsv1" not in text.lower():
+    if not _MTA_STS_RECORD_START.match(text):
         return None
     tags = _split_semicolon_tags(text)
     return {
@@ -626,7 +627,7 @@ def parse_mta_sts(record: str) -> dict[str, Any] | None:
 def parse_tls_rpt(record: str) -> dict[str, Any] | None:
     """Parse an SMTP TLS Reporting record (RFC 8460 section 3) published at ``_smtp._tls.<domain>``."""
     text = record.strip()
-    if not text.lower().startswith("v=tlsrptv1"):
+    if not _TLS_RPT_RECORD_START.match(text):
         return None
     tags = _split_semicolon_tags(text)
     return {
@@ -709,6 +710,9 @@ def collect_domain_posture(
     and ``dkim_fallback_selectors`` are only queried when no primary selector
     resolves. This avoids extra DoH traffic on tenants that are correctly
     using the M365 defaults.
+
+    Each record section is read on its own, with one retry. A section whose lookup failed stays unknown and is named in
+    ``unresolved_records``, ``resolver_error`` holds the first failure, and the other sections keep their answers.
     """
     primary = tuple(dkim_selectors)
     fallback = tuple(dkim_fallback_selectors)
@@ -718,39 +722,137 @@ def collect_domain_posture(
         "domain": domain,
         "managed_by_microsoft": is_microsoft_managed_domain(domain),
         "resolver_error": None,
+        **unknown_posture(all_probed),
     }
-    try:
-        spf_records = resolver.query(domain, "TXT")
-        dmarc_records = resolver.query(f"_dmarc.{domain}", "TXT")
-        mta_sts_records = resolver.query(f"_mta-sts.{domain}", "TXT")
-        tls_rpt_records = resolver.query(f"_smtp._tls.{domain}", "TXT")
-        bimi_records = resolver.query(f"default._bimi.{domain}", "TXT")
-        dkim_results: dict[str, dict[str, Any] | None] = {}
-        for selector in primary:
-            records = resolver.query(f"{selector}._domainkey.{domain}", "TXT")
-            dkim_results[selector] = _summarize_dkim(records)
-        if fallback and not any(dkim_results.values()):
-            for selector in fallback:
-                if selector in dkim_results:
-                    continue
-                records = resolver.query(f"{selector}._domainkey.{domain}", "TXT")
-                dkim_results[selector] = _summarize_dkim(records)
-    except DohError as exc:
-        posture["resolver_error"] = safe_resolver_diagnostic(exc)
-        posture.update(unknown_posture(all_probed))
-        return posture
 
-    posture["spf"] = _summarize_spf(spf_records)
-    posture["dmarc"] = _summarize_dmarc(dmarc_records)
-    posture["dkim"] = _summarize_dkim_collection(dkim_results)
-    posture["mta_sts"] = _summarize_mta_sts(mta_sts_records)
-    posture["tls_rpt"] = _summarize_tls_rpt(tls_rpt_records)
-    posture["bimi"] = _summarize_bimi(bimi_records)
+    def ask(name: str) -> list[str]:
+        return _record_ask(resolver, name).records
+
+    lookups: dict[str, Callable[[], dict[str, Any]]] = {
+        "spf": lambda: _summarize_spf(ask(domain)),
+        "dmarc": lambda: _dmarc_or_inherited(domain, ask(f"_dmarc.{domain}"), resolver),
+        "mta_sts": lambda: _summarize_mta_sts(ask(f"_mta-sts.{domain}")),
+        "tls_rpt": lambda: _summarize_tls_rpt(ask(f"_smtp._tls.{domain}")),
+        "bimi": lambda: _summarize_bimi(ask(f"default._bimi.{domain}")),
+        "dkim": lambda: _probe_dkim(ask, domain, primary, fallback),
+    }
+    unresolved: list[str] = []
+    for section, lookup in lookups.items():
+        # A domain whose SPF and DMARC questions both failed is not answered at all: do not wait for every other time-out.
+        if unresolved[:2] != ["spf", "dmarc"]:
+            try:
+                posture[section] = lookup()
+                continue
+            except DohError as exc:
+                posture["resolver_error"] = posture["resolver_error"] or safe_resolver_diagnostic(exc)
+        unresolved.append(section)
+    if unresolved:
+        posture["unresolved_records"] = unresolved
     return posture
 
 
+def _dmarc_or_inherited(domain: str, records: list[str], resolver: DnsResolver) -> dict[str, Any]:
+    """The domain's own DMARC record, else the parent's, which receivers apply to a domain that publishes none."""
+    own = _summarize_dmarc(records)
+    if own["present"] or own.get("multiple_records") or is_microsoft_managed_domain(domain):
+        return own
+    log: list[dict[str, Any]] = []
+    selected = _dmarc_walk(domain, resolver, log)
+    parent = _summarize_dmarc(selected)
+    if not parent["present"]:
+        return own
+    source = next(step["query_name"] for step in log if selected[0] in step["query_answers"])
+    return {**parent, "inherited": True, "query_name": source}
+
+
+def _probe_dkim(
+    ask: Callable[[str], list[str]], domain: str, primary: tuple[str, ...], fallback: tuple[str, ...]
+) -> dict[str, Any]:
+    """The DKIM section. A selector that could not be read leaves the section unknown unless another one has a key."""
+    results: dict[str, dict[str, Any] | None] = {}
+    failed: dict[str, DohError] = {}
+    for tier in (primary, fallback):
+        for selector in tier:
+            if selector in results:
+                continue
+            try:
+                results[selector] = _summarize_dkim(ask(f"{selector}._domainkey.{domain}"))
+            except DohError as exc:
+                failed[selector] = exc
+        if any(results.values()):
+            break
+        if failed:
+            raise next(iter(failed.values()))
+    summary = _summarize_dkim_collection(results)
+    return {**summary, "selectors_unresolved": list(failed)} if failed else summary
+
+
+# The record sections of a domain posture. Each finding rule ``dns_posture.<section>_...`` reads one of them.
+DNS_RECORD_SECTIONS = ("spf", "dmarc", "dkim", "mta_sts", "tls_rpt", "bimi")
+
+
+def unresolved_sections(record: Mapping[str, Any]) -> frozenset[str]:
+    """The record sections of a domain posture, raw or normalised, that the resolver did not answer for.
+
+    Every section, when a record with a ``resolver_error`` does not name them (a bundle from before each section was
+    read on its own, or an unreadable record).
+    """
+    if not record.get("resolver_error"):
+        return frozenset()
+    named = record.get("unresolved_records")
+    if isinstance(named, list) and named and all(name in DNS_RECORD_SECTIONS for name in named):
+        return frozenset(named)
+    return frozenset(DNS_RECORD_SECTIONS)
+
+
+def spf_without_all(section: Any) -> bool | None:
+    """``True`` when a published SPF section has neither an ``all`` term nor a ``redirect=``: RFC 7208 section 4.7 gives
+    every other sender the neutral result, as ``?all`` does. ``None`` otherwise, or when its terms cannot be read."""
+    if not isinstance(section, Mapping) or section.get("present") is not True or section.get("all_qualifier") is not None:
+        return None
+    terms = section.get("mechanisms")
+    if not isinstance(terms, list) or any(not isinstance(term, str) for term in terms):
+        return None
+    lowered = [term.lower() for term in terms]
+    return None if any(term.lstrip("+-~?") == "all" or term.startswith("redirect=") for term in lowered) else True
+
+
+def dmarc_without_policy(section: Any) -> bool | None:
+    """``True`` when a published DMARC section was read and has no ``p=`` value; ``None`` otherwise."""
+    if not isinstance(section, Mapping) or section.get("present") is not True or "policy" not in section:
+        return None
+    return True if section["policy"] in (None, "") else None
+
+
+_DMARC_POLICIES = frozenset({"none", "quarantine", "reject"})
+
+
+def dmarc_policy_valid(record: Mapping[str, Any]) -> bool | None:
+    """Whether the ``p=`` of a normalised DNS posture record is a DMARC policy; ``None`` when it cannot be read."""
+    policy = record.get("dmarc_policy")
+    if isinstance(policy, str):
+        return policy.strip().lower() in _DMARC_POLICIES
+    return False if record.get("dmarc_policy_absent") is True else None
+
+
+def applied_dmarc_policy(record: Mapping[str, Any]) -> str | None:
+    """The policy receivers apply to the domain of a normalised DNS posture record, or ``None`` without a valid ``p=``.
+
+    A record inherited from a parent applies its ``sp=``, else its ``p=``. An ``sp=`` that is not a policy acts as
+    ``none`` (RFC 7489 sections 6.3 and 6.6.3), as the value rules read it.
+    """
+    if not dmarc_policy_valid(record):
+        return None
+    policy = record["dmarc_policy"]
+    if record.get("dmarc_inherited") is True and record.get("dmarc_subdomain_policy") is not None:
+        policy = str(record["dmarc_subdomain_policy"])
+        if policy.strip().lower() not in _DMARC_POLICIES:
+            return "none"
+    return policy.strip().lower()
+
+
 def unknown_posture(probed_selectors: Iterable[str]) -> dict[str, Any]:
-    """The record sections of a domain the resolver could not answer for: ``present`` is ``None``, never ``False``.
+    """The record sections before the resolver answered for them: ``present`` is ``None``, never ``False``.
 
     A resolver failure says nothing about what the domain publishes, so no record is called absent.
     The selectors are listed as probed, not as missing.
@@ -811,20 +913,30 @@ def _summarize_dmarc(records: list[str]) -> dict[str, Any]:
     }
 
 
+# Both version tags are case-sensitive and come first (RFC 8461 section 3.1, RFC 8460 section 3).
+_MTA_STS_RECORD_START = re.compile(r"v=STSv1\s*(?:;|$)")
+_TLS_RPT_RECORD_START = re.compile(r"v=TLSRPTv1\s*(?:;|$)")
+_MTA_STS_ID = re.compile(r"[A-Za-z0-9]{1,32}")
+
+
 def _summarize_mta_sts(records: list[str]) -> dict[str, Any]:
-    parsed = next((parse_mta_sts(rec) for rec in records if parse_mta_sts(rec)), None)
-    return {
-        "dns_present": parsed is not None,
-        "id": parsed.get("id") if parsed else None,
-        "raw": parsed.get("raw") if parsed else None,
-    }
+    """A sender ignores a record without a valid ``id``, and every record when there are several (RFC 8461 section 3.1).
+    Such a domain has no MTA-STS in effect: ``dns_present`` is false and ``record_invalid`` says why."""
+    parsed_records = [parsed for rec in records if (parsed := parse_mta_sts(rec)) is not None]
+    if len(parsed_records) == 1 and _MTA_STS_ID.fullmatch(parsed_records[0]["id"] or ""):
+        return {"dns_present": True, "id": parsed_records[0]["id"], "raw": parsed_records[0]["raw"]}
+    attempt = next((rec for rec in records if "v=stsv1" in rec.lower()), None)
+    absent = {"dns_present": False, "id": None, "raw": attempt}
+    return absent if attempt is None else {**absent, "record_invalid": True}
 
 
 def _summarize_tls_rpt(records: list[str]) -> dict[str, Any]:
-    parsed = next((parse_tls_rpt(rec) for rec in records if parse_tls_rpt(rec)), None)
-    if parsed is None:
-        return _absent("tls_rpt")
-    return {"present": True, "rua": parsed.get("rua") or [], "raw": parsed.get("raw")}
+    """No report is sent for a record without a usable ``rua``, or when there are several records (RFC 8460 section 3)."""
+    parsed_records = [parsed for rec in records if (parsed := parse_tls_rpt(rec)) is not None]
+    if len(parsed_records) == 1 and any(_is_valid_dmarc_uri(uri) for uri in parsed_records[0]["rua"]):
+        return {"present": True, "rua": parsed_records[0]["rua"], "raw": parsed_records[0]["raw"]}
+    attempt = next((rec for rec in records if "v=tlsrptv1" in rec.lower()), None)
+    return _absent("tls_rpt") if attempt is None else {**_absent("tls_rpt"), "record_invalid": True, "raw": attempt}
 
 
 def _summarize_bimi(records: list[str]) -> dict[str, Any]:
