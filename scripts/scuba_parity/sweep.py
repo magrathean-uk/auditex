@@ -191,6 +191,7 @@ _UPSTREAM_ERROR = re.compile(r"OPA eval failed: .*?(\w+\.rego):(\d+): (\w+)")
 
 def upstream_class(text: str) -> tuple[str, str] | None:
     """(error class, Rego file:line) when ``text`` is an OPA evaluation fault on this tenant's input, else None.
+    An OPA failure that names no Rego line (a binary that does not start, a bad flag) judged nothing: it is None too.
 
     Upstream Rego can raise on inputs it never expected (two rows of one key, for instance the same-instant events of
     ScubaGoggles' GetLastEvent, Utils.rego:230); that is upstream's answer for the tenant, not a harness defect.
@@ -198,7 +199,7 @@ def upstream_class(text: str) -> tuple[str, str] | None:
     if "OPA eval failed" not in text:
         return None
     found = _UPSTREAM_ERROR.search(text)
-    return (found.group(3), f"{found.group(1)}:{found.group(2)}") if found else ("opa_error", "-")
+    return (found.group(3), f"{found.group(1)}:{found.group(2)}") if found else None
 
 
 def _bundle_row(provider: str, seed: int, index: int, issue: str) -> dict[str, Any]:

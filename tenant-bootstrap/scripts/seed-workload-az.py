@@ -1719,7 +1719,12 @@ def _normalize_ca_policy(policy_json: dict) -> dict:
     policy = json.loads(json.dumps(policy_json))
     if policy.get("state") == "reportOnly":
         policy["state"] = "enabledForReportingButNotEnforced"
-    return _drop_empty_values(policy)
+    cleaned = _drop_empty_values(policy)
+    # Who a policy covers and exempts is never tidied: a dropped exclusion would widen the policy without a word.
+    users = (policy.get("conditions") or {}).get("users")
+    if users is not None:
+        cleaned.setdefault("conditions", {})["users"] = users
+    return cleaned
 
 
 def build_security_defaults_payload(is_enabled: bool) -> dict:
@@ -1914,6 +1919,7 @@ def seed_security(
 
     seeded_count = 0
     skipped_count = 0
+    unresolved: list[str] = []
     loaded_policies: list[tuple[Path, dict]] = []
     for policy_file in policy_files:
         if not policy_file.is_file():
@@ -1928,6 +1934,11 @@ def seed_security(
                 file=policy_file.name,
                 missing=missing,
             )
+            # A dry run looks no group up, so it still lists the policy; a real run never posts one with a gap.
+            if not dry_run:
+                unresolved.append(policy_file.name)
+                skipped_count += 1
+                continue
 
         try:
             payload = json.loads(raw_text)
@@ -1992,13 +2003,14 @@ def seed_security(
                 logger.event("security.policy.create.failed", "warn", policy=display_name, file=policy_file.name, reason=msg[:240])
                 skipped_count += 1
 
-    logger.event("security.seed.complete", "success", seeded=seeded_count, skipped=skipped_count, file_count=len(policy_files))
+    logger.event("security.seed.complete", "error" if unresolved else "success", seeded=seeded_count, skipped=skipped_count, file_count=len(policy_files))
     return {
         "seeded": seeded_count,
         "skipped": skipped_count,
         "securityDefaultsInitialState": defaults_initial,
         "securityDefaultsFinalState": defaults_final,
         "securityDefaultsAction": defaults_action,
+        "unresolvedPolicies": unresolved,
     }
 
 
@@ -2703,13 +2715,33 @@ def _assign_to_all_devices(
         logger.event("device_policy.assign.would", "success", policy=policy_name, policyType=policy_type, target="allDevices")
         return
 
-    payload = {"assignments": [{"target": {"@odata.type": "#microsoft.graph.allDevicesAssignmentTarget"}}]}
+    if existing.get("@odata.nextLink"):
+        logger.event("device_policy.assign.skipped", "warn", policy=policy_name, reason="assignments-read-incomplete")
+        return
+
+    # The assign action replaces the whole list, so the groups and exclusions already there are sent back with it.
+    kept = [{"target": item["target"]} for item in existing.get("value", []) if item.get("target")]
+    payload = {"assignments": [*kept, {"target": {"@odata.type": "#microsoft.graph.allDevicesAssignmentTarget"}}]}
     try:
         client.request("POST", assign_endpoint, payload=payload)
         logger.event("device_policy.assigned", "success", policy=policy_name, policyType=policy_type, target="allDevices")
     except RuntimeError as exc:
         message = str(exc).lower()
         logger.event("device_policy.assign.failed", "warn", policy=policy_name, policyType=policy_type, reason=message[:240])
+
+
+def _kit_intune_policy_names(endpoint: str) -> set[str]:
+    """Display names of the policies in this kit's policies/intune folder that belong to one Graph endpoint."""
+    policy_root = Path(__file__).resolve().parent.parent / "policies" / "intune"
+    names = set()
+    for policy_file in policy_files_in_dir(policy_root):
+        try:
+            policy = json.loads(policy_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if policy.get("displayName") and _endpoint_for_intune_policy(policy) == endpoint:
+            names.add(policy["displayName"])
+    return names
 
 
 def seed_devices(
@@ -2779,7 +2811,7 @@ def seed_devices(
             dry_run=dry_run,
         )
 
-    # Assign existing Intune policies where the current token has Intune configuration scope.
+    # Assign this kit's own Intune policies, and no other policy of the tenant, where the current token has Intune configuration scope.
     try:
         compliance_policies = client.request("GET", "/deviceManagement/deviceCompliancePolicies?$select=id,displayName").get("value", [])
     except RuntimeError as exc:
@@ -2791,6 +2823,11 @@ def seed_devices(
     except RuntimeError as exc:
         config_policies = []
         logger.event("device.intune_policy_lookup.skipped", "warn", policyType="deviceConfigurations", reason=str(exc)[:240])
+
+    kit_names = _kit_intune_policy_names("/deviceManagement/deviceCompliancePolicies")
+    compliance_policies = [policy for policy in compliance_policies if policy.get("displayName") in kit_names]
+    kit_names = _kit_intune_policy_names("/deviceManagement/deviceConfigurations")
+    config_policies = [policy for policy in config_policies if policy.get("displayName") in kit_names]
 
     for policy in compliance_policies:
         _assign_to_all_devices(
@@ -3303,6 +3340,7 @@ def main(argv: list[str]) -> int:
             "securityDefaultsFinalState": None,
             "securityDefaultsAction": "not-run",
         }
+    unresolved_policies = security_summary.pop("unresolvedPolicies", [])
     planned_devices = []
     mdm_artifact_path = None
     if "devices" in selected_steps:
@@ -3336,7 +3374,7 @@ def main(argv: list[str]) -> int:
             "scenarioPlan": "enterprise-scenario-plan.json",
             **readiness_artifacts,
         },
-        "status": "completed",
+        "status": "failed" if unresolved_policies else "completed",
         "startedAt": utc_now(),
         "completedAt": utc_now(),
         "teamIds": team_ids,
@@ -3368,8 +3406,15 @@ def main(argv: list[str]) -> int:
         "windows365": windows365_summary,
     }
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-    logger.event("workload_seed.completed", "success", runName=args.run_name)
+    logger.event("workload_seed.completed", "error" if unresolved_policies else "success", runName=args.run_name)
     print(json.dumps(manifest, indent=2, sort_keys=True))
+    if unresolved_policies:
+        print(
+            "seed-workload-az: the security step failed: these Conditional Access policies name a group that was not "
+            f"found and were not created: {', '.join(unresolved_policies)}",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

@@ -48,7 +48,8 @@ def test_tenant_audit_full_runs_the_engine_with_the_certificate_and_no_sign_in(t
 
     assert result.returncode == 0, result.stderr
     (line,) = log.read_text(encoding="utf-8").splitlines()
-    assert line.startswith("python3 -m azure_tenant_audit --tenant-name CONTOSO --tenant-id contoso.onmicrosoft.com")
+    assert line.startswith("python3 -P -m azure_tenant_audit --auditor-profile global-reader "
+                           "--tenant-name CONTOSO --tenant-id contoso.onmicrosoft.com")
     for expected in ("--client-id app-id", "--certificate-path reader.key.pem", f"--certificate-thumbprint {THUMBPRINT}",
                      "--certificate-password-env READER_KEY_PASSWORD", "--collectors identity", "--top 5"):
         assert expected in line

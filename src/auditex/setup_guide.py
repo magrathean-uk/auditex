@@ -245,6 +245,8 @@ def build_google_setup_guide(
                 oauth_client=oauth_client,
                 token_cache=token_cache,
                 collector_preset=collector_preset,
+                collectors=collectors,
+                exclude=exclude,
             )
             + " --json",
             "probe": _google_command(
@@ -257,6 +259,8 @@ def build_google_setup_guide(
                 oauth_client=oauth_client,
                 token_cache=token_cache,
                 collector_preset=collector_preset,
+                collectors=collectors,
+                exclude=exclude,
                 tenant_name=tenant_name,
                 extra="--top 1 --page-size 1",
             ),
@@ -270,6 +274,8 @@ def build_google_setup_guide(
                 oauth_client=oauth_client,
                 token_cache=token_cache,
                 collector_preset=collector_preset,
+                collectors=collectors,
+                exclude=exclude,
                 tenant_name=tenant_name,
                 extra="--out outputs/google",
             ),
@@ -440,7 +446,7 @@ def build_m365_setup_guide(
         "probe": (
             f"auditex probe live --tenant-name {q(tenant_name)} --tenant-id {q(tenant_id)} "
             f"--auditor-profile {q(auditor_profile)} --mode app {credential} "
-            f"--surface {q(','.join(_dedupe([*selected, 'windows365'])))}"
+            f"--surface {q(','.join(selected))}"
         ),
         "run": (
             f"auditex run --tenant-name {q(tenant_name)} --tenant-id {q(tenant_id)} "
@@ -626,6 +632,8 @@ def _google_command(
     oauth_client: str,
     token_cache: str,
     collector_preset: str,
+    collectors: str | list[str] | None = None,
+    exclude: str | list[str] | None = None,
     tenant_name: str | None = None,
     extra: str = "",
 ) -> str:
@@ -635,6 +643,10 @@ def _google_command(
     else:
         parts.extend(["--oauth-client", oauth_client, "--token-cache", token_cache])
     parts.extend(["--domain", domain, "--customer-id", customer_id, "--collector-preset", collector_preset])
+    # The scopes and APIs of the guide are for this selection, so every command must make the same one.
+    for flag, names in (("--collectors", _split_values(collectors)), ("--exclude", _split_values(exclude))):
+        if names:
+            parts.extend([flag, ",".join(names)])
     if tenant_name:
         parts.extend(["--tenant-name", tenant_name])
     if extra:

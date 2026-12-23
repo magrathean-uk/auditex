@@ -16,13 +16,14 @@ if ($DryRun) {
 
 function Ensure-TeamFromGroup {
   param([string]$GroupDisplayName)
-  $group = Get-MgGroup -Filter "displayName eq '$($GroupDisplayName.Replace("'", "''"))'" -ErrorAction SilentlyContinue
-  if (-not $group) { throw "Missing M365 group $GroupDisplayName." }
-
+  # A dry run has no tenant-checked Graph session, so it plans without any tenant lookup.
   if ($DryRun) {
     Write-BootstrapEvent -Message "team.wouldSeedFromGroup" -Status "success" -Step "teams" -Details @{group=$GroupDisplayName}
-    return $group
+    return $null
   }
+
+  $group = Get-MgGroup -Filter "displayName eq '$($GroupDisplayName.Replace("'", "''"))'" -ErrorAction SilentlyContinue
+  if (-not $group) { throw "Missing M365 group $GroupDisplayName." }
 
   $teamState = $null
   try {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Collection
 from typing import Any
 
 from .compare import CATEGORIES
@@ -15,6 +16,8 @@ NOT_EXPRESSIBLE = "not_expressible"
 # Categories that are neither agreement nor an explained difference: each one is an open item before publishing.
 OPEN = ("disagreement", "auditex_row_invalid", "auditex_not_assessed", "auditex_decided", "release_delta",
         "cisa_only", "auditex_only")
+# Upstream may fail on a rare input; above this share of the tenants the figure no longer speaks for the run.
+MAX_UPSTREAM_ERROR_SHARE = 0.01
 
 
 def new_aggregate() -> dict[str, Any]:
@@ -79,8 +82,11 @@ def figure(counts: dict[str, int]) -> dict[str, Any]:
 
 
 def summarise(aggregates: dict[str, dict[str, Any]], *, pins: dict[str, Any], specs: dict[str, Any],
-              coverage: dict[str, Any] | None = None, harness_clusters: int = 0) -> dict[str, Any]:
-    """``aggregates`` is ``{provider: merged aggregate}``; the result is the document written as summary.json."""
+              coverage: dict[str, Any] | None = None, harness_clusters: int = 0,
+              incomplete: Collection[str] = ()) -> dict[str, Any]:
+    """``aggregates`` is ``{provider: merged aggregate}``; the result is the document written as summary.json.
+    ``incomplete`` names the providers whose shards are not one whole set. Such a run, and one that did not judge the
+    number of tenants its spec asks for, is never publishable."""
     providers: dict[str, Any] = {}
     for provider in sorted(aggregates):
         agg = aggregates[provider]
@@ -106,7 +112,10 @@ def summarise(aggregates: dict[str, dict[str, Any]], *, pins: dict[str, Any], sp
             "manual_policies": manual,
             "policies": {p: {**{k: v for k, v in sorted(c.items())}, "scored": figure(c)["scored"],
                              "agreement": figure(c)["agreement"]} for p, c in sorted(per_policy.items())},
-            "publishable": head["open"] == 0 and agg["lane_b_differences"] == 0 and agg["harness"] == 0,
+            "publishable": (head["open"] == 0 and agg["lane_b_differences"] == 0 and agg["harness"] == 0
+                            and head["scored"] > 0 and provider not in incomplete
+                            and agg["tenants"] == (specs.get(provider) or {}).get("count")
+                            and agg["upstream_errors"] <= agg["tenants"] * MAX_UPSTREAM_ERROR_SHARE),
         }
     return {"schema": SCHEMA, "pins": pins, "specs": specs, "providers": providers,
             "harness_clusters": harness_clusters, "coverage": coverage}
@@ -128,9 +137,10 @@ def render_markdown(doc: dict[str, Any]) -> str:
     lines = ["# SCuBA parity sweep", "", "Pins: " + ", ".join(f"{k} {v}" for k, v in sorted(doc["pins"].items())) + ".", ""]
     for provider, block in doc["providers"].items():
         head = block["headline"]
+        requested = (doc["specs"].get(provider) or {}).get("count", "an unknown number")
         pct = "n/a" if head["agreement"] is None else f"{head['agreement'] * 100:.4f}%"
         lines += [f"## {provider}", "",
-                  f"Tenants {block['tenants']} (rendered {block['rendered']}, harness failures "
+                  f"Tenants {block['tenants']} of {requested} requested (rendered {block['rendered']}, harness failures "
                   f"{block['harness_failures']}, upstream errors {block['upstream_errors']}, invalid replay bundles {block['invalid_bundles']}). Agreement {pct} ({head['agree']} of {head['scored']} scored "
                   f"judgements); open {head['open']}; lane B differences {block['lane_b']['differences']} "
                   f"over {block['lane_b']['checked']} tenants (not expressible on one view, classified: "
