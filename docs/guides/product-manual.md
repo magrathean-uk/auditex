@@ -281,6 +281,8 @@ A completed run directory contains the contract artifacts. Start with:
 The auditor score grade in the report pack and `auditex report analyze` is `blocked` when no collector completed, or
 when coverage gaps bring the coverage component to 0 (six gaps on a partial run, seven on an ok run); such a run has
 no score to read.
+A run that is partial or has a coverage gap is graded `usable` at most. The score is about the evidence, not about
+how secure the tenant is; findings that only record a failed read do not raise it.
 Accepted-risk findings with expired waiver dates are stale for handoff and should be treated like a review blocker until re-approved.
 
 ### Attack paths

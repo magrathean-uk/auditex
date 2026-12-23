@@ -126,7 +126,8 @@ def test_an_assigned_ring_makes_the_profile_gap_irrelevant_and_the_deferral_rule
         "windows_device_count": 3,
         "update_profiles_gap": "update_profiles_blocked",
     }
-    ring = {"kind": endpoint_posture.UPDATE_RING_KIND, "assigned": True, "assignments_known": True, "key": "update_ring:r1"}
+    ring = {"kind": endpoint_posture.UPDATE_RING_KIND, "assigned": True, "assignments_known": True, "key": "update_ring:r1",
+            "automatic_update_mode": "windowsDefault"}
     snapshot = {endpoint_posture.UPDATE_SECTION: {"records": [summary, ring]}}
 
     assert rule_inputs_gap(NOT_ASSIGNED, snapshot) is None, "a ring is assigned whatever the profile lists say"

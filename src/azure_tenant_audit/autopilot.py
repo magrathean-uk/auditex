@@ -227,6 +227,10 @@ def _score_grade(score: int) -> str:
     return "blocked"
 
 
+# The highest score of a run that is partial or has coverage gaps: "usable", never "strong" or "ultimate".
+_INCOMPLETE_RUN_SCORE_LIMIT = 74
+
+
 def _open_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [item for item in _rows(findings) if str(item.get("status") or "open") == "open"]
 
@@ -287,12 +291,17 @@ def build_auditor_score(
     coverage_gaps: list[dict[str, Any]] | None = None,
     completed_collectors: int | None = None,
 ) -> dict[str, Any]:
-    """``completed_collectors`` (when the caller knows it): 0 means no collector finished, which is graded blocked."""
+    """How good the run's evidence is; it says nothing about how secure the tenant is.
+
+    ``completed_collectors`` (when the caller knows it): 0 means no collector finished, which is graded blocked.
+    """
     rows = enrich_findings_for_autopilot(findings)
-    total = len(rows)
-    evidenced = sum(1 for item in rows if _has_supported_ref(item))
-    high_confidence = sum(1 for item in rows if item.get("confidence") == "high")
-    unsupported = total - evidenced
+    # A finding that records a failed read always cites its own diagnostic, so it is no sign of good evidence.
+    judged = [item for item in rows if not is_evidence_gap(item)]
+    total = len(judged)
+    evidenced = sum(1 for item in judged if _has_supported_ref(item))
+    high_confidence = sum(1 for item in judged if item.get("confidence") == "high")
+    unsupported = sum(1 for item in rows if not _has_supported_ref(item))
     gaps = _rows(coverage_gaps)
 
     coverage = 100 if overall_status == "ok" else 80
@@ -301,7 +310,7 @@ def build_auditor_score(
     # are no better than the coverage behind them.
     evidence_depth = int(round((evidenced / total) * 100)) if total else coverage
     finding_confidence = int(round((high_confidence / total) * 100)) if total else coverage
-    report_usability = 100 if evidence_paths and (rows or not gaps) else 70
+    report_usability = 100 if evidence_paths and (judged or not gaps) else 70
     false_positive_resistance = max(0, 100 - unsupported * 25)
     license_fit = 100
     components = {
@@ -322,11 +331,13 @@ def build_auditor_score(
             + license_fit * 0.10
         )
     )
+    if gaps or overall_status != "ok":
+        score = min(score, _INCOMPLETE_RUN_SCORE_LIMIT)
     return {
         "score": score,
         "grade": "blocked" if coverage == 0 or completed_collectors == 0 else _score_grade(score),
         "components": components,
-        "finding_count": total,
+        "finding_count": len(rows),
         "unsupported_claim_count": unsupported,
         "coverage_gap_count": len(gaps),
     }
@@ -432,8 +443,8 @@ def build_report_qa(findings: list[dict[str, Any]], coverage_gaps: list[dict[str
     unsupported = [str(item.get("id")) for item in rows if not _has_supported_ref(item)]
     low_confidence = [str(item.get("id")) for item in rows if item.get("confidence") != "high"]
     gaps = _rows(coverage_gaps)
-    # Zero findings beside coverage gaps is no evidence at all, not every finding evidenced.
-    no_evidence = not rows and bool(gaps)
+    # No finding about the tenant beside coverage gaps is no evidence at all, not every finding evidenced.
+    no_evidence = all(is_evidence_gap(item) for item in rows) and bool(gaps)
     status = "pass"
     if unsupported:
         status = "fail"
@@ -661,7 +672,9 @@ def build_board_report_sections(
     blocker_count: int,
     coverage_gaps: list[dict[str, Any]] | None = None,
     completed_collectors: int | None = None,
+    platform: str | None = None,
 ) -> dict[str, Any]:
+    """``platform`` is the run's own; without it the findings decide, and a run without any reads as Microsoft 365."""
     rows = enrich_findings_for_autopilot(findings)
     open_findings = [item for item in rows if str(item.get("status") or "open") == "open"]
     severity_counts: dict[str, int] = {}
@@ -695,7 +708,7 @@ def build_board_report_sections(
     ]
     intelligence = build_basic_license_intelligence(
         tenant_name=tenant_name,
-        platform=_infer_platform(rows),
+        platform=platform or _infer_platform(rows),
         overall_status=overall_status,
         findings=rows,
         evidence_paths=evidence_paths,

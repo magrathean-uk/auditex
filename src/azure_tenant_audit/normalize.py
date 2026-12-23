@@ -42,7 +42,7 @@ from .data_minimisation import (
     minimise_mailbox_settings,
     replay_graph_inbox_rule,
 )
-from .detection_coverage import build_detection_signals
+from .detection_coverage import SIGNAL_SECTIONS, build_detection_signals
 from .directory_relationships import normalize_directory_relationships
 from .distinct_records import (
     canonical_text,
@@ -379,8 +379,13 @@ class _NormalizationSources:
             return Evidence(EVIDENCE_TRUNCATED, rows, "incomplete_read")
         return Evidence(EVIDENCE_COLLECTED, rows)
 
-    def analysis_payloads(self, collectors: tuple[str, ...]) -> dict[str, dict[str, Any]]:
-        """Temporary complete views for analyses that consume raw-shaped sections."""
+    def analysis_payloads(
+        self, collectors: tuple[str, ...], sections: frozenset[tuple[str, str]] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Temporary complete views for analyses that consume raw-shaped sections.
+
+        The rows of every view are held together, so an analysis that needs a few sections names them.
+        """
         result: dict[str, dict[str, Any]] = {}
         for collector in collectors:
             payload = self.payloads.get(collector)
@@ -388,6 +393,8 @@ class _NormalizationSources:
                 continue
             result[collector] = {}
             for name, section in payload.items():
+                if sections is not None and (collector, name) not in sections:
+                    continue
                 if not self.is_endpoint(section):
                     result[collector][name] = section
                     continue
@@ -2138,6 +2145,9 @@ def _build_endpoint_records(
                 state_read=statuses[endpoint_posture.READ_OK],
                 state_not_reported=statuses[endpoint_posture.READ_NOT_REPORTED],
                 state_read_failed=statuses[endpoint_posture.READ_FAILED],
+                state_out_of_date=sum(
+                    1 for row in states if endpoint_posture.defender_report_out_of_date(row, today or endpoint_posture.today_utc())
+                ),
                 read_via="Intune managedDevices/{id}/windowsProtectionState (GET per Windows device)",
             ),
         ]
@@ -2589,6 +2599,9 @@ def build_normalized_snapshot(
                         target_type=target_type,
                         target_id=target_id,
                         target_name=target.get("displayName") or target.get("userPrincipalName") or target_id,
+                        # A display name and an object id do not say which organisation a person belongs to.
+                        target_user_principal_name=target.get("userPrincipalName") or target.get("loginName"),
+                        target_email=target.get("email"),
                         roles=roles,
                         link_scope=link_scope,
                     )
@@ -3437,7 +3450,7 @@ def build_normalized_snapshot(
             _record("detection_signal", "detection_coverage", str(row["name"]), **row)
             for row in build_detection_signals(
                 # The licence list backs the Defender signal; on its own it does not create the section.
-                sources.analysis_payloads((*_DETECTION_SOURCE_COLLECTORS, "licensing")), diagnostics
+                sources.analysis_payloads((*_DETECTION_SOURCE_COLLECTORS, "licensing"), SIGNAL_SECTIONS), diagnostics
             )
         ]
         if any(collector_payloads.get(name) for name in _DETECTION_SOURCE_COLLECTORS)

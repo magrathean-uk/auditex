@@ -106,7 +106,7 @@
     },
     {
       "requirement_id": "ce.sum.automatic_updates",
-      "evidence_limits": "Covers update ring assignment for managed Windows devices only; other software and devices need other proof."
+      "evidence_limits": "Covers update rings for managed Windows devices only: whether one is assigned and installs updates without the user; other software and devices need other proof."
     },
     {
       "requirement_id": "ce.sum.vulnerability_fixes_14_days",
@@ -162,7 +162,7 @@
     },
     {
       "requirement_id": "ce.mp.antimalware",
-      "evidence_limits": "Covers Defender state on managed Windows devices only; the mail malware filter concerns mail flow and is no proof of endpoint protection."
+      "evidence_limits": "Covers Defender state on managed Windows devices only, as each device last reported it; the mail malware filter concerns mail flow and is no proof of endpoint protection."
     },
     {
       "requirement_id": "ce.mp.app_allow_listing",

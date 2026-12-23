@@ -127,7 +127,7 @@ Corrections compared with the old `cis_m365_v3` values:
 | `identity.global_admin_mfa_not_registered` | `1.1.2`, `1.1.3`, `5.2.2` | `5.2.3.4` |
 | `identity.user_mfa_not_registered` | `1.1.2`, `1.1.3` | `5.2.3.4` |
 | `ca.admin_mfa_not_enforced` | none | `5.2.2.1` |
-| `app_credentials.secret_long_validity` | `5.1.5` | `5.1.5.4` |
+| `app_credentials.secret_long_validity` (secrets of applications and of service principals, except those Microsoft owns and managed identities) | `5.1.5` | `5.1.5.4` |
 | Other `app_credentials.*`, `cross_tenant_access.*`, `identity.global_admin_disabled`, `identity.global_admin_stale_password`, `identity.admin_set_unverified`, `identity.stale_guest`, `identity.guest_with_privileged_role`, `security.*`, `intune.*` | various | none (no matching v7 control) |
 
 ## Mapping method
@@ -149,7 +149,8 @@ Corrections compared with the old `cis_m365_v3` values:
 finding's own mappings, touches. Each row has a status:
 
 - `fail`: at least one mapped rule has an open finding.
-- `accepted_risk`: the only findings for the mapped rules are waived.
+- `accepted_risk`: the only findings for the mapped rules are waived. A waiver accepts what was found, not what could
+  not be judged: a waived rule whose evidence was incomplete has `evaluated` false and a `reason`.
 - `pass`: every mapped rule was evaluated and produced no finding. A rule counts as evaluated
   only when every collector that feeds it reached a `complete_*` coverage status and the
   evidence it reads was present.
@@ -237,14 +238,17 @@ The defender collector reads `/security/secureScores` and `/security/secureScore
 Normalization keeps each snapshot's `controlScores` and the control profiles' maximum scores.
 For every control profile id mapped under `ms_secure_score`, the report shows Microsoft's score,
 the maximum score, and a `microsoft_state` (`implemented`, `partial`, `not_implemented`, or
-`no_data`). It compares that with Auditex's open findings for the mapped rules:
+`no_data`). It compares that with `auditex_state`: `fail` (an open finding), `accepted_risk` (only waived findings),
+`no_finding` (every mapped rule was evaluated and found nothing) or `not_assessed`:
 
-- `agrees`: both sources report a gap, or neither does.
-- `auditex_only`: Auditex has an open finding but Microsoft scores the control as fully
+- `agrees`: both sources see a gap, accepted or not, or neither does.
+- `auditex_only`: Auditex has an open or accepted finding but Microsoft scores the control as fully
   implemented. Review the finding evidence. Microsoft's score may lag, or it may measure a
   narrower condition.
 - `microsoft_only`: Microsoft reports a gap that Auditex did not flag. The rule may not have
   been assessed in this run.
+- `auditex_not_assessed`: Microsoft scores the control as fully implemented, but not every mapped rule could be
+  evaluated. This is no second opinion.
 - `no_microsoft_data`: the snapshot has no score for that control.
 
 The `secure_score.low_overall` rule raises a finding when the latest snapshot's
@@ -616,7 +620,8 @@ confidence and `evidence_limits` for every row.
   the row reads `not_assessed` with `reason` `partial_requirement_no_gap_found`, and `evidence` shows
   how many rules were evaluated and passed. A partial requirement never reads `pass`. A row whose rules
   were not all evaluated is `not_assessed` too, with `reason` `rules_not_evaluated` and the per-rule reasons in
-  `not_assessed_reasons` (for example `collector_not_complete:identity`). A row mapped only to `supporting` rules is
+  `not_assessed_reasons` (for example `collector_not_complete:identity`). An `accepted_risk` row lists there what its
+  rules could not judge. A row mapped only to `supporting` rules is
   `not_assessed` with `reason` `supporting_evidence_only`.
 - `manual`, `ce_plus_assessor_test` and `provider_responsibility` rows are always `not_assessed`, with
   `reason` set to `requirement_status:<status>`, whatever their mapped rules report. An unknown

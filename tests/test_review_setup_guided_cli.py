@@ -404,6 +404,23 @@ def test_r121_clean_run_with_no_findings_and_no_gaps_still_scores_high() -> None
     assert score["grade"] == "ultimate"
 
 
+def test_a_failed_read_does_not_raise_the_evidence_score() -> None:
+    from azure_tenant_audit.autopilot import build_auditor_score, build_report_qa
+
+    gaps = [{"collector": "identity", "surface": "identity", "status": "partial"}]
+    reference = {"artifact_path": "diagnostics.json", "artifact_kind": "diagnostics", "collector": "identity", "record_key": "k"}
+    issue = {"id": "i", "rule_id": "collector.issue.collector", "severity": "medium", "status": "open", "evidence_refs": [reference]}
+    weakness = {**issue, "id": "w", "rule_id": "identity.stale_guest"}
+
+    def score(*findings: dict) -> dict:
+        return build_auditor_score(findings=list(findings), overall_status="partial", evidence_paths=["x"], coverage_gaps=gaps)
+
+    assert score(issue)["components"] == score()["components"]
+    assert score(issue)["grade"] == score(weakness)["grade"] == "usable"
+    assert score(issue)["finding_count"] == 1
+    assert build_report_qa([issue], coverage_gaps=gaps)["checks"]["every_finding_has_evidence"] is False
+
+
 def test_r121_report_qa_checks_are_not_vacuously_true_without_evidence() -> None:
     from azure_tenant_audit.autopilot import build_report_qa
 

@@ -4030,10 +4030,25 @@ def _append_policy_explanations_markdown(lines: list[str], rows: list[dict[str, 
         lines.append("")
 
 
+# Two report sections whose figures are easily read as the tenant's security result: the title, and what they measure.
+_AUDITOR_SCORE_TITLE = "Evidence quality score (not a security rating)"
+_SCORE_NOTES = {
+    _AUDITOR_SCORE_TITLE: (
+        "How complete and well supported this run's evidence is, from 0 to 100. A high score does not mean that the "
+        "tenant is secure: the risk score and the findings say that."
+    ),
+    "Control Simulator": (
+        "current_risk_score adds up fixed points for every open finding and has no upper limit, so it cannot be compared "
+        "with the risk score, which runs from 0 to 100. In both, higher is worse."
+    ),
+}
+
+
 def _append_mapping_markdown(lines: list[str], title: str, payload: Mapping[str, Any]) -> None:
     if not payload:
         return
-    lines.extend(["", f"## {title}", "", "| Field | Value |", "| --- | --- |"])
+    note = [_SCORE_NOTES[title], ""] if title in _SCORE_NOTES else []
+    lines.extend(["", f"## {title}", "", *note, "| Field | Value |", "| --- | --- |"])
     for key in sorted(payload):
         lines.append(f"| {_markdown_cell(key)} | {_markdown_value(payload[key])} |")
 
@@ -4682,7 +4697,7 @@ def _markdown_fact_lines(selected_sections: Mapping[str, Any], findings_availabl
         f"- Findings: {_markdown_cell(findings_text)}",
         f"- Open: {_markdown_cell(_shown_data(summary.get('open_count'), count=True))}",
         *accepted_line,
-        f"- Risk: {_markdown_cell(grade_score(risk))}",
+        f"- Risk: {_markdown_cell(grade_score(risk))} (higher is worse)",
         f"- Evidence coverage: {_markdown_cell(grade_score(assurance))}",
         f"- Scorecard: {_markdown_cell(grade_score(scorecard))}",
     ]
@@ -4743,7 +4758,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
     _append_mapping_markdown(lines, "Technical Appendix", _mapping(selected_sections.get("technical_appendix")))
     _append_mapping_markdown(lines, "Citation Summary", _mapping(selected_sections.get("citation_summary")))
     _append_mapping_markdown(lines, "License Profile", _mapping(selected_sections.get("license_profile")))
-    _append_mapping_markdown(lines, "Auditor Score", _mapping(selected_sections.get("auditor_score")))
+    _append_mapping_markdown(lines, _AUDITOR_SCORE_TITLE, _mapping(selected_sections.get("auditor_score")))
     if "attack_paths" in selected_sections:
         _append_rows_markdown(
             lines,
@@ -5131,7 +5146,8 @@ def _facts_table(values: Mapping[str, Any]) -> str:
 def _render_key_values(title: str, values: Mapping[str, Any]) -> str:
     if not values:
         return f'<section><h2>{_html(title)}</h2><p class="empty">Nothing recorded in this bundle.</p></section>'
-    return f"<section><h2>{_html(title)}</h2>{_facts_table(values)}</section>"
+    note = f"<p>{_html(_SCORE_NOTES[title])}</p>" if title in _SCORE_NOTES else ""
+    return f"<section><h2>{_html(title)}</h2>{note}{_facts_table(values)}</section>"
 
 
 def _cell_or_missing(value: Any, render: Callable[[Any], str]) -> str:
@@ -5423,7 +5439,7 @@ def _render_figures(selected_sections: Mapping[str, Any], *, findings_available:
         + _figure("Findings", count, "recorded", included="findings" in selected_sections or "summary" in selected_sections)
         + _figure("Surfaces complete", complete if surfaces else None, f"of {len(surfaces)}")
         + _figure("Unavailable sources", sources, "collector" if sources == 1 else "collectors")
-        + _figure("Risk score", score, note=f"Grade: {grade}" if grade else "")
+        + _figure("Risk score", score, note=f"Grade: {grade}; higher is worse" if grade else "")
         + "</dl>"
     )
 
@@ -5508,7 +5524,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         ("technical_appendix", "Technical Appendix"),
         ("citation_summary", "Citation Summary"),
         ("license_profile", "License Profile"),
-        ("auditor_score", "Auditor Score"),
+        ("auditor_score", _AUDITOR_SCORE_TITLE),
         ("control_simulator", "Control Simulator"),
         ("report_qa", "Report QA"),
     ):

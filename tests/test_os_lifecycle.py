@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from azure_tenant_audit import os_lifecycle
+from azure_tenant_audit.endpoint_posture import device_posture_summary
 from azure_tenant_audit.os_lifecycle import (
     REASON_NOT_IN_TABLE,
     REASON_PLATFORM_NOT_COVERED,
@@ -153,6 +154,19 @@ def test_lifecycle_lookups_use_only_the_shipped_table(monkeypatch: pytest.Monkey
 
 
 # ---- classification -------------------------------------------------------------------------------------
+
+
+def test_a_release_without_an_end_date_is_unknown_once_the_table_is_out_of_date() -> None:
+    for system, version in (("macOS", "15.1"), ("iOS", "18.5"), ("Android", "14")):
+        assert classify(system, version, _VERIFIED + timedelta(days=180)).state == STATE_SUPPORTED, system
+        late = classify(system, version, _VERIFIED + timedelta(days=181))
+        assert (late.state, late.reason) == (STATE_UNKNOWN, "lifecycle_table_out_of_date"), system
+    # A published end date does not age.
+    assert classify("Windows", "10.0.26200.6584", _VERIFIED + timedelta(days=181)).state == STATE_SUPPORTED
+    summary = device_posture_summary(
+        [{"platform": "macOS", "os_version": "15.1"}], read_state="collected", today=_VERIFIED + timedelta(days=181)
+    )
+    assert summary["os_lifecycle_unknown_reasons"] == [{"reason": "lifecycle_table_out_of_date", "count": 1}]
 
 
 def test_windows_builds_are_judged_on_their_end_of_support_date() -> None:

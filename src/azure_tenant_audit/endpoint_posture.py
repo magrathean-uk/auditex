@@ -41,6 +41,8 @@ STALE_SYNC_DAYS_ENV = "AUDITEX_STALE_SYNC_DAYS"
 DEFAULT_STALE_SYNC_DAYS = 14
 STALE_SYNC_DAYS_MAX = 3650
 UPDATE_DEFERRAL_LIMIT_DAYS = 14
+# A Defender state says what the device last reported. After the same 14 days it no longer shows that protection is on now.
+DEFENDER_REPORT_MAX_AGE_DAYS = 14
 
 # Platforms that have a classic Intune compliance policy template (the ones the missing-policy rule judges).
 COMPLIANCE_PLATFORMS = (os_lifecycle.FAMILY_WINDOWS, os_lifecycle.FAMILY_MACOS, os_lifecycle.FAMILY_IOS, os_lifecycle.FAMILY_ANDROID)
@@ -149,6 +151,11 @@ def _family(device: Mapping[str, Any]) -> str | None:
     return device.get("os_family") or os_lifecycle.os_family(device.get("platform"))
 
 
+def platform_unknown(device: Mapping[str, Any]) -> bool:
+    """Whether the device could be on any platform: Intune reported none, or one that is not recognised ("Unknown")."""
+    return _family(device) is None and not platform_outside_lifecycle_table(device.get("platform"))
+
+
 def encryption_state(device: Mapping[str, Any]) -> str:
     value = device.get("is_encrypted")
     if not isinstance(value, bool):
@@ -157,8 +164,11 @@ def encryption_state(device: Mapping[str, Any]) -> str:
 
 
 def jailbreak_state(device: Mapping[str, Any]) -> str:
-    """Jailbreak and root detection exists on iOS and Android; Intune does not report it for the rest."""
-    if _family(device) not in os_lifecycle.MOBILE_FAMILIES:
+    """Jailbreak and root detection exists on iOS and Android; Intune does not report it for the rest.
+
+    A device whose platform is unknown may be a phone, so without a value it is unknown, not outside the check.
+    """
+    if _family(device) not in os_lifecycle.MOBILE_FAMILIES and not platform_unknown(device):
         return STATE_NOT_APPLICABLE
     value = device.get("jail_broken")
     if not isinstance(value, bool):
@@ -212,9 +222,10 @@ def device_posture_summary(
     Whether a device can be judged at all is fixed here: a device with no last-sync time, or an OS the
     table does not describe, is unknown whatever day it is. A device on a platform known to be outside the table
     (Linux, Windows Server, Windows Phone) is counted in ``os_lifecycle_not_covered``, not as unknown; an unrecognised
-    platform (Intune's "Unknown") is unknown. The one date-dependent unknown, a Windows build
+    platform (Intune's "Unknown") is unknown. A date-dependent unknown, a Windows build
     whose Home/Pro end of support has passed but whose Enterprise/Education date has not, is counted as of
-    ``os_lifecycle_evaluated_on`` because the edition is not in the data.
+    ``os_lifecycle_evaluated_on`` because the edition is not in the data. So is a release without an end date once the
+    table itself is too old to say that the vendor still patches it.
     """
     today = today or today_utc()
     encryption = Counter(encryption_state(device) for device in devices)
@@ -241,8 +252,12 @@ def device_posture_summary(
                 lifecycle_reasons["platform_unrecognised"] += 1
         elif release is None:
             lifecycle_reasons[str(reason)] += 1
-        elif os_lifecycle.classify(device.get("platform"), device.get("os_version"), today).state == os_lifecycle.STATE_EDITION_DEPENDENT:
-            edition_dependent += 1
+        else:
+            result = lifecycle(device, today)
+            if result.state == os_lifecycle.STATE_EDITION_DEPENDENT:
+                edition_dependent += 1
+            elif result.state == os_lifecycle.STATE_UNKNOWN:
+                lifecycle_reasons[str(result.reason)] += 1
     return {
         "read_state": read_state,
         "read_detail": read_detail,
@@ -397,6 +412,10 @@ QUALITY_PROFILE_FIELDS = ("id", "displayName", "lastModifiedDateTime", "expedite
 FEATURE_PROFILE_FIELDS = ("id", "displayName", "lastModifiedDateTime", "featureUpdateVersion", "rolloutSettings", "endOfSupportDate")
 
 
+RING_NOTIFIES_ONLY = "update_ring_only_notifies"
+RING_MODE_UNKNOWN = "update_ring_mode_not_returned"
+
+
 def is_update_ring(item: Mapping[str, Any]) -> bool:
     return _type_name(item.get("@odata.type")) == UPDATE_RING_TYPE
 
@@ -433,25 +452,40 @@ def quality_pause_active(ring: Mapping[str, Any], now: datetime) -> bool | None:
     return expiry is None or expiry > now
 
 
+def ring_automatic_update_gap(ring: Mapping[str, Any]) -> str | None:
+    """Why an assigned ring does not show that updates install by themselves, or ``None`` when it does.
+
+    A deadline forces the installation whatever the mode is. Without one the mode decides: ``notifyDownload`` leaves the
+    download to the user, and ``userDefined`` or no value states no intent.
+    """
+    if isinstance(ring.get("quality_deadline_days"), int):
+        return None
+    mode = str(ring.get("automatic_update_mode") or "").strip().lower()
+    if mode.startswith("autoinstall") or mode == "windowsdefault":
+        return None
+    return RING_NOTIFIES_ONLY if mode == "notifydownload" else RING_MODE_UNKNOWN
+
+
 def ring_install_delay_days(ring: Mapping[str, Any]) -> int | None:
     """The longest a quality update can wait: the deferral, plus the deadline and the restart grace period when a deadline is set.
 
     Windows installs an update once the deferral ends; the deadline is how many days after that it is forced, and the
     grace period how many days after the deadline a restart is forced. Without a deadline nothing is forced and the
-    deferral alone decides. ``None`` when the deferral was not returned.
+    deferral alone decides. ``None`` when the deferral was not returned, or when the ring only notifies the user, so
+    that nothing limits the wait.
     """
     deferral = ring.get("quality_deferral_days")
     if not isinstance(deferral, int):
         return None
     deadline = ring.get("quality_deadline_days")
     if not isinstance(deadline, int):
-        return deferral
+        return None if ring_automatic_update_gap(ring) == RING_NOTIFIES_ONLY else deferral
     grace = ring.get("deadline_grace_days")
     return deferral + deadline + (grace if isinstance(grace, int) else 0)
 
 
 def ring_delay_reasons(ring: Mapping[str, Any], now: datetime) -> list[str]:
-    """Why an assigned ring delays quality updates beyond the 14 days Cyber Essentials allows."""
+    """Why an assigned ring lets quality updates wait longer than the 14 days Cyber Essentials allows."""
     reasons: list[str] = []
     deferral = ring.get("quality_deferral_days")
     delay = ring_install_delay_days(ring)
@@ -461,6 +495,9 @@ def ring_delay_reasons(ring: Mapping[str, Any], now: datetime) -> list[str]:
         reasons.append("quality_deferral_and_deadline_over_14_days")
     if quality_pause_active(ring, now):
         reasons.append("quality_updates_paused")
+    if ring_automatic_update_gap(ring) == RING_NOTIFIES_ONLY:
+        # The user starts the download and no deadline forces it, so an update can wait without limit.
+        reasons.append(RING_NOTIFIES_ONLY)
     return reasons
 
 
@@ -535,6 +572,14 @@ def defender_states(row: Mapping[str, Any]) -> dict[str, str]:
         "realtime_state": STATE_UNKNOWN if realtime is None else (STATE_ON if realtime else STATE_OFF),
         "signature_state": signatures,
     }
+
+
+def defender_report_out_of_date(state: Mapping[str, Any], today: date) -> bool:
+    """Whether a normalized state that was read is undated or older than ``DEFENDER_REPORT_MAX_AGE_DAYS`` on ``today``."""
+    if state.get("read_status") != READ_OK:
+        return False
+    reported = parse_timestamp(state.get("last_reported_at"))
+    return reported is None or (today - reported.date()).days > DEFENDER_REPORT_MAX_AGE_DAYS
 
 
 def defender_state_fields(row: Mapping[str, Any]) -> dict[str, Any]:

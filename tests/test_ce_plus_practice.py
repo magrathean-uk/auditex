@@ -456,6 +456,10 @@ def _assert_no_leak(text: str) -> None:
         ("intune.device_noncompliant", "compliance_unknown_for_17_devices", "compliance_unknown_for_17_devices"),
         ("intune.defender_av_off", "defender_state_unavailable_for_3_devices", "defender_state_unavailable_for_3_devices"),
         ("intune.defender_av_off", "defender_av_state_unknown_for_12_devices", "defender_av_state_unknown_for_12_devices"),
+        ("intune.defender_av_off", "defender_state_out_of_date_for_3_devices", "defender_state_out_of_date_for_3_devices"),
+        ("intune.defender_av_off", "platform_unknown_for_1_devices", "platform_unknown_for_1_devices"),
+        ("intune_depth.update_ring_not_assigned", "update_ring_only_notifies", "update_ring_only_notifies"),
+        ("intune_depth.update_ring_not_assigned", "update_ring_mode_not_returned", "update_ring_mode_not_returned"),
         ("intune.device_os_end_of_life", "os_lifecycle_unknown_for_two_devices", "reason_unrecognised"),
         ("intune.device_os_end_of_life", "os_lifecycle_unknown_for_2_devices_at_contoso", "reason_unrecognised"),
         ("intune.device_os_end_of_life", "certified_for_2_devices", "reason_unrecognised"),
@@ -559,6 +563,13 @@ def test_an_unknown_platform_gets_only_platform_neutral_actions() -> None:
 
     assert payload["run"]["platform"] == "unknown"
     assert {_platform_of(row["action_id"]) for row in payload["next_actions"]} == {"any"}
+
+
+def test_an_accepted_gap_still_names_what_its_rule_could_not_judge() -> None:
+    rule = {**_rule("intune.device_stale_sync", "accepted_risk", reason="last_sync_unknown_for_5_devices"), "evaluated": False}
+    row = _by_id(build_practice_run(_full_section(**{PARTIAL: _row(PARTIAL, "accepted_risk", [rule])}), M365, CATALOGUE, as_of=AS_OF))[PARTIAL]
+    assert row["evidence_state"] == "gap_accepted" and "missing" in row["evidence_flags"]
+    assert row["unknown_reasons"] == ["last_sync_unknown_for_5_devices"]
 
 
 def test_an_accepted_gap_is_shown_apart_from_an_observed_gap() -> None:

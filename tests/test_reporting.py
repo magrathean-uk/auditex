@@ -261,7 +261,7 @@ def test_render_report_supports_md_csv_and_html(tmp_path: Path) -> None:
 
     md_content = Path(md_result["output_path"]).read_text(encoding="utf-8")
     assert md_content.startswith("# Auditex Report")
-    assert "Risk: high / 40" in md_content
+    assert "Risk: high / 40 (higher is worse)" in md_content
     assert "Evidence coverage: usable / 75" in md_content
     assert "Scorecard: usable / 80" in md_content
     assert "Live readiness: partial" in md_content
@@ -273,7 +273,8 @@ def test_render_report_supports_md_csv_and_html(tmp_path: Path) -> None:
     assert "### Known Limits" in md_content
     assert "read_only_audit_default" in md_content
     assert "## Next Actions" in md_content
-    assert "## Auditor Score" in md_content
+    assert "## Evidence quality score (not a security rating)" in md_content
+    assert "does not mean that the tenant is secure" in md_content
     assert "identity -> mail_exfiltration" in md_content
     assert "## Report QA" in md_content
     assert "identity: complete" in md_content
@@ -296,6 +297,7 @@ def test_render_report_supports_md_csv_and_html(tmp_path: Path) -> None:
     assert "Disable unapproved forwarding." in csv_content
     html_content = Path(html_result["output_path"]).read_text(encoding="utf-8")
     assert "<html" in html_content.lower()
+    assert "Evidence quality score (not a security rating)</h2><p>" in html_content
     assert "Mail leaves the tenant boundary." in html_content
     assert "Disable unapproved forwarding." in html_content
     assert "Proof Table" in html_content
@@ -640,7 +642,7 @@ def test_html_report_shows_four_labelled_figures_with_metric_and_unit_apart() ->
         '<div class="figure"><dt class="figure-label">Unavailable sources</dt><dd class="figure-value">'
         '<span class="figure-metric">1</span> <span class="figure-unit">collector</span></dd></div>'
         '<div class="figure"><dt class="figure-label">Risk score</dt><dd class="figure-value">'
-        '<span class="figure-metric">40</span></dd><dd class="figure-note">Grade: high</dd></div>'
+        '<span class="figure-metric">40</span></dd><dd class="figure-note">Grade: high; higher is worse</dd></div>'
         "</dl>"
     ) in page
 

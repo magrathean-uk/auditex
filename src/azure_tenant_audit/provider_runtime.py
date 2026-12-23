@@ -84,6 +84,7 @@ def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[st
         coverage_ledger=plan.coverage_ledger,
         breach_window=window_days,
         breach_as_of=plan.as_of,
+        platform=plan.bundle_metadata.get("platform"),
     )
     detection_records = _section_records(plan.normalized_snapshot, DETECTION_SECTION)
     if detection_records:
