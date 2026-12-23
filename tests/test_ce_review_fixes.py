@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from auditex import reporting
+from auditex import report_markdown
 from auditex.explorer import _baselines as explorer_baselines
 from azure_tenant_audit import baselines
 from azure_tenant_audit.baselines import build_baseline_alignment
@@ -139,7 +139,7 @@ def test_a_row_with_no_evaluated_rule_names_the_reasons() -> None:
 
 def _markdown(alignment: dict[str, Any]) -> list[str]:
     lines: list[str] = []
-    reporting._append_baseline_alignment_markdown(lines, alignment)
+    report_markdown._append_baseline_alignment_markdown(lines, alignment)
     return lines
 
 

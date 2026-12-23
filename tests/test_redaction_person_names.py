@@ -775,7 +775,7 @@ def _product_field_names() -> set[str]:
         internal_constants = {
             "src/azure_tenant_audit/federation_evidence.py": {"_UNASSESSED_REASONS", "_ROW_ERRORS", "_REFUSAL_CLASSES"},
             "src/azure_tenant_audit/scuba_assessment.py": {"COLLECTOR_ERROR_CLASSES"},
-            "src/auditex/reporting.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
+            "src/auditex/report_html.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
             # Gmail search operators are parsed in memory and never written as keys.
             "src/auditex/google_workspace/security_senders.py": {"_NON_SENDER_OPERATORS"},
             "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},

@@ -853,11 +853,8 @@ def test_malformed_normalised_evidence_is_a_fixed_refusal(runs: dict[str, Path],
 
 
 def test_a_bundle_without_the_section_renders_unknown_not_clean() -> None:
-    from auditex.reporting import (
-        _ce_plus_tables,
-        render_ce_plus_html,
-        render_ce_plus_markdown,
-    )
+    from auditex.report_ce_plus import _ce_plus_tables
+    from auditex.reporting import render_ce_plus_html, render_ce_plus_markdown
 
     payload = build_practice_run(None, M365, CATALOGUE, as_of=AS_OF)
     markdown = render_ce_plus_markdown(payload)

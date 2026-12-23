@@ -752,7 +752,7 @@ def test_cards_no_longer_carry_hidden_corner_elements(single: dict[str, Any], tm
 
 
 def test_proof_words_are_toned_alike_in_the_report_and_the_explorer() -> None:
-    from auditex.reporting import _status_word
+    from auditex.report_html import _status_word
 
     js = _asset("explorer.js")
 

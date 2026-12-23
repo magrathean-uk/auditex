@@ -1188,7 +1188,8 @@ def test_amendment_6_every_written_report_format_carries_the_notice(
     import csv
     import io
 
-    from auditex.reporting import _CSV_COLUMNS, render_report
+    from auditex.report_exports import _CSV_COLUMNS
+    from auditex.reporting import render_report
 
     keyless = _keyless_copy(sealed, tmp_path)
     before = _tree(keyless)

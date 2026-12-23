@@ -14,7 +14,7 @@ from __future__ import annotations
 import csv
 import io
 
-from auditex.reporting import _render_csv
+from auditex.report_exports import _render_csv
 
 _FINDINGS_UNSORTED = [
     {

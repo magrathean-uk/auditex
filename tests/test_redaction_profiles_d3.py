@@ -184,19 +184,19 @@ def test_d3_snapshot_refuses_new_unreadable_directory(run: Path, monkeypatch: py
 
 
 def test_d3_preview_refuses_fifo_added_after_discovery(run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from auditex import reporting
+    from auditex import report_render
     from azure_tenant_audit.output_redaction import ContextIncompleteError
 
-    original = reporting._final_pass
+    original = report_render._final_pass
 
     def add_fifo(*args, **kwargs):
         result = original(*args, **kwargs)
         os.mkfifo(run / "normalized" / "late.json")
         return result
 
-    monkeypatch.setattr(reporting, "_final_pass", add_fifo)
+    monkeypatch.setattr(report_render, "_final_pass", add_fifo)
     with pytest.raises(ContextIncompleteError, match="incomplete"):
-        reporting.preview_report(run_dir=str(run), format_name="md", profile="shareable")
+        report_render.preview_report(run_dir=str(run), format_name="md", profile="shareable")
 
 
 def test_d3_rejected_reads_debit_aggregate_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

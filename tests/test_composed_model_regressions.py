@@ -20,9 +20,9 @@ from azure_tenant_audit.run_files import UnsafeRunFileError
 # --- finding 2: direct MemoryError propagates; ordinary failures stay suppressed ------------------------------------------
 
 def test_report_context_memory_error_propagates(tmp_path, assessment, monkeypatch):  # noqa: F811 - shared pytest fixture injected by name
-    import auditex.reporting as reporting
+    import auditex.report_policies as report_policies
     root, _ = make_report_run(tmp_path, assessment)
-    monkeypatch.setattr(reporting, "context_for_run", lambda _: (_ for _ in ()).throw(MemoryError()))
+    monkeypatch.setattr(report_policies, "context_for_run", lambda _: (_ for _ in ()).throw(MemoryError()))
     with pytest.raises(MemoryError):
         load_report_bundle(root)
 
@@ -37,12 +37,12 @@ def test_report_derive_explainer_memory_error_propagates(tmp_path, assessment, m
 
 @pytest.mark.parametrize("target", ["context", "derive"])
 def test_report_runtime_error_still_suppresses_without_value(tmp_path, assessment, monkeypatch, target):  # noqa: F811 - shared pytest fixture injected by name
-    import auditex.reporting as reporting
+    import auditex.report_policies as report_policies
     root, _ = make_report_run(tmp_path, assessment)
     def broken(*args):
         raise RuntimeError("private-person@example.invalid")
     if target == "context":
-        monkeypatch.setattr(reporting, "context_for_run", broken)
+        monkeypatch.setattr(report_policies, "context_for_run", broken)
     else:
         monkeypatch.setattr("azure_tenant_audit.scuba_assessment.derive_explainer", broken)
     sections = load_report_bundle(root)["sections"]

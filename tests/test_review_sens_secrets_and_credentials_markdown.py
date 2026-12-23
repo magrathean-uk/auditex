@@ -76,7 +76,7 @@ def test_markdown_inline_shows_every_placeholder_as_text() -> None:
 
 
 def test_safety_lines_escape_the_replay_source() -> None:
-    from auditex.reporting import _replay_text
+    from auditex.report_ledgers import _replay_text
 
     text = _replay_text({"replay_source": "sample.json\n# Forged heading [x](https://evil.example)"})
     _assert_literal(text, "replay")

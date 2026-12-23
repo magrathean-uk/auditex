@@ -237,7 +237,7 @@ def test_every_routed_entry_reaches_the_redaction() -> None:
             # Reached only through ``via``: the sink function is called from the function that redacts.
             assert qualname.split(".")[-1] in _call_names(via), f"{entry.via} does not call {qualname}"
     # The helpers the routed writers delegate to must themselves reach the shared function.
-    for helper in ("auditex.reporting:_final_pass", "auditex.cli:_redact_report_content", "auditex.cli:_redacted_report_payload", "auditex.notify:_redact_envelope"):
+    for helper in ("auditex.report_render:_final_pass", "auditex.cli:_redact_report_content", "auditex.cli:_redacted_report_payload", "auditex.notify:_redact_envelope"):
         assert _call_names(_function(helper)) & {"redact_output", "redact_payload"}, helper
 
 
@@ -274,9 +274,9 @@ def test_profiled_report_routes_choose_their_audience() -> None:
     assert _profile_keywords(_function("auditex.cli:render_report"), "_render_report") == ["PROFILE_LOCAL"]
     assert _profile_keywords(_function("auditex.guided:run_guided"), "render_report") == ["PROFILE_LOCAL"]
     assert _profile_keywords(_function("auditex.mcp_server:preview_report"), "_preview_report") == ["PROFILE_SHAREABLE"]
-    assert "PROFILE_CUSTOMER_PACK" in _profile_keywords(_function("auditex.reporting:write_enterprise_handoff_pack"), "preview_report")
+    assert "PROFILE_CUSTOMER_PACK" in _profile_keywords(_function("auditex.report_pack:write_enterprise_handoff_pack"), "preview_report")
     for name in ("preview_report", "render_report"):
-        function = _functions("auditex.reporting")[name]
+        function = _functions("auditex.report_render")[name]
         assert isinstance(function, ast.FunctionDef)
         defaults = dict(zip((arg.arg for arg in function.args.kwonlyargs), function.args.kw_defaults, strict=False))
         assert "profile" in defaults and defaults["profile"] is None

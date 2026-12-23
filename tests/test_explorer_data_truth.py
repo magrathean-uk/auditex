@@ -223,7 +223,7 @@ def test_overview_detection_and_compare_use_the_same_known_denominator(three_run
 
 
 def test_markdown_report_states_the_detection_denominator() -> None:
-    from auditex.reporting import _render_markdown
+    from auditex.report_markdown import _render_markdown
 
     section = {"score": 100, "signals": [{"title": "A", "status": "on"}, {"title": "B", "status": "unknown"}, {"title": "C", "status": "unknown"}]}
     text = _render_markdown({"detection_coverage": section})
@@ -791,7 +791,7 @@ def test_acceptance_reaches_the_payload_and_is_shown_by_the_findings_card(three_
 
 
 def test_ce_plus_without_an_age_reference_reports_freshness_as_undetermined() -> None:
-    from auditex.reporting import _ce_plus_quality_lines
+    from auditex.report_ce_plus import _ce_plus_quality_lines
 
     undated = {"run": {"as_of": None, "evidence_age_days": None}, "requirements": [], "evidence_quality": {}}
     fresh = {"run": {"as_of": "2026-11-02", "evidence_age_days": 3}, "requirements": [], "evidence_quality": {}}

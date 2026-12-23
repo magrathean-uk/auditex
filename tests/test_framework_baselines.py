@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from auditex import cli as auditex_cli
-from auditex.reporting import _render_csv
+from auditex.report_exports import _render_csv
 from auditex.rules import build_rule_packs, list_rule_inventory, list_rule_packs
 from azure_tenant_audit.baselines import (
     BASELINE_FRAMEWORK_KEYS,

@@ -39,12 +39,12 @@ class WriterEntry:
 
 
 WRITER_INVENTORY: tuple[WriterEntry, ...] = (
-    WriterEntry("auditex.reporting", "preview_report", "profiled", PROFILE_LOCAL, "local by default; MCP and customer pack pass their profiles"),
-    WriterEntry("auditex.reporting", "render_report", "profiled", PROFILE_LOCAL, "local by default; built-in exporters pass shareable"),
+    WriterEntry("auditex.report_render", "preview_report", "profiled", PROFILE_LOCAL, "local by default; MCP and customer pack pass their profiles"),
+    WriterEntry("auditex.report_render", "render_report", "profiled", PROFILE_LOCAL, "local by default; built-in exporters pass shareable"),
     WriterEntry("auditex.exporters", "_run_builtin", "shareable", PROFILE_SHAREABLE, "built-in report exporters"),
-    WriterEntry("auditex.reporting", "_write_text_artifact", "shareable", PROFILE_CUSTOMER_PACK, "every generated customer-pack file"),
-    WriterEntry("auditex.reporting", "_copy_source_artifact", "shareable", PROFILE_CUSTOMER_PACK, "redacted customer-pack source derivatives"),
-    WriterEntry("auditex.reporting", "write_enterprise_handoff_pack", "shareable", PROFILE_CUSTOMER_PACK, "customer pack manifest and payloads"),
+    WriterEntry("auditex.report_pack", "_write_text_artifact", "shareable", PROFILE_CUSTOMER_PACK, "every generated customer-pack file"),
+    WriterEntry("auditex.report_pack", "_copy_source_artifact", "shareable", PROFILE_CUSTOMER_PACK, "redacted customer-pack source derivatives"),
+    WriterEntry("auditex.report_pack", "write_enterprise_handoff_pack", "shareable", PROFILE_CUSTOMER_PACK, "customer pack manifest and payloads"),
     WriterEntry("auditex.cli", "_emit_report_payload", "shareable", PROFILE_SHAREABLE, "report api-calls, permissions, proof-table, ce-plus and handoff files and stdout"),
     WriterEntry("auditex.cli", "_emit_assessment", "private", None, "operator-supplied assessment re-emitted outside bundles; not run evidence"),
     WriterEntry("auditex.notify", "send_notification", "shareable", PROFILE_CUSTOMER_PACK, "webhook, SMTP, Jira and GitHub sinks"),
@@ -92,14 +92,14 @@ class SinkEntry:
 _NOTIFY_VIA = "auditex.notify:send_notification"
 SINK_INVENTORY: tuple[SinkEntry, ...] = (
     # -- routed through the redaction ---------------------------------------------------------------------------
-    SinkEntry("auditex.reporting:render_report", "profiled", "local report by default; built-in exporters select shareable", "auditex.reporting:preview_report"),
+    SinkEntry("auditex.report_render:render_report", "profiled", "local report by default; built-in exporters select shareable", "auditex.report_render:preview_report"),
     SinkEntry("auditex.cli:_emit_report_payload", "routed", "report payload files and stdout", "auditex.cli:_emit_report_payload"),
     SinkEntry("auditex.notify:_send_webhook", "routed", "webhook body: the payload is the redacted envelope", _NOTIFY_VIA),
     SinkEntry("auditex.notify:_send_smtp", "routed", "e-mail body: the payload is the redacted envelope", _NOTIFY_VIA),
     SinkEntry("auditex.notify:_send_jira", "routed", "Jira issue: the payload is the redacted envelope", _NOTIFY_VIA),
     SinkEntry("auditex.notify:_send_github", "routed", "GitHub issue: the payload is the redacted envelope", _NOTIFY_VIA),
     # -- private: operator-only files, terminal output, configuration, collection --------------------------------
-    SinkEntry("auditex.reporting:_PackRebuild._write", "private", "pack output primitive; callers supply already-redacted customer-pack content"),
+    SinkEntry("auditex.report_pack:_PackRebuild._write", "private", "pack output primitive; callers supply already-redacted customer-pack content"),
     SinkEntry("auditex.release_verify:_fetch_provenance", "private", "auditex verify --fetch-provenance only: GET of public PyPI provenance carrying the release file name and version only"),
     SinkEntry("auditex.release_verify:_check_tag_signature", "private", "pinned public release key written to a private temporary allowed-signers file for git verify-tag, removed afterwards"),
     SinkEntry("auditex.notify:_jira_search_existing", "private", "GET carrying the project key and the fingerprint digest only"),
@@ -205,7 +205,7 @@ MCP_TOOL_INVENTORY: tuple[McpToolEntry, ...] = (
     McpToolEntry("auditex_proof_table", "routed", "proof_table"),
     McpToolEntry("auditex_enterprise_handoff", "routed", "enterprise_handoff"),
     McpToolEntry("auditex_verify_customer_pack", "routed", "verify_customer_pack"),
-    McpToolEntry("auditex_report_preview", "routed", "preview_report", via="auditex.reporting:preview_report"),
+    McpToolEntry("auditex_report_preview", "routed", "preview_report", via="auditex.report_render:preview_report"),
     McpToolEntry("auditex_notify_preview", "routed", "preview_notification", via=_NOTIFY_VIA),
     McpToolEntry("auditex_list_profiles", "no_evidence", reason="shipped profile catalogue"),
     McpToolEntry("auditex_list_collectors", "no_evidence", reason="shipped collector catalogue"),

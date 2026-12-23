@@ -455,8 +455,8 @@ def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplo
     from auditex import cli as product_cli
     from auditex.explorer import write_explorer
     from auditex.exporters import BUILTIN_EXPORTERS, run_exporter
+    from auditex.report_pack import _copy_source_artifact
     from auditex.reporting import (
-        _copy_source_artifact,
         enterprise_handoff,
         verify_enterprise_handoff_pack,
         write_enterprise_handoff_pack,
