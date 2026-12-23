@@ -24,6 +24,7 @@ from .attack_graph import (
     TIER0_GRAPH_PERMISSIONS,
     TIER0_ROLE_TEMPLATES,
     analyze_attack_graph,
+    route_rule_id,
 )
 from .autopilot import build_board_report_sections, completed_collector_count
 from .baselines import (
@@ -2731,12 +2732,7 @@ def _external_recipients(values: Any, accepted_domains: set[str]) -> list[str]:
 
 
 def _attack_path_rule_id(path: dict[str, Any]) -> str:
-    edges = {str(hop.get("edge")) for hop in path.get("hops") or [] if isinstance(hop, dict)}
-    if "owns" in edges:
-        return "attack_path.app_owner_to_tier0"
-    if path.get("foothold") == "no_mfa":
-        return "attack_path.no_mfa_to_tier0"
-    return "attack_path.privilege_escalation"
+    return route_rule_id(path.get("foothold"), (hop.get("edge") for hop in path.get("hops") or [] if isinstance(hop, dict)))
 
 
 def _build_attack_path_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:

@@ -34,6 +34,7 @@ from azure_tenant_audit.baselines import (
 from azure_tenant_audit.collection_gaps import SECTION_GAP_REASON_TEXT
 from azure_tenant_audit.detection_coverage import describe_signal_counts
 from azure_tenant_audit.evidence_gates import collectors_with_successful_reads
+from azure_tenant_audit.findings import _active_coverage_gaps
 from azure_tenant_audit.guarded_io import (
     UnsafeRunFileError,
     current_context,
@@ -674,6 +675,8 @@ def _attack_paths(paths: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 }
             )
         source, target = _text(path.get("source")), _text(path.get("target"))
+        also = [str(item) for item in path.get("also_reachable_from") or []]
+        foothold_count = path.get("foothold_count")
         if break_index is not None:
             cut = hop_rows[break_index]
             where = f"hop {break_index + 1} ({cut['from']} {cut['rel']} {cut['to']})"
@@ -701,7 +704,9 @@ def _attack_paths(paths: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "break_index": break_index,
                 "fix": fix,
                 "fix_detail": fix_detail,
-                "also": [str(item) for item in path.get("also_reachable_from") or []],
+                "also": also,
+                # ``also`` names only the first of the other footholds; this is how many the route has in all.
+                "foothold_count": foothold_count if type(foothold_count) is int and foothold_count > len(also) else 1 + len(also),
                 "finding_id": _text(path.get("finding_id")),
             }
         )
@@ -768,6 +773,7 @@ def _route_evaluation(
     ``partial`` (a feeding collector could not be verified) or ``evaluated_empty`` (the graph was built from every
     feeding collector and holds no route). A feeding collector with no row was not selected. ``reason`` names the
     collectors that are missing, beside a list of routes too: it is empty only when the evaluation is complete.
+    ``route_count`` is every route the graph found; the run lists only the highest ranked of them (``listed_count``).
     Illustrative sequences never count as routes.
     """
     by_name = {row["collector"]: row for row in collectors}
@@ -785,8 +791,10 @@ def _route_evaluation(
         missing.append(f"{names} could not be verified ({_text(not_verified[0]['reason']).lower()})")
     reason = f"{' and '.join(missing)}, so routes through those objects could not be evaluated." if missing else ""
     routes = [path for path in paths if path["kind"] == "route"]
+    found = graph.get("routes_found")
     base = {
-        "route_count": len(routes),
+        "route_count": max(len(routes), found) if routes and type(found) is int else len(routes),
+        "listed_count": len(routes),
         "sequence_count": sum(1 for path in paths if path["kind"] == "sequence"),
         "nodes": graph.get("node_count") or 0,
         "edges": graph.get("edge_count") or 0,
@@ -1000,37 +1008,70 @@ def _baselines(alignment: dict[str, Any]) -> dict[str, Any] | None:
 # --------------------------------------------------------------------------- run summary copy
 
 
-def _assertions(data_handling: dict[str, Any]) -> list[dict[str, Any]]:
-    assertions = data_handling.get("provider_assertions") if isinstance(data_handling.get("provider_assertions"), dict) else {}
+def _data_handling(declared: dict[str, Any], safety: dict[str, Any]) -> dict[str, Any]:
+    """What the run declared about itself (``data-handling.json``) combined with the call ledger of ``api-inventory.json``
+    (``safety``), as the handoff combines them: either file can only make an answer stricter. ``observed`` says whether the
+    transport audit log saw the run's calls and could be read in full."""
+    provider = declared.get("provider_assertions") if isinstance(declared.get("provider_assertions"), dict) else {}
 
-    def flag(question: str, value: Any, field: str, yes_ok: bool, pill: str) -> dict[str, Any]:
+    def either(*values: Any) -> bool | None:
+        known = [value for value in values if isinstance(value, bool)]
+        return any(known) if known else None
+
+    content = declared.get("content_reads")
+    if content is None:
+        content = provider.get("body_or_file_content_reads")
+    no_content = safety.get("no_content_reads")
+    logged = safety.get("observation_basis") == "transport_audit_log"
+    refused = safety.get("refused_calls")
+    return {
+        "read_only": False if safety.get("read_only") is False else declared.get("read_only"),
+        "write_actions": either(declared.get("write_actions"), safety.get("write_actions")),
+        "content_reads": either(content, safety.get("content_reads"), not no_content if isinstance(no_content, bool) else None),
+        "scope_risk": declared.get("scope_risk"),
+        "write_capable_scopes": declared.get("write_capable_scopes"),
+        "provider_assertions": declared.get("provider_assertions"),
+        "observed": logged and safety.get("observed_log_complete") is True,
+        "log_incomplete": logged and safety.get("observed_log_complete") is False,
+        "refused_calls": refused if type(refused) is int else 0,
+    }
+
+
+def _assertions(declared: dict[str, Any], safety: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    handling = _data_handling(declared, safety or {})
+    provider = handling["provider_assertions"] if isinstance(handling["provider_assertions"], dict) else {}
+
+    def flag(question: str, value: Any, field: str, *, logged: bool = True, note: str = "") -> dict[str, Any]:
+        """One yes-or-no answer, where "yes" is the bad one. A "no" is a pass only when the audit log bears it out."""
         if value is None:
             return {"q": question, "a": "?", "status": "not_verified", "pill": "Not recorded", "src": f"{field} not recorded"}
-        good = bool(value) == yes_ok
-        return {
-            "q": question,
-            "a": "Yes" if value else "No",
-            "status": "pass" if good else "fail",
-            "pill": pill if good else "Check run",
-            "src": f"{field} = {'true' if value else 'false'}",
-        }
+        source = f"{field} = {'true' if value else 'false'}{note}"
+        if value:
+            return {"q": question, "a": "Yes", "status": "fail", "pill": "Check run", "src": source}
+        if logged and handling["observed"]:
+            return {"q": question, "a": "No", "status": "pass", "pill": "Observed", "src": f"{source}; the audit log records none"}
+        if logged and handling["log_incomplete"]:
+            return {"q": question, "a": "No", "status": "not_verified", "pill": "Audit log incomplete", "src": f"{source}; the audit log could not be read in full"}
+        return {"q": question, "a": "No", "status": "not_assessed", "pill": "Declared", "src": source}
 
-    content = data_handling.get("content_reads")
-    if content is None:
-        content = assertions.get("body_or_file_content_reads")
-    scopes = data_handling.get("write_capable_scopes")
+    refused = handling["refused_calls"]
+    refused_note = f"; {_plural(refused, 'call')} refused before being sent" if refused else ""
+    scopes = handling["write_capable_scopes"]
+    scope_summary = declared.get("auth_scope_summary") if isinstance(declared.get("auth_scope_summary"), dict) else {}
+    # An empty list says something about the token only when the run recorded the scopes of one.
+    no_token = scope_summary.get("total") == 0 or (not scope_summary and declared.get("mode") == "offline")
     scope_row: dict[str, Any]
-    if not isinstance(scopes, list):
-        scope_row = {"q": "Write-capable scopes held", "a": "?", "status": "not_verified", "pill": "Not recorded", "src": "write_capable_scopes not recorded"}
+    if not isinstance(scopes, list) or (not scopes and no_token):
+        scope_row = {"q": "Write-capable scopes held", "a": "?", "status": "not_verified", "pill": "Not recorded", "src": "no token scopes recorded for this run"}
     elif scopes:
         scope_row = {"q": "Write-capable scopes held", "a": str(len(scopes)), "status": "fail", "pill": "Held, unused", "src": "write_capable_scopes = " + ", ".join(str(item) for item in scopes)}
     else:
         scope_row = {"q": "Write-capable scopes held", "a": "None", "status": "pass", "pill": "Verified", "src": "write_capable_scopes = []"}
     return [
-        flag("Wrote to the tenant", data_handling.get("write_actions"), "data-handling.write_actions", False, "Read-only"),
-        flag("Read mail bodies or file contents", content, "provider_assertions.body_or_file_content_reads", False, "Metadata only"),
+        flag("Wrote to the tenant", handling["write_actions"], "write_actions", note=refused_note),
+        flag("Read mail bodies or file contents", handling["content_reads"], "content_reads"),
         scope_row,
-        flag("Captured raw secrets", assertions.get("raw_secret_capture"), "provider_assertions.raw_secret_capture", False, "Expiry only"),
+        flag("Captured raw secrets", provider.get("raw_secret_capture"), "provider_assertions.raw_secret_capture", logged=False),
     ]
 
 
@@ -1043,6 +1084,9 @@ def _scope_line(coverage: dict[str, Any], not_selected_names: Sequence[str] = ()
     return text
 
 
+_NO_ACTION = "Keep the quarterly re-audit."
+
+
 def _route_sentence(state: str, route_count: int) -> str:
     if state == "routes":
         return f"{_plural(route_count, 'evaluated route')} to admin control {'is' if route_count == 1 else 'are'} open."
@@ -1053,7 +1097,7 @@ def _route_sentence(state: str, route_count: int) -> str:
     return "No route to admin control was found in the evaluated graph."
 
 
-def _verdict(
+def _graded_verdict(
     grade: str,
     counts: dict[str, int],
     findings: list[dict[str, Any]],
@@ -1063,27 +1107,26 @@ def _verdict(
     nv_areas: list[dict[str, str]],
     *,
     route_state: str | None = None,
-    not_selected_names: Sequence[str] = (),
+    route_count: int | None = None,
+    coverage_gaps: Sequence[dict[str, Any]] = (),
 ) -> tuple[str, str]:
-    """The scoped conclusion and the next action.
-
-    ``paths`` are evaluated routes only: an illustrative sequence of related findings is not a route to admin control.
-    ``route_state`` is the evaluation state of the privilege graph (``_route_evaluation``).
-    """
+    """What the grade rests on and the next action, before the scope of the run is added (``_verdict``)."""
     total = sum(counts.values())
     routes = [path for path in paths if path.get("kind", "route") == "route"]
     state = route_state or ("routes" if routes else "evaluated_empty")
-    if coverage["not_selected"]:
-        found = "No finding was open" if not total else f"{_plural(total, 'finding')} {'is' if total == 1 else 'are'} open"
-        names = list(not_selected_names)
-        remedy = (
-            "Re-run with the unselected collector included before treating this as tenant-wide."
-            if coverage["not_selected"] == 1
-            else "Re-run with a fuller preset before treating this as tenant-wide."
-        )
-        if names and coverage["not_selected"] == 1:
-            remedy = f"Re-run with {names[0]} included before treating this as tenant-wide."
-        return f"{_scope_line(coverage, names)} {found} in what was selected.", remedy
+    route_total = len(routes) if route_count is None else route_count
+    if coverage_gaps and counts.get(grade) == 0:
+        # A surface that could not be read counts towards the grade like an open finding. No open finding has this
+        # severity, so the unread evidence sets the grade.
+        gaps = [gap for gap in coverage_gaps if _text(gap.get("severity")).lower() == grade] or list(coverage_gaps)
+        keys = dict.fromkeys(_text(gap.get("surface")) or "unknown" for gap in gaps)
+        areas = ", ".join(_SURFACE_LABELS.get(key, _humanise(key)) for key in keys)
+        verdict = f"No {grade}-severity finding is open. Evidence that could not be read sets this grade: {areas}."
+        if total:
+            verdict += f" {_plural(total, 'other finding')} {'is' if total == 1 else 'are'} open."
+        if state == "routes":
+            verdict += f" {_route_sentence(state, route_total)}"
+        return verdict, f"Next: resolve what stopped the reads, then re-run the audit for {areas}."
     if grade == "critical":
         critical_paths = [path for path in routes if path["severity"] == "critical"] or routes
         if critical_paths:
@@ -1103,7 +1146,7 @@ def _verdict(
         return verdict, f"{_plural(counts['critical'], 'critical issue')} need{'s' if counts['critical'] == 1 else ''} action this week."
     if grade == "high":
         lead = "No critical issues remain." if not counts["critical"] else f"{_plural(counts['critical'], 'critical issue')} remain{'s' if counts['critical'] == 1 else ''}."
-        return f"{lead} {_route_sentence(state, len(routes))}", f"Next: {_plural(counts['high'], 'high-severity item')}."
+        return f"{lead} {_route_sentence(state, route_total)}", f"Next: {_plural(counts['high'], 'high-severity item')}."
     if grade == "medium":
         areas: dict[str, int] = {}
         for row in findings:
@@ -1115,14 +1158,48 @@ def _verdict(
             verdict += " Some areas were not checked, so this grade may be optimistic."
             return verdict, "Re-run with full coverage to confirm the grade."
         return verdict, f"Next: {_plural(counts['medium'], 'medium-severity item')}."
-    lead = _route_sentence(state, len(routes))
+    lead = _route_sentence(state, route_total)
     verdict = lead
     if total:
         verdict += f" {_plural(total, 'minor item')} to tidy up."
     if detection is not None:
         # Detection is stated with its own denominator, never as a general capability.
         verdict += f" Detection settings: {detection['summary']}."
-    return verdict, "Keep the quarterly re-audit."
+    return verdict, _NO_ACTION
+
+
+def _verdict(
+    grade: str,
+    counts: dict[str, int],
+    findings: list[dict[str, Any]],
+    paths: list[dict[str, Any]],
+    coverage: dict[str, Any],
+    detection: dict[str, Any] | None,
+    nv_areas: list[dict[str, str]],
+    *,
+    route_state: str | None = None,
+    route_count: int | None = None,
+    not_selected_names: Sequence[str] = (),
+    coverage_gaps: Sequence[dict[str, Any]] = (),
+) -> tuple[str, str]:
+    """The scoped conclusion and the next action.
+
+    ``paths`` are evaluated routes only: an illustrative sequence of related findings is not a route to admin control.
+    ``route_state`` and ``route_count`` come from the evaluation of the privilege graph (``_route_evaluation``).
+    ``coverage_gaps`` are the surfaces that counted towards the grade because their evidence could not be read.
+    """
+    verdict, action = _graded_verdict(
+        grade, counts, findings, paths, coverage, detection, nv_areas,
+        route_state=route_state, route_count=route_count, coverage_gaps=coverage_gaps,
+    )
+    if not coverage["not_selected"]:
+        return verdict, action
+    names = list(not_selected_names)
+    if coverage["not_selected"] > 1:
+        remedy = "Re-run with a fuller preset before treating this as tenant-wide."
+    else:
+        remedy = f"Re-run with {names[0] if names else 'the unselected collector'} included before treating this as tenant-wide."
+    return f"{verdict} {_scope_line(coverage, names)}", remedy if action == _NO_ACTION else f"{action} {remedy}"
 
 
 def _banners(
@@ -1255,6 +1332,9 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     revalidation = summarize_recomputed_validation(recomputed, validation) if recomputed else {}
     summary = report_pack.get("summary") if isinstance(report_pack.get("summary"), dict) else {}
     risk = summary.get("risk") if isinstance(summary.get("risk"), dict) else {}
+    api_inventory = bundle.api_inventory()[1]
+    safety = api_inventory.get("safety") if isinstance(api_inventory, dict) else None
+    safety = safety if isinstance(safety, dict) else {}
     provenance = manifest.get("fixture_provenance") or report_pack.get("fixture_provenance") or {}
     provenance = provenance if isinstance(provenance, dict) else {}
 
@@ -1320,6 +1400,11 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         verdict, action = _verdict(
             grade, open_counts, findings, routes, coverage, detection, nv_areas,
             route_state=route_evaluation["state"],
+            route_count=route_evaluation["route_count"],
+            coverage_gaps=_active_coverage_gaps(
+                [gap for gap in summary.get("coverage_gaps") or [] if isinstance(gap, dict)],
+                [row for row in raw_findings if isinstance(row, dict)],
+            ),
             not_selected_names=[row["collector"] for row in collectors if row["status"] == "not_selected"],
         )
     platform = _text(manifest.get("platform") or data_handling.get("platform") or "m365")
@@ -1377,15 +1462,12 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         "proof": proof_rows,
         "attack_paths": paths,
         "route_evaluation": route_evaluation,
-        "attack_graph": {key: attack_graph.get(key) for key in ("node_count", "edge_count", "footholds", "tier0_targets", "path_count") if key in attack_graph},
+        "attack_graph": {key: attack_graph.get(key) for key in ("node_count", "edge_count", "footholds", "tier0_targets", "paths_found", "routes_found", "path_count") if key in attack_graph},
         "evidence": _evidence_records(run_dir, refs),
         "detection": detection,
         "baselines": baselines,
-        "data_handling": {
-            key: data_handling.get(key)
-            for key in ("read_only", "content_reads", "write_actions", "scope_risk", "write_capable_scopes", "provider_assertions")
-        },
-        "assertions": _assertions(data_handling),
+        "data_handling": _data_handling(data_handling, safety),
+        "assertions": _assertions(data_handling, safety),
         "collectors": collectors,
         "coverage": coverage,
         "nv_areas": nv_areas,

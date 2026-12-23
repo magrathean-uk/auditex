@@ -368,7 +368,9 @@
 
     var ro = clear(document.getElementById('ax-ro-chip'));
     var ws = writeState(r);
-    add(ro, [icon(ws === 'wrote' ? 'x' : ws === 'none' ? 'lock' : 'circle-help', 14), ws === 'wrote' ? 'Writes recorded' : ws === 'none' ? 'Read-only' : 'Write activity not recorded']);
+    // Nothing was written, but a refused call or an unreadable audit log means that the run is not called read-only.
+    var doubt = ws === 'none' && (r.data_handling || {}).read_only === false;
+    add(ro, [icon(ws === 'wrote' ? 'x' : ws === 'none' && !doubt ? 'lock' : 'circle-help', 14), ws === 'wrote' ? 'Writes recorded' : doubt ? 'Read-only not confirmed' : ws === 'none' ? 'Read-only' : 'Write activity not recorded']);
 
     var tb = clear(document.getElementById('ax-theme'));
     tb.setAttribute('aria-label', S.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
@@ -380,9 +382,10 @@
     var dh = r.data_handling || {}, pa = dh.provider_assertions || {};
     var content = dh.content_reads !== undefined && dh.content_reads !== null ? dh.content_reads : pa.body_or_file_content_reads;
     var g = clear(document.getElementById('ax-guarantees'));
+    var basis = dh.observed ? '' : ' (declared, not observed)';
     var item = function (ic, color, text, extra) { return h('li', null, icon(ic, 15, Object.assign({ stroke: color }, extra || {})), text); };
-    g.appendChild(dh.write_actions === false ? item('shield-check', 'var(--ok)', 'Wrote nothing to the tenant') : dh.write_actions ? item('x', 'var(--sev-critical)', 'Wrote to the tenant') : item('circle-help', 'var(--color-neutral-700)', 'Write activity not recorded'));
-    g.appendChild(content === false ? item('eye-off', 'var(--ok)', 'Read no mail bodies or file contents') : content ? item('x', 'var(--sev-critical)', 'Read mail bodies or file contents') : item('circle-help', 'var(--color-neutral-700)', 'Content reads not recorded'));
+    g.appendChild(dh.write_actions === false ? item('shield-check', 'var(--ok)', 'Wrote nothing to the tenant' + basis) : dh.write_actions ? item('x', 'var(--sev-critical)', 'Wrote to the tenant') : item('circle-help', 'var(--color-neutral-700)', 'Write activity not recorded'));
+    g.appendChild(content === false ? item('eye-off', 'var(--ok)', 'Read no mail bodies or file contents' + basis) : content ? item('x', 'var(--sev-critical)', 'Read mail bodies or file contents') : item('circle-help', 'var(--color-neutral-700)', 'Content reads not recorded'));
     g.appendChild(item('file-check', 'var(--color-accent-700)', findingsUnavailable(r) ? 'Findings source ' + r.findings_source + ': no proof can be counted' : m.findings.length ? m.supported + ' of ' + m.findings.length + ' findings cite a full evidence record (' + proofBreakdown(m) + ')' : 'No findings recorded, so no proof to count'));
     var cs = contractState(r);
     g.appendChild(cs === 'valid' ? item('check', 'var(--ok)', 'Bundle contract valid') : cs === 'invalid' ? item('x', 'var(--sev-critical)', 'Bundle contract invalid') : item('circle-help', 'var(--color-neutral-700)', 'Bundle contract not recorded'));
@@ -642,10 +645,9 @@
       return;
     }
     if (!total) {
-      var caveat = cov.verified < cov.all ? 'Only ' + cov.verified + ' of ' + cov.all + ' collectors ran.' : 'All ' + cov.all + ' collectors ran.';
       sec.appendChild(bp('div', 'dashed ax-empty', { style: 'max-width:720px' }, h('strong', { text: 'No findings in what was checked' }),
-        h('p', { text: caveat + ' An empty list is not a clean bill of health for areas that were never collected.' }),
-        h('span', null, h('button', { type: 'button', 'class': 'btn btn-secondary', onclick: function () { go('access'); } }, 'See which collectors ran'))));
+        h('p', { text: scopeText(cov) + '. An empty list is not a clean bill of health for areas that were never collected.' }),
+        h('span', null, h('button', { type: 'button', 'class': 'btn btn-secondary', onclick: function () { go('access'); } }, 'See what was collected'))));
       return;
     }
     var counts = r.counts || {};
@@ -813,6 +815,8 @@
   }
 
   // ------------------------------------------------------------------ attack paths
+  // Every account or app that starts this route: the list of names holds only the first of them.
+  function footholdsOf(p) { return p.foothold_count || 1 + (p.also || []).length; }
   function pathFlow(p) {
     var hops = p.hops || [];
     var cut = p.break_index;
@@ -849,7 +853,8 @@
         isCut ? h('span', { 'class': 'ax-breakhere', text: 'Break here' }) : null));
       flow.appendChild(node(hp.to, hp.to_type, i + 1, i === hops.length - 1));
     });
-    var also = p.also || [];
+    var also = p.also || [], unnamed = footholdsOf(p) - 1 - also.length;
+    var others = also.join(', ') + (unnamed > 0 ? ' and ' + unnamed + ' more' : '');
     var cutHop = cut !== null && cut !== undefined ? hops[cut] : null;
     // Grouped accounts share every hop but their own first link (an entry step, when recorded, comes before it), so only a
     // cut after that link closes their routes too.
@@ -858,7 +863,7 @@
       h('span', { 'class': 'k' }, icon('scissors', 14), p.fix ? 'Recorded break point · hop ' + (cut + 1) + ' (' + cutHop.from + ' ' + cutHop.rel + ' ' + cutHop.to + ')' : 'No single break point recorded'),
       h('span', { 'class': 'fix', text: p.fix || 'This route has no recorded single change that closes it' }),
       h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-body);text-wrap:pretty', text: p.fix_detail }),
-      p.fix && also.length ? h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: cut > firstLink ? 'The same cut also applies to routes from ' + also.join(', ') + '.' : 'This cut does not close the routes from ' + also.join(', ') + '. Each of these reaches the same target through its own first link, and every one of those links must be cut too.' }) : null);
+      p.fix && also.length ? h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: cut > firstLink ? 'The same cut also applies to routes from ' + others + '.' : 'This cut does not close the routes from ' + others + '. Each of these reaches the same target through its own first link, and every one of those links must be cut too.' }) : null);
     var evCol = h('div', { 'class': 'ax-col', style: 'gap:8px;min-width:0' });
     function showHop(at) {
       var sh = hops[at] || hops[0];
@@ -904,9 +909,10 @@
   function viewPaths(sec) {
     var r = R(), m = M(), paths = m.routes, seqs = m.sequences;
     var ev = r.route_evaluation || { state: paths.length ? 'routes' : 'not_evaluated', reason: '' };
+    var found = Math.max(paths.length, ev.route_count || 0);
     sec.className = 'ax-view gap-20';
     var HEAD = {
-      routes: plural(paths.length, 'evaluated route') + ' to tier-0 control',
+      routes: plural(found, 'evaluated route') + ' to tier-0 control' + (found > paths.length ? ', ' + paths.length + ' listed' : ''),
       not_evaluated: 'Routes to tier-0 control were not evaluated',
       partial: 'Routes to tier-0 control were only partly evaluated',
       evaluated_empty: 'No route to tier-0 control found in the evaluated graph'
@@ -919,6 +925,7 @@
     };
     sec.appendChild(vhead('h-paths', 'Attack paths', HEAD[ev.state] || HEAD.not_evaluated, SUB[ev.state] || SUB.not_evaluated));
     if (paths.length && ev.reason) sec.appendChild(emptyFrame('not_verified', 'Partially checked', 'This list of routes is incomplete', ev.reason + ' Other routes may exist.'));
+    if (found > paths.length) sec.appendChild(emptyFrame('not_verified', 'Not all listed', 'The highest-ranked routes are listed', plural(found - paths.length, 'further route') + ' to tier-0 control ' + (found - paths.length === 1 ? 'was' : 'were') + ' found and ' + (found - paths.length === 1 ? 'is' : 'are') + ' not listed. Close the listed routes and run the audit again to see the rest.'));
     if (!paths.length) {
       if (ev.state === 'not_evaluated') sec.appendChild(emptyFrame('not_verified', 'Not evaluated', 'Routes could not be evaluated', (ev.reason || 'The collectors that feed the privilege graph did not all run.') + ' Re-run with a fuller preset.'));
       else if (ev.state === 'partial') sec.appendChild(emptyFrame('not_verified', 'Partially checked', 'No route found in what was collected', ev.reason + ' This is not the same as no routes.'));
@@ -932,12 +939,17 @@
       return;
     }
     var crit = paths.filter(function (p) { return p.severity === 'critical'; }).length, high = paths.filter(function (p) { return p.severity === 'high'; }).length;
-    var fixes = {}; paths.forEach(function (p) { if (p.fix) fixes[p.fix] = true; });
-    var foot = paths.reduce(function (n, p) { return n + 1 + (p.also || []).length; }, 0);
+    // One change is one cut link: two routes that share it share its evidence record too, two apps of the same name do not.
+    var fixes = {}, fixable = paths.filter(function (p) { return p.fix; });
+    fixable.forEach(function (p) { var cut = (p.hops || [])[p.break_index] || {}; fixes[p.fix + ' ' + ((cut.evidence || {}).key || '')] = true; });
+    var fixCount = Object.keys(fixes).length, unfixed = paths.length - fixable.length;
+    var fixNote = [fixable.length > fixCount ? (fixCount === 1 ? 'covers ' : 'cover ') + fixable.length + ' of ' + plural(paths.length, 'listed route') : null,
+      unfixed ? unfixed + ' without a recorded single break point' : fixable.length === fixCount ? 'a recorded break point for every listed route' : null].filter(Boolean).join('; ');
+    var foot = paths.reduce(function (n, p) { return n + footholdsOf(p); }, 0);
     sec.appendChild(h('div', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 200px), 1fr))' },
-      statTile('Evaluated routes', String(paths.length), crit + ' critical, ' + high + ' high', 'bad'),
-      statTile('Footholds', String(foot), 'accounts or apps that can start a path'),
-      statTile('Recorded break points', String(Object.keys(fixes).length), Object.keys(fixes).length === paths.length ? 'a recorded break point for every route' : (paths.length - Object.keys(fixes).length) + ' without a recorded single break point')));
+      statTile('Evaluated routes', String(found), (found > paths.length ? paths.length + ' listed: ' : '') + crit + ' critical, ' + high + ' high', 'bad'),
+      statTile('Footholds', String(foot), 'accounts or apps that can start a listed route'),
+      statTile('Recorded break points', String(fixCount), fixNote)));
     var kinds = [];
     paths.forEach(function (p) { if (kinds.indexOf(p.foothold) < 0) kinds.push(p.foothold); });
     var chips = h('div', { role: 'group', 'aria-label': 'Filter by foothold', 'data-noprint': '', 'class': 'ax-row', style: 'gap:6px' });
@@ -1112,11 +1124,11 @@
   function viewAccess(sec) {
     var r = R(), cov = r.coverage || {};
     sec.className = 'ax-view';
-    sec.appendChild(vhead('h-access', 'Access & data handling', 'What this run could and could not do', 'Recorded in data-handling.json at run time, not asserted after the fact.'));
+    sec.appendChild(vhead('h-access', 'Access & data handling', 'What this run could and could not do', '“Observed” answers rest on the audit log of the calls this run made (api-inventory.json). “Declared” answers are what the run states about itself (data-handling.json); no log of its calls confirms them.'));
     var grid = h('ul', { 'class': 'ax-grid', style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr))' });
     (r.assertions || []).forEach(function (a) {
       grid.appendChild(bp('li', 'ax-assert', null, h('span', { style: 'font-size:var(--fs-body)', text: a.q }),
-        h('span', { 'class': 'ax-row', style: 'gap:10px' }, h('span', { 'class': 'a' + (a.status === 'fail' ? ' bad' : a.status === 'not_verified' ? ' unk' : ''), text: a.a }), pill(a.status, a.pill)),
+        h('span', { 'class': 'ax-row', style: 'gap:10px' }, h('span', { 'class': 'a' + (a.status === 'fail' ? ' bad' : a.status === 'pass' ? '' : ' unk'), text: a.a }), pill(a.status, a.pill)),
         h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:var(--fs-caption)', text: a.src })));
     });
     sec.appendChild(grid);
@@ -1124,7 +1136,7 @@
     if (r.mode === 'offline') {
       sec.appendChild(h('p', { style: 'font-size:var(--fs-body);max-width:80ch;text-wrap:pretty', text: 'This run replayed a saved sample' + (r.platform_label ? ' for ' + r.platform_label : '') + ', and no tenant was contacted. The answers above describe the replay; they are not observations of calls to a tenant.' }));
     } else if (live365 && writeState(r) === 'none') {
-      sec.appendChild(h('p', { style: 'font-size:var(--fs-body);max-width:80ch;text-wrap:pretty', text: 'API methods were read-only (GET and Exchange Get-* cmdlets). Graph metadata and settings only: inbox rules are read as rule definitions and sharing links as link metadata. Secrets are recorded as expiry dates, never values.' + (contentState(r) === 'none' ? ' Message bodies and file contents are not requested (see the content-read answer above).' : '') }));
+      sec.appendChild(h('p', { style: 'font-size:var(--fs-body);max-width:80ch;text-wrap:pretty', text: 'Auditex reads with GET requests and Get-* cmdlets, and with POST in two places where Microsoft offers no GET: Microsoft Graph batches (/$batch), which carry only GET requests, and the Power Platform tenant settings. Graph metadata and settings only: inbox rules are read as rule definitions and sharing links as link metadata. Secrets are recorded as expiry dates, never values.' + (contentState(r) === 'none' ? ' Message bodies and file contents are not requested (see the content-read answer above).' : '') }));
     } else if (writeState(r) === 'none') {
       sec.appendChild(h('p', { style: 'font-size:var(--fs-body);max-width:80ch;text-wrap:pretty', text: 'No writes were recorded for ' + (r.platform_label || 'this provider') + '. The read methods are named in the run bundle, not here.' }));
     }
@@ -1199,8 +1211,13 @@
     if (!cls) notes.push(bp('div', 'dashed', { style: 'padding:10px 14px;font-size:var(--fs-body)' }, pill('not_assessed', 'Not classified'), ' The comparison rules were not available for this pair, so only what differs is shown: a finding missing from the later run is not called resolved, and one missing from the earlier run is not called new.'));
     add(sec, notes);
     sec.appendChild(plate);
-    var movedUp = c.changed.filter(function (f) { return SEVS.indexOf(f.to_severity) < SEVS.indexOf(f.severity); }).length;
-    var movedDown = c.changed.length - movedUp;
+    // An unknown severity has no place on the scale, so a change from or to it is neither higher nor lower.
+    var direction = function (f) {
+      if (f.severity === 'unknown' || f.to_severity === 'unknown') return 'Not comparable';
+      return SEVS.indexOf(f.to_severity) < SEVS.indexOf(f.severity) ? 'Raised' : 'Lowered';
+    };
+    var moved = function (way) { return c.changed.filter(function (f) { return direction(f) === way; }).length; };
+    var unranked = moved('Not comparable');
     var tiles = cls ? [
       statTile('Resolved', String(c.resolved.length), 'gone and reassessed in the later run', c.resolved.length ? 'good' : null),
       statTile('Not reassessed', String(c.not_reassessed.length), 'gone, but the later run could not check them'),
@@ -1211,7 +1228,7 @@
       statTile('Absent from earlier run', String(c.absent_earlier.length), 'not a regression')
     ];
     tiles = tiles.concat([
-      statTile('Severity changed', String(c.changed.length), movedUp + ' higher, ' + movedDown + ' lower'),
+      statTile('Severity changed', String(c.changed.length), moved('Raised') + ' higher, ' + moved('Lowered') + ' lower' + (unranked ? ', ' + unranked + ' not comparable' : '')),
       statTile('Status changed', String(c.status_changes.length), 'same severity'),
       statTile('Findings', a.findings + ' → ' + b.findings, 'earlier → later'),
       statTile('Evaluated routes', c.paths_before + ' → ' + c.paths_after, 'routes to tier-0'),
@@ -1253,10 +1270,9 @@
       if (!c.changed.length) return bp('section', 'dashed', { 'aria-labelledby': 'h-chg', style: 'display:flex;flex-direction:column' }, h('h2', { id: 'h-chg', 'class': 'ax-h2', style: 'padding:14px 16px 4px', text: 'Severity changed · 0' }), h('p', { style: 'padding:0 16px 14px;font-size:var(--fs-body)', text: 'No finding present in both runs changed severity.' }));
       var ul = h('ul');
       c.changed.forEach(function (f) {
-        var higher = SEVS.indexOf(f.to_severity) < SEVS.indexOf(f.severity);
         ul.appendChild(h('li', { 'class': 'ax-col', style: 'gap:6px;padding:10px 16px;border-top:1px solid var(--color-divider)' },
           h('span', { style: 'font-size:var(--fs-body);font-weight:500' }, f.title + ' ', h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:var(--fs-caption);font-weight:400', text: (f.id || '') + (f.object ? ' · ' + f.object : '') })),
-          h('span', { 'class': 'ax-row', style: 'gap:8px' }, h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: 'Earlier' }), sevBadge(f.severity), h('span', { 'class': 'ax-sr', text: 'changed to' }), icon('arrow-right', 16), h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: 'Later' }), sevBadge(f.to_severity), h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: higher ? 'Raised' : 'Lowered' }))));
+          h('span', { 'class': 'ax-row', style: 'gap:8px' }, h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: 'Earlier' }), sevBadge(f.severity), h('span', { 'class': 'ax-sr', text: 'changed to' }), icon('arrow-right', 16), h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: 'Later' }), sevBadge(f.to_severity), h('span', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: direction(f) }))));
       });
       return bp('section', '', { 'aria-labelledby': 'h-chg', style: 'display:flex;flex-direction:column' }, h('h2', { id: 'h-chg', 'class': 'ax-h2', style: 'padding:14px 16px 8px', text: 'Severity changed · ' + c.changed.length }), ul);
     };
@@ -1344,7 +1360,7 @@
   });
   document.getElementById('ax-run').addEventListener('change', function (e) {
     S.run = Number(e.target.value) || 0;
-    S.expanded = {}; S.limit = 20; S.openPaths = {}; S.hop = {}; S.foot = ''; S.fwOpen = {};
+    S.expanded = {}; S.limit = 20; S.openPaths = {}; S.hop = {}; S.foot = ''; S.fwOpen = {}; S.back = null;
     clearFilters();
     renderAll(true);
   });
@@ -1359,12 +1375,14 @@
   function beginPrint() {
     if (S.printing) return true;
     S.printing = true;
+    ROOT.classList.toggle('ax-printing', true);   // before the theme changes: a colour transition would reach the paper half way
     try { renderAll(false); return true; } catch (e) { endPrint(); return false; }
   }
   function endPrint() {
     if (!S.printing) return;
     S.printing = false;
     renderAll(false);
+    ROOT.classList.toggle('ax-printing', false);
   }
   document.getElementById('ax-print').addEventListener('click', function () {
     if (!beginPrint()) return;

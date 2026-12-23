@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection
+from .attack_graph import analyze_attack_graph
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
 from .collection_gaps import bounded_sample_gap
 from .cyber_essentials import CE_FRAMEWORK_KEY, build_cyber_essentials_section
@@ -1245,6 +1246,13 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
     return bounded_sample_gap(rule_id, snapshot)
 
 
+def _attack_route_gaps(snapshot: Mapping[str, Any], *, now: datetime | None = None) -> dict[str, str]:
+    """Attack-path rules whose graph holds a route that raised no finding of the rule (rated medium or low, not listed, or
+    reported under another rule). The route exists, so the absence of a finding is not a pass."""
+    summary = analyze_attack_graph(dict(snapshot), now=now)["summary"]
+    return {row["rule_id"]: f"attack_routes_without_finding:{row['count']}" for row in summary["routes_without_finding"]}
+
+
 def rule_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
     """Why ``rule_id`` cannot be judged from ``snapshot`` (a run's normalized sections), or ``None``.
 
@@ -1253,7 +1261,10 @@ def rule_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | N
     collected. Run comparison and the gates use it so that a finding that vanished because its inputs
     went missing is never called resolved.
     """
-    return _inputs_gap(rule_id, snapshot)
+    gap = _inputs_gap(rule_id, snapshot)
+    if gap is None and rule_id.startswith("attack_path."):
+        return "inputs_not_available" if snapshot is None else _attack_route_gaps(snapshot).get(rule_id)
+    return gap
 
 
 def _rule_evaluation(
@@ -1413,6 +1424,8 @@ def build_baseline_alignment(
         for check in coverage_checks("m365"):
             gaps, partials = check(snapshot, window_days=breach_window, now=now)
             unevaluated.update({**partials, **gaps})
+    if platform != GOOGLE_PLATFORM and normalized_snapshot is not None:
+        unevaluated.update(_attack_route_gaps(normalized_snapshot, now=breach_as_of))
     basis_requirements = _shipped_verdict_basis_requirements() if mappings is None else {}
 
     frameworks: dict[str, Any] = {}

@@ -186,6 +186,7 @@ was not evaluated also has a `reason`:
 - `tenant_domains_unknown`: `sharepoint.external_principal` needs the verified domain list `domains_hybrid` reads (the rule is gated on that collector).
 - `risk_detail_hidden`: every sampled sign-in hides its risk level, so `security.risky_signin` judged nothing.
 - `collector_not_complete:<collectors>` also applies to `attack_path.app_owner_to_tier0` and `attack_path.privilege_escalation`, which need `identity`, `app_consent`, `directory_relationships` and (unless `not_applicable`) `identity_governance`.
+- `attack_routes_without_finding:<n>`: the privilege graph holds a route of this `attack_path.*` rule from `<n>` accounts or apps, but the rule raised no finding for it: the route is rated medium or low, is not among the listed paths, or is reported as an app owner's route.
 - `mta_sts_policy_not_fetched`: the MTA-STS policy rules need the policy file fetched (public
   lookups off, or the fetch skipped).
 - `tls_rpt_not_collected`: the bundle predates TLS-RPT collection.
