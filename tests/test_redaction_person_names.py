@@ -820,8 +820,12 @@ def test_every_product_field_name_is_exempt_from_whole_key_masking() -> None:
     # ``malformed`` is a federation-read status value (breach W2-4); a generic word, so a tenant key of that spelling
     # stays maskable.
     # ``mismatch`` is a pack integrity status value (``mcp_server``), and as generic a word.
+    # ``confidential`` and ``general`` are the Power Platform names of two connector groups, ``mitigated`` a service issue
+    # status, ``always`` a key of the shipped answer frames and ``progress`` a key of the collectors' run context: none is
+    # a field of an output, and a tenant group can have such a name.
     missing = sorted(_product_field_names() - exempt - {"asof", "region", "securityupdate", "inherited", "selectors", "parameters",
-                                                        "pointers", "malformed", "mismatch"})
+                                                        "pointers", "malformed", "mismatch", "confidential", "general",
+                                                        "mitigated", "always", "progress"})
     assert not missing, "regenerate _D5_FIELD_NAMES in src/azure_tenant_audit/output_redaction.py; missing: " + " ".join(missing)
 
 
