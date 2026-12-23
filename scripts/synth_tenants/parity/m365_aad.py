@@ -52,6 +52,17 @@ ROLE_IDS = {
     "Conditional Access Administrator": "b1be1c3e-b65d-4f19-8427-f6fa0d97feb9",  # gitleaks:allow (a published role template id)
 }
 _ADMIN_ROLES = tuple(ROLE_IDS)
+# The eight highly privileged roles of the baseline; a test compares them with the engine's list.
+BASELINE_ROLE_IDS = {
+    "Global Administrator": "62e90394-69f5-4237-9190-012177145e10",
+    "Privileged Role Administrator": "e8611ab8-c189-46e8-94e1-60213ab1f814",
+    "User Administrator": "fe930be7-5e62-47db-91af-98c3a49a38b1",
+    "SharePoint Administrator": "f28a1f50-f6e7-4571-818b-6a12f2af6b6c",
+    "Exchange Administrator": "29232cdf-9323-42fd-ade2-1d097af3e4de",
+    "Hybrid Identity Administrator": "8ac3fc64-6eca-42ea-9e69-59f4c7b60eb2",
+    "Application Administrator": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+    "Cloud Application Administrator": "158c047a-c907-4556-b7ef-446551a6b5f7",
+}
 _FIRST = ("Amelia", "Bram", "Chiara", "Declan", "Elodie", "Farid", "Greta", "Hugo", "Isla", "Jonas", "Kira", "Leon")
 _LAST = ("Ashby", "Brennan", "Castell", "Dunmore", "Everard", "Fairley", "Garrick", "Holloway", "Ingram", "Jessop")
 _PLANS = (("AAD_PREMIUM_P2", "eec0eb4f-6444-4f95-aba0-50c24d67f998"), ("AAD_PREMIUM", "41781fb2-bc02-4b7c-bd55-b576c07bb09d"),
@@ -676,9 +687,7 @@ def baseline_roles(sections: dict[str, Any]) -> dict[str, Any]:
     A real export never lists another administrator role, and a real tenant always defines all eight, so both views of a
     tenant are compared on this form.
     """
-    from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
-
-    ids = {name: role_id for role_id, name in SCUBA_PRIVILEGED_ROLES.items()}
+    ids = BASELINE_ROLE_IDS
     out = copy.deepcopy(sections)
     users = out.get("privileged_users")
     if isinstance(users, dict):

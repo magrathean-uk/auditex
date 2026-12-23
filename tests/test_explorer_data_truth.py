@@ -726,8 +726,8 @@ def test_run_without_recorded_dates_says_so(three_runs: dict[str, Path], tmp_pat
     bare = tmp_path / "halcyon-bare"
     shutil.copytree(three_runs["before"], bare)
     manifest = json.loads((bare / "run-manifest.json").read_text(encoding="utf-8"))
-    manifest.pop("created_utc", None)
-    manifest.pop("run_id", None)
+    for key in ("created_utc", "run_id", "as_of"):
+        manifest.pop(key, None)
     (bare / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
     data = build_explorer_data(bare)

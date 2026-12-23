@@ -137,12 +137,15 @@ class _Directory:
 
     def __init__(self, domain: str = "example.com") -> None:
         self.domain = domain
+        self.users = [{"id": "u1", "primaryEmail": "admin@example.com", "orgUnitPath": "/", "isAdmin": True, "isDelegatedAdmin": False}]
         self.reads: list[str] = []
 
     def list_directory(self, resource: str, **_kwargs: Any) -> list[dict[str, Any]]:
         self.reads.append(resource)
         if resource == "domains":
             return CollectedRows([{"domainName": self.domain, "isPrimary": True, "verified": True}])
+        if resource == "users":
+            return CollectedRows(self.users)
         return CollectedRows([])
 
 
@@ -495,7 +498,9 @@ def test_both_gmail_signals_name_mailboxes_that_were_not_read() -> None:
 
 @pytest.mark.parametrize("collector", [GoogleDirectoryCollector, GoogleGmailSettingsCollector])
 def test_an_empty_users_list_is_a_failed_read(collector: type) -> None:
-    result = collector().run({"client": _Directory()})
+    client = _Directory()
+    client.users = []
+    result = collector().run({"client": client})
     [row] = [row for row in result.coverage if row["name"] == "users"]
     assert (result.status, row["status"], row["error_class"]) == ("partial", "failed", "malformed_response")
 

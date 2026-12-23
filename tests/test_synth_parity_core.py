@@ -286,6 +286,13 @@ def test_generator_imports_nothing_from_the_network_or_the_tenant_side() -> None
                 assert top not in banned and not (top == "azure_tenant_audit" and file.name != "synth-tenants.py"), (file.name, name)
 
 
+def test_the_generator_and_the_engine_name_the_same_highly_privileged_roles() -> None:
+    from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
+    from synth_tenants.parity.m365_aad import BASELINE_ROLE_IDS
+
+    assert {role_id: name for name, role_id in BASELINE_ROLE_IDS.items()} == dict(SCUBA_PRIVILEGED_ROLES)
+
+
 def test_m365_boundary_draws_stay_in_the_focus_sections() -> None:
     """Microsoft 365 tenants take boundary draws in one or two focus sections only (plus any boosted section); a clean
     tenant has none, and a Google Workspace tenant keeps the per-leaf mix everywhere."""

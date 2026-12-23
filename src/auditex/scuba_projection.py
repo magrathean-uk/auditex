@@ -644,8 +644,12 @@ class Bundle:
                     key = next((k for k in ("list", "section", "name", "item") if value.get(k)), None)
                     operation_gap(_names(value[key]) if key else None)
                     return
-                for child in value.values():
-                    walk(child)
+                for name, child in value.items():
+                    if name == "unread_collectors" and isinstance(child, list):
+                        # Names the collectors of the surface that were not read in full, never an operation.
+                        summary_only = summary_only or any(isinstance(row, dict) and row.get("collector") == collector for row in child)
+                    else:
+                        walk(child)
             elif isinstance(value, list):
                 for child in value:
                     walk(child)

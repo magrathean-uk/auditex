@@ -58,6 +58,8 @@ def _run(
             "records": [{"collector": name_, "coverage_status": status} for name_, status in coverage.items()],
         },
     )
+    if "google_directory" in coverage:
+        _write(run_dir / "normalized" / "google_users.json", {"kind": "google_users", "records": [{"id": "alice", "primary_email": "alice@example.com"}]})
     _write(run_dir / "reports" / "report-pack.json", {"findings": findings})
     return run_dir
 

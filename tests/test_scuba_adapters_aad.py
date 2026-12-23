@@ -948,11 +948,12 @@ def test_unidentified_incomplete_shape_never_retries(run, monkeypatch, section, 
     assert result.report["sections"][section]["detail"] == detail
 
 
-def test_sp_first_failed_read_does_not_fall_back(run):
+def test_sp_failed_read_leaves_the_complete_copy_of_the_other_collector(run):
     operation(run, "sharepoint_access", "sharePointSettings", [SPO], status="failed")
-    operation(run, "onedrive_posture", "sharePointSettings", [SPO])
     with pytest.raises(projection.Unavailable):
         aad._spo_rule(bundle(run))
+    operation(run, "onedrive_posture", "sharePointSettings", [SPO])
+    assert aad._spo_rule(bundle(run))
 
 
 def test_missing_normalised_sp_file_keeps_approved_missing_artifact_gate(run):

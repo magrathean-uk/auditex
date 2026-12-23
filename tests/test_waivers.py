@@ -278,7 +278,8 @@ def test_a_live_run_refuses_an_invalid_waiver_file_before_any_tenant_call(
     from azure_tenant_audit.cli import run_live
 
     bad = _write(tmp_path, [{"collector": "identity"}])
-    args = argparse.Namespace(waiver_file=str(bad))  # nothing else is read before the check
+    # Only the run's names and time window are checked before the waiver file.
+    args = argparse.Namespace(waiver_file=str(bad), tenant_name="t", run_name=None, since=None, until=None)
 
     with caplog.at_level(logging.ERROR):
         rc = run_live(args)

@@ -428,7 +428,7 @@ def test_sharepoint_gates_reference_shapes_duplicates_and_case(slider, shape):
     tenant = {"SharingCapability": slider}
     section = {"object": tenant, "singleton": [tenant], "duplicate": [tenant, tenant],
                "nested": [[tenant]]}[shape]
-    for policy, closed in {"MS.SHAREPOINT.1.3v1": (0, 3), "MS.SHAREPOINT.3.1v1": (0, 1, 3),
+    for policy, closed in {"MS.SHAREPOINT.1.3v1": (0,), "MS.SHAREPOINT.3.1v1": (0, 1, 3),
                            "MS.SHAREPOINT.3.2v1": (0, 1, 3), "MS.SHAREPOINT.3.3v2": (0,)}.items():
         expected = shape in ("object", "singleton") and type(slider) in (int, float) and slider in closed
         assert (closed_gate(policy, {"SPO_tenant": section}) is not None) is expected

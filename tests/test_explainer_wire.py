@@ -514,7 +514,9 @@ def test_no_explainer_adds_no_section_but_the_report_says_so(tmp_path, assessmen
     after = preview_report(run_dir=str(root), format_name=fmt, profile="local")
     assert after["sections"] == before["sections"]
     if fmt == "json":
-        assert after == before
+        report = json.loads(after["content"])
+        assert [(row["policy_id"], row["verdict"]) for row in report.pop("policies_without_explanation") if row["policy_id"] == PBI] == [(PBI, "not_met")]
+        assert report == json.loads(before["content"])
     elif fmt in {"md", "html"}:
         assert PBI not in before["content"].replace("\\", "")
         assert f"{PBI} - Not met: " in after["content"].replace("\\", "")

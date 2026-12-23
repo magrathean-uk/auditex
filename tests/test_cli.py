@@ -307,7 +307,9 @@ def test_live_run_does_not_trust_teams_when_every_read_is_skipped(tmp_path: Path
     assert all(row["status"] == "skipped" and row["error_class"] == "teams_token_unavailable" for row in teams_rows)
     assert next(row for row in summary["collectors"] if row["name"] == "teams_policy")["status"] == "ok"
     assert summary["overall_status"] == "ok"
-    assert gate_findings(run_dir=str(run_dir), fail_on="critical")["status"] == "pass"
+    # No Teams setting was read, so the gate does not vouch for the run unless it is told to accept a partial one.
+    assert gate_findings(run_dir=str(run_dir), fail_on="critical")["status"] == "blocked"
+    assert gate_findings(run_dir=str(run_dir), fail_on="critical", allow_partial=True)["status"] == "pass"
     assert readiness["trust_level"] == "partial"
     assert readiness["trusted_collectors"] == ["identity"]
     assert readiness["unverified_collectors"] == ["teams_policy"]

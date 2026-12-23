@@ -350,8 +350,9 @@ def test_an_accounts_file_that_is_not_text_stops_the_run_before_anything_is_writ
     out = tmp_path / "out"
 
     offline = audit_main(["--offline", "--sample", str(sample), "--tenant-name", "t", "--out", str(out), "--break-glass-accounts", f"@{binary}"])
-    live = run_live(SimpleNamespace(waiver_file=None, break_glass_accounts=f"@{binary}", out=str(out)))
-    missing = run_live(SimpleNamespace(waiver_file=None, break_glass_accounts=f"@{tmp_path / 'missing.txt'}", out=str(out)))
+    common = {"waiver_file": None, "out": str(out), "tenant_name": "t", "run_name": None, "since": None, "until": None}
+    live = run_live(SimpleNamespace(break_glass_accounts=f"@{binary}", **common))
+    missing = run_live(SimpleNamespace(break_glass_accounts=f"@{tmp_path / 'missing.txt'}", **common))
 
     assert (offline, live, missing) == (2, 2, 2)
     assert not out.exists(), "the run stops before any output directory is made"
