@@ -808,6 +808,15 @@ def test_federation_to_an_allow_list_is_not_reported() -> None:
     assert not _teams(AllowFederatedUsers=True, AllowedDomains={"AllowedDomain": [{"Domain": "partner.example"}]}, AllowTeamsConsumer=True)
 
 
+def test_an_allow_list_that_user_policies_may_replace_is_not_a_pass() -> None:
+    for customize, gap in ((True, "federation_user_policies_not_read"), (False, None)):
+        snapshot = _snapshot(teams_policy={"tenantFederationConfiguration": {"value": [{
+            "Identity": "Global", "AllowFederatedUsers": True, "AllowedDomains": {"AllowedDomain": [{"Domain": "partner.example"}]},
+            "CustomizeFederation": customize}]}})
+        assert not _rules(build_findings([], normalized_snapshot=snapshot), "teams.external_federation_open")
+        assert rule_inputs_gap("teams.external_federation_open", snapshot) == gap
+
+
 def test_federation_that_is_off_is_not_reported_whatever_the_consumer_flags_say() -> None:
     assert not _teams(AllowFederatedUsers=False, AllowedDomains="AllowAllKnownDomains", AllowTeamsConsumer=True, AllowPublicUsers=True)
 

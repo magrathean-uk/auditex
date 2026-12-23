@@ -11,6 +11,7 @@ from auditex.rule_assessment import canonical
 from auditex.scuba_adapters_teams import ADAPTERS, TEAMS_ADAPTERS
 from auditex.scuba_projection import AREA_ADAPTER_MODULES, PS_SECTIONS, project_run
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
+from azure_tenant_audit.value_rules import assess
 
 OPERATIONS = {
     "broadcast_policies": "broadcastPolicies",
@@ -25,7 +26,7 @@ VALID = {
                      "GlobalCatalogAppsType": "AllowedAppList", "PrivateCatalogAppsType": "AllowedAppList"},
     "federation_configuration": {"Identity": "Global", "AllowFederatedUsers": True,
                                  "AllowTeamsConsumer": False, "AllowTeamsConsumerInbound": False,
-                                 "AllowedDomains": []},
+                                 "AllowedDomains": [], "CustomizeFederation": False},
 }
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/teams-rule-vectors-v39.json").read_text())
 CASES = [(row, section) for row in FIXTURE["vectors"] for section in OPERATIONS if section in row["sections"]]
@@ -70,10 +71,13 @@ def expected_rows(section, rows):
         return NOT_COLLECTED
     result = []
     for row in rows:
-        if not isinstance(row, dict) or not VALID[section].keys() <= row.keys():
+        required = VALID[section].keys() - {"CustomizeFederation"}
+        if not isinstance(row, dict) or not required <= row.keys():
             return NOT_COLLECTED
-        item = {field: row[field] for field in VALID[section]}
+        item = {field: row.get(field) for field in VALID[section]}
         for field, value in item.items():
+            if field == "CustomizeFederation":
+                continue
             if field == "AllowedDomains":
                 if value == "AllowAllKnownDomains" or value == {}:
                     item[field] = []
@@ -181,7 +185,8 @@ def test_allowed_domains_contract_and_privacy(bundle, raw, expected):
         assert partner not in canonical(p.rule_sections)
 
 
-GAPS = [(section, field) for section, row in VALID.items() for field in row]
+# CustomizeFederation is optional: a run that did not read it says null and the rule answers not assessed.
+GAPS = [(section, field) for section, row in VALID.items() for field in row if field != "CustomizeFederation"]
 
 
 @pytest.mark.parametrize("section,field", GAPS)
@@ -197,7 +202,7 @@ def test_required_key_gaps_withhold_whole_section(bundle, section, field):
 
 
 BAD_TYPES = [(section, field, value) for section, row in VALID.items() for field in row
-             if field != "AllowedDomains" for value in
+             if field not in {"AllowedDomains", "CustomizeFederation"} for value in
              ([None, "false", 0, 1, [], {}] if isinstance(row[field], bool) else
               [False, 1, [], {}] if section == "client_configuration" else
               [None, "", False, 1, [], {}])]
@@ -391,3 +396,17 @@ def test_fixture_local_constructions_use_allowed_parents():
         expected["vector_id"] = item["vector_id"]
         expected["sections"][item["section"]][0]["UnrelatedField"] = f"fixture-variant-{item['variant']}"
         assert by_id[item["vector_id"]] == expected
+
+
+@pytest.mark.parametrize("customize, verdict", [(False, "met"), (True, "not_assessed"), (None, "not_assessed"), ("absent", "not_assessed")])
+def test_an_allow_list_a_user_policy_may_replace_is_not_a_pass(bundle, customize, verdict):
+    row = {**VALID["federation_configuration"], "AllowedDomains": [{"AllowedDomain": ["Domain=" + PARTNERS[0]]}], "CustomizeFederation": customize}
+    if customize == "absent":
+        del row["CustomizeFederation"]
+    put(bundle, "federation_configuration", [row])
+    sections = {**project_run(bundle, redact=False).rule_sections, "scuba_config": {"M365Environment": "commercial"}}
+    assert assess("MS.TEAMS.2.1v2", sections)["verdict"] == verdict
+    # Open to every domain stays a finding whatever the user policies say.
+    put(bundle, "federation_configuration", [{**row, "AllowedDomains": "AllowAllKnownDomains"}])
+    sections = {**project_run(bundle, redact=False).rule_sections, "scuba_config": {"M365Environment": "commercial"}}
+    assert assess("MS.TEAMS.2.1v2", sections)["verdict"] == "not_met"

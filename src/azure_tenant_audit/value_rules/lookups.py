@@ -17,7 +17,15 @@ from .helpers import (
     _scan_bad_wins,
     _scan_good_wins,
 )
-from .record import _A, BAD_SECTION_LIST, EMPTY_SECTION, ITEM_LABEL, ITEM_VALUE, _rec
+from .record import (
+    _A,
+    BAD_SECTION_LIST,
+    EMPTY_SECTION,
+    ITEM_LABEL,
+    ITEM_VALUE,
+    ORG_APP_SETTING_UNREAD,
+    _rec,
+)
 
 
 # ---- violation evaluators: per object 'bad', 'clear' or 'unusable' ----
@@ -74,6 +82,8 @@ def _ev_substring(params: dict) -> Callable[[dict], str]:
     return evaluate
 
 
+CUSTOM_FEDERATION = ("Data unusable: user-level external access policies may replace the organisation-wide domain list (CustomizeFederation is on, "
+                     "or was not read) and those policies are not read; the policy was not assessed.")
 EVALUATORS = {"any_flag": _ev_any_flag, "two_flag": _ev_any_flag, "flag_and_empty_list": _ev_flag_and_list,
               "list_count": _ev_list_count, "bool_list": _ev_bool_list, "substring_pair": _ev_substring}
 
@@ -91,6 +101,17 @@ def violation_scan(policy_id: str, row: dict[str, Any], sections: dict[str, Any]
     label_ok = (_all_labels(params["labels"]) if "labels" in params
                 else _label(params["label"], params.get("label_null_ok", False)))
     return _scan_bad_wins(policy_id, params, sections, EVALUATORS[row["kind"]](params), label_ok)
+
+
+def external_domains(policy_id: str, row: dict[str, Any], sections: dict[str, Any]) -> dict:
+    """TEAMS 2.1: the organisation-wide list answers only while no user policy can replace it (CustomizeFederation off).
+    A run states the switch, null when it was not read; an export may leave it out."""
+    record = violation_scan(policy_id, row, sections)
+    name = row["params"]["section"]
+    if record["verdict"] == "met" and any(
+            item.get("CustomizeFederation", False) is not False for item in sections[name] if isinstance(item, dict)):
+        return _A(policy_id, ITEM_VALUE, CUSTOM_FEDERATION, "flag_unusable", [name])
+    return record
 
 
 def any_true_is_met(policy_id: str, row: dict[str, Any], sections: dict[str, Any]) -> dict:
@@ -211,8 +232,11 @@ def setting_cascade(policy_id: str, row: dict[str, Any], sections: dict[str, Any
         return _A(policy_id, ITEM_VALUE,
                   f"Data unusable: an app permission policy lacks a recognised {legacy_field}; the policy was not assessed.",
                   "legacy_unusable", cite_legacy)
+    # ``OrgSettingsRead`` false: the sign-in could not read the org-wide setting, which takes priority over these policies.
+    unread = any(item.get("OrgSettingsRead") is False for item in certificate)
     return _rec(policy_id, "met", "legacy_policies_allowed_list",
-                f"Requirement met: every app permission policy uses {legacy_field} AllowedAppList.", "legacy_allowed")
+                f"Requirement met: every app permission policy uses {legacy_field} AllowedAppList" + (ORG_APP_SETTING_UNREAD if unread else "."),
+                "legacy_allowed")
 
 
 # ---- list_exists: EXO 7.1 (transport_rule) and SS 4.1 (alerts) ----
@@ -235,8 +259,22 @@ def _transport_rule(rule: dict) -> str:
     return "q" if all(check == "q" for check in checks) else ("x" if "x" in checks else "u")
 
 
+def _covers_all_external_mail(rule: dict) -> bool:
+    """Whether FromScope is the rule's only condition and it has no exception, by the counts a run reads (null when it
+    did not). An export carries neither count."""
+    if "ConditionCount" not in rule and "ExceptionCount" not in rule:
+        return True
+    counts = rule.get("ConditionCount"), rule.get("ExceptionCount")
+    return all(type(count) is int for count in counts) and counts == (1, 0)
+
+
 def _exo71(policy_id: str, name: str, items: list[dict]) -> dict:
     states = [_transport_rule(rule) for rule in items]
+    if "q" in states and not any(state == "q" and _covers_all_external_mail(rule) for state, rule in zip(states, items, strict=True)):
+        return _A(policy_id, ITEM_VALUE,
+                  "Data unusable: the transport rule that warns on external mail has further conditions or exceptions, or their number was not read, "
+                  "so it is unknown whether all external mail is marked; the policy was not assessed.",
+                  "rule_unusable", [name])
     if "q" in states:
         return _rec(policy_id, "met", "qualifying_rule_found",
                     "Requirement met: an enabled enforcing transport rule prepends a subject warning to mail from outside the organisation.",
@@ -305,7 +343,7 @@ def list_exists(policy_id: str, row: dict[str, Any], sections: dict[str, Any]) -
     raise ValueError("Unknown list_exists variant")
 
 
-KINDS = {"any_flag": violation_scan, "two_flag": violation_scan, "flag_and_empty_list": violation_scan,
+KINDS = {"any_flag": violation_scan, "two_flag": violation_scan, "flag_and_empty_list": external_domains,
          "list_count": violation_scan, "bool_list": violation_scan, "substring_pair": violation_scan,
          "any_true_is_met": any_true_is_met, "global_record": global_record, "setting_cascade": setting_cascade,
          "list_exists": list_exists}

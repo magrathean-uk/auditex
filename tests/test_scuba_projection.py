@@ -23,6 +23,7 @@ from auditex.rule_assessment import (
 from auditex.scuba_projection import project_run
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
 from azure_tenant_audit.collectors.identity import IdentityCollector
+from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
 from azure_tenant_audit.scuba_assessment import validate_assessment
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1907,8 +1908,10 @@ def test_the_demo_policy_reads_write_an_artefact_that_only_the_frozen_shape_gate
     artefact = json.loads((root / 'normalized/privileged_roles.json').read_text())
     assert artefact['complete'] is True and artefact['collection_status'] == 'collected'
     rows = [{k: v for k, v in row.items() if k != 'key'} for row in artefact['records']]
-    assert {r['DisplayName'] for r in rows} == {'Global Administrator', 'Exchange Administrator', 'Helpdesk Administrator',
-                                                 'Privileged Role Administrator'}
+    assert {r['DisplayName'] for r in rows} == {'Helpdesk Administrator', *SCUBA_PRIVILEGED_ROLES.values()}
+    # The projected shape has no field for the notification level; the value rules read it from the artefact.
+    for rule in (rule for row in rows for rule in row['Rules'] if rule['Id'].startswith('Notification_')):
+        assert rule.pop('NotificationLevel') == 'All'
     # Every field, enum and health check of the adapter holds. The whole-shape gate does not: no frozen v7 row holds an
     # expiration rule without NotificationRecipients and Setting, and Graph returns neither on such a rule. A pack that
     # holds this shape (the day one is frozen) changes PACK_SHAPE_DIGESTS and this expectation together.
@@ -1918,7 +1921,8 @@ def test_the_demo_policy_reads_write_an_artefact_that_only_the_frozen_shape_gate
     assert withheld.report['sections']['privileged_roles']['detail'] == {'field': '$', 'kind': 'unseen_shape'}
     assert withheld.report['sections']['privileged_users']['status'] == 'projected'
     _admit_shape(monkeypatch, rows)
-    p = project_run(root, redact=False)
+    budget = {'max_chars': 60_000}  # the rules of nine roles are more than the default budget of a model section
+    p = project_run(root, redact=False, **budget)
     assert p.report['sections']['privileged_roles']['status'] == 'projected'
     assert p['privileged_roles'] == rows and all('key' not in row for row in p['privileged_roles'])
     ga = next(r for r in p['privileged_roles'] if r['DisplayName'] == 'Global Administrator')
@@ -1926,7 +1930,7 @@ def test_the_demo_policy_reads_write_an_artefact_that_only_the_frozen_shape_gate
     notified = next(r for r in ga['Rules'] if r['Id'] == 'Notification_Admin_EndUser_Assignment')
     assert notified['NotificationRecipients'] == ['it@halcyonfreight.example']
     # E-mail recipients are masked by default (``redact=False``, as above, sends them unmasked); the local part is then not in the prompt.
-    masked = project_run(root)
+    masked = project_run(root, **budget)
     assert 'it@halcyonfreight.example' not in canonical(masked['privileged_roles'])
     assert '***@halcyonfreight.example' in canonical(masked['privileged_roles'])
 
@@ -2688,7 +2692,7 @@ TARGET = {'@odata.type': '#microsoft.graph.unifiedRoleManagementPolicyRuleTarget
     ('Rules', 'Target', {**TARGET, 'targetObjects': ['restricted']}, True),
     ('Rules', 'Target', {**TARGET, 'operations': ['selfActivate']}, True),
     ('Rules', 'Target', {**TARGET, 'unknownQualifier': 'x'}, True),
-    ('Rules', 'NotificationLevel', 'Critical', True),
+    ('Rules', 'NotificationLevel', 'Sometimes', True),
     ('Rules.Setting', 'ApprovalStages', [{'primaryApprovers': ['x']}], True),
     ('$', 'IsEnabled', False, True),
     # Empty, tenant-wide or restating what is kept: ignored and reported.
@@ -2697,6 +2701,8 @@ TARGET = {'@odata.type': '#microsoft.graph.unifiedRoleManagementPolicyRuleTarget
     ('Assignments', 'AppScopeId', '', False),
     ('Assignments', 'RoleDefinitionId', 'role1', False),
     ('Rules', 'Target', TARGET, False),
+    # Kept out of the projected shape; the value rules read the level from the artefact.
+    ('Rules', 'NotificationLevel', 'Critical', False),
     ('Rules', 'Target', {'Caller': 'Admin', 'Level': 'Assignment', 'Operations': ['All']}, False),
     ('Rules', 'Target', {}, False),
     ('Rules.Setting', 'ApprovalStages', [], False),

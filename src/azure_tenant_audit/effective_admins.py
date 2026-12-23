@@ -269,6 +269,24 @@ def admin_scope(
         eligible = frozenset(_key(role["role_definition_id"]) for role in entries) - active
         if row.get("principal_id") and eligible:
             eligible_roles[_key(row.get("principal_id"))] = eligible
+    # Conditional Access does not support roles assigned for an administrative unit: a policy that targets such a role
+    # is not applied to its holder. Of the roles a policy can reach at all (the active ones), these are held only below
+    # the tenant, or at a scope the run did not read.
+    scoped_roles: dict[str, frozenset[str]] = {}
+    unknown_scope_roles: dict[str, frozenset[str]] = {}
+    for row in rows:
+        principal = _key(row.get("principal_id"))
+        scopes: dict[str, set[Any]] = defaultdict(set)
+        for role in row.get("roles") or []:
+            role_id = _key(role.get("role_definition_id"))
+            if principal and role_id and role_id not in eligible_roles.get(principal, ()):
+                if role.get("route") != ROUTE_ELIGIBLE and role.get("group_assignment") != "eligible":
+                    scopes[role_id].add(role.get("scope"))
+        partial = {role_id: held for role_id, held in scopes.items() if "/" not in held}
+        if unknown := frozenset(role_id for role_id, held in partial.items() if None in held):
+            unknown_scope_roles[principal] = unknown
+        if scoped := frozenset(partial) - unknown:
+            scoped_roles[principal] = scoped
     group_members: dict[str, set[str]] = defaultdict(set)
     for edge in membership_edges:
         if edge.get("relationship") == "member" and edge.get("group_id") and edge.get("member_id"):
@@ -286,6 +304,8 @@ def admin_scope(
         ),
         guest_unknown_principal_ids=guest_unknown,
         eligible_roles=eligible_roles,
+        scoped_roles=scoped_roles,
+        unknown_scope_roles=unknown_scope_roles,
     )
 
 
@@ -446,10 +466,13 @@ def build_effective_admin_set(
     def add_entry(principal_id: str, entry: dict[str, Any]) -> None:
         principal = _key(principal_id)
         display_ids.setdefault(principal, _text(principal_id))
-        identity = (entry["role_definition_id"].lower(), entry["route"], entry.get("group_id", ""))
-        for existing in held[principal]:
-            if (existing["role_definition_id"].lower(), existing["route"], existing.get("group_id", "")) == identity:
-                return
+
+        def identity(item: Mapping[str, Any]) -> tuple[Any, ...]:
+            # The scope is part of it: one role can be held for the whole tenant and for an administrative unit.
+            return (item["role_definition_id"].lower(), item["route"], item.get("group_id", ""), item.get("scope"))
+
+        if any(identity(existing) == identity(entry) for existing in held[principal]):
+            return
         held[principal].append(entry)
 
     def role_entry(role_id: Any, route: str, section: str, row: Mapping[str, Any]) -> dict[str, Any] | None:

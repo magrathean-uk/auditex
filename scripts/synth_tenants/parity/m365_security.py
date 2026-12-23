@@ -22,6 +22,7 @@ from .m365_exo import (
     envelope,
     object_rows,
     tenant_domains,
+    with_run_fields,
 )
 from .model import REGISTRY, BuildContext
 from .mutators import MISSING
@@ -420,7 +421,7 @@ def sample_view(sections: dict[str, Any]) -> dict[str, Any]:
     policy: dict[str, Any] = {}
     for section in ROW_SECTIONS:
         if section in sections:
-            policy[OPERATIONS[section]] = envelope(sections[section])
+            policy[OPERATIONS[section]] = envelope(with_run_fields(section, sections[section]))
     refused = {"value": [], "status": "failed", "error_class": "license_required", "item_count": 0,
                "error": "The command is not available for this licence."}
     if sections.get("defender_license") is False:

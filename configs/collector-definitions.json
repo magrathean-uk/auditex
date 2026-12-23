@@ -343,7 +343,7 @@
           "name": "tenantFederationConfiguration",
           "category": "policy",
           "commands": [
-            "Get-CsTenantFederationConfiguration | Select-Object Identity,AllowFederatedUsers,AllowTeamsConsumer,AllowTeamsConsumerInbound,AllowPublicUsers,AllowedDomains,BlockedDomains"
+            "Get-CsTenantFederationConfiguration | Select-Object Identity,AllowFederatedUsers,AllowTeamsConsumer,AllowTeamsConsumerInbound,AllowPublicUsers,AllowedDomains,BlockedDomains,CustomizeFederation"
           ]
         },
         {
@@ -729,7 +729,7 @@
           "name": "transportRules",
           "category": "policy",
           "commands": [
-            ",@(Get-TransportRule | Select-Object Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,AddToRecipients,FromScope,PrependSubject)"
+            ",@(Get-TransportRule | Select-Object Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,AddToRecipients,FromScope,PrependSubject,@{Name='ConditionCount';Expression={@($_.Conditions | Where-Object {$_}).Count}},@{Name='ExceptionCount';Expression={@($_.Exceptions | Where-Object {$_}).Count}})"
           ]
         },
         {
@@ -813,7 +813,7 @@
           "name": "dlpCompliancePolicies",
           "category": "policy",
           "commands": [
-            ",@(Get-DlpCompliancePolicy | Select-Object Name,Enabled,Mode,Workload,@{Name='ExchangeLocation';Expression={[string[]]$_.ExchangeLocation}},@{Name='SharePointLocation';Expression={[string[]]$_.SharePointLocation}},@{Name='OneDriveLocation';Expression={[string[]]$_.OneDriveLocation}},@{Name='TeamsLocation';Expression={[string[]]$_.TeamsLocation}},@{Name='EndpointDlpLocation';Expression={[string[]]$_.EndpointDlpLocation}})"
+            ",@(Get-DlpCompliancePolicy | Select-Object Name,Enabled,Mode,Workload,@{Name='ExchangeLocation';Expression={[string[]]$_.ExchangeLocation}},@{Name='SharePointLocation';Expression={[string[]]$_.SharePointLocation}},@{Name='OneDriveLocation';Expression={[string[]]$_.OneDriveLocation}},@{Name='TeamsLocation';Expression={[string[]]$_.TeamsLocation}},@{Name='EndpointDlpLocation';Expression={[string[]]$_.EndpointDlpLocation}},@{Name='ExchangeLocationLimitCount';Expression={if ($_.PSObject.Properties.Name -contains 'ExchangeSenderMemberOf') {@(@($_.ExchangeSenderMemberOf;$_.ExchangeSenderMemberOfException;$_.ExchangeAdaptiveScopesException;$_.PolicyRBACScopes) | Where-Object {$_}).Count}}},@{Name='SharePointLocationLimitCount';Expression={if ($_.PSObject.Properties.Name -contains 'SharePointLocationException') {@(@($_.SharePointLocationException;$_.SharePointAdaptiveScopesException;$_.PolicyRBACScopes) | Where-Object {$_}).Count}}},@{Name='OneDriveLocationLimitCount';Expression={if ($_.PSObject.Properties.Name -contains 'OneDriveLocationException') {@(@($_.OneDriveLocationException;$_.OneDriveAdaptiveScopesException;$_.OneDriveSharedBy;$_.OneDriveSharedByMemberOf;$_.ExceptIfOneDriveSharedBy;$_.ExceptIfOneDriveSharedByMemberOf;$_.PolicyRBACScopes) | Where-Object {$_}).Count}}},@{Name='TeamsLocationLimitCount';Expression={if ($_.PSObject.Properties.Name -contains 'TeamsLocationException') {@(@($_.TeamsLocationException;$_.TeamsAdaptiveScopesException;$_.PolicyRBACScopes) | Where-Object {$_}).Count}}},@{Name='EndpointDlpLocationLimitCount';Expression={if ($_.PSObject.Properties.Name -contains 'EndpointDlpLocationException') {@(@($_.EndpointDlpLocationException;$_.EndpointDlpAdaptiveScopesException;$_.PolicyRBACScopes) | Where-Object {$_}).Count}}})"
           ]
         },
         {
@@ -890,7 +890,7 @@
           "name": "safeAttachmentPolicies",
           "category": "policy",
           "commands": [
-            ",@(Get-SafeAttachmentPolicy | Select-Object Identity,Action)"
+            ",@(Get-SafeAttachmentPolicy | Select-Object Identity,Enable,Action)"
           ]
         },
         {

@@ -420,3 +420,15 @@ def test_an_empty_read_answer_falls_back_to_app_permission_policies(tmp_path):
 @pytest.mark.parametrize("row", [{"SettingValue": "None"}, {"SettingName": ""}, "DefaultApp"])
 def test_an_unnamed_setting_withholds_the_section(tmp_path, row):
     assert write_envelope(tmp_path, {"value": [row], "status": "ok"}) == NOT_COLLECTED
+
+
+def test_a_met_row_of_a_certificate_run_says_that_the_org_wide_setting_was_not_read(monkeypatch, tmp_path):
+    from auditex.rule_assessment import assess_run
+
+    result, _, _ = certificate_run(monkeypatch)
+    bundle_of(tmp_path, result)
+    rows = {row["policy_id"]: row for row in assess_run(tmp_path, policies=list(POLICY_IDS))["policies"]}
+    for policy in ("MS.TEAMS.5.1v2", "MS.TEAMS.5.2v2"):
+        assert "org-wide app setting, which takes priority over these policies, was not read" in rows[policy]["rule_precheck"]["reason_text"]
+        assert rows[policy]["limitations"] == ["required_evidence_section_not_collected:tenant_app_settings"]
+    assert rows["MS.TEAMS.5.3v2"]["limitations"] == []

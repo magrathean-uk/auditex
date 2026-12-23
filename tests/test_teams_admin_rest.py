@@ -272,7 +272,7 @@ def test_rest_retains_only_consumed_fields():
         "Identity", "AllowCloudRecording", "AllowExternalParticipantGiveRequestControl",
         "AllowAnonymousUsersToStartMeeting", "AutoAdmittedUsers", "AllowPSTNUsersToBypassLobby",
     }
-    assert {"AllowPublicUsers", "BlockedDomains"} <= set(rest.TEAMS_FIELDS["tenantFederationConfiguration"])
+    assert {"AllowPublicUsers", "BlockedDomains", "CustomizeFederation"} <= set(rest.TEAMS_FIELDS["tenantFederationConfiguration"])
     command = dict(TeamsPolicyCollector.command_collectors)["meetingPolicies"]
     assert "AllowIPVideo" in command and "ScreenSharingMode" in command
 

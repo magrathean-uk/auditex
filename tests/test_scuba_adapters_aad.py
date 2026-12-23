@@ -159,6 +159,8 @@ def expected(section, value):
         result = []
         for row in value:
             item = pick(row, ("Id", "DisplayName", "IsEnabled"))
+            if not custom:
+                item.setdefault("IsEnabled", None)  # a run that did not read the switch says so
             if custom and not isinstance(item.get("Id"), str):
                 raise ValueError("policy id required")
             for key in (("Restrictions",) if custom else ("ApplicationRestrictions", "ServicePrincipalRestrictions")):
@@ -362,7 +364,7 @@ def test_absence_null_and_minimisation(run):
     result = projection.project_run(run).rule_sections
     assert result["domain_settings"] == [{"Id": "example.invalid"}, {"Id": "mocktenant.invalid", "PasswordValidityPeriodInDays": None}]
     assert result["directory_settings"] == [{"Values": [{"Name": "EnableAdminConsentRequests", "Value": "false"}]}]
-    assert result["default_app_management_policy"] == [{"ApplicationRestrictions": {"PasswordCredentials": [{"MaxLifetime": None}, {}]}, "ServicePrincipalRestrictions": None}]
+    assert result["default_app_management_policy"] == [{"IsEnabled": None, "ApplicationRestrictions": {"PasswordCredentials": [{"MaxLifetime": None}, {}]}, "ServicePrincipalRestrictions": None}]
     assert result["app_management_policies"][0]["Restrictions"]["PasswordCredentials"][0]["AppliesTo"] == [{"Id": "app1"}]
 
 
@@ -1084,6 +1086,21 @@ def app_answer(run, policy, exclude_actors):
 def test_app_default_blank_actor_exemption_keeps_the_answer(run, blank):
     assert app_answer(run, "MS.AAD.5.5v1", blank) == ("met", "restrictions_compliant")
     assert app_answer(run, "MS.AAD.5.6v1", blank) == ("not_applicable", "moot_addition_blocked")
+
+
+@pytest.mark.parametrize("policy", ["MS.AAD.5.5v1", "MS.AAD.5.6v1", "MS.AAD.5.7v1"])
+@pytest.mark.parametrize("enabled, answer", [
+    (False, ("not_met", "restriction_not_met")), (None, ("not_assessed", "restriction_unusable")),
+    ("true", ("not_assessed", "restriction_unusable")), ("absent", ("not_assessed", "restriction_unusable"))])
+def test_the_restrictions_of_a_default_policy_that_is_not_shown_to_be_on_never_pass(run, policy, enabled, answer):
+    from azure_tenant_audit.value_rules import assess
+    raw = {**app_default(), "isEnabled": enabled}
+    if enabled == "absent":
+        del raw["isEnabled"]
+    operation(run, "consent_policy", "defaultAppManagementPolicy", raw, singleton=True)
+    view = projection.project_run(run).rule_sections["default_app_management_policy"]
+    record = assess(policy, {"default_app_management_policy": view, "app_management_policies": []})
+    assert (record["verdict"], record["cell"]) == answer
 
 
 @pytest.mark.parametrize("policy", ["MS.AAD.5.5v1", "MS.AAD.5.6v1", "MS.AAD.5.7v1"])

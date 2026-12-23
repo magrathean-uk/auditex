@@ -1145,6 +1145,10 @@ def _any(_value: Any) -> bool:
     return True
 
 
+def _notification_level(value: Any) -> bool:
+    return isinstance(value, str) and value in {"All", "Critical", "None"}
+
+
 def _rule_target(rule_id: Any) -> Any:
     """Whether a rule's ``Target`` says no more than its ``Id`` (``<Kind>_[<Recipient>_]<Caller>_<Level>``) does."""
     parts = rule_id.split("_") if isinstance(rule_id, str) else []
@@ -1173,8 +1177,9 @@ def _rule_target(rule_id: Any) -> Any:
 # The privileged_roles qualifiers: an extra field on a role, assignment or rule is ignored only when it is empty or shown
 # to change nothing. A populated scope (``DirectoryScopeId`` other than ``/``, any ``AppScopeId``), a membership or status
 # qualifier (``MemberType``, ``AssignmentType``, ``Status``), a rule ``Target`` that says more than the rule id, notification
-# qualifiers (``NotificationLevel``, ``IsDefaultRecipientsEnabled``) or anything unknown withholds the section: the frozen
+# qualifiers (``IsDefaultRecipientsEnabled``) or anything unknown withholds the section: the frozen
 # shape cannot say that an assignment is scoped, so projecting it would read as tenant-wide.
+# ``NotificationLevel`` is kept out of the projected shape and passed to the rules, which judge it.
 ROLE_HARMLESS = {"Id": _any, "Description": _any, "IsBuiltIn": _any}
 ASSIGNMENT_HARMLESS = {"Id": _any, "CreatedDateTime": _any, "ModifiedDateTime": _any, "CreatedUsing": _any,
                        "DirectoryScopeId": lambda value: value == "/"}
@@ -1218,6 +1223,7 @@ def _roles(bundle: Bundle) -> Any:
             parts = rule.get("Id").split("_") if isinstance(rule.get("Id"), str) else []
             bundle.qualified_fields(rule, set(rule_fields), "Rules", {
                 "Target": _rule_target(rule.get("Id")),
+                "NotificationLevel": _notification_level,
                 # Notification_<Recipient>_<Caller>_<Level>: the recipient type the id already names.
                 "RecipientType": lambda value: len(parts) == 4 and isinstance(value, str) and value.lower() == parts[1].lower()})  # noqa: B023 - the closure runs within this loop iteration, so late binding cannot leak
             for key in ("Id", "RuleSource", "RuleSourceType"):
@@ -1775,6 +1781,17 @@ def project_run(run_dir: str | Path, *, redact: bool = True,
         # so SS 2.1's private config and the anti-phish coverage check agree whatever the section order.
         bundle.sensitive_users = _capture_sensitive_users(bundle.root)
     variant_built = set()
+    aad_rule_views: dict[str, Any] = {}
+    if ("auditex.scuba_adapters_aad" in AREA_ADAPTER_MODULES
+            and manifest_error is None and manifest.get("platform", "m365") == "m365"):
+        from auditex.scuba_adapters_aad import RULE_VIEWS, privileged_role_groups
+
+        aad_rule_views = RULE_VIEWS
+        # Rule-only, and set for a run alone: the marker tells the rules that the run could not tell.
+        try:
+            result.rule_sections["privileged_role_groups"] = privileged_role_groups(bundle)
+        except (Unavailable, ValueError, TypeError, KeyError):
+            result.rule_sections["privileged_role_groups"] = dict(NOT_COLLECTED)
     for section in sections:
         bundle.reset()
         try:
@@ -1811,7 +1828,10 @@ def project_run(run_dir: str | Path, *, redact: bool = True,
             # Redaction rewrites privileged users in place. Other model sections
             # are replaced, and serving copies only a rule's own read set.
             if users_ok:
-                result.rule_sections[section] = deepcopy(value) if section == "privileged_users" else value
+                if section in aad_rule_views:
+                    result.rule_sections[section] = aad_rule_views[section](bundle, value)
+                else:
+                    result.rule_sections[section] = deepcopy(value) if section == "privileged_users" else value
             if section == "scuba_config":
                 for policy_id, view in rule_views.items():
                     result.rule_views.setdefault(policy_id, {})[section] = view

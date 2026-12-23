@@ -5,6 +5,7 @@ from azure_tenant_audit.collectors.consent_policy import ConsentPolicyCollector
 from azure_tenant_audit.collectors.domains_hybrid import DomainsHybridCollector
 from azure_tenant_audit.collectors.exchange_policy import (
     MAILBOX_FORWARDING_COMMAND,
+    TRANSPORT_RULE_COMMAND,
     ExchangePolicyCollector,
 )
 from azure_tenant_audit.collectors.external_identity import ExternalIdentityCollector
@@ -703,13 +704,9 @@ def test_onedrive_posture_collector_distinguishes_personal_and_team_sites() -> N
 
 
 def test_exchange_policy_collector_collects_command_sections(monkeypatch) -> None:
-    transport_command = (
-        ",@(Get-TransportRule | Select-Object "
-        "Name,State,Priority,Mode,RedirectMessageTo,BlindCopyTo,CopyTo,AddToRecipients,FromScope,PrependSubject)"
-    )
     adapter = _FakeAdapter(
         {
-            transport_command: {"value": [{"Name": "Block Forwarding", "RedirectMessageTo": ["external@example.invalid"]}]},
+            TRANSPORT_RULE_COMMAND: {"value": [{"Name": "Block Forwarding", "RedirectMessageTo": ["external@example.invalid"]}]},
             ",@(Get-InboundConnector | Select-Object Name,Enabled,ConnectorType)": {"value": [{"Name": "Inbound 1"}]},
             ",@(Get-OutboundConnector | Select-Object Name,Enabled,ConnectorType)": {"value": [{"Name": "Outbound 1"}]},
             "Get-AcceptedDomain | Select-Object Name,DomainName,DomainType,Default,IsCoexistenceDomain": {"value": [{"Name": "example.invalid"}]},
@@ -745,7 +742,7 @@ def test_exchange_policy_collector_collects_command_sections(monkeypatch) -> Non
             ",@(Get-ATPBuiltInProtectionRule | Select-Object Identity,ExceptIfSentTo,ExceptIfSentToMemberOf,ExceptIfRecipientDomainIs)": {"value": []},
             "Get-AtpPolicyForO365 | Select-Object Identity,EnableATPForSPOTeamsODB": {"value": []},
             ",@(Get-MalwareFilterRule | Select-Object Identity,State,Priority,MalwareFilterPolicy,SentTo,SentToMemberOf,RecipientDomainIs,ExceptIfSentTo,ExceptIfSentToMemberOf,ExceptIfRecipientDomainIs)": {"value": []},
-            ",@(Get-SafeAttachmentPolicy | Select-Object Identity,Action)": {"value": []},
+            ",@(Get-SafeAttachmentPolicy | Select-Object Identity,Enable,Action)": {"value": []},
             ",@(Get-SafeAttachmentRule | Select-Object Identity,State,Priority,SafeAttachmentPolicy,SentTo,SentToMemberOf,RecipientDomainIs,ExceptIfSentTo,ExceptIfSentToMemberOf,ExceptIfRecipientDomainIs)": {"value": []},
             "Get-AntiPhishPolicy | Select-Object Identity,Name,IsDefault,Enabled,EnableTargetedUserProtection,TargetedUserProtectionAction,TargetedUsersToProtect,EnableOrganizationDomainsProtection,TargetedDomainProtectionAction,EnableTargetedDomainsProtection,TargetedDomainsToProtect,EnableFirstContactSafetyTips,EnableSimilarUsersSafetyTips,EnableSimilarDomainsSafetyTips,EnableUnusualCharactersSafetyTips,EnableViaTag,EnableUnauthenticatedSender": {"value": []},
             ",@(Get-AntiPhishRule | Select-Object Identity,State,AntiPhishPolicy,SentTo,SentToMemberOf,RecipientDomainIs,ExceptIfSentTo,ExceptIfSentToMemberOf,ExceptIfRecipientDomainIs)": {"value": []},

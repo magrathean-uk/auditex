@@ -320,6 +320,11 @@ def _app_restriction(policy_id: str, row: dict, sections: dict) -> dict:
     if len(dp) > 1:
         return _answer(policy_id, 'default_not_singleton', text=_not_one_text(DEFAULT_POLICY, len(dp)), cited=[DEFAULT_POLICY])
     pol = dp[0]
+    # The restrictions of the default policy apply only while the policy itself is on; an export may leave the switch out.
+    if pol.get('IsEnabled', True) is not True:
+        if pol['IsEnabled'] is False:
+            return _answer(policy_id, 'restriction_not_met', text=f"Requirement not met: the default app management policy is switched off, so its restrictions are not enforced ({sp['what']}).")
+        return _answer(policy_id, 'restriction_unusable', text='Data unusable: the default app management policy has no boolean IsEnabled, so it is unknown whether its restrictions are enforced; the policy was not assessed.', cited=[CUSTOM_POLICIES, DEFAULT_POLICY])
     scopes = APP_SCOPES
     # Password lifetimes apply only in scopes where password addition is permitted.
     if a['moot']:

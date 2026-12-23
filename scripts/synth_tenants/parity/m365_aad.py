@@ -670,6 +670,33 @@ def export_fragment(sections: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def baseline_roles(sections: dict[str, Any]) -> dict[str, Any]:
+    """The sections with the eight highly privileged roles alone, each with a row, as ScubaGear's exporter writes them.
+
+    A real export never lists another administrator role, and a real tenant always defines all eight, so both views of a
+    tenant are compared on this form.
+    """
+    from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
+
+    ids = {name: role_id for role_id, name in SCUBA_PRIVILEGED_ROLES.items()}
+    out = copy.deepcopy(sections)
+    users = out.get("privileged_users")
+    if isinstance(users, dict):
+        for key, entry in list(users.items()):
+            if isinstance(entry, dict) and isinstance(entry.get("roles"), list):
+                entry["roles"] = [role for role in entry["roles"] if role in ids]
+                if not entry["roles"]:
+                    del users[key]
+    roles = out.get("privileged_roles")
+    if isinstance(roles, list) and roles and all(isinstance(row, dict) for row in roles):
+        rows = [{**row, "RoleTemplateId": ids[row["DisplayName"]]} for row in roles if row.get("DisplayName") in ids]
+        present = {row["DisplayName"] for row in rows}
+        out["privileged_roles"] = rows + [
+            {"Assignments": [], "DisplayName": name, "RoleTemplateId": role_id, "Rules": _rules(name, 180)}
+            for name, role_id in ids.items() if name not in present]
+    return out
+
+
 def _role_name_ids(sections: dict[str, Any]) -> dict[str, str]:
     """Role name to definition id for every role either section names; a row's own template id wins."""
     ids: dict[str, str] = {}
@@ -762,6 +789,8 @@ def _governance_part(sections: dict[str, Any], tenant: str, names: dict[str, str
             instances.append(item)
         for rule in row.get("Rules") or []:
             graph = _lower_first(rule, frozenset({"Id", "RuleSource", "RuleSourceType"}))
+            if str(rule.get("Id")).startswith("Notification_"):
+                graph.setdefault("notificationLevel", "All")  # Graph always returns the level; the model leaves it out
             rules.append({"policyId": policy, "id": rule.get("Id"), "@odata.type": "#microsoft.graph.unifiedRoleManagementPolicyRule",
                           **graph})
     fanout = {"fanout_scope": "directory_role_policies", "fanout_limit": 250, "input_record_count": len(roles),

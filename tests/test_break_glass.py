@@ -403,7 +403,7 @@ def _role_payloads(policies: list[dict[str, Any]], *, held: dict[str, list[str]]
     }
     identity["roleAssignments"] = {
         "value": [
-            {"id": f"ra-{user}-{role}", "roleDefinitionId": role, "principalId": user}
+            {"id": f"ra-{user}-{role}", "roleDefinitionId": role, "principalId": user, "directoryScopeId": "/"}
             for user, roles in held.items()
             for role in roles
         ]

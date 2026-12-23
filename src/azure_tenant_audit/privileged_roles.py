@@ -56,6 +56,9 @@ REASON_POLICY_WITHOUT_RULES = "policy_without_rules"
 REASON_NO_EXPORTABLE_RULES = "policy_without_exportable_rules"
 REASON_UNREADABLE_RULE = "unreadable_rule"
 REASON_UNREADABLE_SCHEDULE = "unreadable_schedule"
+# The role assignment list shows an active holder of the role and the schedule instances show none: one of the two is not
+# the whole answer, so "nobody holds the role" is not something to publish.
+REASON_ASSIGNMENTS_WITHOUT_SCHEDULE = "assignments_without_schedule"
 # The gap reason the normaliser records for the withheld artefact (``collection_gaps``); the codes above are its ``reasons``.
 GAP_REASON = "artefact_withheld"
 GAP_LIST = SECTION
@@ -142,6 +145,12 @@ def _rule(row: Mapping[str, Any], role_name: str) -> dict[str, Any] | None:
         item["NotificationRecipients"] = list(recipients)
         if "notificationType" in row:
             item["NotificationType"] = kind
+        # ``All``, ``Critical`` or ``None``: a rule limited to critical emails does not send the ordinary alerts.
+        if "notificationLevel" in row:
+            level = row["notificationLevel"]
+            if level is not None and not isinstance(level, str):
+                raise Unreadable("notification rule")
+            item["NotificationLevel"] = level
     elif rule_id.startswith(_APPROVAL):
         setting = row.get("setting")
         if not isinstance(setting, Mapping) or not isinstance(setting.get("isApprovalRequired"), bool):
@@ -166,12 +175,14 @@ def build_privileged_roles(
     policy_assignments: Sequence[Mapping[str, Any]],
     policy_rules: Sequence[Mapping[str, Any]],
     assignment_instances: Sequence[Mapping[str, Any]],
+    role_assignments: Sequence[Mapping[str, Any]] = (),
 ) -> Built:
     """The rows of ``privileged_roles``, or ``None`` rows and the reasons when any input cannot be read without guessing.
 
     The caller passes the inputs only when each was read in full. ``role_definitions`` are the normalized role
     definitions (``id`` and ``display_name``); the other three are the raw rows of the collector's operations
-    (``assignment_instances`` are the rows of ``roleAssignmentScheduleInstances``). Empty
+    (``assignment_instances`` are the rows of ``roleAssignmentScheduleInstances``). ``role_assignments`` are the
+    normalized role assignments of the ``identity`` collector: a role they show as held must have an instance. Empty
     rows mean the tenant has no privileged role definition. Every privileged role is checked, so the reasons name each
     role that cannot be read, not only the first.
     """
@@ -194,9 +205,13 @@ def build_privileged_roles(
     instances_by_role: dict[str, list[Mapping[str, Any]]] = {}
     for row in assignment_instances:
         instances_by_role.setdefault(_text(row.get("roleDefinitionId")).lower(), []).append(row)
+    held = {_text(row.get("role_definition_id")).lower() for row in role_assignments if _text(row.get("principal_id"))}
 
     records: list[dict[str, Any]] = []
     reasons: list[str] = []
+    if privileged and "" in instances_by_role:
+        # An instance that names no role may belong to any of them.
+        reasons.append(REASON_UNREADABLE_SCHEDULE)
     if privileged and not policy_assignments:
         # No role has a policy: one reason for the list, not one per role.
         reasons.append(REASON_EMPTY_POLICY_LIST)
@@ -223,6 +238,9 @@ def build_privileged_roles(
                 continue
             if not rules:
                 reasons.append(f"{REASON_NO_EXPORTABLE_RULES}:{template_id}")
+                continue
+            if role_id in held and role_id not in instances_by_role:
+                reasons.append(f"{REASON_ASSIGNMENTS_WITHOUT_SCHEDULE}:{template_id}")
                 continue
             try:
                 assignments = sorted(

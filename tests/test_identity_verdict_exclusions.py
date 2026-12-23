@@ -406,7 +406,7 @@ def _payloads(policies: list[dict[str, Any]], *, registered: bool = True, defaul
                 ]
             },
             "roleAssignments": {
-                "value": [{"id": f"ra-{role}", "roleDefinitionId": role, "principalId": ADMIN} for role in admin_roles]
+                "value": [{"id": f"ra-{role}", "roleDefinitionId": role, "principalId": ADMIN, "directoryScopeId": "/"} for role in admin_roles]
             },
         },
         "identity_governance": {

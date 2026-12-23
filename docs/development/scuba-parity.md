@@ -124,6 +124,10 @@ row: a failed prerequisite is not a documented rule difference.
   grouped by policy and D id, with the Rego gold mapped to a CISA class and the rule's verdict and reason codes
   kept. Gold `not_applicable` maps to both `pass` and `manual` because the vectors do not say which ScubaGear
   shows; ScubaGear's only undecided non-error result is N/A.
+- `parity-run-limits Dn`: Microsoft 365 answers that stay not assessed because a run reads, or knows that it did not read, what
+  narrows a setting: PIM for Groups behind a highly privileged role (D3500), and further conditions or exceptions of the
+  external mail rule (D3501). The same reading of a switched-off Safe Attachments or default app management policy, of
+  narrowed DLP locations and of user-level Teams external access lands on verdict pairs that the `m365-spec` rows cover.
 - D19 (no top-level event before a child-unit violation) matches `no_events` only, never `Error`.
 
 The `gws-design` and `m365-spec` entries are generated from the owner's records, not by hand; regenerate them when

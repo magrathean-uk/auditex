@@ -9,6 +9,7 @@ import pytest
 from auditex.scuba_projection import project_run
 from azure_tenant_audit import cli
 from azure_tenant_audit.collectors.targeted_users_coverage import sanitise_sample
+from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
 from azure_tenant_audit.value_rules import assess
 
 CANARY = "zq-legacy-health@unlisted.invalid"
@@ -30,7 +31,7 @@ def _identity():
             "userPrincipalName": f"admin{number}@example.invalid", "accountEnabled": True,
             "userType": "Member", "onPremisesImmutableId": None} for number, uid in enumerate(ids)]),
         "groups": _success([]), "servicePrincipals": _success([]),
-        "roleDefinitions": _success([{"id": ADMIN, "displayName": "Global Administrator"}]),
+        "roleDefinitions": _success([{"id": role, "displayName": name} for role, name in SCUBA_PRIVILEGED_ROLES.items()]),
         "roleAssignments": _success([{"id": f"assignment-{number}", "principalId": uid,
             "roleDefinitionId": ADMIN, "directoryScopeId": "/"} for number, uid in enumerate(ids)]),
     }, "identity_governance": {"roleAssignmentSchedules": _success([]), "roleEligibilitySchedules": _success([])}}

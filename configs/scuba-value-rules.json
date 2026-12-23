@@ -3271,6 +3271,7 @@
           "reason_texts": [
             "Requirement not met: a custom policy applies a weaker restriction to some apps: the restriction applies only to apps created after a date (password addition is not blocked for all apps).",
             "Requirement not met: a custom policy exempts apps from the restriction (password addition is not blocked for all apps).",
+            "Requirement not met: the default app management policy is switched off, so its restrictions are not enforced (password addition is not blocked for all apps).",
             "Requirement not met: the restriction applies only to apps created after a date (password addition is not blocked for all apps).",
             "Requirement not met: the restriction is not enabled (password addition is not blocked for all apps)."
           ],
@@ -3297,7 +3298,8 @@
             "Data unusable: a custom policy restriction state is not enabled or disabled; the policy was not assessed.",
             "Data unusable: a restriction date cannot be read; the policy was not assessed.",
             "Data unusable: a restriction state is not enabled or disabled; the policy was not assessed.",
-            "Data unusable: custom policy restrictions are unreadable; the policy was not assessed."
+            "Data unusable: custom policy restrictions are unreadable; the policy was not assessed.",
+            "Data unusable: the default app management policy has no boolean IsEnabled, so it is unknown whether its restrictions are enforced; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -3480,6 +3482,7 @@
             "Requirement not met: a custom policy applies a weaker restriction to some apps: the restriction applies only to apps created after a date (password lifetime is not restricted to 180 days or less).",
             "Requirement not met: a custom policy exempts apps from the restriction (password lifetime is not restricted to 180 days or less).",
             "Requirement not met: a lifetime exceeds the limit (password lifetime is not restricted to 180 days or less).",
+            "Requirement not met: the default app management policy is switched off, so its restrictions are not enforced (password lifetime is not restricted to 180 days or less).",
             "Requirement not met: the restriction applies only to apps created after a date (password lifetime is not restricted to 180 days or less).",
             "Requirement not met: the restriction is not enabled (password lifetime is not restricted to 180 days or less)."
           ],
@@ -3508,7 +3511,8 @@
             "Data unusable: a lifetime is not a whole number of days; the policy was not assessed.",
             "Data unusable: a restriction date cannot be read; the policy was not assessed.",
             "Data unusable: a restriction state is not enabled or disabled; the policy was not assessed.",
-            "Data unusable: custom policy restrictions are unreadable; the policy was not assessed."
+            "Data unusable: custom policy restrictions are unreadable; the policy was not assessed.",
+            "Data unusable: the default app management policy has no boolean IsEnabled, so it is unknown whether its restrictions are enforced; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -3663,6 +3667,7 @@
             "Requirement not met: a custom policy applies a weaker restriction to some apps: the restriction applies only to apps created after a date (certificate lifetime is not restricted to 365 days or less).",
             "Requirement not met: a custom policy exempts apps from the restriction (certificate lifetime is not restricted to 365 days or less).",
             "Requirement not met: a lifetime exceeds the limit (certificate lifetime is not restricted to 365 days or less).",
+            "Requirement not met: the default app management policy is switched off, so its restrictions are not enforced (certificate lifetime is not restricted to 365 days or less).",
             "Requirement not met: the restriction applies only to apps created after a date (certificate lifetime is not restricted to 365 days or less).",
             "Requirement not met: the restriction is not enabled (certificate lifetime is not restricted to 365 days or less)."
           ],
@@ -3691,7 +3696,8 @@
             "Data unusable: a lifetime is not a whole number of days; the policy was not assessed.",
             "Data unusable: a restriction date cannot be read; the policy was not assessed.",
             "Data unusable: a restriction state is not enabled or disabled; the policy was not assessed.",
-            "Data unusable: custom policy restrictions are unreadable; the policy was not assessed."
+            "Data unusable: custom policy restrictions are unreadable; the policy was not assessed.",
+            "Data unusable: the default app management policy has no boolean IsEnabled, so it is unknown whether its restrictions are enforced; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -3939,7 +3945,9 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: the number of privileged users cannot be fixed (a user without a readable role list, or users sharing a DisplayName); the policy was not assessed."
+            "Data unusable: a group holds a highly privileged role and its eligible members in PIM for Groups are not read, so the users who can get the role are not all known; the policy was not assessed.",
+            "Data unusable: the number of privileged users cannot be fixed (a user without a readable role list, or users sharing a DisplayName); the policy was not assessed.",
+            "Data unusable: the run could not tell whether a group holds a highly privileged role, and the eligible members of such a group in PIM for Groups are not read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -4022,6 +4030,9 @@
         }
       },
       "kind": "priv_users",
+      "optional_sections": [
+        "privileged_role_groups"
+      ],
       "params": {
         "leaf": "ga_count",
         "what": "the number of Global Administrators is outside 2 to 8"
@@ -4044,7 +4055,9 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: the number of privileged users cannot be fixed (a user without a readable role list, or users sharing a DisplayName); the policy was not assessed."
+            "Data unusable: a group holds a highly privileged role and its eligible members in PIM for Groups are not read, so the users who can get the role are not all known; the policy was not assessed.",
+            "Data unusable: the number of privileged users cannot be fixed (a user without a readable role list, or users sharing a DisplayName); the policy was not assessed.",
+            "Data unusable: the run could not tell whether a group holds a highly privileged role, and the eligible members of such a group in PIM for Groups are not read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -4127,6 +4140,9 @@
         }
       },
       "kind": "priv_users",
+      "optional_sections": [
+        "privileged_role_groups"
+      ],
       "params": {
         "leaf": "least_privilege",
         "what": "privileged users hold Global Administrator more than finer-grained roles"
@@ -4223,7 +4239,9 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a privileged user has no OnPremisesImmutableId value or no DisplayName beside one; the policy was not assessed."
+            "Data unusable: a group holds a highly privileged role and its eligible members in PIM for Groups are not read, so the users who can get the role are not all known; the policy was not assessed.",
+            "Data unusable: a privileged user has no OnPremisesImmutableId value or no DisplayName beside one; the policy was not assessed.",
+            "Data unusable: the run could not tell whether a group holds a highly privileged role, and the eligible members of such a group in PIM for Groups are not read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -4232,6 +4250,9 @@
         }
       },
       "kind": "priv_users",
+      "optional_sections": [
+        "privileged_role_groups"
+      ],
       "params": {
         "leaf": "cloud_only",
         "what": "a privileged user has an on-premises identity"
@@ -4669,8 +4690,10 @@
           ],
           "reason_code": "data_unavailable_rule_absent",
           "reason_texts": [
+            "Data unavailable: a group holds a role the policy covers and the PIM for Groups settings of that group are not read, so the requirement is not shown for people who get the role through the group; the policy was not assessed.",
             "Data unavailable: a role lacks a rule the policy reads (a missing eligibility or assignment rule, or a role with no rules), so not every part of the requirement is shown; the policy was not assessed.",
-            "Data unavailable: no role carries the rule the policy reads (for Global Administrator, no such role); the policy was not assessed."
+            "Data unavailable: no role carries the rule the policy reads (for Global Administrator, no such role); the policy was not assessed.",
+            "Data unavailable: the run could not tell whether a group holds a role the policy covers, and the PIM for Groups settings of such a group are not read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -4727,6 +4750,9 @@
         }
       },
       "kind": "priv_roles",
+      "optional_sections": [
+        "privileged_role_groups"
+      ],
       "params": {
         "leaf": "ga_approval",
         "what": "Global Administrator activation does not require approval"
@@ -4797,7 +4823,8 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a role or rule the policy reads lacks a usable value; the policy was not assessed."
+            "Data unusable: a role or rule the policy reads lacks a usable value; the policy was not assessed.",
+            "Data unusable: an alert rule the policy reads sends critical emails only, so the evidence does not show that its recipients get every alert; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -4844,8 +4871,10 @@
           ],
           "reason_code": "data_unavailable_rule_absent",
           "reason_texts": [
+            "Data unavailable: a group holds a role the policy covers and the PIM for Groups settings of that group are not read, so the requirement is not shown for people who get the role through the group; the policy was not assessed.",
             "Data unavailable: a role lacks a rule the policy reads (a missing eligibility or assignment rule, or a role with no rules), so not every part of the requirement is shown; the policy was not assessed.",
-            "Data unavailable: no role carries the rule the policy reads (for Global Administrator, no such role); the policy was not assessed."
+            "Data unavailable: no role carries the rule the policy reads (for Global Administrator, no such role); the policy was not assessed.",
+            "Data unavailable: the run could not tell whether a group holds a role the policy covers, and the PIM for Groups settings of such a group are not read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -4902,6 +4931,9 @@
         }
       },
       "kind": "priv_roles",
+      "optional_sections": [
+        "privileged_role_groups"
+      ],
       "params": {
         "leaf": "assignment_alert",
         "what": "a role assignment sends no alert"
@@ -4972,7 +5004,8 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a role or rule the policy reads lacks a usable value; the policy was not assessed."
+            "Data unusable: a role or rule the policy reads lacks a usable value; the policy was not assessed.",
+            "Data unusable: an alert rule the policy reads sends critical emails only, so the evidence does not show that its recipients get every alert; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -5019,8 +5052,10 @@
           ],
           "reason_code": "data_unavailable_rule_absent",
           "reason_texts": [
+            "Data unavailable: a group holds a role the policy covers and the PIM for Groups settings of that group are not read, so the requirement is not shown for people who get the role through the group; the policy was not assessed.",
             "Data unavailable: a role lacks a rule the policy reads (a missing eligibility or assignment rule, or a role with no rules), so not every part of the requirement is shown; the policy was not assessed.",
-            "Data unavailable: no role carries the rule the policy reads (for Global Administrator, no such role); the policy was not assessed."
+            "Data unavailable: no role carries the rule the policy reads (for Global Administrator, no such role); the policy was not assessed.",
+            "Data unavailable: the run could not tell whether a group holds a role the policy covers, and the PIM for Groups settings of such a group are not read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -5077,6 +5112,9 @@
         }
       },
       "kind": "priv_roles",
+      "optional_sections": [
+        "privileged_role_groups"
+      ],
       "params": {
         "leaf": "ga_activation_alert",
         "what": "Global Administrator activation sends no alert"
@@ -5147,7 +5185,8 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a role or rule the policy reads lacks a usable value; the policy was not assessed."
+            "Data unusable: a role or rule the policy reads lacks a usable value; the policy was not assessed.",
+            "Data unusable: an alert rule the policy reads sends critical emails only, so the evidence does not show that its recipients get every alert; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -5194,8 +5233,10 @@
           ],
           "reason_code": "data_unavailable_rule_absent",
           "reason_texts": [
+            "Data unavailable: a group holds a role the policy covers and the PIM for Groups settings of that group are not read, so the requirement is not shown for people who get the role through the group; the policy was not assessed.",
             "Data unavailable: a role lacks a rule the policy reads (a missing eligibility or assignment rule, or a role with no rules), so not every part of the requirement is shown; the policy was not assessed.",
-            "Data unavailable: no role carries the rule the policy reads (for Global Administrator, no such role); the policy was not assessed."
+            "Data unavailable: no role carries the rule the policy reads (for Global Administrator, no such role); the policy was not assessed.",
+            "Data unavailable: the run could not tell whether a group holds a role the policy covers, and the PIM for Groups settings of such a group are not read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -5252,6 +5293,9 @@
         }
       },
       "kind": "priv_roles",
+      "optional_sections": [
+        "privileged_role_groups"
+      ],
       "params": {
         "leaf": "other_activation_alert",
         "what": "activation of another privileged role sends no alert"
@@ -7908,7 +7952,8 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a transport rule lacks a field needed to tell whether it warns on external mail; the policy was not assessed."
+            "Data unusable: a transport rule lacks a field needed to tell whether it warns on external mail; the policy was not assessed.",
+            "Data unusable: the transport rule that warns on external mail has further conditions or exceptions, or their number was not read, so it is unknown whether all external mail is marked; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -12039,7 +12084,8 @@
           ],
           "reason_code": "data_unusable_attachment_action",
           "reason_texts": [
-            "Data unusable: Action of the applied safe attachments policy is absent, null or not a recognised action; the policy was not assessed."
+            "Data unusable: Action of the applied safe attachments policy is absent, null or not a recognised action; the policy was not assessed.",
+            "Data unusable: Enable of the applied safe attachments policy is not a boolean, so it is unknown whether the policy scans attachments; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -14834,6 +14880,7 @@
           ],
           "reason_code": "data_unusable_dlp_policy",
           "reason_texts": [
+            "Data unusable: a DLP policy that protects the three types covers a location only in part (exceptions, sender groups or administrative units), or the run did not read whether it does; the policy was not assessed.",
             "Data unusable: a DLP policy that protects the three types has a location list or Workload that is not readable, or a rule cannot be read; the policy was not assessed."
           ],
           "recommendations": [
@@ -16985,7 +17032,8 @@
           "reason_texts": [
             "Data unusable: a covering Safe Links rule has no numeric Priority or no policy name; the policy was not assessed.",
             "Data unusable: a partly scoped Safe Links rule whose policy turns off a flag the policy reads has no numeric Priority, so it may apply before the covering rule; the policy was not assessed.",
-            "Data unusable: an enabled Safe Links rule has an unreadable recipient scope; the policy was not assessed."
+            "Data unusable: an enabled Safe Links rule has an unreadable recipient scope; the policy was not assessed.",
+            "Data unusable: the State of a Safe Links rule is not exactly Enabled or Disabled; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -17420,7 +17468,8 @@
           "reason_texts": [
             "Data unusable: a covering Safe Links rule has no numeric Priority or no policy name; the policy was not assessed.",
             "Data unusable: a partly scoped Safe Links rule whose policy turns off a flag the policy reads has no numeric Priority, so it may apply before the covering rule; the policy was not assessed.",
-            "Data unusable: an enabled Safe Links rule has an unreadable recipient scope; the policy was not assessed."
+            "Data unusable: an enabled Safe Links rule has an unreadable recipient scope; the policy was not assessed.",
+            "Data unusable: the State of a Safe Links rule is not exactly Enabled or Disabled; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -17853,7 +17902,8 @@
           "reason_texts": [
             "Data unusable: a covering Safe Links rule has no numeric Priority or no policy name; the policy was not assessed.",
             "Data unusable: a partly scoped Safe Links rule whose policy turns off a flag the policy reads has no numeric Priority, so it may apply before the covering rule; the policy was not assessed.",
-            "Data unusable: an enabled Safe Links rule has an unreadable recipient scope; the policy was not assessed."
+            "Data unusable: an enabled Safe Links rule has an unreadable recipient scope; the policy was not assessed.",
+            "Data unusable: the State of a Safe Links rule is not exactly Enabled or Disabled; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -20763,7 +20813,8 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: an object in federation_configuration lacks a usable value for the field the policy reads; the policy was not assessed."
+            "Data unusable: an object in federation_configuration lacks a usable value for the field the policy reads; the policy was not assessed.",
+            "Data unusable: user-level external access policies may replace the organisation-wide domain list (CustomizeFederation is on, or was not read) and those policies are not read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -21341,7 +21392,8 @@
           ],
           "reason_code": "legacy_policies_allowed_list",
           "reason_texts": [
-            "Requirement met: every app permission policy uses DefaultCatalogAppsType AllowedAppList."
+            "Requirement met: every app permission policy uses DefaultCatalogAppsType AllowedAppList.",
+            "Requirement met: every app permission policy uses DefaultCatalogAppsType AllowedAppList; the org-wide app setting, which takes priority over these policies, was not read."
           ],
           "verdict": "met"
         },
@@ -21566,7 +21618,8 @@
           ],
           "reason_code": "legacy_policies_allowed_list",
           "reason_texts": [
-            "Requirement met: every app permission policy uses GlobalCatalogAppsType AllowedAppList."
+            "Requirement met: every app permission policy uses GlobalCatalogAppsType AllowedAppList.",
+            "Requirement met: every app permission policy uses GlobalCatalogAppsType AllowedAppList; the org-wide app setting, which takes priority over these policies, was not read."
           ],
           "verdict": "met"
         },
@@ -21791,7 +21844,8 @@
           ],
           "reason_code": "legacy_policies_allowed_list",
           "reason_texts": [
-            "Requirement met: every app permission policy uses PrivateCatalogAppsType AllowedAppList."
+            "Requirement met: every app permission policy uses PrivateCatalogAppsType AllowedAppList.",
+            "Requirement met: every app permission policy uses PrivateCatalogAppsType AllowedAppList; the org-wide app setting, which takes priority over these policies, was not read."
           ],
           "verdict": "met"
         },

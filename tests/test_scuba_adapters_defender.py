@@ -37,7 +37,7 @@ CONTRACT = {
     "atp_policy_for_o365": ("atpPolicyForO365", ("Identity", "EnableATPForSPOTeamsODB")),
     "anti_malware_policies": ("malwareFilterPolicy", ("Identity", "EnableFileFilter", "FileTypes", "ZapEnabled")),
     "anti_malware_rules": ("malwareFilterRules", ("Identity", "State", "Priority", "MalwareFilterPolicy", *SCOPE)),
-    "safe_attachment_policies": ("safeAttachmentPolicies", ("Identity", "Action")),
+    "safe_attachment_policies": ("safeAttachmentPolicies", ("Identity", "Enable", "Action")),
     "safe_attachment_rules": ("safeAttachmentRules", ("Identity", "State", "Priority", "SafeAttachmentPolicy", *SCOPE)),
     "anti_phish_policies": ("antiPhishPolicies", (
         "Identity", "Name", "IsDefault", "Enabled", "EnableTargetedUserProtection", "TargetedUserProtectionAction",
@@ -57,12 +57,14 @@ CONTRACT = {
     "admin_audit_log_config": ("adminAuditLogConfig", ("Identity", "UnifiedAuditLogIngestionEnabled")),
 }
 LIST_SECTIONS = tuple(CONTRACT)
+DLP_LIMITS = ("ExchangeLocationLimitCount", "SharePointLocationLimitCount", "OneDriveLocationLimitCount",
+              "TeamsLocationLimitCount", "EndpointDlpLocationLimitCount")
 # Security & Compliance session reads (M08-T05): constructed rows below, no pack row is stored for them.
 IPPS_CONTRACT = {
     "protection_alerts": ("protectionAlerts", ("Name", "Disabled")),
     "dlp_compliance_policies": ("dlpCompliancePolicies", (
         "Name", "Enabled", "Mode", "Workload", "ExchangeLocation", "SharePointLocation", "OneDriveLocation",
-        "TeamsLocation", "EndpointDlpLocation")),
+        "TeamsLocation", "EndpointDlpLocation", *DLP_LIMITS)),
     "dlp_compliance_rules": ("dlpComplianceRules", (
         "Name", "ParentPolicyName", "Disabled", "IsAdvancedRule", "AdvancedRule", "ContentContainsSensitiveInformation",
         "BlockAccess", "BlockAccessScope", "NotifyUser", "NotifyUserType")),
@@ -71,7 +73,10 @@ UNOBSERVED = {"version": 1, "state": "not_collected"}
 
 
 def rule_rows(section, rows):
-    """Projected rule rows: anti-phish rows also carry a private TargetedUsersCoverage (absent: not_collected)."""
+    """Projected rule rows: anti-phish rows also carry a private TargetedUsersCoverage (absent: not_collected), and a
+    Safe Attachments policy read without its Enable flag says so with a null."""
+    if section == "safe_attachment_policies":
+        return [{"Enable": None, **row} for row in rows]
     if section != "anti_phish_policies":
         return rows
     return [{**row, "TargetedUsersCoverage": UNOBSERVED} for row in rows]
@@ -460,6 +465,7 @@ REQUIRED_ALERTS = (
 DLP_POLICY = {
     "Name": "P1", "Enabled": True, "Mode": "Enable",
     "Workload": "Exchange, SharePoint, OneDriveForBusiness, Teams, EndpointDevices",
+    **dict.fromkeys(DLP_LIMITS, 0),
     **{key: ["All"] for key in ("ExchangeLocation", "SharePointLocation", "OneDriveLocation", "TeamsLocation",
                                 "EndpointDlpLocation")},
 }
@@ -578,3 +584,59 @@ def test_an_unreadable_licence_count_is_withheld(ipps_bundle, rows):
     p = project_run(ipps_bundle, redact=False)
     assert p.rule_sections["defender_dlp_license"] == NOT_COLLECTED
     assert p.report["sections"]["defender_dlp_license"]["reason"] == "incomplete_shape"
+
+
+@pytest.mark.parametrize("enable, answer", [
+    (True, ("met", "custom_covers_compliant")), (False, ("not_met", "custom_noncompliant")),
+    (None, ("not_assessed", "policy_leaf_unusable")), ("absent", ("not_assessed", "policy_leaf_unusable"))])
+def test_a_safe_attachments_policy_that_is_not_shown_to_be_on_never_passes(tmp_path, enable, answer):
+    from azure_tenant_audit.value_rules import assess
+    write(tmp_path, "run-manifest.json", {"run_id": "synthetic-defender", "platform": "m365"})
+    policy = {"Identity": "All staff", "Enable": enable, "Action": "Block"}
+    if enable == "absent":
+        del policy["Enable"]
+    scope = dict.fromkeys(SCOPE)
+    for name, rows in {
+        "safeAttachmentPolicies": [policy], "atpProtectionPolicyRules": [], "atpPolicyForO365": [],
+        "safeAttachmentRules": [{"Identity": "All staff", "State": "Enabled", "Priority": 0, "SafeAttachmentPolicy": "All staff",
+                                 **scope, "RecipientDomainIs": ["contoso.example"]}],
+        "atpBuiltInProtectionRules": [{"Identity": "ATP Built-In Protection Rule", **{key: None for key in SCOPE if key.startswith("Except")}}],
+        "acceptedDomains": [{"Name": "contoso.example", "DomainName": "contoso.example"}],
+    }.items():
+        operation(tmp_path, name, rows, item_count=len(rows))
+    record = assess("MS.SECURITYSUITE.1.3v1", project_run(tmp_path).rule_sections)
+    assert (record["verdict"], record["cell"]) == answer
+    assert ("Enable of" in record["reason_text"]) is (answer[0] == "not_assessed")
+
+
+@pytest.mark.parametrize("limits, verdict", [
+    ({}, "met"), ({"SharePointLocationLimitCount": 2}, "not_assessed"), ({"ExchangeLocationLimitCount": None}, "not_assessed"),
+    (None, "not_assessed"),
+    # A location the policy leaves out altogether is still a finding.
+    ({"SharePointLocationLimitCount": 2, "TeamsLocation": []}, "not_met")])
+def test_a_dlp_location_covered_only_in_part_is_not_a_pass(ipps_bundle, limits, verdict):
+    policy = {key: value for key, value in DLP_POLICY.items() if limits is not None or key not in DLP_LIMITS}
+    operation(ipps_bundle, "dlpCompliancePolicies", [{**policy, **(limits or {})}])
+    assert verdicts(ipps_bundle)[1]["MS.SECURITYSUITE.3.2v1"][0] == verdict
+
+
+@pytest.mark.parametrize("section", ["safe_links_rules", "protection_policy_rules"])
+@pytest.mark.parametrize("state", [None, "enabled", 1])
+def test_a_safe_links_or_preset_rule_with_an_unreadable_state_is_not_switched_off(section, state):
+    from test_review_value_rules_defender_dns import (
+        BI_ALL,
+        SCOPE_ALL,
+        SL_BUILTIN,
+        SL_FLAGS,
+        _safelinks,
+        _sl_rule,
+    )
+
+    from azure_tenant_audit.value_rules import assess
+    preset = {"Identity": "Standard Preset Security Policy1", "State": "Enabled", **SCOPE_ALL}
+    sections = _safelinks([{**_sl_rule("off", SCOPE_ALL, priority=0), "State": state}],
+                          [SL_BUILTIN, {"Identity": "off", **{flag: False for flag in SL_FLAGS}}], BI_ALL)
+    if section == "protection_policy_rules":
+        sections = {**_safelinks([], [SL_BUILTIN], BI_ALL), "protection_policy_rules": [{**preset, "State": state}], "atp_policy_rules": [preset]}
+    for number in (1, 2, 3):
+        assert assess(f"MS.SECURITYSUITE.7.{number}v1", sections)["verdict"] == "not_assessed"

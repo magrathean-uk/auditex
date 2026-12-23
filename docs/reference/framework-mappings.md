@@ -380,7 +380,9 @@ effective administrator set (`normalized/effective_admin_set.json`, see
 whether the role is direct, PIM-eligible or inherited through a role-assignable group, which is the
 way the SCuBA `MS.AAD.7.1v1` instructions say to count, with one gap: PIM for Groups eligible
 membership of a role-assignable group is not read, so a user who is only eligible to join such a
-group is not in the set (ScubaGear counts them; the follow-up is in the changelog). Groups and service
+group is not in the set (ScubaGear counts them; the follow-up is in the changelog). The SCuBA value
+rules therefore answer `MS.AAD.7.1v1` to `7.3v1` and `7.6v1` to `7.9v1` as not assessed when a group holds
+one of the highly privileged roles and its unread members or settings could change the answer. Groups and service
 principals that hold a role are listed but not counted.
 
 When a source of the set was blocked, truncated or not run, the set is `unknown`. A skipped
