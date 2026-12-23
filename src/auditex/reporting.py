@@ -287,7 +287,7 @@ def _flag_text(value: Any, basis: str, safety: Mapping[str, Any] | None = None) 
 def _basis_text(basis: str, safety: Mapping[str, Any] | None = None) -> str:
     if basis == _TRANSPORT_BASIS:
         return (
-            "transport_audit_log: Graph requests and tenant commands only. DNS, exposure and Power Platform "
+            "transport_audit_log: Graph requests and tenant commands only. DNS, exposure, Power Platform and Power BI "
             "lookups are outside the ledger."
         )
     if basis == _REPLAY_BASIS:
@@ -343,7 +343,7 @@ def _scope_risk_limitation(
     elif basis == _TRANSPORT_BASIS:
         observation = (
             "The transport audit log recorded no write, refused or content-reading Graph request or tenant command "
-            "(DNS, exposure and Power Platform lookups are outside it);"
+            "(DNS, exposure, Power Platform and Power BI lookups are outside it);"
         )
     else:
         observation = (

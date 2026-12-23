@@ -25,6 +25,10 @@ COMPLIANCE_AUDIENCES = frozenset({"https://ps.compliance.protection.outlook.com"
 # Error class, and the fixed text the compliance prelude throws, when Connect-IPPSSession fails: the original error
 # (which can name the tenant, the app or the token) is dropped inside PowerShell and never reaches stderr.
 IPPS_SESSION_NOT_OPENED = "ipps_session_not_opened"
+# What the Exchange Online prelude writes to stderr, before the original error, when the module does not load or
+# Connect-ExchangeOnline fails: the read never ran, whatever words the original error holds.
+EXCHANGE_SESSION_NOT_OPENED = "exchange_session_not_opened"
+SESSION_NOT_CONNECTED = "session_not_connected"
 # The child pwsh never gets the auditor's credentials: any variable whose name marks a secret (client secrets,
 # passwords, PINs, tokens, keys, connection strings) is dropped, including a stale session token from the
 # parent; the connect prelude adds the one fresh token the session needs. The read guard already refuses every way a
@@ -37,10 +41,15 @@ _SECRET_ENV_NAME = re.compile(
 )
 
 
+# PowerShell sends usage data to Microsoft and looks for a newer version when it starts, unless these are set first.
+_QUIET_START = {"POWERSHELL_TELEMETRY_OPTOUT": "1", "POWERSHELL_UPDATECHECK": "Off"}
+
+
 def child_environment(source: Mapping[str, str] | None = None) -> dict[str, str]:
-    """``source`` (default ``os.environ``) without any credential-named variable, for a pwsh child."""
+    """``source`` (default ``os.environ``) without any credential-named variable, for a pwsh child that sends no usage
+    data and makes no update check."""
     items = (os.environ if source is None else source).items()
-    return {name: value for name, value in items if not _SECRET_ENV_NAME.search(name)}
+    return {**{name: value for name, value in items if not _SECRET_ENV_NAME.search(name)}, **_QUIET_START}
 
 
 # Bounded reads for a sensitive command: stdout chunk size and the stderr kept for failure classification only.
@@ -233,11 +242,27 @@ class PowerShellGraphAdapter(Adapter):
         )
 
     @staticmethod
+    def _prepared(prelude: str, pipeline: str) -> str:
+        """The whole script of one process: nothing but the JSON reaches stdout.
+
+        A pwsh child writes its warnings to stdout, where one line would make the JSON unreadable. They go to stderr
+        instead, so a warning is kept and one that names a refusal still fails the read. Host messages and progress
+        are dropped.
+        """
+        return (
+            "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; "
+            f"& {{ {prelude}{pipeline} }} 3>&1 6>$null | "
+            "Where-Object { if ($_ -is [System.Management.Automation.WarningRecord]) "
+            "{ [Console]::Error.WriteLine('WARNING: ' + $_.Message); $false } else { $true } }"
+        )
+
+    @staticmethod
     def _session_prelude(session: dict[str, Any] | None, env: dict[str, str]) -> str:
         """Connect step for a fresh pwsh process. Tokens travel in the environment, never on the command line.
 
         Every connect passes an app-only access token minted from the reader app's certificate with -Organization
-        (DEC-107). Without a usable token there is no connect at all.
+        (DEC-107). Without a usable token there is no connect at all. A failed Exchange Online connect writes
+        ``EXCHANGE_SESSION_NOT_OPENED`` before its own error, so the read is named as not connected.
 
         The ``security_compliance`` kind connects Security & Compliance PowerShell (``Connect-IPPSSession``, module
         3.8.0 or later for its access-token parameter) with an app-only certificate token for the compliance audience
@@ -261,9 +286,10 @@ class PowerShellGraphAdapter(Adapter):
         token, organization = session["access_token"], str(session["organization"])
         env["AUDITEX_EXO_ACCESS_TOKEN"] = str(token)
         return (
-            "Import-Module ExchangeOnlineManagement -ErrorAction Stop; "
+            "try { Import-Module ExchangeOnlineManagement -ErrorAction Stop; "
             f"Connect-ExchangeOnline -AccessToken $env:AUDITEX_EXO_ACCESS_TOKEN -Organization '{organization}' "
-            "-ShowBanner:$false -SkipLoadingFormatData -ErrorAction Stop | Out-Null; "
+            "-ShowBanner:$false -SkipLoadingFormatData -ErrorAction Stop | Out-Null } "
+            f"catch {{ [Console]::Error.WriteLine('{EXCHANGE_SESSION_NOT_OPENED}'); throw }}; "
         )
 
     @staticmethod
@@ -325,25 +351,25 @@ class PowerShellGraphAdapter(Adapter):
         env = child_environment()
         prelude = self._session_prelude(session, env)
         compliance = _session_kind(session) == "security_compliance"
-        if compliance and not prelude:
-            # The compliance session needs its certificate token and initial domain; without them no process starts.
+        if session is not None and not prelude:
+            # A session needs its token and initial domain; without them no cmdlet can answer and no process starts.
+            error_class = IPPS_SESSION_NOT_OPENED if compliance else SESSION_NOT_CONNECTED
             if log_event:
                 log_event(
                     "command.failed",
-                    "Security & Compliance session not opened",
+                    f"{'Security & Compliance' if compliance else 'Exchange Online'} session not opened",
                     {"adapter": adapter_label, "command": safe_command, "command_words": list(command_words),
-                     "error_class": IPPS_SESSION_NOT_OPENED},
+                     "error_class": error_class},
                 )
-            return {"error": IPPS_SESSION_NOT_OPENED, "error_class": IPPS_SESSION_NOT_OPENED, "command": safe_command}
-        prepared = f"$ErrorActionPreference = 'Stop'; {prelude}{self._json_pipeline(script)}"
+            return {"error": error_class, "error_class": error_class, "command": safe_command}
+        prepared = self._prepared(prelude, self._json_pipeline(script))
         process_timeout = (UNBOUNDED_READ_TIMEOUT_SECONDS if "-resultsize unlimited" in script.lower()
                            else 180 if prelude else 120)
         if _sensitive(script):
             return self._run_sensitive(
                 exe=exe, prepared=prepared, env=env, timeout=process_timeout, script=script,
                 adapter_label=adapter_label, safe_command=safe_command, command_words=command_words,
-                has_session=session is not None, prelude=bool(prelude), log_event=log_event,
-                response_transform=response_transform,
+                log_event=log_event, response_transform=response_transform,
             )
         try:
             if log_event:
@@ -388,7 +414,7 @@ class PowerShellGraphAdapter(Adapter):
                             "duration_ms": duration_ms,
                             "stdout_bytes": len(stdout),
                             "stderr_bytes": len(stderr),
-                            "stdout_sample": redact_output(stdout),
+                            **({} if _names_recipients(script) else {"stdout_sample": redact_output(stdout)}),
                         },
                     )
 
@@ -404,9 +430,8 @@ class PowerShellGraphAdapter(Adapter):
                 elif compliance and result.returncode != 0 and IPPS_SESSION_NOT_OPENED in stderr:
                     # The prelude's fixed text: Connect-IPPSSession failed, so the read never ran.
                     error_class = IPPS_SESSION_NOT_OPENED
-                elif self._looks_like_not_found(combined) and session is not None and not prelude:
-                    # Exchange/Teams cmdlets only exist inside a connected session.
-                    error_class = "session_not_connected"
+                elif result.returncode != 0 and EXCHANGE_SESSION_NOT_OPENED in stderr:
+                    error_class = SESSION_NOT_CONNECTED
                 elif self._looks_like_not_found(combined):
                     error_class = "command_not_found"
                 elif self._looks_like_auth_required(combined):
@@ -493,8 +518,6 @@ class PowerShellGraphAdapter(Adapter):
         adapter_label: str,
         safe_command: str,
         command_words: tuple[str, ...],
-        has_session: bool,
-        prelude: bool,
         log_event: Callable[[str, str, dict[str, Any] | None], None] | None,
         response_transform: Callable[[dict[str, Any]], dict[str, Any]] | None,
     ) -> dict[str, Any]:
@@ -554,8 +577,8 @@ class PowerShellGraphAdapter(Adapter):
                 module_missing = adapter_label == "m365dsc" and self._looks_like_module_missing(stderr)
                 if module_missing:
                     error_class = "module_not_found"
-                elif self._looks_like_not_found(combined) and has_session and not prelude:
-                    error_class = "session_not_connected"
+                elif run.returncode != 0 and EXCHANGE_SESSION_NOT_OPENED in stderr:
+                    error_class = SESSION_NOT_CONNECTED
                 elif self._looks_like_not_found(combined):
                     error_class = "command_not_found"
                 elif self._looks_like_auth_required(combined):
@@ -643,6 +666,15 @@ def _json_success(returncode: int | None, stdout: str | None) -> bool:
     except (ValueError, RecursionError):
         return False
     return True
+
+
+# Reads whose rows the collector minimises after the adapter returns them (DLP locations and notified users, Defender
+# rule recipients): the audit log keeps the length of their output, never a sample.
+_RECIPIENT_READ = re.compile(r"get-dlpcompliance(?:policy|rule)|\bsentto|\bexceptifsentto", re.IGNORECASE)
+
+
+def _names_recipients(script: str) -> bool:
+    return _RECIPIENT_READ.search(script) is not None
 
 
 def _session_kind(value: Any) -> str | None:

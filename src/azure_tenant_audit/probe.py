@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from . import run as run_core
+from .adapters.powershell_graph import child_environment
 from .auth_runtime import (
     build_auth_context_payload as _build_auth_context_payload,
 )
@@ -144,7 +145,8 @@ def _subprocess_probe(command: list[str], *, timeout: int = 120) -> tuple[int | 
     """Return code, stdout and stderr; the code is None when the command ran past ``timeout`` (a slow pwsh start or a
     stuck module path), so the caller records a blocked row instead of the probe dying mid-run."""
     try:
-        completed = subprocess.run(command, text=True, capture_output=True, check=False, timeout=timeout)
+        completed = subprocess.run(command, text=True, capture_output=True, check=False, timeout=timeout,
+                                   env=child_environment())
     except subprocess.TimeoutExpired:
         return None, "", f"command_timeout:{timeout}s"
     return completed.returncode, completed.stdout, completed.stderr

@@ -12,6 +12,8 @@ INSTALL_PWSH=0
 INSTALL_MCP=0
 PYTHON_BIN="${PYTHON_BIN:-}"
 PACKAGE_MANAGER="manual"
+# The pwsh commands below send no usage data to Microsoft and look for no newer version.
+export POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off
 
 usage() {
   cat <<'USAGE'

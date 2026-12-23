@@ -305,7 +305,8 @@ def test_google_runs_are_marked_as_not_instrumented() -> None:
     inventory = with_observed_ledger(_inventory(platform="google_workspace"), [])
 
     assert inventory["observed_ledger"]["basis"] == "not_instrumented"
-    assert inventory["observed_ledger"]["instrumentation"] == {"graph": False, "teams_admin_rest": False, "commands": False, "google_api": False}
+    assert inventory["observed_ledger"]["instrumentation"] == {"graph": False, "teams_admin_rest": False, "commands": False, "google_api": False,
+                                                                "power_platform": False, "power_bi": False}
     assert inventory["safety"]["observation_basis"] == "coverage_ledger_only"
 
 
@@ -859,3 +860,20 @@ def test_every_shipped_powershell_command_logged_by_the_adapter_is_read_only_in_
     assert inventory["safety"]["read_only"] is True
     assert bounded_calls == [True]
     assert native_calls == []
+
+
+@pytest.mark.parametrize("command", [
+    "Get-MessageTrace -RecipientAddress 'first-last@example.com'",
+    "Search-UnifiedAuditLog -UserIds first-last@example.com",
+])
+def test_a_hyphenated_address_in_a_read_is_no_write(command: str) -> None:
+    events = [_event("command.started", adapter="powershell_graph", command=command, command_words=[command.split()[0]])]
+    inventory = with_observed_ledger(_inventory(calls=[]), events)
+    assert inventory["observed_ledger"]["commands"]["write_calls"] == []
+    assert inventory["safety"]["read_only"] is True and inventory["safety"]["write_actions"] is False
+
+
+def test_a_write_next_to_an_address_is_still_a_write() -> None:
+    command = "Get-MessageTrace -RecipientAddress first-last@example.com;Remove-Mailbox x"
+    events = [_event("command.started", adapter="powershell_graph", command=command, command_words=["Get-MessageTrace"])]
+    assert with_observed_ledger(_inventory(calls=[]), events)["safety"]["write_actions"] is True

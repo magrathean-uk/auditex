@@ -74,7 +74,8 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 OPERATION_DEADLINE_SECONDS = 60.0
 CONNECT_TIMEOUT_SECONDS = 10.0
 READ_TIMEOUT_SECONDS = 30.0
-MAX_RETRY_AFTER_SECONDS = 30.0
+# The longest Retry-After waited for in full before the one retry; past it nothing more is sent.
+MAX_RETRY_AFTER_SECONDS = 120.0
 _RETRY_STATUSES = frozenset({429, 503})
 
 # Named skips: nothing is requested from SharePoint. The second-sign-in and token-unavailable reasons are written
@@ -200,7 +201,7 @@ def _retry_after(value: Any) -> float | None:
         seconds = float(value)
     except (TypeError, ValueError):
         return None
-    return min(MAX_RETRY_AFTER_SECONDS, max(0.0, seconds)) if math.isfinite(seconds) else None
+    return max(0.0, seconds) if math.isfinite(seconds) else None
 
 
 def _body(response: Any, deadline: float, monotonic: Callable[[], float]) -> tuple[bytes | None, str | None]:
@@ -301,9 +302,10 @@ def read_tenant_settings(
         if status in _RETRY_STATUSES and attempt == 0:
             delay = _retry_after(response_headers.get("Retry-After"))
             delay = 1.0 if delay is None else delay
-            if delay >= deadline - monotonic():
+            if delay > MAX_RETRY_AFTER_SECONDS:
                 return {"reason": "sharepoint_admin_throttled"}
             sleep(delay)
+            deadline += delay  # the deadline bounds the two requests, not the pause the service asked for
             continue
         if status in _RETRY_STATUSES:
             return {"reason": "sharepoint_admin_throttled"}

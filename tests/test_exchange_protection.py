@@ -284,6 +284,8 @@ def test_dkim_state_that_was_not_returned_or_read_is_unknown() -> None:
         "blocked": (_exchange(acceptedDomains=domains, dkimSigningConfig=BLOCKED), "dkimSigningConfig_not_read_in_full"),
         "domains blocked": (_exchange(acceptedDomains=BLOCKED, dkimSigningConfig=_dkim(**{"contoso.example": False})), "acceptedDomains_not_read_in_full"),
         "only the initial domain": (_exchange(acceptedDomains=_domains(("contoso.onmicrosoft.com", "Authoritative")), dkimSigningConfig=_dkim(**{"contoso.onmicrosoft.com": True})), "no_custom_domains"),
+        "a second domain without a type": (_exchange(acceptedDomains=_domains(("contoso.example", "Authoritative"), ("fabrikam.example", None)), dkimSigningConfig=_dkim(**{"contoso.example": True})), "accepted_domain_type_not_returned"),
+        "a second domain with an unknown type": (_exchange(acceptedDomains=_domains(("contoso.example", "Authoritative"), ("fabrikam.example", 7)), dkimSigningConfig=_dkim(**{"contoso.example": True})), "accepted_domain_type_not_returned"),
         "no signing row for the domain": (_exchange(acceptedDomains=domains, dkimSigningConfig=_dkim(**{"other.example": True})), "dkim_state_not_returned_for_domain"),
         "enabled flag missing": (_exchange(acceptedDomains=domains, dkimSigningConfig={"value": [{"Domain": "contoso.example", "Status": "Valid"}]}), "dkim_state_not_returned_for_domain"),
     }
@@ -455,11 +457,10 @@ def test_the_json_conversion_asks_for_enumerations_as_strings_where_powershell_c
     prepared = calls[0][-1]
     assert result["value"] == [{"DomainType": "Authoritative"}]
     # The switch exists from PowerShell 7.3; the same script falls back to plain ConvertTo-Json where it does not.
-    assert prepared == (
-        "$ErrorActionPreference = 'Stop'; "
+    assert (
         "if ((Get-Command ConvertTo-Json).Parameters.ContainsKey('EnumsAsStrings')) "
         f"{{ {command} | ConvertTo-Json -Depth 20 -Compress -EnumsAsStrings }} else {{ {command} | ConvertTo-Json -Depth 20 -Compress }}"
-    )
+    ) in prepared
     # The read guard ran on the caller's command, not on the wrapper, and a write verb is still refused before it runs.
     refused = PowerShellGraphAdapter().run("Set-TransportConfig -SmtpClientAuthenticationDisabled $true")
     assert refused["error_class"] == "command_refused" and len(calls) == 1

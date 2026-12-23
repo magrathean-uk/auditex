@@ -82,7 +82,8 @@ _ID_MAX_LENGTH = 128
 # (``output_redaction._D5_FIELD_NAMES``): a person with one of these names is still masked wherever it is a key.
 _KNOWN_RULE_REASONS = frozenset(
     """
-    admin_set_not_collected break_glass_accounts_not_identified break_glass_accounts_unresolved
+    accepted_domain_type_not_returned admin_set_not_collected
+    break_glass_accounts_not_identified break_glass_accounts_unresolved
     break_glass_exclusion_unverified compliance_policies_not_collected default_malware_policy_not_identified
     defender_state_not_collected device_configurations_not_collected device_configurations_not_read_in_full
     device_posture_not_collected dkim_state_not_returned_for_domain dmarc_pct_unreadable federation_allow_list_not_read

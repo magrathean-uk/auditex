@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from azure_tenant_audit.adapters.powershell_graph import child_environment
 from azure_tenant_audit.probe import EXCHANGE_METADATA_COMMAND, exchange_metadata
 from azure_tenant_audit.secret_hygiene import redact_output
 
@@ -107,6 +108,7 @@ def exchange_module_status() -> dict[str, Any]:
             capture_output=True,
             check=False,
             timeout=COMMAND_TIMEOUT_SECONDS,
+            env=child_environment(),
         )
     except subprocess.TimeoutExpired:
         return {

@@ -17,6 +17,7 @@ from .adapters.read_guard import (
     m365_command_words,
     words_are_read,
 )
+from .power_platform import POST_READ_PATHS
 from .run_files import UnsafeRunFileError, read_run_file
 
 SCHEMA_VERSION = "2026-10-22"
@@ -51,7 +52,9 @@ def _method(row: Mapping[str, Any]) -> str:
     return "GET"
 
 
-def _access_mode(method: str) -> str:
+def _access_mode(method: str, *, collector: str, endpoint: str) -> str:
+    if method == "POST" and collector == "power_platform" and urlparse(endpoint).path in POST_READ_PATHS:
+        return "read"  # List tenant settings: Microsoft documents this read as a POST without a body
     if method in _MUTATING_METHODS:
         return "write"
     if method == "COMMAND":
@@ -109,7 +112,7 @@ def _observed_call(
     name = _text(row.get("name") or row.get("operation"), f"call-{index}")
     endpoint = _text(row.get("endpoint") or row.get("path") or name, name)
     method = _method(row)
-    access_mode = _access_mode(method)
+    access_mode = _access_mode(method, collector=collector, endpoint=endpoint)
     content_reads = bool(row.get("content_reads") or row.get("body_reads") or row.get("file_content_reads"))
     write_actions = bool(row.get("write_actions") or access_mode == "write")
     capability = capabilities.get(collector, {})
@@ -269,6 +272,8 @@ _CONTENT_EXPAND_FIELDS = frozenset(
 _EXPAND_NAME = re.compile(r"[A-Za-z_]+")
 _CMDLET = re.compile(r"^[A-Za-z]+-[A-Za-z0-9]+$")
 _POWERSHELL_TOKEN_SPLIT = re.compile(r"[\s,|;(){}\[\]=@]+")
+# An e-mail address or user name in a command is an argument: "first-last@example.com" holds no cmdlet called first-last.
+_ADDRESS = re.compile(r"(?<![^\s,|;(){}\[\]=@'\"])[^\s,|;(){}\[\]=@'\"]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 
 
 def _is_identifier(segment: str) -> bool:
@@ -431,7 +436,7 @@ def _cmdlet_tokens(command_text: str) -> list[str]:
     A collection read is written ``,@(Get-X | Select-Object ...)``: splitting at whitespace alone would glue ``,@(`` to
     its first cmdlet, so the declared family would read ``select-object`` and the observed read would look undeclared.
     """
-    found = [item.strip("'\"") for item in _POWERSHELL_TOKEN_SPLIT.split(command_text)]
+    found = [item.strip("'\"") for item in _POWERSHELL_TOKEN_SPLIT.split(_ADDRESS.sub(" ", command_text))]
     return [item for item in found if _CMDLET.match(item)]
 
 
@@ -780,7 +785,8 @@ def observe_audit_events(
         "source": LEDGER_SOURCE,
         "basis": basis,
         **({"replay": {"source_file": replayed_from, "tenant_contact": False}} if replayed else {}),
-        "instrumentation": {"graph": instrumented, "teams_admin_rest": instrumented, "commands": instrumented, "google_api": False},
+        "instrumentation": {"graph": instrumented, "teams_admin_rest": instrumented, "commands": instrumented, "google_api": False,
+                            "power_platform": False, "power_bi": False},
         "log": {"readable": log_readable, "malformed_lines": malformed_lines, **({"empty": True} if silent_log else {}),
                 **({"interrupted_lines": interrupted_lines} if interrupted_lines else {}),
                 **({"interrupted_requests": interrupted_requests} if interrupted_requests else {})},

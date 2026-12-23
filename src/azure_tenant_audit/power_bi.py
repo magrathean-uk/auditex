@@ -1,12 +1,14 @@
 """GET-only commercial Power BI admin metadata client."""
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin
 
 from .graph import token_only_session
-from .power_platform import same_origin
+from .power_platform import same_origin, send_with_retry
 
 POWERBI_ROOT = "https://api.powerbi.com"
 POWERBI_SCOPE = "https://analysis.windows.net/powerbi/api/.default"
@@ -32,6 +34,7 @@ class PowerBIClient:
     session: Any = field(default_factory=token_only_session, repr=False)
     timeout: float = 15.0
     root: str = POWERBI_ROOT
+    sleep: Callable[[float], None] = field(default=time.sleep, repr=False)
     last_status: int | None = field(default=None, init=False)
 
     def get(self, path: str) -> Any:
@@ -41,11 +44,11 @@ class PowerBIClient:
         if self.root != POWERBI_ROOT or not same_origin(path, self.root) or self.token in path:
             raise PowerBIError("Power BI request URL refused")
         try:
-            response = self.session.get(
+            response = send_with_retry(lambda: self.session.get(
                 urljoin(self.root + "/", path),
                 headers={"Authorization": f"Bearer {self.token}", "accept": "application/json"},
                 timeout=self.timeout, allow_redirects=False,
-            )
+            ), self.sleep)
         except Exception:
             raise PowerBIError("Power BI transport error") from None
         self.last_status = response.status_code

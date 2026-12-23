@@ -76,7 +76,7 @@ def minimise_recipients(name: str, response: dict[str, Any]) -> None:
 
     The rules read whether a list is empty and never compare two placeholders; domains, nulls and empty values retain
     their meaning.
-    The adapter has already logged its output sample through shared diagnostic masking.
+    The adapter keeps no output sample of these reads in the audit log, only the length.
     """
     if name not in _RULE_OPERATIONS:
         return
