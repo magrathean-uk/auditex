@@ -51,11 +51,14 @@ def listed(target: Any, *, mode: str = "legacy") -> list[types.Tool]:
     return _ask(target, mode, lambda session: session.list_tools()).tools
 
 
-def server_info(target: Any, *, mode: str = "legacy") -> types.Implementation:
-    """What the server says about itself when a client connects."""
+def server_version(target: Any, *, mode: str = "legacy") -> str:
+    """The version the server gives a client: once at the start, or with every result on the newer protocol."""
 
-    async def told(session: Client) -> types.Implementation:
-        return session.server_info
+    async def told(session: Client) -> str:
+        if session.server_info is not None:
+            return session.server_info.version
+        result = await session.call_tool("auditex_rules_inventory", {})
+        return result.model_dump(by_alias=True)["_meta"]["io.modelcontextprotocol/serverInfo"]["version"]
 
     return _ask(target, mode, told)
 

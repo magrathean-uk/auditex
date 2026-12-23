@@ -136,7 +136,7 @@ def test_a_failing_handler_error_is_shaped_and_bounded() -> None:
 
 @pytest.mark.parametrize("mode", client.MODES)
 def test_the_server_names_the_auditex_version_not_the_sdks(mode: str) -> None:
-    assert client.server_info(client.server(), mode=mode).version == package_version()
+    assert client.server_version(client.server(), mode=mode) == package_version()
 
 
 @pytest.mark.parametrize("mode", client.MODES)
