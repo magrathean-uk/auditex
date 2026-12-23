@@ -77,6 +77,7 @@ def test_writer(tmp_path: Path):
             "severity": "medium",
             "collectors": ["mail"],
             "error_classes": [],
+            "unread_collectors": [{"collector": "mail", "status": "partial", "error_classes": []}],
             "message": "mail coverage is partial; affected collectors: mail",
         }
     ]

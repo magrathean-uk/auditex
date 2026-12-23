@@ -790,9 +790,9 @@ retain their original contract and can be compared with current bundles using th
 drift mask the legacy customer ID in the result.
 
 The ID of a Drive file opens the file when its link is shared, so the shareable, customer-pack and explainer profiles
-replace the ID of every file in the run's Drive evidence wherever it is quoted (finding IDs, affected objects, record
-keys, text) and withhold its link. IDs that appear only in audit events, and the IDs of shared drives, are not masked
-yet. The names of inbox rules are text that a user typed: they are kept, and never taken for the names of people.
+replace the ID of every file and shared drive in the run's Drive evidence, and every file, folder and shared drive ID
+that a Drive audit event names, wherever it is quoted (finding IDs, affected objects, record keys, text). They also
+withhold the file's link. The names of inbox rules are text that a user typed: they are kept, and never taken for the names of people.
 
 DNS record text is public data the operator queried. The local report shows what normalisation kept: the full
 Google Workspace SPF, DMARC and DKIM TXT text, DMARC query names and the Microsoft 365 flat fields (DMARC `rua`

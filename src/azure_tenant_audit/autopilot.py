@@ -239,18 +239,22 @@ _EVIDENCE_GAP_RULES = frozenset(
         "ca.enforcement_unverified",
         "consent_policy.user_consent_unverified",
         "identity.admin_set_unverified",
+        "google.collector_issue",
+        "google.evidence_unknown",
+        "google.internal_domains_unknown",
     }
 )
 
 
-def _is_evidence_gap(finding: Mapping[str, Any]) -> bool:
+def is_evidence_gap(finding: Mapping[str, Any]) -> bool:
+    """Whether a finding records missing evidence, so that it says neither that a control passed nor that it failed."""
     rule_id = str(finding.get("rule_id") or "")
     return rule_id.startswith("collector.issue.") or rule_id in _EVIDENCE_GAP_RULES
 
 
 def _open_weaknesses(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Open findings about the tenant, without those that only record an evidence gap."""
-    return [item for item in _open_findings(findings) if not _is_evidence_gap(item)]
+    return [item for item in _open_findings(findings) if not is_evidence_gap(item)]
 
 
 def _severity_points(finding: Mapping[str, Any]) -> int:
@@ -685,7 +689,7 @@ def build_board_report_sections(
             "surface": gap.get("surface"),
             "status": gap.get("status"),
             "message": gap.get("message") or "Coverage gap limits assurance for this surface.",
-            "collectors": gap.get("collectors") or [],
+            "collectors": [row.get("collector") for row in _rows(gap.get("unread_collectors"))] or gap.get("collectors") or [],
         }
         for gap in gaps
     ]

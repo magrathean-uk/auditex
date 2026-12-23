@@ -1215,7 +1215,18 @@ candidate. Unreadable sender expressions leave the classification unknown and ad
 
 CSV reports (`auditex report --format csv`, `reports/rendered-report.csv`) never hand a spreadsheet a formula. Every text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a single quote in front of it (the OWASP CSV injection guidance), whichever column or closing notice row holds it; a leading tab or carriage return is already written as `<U+0009>` or `<U+000D>`. The same quote goes behind each `;` that comes before such a character, because a spreadsheet that separates at semicolons starts a new cell there. Numbers the code writes itself stay numeric and unquoted. The one writer is `csv_safe_cell` in `auditex.reporting`.
 
-A CSV can end with closing rows whose `id` is `row_source`; the next cell is the notice. They say that the rows come from the action plan because the findings section was left out, name the lists that were read only up to a row limit, or name the reads that did not finish. A CSV, SARIF or OSCAL export is refused, and nothing is written, when the run's findings are missing or cannot be read, and when the findings section is left out of a SARIF or OSCAL export. JSON, Markdown and HTML reports are still written then, with a warning on stderr: an empty `findings` list in such a JSON report does not mean that the run had none.
+A CSV can end with closing rows whose `id` is `row_source`; the next cell is the notice. They say that the rows come from the action plan because the findings section was left out, name the lists that were read only up to a row limit, or name the policies that no finding rule judges. A CSV, SARIF or OSCAL export is refused, and nothing is written, when the run's findings are missing or cannot be read, and when the findings section is left out of a SARIF or OSCAL export. JSON, Markdown and HTML reports are still written then, with a warning on stderr.
+
+A JSON report has these fields beside `sections`, whichever sections are selected. The lists are present only when they hold something.
+
+| Field | What it says |
+| --- | --- |
+| `findings_available` | `false` when the run's findings are missing or cannot be read: an empty `findings` list then does not mean that the run had none |
+| `sampled_lists` | Lists read only up to a row limit: `collector`, `list`, `rows_collected` and `sample_limit` |
+| `unjudged_policies` | SCuBA policies that rest on data no finding rule reads (Power Platform and Power BI) and that the run's rule assessment does not answer: `collector` and `policies` (policy IDs). `limitations` then has a row with `surface` `scuba_policies` and `status` `not_judged`, and `auditex assess` judges them |
+| `policies_without_explanation` | Assessed policies missing from `policy_explanations` because no explanation can be shown: `policy_id`, `verdict` and `reason`. Left out with that section |
+
+`auditex report render` prints `evidence_missing`, the run files a selected section needed and that are missing or cannot be read, beside `format`, `output_path` and `sections`.
 
 **Handoff run status.** A handoff whose run status is not `ok` (or is not recorded) carries a limitation with `surface` `run_status`, the recorded `status` and the reason, and its Markdown and the pack's readme show the status. Such a handoff is never `ready`.
 
@@ -1434,7 +1445,18 @@ The OSCAL shape changed with contract `2026-10-22`, because the earlier export d
 - Collection time is the run manifest's `created_utc`: the result's `start`, and its `end` (that time plus the manifest's `duration_seconds`). An observation's `collected` is the earliest `collected_at` among its own evidence references, or the run's time when it has none. Only a bundle with no usable `created_utc` falls back to the export time, and the result's `auditex.collection_time_basis` property says `export_time` instead of `run_manifest_created_utc`. `metadata.last-modified` is the export time.
 - `import-ap` is `#auditex-assessment-plan`, a fragment with no assessment plan behind it: the schema requires the field, and Auditex produces results without a plan.
 
-SARIF keeps its shape. Each result's `properties` gains `auditex.confidence` and `auditex.evidence` (the first ten references with `artifact_path`, `record_key`, `json_pointer`, `content_hash` and `resolved`).
+SARIF keeps its shape. Each result's `properties` gains `auditex.confidence` and `auditex.evidence` (the first ten references with `artifact_path`, `record_key`, `json_pointer`, `content_hash` and `resolved`), and `auditex.impact`, `auditex.remediation` and `auditex.returned_value` where the finding has them.
+
+- **Text.** A result's `message.text` is the finding's title and its own description. The rule text comes from the shipped rule; a rule without shipped text keeps only what all its findings share.
+- **Location.** Each result has one location, with a `physicalLocation` because GitHub Code Scanning requires one: `artifactLocation.uri` is the first evidence file, relative to the run folder (`findings/findings.json` when the finding cites none), and the region is always the start of that file. The record is named in `auditex.evidence`, not by a line. `logicalLocations` holds each affected object's name once, so two objects of the same name are one entry.
+- **Fingerprint.** `partialFingerprints.primaryLocationLineHash` repeats `fingerprints["auditex/v1"]`, because Code Scanning tells alerts apart by that field.
+- **Tags.** A rule has at most 20 `tags`, the Code Scanning limit. A rule with more keeps the full list in `auditex.tags`.
+
+Both exports take the platform, tenant name, run ID, dates and coverage from the run itself, under the active redaction profile, whichever sections are selected.
+
+**Missing evidence is not a failed control.** A finding that only records what the run could not read or establish (`collector.issue.*`, `coverage.gap`, `ca.break_glass_exclusion_unverified`, `ca.enforcement_unverified`, `consent_policy.user_consent_unverified`, `identity.admin_set_unverified`, `google.collector_issue`, `google.evidence_unknown` and `google.internal_domains_unknown`) is a SARIF result with `kind` `open` and `level` `none`. OSCAL has no third state: such a finding keeps `not-satisfied`, with the reason `other`, a remark and the property `auditex.assessment` with the value `not_assessed`. Read that property before you count a control as failed.
+
+**A run that was not complete says so.** The SARIF run has `auditex.run_status`, `auditex.coverage_complete` and, where a surface was not read in full, `auditex.incomplete_surfaces` (`surface`, `status`, `collectors`); its one `invocations` entry has `executionSuccessful` `true` only for the run status `ok`, and a notification names what was not read. The OSCAL result has the properties `auditex.run_status`, `auditex.coverage_complete` and one `auditex.incomplete_surface` for each such surface (its status is the `class`), a remark, and a sentence in the control selection. Coverage is not complete either when a list was read only up to a row limit. Findings that rest on unread evidence are missing from such a file, so do not upload the SARIF file of a partial run over that of a complete one: Code Scanning would close the alerts of the missing results as fixed.
 
 A finding accepted under a matching, unexpired waiver is a SARIF result with one `suppressions` entry (`kind: "external"`, `status: "accepted"`) and an OSCAL finding whose `auditex.status` property is `accepted` and whose `target.status.remarks` says the risk is accepted while the control stays not satisfied. In the local profile the SARIF `justification` and the OSCAL remark carry the waiver's `reason` (or `comment`). A shareable, customer-pack or explainer export never carries that free-text reason: the justification and the remark read `Accepted risk under a waiver, expires <YYYY-MM-DD>; the waiver reason is withheld from shareable output` (the expiry only when the waiver has a valid `expires_on`), so an identifier the operator typed into the reason cannot reach a recipient in any spelling.
 
@@ -1631,6 +1653,17 @@ coverage gap, never a silent pass:
   `truncated_lists` array of the same `{collector, list, rows_collected, reason}`
   records, and its `message` names them. The manifest records the operator limit as
   `top_limit` when one was set.
+- `collectors` in a `coverage_gaps` row holds every collector of the surface, also those
+  that finished. `unread_collectors` names the ones behind the gap, each with `collector`,
+  `status` and its own `error_classes`; `status` is `ok` for a collector that finished except
+  for a section-scoped read, and `failed` for one that the preflight blocked. The `message`
+  and the `collectors` of the report pack's limitations name only these.
+- A collector whose every read was skipped reads `not_run` in `normalized/coverage_ledger.json`,
+  with the shared skip reason (else `every_read_skipped`) as `coverage_reason`, although the
+  collector itself ended `ok`; its rules are not assessed. Each skipped section takes three
+  points off `assurance.score`, so a run with one never reads `complete` there.
+- `sharepoint_admin` belongs to the surfaces `collaboration` and `data_exposure`, and
+  `directory_relationships` to `identity`.
 - `validation.json` reports `truncated_list_reported_ok` when a cut list sits in a
   manifest whose `overall_status` is `ok`, and `collection_gap_not_recorded` when the
   manifest's gaps do not name it.
@@ -2163,7 +2196,8 @@ tenant on it fails the baseline.
 (see "Explainer"). The Markdown and HTML section is titled "CISA SCuBA Google Workspace (ScubaGoggles v1.1.0)"; an
 assessment of part of the catalogue adds "Partial: the rules assessed N of the 138 SCuBA Google Workspace checks in
 the shipped catalogue; the other M are not in this report." The heading is chosen from the validated baseline before
-redaction and is not part of the JSON report, so the JSON row contract and the Microsoft 365 output are unchanged. The
+redaction and is not part of the JSON report, so the JSON row contract and the Microsoft 365 output are unchanged. An
+assessed policy without an explanation is listed with its verdict and reason, as for Microsoft 365. The
 same admission rule as the local answer applies: the assessment must be the run's and match its platform's
 baseline, and a Google row citing a section its projection withheld is shown as `not_assessed`, required evidence not
 collected. Exporters, compare, drift and the gates never read `model_assessment.json`.
@@ -2333,7 +2367,9 @@ and match its run id before adding `policy_explanations`, containing only
 `policy_id`, `verdict` and `explainer`. The section is absent for an invalid,
 unreadable or unredactable assessment, or when no row has an explainer.
 JSON includes the structured section; Markdown and HTML show what each policy
-means and numbered actions. CSV, SARIF and OSCAL do not include the section.
+means and numbered actions. The assessed policies without an explainer are listed with
+their verdict and reason, in JSON as `policies_without_explanation` beside `sections`.
+CSV, SARIF and OSCAL do not include the section and say so.
 
 Google Workspace rows (`GWS.*`) are explained from `configs/explainer-gws-template.json`, which
 `scripts/generate-gws-explainer.py` generates from the GWS catalogue (each kind's cells and their fixed steps) and
