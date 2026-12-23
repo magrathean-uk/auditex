@@ -19,6 +19,7 @@ from support import (
 )
 
 from auditex.compare import reassessment_gap
+from auditex.google_workspace import client as google_client
 from azure_tenant_audit import cli, exposure_lookup, graph, probe
 from azure_tenant_audit import run as engine_run
 from azure_tenant_audit.adapters import teams_admin_rest
@@ -278,6 +279,32 @@ def test_a_netrc_entry_never_replaces_the_power_tokens_or_reaches_a_public_looku
     exposure_lookup._watched_session().get("https://lookup.example.com/x")
 
     assert [request.headers.get("Authorization") for request, _kwargs in sent] == ["Bearer x", "Bearer x", None, None]
+
+
+@pytest.mark.parametrize(("target", "kept"), [
+    ("https://graph.example.com/two", "Bearer x"), ("https://other.example.com/two", None)])
+def test_a_netrc_entry_never_joins_a_redirect(sent, monkeypatch, target: str, kept: str | None) -> None:
+    answer = requests.adapters.HTTPAdapter.send
+
+    def send(adapter: Any, request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
+        response = answer(adapter, request, **kwargs)
+        if str(request.url).endswith("/one"):
+            response.status_code = 307
+            response.headers["Location"] = target
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    graph.token_only_session().get("https://graph.example.com/one", headers={"Authorization": "Bearer x"})
+
+    assert [request.headers.get("Authorization") for request, _kwargs in sent] == ["Bearer x", kept]
+
+
+def test_a_netrc_entry_never_joins_a_google_token_refresh(sent) -> None:
+    pytest.importorskip("google.auth")
+    google_client._token_request()("https://oauth2.googleapis.com/token", method="POST", body=b"a=b")
+
+    ((request, _kwargs),) = sent
+    assert "Authorization" not in request.headers
 
 
 # ---- comparison -------------------------------------------------------------------------------------------------------

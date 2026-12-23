@@ -40,6 +40,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from azure_tenant_audit.graph import token_only_session
+
 from .answer_checks import (
     answer_form,
     answer_item,
@@ -671,7 +673,7 @@ def fetch_model(spec: ModelSpec, target: Path, progress: Notice | None = None) -
                  + (f" Resuming at {_gigabytes(have)}." if have else ""))
     headers = {"Range": f"bytes={have}-"} if have else {}
     try:
-        with requests.get(spec.url, headers=headers, stream=True, timeout=(30, 120)) as response:
+        with token_only_session().get(spec.url, headers=headers, stream=True, timeout=(30, 120)) as response:
             if have and response.status_code == 200:          # the server ignored the range: start again
                 have, digest = 0, hashlib.sha256()
             elif have and response.status_code == 416:        # the hub refused the range: the next run starts again

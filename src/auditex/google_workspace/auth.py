@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
 
+from azure_tenant_audit.graph import token_only_session
 from azure_tenant_audit.logger_hold import LoggerHold
 from azure_tenant_audit.secret_hygiene import (
     clear_secret_unverified,
@@ -176,7 +177,6 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
         if config.token_cache is None:
             raise ValueError("--token-cache is required for oauth auth")
         from google.auth.exceptions import GoogleAuthError, RefreshError, TransportError
-        from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
         from google_auth_oauthlib.flow import InstalledAppFlow
 
@@ -219,7 +219,7 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
             if credentials is not None:
                 # Refreshed every run and trusted only for the scopes Google's token endpoint grants now.
                 try:
-                    credentials.refresh(Request())
+                    credentials.refresh(token_request())
                 except (RefreshError, TransportError) as exc:
                     if isinstance(exc, TransportError) or not _is_grant_error(exc):
                         # The token endpoint is down or busy: that says nothing about the grant. A token still in
@@ -443,6 +443,15 @@ def _cache_not_updated(token_cache: Path) -> NoReturn:
     except OSError:
         pass
     raise RuntimeError(CACHE_BUSY_MESSAGE) from None
+
+
+def token_request() -> Any:
+    """google-auth's transport for a token exchange, on a session that never adds a ``.netrc`` login."""
+    from google.auth.transport.requests import Request
+
+    request = Request()
+    request.session = token_only_session()
+    return request
 
 
 def _can_refresh(credentials: Any) -> bool:

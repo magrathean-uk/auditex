@@ -256,6 +256,17 @@ WORKSPACE_UNVERIFIED_MESSAGE = (
     "The Workspace identity is not verified: its Directory domains list could not be read in full, so --domain was not "
     "checked against the signed-in Workspace."
 )
+WORKSPACE_UNCHECKED_MESSAGE = (
+    "The Workspace identity was not checked: no --domain was given, and a cached OAuth sign-in can belong to another "
+    "customer. Give the customer's domain with --domain, and use one token cache file for each customer."
+)
+
+
+def _workspace_identity_notice(auth_mode: str, state: str) -> str | None:
+    if state == "unverified":
+        return WORKSPACE_UNVERIFIED_MESSAGE
+    # Under delegation the operator names the Workspace with --subject; a cached sign-in names nothing.
+    return WORKSPACE_UNCHECKED_MESSAGE if state == "not_requested" and auth_mode == "oauth" else None
 
 
 def scopes_for_collectors(selected: list[str], *, auth_mode: str = "domain-delegation") -> tuple[str, ...]:
@@ -319,7 +330,9 @@ def subject_scope_for_collectors(selected: list[str], *, per_user_delegation: bo
     return scope
 
 
-def build_google_auth_context_payload(config: GoogleRunConfig, auth_config: GoogleAuthConfig) -> dict[str, Any]:
+def build_google_auth_context_payload(
+    config: GoogleRunConfig, auth_config: GoogleAuthConfig, *, workspace_identity: str = "not_requested"
+) -> dict[str, Any]:
     auth_summary = safe_auth_summary(auth_config)
     return {
         "platform": "google_workspace",
@@ -331,6 +344,7 @@ def build_google_auth_context_payload(config: GoogleRunConfig, auth_config: Goog
         ),
         "subject": auth_config.subject,
         "workspace_domain": config.domain,
+        "workspace_identity": workspace_identity,
         "customer_id": bundle_customer_id(config.customer_id),
         "scope_count": len(auth_config.scopes),
         "scopes": list(auth_config.scopes),
@@ -1237,7 +1251,7 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
     config = _output_config(config, ids)
     writer = AuditWriter(config.out, tenant_name=config.tenant_name, run_name=config.run_name, require_new_run=True)
     auth_context_path = writer.write_json_artifact(
-        "auth-context.json", ids.scrub(build_google_auth_context_payload(config, auth_config)),
+        "auth-context.json", ids.scrub(build_google_auth_context_payload(config, auth_config, workspace_identity=domain_state)),
     )
     writer.log_event(
         "run.started",
@@ -1247,9 +1261,9 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
             "customer_id": bundle_customer_id(config.customer_id), "auth": safe_auth_summary(auth_config),
         }),
     )
-    if domain_state == "unverified":
-        LOG.warning("%s", WORKSPACE_UNVERIFIED_MESSAGE)
-        writer.log_event("run.notice", WORKSPACE_UNVERIFIED_MESSAGE, {"workspace_identity": domain_state})
+    if identity_notice := _workspace_identity_notice(config.auth, domain_state):
+        LOG.warning("%s", identity_notice)
+        writer.log_event("run.notice", identity_notice, {"workspace_identity": domain_state})
     notices = []
     if doh_endpoint is not None:
         notice = ids.text(google_dns_notice(doh_endpoint))
@@ -1391,6 +1405,7 @@ def _write_google_probe_bundle(
     payload: dict[str, Any],
     dependency_status: dict[str, Any],
     command_line: list[str] | None,
+    workspace_identity: str,
 ) -> None:
     ids = CustomerIds(config.customer_id)
     preflight_rows = [dict(row) for row in payload.get("preflight", []) if isinstance(row, dict)]
@@ -1420,7 +1435,10 @@ def _write_google_probe_bundle(
     )
     for row in _google_probe_summary_rows(selected, preflight_rows):
         writer.write_summary(row)
-    auth_context_path = writer.write_json_artifact("auth-context.json", ids.scrub(build_google_auth_context_payload(config, auth_config)))
+    auth_context_path = writer.write_json_artifact(
+        "auth-context.json",
+        ids.scrub(build_google_auth_context_payload(config, auth_config, workspace_identity=workspace_identity)),
+    )
     preflight_path = writer.write_json_artifact("preflight.json", preflight_rows)
     writer.write_index_records(preflight_rows)
     capability_path = writer.write_json_artifact("capability-matrix.json", capability_rows)
@@ -1545,7 +1563,7 @@ def run_google_probe(config: GoogleRunConfig, *, command_line: list[str] | None 
     payload = google_doctor(config)
     auth_config = _auth_config(config, selected)
     exit_code = 2
-    domain_state = "not_requested"
+    domain_state = "not_requested" if _workspace_domain(config.domain) is None else "unverified"
     if dependency_status["available"]:
         try:
             with collect_customer_ids(ids):
@@ -1599,9 +1617,9 @@ def run_google_probe(config: GoogleRunConfig, *, command_line: list[str] | None 
     payload = ids.scrub(payload)
     config = _output_config(config, ids)
     writer = AuditWriter(config.out, tenant_name=config.tenant_name, run_name=config.run_name, require_new_run=True)
-    if domain_state == "unverified":
-        LOG.warning("%s", WORKSPACE_UNVERIFIED_MESSAGE)
-        writer.log_event("run.notice", WORKSPACE_UNVERIFIED_MESSAGE, {"workspace_identity": domain_state})
+    if identity_notice := _workspace_identity_notice(config.auth, domain_state):
+        LOG.warning("%s", identity_notice)
+        writer.log_event("run.notice", identity_notice, {"workspace_identity": domain_state})
     _write_google_probe_bundle(
         writer=writer,
         config=config,
@@ -1610,6 +1628,7 @@ def run_google_probe(config: GoogleRunConfig, *, command_line: list[str] | None 
         payload=payload,
         dependency_status=ids.scrub(dependency_status),
         command_line=ids.scrub(scrub_google_command_line(command_line or [])),
+        workspace_identity=domain_state,
     )
     print(json.dumps(payload, indent=2))
     return exit_code

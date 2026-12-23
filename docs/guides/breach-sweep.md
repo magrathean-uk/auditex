@@ -101,10 +101,13 @@ A run that never collected any breach evidence carries no block.
   ignored, so replaying the same bundle at the same as-of always gives the same answer.
 - **Conditional Access exclusions** raise a medium finding when a recently edited enforced policy has a current
   non-emergency exclusion. The finding rises to high when a complete audit read confirms a successful in-window
-  update added a principal the policy still excludes.
+  update added a principal the policy still excludes. Emergency access accounts are those given with
+  `--break-glass-accounts` or, without that list, those whose name says so. The exclusion of any other Global
+  Administrator, of the whole role or of guests is reported.
 - **Application consent and federated credentials (Microsoft 365)** use directory audit changes. Recent successful
   consents are high for high-risk permissions and medium for other permissions. Recent federated credential
-  additions are high for principals with known tier-0 privileges and medium otherwise.
+  additions are high for principals with known tier-0 privileges and medium otherwise. When the audit log was cut or
+  its window was shorter than asked, the changes that were read are still reported and the signal is never `clear`.
 - **Partner relationships** raise a high finding for a successful `Add partner to company` event inside the window.
   A short audit read without an observed addition leaves the signal `not_assessed`. Saved service-provider
   configurations appear as context. An active GDAP or DAP grant requires separate confirmation.

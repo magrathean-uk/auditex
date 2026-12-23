@@ -391,6 +391,9 @@ export can end with more than one `row_source` row, and an entry of `omitted_sec
 `read_with`. The `overall_status` of a notification is `invalid` when the run failed contract validation. In the MFA
 verdicts of `identity_control_verdicts.json`, `excluded_locations` stays but is always empty (see "MFA verdicts:
 conditions that leave a sign-in out"). `probe`'s `evidence_gates` and `can_trust` judge a collector by all its reads.
+The `auth-context.json` of a Google Workspace run gains `workspace_identity` (`matched`, `unverified` or `not_requested`;
+a probe can also hold `mismatch`). `verify-pack` can report `invalid_accepted_risks`, and an issue repeats a value of the
+pack only as text, a number or a list of them.
 
 Added within `2026-11-11` in 2.2.0 (`CONTRACT_VERSION` is unchanged and older bundles still load and
 validate). The report pack gains an optional `breach_sweep` block, described under "Breach sweep block". The manifest's

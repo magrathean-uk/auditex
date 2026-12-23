@@ -77,6 +77,7 @@ def main(argv: list[str]) -> int:
                 "scope": "https://graph.microsoft.com/.default",
                 "grant_type": "client_credentials",
             },
+            auth=lambda request: request,  # without this, requests adds a .netrc login
             timeout=120,
             # A redirect would resend the client secret to another host; never follow one.
             allow_redirects=False,

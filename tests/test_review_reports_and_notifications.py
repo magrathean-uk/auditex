@@ -220,9 +220,11 @@ def test_a_notification_needs_https_and_treats_a_redirect_as_failed(tmp_path: Pa
     assert calls and all(call["allow_redirects"] is False for call in calls)
 
     calls.clear()
-    monkeypatch.setenv(ADDRESS[sink], "http://plain.example.com/x")
-    result = notify.send_notification(run_dir=str(run), sink=sink, dry_run=False)
-    assert result["status"] == "blocked" and ADDRESS[sink] in result["reason"] and not calls
+    for address in ("http://plain.example.com/x", "https://someone:constructed@login.example.com/x"):
+        monkeypatch.setenv(ADDRESS[sink], address)
+        result = notify.send_notification(run_dir=str(run), sink=sink, dry_run=False)
+        assert result["status"] == "blocked" and ADDRESS[sink] in result["reason"] and not calls
+        assert "example.com" not in result["reason"]
 
 
 @pytest.mark.parametrize("sink", ["teams", "github"])

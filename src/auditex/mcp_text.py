@@ -225,7 +225,8 @@ _REPORT_PACK = (
     "/reviewer_index/prove_this/*/record_key", "/reviewer_index/known_limits/*/finding_ids/*", "/attack_paths/**",
     "/control_simulator/actions/*/id", "/control_simulator/actions/*/title", "/report_qa/unsupported_claims/*",
     "/report_qa/low_confidence_findings/*", "/baseline_alignment/frameworks/*/controls/*/finding_ids/*",
-    "/baseline_alignment/unmapped_findings/finding_ids/*", "/public_footprint/domains/**", *_SWEEP_IDS,
+    "/baseline_alignment/unmapped_findings/finding_ids/*", "/public_footprint/domains/**",
+    "/attack_graph/tier0_principal_labels/*", *_SWEEP_IDS,
 )
 _SUMMARY = ("/action_plan/*/id", "/action_plan/*/title", "/metadata" + _TOP_FINDINGS, *_SWEEP_IDS,
             "/findings/*/id", "/findings/*/title", "/findings/*/affected_objects/*",

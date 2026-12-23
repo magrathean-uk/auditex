@@ -385,7 +385,7 @@ def test_first_use_downloads_the_pinned_file_with_a_size_line_then_runs_offline(
         calls.append((url, headers))
         return FakeResponse(data)
 
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests.Session, "get", staticmethod(get))
     path = la.ensure_model(spec, progress=lines.append)
     assert path == model_cache / "owner__repo" / ("a" * 40) / "tiny.gguf" and path.read_bytes() == data
     assert calls == [(f"https://huggingface.co/owner/repo/resolve/{'a' * 40}/tiny.gguf", {})]
@@ -395,7 +395,7 @@ def test_first_use_downloads_the_pinned_file_with_a_size_line_then_runs_offline(
     def offline(*args, **kwargs):
         raise AssertionError("no network call once the model is cached")
 
-    monkeypatch.setattr(requests, "get", offline)
+    monkeypatch.setattr(requests.Session, "get", staticmethod(offline))
     lines.clear()
     assert la.ensure_model(spec, progress=lines.append) == path
     assert lines == ["Checking the small model file (0.00 GB) against its pinned SHA-256."]
@@ -406,13 +406,13 @@ def test_a_download_that_does_not_match_its_sha256_is_deleted_and_never_used(mon
 
     data = b"the real file"
     spec = spec_for(data)
-    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse(b"a tampered!!"[:len(data)].ljust(len(data))))
+    monkeypatch.setattr(requests.Session, "get", staticmethod(lambda *a, **k: FakeResponse(b"a tampered!!"[:len(data)].ljust(len(data)))))
     with pytest.raises(la.ModelError) as exc:
         la.ensure_model(spec)
     assert exc.value.code == "model_unverified"
     target = la.model_file(spec)
     assert not target.exists() and not target.with_name("tiny.gguf.part").exists()
-    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse(data + b"more"))
+    monkeypatch.setattr(requests.Session, "get", staticmethod(lambda *a, **k: FakeResponse(data + b"more")))
     with pytest.raises(la.ModelError) as exc:
         la.ensure_model(spec)
     assert exc.value.code == "model_unverified"
@@ -423,7 +423,7 @@ def test_a_broken_download_resumes_with_a_range_request(monkeypatch):
 
     data = bytes(range(40))
     spec, calls = spec_for(data), []
-    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse(data, fail_after=16))
+    monkeypatch.setattr(requests.Session, "get", staticmethod(lambda *a, **k: FakeResponse(data, fail_after=16)))
     with pytest.raises(la.ModelError) as exc:
         la.ensure_model(spec)
     assert exc.value.code == "download_failed"
@@ -434,19 +434,19 @@ def test_a_broken_download_resumes_with_a_range_request(monkeypatch):
         calls.append(headers)
         return FakeResponse(data[16:], status=206, content_range=f"bytes 16-39/{len(data)}")
 
-    monkeypatch.setattr(requests, "get", resume)
+    monkeypatch.setattr(requests.Session, "get", staticmethod(resume))
     assert la.ensure_model(spec).read_bytes() == data and calls == [{"Range": "bytes=16-"}]
     part.write_bytes(data[:8])                          # a server that ignores the range sends the whole file
     la.model_file(spec).unlink()
-    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse(data, status=200))
+    monkeypatch.setattr(requests.Session, "get", staticmethod(lambda *a, **k: FakeResponse(data, status=200)))
     assert la.ensure_model(spec).read_bytes() == data
     la.model_file(spec).unlink()
     part.write_bytes(data[:8])
-    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse(b"", status=416))
+    monkeypatch.setattr(requests.Session, "get", staticmethod(lambda *a, **k: FakeResponse(b"", status=416)))
     with pytest.raises(la.ModelError) as exc:
         la.ensure_model(spec)
     assert exc.value.code == "download_failed" and not part.exists()
-    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse(b"", status=404))
+    monkeypatch.setattr(requests.Session, "get", staticmethod(lambda *a, **k: FakeResponse(b"", status=404)))
     with pytest.raises(la.ModelError):
         la.ensure_model(spec)
 
@@ -462,7 +462,7 @@ def test_a_complete_partial_download_is_checked_and_renamed_without_a_request(mo
     part = target.with_name("tiny.gguf.part")
     part.parent.mkdir(parents=True)
     part.write_bytes(data)
-    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse(b"", status=416))
+    monkeypatch.setattr(requests.Session, "get", staticmethod(lambda *a, **k: FakeResponse(b"", status=416)))
     assert la.ensure_model(spec).read_bytes() == data and not part.exists()
 
     def get(url, headers=None, stream=False, timeout=None):
@@ -471,16 +471,16 @@ def test_a_complete_partial_download_is_checked_and_renamed_without_a_request(mo
 
     target.unlink()
     part.write_bytes(bytes(len(data)))                  # complete in size, wrong bytes: deleted and fetched afresh
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests.Session, "get", staticmethod(get))
     assert la.ensure_model(spec).read_bytes() == data and calls == [{}] and not part.exists()
     target.unlink()
     part.write_bytes(data[:8])
-    monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResponse(b"", status=416))
+    monkeypatch.setattr(requests.Session, "get", staticmethod(lambda *a, **k: FakeResponse(b"", status=416)))
     with pytest.raises(la.ModelError) as exc:           # the refused range never leaves the partial behind
         la.ensure_model(spec)
     assert exc.value.code == "download_failed" and "run again" in str(exc.value) and not part.exists()
     calls.clear()
-    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests.Session, "get", staticmethod(get))
     assert la.ensure_model(spec).read_bytes() == data and calls == [{}]
 
 
@@ -506,7 +506,7 @@ def test_not_enough_disk_space_stops_before_downloading(monkeypatch):
     import requests
 
     monkeypatch.setattr(shutil, "disk_usage", lambda path: namedtuple("u", "total used free")(10, 9, 1))
-    monkeypatch.setattr(requests, "get", lambda *a, **k: pytest.fail("no download without room"))
+    monkeypatch.setattr(requests.Session, "get", staticmethod(lambda *a, **k: pytest.fail("no download without room")))
     with pytest.raises(la.ModelError) as exc:
         la.ensure_model(spec_for(b"0123456789"))
     assert exc.value.code == "download_failed" and "free" in str(exc.value)
@@ -715,7 +715,7 @@ def test_nothing_but_the_model_download_reaches_the_network(tmp_path, monkeypatc
     def forbidden(*args, **kwargs):
         raise AssertionError("network call")
 
-    monkeypatch.setattr(requests, "get", forbidden)
+    monkeypatch.setattr(requests.Session, "get", staticmethod(forbidden))
     monkeypatch.setattr(requests.Session, "request", forbidden)
     monkeypatch.setattr(urllib.request, "urlopen", forbidden)
     run = assessed_run(tmp_path)

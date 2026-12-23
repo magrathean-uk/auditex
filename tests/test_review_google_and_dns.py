@@ -149,6 +149,20 @@ def test_the_workspace_state_keeps_matched_mismatch_and_unverified_apart() -> No
     assert google_run.workspace_domain_state(client, "example.org") == "unverified"
 
 
+def test_an_oauth_sign_in_is_checked_against_the_domain_or_the_run_says_that_it_was_not(
+    tmp_path: Path, directory: _Directory, caplog: pytest.LogCaptureFixture
+) -> None:
+    def _context(name: str) -> dict[str, Any]:
+        return json.loads((tmp_path / "out" / f"Example-{name}" / "auth-context.json").read_text(encoding="utf-8"))
+
+    google_run.run_google_live(_run_config(tmp_path, auth="oauth"))
+    assert _context("one")["workspace_identity"] == "matched"
+    assert google_run.WORKSPACE_UNCHECKED_MESSAGE not in caplog.text
+    google_run.run_google_live(_run_config(tmp_path, auth="oauth", domain=None, run_name="two"))
+    assert _context("two")["workspace_identity"] == "not_requested"
+    assert google_run.WORKSPACE_UNCHECKED_MESSAGE in caplog.text
+
+
 def test_an_oauth_run_does_not_record_a_subject_it_never_used(tmp_path: Path) -> None:
     assert google_run._auth_config(_run_config(tmp_path, auth="oauth"), ["google_directory"]).subject is None
     delegated = google_run._auth_config(_run_config(tmp_path, auth="domain-delegation"), ["google_directory"])

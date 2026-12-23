@@ -145,16 +145,17 @@ def _accepted(response: Any) -> bool:
 
 
 def _address_problem(sink: str, env_name: str, url: str, payload: dict[str, Any]) -> dict[str, Any] | None:
-    """The blocked result for a destination that is not ``https``, or None. The address itself is never repeated."""
+    """The blocked result for a destination that is not ``https`` or holds a login, which would not be sent, or None.
+    The address itself is never repeated."""
     try:
         parsed = urlparse(url)
-        safe = parsed.scheme == "https" and bool(parsed.hostname)
+        safe = parsed.scheme == "https" and bool(parsed.hostname) and "@" not in parsed.netloc
     except ValueError:
         safe = False
     if safe:
         return None
-    return {"status": "blocked", "sink": sink, "reason": f"{env_name} must be an https:// address; nothing was sent",
-            "payload": payload}
+    return {"status": "blocked", "sink": sink, "payload": payload,
+            "reason": f"{env_name} must be an https:// address without a login in it; nothing was sent"}
 
 
 def _jira_search_existing(

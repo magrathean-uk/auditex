@@ -207,7 +207,52 @@ def test_a_canonical_check_with_many_control_ids_is_refused(tmp_path: Path) -> N
         validate_assessment(assessment)
 
 
+def test_a_comparison_never_repeats_resources_without_a_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from auditex import assessment_review
+    from auditex.external_assessments import import_assessment
+
+    first = import_assessment("scubagear", _scuba_file(tmp_path))
+    first.update(tenant_id=TENANT)
+    first["provenance"]["identity_source"] = "source"
+    first["checks"] = [{**first["checks"][0], "control_ids": ["C1", "C2"], "resource_ids": ["r1", "r2"]}]
+    second = json.loads(json.dumps(first))
+    second["provenance"]["input_sha256"] = "0" * 64
+    for ref in second["checks"][0]["evidence_refs"]:
+        ref["input_sha256"] = "0" * 64
+    paths = [tmp_path / "first.json", tmp_path / "second.json"]
+    for path, document in zip(paths, (first, second), strict=True):
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+    monkeypatch.setattr(assessment_review, "_MAX_REPEATED_RESOURCE_IDS", 4)
+    assert len(assessment_review.compare_external_assessments(paths)["controls"]) == 2
+    monkeypatch.setattr(assessment_review, "_MAX_REPEATED_RESOURCE_IDS", 3)
+    with pytest.raises(ValueError, match="too many resources"):
+        assessment_review.compare_external_assessments(paths)
+
+
 # --------------------------------------------------------------------------------------------------- MCP tenant text
+
+
+@pytest.mark.parametrize(("manifest", "code"), [
+    ({"source": {"accepted_risks": {"stale_count": PLANTED}}}, "invalid_accepted_risks"),
+    ({"source": {"accepted_risks": {"stale_count": float("inf")}}}, "invalid_accepted_risks"),
+    ({"source": {"accepted_risks": {"stale_count": 1, "stale": [{"id": {PLANTED: 1}}]}}}, "stale_accepted_risk"),
+    ({"kind": {PLANTED: 1}}, "invalid_pack_kind"),
+    ({"generated_files": [{"name": "x", "path": "x\0", "sha256": "0"}]}, "missing_path"),
+])
+def test_a_crafted_pack_is_invalid_and_its_text_stays_fenced(tmp_path: Path, manifest: dict[str, Any], code: str) -> None:
+    from auditex.mcp_text import mark_tenant_text
+    from auditex.reporting import verify_enterprise_handoff_pack
+
+    pack = {"kind": "auditex_enterprise_handoff_pack", "source": {}, "generated_files": [], "source_artifacts": []}
+    (tmp_path / "pack-manifest.json").write_text(json.dumps({**pack, **manifest}), encoding="utf-8")
+    (tmp_path / "checksums.sha256").write_text("", encoding="utf-8")
+    result = verify_enterprise_handoff_pack(tmp_path)
+    assert result["valid"] is False and code in {issue["code"] for issue in result["issues"]}
+    marked = mark_tenant_text("auditex_verify_customer_pack", result)
+    assert all(OPEN in text for text in _planted(marked).values())
+    assert "ZQ777" not in json.dumps([list(issue) + [list(value) for value in issue.values() if isinstance(value, dict)]
+                                      for issue in marked["issues"]])
 
 
 def test_the_summary_of_a_small_run_fences_the_findings_it_keeps(tmp_path: Path) -> None:

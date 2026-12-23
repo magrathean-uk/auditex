@@ -2569,7 +2569,7 @@ def _pack_file_path(pack_dir: Path, manifest_output_dir: Path, value: Any) -> Pa
     carry the paths as the writer was given them, absolute or relative to its working directory; they are
     re-rooted on ``pack_dir`` so a pack that was moved still verifies.
     """
-    if not value:
+    if not value or "\0" in str(value):
         return None
     path = Path(str(value))
     if ".." in path.parts:
@@ -3150,6 +3150,16 @@ def _bundle_hash_rows(path: Path, *, root: Path | None = None) -> dict[str, str]
     return result
 
 
+def _issue_value(value: Any) -> Any:
+    """A pack's own value as an issue repeats it: text, a finite number or a list of them, never an object whose keys
+    would carry the pack's text past the tenant-data fence."""
+    if isinstance(value, (str, int)) or (isinstance(value, float) and math.isfinite(value)):
+        return value
+    if isinstance(value, list):
+        return [_issue_value(item) for item in value]
+    return str(value)
+
+
 def _merge_pack_issues(issues: list[dict[str, Any]], pack_path: Path) -> list[dict[str, Any]]:
     """Report each problem once, with pack-relative paths, listing every check that caught it."""
     pack_root = pack_path.resolve()
@@ -3200,7 +3210,7 @@ def verify_enterprise_handoff_pack(
 
     def add_issue(code: str, message: str, **details: Any) -> None:
         issue = {"code": code, "message": message}
-        issue.update({key: value for key, value in details.items() if value is not None})
+        issue.update({key: _issue_value(value) for key, value in details.items() if value is not None})
         issues.append(issue)
 
     def check_file(path: Path | None, expected: str | None, *, source: str) -> None:
@@ -3245,11 +3255,15 @@ def verify_enterprise_handoff_pack(
     manifest_reviewer_summary = _mapping(source_payload.get("reviewer_summary"))
     accepted_risks = _mapping(source_payload.get("accepted_risks"))
 
-    if int(accepted_risks.get("stale_count") or 0) > 0:
+    stale_count = accepted_risks.get("stale_count") or 0
+    if not isinstance(stale_count, int):
+        add_issue("invalid_accepted_risks", "pack-manifest.json accepted_risks stale_count is not a whole number.",
+                  path=str(manifest_path))
+    elif stale_count > 0:
         add_issue(
             "stale_accepted_risk",
             "Customer pack includes accepted risks whose expiry date has passed.",
-            stale_count=int(accepted_risks.get("stale_count") or 0),
+            stale_count=stale_count,
             findings=[row.get("id") for row in _dict_rows(accepted_risks.get("stale")) if row.get("id")],
         )
 

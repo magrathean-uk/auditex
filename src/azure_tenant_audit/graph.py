@@ -312,11 +312,20 @@ def keep_authorization(prepared: Any) -> Any:
     return prepared
 
 
+class _TokenOnlySession(requests.Session):
+    def __init__(self) -> None:
+        super().__init__()
+        self.auth = keep_authorization
+
+    def rebuild_auth(self, prepared_request: Any, response: Any) -> None:
+        """Drop the Authorization header where requests would, without its ``.netrc`` lookup for the next address."""
+        if "Authorization" in prepared_request.headers and self.should_strip_auth(response.request.url, prepared_request.url):
+            del prepared_request.headers["Authorization"]
+
+
 def token_only_session() -> requests.Session:
-    """A session that never reads ``.netrc``; proxy and CA settings of the environment still apply."""
-    session = requests.Session()
-    session.auth = keep_authorization
-    return session
+    """A session that never reads ``.netrc``, on a redirect either; proxy and CA settings of the environment still apply."""
+    return _TokenOnlySession()
 
 
 def _certificate_exchange_session(timeout: float | None) -> requests.Session:

@@ -40,10 +40,12 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - `gate-drift` fails when a finding in both runs rose in severity to or above the threshold.
 - A waiver file with an unknown field does not load.
 - CSV, SARIF and OSCAL exports are refused when the run's findings cannot be read.
-- Webhook, Jira and GitHub addresses must be `https://`, and redirects are not followed.
-- An assessment check with more than 16 control IDs is refused.
+- Webhook, Jira and GitHub addresses must be `https://` and hold no login, and redirects are not followed.
+- An assessment check with more than 16 control IDs is refused, and so is a comparison that would repeat more than
+  200,000 resource IDs of one assessment.
 - A Google run stops before collection when the signed-in Workspace does not hold the domain given with `--domain`, and
-  before sign-in on an unknown collector name or a run name already used.
+  before sign-in on an unknown collector name or a run name already used. An OAuth run that cannot
+  check the domain warns and records it as `workspace_identity` in `auth-context.json`.
 - Setting up with `--install-tools` and no terminal stops when the Exchange module is missing. When there is a terminal,
   set-up installs version 3.10.1 and PowerShell asks before it uses the gallery.
 

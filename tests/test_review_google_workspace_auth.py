@@ -210,7 +210,7 @@ def oauth_modules(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     modules["google.auth.exceptions"].GoogleAuthError = _GoogleAuthError  # type: ignore[attr-defined]
     modules["google.auth.exceptions"].RefreshError = _RefreshError  # type: ignore[attr-defined]
     modules["google.auth.exceptions"].TransportError = _TransportError  # type: ignore[attr-defined]
-    modules["google.auth.transport.requests"].Request = object  # type: ignore[attr-defined]
+    modules["google.auth.transport.requests"].Request = types.SimpleNamespace  # type: ignore[attr-defined]
     modules["google.oauth2.credentials"].Credentials = _UserCredentials  # type: ignore[attr-defined]
     modules["google_auth_oauthlib.flow"].InstalledAppFlow = _Flow  # type: ignore[attr-defined]
     for name, module in modules.items():

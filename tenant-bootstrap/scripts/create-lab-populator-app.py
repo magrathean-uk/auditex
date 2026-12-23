@@ -110,6 +110,7 @@ class Directory:
     def __init__(self, token: str) -> None:
         self.token = token
         self.session = requests.Session()
+        self.session.auth = lambda request: request  # without this, requests puts a .netrc login over the token
         self.session.headers.update({"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
 
     def call(self, method: str, path: str, payload: dict | None = None) -> dict:
