@@ -872,7 +872,7 @@ def test_the_scope_risk_limitation_claims_read_only_only_when_it_was_observed() 
     broken = _scope_risk_limitation(platform="m365", scope_risk="read_only_scopes", write_capable_scopes=[], safety=observed, read_only=False)
     bare = _scope_risk_limitation(platform="m365", scope_risk="read_only_scopes", write_capable_scopes=[])
 
-    assert "transport audit log recorded no write" in seen["message"] and "DNS, exposure and Power Platform" in seen["message"]
+    assert "transport audit log recorded no write" in seen["message"] and "DNS, exposure, Power Platform and Power BI" in seen["message"]
     assert "still stayed read-only" not in seen["message"] + unseen["message"] + broken["message"] + bare["message"]
     assert "stayed read-only" not in seen["message"] + broken["message"]
     assert "was not observed for this run" in unseen["message"] and unseen["observation_basis"] == "coverage_ledger_only"

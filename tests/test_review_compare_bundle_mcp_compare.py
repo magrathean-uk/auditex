@@ -430,17 +430,17 @@ def test_a_tool_looks_for_the_names_in_a_run_once(tmp_path: Path, monkeypatch: p
 
 
 def test_cli_diff_runs_the_engine_comparison_once(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    from azure_tenant_audit import diffing
+    from auditex import compare
 
     run_a, run_b = _pair(tmp_path, later_identity="complete")
-    calls: list[Path] = []
-    original = diffing._posture_drift_summary
+    calls: list[Any] = []
+    original = compare.diff_run_directories
 
-    def counting(left: Path, right: Path) -> dict[str, Any]:
+    def counting(left: Any, right: Any, **options: Any) -> dict[str, Any]:
         calls.append(right)
-        return original(left, right)
+        return original(left, right, **options)
 
-    monkeypatch.setattr(diffing, "_posture_drift_summary", counting)
+    monkeypatch.setattr(compare, "diff_run_directories", counting)
 
     code, result = _cli_diff(run_a, run_b, capsys)
 

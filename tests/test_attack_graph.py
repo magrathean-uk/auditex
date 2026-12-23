@@ -484,12 +484,11 @@ def test_app_credentials_collector_keeps_owner_ids_for_the_graph() -> None:
 
     class _Client:
         def get_all(self, path, params=None):  # noqa: ANN001, ARG002
-            return [{"id": "app-1", "displayName": "Bot", "appId": "a1"}] if path == "/applications" else []
-
-        def get_json(self, path, params=None, full_url=False):  # noqa: ANN001, ARG002
-            if path == "/applications/app-1/owners":
-                return {"value": [{"@odata.type": "#microsoft.graph.user", "id": "owner-1"}]}
-            return {"value": []}
+            if path == "/applications":
+                return [{"id": "app-1", "displayName": "Bot", "appId": "a1"}]
+            if path.startswith("/applications/app-1/owners"):
+                return [{"@odata.type": "#microsoft.graph.user", "id": "owner-1"}]
+            return []
 
     result = AppCredentialsCollector().run({"client": _Client(), "top": 100})
     app = result.payload["applicationCredentials"]["value"][0]

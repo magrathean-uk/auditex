@@ -53,7 +53,7 @@ def test_capability_gated_collector_emits_canonical_coverage_shape(
     )
     for row in result.coverage:
         missing = _CANONICAL_COVERAGE_KEYS - row.keys()
-        extra = row.keys() - _CANONICAL_COVERAGE_KEYS
+        extra = row.keys() - _CANONICAL_COVERAGE_KEYS - {"method"}  # one Power Platform read is a POST, so its rows say which
         assert not missing, f"{collector_name}: coverage row missing keys {missing}"
         assert not extra, f"{collector_name}: coverage row has unexpected keys {extra}"
         assert isinstance(row["status"], str)
