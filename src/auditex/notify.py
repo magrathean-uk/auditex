@@ -655,8 +655,8 @@ def _ticket_summary_text(payload: dict[str, Any]) -> str:
     """The short summary for a Markdown destination (GitHub): the same facts as the plain text, labels in bold."""
     facts = _summary_facts(payload)
     lead = f"**{_INVALID_NOTICE}.** " if _run_invalid(payload) else ""
-    head = f"{lead}Auditex audit for **{_markdown_escape(facts['tenant'])}**."
-    body = " ".join(f"**{label}:** {_markdown_escape(value)}." for label, value in _summary_sentences(facts))
+    head = f"{lead}Auditex audit for **{_markdown_escape(_inert_addresses(facts['tenant']))}**."
+    body = " ".join(f"**{label}:** {_markdown_escape(_inert_addresses(value))}." for label, value in _summary_sentences(facts))
     return f"{head} {body}"
 
 
@@ -666,6 +666,17 @@ def _ticket_summary_plain(payload: dict[str, Any]) -> str:
     body = " ".join(f"{label}: {value}." for label, value in _summary_sentences(facts))
     lead = f"{_INVALID_NOTICE}. " if _run_invalid(payload) else ""
     return f"{lead}Auditex audit for {facts['tenant']}. {body}"
+
+
+# A dot before a letter can be part of a host name (``www.contoso.example``, ``contoso.example/x``).
+_HOST_DOT = re.compile(r"(?<=\w)([.\u3002\uff0e\uff61])(?=[^\W\d_])")
+
+
+def _inert_addresses(text: str) -> str:
+    """``text`` with every web address in the usual unclickable spelling (``https[:]//contoso[.]example``): a chat
+    client or a Markdown page turns a bare address into a link by itself. Permission names have the form of a host
+    name too (``.directory`` is a public domain ending), so they get the brackets as well."""
+    return _HOST_DOT.sub(r"[\1]", text.replace("://", "[:]//"))
 
 
 _MARKDOWN_MARKS = re.compile(r"([\\`*_\[\]<>|#])")
@@ -682,8 +693,8 @@ def _entity_escape(text: str) -> str:
 
 # Teams reads both HTML and Markdown in a message text, Slack its own ``<...>`` markup.
 _WEBHOOK_ESCAPE: dict[str, Callable[[str], str]] = {
-    "teams": lambda text: _markdown_escape(_entity_escape(text)),
-    "slack": _entity_escape,
+    "teams": lambda text: _markdown_escape(_entity_escape(_inert_addresses(text))),
+    "slack": lambda text: _entity_escape(_inert_addresses(text)),
 }
 
 

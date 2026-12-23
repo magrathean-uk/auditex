@@ -301,7 +301,9 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
         if signed_in_for:
             saved[WORKSPACE_DOMAIN_KEY] = signed_in_for
         with secret_file_lock(token_cache) as locked:
-            if locked:
+            if locked and _saved_by_another_customer(secure_read_text(token_cache), raw_cache, saved):
+                logging.getLogger("auditex.google_workspace").warning("%s", OTHER_CLIENT_CACHE_MESSAGE)
+            elif locked:
                 # Creates any missing folder owner-only; an existing folder (the working directory, a shared one) keeps
                 # its mode.
                 secure_write_text(token_cache, json.dumps(saved), mode=0o600)
@@ -311,6 +313,24 @@ def build_google_credentials(config: GoogleAuthConfig) -> Any:
         return credentials
 
     raise ValueError(f"unsupported Google auth mode: {config.auth_mode}")
+
+
+def _saved_by_another_customer(on_disk: str | None, read: str | None, saved: Mapping[str, Any]) -> bool:
+    """Whether another run put another customer's sign-in in the cache after this run read it.
+
+    A browser consent can stay open for minutes. ``on_disk`` is read under the cache's lock; a cache that is still what
+    this run read was already judged then. One that names no client, or cannot be read as a cache, is nobody's.
+    """
+    if on_disk is None or on_disk == read:
+        return False
+    try:
+        current = json.loads(on_disk)
+    except ValueError:
+        return False
+    if not isinstance(current, dict) or not current.get("client_id"):
+        return False
+    domain = current.get(WORKSPACE_DOMAIN_KEY)
+    return current["client_id"] != saved.get("client_id") or bool(domain and domain != saved.get(WORKSPACE_DOMAIN_KEY))
 
 
 def _oauth_client_id(client_file: Path) -> str | None:

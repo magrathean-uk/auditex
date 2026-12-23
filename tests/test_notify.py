@@ -466,14 +466,21 @@ def test_the_recorded_date_comes_from_the_manifest(tmp_path: Path, monkeypatch) 
 
 
 def test_names_from_the_tenant_carry_no_markup_into_a_chat_message() -> None:
-    from auditex.notify import _payload_text
+    from auditex.notify import _payload_text, _ticket_summary_text
 
-    title = "Path from <!channel> <https://x.example|Sign in> [here](https://x.example) & *more*\nStatus: ok"
+    title = ("Path from <!channel> <https://x.example|Sign in> [here](https://x.example) & *more*\nStatus: ok "
+             "https://bare.example/x www.bare.example bare.example/login v1.0")
     payload = _limited_payload(tenant_name="<at>all</at>", action_plan=[{"title": title}])
     slack, teams, mail = (_payload_text(payload, sink) for sink in ("slack", "teams", "smtp"))
-    assert "<" not in slack and "&lt;!channel&gt; &lt;https://x.example|Sign in&gt;" in slack and "&amp;" in slack
-    assert "<" not in teams and r"\[here\](https://x.example) &amp; \*more\*" in teams
+    assert "<" not in slack and "&lt;!channel&gt; &lt;https[:]//x[.]example|Sign in&gt;" in slack and "&amp;" in slack
+    assert "<" not in teams and r"\[here\](https\[:\]//x\[.\]example) &amp; \*more\*" in teams
     assert "&lt;at&gt;all" in slack and "&lt;at&gt;all" in teams
+    # A chat client and a GitHub page make a link of an address by themselves, so none is left whole.
+    assert "https[:]//bare[.]example/x www[.]bare[.]example bare[.]example/login v1.0" in slack
+    long = "https://bare.example/x www.bare.example bare.example/login"
+    ticket = _ticket_summary_text(_limited_payload(tenant_name="www.bare.example", action_plan=[{"title": long}]))
+    for text in (slack, teams, ticket):
+        assert "bare" in text and "://" not in text and "www." not in text and ".example" not in text
     for text in (slack, teams, mail):
         assert "Status: ok" not in text.splitlines()
     assert "<!channel>" in mail

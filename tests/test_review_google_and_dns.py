@@ -129,6 +129,40 @@ def test_a_token_cache_is_used_only_for_the_domain_it_was_signed_in_for(
     assert len(consents) == 4
 
 
+@pytest.mark.parametrize(("other", "ours", "kept"), [
+    (("client-a", "two.example"), ("client-a", "one.example"), True),
+    (("client-b", "two.example"), ("client-a", None), True),
+    (("client-a", "two.example"), ("client-a", None), True),
+    (("client-a", "one.example"), ("client-a", "one.example"), False),
+    (("client-a", None), ("client-a", "one.example"), False),
+])
+def test_a_sign_in_saved_while_the_browser_is_open_is_never_replaced_by_another_customer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    other: tuple[str, str | None], ours: tuple[str, str | None], kept: bool,
+) -> None:
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    _consents, _config = _oauth_flow(tmp_path, monkeypatch)
+    cache = tmp_path / "cache" / "token.json"
+    build, saved = InstalledAppFlow.from_client_secrets_file, []
+
+    def _flow(_cls: Any, *args: Any) -> Any:
+        flow = build(*args)
+        if not saved:  # this run is at the consent: the other one starts and finishes meanwhile
+            saved.append(None)
+            google_auth.build_google_credentials(_config(*other))
+            saved.append(cache.read_bytes())
+        return flow
+
+    monkeypatch.setattr(InstalledAppFlow, "from_client_secrets_file", classmethod(_flow))
+    assert google_auth.build_google_credentials(_config(*ours)).client_id == ours[0]
+    now = json.loads(cache.read_text(encoding="utf-8"))
+    owner = other if kept else ours
+    assert (now["client_id"], now.get(google_auth.WORKSPACE_DOMAIN_KEY)) == owner
+    assert cache.read_bytes() == saved[1] or not kept
+    assert (google_auth.OTHER_CLIENT_CACHE_MESSAGE in caplog.text) is kept
+
+
 # ---- the signed-in Workspace, the run name and the collector names, before any collection ---------------------------
 
 
