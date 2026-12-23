@@ -43,8 +43,7 @@
       "graph_scopes": [
         "SecurityEvents.Read.All",
         "SecurityIncident.Read.All",
-        "SecurityAlert.Read.All",
-        "AuditLog.Read.All"
+        "SecurityAlert.Read.All"
       ],
       "minimum_role_hints": [
         "Security Reader",
@@ -75,8 +74,7 @@
     },
     "ediscovery": {
       "graph_scopes": [
-        "eDiscovery.Read.All",
-        "SecurityIncident.Read.All"
+        "eDiscovery.Read.All"
       ],
       "minimum_role_hints": [
         "eDiscovery Reader",
@@ -108,8 +106,7 @@
     },
     "external_identity": {
       "graph_scopes": [
-        "Policy.Read.All",
-        "Directory.Read.All"
+        "Policy.Read.All"
       ],
       "minimum_role_hints": [
         "Global Reader",
@@ -166,14 +163,13 @@
     "intune": {
       "graph_scopes": [
         "DeviceManagementManagedDevices.Read.All",
-        "DeviceManagementConfiguration.Read.All",
-        "DeviceManagementApps.Read.All"
+        "DeviceManagementConfiguration.Read.All"
       ],
       "minimum_role_hints": [
         "Global Reader",
         "Security Reader"
       ],
-      "notes": "Will return empty/unavailable datasets if tenant lacks Intune licensing. No scope beyond the three above is needed for the device posture fields (managedDevices $select: isEncrypted, jailBroken, managedDeviceOwnerType, enrolledDateTime, deviceEnrollmentType, lastSyncDateTime), the compliance policy assignments (GET /deviceManagement/deviceCompliancePolicies/{id}/assignments, DeviceManagementConfiguration.Read.All) or the Defender antivirus state (GET /deviceManagement/managedDevices/{id}/windowsProtectionState for at most 100 Windows devices, DeviceManagementManagedDevices.Read.All). The Intune reports API (reports/getDefenderAgentsReport, reports/exportJobs) is a POST export job and is not used."
+      "notes": "Will return empty/unavailable datasets if tenant lacks Intune licensing. No scope beyond the two above is needed for the device posture fields (managedDevices $select: isEncrypted, jailBroken, managedDeviceOwnerType, enrolledDateTime, deviceEnrollmentType, lastSyncDateTime), the compliance policy assignments (GET /deviceManagement/deviceCompliancePolicies/{id}/assignments, DeviceManagementConfiguration.Read.All) or the Defender antivirus state (GET /deviceManagement/managedDevices/{id}/windowsProtectionState for at most 100 Windows devices, DeviceManagementManagedDevices.Read.All). The Intune reports API (reports/getDefenderAgentsReport, reports/exportJobs) is a POST export job and is not used."
     },
     "sharepoint": {
       "graph_scopes": [
@@ -275,7 +271,6 @@
     },
     "teams": {
       "graph_scopes": [
-        "Team.ReadBasic.All",
         "Channel.ReadBasic.All",
         "Group.Read.All"
       ],
@@ -451,7 +446,6 @@
     "AccessReview.Read.All",
     "EntitlementManagement.Read.All",
     "RoleManagement.Read.Directory",
-    "Team.ReadBasic.All",
     "Channel.ReadBasic.All",
     "Group.Read.All",
     "Sites.Read.All",

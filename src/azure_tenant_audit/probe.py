@@ -107,6 +107,26 @@ def _resolve_requested_surfaces(surface: str, mode: str) -> list[str]:
     return requested
 
 
+def _unknown_surfaces(surface: str, mode: str) -> tuple[list[str], list[str]]:
+    """The names in ``--surface`` this mode does not probe, and the names it does."""
+    available = ["response", "toolchain", "exchange"] if mode == "response" else [*REGISTRY, "windows365"]
+    requested = {item.strip() for item in (surface or "all").split(",") if item.strip()}
+    return sorted(requested - {"all", *available}), available
+
+
+def _tool_summary_row(row: dict[str, Any]) -> dict[str, Any]:
+    """A toolchain or guard check in the run summary, in the status words of a collector: the surface scores know no other."""
+    summary = {
+        "name": row["name"],
+        "status": "ok" if row["status"] == "supported" else "failed",
+        "item_count": row["item_count"],
+        "message": row["message"],
+    }
+    if row.get("error_class"):
+        summary["error_class"] = row["error_class"]
+    return summary
+
+
 def _toolchain_for_row(row: dict[str, Any]) -> str:
     row_type = row.get("type")
     if row_type == "graph":
@@ -553,6 +573,14 @@ def run_live_probe(cfg: ProbeConfig) -> int:
     except ValueError as exc:
         print(f"auditex probe: {exc}", file=sys.stderr)
         return 2
+    # A mistyped surface would read nothing and still end as a successful probe.
+    unknown, available = _unknown_surfaces(cfg.surface, cfg.mode)
+    if unknown:
+        print(
+            f"auditex probe: unknown name in --surface: {', '.join(unknown)}. Available: all, {', '.join(available)}.",
+            file=sys.stderr,
+        )
+        return 2
     # A mistyped explicit --permission-hints stops the probe before its run folder exists (the shipped default
     # still falls back silently).
     try:
@@ -613,14 +641,7 @@ def run_live_probe(cfg: ProbeConfig) -> int:
                 "message": f"Audit profile '{cfg.auditor_profile}' is not allowed to run response probes.",
             }
             capability_matrix.append(profile_row)
-            writer.write_summary(
-                {
-                    "name": profile_row["name"],
-                    "status": profile_row["status"],
-                    "item_count": profile_row["item_count"],
-                    "message": profile_row["message"],
-                }
-            )
+            writer.write_summary(_tool_summary_row(profile_row))
             blockers.append(
                 {
                     "collector": "response",
@@ -637,14 +658,7 @@ def run_live_probe(cfg: ProbeConfig) -> int:
             guard_row, guard_blockers = _lab_guard_probe(cfg)
             lab_guard_state = "allowed" if not guard_blockers else "disabled" if not cfg.allow_lab_response else "blocked"
             capability_matrix.append(guard_row)
-            writer.write_summary(
-                {
-                    "name": guard_row["name"],
-                    "status": guard_row["status"],
-                    "item_count": guard_row["item_count"],
-                    "message": guard_row["message"],
-                }
-            )
+            writer.write_summary(_tool_summary_row(guard_row))
             blockers.extend(guard_blockers)
             if not guard_blockers:
                 include_response_toolchains = any(
@@ -745,14 +759,7 @@ def run_live_probe(cfg: ProbeConfig) -> int:
         blockers.extend(_toolchain_blockers(toolchain_rows, response=False))
 
     for row in toolchain_rows:
-        writer.write_summary(
-            {
-                "name": row["name"],
-                "status": row["status"],
-                "item_count": row["item_count"],
-                "message": row["message"],
-            }
-        )
+        writer.write_summary(_tool_summary_row(row))
 
     claims = (auth_context_payload or {}).get("token_claims") or {}
     observed_permissions = sorted(set(claims.get("delegated_scopes", []) + claims.get("app_roles", [])))

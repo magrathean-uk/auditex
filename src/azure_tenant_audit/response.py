@@ -10,6 +10,8 @@ from .adapters import ADAPTERS, get_adapter
 from .adapters.powershell_graph import exchange_session_connectable
 from .ai_context import build_privacy_block
 from .auth_context import inspect_token_claims
+from .collection_gaps import REASON_PAGINATION_NOT_FOLLOWED
+from .collectors.base import record_truncation
 from .finalize import finalize_bundle_contract, seal_run_findings
 from .findings import build_report_pack
 from .output import AuditWriter
@@ -63,6 +65,10 @@ class ResponseAction:
     required_fields: tuple[str, ...] = ()
     # Exchange Online cmdlets exist only inside a connected session, so execution needs one (R086).
     needs_exchange_session: bool = False
+    # ``commands`` holds two forms, with the time window and without it, and not alternatives to try in turn.
+    windowed: bool = False
+    # The most rows one command returns, as set in the command itself. An answer of that size may have been cut.
+    result_limit: int | None = None
 
 
 @dataclass(frozen=True)
@@ -98,22 +104,26 @@ RESPONSE_ACTIONS: dict[str, ResponseAction] = {
         description="Collect message trace evidence for one recipient over a time window.",
         adapter="powershell_graph",
         commands=(
-            'Get-MessageTrace -RecipientAddress "{target}" -StartDate "{since}" -EndDate "{until}"',
-            'Get-MessageTrace -RecipientAddress "{target}"',
+            'Get-MessageTrace -RecipientAddress "{target}" -StartDate "{since}" -EndDate "{until}" -PageSize 5000',
+            'Get-MessageTrace -RecipientAddress "{target}" -PageSize 5000',
         ),
         required_fields=("target",),
         needs_exchange_session=True,
+        windowed=True,
+        result_limit=5000,
     ),
     "user_audit_history": ResponseAction(
         name="user_audit_history",
         description="Collect unified audit entries for a target user.",
         adapter="powershell_graph",
         commands=(
-            'Search-UnifiedAuditLog -UserIds "{target}" -StartDate "{since}" -EndDate "{until}"',
-            'Search-UnifiedAuditLog -UserIds "{target}"',
+            'Search-UnifiedAuditLog -UserIds "{target}" -StartDate "{since}" -EndDate "{until}" -ResultSize 5000',
+            'Search-UnifiedAuditLog -UserIds "{target}" -ResultSize 5000',
         ),
         required_fields=("target",),
         needs_exchange_session=True,
+        windowed=True,
+        result_limit=5000,
     ),
     "purview_audit_export": ResponseAction(
         name="purview_audit_export",
@@ -187,7 +197,10 @@ def _planned_commands(action: ResponseAction, config: ResponseConfig) -> list[st
     if config.command_override:
         return [config.command_override]
     context = _build_context(config)
-    return [template.format(**context) for template in action.commands]
+    commands = action.commands
+    if action.windowed:
+        commands = commands[:1] if config.since else commands[1:]
+    return [template.format(**context) for template in commands]
 
 
 def run_response(config: ResponseConfig, command_line: list[str] | None = None) -> int:
@@ -461,6 +474,9 @@ def run_response(config: ResponseConfig, command_line: list[str] | None = None) 
             )
 
         missing = [name for name in action.required_fields if not getattr(config, name, None)]
+        if action.windowed and not config.command_override and bool(config.since) != bool(config.until):
+            # Half a window cannot be sent, and the read without a window answers another question.
+            missing.append("until" if config.since else "since")
         if missing:
             blockers.append(
                 {
@@ -473,6 +489,7 @@ def run_response(config: ResponseConfig, command_line: list[str] | None = None) 
                 }
             )
 
+    cut_at_limit = False
     if action and adapter and not blockers:
         planned_commands = _planned_commands(action, config)
         if not config.execute:
@@ -558,6 +575,14 @@ def run_response(config: ResponseConfig, command_line: list[str] | None = None) 
                     "error_class": command_payload.get("error_class"),
                     "error": command_payload.get("error"),
                 }
+                if (executed and action.result_limit and not config.command_override
+                        and coverage_row["item_count"] >= action.result_limit):
+                    cut_at_limit = True
+                    record_truncation(
+                        coverage_row, list_name=action.name, rows=coverage_row["item_count"], limit=action.result_limit,
+                        reason=REASON_PAGINATION_NOT_FOLLOWED,
+                    )
+                    command_payload.update({"collection_truncated": True, "truncation_reason": REASON_PAGINATION_NOT_FOLLOWED})
                 coverage.append(coverage_row)
                 writer.write_index_records([coverage_row])
                 writer.write_raw(
@@ -644,7 +669,7 @@ def run_response(config: ResponseConfig, command_line: list[str] | None = None) 
         ]
         writer.write_findings(findings)
 
-    status = "partial" if blockers else "ok"
+    status = "partial" if blockers or cut_at_limit else "ok"
     response_collector = f"response:{config.action}"
     capability_rows = [
         {
@@ -665,8 +690,18 @@ def run_response(config: ResponseConfig, command_line: list[str] | None = None) 
             "expected_status": capability_rows[0]["status"],
             "expected_reason": "guarded_response_plane",
             "actual_status": status,
-            "coverage_status": "blocked_permission" if blockers else ("complete_exact_scope" if config.execute else "not_applicable"),
-            "coverage_reason": "response_blocked" if blockers else ("response_executed" if config.execute else "dry_run_plan_only"),
+            "coverage_status": (
+                "blocked_permission" if blockers
+                else "partial_success" if cut_at_limit
+                else "complete_exact_scope" if config.execute
+                else "not_applicable"
+            ),
+            "coverage_reason": (
+                "response_blocked" if blockers
+                else "result_limit_reached" if cut_at_limit
+                else "response_executed" if config.execute
+                else "dry_run_plan_only"
+            ),
             "item_count": len(coverage),
             "message": "Response bundle finalized",
             "diagnostic_count": len(blockers),
@@ -826,4 +861,4 @@ def run_response(config: ResponseConfig, command_line: list[str] | None = None) 
             "dry_run": not config.execute,
         },
     )
-    return 1 if blockers else 0
+    return 1 if status == "partial" else 0

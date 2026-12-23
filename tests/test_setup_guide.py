@@ -302,7 +302,7 @@ def test_extended_profile_guide_names_the_purview_and_ediscovery_gaps():
 
 @pytest.mark.parametrize(("collector", "permissions", "phrase"), [
     ("purview", ["AuditLog.Read.All"], "reads no Purview data"),
-    ("ediscovery", ["eDiscovery.Read.All", "SecurityIncident.Read.All"], "read through Microsoft Graph"),
+    ("ediscovery", ["eDiscovery.Read.All"], "read through Microsoft Graph"),
     ("exchange", [], "reads nothing"),
 ])
 def test_explicit_purview_and_ediscovery_guides_describe_certificate_reads(collector, permissions, phrase):

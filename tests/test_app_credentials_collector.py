@@ -3,7 +3,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from azure_tenant_audit.collection_gaps import sample_only
 from azure_tenant_audit.collectors.app_credentials import AppCredentialsCollector
+from azure_tenant_audit.offline_replay import (
+    replay_collector_status,
+    replay_coverage_rows,
+)
 
 
 def _iso(delta_days: int) -> str:
@@ -36,19 +41,11 @@ class _FakeClient:
             if isinstance(self._signin_activities, Exception):
                 raise self._signin_activities
             return list(self._signin_activities)
-        raise AssertionError(f"unexpected path: {path}")
-
-    def get_json(self, path: str, params: dict[str, Any] | None = None, full_url: bool = False) -> dict[str, Any]:
-        self.calls.append((path, dict(params or {})))
-        if path.startswith("/applications/") and path.endswith("/federatedIdentityCredentials"):
-            app_id = path.split("/")[2]
-            return {"value": list(self._federated.get(app_id, []))}
-        if path.startswith("/applications/") and path.endswith("/owners"):
-            app_id = path.split("/")[2]
-            return {"value": list(self._owners.get(app_id, []))}
-        if path.startswith("/servicePrincipals/") and path.endswith("/owners"):
-            sp_id = path.split("/")[2]
-            return {"value": list(self._owners.get(sp_id, []))}
+        object_id = path.split("/")[2]
+        if path == f"/applications/{object_id}/federatedIdentityCredentials":
+            return list(self._federated.get(object_id, []))
+        if path in {f"/applications/{object_id}/owners?$select=id", f"/servicePrincipals/{object_id}/owners?$select=id"}:
+            return list(self._owners.get(object_id, []))
         raise AssertionError(f"unexpected path: {path}")
 
 
@@ -122,9 +119,6 @@ def test_collector_handles_graph_failure_gracefully() -> None:
         def get_all(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
             raise GraphError("forbidden", status=403, request=path)
 
-        def get_json(self, *args, **kwargs):  # noqa: ANN001
-            raise GraphError("forbidden", status=403, request="generic")
-
     collector = AppCredentialsCollector()
     result = collector.run({"client": _FailingClient(), "top": 100})
 
@@ -133,7 +127,7 @@ def test_collector_handles_graph_failure_gracefully() -> None:
     assert any(row["status"] == "failed" and row["error_class"] == "insufficient_permissions" for row in coverage)
 
 
-def test_collector_skips_owner_calls_when_missing_get_json() -> None:
+def test_an_unread_per_object_list_is_unknown_not_empty() -> None:
     applications = [
         {"id": "app-1", "displayName": "App", "appId": "1", "signInAudience": "AzureADMyOrg", "passwordCredentials": [], "keyCredentials": [], "web": {"redirectUris": []}}
     ]
@@ -150,8 +144,9 @@ def test_collector_skips_owner_calls_when_missing_get_json() -> None:
     result = collector.run({"client": _GetAllOnly(), "top": 100})
 
     apps = result.payload["applicationCredentials"]["value"]
+    assert result.status == "partial"
     assert apps[0]["owner_count"] is None
-    assert apps[0]["federated_credentials"] == []
+    assert apps[0]["federated_credentials"] is None
 
 
 def _signin_app() -> dict[str, Any]:
@@ -205,6 +200,12 @@ def test_collector_marks_signin_unavailable_when_beta_report_is_gated() -> None:
     assert signin_row["status"] == "failed"
     assert signin_row["capability_gated"] is True
     assert signin_row["error_class"] == "insufficient_permissions"
+    # The payload names the gap too, so a replay of it is partial like the live run.
+    rows = replay_coverage_rows("app_credentials", result.payload)
+    assert [(row["name"], row["error_class"]) for row in rows] == [
+        ("servicePrincipalSignInActivities", "insufficient_permissions")
+    ]
+    assert replay_collector_status(rows) == "partial"
 
 
 def test_dormant_finding_fires_end_to_end_from_collected_signin_activity() -> None:
@@ -221,3 +222,46 @@ def test_dormant_finding_fires_end_to_end_from_collected_signin_activity() -> No
     )
     findings = build_findings([], normalized_snapshot=snapshot)
     assert any(item["rule_id"] == "app_credentials.credential_dormant" for item in findings)
+
+
+class _LargeTenant:
+    """400 applications and 400 service principals, in pages of 100, with per-object reads through $batch."""
+
+    def __init__(self) -> None:
+        self.pages = 0
+        self.batched: list[str] = []
+
+    def iter_items(self, path: str, params: Any = None, *, result_limit: int | None = None) -> Any:
+        for index in range(400 if result_limit is None else min(result_limit, 400)):
+            self.pages += index % 100 == 0
+            yield {"id": f"object-{index}", "displayName": "App", "appId": f"app-{index}"}
+
+    def get_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        self.batched += [request["path"] for request in requests]
+        return [{"status": 200, "body": {"value": []}} for _ in requests]
+
+
+def test_a_row_limit_bounds_the_lists_and_the_per_object_reads() -> None:
+    client = _LargeTenant()
+    result = AppCredentialsCollector().run({"client": client, "top": 5})
+
+    assert client.pages == 3 and len(client.batched) == 15
+    assert result.status == "partial"
+    rows = {row["name"]: row for row in result.coverage or []}
+    assert rows["applications"]["truncation_reason"] == rows["servicePrincipals"]["truncation_reason"] == "operator_limit"
+    section = result.payload["applicationCredentials"]
+    assert len(section["value"]) == 5 and section["collection_truncated"] is True
+    # The sign-ins of the apps past the cut were not read, so no app may be called dormant.
+    assert all(app["signin_data_available"] is False for app in section["value"])
+
+
+def test_a_preflight_limit_is_a_sample_not_a_gap() -> None:
+    client = _LargeTenant()
+    with sample_only():
+        result = AppCredentialsCollector().run({"client": client, "top": 5, "page_size": 5})
+
+    assert client.pages == 3 and len(client.batched) == 15
+    assert result.status == "ok"
+    section = result.payload["applicationCredentials"]
+    assert section["bounded_sample"] is True and section["collection_truncated"] is False
+    assert all(app["signin_data_available"] is False for app in section["value"])

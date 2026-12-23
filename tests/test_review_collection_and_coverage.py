@@ -28,6 +28,7 @@ from azure_tenant_audit.assurance import (
     build_coverage_gap_summary,
     build_surface_coverage_map,
 )
+from azure_tenant_audit.collectors import REGISTRY
 from azure_tenant_audit.collectors._endpoint_reads import read_endpoints
 from azure_tenant_audit.collectors.app_credentials import AppCredentialsCollector
 from azure_tenant_audit.collectors.base import CollectorResult, run_graph_endpoints
@@ -38,6 +39,7 @@ from azure_tenant_audit.collectors.directory_relationships import (
 from azure_tenant_audit.collectors.power_platform import PowerPlatformCollector
 from azure_tenant_audit.collectors.security import SecurityCollector
 from azure_tenant_audit.collectors.sharepoint_admin import SharePointAdminCollector
+from azure_tenant_audit.config import CollectorConfig
 from azure_tenant_audit.dns_lookup import DohClient, DohError
 from azure_tenant_audit.evidence_gates import build_evidence_gate_summary
 from azure_tenant_audit.graph import GraphClient
@@ -101,6 +103,23 @@ def test_purview_that_read_nothing_is_a_named_gap_in_the_manifest(tmp_path: Path
     assert coverage and "collected" not in {row["collection_status"] for row in coverage}
     ledger = {row["collector"]: row for row in load(run_dir, "normalized/coverage_ledger.json")["records"]}
     assert ledger["purview"]["coverage_status"] == "not_run"
+
+
+def test_a_retired_collector_is_neither_supported_nor_blocked_by_a_permission() -> None:
+    config = CollectorConfig.from_path("configs/collector-definitions.json")
+    names = ["exchange", "purview"]
+    rows = engine_run.build_capability_matrix_rows(
+        auth_context={"token_claims": {}, "delegated_roles": ["Global Reader"]}, selected_collectors=names,
+        auditor_profile="global-reader", collector_config=config, permission_hints={},
+    )
+    results = [REGISTRY[name].run({"plane": "inventory"}) for name in names]
+    reconciled = engine_run.reconcile_capability_matrix_rows(
+        rows, [{"name": result.name, "status": result.status} for result in results],
+        coverage_rows=[row for result in results for row in result.coverage or []],
+    )
+    for row in (*rows, *reconciled):
+        assert (row["status"], row["reason"]) == ("not_applicable", "m365_cli_not_used")
+        assert row["missing_permissions"] == [] and row["blocker_kind"] == "none"
 
 
 def test_a_replayed_purview_skip_is_not_a_complete_read() -> None:

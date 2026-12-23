@@ -92,7 +92,7 @@ def test_response_execute_runs_when_lab_guard_is_satisfied(tmp_path: Path, monke
     )
 
     assert rc == 0
-    assert adapter.run_calls == ['Get-MessageTrace -RecipientAddress "user@example.com" -StartDate "" -EndDate ""']
+    assert adapter.run_calls == ['Get-MessageTrace -RecipientAddress "user@example.com" -PageSize 5000']
 
     run_dir = tmp_path / "contoso-response-allowed"
     normalized = json.loads((run_dir / "normalized" / "response.json").read_text(encoding="utf-8"))
