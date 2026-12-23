@@ -337,7 +337,7 @@ def _scope_risk_limitation(
         subject = f"{provider} auth included write-capable scopes."
         closing = "reviewers should treat the scope set as a higher-trust limitation."
     elif scope_risk == "content_capable_scope_present":
-        example = "Drive readonly" if platform == "google_workspace" else "Sites.Read.All"
+        example = "Drive readonly" if platform == "google_workspace" else "Sites.Read.All or Group.Read.All"
         subject = f"{provider} auth included scopes that can read content (for example {example})" + (
             "." if no_content_reads is False else "; Auditex uses metadata and list endpoints only."
         )
@@ -3895,6 +3895,14 @@ def verify_enterprise_handoff_pack(
                 elif candidate.resolve() not in listed_paths:
                     add_issue("unexpected_file", "A file in the pack is not listed in pack-manifest.json.", path=str(candidate))
 
+    notices: list[str] = []
+    if transformed_sources and not {"checksums_sha256", "pack_manifest_sha256"} & expected_digests.keys():
+        notices.append(
+            "The copies under source-artifacts/ are derivatives that bundle-hashes.json does not cover. Without the SHA-256 "
+            "of checksums.sha256 received separately (--expect-checksums-sha256), a copy that was edited and re-hashed is "
+            "not detected."
+        )
+
     issues = _merge_pack_issues(issues, pack_path)
     return {
         "pack_dir": str(pack_path),
@@ -3906,7 +3914,7 @@ def verify_enterprise_handoff_pack(
         "generated_file_count": len(generated),
         "source_artifact_count": len(sources),
         "source_integrity_status": integrity_status or None,
-        # Source artifacts copied with their local paths made pack-relative: tied to the run's file by
+        # Source artifacts copied redacted or with their local paths made pack-relative: tied to the run's file by
         # ``source_sha256`` and, as copied, covered by ``checksums.sha256`` only.
         "transformed_source_artifacts": transformed_sources,
         "digests": digests,
@@ -3914,6 +3922,7 @@ def verify_enterprise_handoff_pack(
         "expected_digests": {
             field: {"expected": value, "matched": digests[field] == value} for field, value in expected_digests.items()
         },
+        "notices": notices,
         "issues": issues,
     }
 

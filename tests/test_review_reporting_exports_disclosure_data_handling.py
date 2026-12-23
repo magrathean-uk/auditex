@@ -52,6 +52,7 @@ def test_r083_offline_google_dns_posture_says_no_requests() -> None:
     [
         "Sites.Read.All",
         "Files.Read.All",
+        "Group.Read.All",
         "Files.Read",
         "Mail.Read",
         "Mail.Read.Shared",

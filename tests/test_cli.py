@@ -261,7 +261,7 @@ def test_run_live_writes_auth_context_and_capability_artifacts(tmp_path: Path, m
     assert data_handling["read_only"] is True
     assert data_handling["content_reads"] is False
     assert data_handling["write_actions"] is False
-    assert data_handling["scope_risk"] == "read_only_scopes"
+    assert data_handling["scope_risk"] == "content_capable_scope_present"
     assert data_handling["write_capable_scopes"] == []
     assert "live-readiness.json" in report_pack["evidence_paths"]
     assert "data-handling.json" in report_pack["evidence_paths"]

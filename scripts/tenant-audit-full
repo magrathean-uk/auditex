@@ -21,7 +21,7 @@ Defaults:
 
 Example:
   tenant-audit-full --tenant-id contoso.onmicrosoft.com --tenant-name CONTOSO --client-id <app-id> \
-    --certificate-path auditex-reader.key.pem --certificate-thumbprint <thumbprint>
+    --certificate-path ~/audit-keys/auditex-reader.key.pem --certificate-thumbprint <thumbprint>
 USAGE
 }
 

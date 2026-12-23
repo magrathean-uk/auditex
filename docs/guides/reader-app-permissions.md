@@ -78,7 +78,7 @@ the CISA SCuBA baseline policies that depend on it.
 | Microsoft Graph | `DeviceManagementScripts.Read.All` | Application | Yes | Reads Intune script names and settings (never the script body). | intune_depth | none |
 | Microsoft Graph | `Directory.Read.All` | Application | Yes | Reads users, groups, roles, domains, organisation, licences and directory settings. | identity, app_consent, conditional_access, consent_policy, domains_hybrid, licensing, identity_governance, dns_posture, app_credentials, directory_relationships, exchange_policy (the tenant's initial domain, without which no Exchange session opens), power_platform (the tenant's own ID) | MS.AAD 5.3, 6.1, 7.1-7.3; licence checks |
 | Microsoft Graph | `EntitlementManagement.Read.All` | Application | Yes | Reads access packages and catalogues. | identity_governance | none |
-| Microsoft Graph | `Group.Read.All` | Application | Yes | Reads groups, their members and owners, and Teams-enabled groups. | identity, teams, directory_relationships | none |
+| Microsoft Graph | `Group.Read.All` | Application | Yes | Reads groups, their members and owners, and Teams-enabled groups; never group conversations, which the permission also allows. | identity, teams, directory_relationships | none |
 | Microsoft Graph | `Organization.Read.All` | Application | Yes | Reads tenant details and licence plans. | licensing | MS.AAD 2.1, 2.3, 7.4-7.9, 9.1; MS.POWERBI licence check |
 | Microsoft Graph | `Policy.Read.All` | Application | Yes | Reads Conditional Access, security defaults, authentication methods, authorisation, app management and cross-tenant access policies. | conditional_access, auth_methods, external_identity, consent_policy, cross_tenant_access | MS.AAD 1.1, 2.1, 2.3, 3.1-3.9, 5.1, 5.2, 5.5-5.7, 8.1, 8.2, 9.1 |
 | Microsoft Graph | `Policy.Read.PermissionGrant` | Application | Yes | Reads the app consent (permission grant) policies. | consent_policy | none |
@@ -164,8 +164,9 @@ The certificate is the reader app's only credential.
 
    ```sh
    umask 077
+   mkdir -p ~/audit-keys
    openssl req -x509 -newkey rsa:3072 -sha256 -days 30 -nodes -subj "/CN=Auditex Reader" \
-     -keyout auditex-reader.key.pem -out auditex-reader.cer.pem
+     -keyout ~/audit-keys/auditex-reader.key.pem -out ~/audit-keys/auditex-reader.cer.pem
    ```
 
    `auditex-reader.cer.pem` is the public certificate. `auditex-reader.key.pem` is the private key.
@@ -234,7 +235,7 @@ with your own value before you run it:
 
 ```sh
 auditex run --tenant-name CONTOSO --tenant-id <directory (tenant) id> --client-id <application (client) id> \
-  --certificate-path auditex-reader.key.pem --certificate-thumbprint <thumbprint> \
+  --certificate-path ~/audit-keys/auditex-reader.key.pem --certificate-thumbprint <thumbprint> \
   --auditor-profile global-reader --plane full --probe-first \
   --collectors identity,app_consent,security,conditional_access,defender,service_health,auth_methods,reports_usage,external_identity,consent_policy,domains_hybrid,licensing,identity_governance,intune,sharepoint,sharepoint_access,onedrive_posture,teams,exchange_policy,dns_posture,app_credentials,directory_relationships,cross_tenant_access,intune_depth,teams_policy,power_bi,power_platform,sharepoint_admin
 ```
@@ -273,7 +274,7 @@ Anyone who holds the private key file (and its password, if it has one) can sign
 anywhere, without any further check, until the certificate expires or is deleted from the app. They then hold
 everything this guide grants: they can read the directory and the configuration the 27 Microsoft Graph
 permissions cover, every file in every SharePoint site and OneDrive (`Sites.Read.All` and `Sites.FullControl.All`),
-and Exchange, compliance and Teams configuration as Global Reader. Two grants go further than reading: `Sites.FullControl.All` lets them read, change and delete every SharePoint site and OneDrive, and while
+the conversations in the mailboxes of Microsoft 365 groups (`Group.Read.All`), and Exchange, compliance and Teams configuration as Global Reader. Two grants go further than reading: `Sites.FullControl.All` lets them read, change and delete every SharePoint site and OneDrive, and while
 the Power Platform registration exists they can administer Power Platform. Auditex never does either, but a
 thief could.
 
@@ -307,10 +308,12 @@ registration); without a certificate nobody can sign in as it. Upload a new cert
 
 - No client secret, no delegated permission, no redirect URI and no user sign-in.
 - No directory role other than Global Reader.
-- No mail or chat permission (never `Mail.Read` or `Chat.Read.All`), no `Files.Read.All`, and no permission that
+- No permission for users' mailboxes or chats (never `Mail.Read` or `Chat.Read.All`), no `Files.Read.All`, and no permission that
   can grant permissions (never `AppRoleAssignment.ReadWrite.All`). Two permissions in this guide do allow reading
   documents: `Sites.Read.All` and `Sites.FullControl.All` let the app read the files in every SharePoint site and
   OneDrive. Microsoft offers no narrower permission for the site and SharePoint admin settings Auditex reads.
+  `Group.Read.All` also allows reading the conversations of Microsoft 365 groups; Auditex uses it only for groups,
+  members and owners.
   Auditex itself never opens or downloads a file or a message; it reads settings, permissions and counts only.
 - No Power BI API permission (never `Tenant.Read.All`).
 - Nothing outside steps 1 to 6.

@@ -107,6 +107,7 @@ M365_CONTENT_CAPABLE_SCOPES = frozenset(
         "Sites.Read.All",
         "Files.Read",
         "Files.Read.All",
+        "Group.Read.All",  # group conversations
         "Mail.Read",
         "Mail.Read.Shared",
         "Chat.Read",
@@ -184,6 +185,8 @@ def build_data_handling_summary(
     write_actions = bool(plane == "response" and response_execute and response_allow_write)
     read_only = not write_actions
     provider_assertions: dict[str, Any] = {
+        # Fixed values, not measurements; what was sent is in the observed ledger of api-inventory.json (Microsoft 365).
+        "basis": "declared",
         "api_methods": "read_only" if read_only else "guarded_response",
         "body_or_file_content_reads": False,
         "raw_secret_capture": False,
