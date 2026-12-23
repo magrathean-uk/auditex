@@ -65,13 +65,13 @@ The pack includes:
 - `reports/report-pack.json` inside `source-artifacts/` now carries both raw `citations` and typed `citation_summary`. Pack verify checks that those stay aligned with proof rows.
 - `reports/report-pack.json` also carries `reviewer_index` with `start_here`, `prove_this`, and `known_limits` so customer reviewers can jump from posture to proof fast.
 - Generated helper JSON files like `handoff.json`, `api-calls.json`, `permissions.json`, and `proof-table.json` also keep `citations` and `citation_summary`. Pack verify checks those too.
-- `api-calls.md` and `api-calls.json` - API call ledger: the declared calls and, for runs with a transport ledger, every Graph request and command the audit log recorded and any call outside the declared set. For Google Workspace it says the list is declared, not observed. For an offline replay (the demo, a saved sample) it says the evidence was replayed from the named file with no tenant contact, and never that the flags were observed in a transport log.
-- `permissions.md` and `permissions.json` - required, observed, and missing permission ledger.
+- `api-calls.md` and `api-calls.json` - API call ledger: the declared calls and, for runs with a transport ledger, every Graph, Teams REST and SharePoint admin REST request and every command the audit log recorded and any call outside the declared set. For Google Workspace it says the list is declared, not observed. For an offline replay (the demo, a saved sample) it says the evidence was replayed from the named file with no tenant contact, and never that the flags were observed in a transport log.
+- `permissions.md` and `permissions.json` - required, observed, and missing permission ledger. A total of missing permissions stands alone only when every collector's permissions were checked. Otherwise the line says how many collectors were not checked, and a missing permission can still be found there.
 - `proof-table.md` and `proof-table.json` - finding-to-evidence proof rows.
 - `ce-plus-practice.md` and `ce-plus-practice.json` - the CE+ practice run (`auditex report ce-plus`), present when the run carries a Cyber Essentials section: evidence observed, what is unknown or outside tenant evidence, the next proof to gather and what the CE+ assessor must witness. It is not an assessment. It has no as-of date, so its evidence age reads "age not established" and a re-written pack is identical.
 - `source-artifacts/` - selected customer-safe source artifacts copied from the run, including `bundle-hashes.json`, the SHA-256 of every artifact of the run as it was finalized. `verify-pack` checks every copied source artifact against it and its own SHA-256 against `integrity.manifest_sha256`, whatever integrity status the pack's own manifest claims. The one exception to "copied as the run wrote it" is `source-artifacts/run-manifest.json`: it records the path of the machine that ran the audit, so its copy has local paths made pack-relative (the run folder name, `<local-path>/<file name>`); its row in `pack-manifest.json` carries `source_sha256`, the hash of the run's own file, and `transformed: pack_relative_paths`.
-- `checksums.sha256` - SHA-256 list of the pack's files. It is stored inside the pack and is not signed, so `verify-pack` detects corruption and edits that were not also re-hashed; it does not authenticate who produced the pack. When origin matters, send the SHA-256 of this file and the SHA-256 of `bundle-hashes.json` (the handoff's `integrity.manifest_sha256`) to the customer through a separate channel; `verify-pack` prints both as `digests` and takes the values received back with `--expect-checksums-sha256` and `--expect-manifest-sha256`. Without them it can only say the pack agrees with itself; with the manifest digest, a pack whose copied artifacts were rewritten fails even when its own manifest and handoff were edited to say the run was never verified, and only the checksums digest covers the pack's copy of `run-manifest.json`.
-- `pack-manifest.json` - pack manifest with generated and source artifact hashes, plus `validation_summary`, `reviewer_summary` and `integrity` copied from handoff truth.
+- `checksums.sha256` - SHA-256 list of the pack's files. It is stored inside the pack and is not signed, so `verify-pack` detects corruption and edits that were not also re-hashed; it does not authenticate who produced the pack. When origin matters, send the SHA-256 of this file and the SHA-256 of `bundle-hashes.json` (the handoff's `integrity.manifest_sha256`) to the customer through a separate channel; `verify-pack` prints both as `digests` and takes the values received back with `--expect-checksums-sha256` and `--expect-manifest-sha256`; `expected_digests` in the result shows which values were compared. An empty or malformed value stops the command with status 2, so a missing variable in a script never passes as a check. Without them it can only say the pack agrees with itself; with the manifest digest, a pack whose copied artifacts were rewritten fails even when its own manifest and handoff were edited to say the run was never verified, and only the checksums digest covers the pack's copy of `run-manifest.json`.
+- `pack-manifest.json` - pack manifest with generated and source artifact hashes, plus figures copied from `handoff.json` and `permissions.json`. It is written last, so `checksums.sha256` has no line for it. `verify-pack` checks that every file it lists has such a line and that every copied figure equals its source. To cover the manifest itself, send its SHA-256 too and pass it back with `--expect-pack-manifest-sha256`.
 
 ## Reviewer Order
 
@@ -81,7 +81,7 @@ The pack includes:
 4. Read `report.md`: "Read this first" at the top, then the reviewer index and executive summary.
 5. Read `proof-table.md` for evidence behind each finding.
 6. Read `api-calls.md`: the declared calls, then the calls the audit log recorded (and any outside the declared set). Google Workspace runs are declared, not observed.
-7. Read `permissions.md` to see missing scopes, roles, or licenses.
+7. Read `permissions.md` to see missing scopes, roles, or licenses, and for how many collectors they were not checked.
 8. Use `checksums.sha256` or `auditex report verify-pack` to verify integrity, and check that `verify-pack` reports no `unexpected_file`.
 
 ## What The First Reader Sees
@@ -90,6 +90,8 @@ The pack includes:
 figures and any finding or remediation text. In the HTML report the block is followed by four labelled figures and
 then the findings register. The Markdown and HTML say the same thing in the same words:
 
+- **Integrity**: only when the run folder fails its integrity check: a file changed or is gone since the run was
+  finalized, or its hash manifest cannot be read. Do not rely on such a report before the cause is known.
 - **Result**: `complete` (the run status is `ok`, coverage per surface is recorded and every surface was read in
   full), `complete, no findings` (an empty result from complete reads, not a skipped check), `all planned reads
   finished, but some lists were read only up to a row limit` (each such list is named in a **Sampled list** line with
@@ -115,6 +117,10 @@ then the findings register. The Markdown and HTML say the same thing in the same
   Gaps in Markdown, Summary (`coverage_gaps`) in HTML, or Blockers; no section is named when the report has none.
 - **Evidence**: one place to start checking, the first proof-table artifact and record, else the reviewer index's
   first artifact, else `summary.json`.
+
+Under "Baseline Alignment", both formats count the controls of each framework by status and list the controls that were
+not assessed, with the recorded reason. A finding accepted under a waiver shows the date on which the waiver ends; one
+whose waiver has ended reads `accepted_risk (waiver expired <date>)` and counts as open.
 
 These states follow the evidence-eligibility table in `docs/reference/output-contract.md`. The block is rendered
 text only: it adds no key to any JSON artefact and changes no evidence hash, so `checksums.sha256` and
@@ -181,7 +187,7 @@ Some provider APIs expose read settings behind broad OAuth scopes. Auditex recor
 
 ### Can the customer reproduce the report?
 
-Yes, from the same run directory: the reports are rendered again from the stored evidence, without contacting the tenant. A new run against the tenant can differ, because the tenant changes. Keep the run directory and pack together. Use `auditex report render`, `auditex report api-calls`, `auditex report permissions`, and `auditex report proof-table` against the run directory.
+Yes, from the same run directory: the reports are rendered again from the stored evidence, without contacting the tenant. A report rendered from a run folder that changed after it was finalized says so in its first lines. A new run against the tenant can differ, because the tenant changes. Keep the run directory and pack together. Use `auditex report render`, `auditex report api-calls`, `auditex report permissions`, and `auditex report proof-table` against the run directory.
 
 ## Handoff Checklist
 

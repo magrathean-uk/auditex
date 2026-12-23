@@ -182,6 +182,9 @@ def _announce_written_report(command: str, result: object, *, profile: str, form
     meaning = ("local profile: unmasked, for the operator only, not for sharing" if profile == PROFILE_LOCAL
                else "shareable profile: identifiers masked; check it before it leaves your hands")
     print(f"auditex {command}: wrote {format_name} to {path or 'the output file'} ({meaning}).", file=sys.stderr)
+    integrity = result.get("integrity")
+    if isinstance(integrity, dict) and integrity.get("status") in {"mismatch", "invalid"}:
+        print(f"auditex {command}: warning: the run folder fails its integrity check: {integrity.get('summary')}", file=sys.stderr)
     sections = result.get("sections")
     if format_name == "csv" and isinstance(sections, list) and "findings" not in sections:
         print(f"auditex {command}: this CSV holds action plan rows, not findings (the findings section was not "
@@ -238,6 +241,7 @@ def verify_customer_pack(
     *,
     expect_manifest_sha256: str | None = None,
     expect_checksums_sha256: str | None = None,
+    expect_pack_manifest_sha256: str | None = None,
 ) -> dict[str, object]:
     from .reporting import verify_enterprise_handoff_pack
 
@@ -245,6 +249,7 @@ def verify_customer_pack(
         pack_dir,
         expect_manifest_sha256=expect_manifest_sha256,
         expect_checksums_sha256=expect_checksums_sha256,
+        expect_pack_manifest_sha256=expect_pack_manifest_sha256,
     )
 
 
@@ -713,6 +718,11 @@ def _build_report_parser() -> argparse.ArgumentParser:
         "--expect-checksums-sha256",
         default=None,
         help="SHA-256 of the pack's checksums.sha256, received separately.",
+    )
+    verify_pack.add_argument(
+        "--expect-pack-manifest-sha256",
+        default=None,
+        help="SHA-256 of the pack's pack-manifest.json, received separately.",
     )
     explorer = subparsers.add_parser(
         "explorer", allow_abbrev=False,
@@ -1502,10 +1512,20 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             return 0
         if args.report_command == "verify-pack":
+            from azure_tenant_audit.bundle_integrity import normalize_digest
+
+            for name in ("expect_manifest_sha256", "expect_checksums_sha256", "expect_pack_manifest_sha256"):
+                if getattr(args, name) is not None:  # an empty value is a digest that did not arrive, not "none given"
+                    try:
+                        normalize_digest(getattr(args, name))
+                    except ValueError:
+                        parser.error_prevalidated(
+                            f"--{name.replace('_', '-')}: expected a 64-character hexadecimal digest")
             result = verify_customer_pack(
                 args.pack_dir,
                 expect_manifest_sha256=args.expect_manifest_sha256,
                 expect_checksums_sha256=args.expect_checksums_sha256,
+                expect_pack_manifest_sha256=args.expect_pack_manifest_sha256,
             )
             print(json.dumps(result, indent=2))
             return 0 if result.get("valid") else 1

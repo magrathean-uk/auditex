@@ -211,7 +211,9 @@ def test_sarif_and_oscal_name_their_run_whichever_sections_are_selected(tmp_path
     sarif = json.loads(_content(run, "sarif", **selection))["runs"][0]
     assert sarif["properties"]["auditex.platform"] == "google_workspace"
     assert sarif["automationDetails"]["id"] == "run-1" and sarif["tool"]["driver"]["version"] == "2026-12-05"
-    assert sarif["automationDetails"]["description"]["text"] == "Auditex Google Workspace audit run for tenant Example"
+    # The fixture has no bundle-hashes.json, which its contract version requires, so the file also says that.
+    assert sarif["automationDetails"]["description"]["text"].startswith(
+        "Auditex Google Workspace audit run for tenant Example. The run folder behind this report fails its integrity check")
 
     first, second = (json.loads(_content(run, "oscal", **selection))["assessment-results"] for _ in range(2))
     assert first["metadata"]["title"] == "Auditex Google Workspace Assessment Results for Example"

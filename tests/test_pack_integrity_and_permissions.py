@@ -355,6 +355,95 @@ def test_verify_pack_checks_the_digests_supplied_separately(bundle: Path, tmp_pa
     assert "expected_manifest_sha256_mismatch" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("value", ["", "abc"])
+def test_verify_pack_refuses_an_expected_digest_that_is_not_one(bundle: Path, tmp_path: Path, capsys, value: str) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    for name in ("expect_manifest_sha256", "expect_checksums_sha256", "expect_pack_manifest_sha256"):
+        with pytest.raises(ValueError, match=name):
+            verify_enterprise_handoff_pack(pack, **{name: value})
+        with pytest.raises(SystemExit) as stopped:
+            auditex_cli.main(["report", "verify-pack", str(pack), f"--{name.replace('_', '-')}", value])
+        assert stopped.value.code == 2
+        assert "expected a 64-character hexadecimal digest" in capsys.readouterr().err
+
+
+def test_verify_pack_says_which_expected_digests_it_compared(bundle: Path, tmp_path: Path) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    plain = verify_enterprise_handoff_pack(pack)
+    digests = plain["digests"]
+    assert plain["expected_digests"] == {}
+
+    result = verify_enterprise_handoff_pack(
+        pack, expect_checksums_sha256=digests["checksums_sha256"].upper(), expect_pack_manifest_sha256="0" * 64)
+
+    assert result["expected_digests"] == {
+        "checksums_sha256": {"expected": digests["checksums_sha256"], "matched": True},
+        "pack_manifest_sha256": {"expected": "0" * 64, "matched": False},
+    }
+    assert [issue["code"] for issue in result["issues"]] == ["expected_pack_manifest_sha256_mismatch"]
+
+
+def test_verify_pack_catches_a_listed_extra_file_and_changed_figures_when_the_sent_digests_match(
+    bundle: Path, tmp_path: Path
+) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    digests = verify_enterprise_handoff_pack(pack)["digests"]
+    manifest_path = pack / "pack-manifest.json"
+    genuine = manifest_path.read_text(encoding="utf-8")
+
+    def issues() -> list[dict[str, Any]]:
+        return verify_enterprise_handoff_pack(
+            pack, expect_manifest_sha256=digests["bundle_hashes_sha256"], expect_checksums_sha256=digests["checksums_sha256"]
+        )["issues"]
+
+    for block, value in (("counts", {"findings": 0}), ("quality", {}), ("safety", {"read_only": True}),
+                         ("accepted_risks", {"stale_count": 0}), ("permissions", {"missing_permissions": ["x"]})):
+        manifest = json.loads(genuine)
+        manifest["source"][block] = value
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        assert {issue["code"] for issue in issues()} == {"manifest_source_mismatch"}, block
+    manifest = json.loads(genuine)
+    manifest["handoff_status"] = "ready" if manifest["handoff_status"] != "ready" else "incomplete"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert [(issue["code"], issue["field"]) for issue in issues()] == [("manifest_source_mismatch", "handoff_status")]
+
+    planted = pack / "extra.md"
+    planted.write_text("Added after the pack was sent.", encoding="utf-8")
+    manifest = json.loads(genuine)
+    manifest["generated_files"].append({"path": "extra.md", "name": "extra.md", "sha256": _sha256(planted)})
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert [(issue["code"], issue["path"]) for issue in issues()] == [("file_not_in_checksums", "extra.md")]
+
+
+def test_verify_pack_reads_the_stale_count_from_the_handoff_too(bundle: Path, tmp_path: Path) -> None:
+    pack = _write_pack(bundle, tmp_path)
+    handoff = _json(pack / "handoff.json")
+    handoff["accepted_risks"].update(stale_count=1, stale=[{"id": "f1"}])
+    (pack / "handoff.json").write_text(json.dumps(handoff), encoding="utf-8")
+    _rehash(pack, "handoff.json")
+
+    codes = {issue["code"] for issue in verify_enterprise_handoff_pack(pack)["issues"]}
+
+    assert {"stale_accepted_risk", "manifest_source_mismatch"} == codes
+
+
+def test_the_reviewer_summary_names_a_changed_file_beside_the_limits_of_the_report_pack(bundle: Path) -> None:
+    path = bundle / "reports" / "report-pack.json"
+    pack = _json(path)
+    gap = {"surface": "mail", "status": "partial", "message": "mail coverage is partial"}
+    pack["reviewer_index"]["known_limits"] = [gap]
+    path.write_text(json.dumps(pack), encoding="utf-8")
+
+    summary = enterprise_handoff(bundle)["reviewer_summary"]
+
+    limits = summary["known_limits"]
+    assert limits[0] == gap and summary["counts"]["known_limits"] == len(limits)
+    [changed] = [row for row in limits if row["surface"] == "bundle_integrity" and row["status"] == "mismatch"]
+    assert "1 artifact(s) changed" in changed["message"]
+    keys = [(row["surface"], row["status"], row["message"]) for row in limits]
+    assert len(keys) == len(set(keys))
+
+
 def test_verify_pack_reports_files_the_manifest_does_not_list(bundle: Path, tmp_path: Path) -> None:
     pack = _write_pack(bundle, tmp_path)
     (pack / "EXTRA.md").write_text("planted", encoding="utf-8")
@@ -790,6 +879,10 @@ def test_the_scope_risk_limitation_claims_read_only_only_when_it_was_observed() 
     assert "not read-only" in broken["message"]
     assert "was not observed for this run" in bare["message"]
     assert seen["write_capable_scopes"] == ["a"]
+    content = _scope_risk_limitation(platform="m365", scope_risk="content_capable_scope_present", write_capable_scopes=[],
+                                     safety=observed, read_only=True, no_content_reads=False)
+    assert "show a request that reads content" in content["message"]
+    assert "recorded no write" not in content["message"] and "list endpoints only" not in content["message"]
 
 
 def test_a_content_capable_google_scope_is_not_filed_under_read_only() -> None:

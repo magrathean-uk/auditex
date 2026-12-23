@@ -89,7 +89,7 @@ def test_csv_contract_is_unchanged_and_the_cli_names_an_action_plan_csv(
     run = _action_plan_run(tmp_path)
     content = preview_report(run_dir=str(run), format_name="csv", exclude_sections=["findings"], profile="shareable")["content"]
     rows = list(csv.reader(io.StringIO(content)))
-    assert len(rows[0]) == 11 and rows[0][0] == "id"  # the eleven columns, header first
+    assert rows[0][:2] == ["id", "title"] and rows[0][10] == "framework_mappings"  # the first eleven columns keep their place
     assert rows[-1][0] == "row_source" and rows[-1][1] == CSV_ACTION_PLAN_NOTICE  # closing marker stays
     assert [row[0] for row in rows[1:-1]] == ["a-1", "a-2"] and rows[1][1] == "'=SUM(1)"  # ordering, formula guard
     capsys.readouterr()

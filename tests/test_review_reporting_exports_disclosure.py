@@ -91,6 +91,18 @@ def test_r066_shareable_oscal_uuids_are_stable_across_runs_of_one_tenant(tmp_pat
     assert first["observations"][0]["subjects"][0]["subject-uuid"] == second["observations"][0]["subjects"][0]["subject-uuid"]
 
 
+def test_local_oscal_uuids_differ_between_tenants_and_stay_the_same_for_one(tmp_path: Path) -> None:
+    def uuids(name: str, **kwargs: Any) -> tuple[str, str, str]:
+        result = _oscal(_write_run(tmp_path / name, [dict(APP_FINDING)], **kwargs), profile="local")
+        [observation], [finding] = result["observations"], result["findings"]
+        return observation["uuid"], finding["uuid"], observation["subjects"][0]["subject-uuid"]
+
+    first = uuids("run-a")
+    assert first == uuids("run-b")
+    for other in (uuids("run-c", tenant_id="22222222-3333-4444-8555-666666666666"), uuids("run-d", tenant_id=None)):
+        assert not set(first) & set(other)
+
+
 def test_r066_shareable_fingerprints_differ_between_tenants(tmp_path: Path, export_key: str) -> None:
     run_a = _write_run(tmp_path / "run-a", [dict(APP_FINDING)])
     run_b = _write_run(tmp_path / "run-b", [dict(APP_FINDING)], tenant_id="0f0e0d0c-aaaa-4bbb-8ccc-dddddddddddd")

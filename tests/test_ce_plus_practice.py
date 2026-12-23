@@ -312,6 +312,26 @@ def test_a_truncated_list_flags_the_requirements_its_collector_feeds() -> None:
     }
 
 
+def test_a_cut_list_is_named_whether_or_not_it_feeds_a_requirement() -> None:
+    from auditex.reporting import render_ce_plus_markdown
+
+    section = _full_section(**{PARTIAL: _clean(PARTIAL, "ca.mfa_not_enforced")})
+
+    def line(*lists: tuple[str, str]) -> str:
+        gaps = [{"collector": collector, "list": name, "reason": "result_limit"} for collector, name in lists]
+        payload = build_practice_run(section, {**M365, "coverage_gaps": [{"truncated_lists": gaps}] if gaps else []},
+                                     CATALOGUE, as_of=AS_OF)
+        [text] = [row for row in render_ce_plus_markdown(payload).splitlines() if row.startswith("- Truncated lists:")]
+        return text
+
+    assert line() == "- Truncated lists: none"
+    assert line(("security", "alerts")) == (
+        "- Truncated lists: 1 list feeding no Cyber Essentials requirement (security/alerts)")
+    assert line(("security", "alerts"), ("conditional_access", "policies")) == (
+        "- Truncated lists: 1 requirement (conditional_access/policies); "
+        "1 list feeding no Cyber Essentials requirement (security/alerts)")
+
+
 def test_no_coverage_data_is_stated() -> None:
     payload = build_practice_run(_full_section(), M365, CATALOGUE, as_of=AS_OF)
     assert payload["evidence_quality"]["coverage_data"] == "unavailable"
