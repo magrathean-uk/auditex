@@ -21,6 +21,9 @@
   contract, evidence eligibility). So does a tie (D11): two policies at the rank that decides a value
   disagreeing on it. The deciding rank is the winner's for ``max``, and each field's (``merge``) or each map item
   field's (``max_map``) own highest rank, so the read order of equal-ranked policies never changes the answer.
+- A record marked ``UNRECOGNISED_POLICY_FIELD`` held a field the minimiser does not know, which may be one of the
+  section's fields under a new name. Each field such a record would decide but does not hold is ``UNUSABLE``: it takes
+  no value from a lower policy, a pinned default or a unit above. The fields it does hold are read as usual.
 """
 from __future__ import annotations
 
@@ -31,6 +34,8 @@ import re
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any, NamedTuple
+
+from azure_tenant_audit.google_policy_schema import UNRECOGNISED_POLICY_FIELD
 
 from .catalogue import section_semantics
 
@@ -292,6 +297,21 @@ def _max_map(tiers: list[list[Any]], field: str, key: str) -> Any:
     return merged
 
 
+def _withhold(value: Any, tiers: list[list[Any]], fields: dict[str, str]) -> Any:
+    """``value`` with every field that a marked record would decide but does not hold set to ``UNUSABLE``."""
+    if not isinstance(value, dict):
+        return value
+    for name in fields:
+        for tier in tiers:
+            if any(UNRECOGNISED_POLICY_FIELD in record and name not in record for record in tier):
+                value[name] = UNUSABLE
+                break
+            if any(name in record for record in tier):
+                break
+    value.pop(UNRECOGNISED_POLICY_FIELD, None)
+    return value
+
+
 def _reduce(section: str, group: list[_Placed]) -> Any:
     semantics = section_semantics(section)
     reducer = semantics["reducer"]
@@ -300,12 +320,12 @@ def _reduce(section: str, group: list[_Placed]) -> Any:
     try:
         tiers = _tiers(group)
         if reducer == "merge":
-            return _merge(tiers)
+            return _withhold(_merge(tiers), tiers, semantics["fields"])
         if reducer == "list":
             return _list(tiers)
         if reducer == "max_map":
             return _max_map(tiers, next(iter(semantics["fields"])), semantics["key"])
-        return _max(tiers)
+        return _withhold(_max(tiers), tiers[:1], semantics["fields"])
     except _Tie:
         return UNUSABLE
 

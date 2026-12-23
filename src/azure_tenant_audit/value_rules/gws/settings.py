@@ -19,7 +19,8 @@ unusable.
 A unit whose service is on (or unknown) and that holds no value of its own is evaluated on its effective value
 (design 8.1: its own, else the nearest parent OU's, else the top unit's value or pinned
 default), so a sub-unit that switches the service on under a non-compliant top value is not met. ``explicit_only``
-rows never inherit. A service state that is absent, unreadable or non-ASCII (``dıſabled``) in any unit is
+rows never inherit, but the top unit must hold its state before the answer is met: one compliant sub-unit says nothing
+about the rest of the tenant. A service state that is absent, unreadable or non-ASCII (``dıſabled``) in any unit is
 unknown (D3, D12) and never confirms met; a positively read violation in a unit whose service is on still wins. A
 supplied service-status record without a readable ``serviceState`` is unusable, not absent (review B3). A policy
 record for one of the rule's sections whose unit key ``reduce`` cannot place (not ``ou:<id>`` or
@@ -28,9 +29,10 @@ section shape unusable (review B4, rounds 2 and 3).
 
 Decision order, the first rule that applies decides: the shared section gate (``gws.assess``); a wrong-shaped
 envelope; an incomplete read; the service off in every unit; no unit known to be on while a state is unknown; a
-violating value in a unit whose service is on; any unit whose service state is unknown; an unusable value; an absent top-level value with no pinned default (or, for ``explicit_only``, no explicit value at all);
-met. A value that cannot be read never answers met. No input value enters an answer: code, text and citation all come
-from the row's cell in ``configs/scuba-gws-rules-setting-*.json``.
+violating value in a unit whose service is on; any unit whose service state is unknown; an unusable value; an absent
+top-level value with no pinned default (for ``explicit_only``, no explicit value at the top unit); met. A value that
+cannot be read never answers met. No input value enters an answer: code, text and citation all come from the row's cell
+in ``configs/scuba-gws-rules-setting-*.json``.
 """
 from __future__ import annotations
 
@@ -176,6 +178,8 @@ def _read(units: Any, unit: str, section: str, fields: tuple[str, ...], explicit
     found = [block[name] for name in fields if name in block]
     if not found:
         return MISSING
+    # A field the reducer withheld (its record held an unknown field) never contradicts the spelling that was read.
+    found = [item for item in found if item is not UNUSABLE] or found
     if any((type(item), item) != (type(found[0]), found[0]) for item in found[1:]):
         return UNUSABLE
     return found[0]
@@ -230,14 +234,12 @@ def setting(policy_id: str, row: dict, sections: dict) -> dict:
     state_field = any(section_semantics(section)["fields"].get(name) == "state" for name in fields)
     explicit_only = scope == "explicit_only"
     violates = unusable = False
-    evaluated = 0
     for unit in sorted(units.values):
         value = _read(units, unit, section, fields, explicit_only, state_field)
         if value is MISSING and not explicit_only and unit != units.top and states[unit] != OFF:
             value = _inherited(units, unit, section, fields, state_field)
         if value is MISSING:
             continue
-        evaluated += 1
         verdict = None if value is UNUSABLE else _violates(op, value, pinned, known, fold)
         if state_field and _text(value, True) not in ("ENABLED", "DISABLED"):
             verdict = None
@@ -255,7 +257,7 @@ def setting(policy_id: str, row: dict, sections: dict) -> dict:
     if unusable:
         return _answer(policy_id, row, "setting_value_unusable")
     top_absent = _read(units, units.top, section, fields, explicit_only, state_field) is MISSING
-    if evaluated == 0 or top_absent and not explicit_only:
+    if top_absent:  # a compliant sub-unit never stands for the tenant, whatever the scope
         return _answer(policy_id, row, "setting_absent")
     return _answer(policy_id, row, "no_unit_violates")
 

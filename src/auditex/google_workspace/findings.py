@@ -101,6 +101,7 @@ _GOOGLE_FRAMEWORK_MAPPINGS: dict[str, dict[str, list[str]]] = {
     "google.mobile_device_encryption_off": {"nist_800_53": ["SC-28"], "iso_27001": ["A.8.1", "A.8.24"], "soc2": ["CC6.7"]},
     "google.dns_spf_missing": {"nist_800_53": ["SC-7", "SC-8"], "iso_27001": ["A.5.14", "A.8.20"], "soc2": ["CC6.6"], "mitre_attack": ["T1566"]},
     "google.dns_dmarc_monitor_only": {"nist_800_53": ["SC-7", "SC-8"], "iso_27001": ["A.5.14", "A.8.20"], "soc2": ["CC6.6"], "mitre_attack": ["T1566"]},
+    "google.dns_dmarc_pct_partial": {"nist_800_53": ["SC-7", "SC-8"], "iso_27001": ["A.5.14", "A.8.20"], "soc2": ["CC6.6"], "mitre_attack": ["T1566"]},
     "google.dns_dkim_missing": {"nist_800_53": ["SC-7", "SC-8"], "iso_27001": ["A.5.14", "A.8.20"], "soc2": ["CC6.6"], "mitre_attack": ["T1566"]},
 }
 
@@ -162,6 +163,7 @@ _GOOGLE_BASELINE_CONTROLS: dict[str, str] = {
     "google.mobile_device_encryption_off": "devices.mobile",
     "google.dns_spf_missing": "domains.email_auth",
     "google.dns_dmarc_monitor_only": "domains.email_auth",
+    "google.dns_dmarc_pct_partial": "domains.email_auth",
     "google.dns_dkim_missing": "domains.email_auth",
     "google.collector_issue": "audit.coverage",
     "google.internal_domains_unknown": "audit.coverage",
@@ -654,6 +656,15 @@ _GOOGLE_RULE_METADATA: dict[str, dict[str, Any]] = {
         "impact": "Monitor-only DMARC limits protection against spoofed mail using the Workspace domain.",
         "remediation": "Move DMARC toward quarantine or reject after validating mail flows.",
         "expected_value": "The domain publishes an enforcing DMARC policy.",
+    },
+    "google.dns_dmarc_pct_partial": {
+        "title": "DMARC enforcement is partial (pct < 100)",
+        "risk_rating": "medium",
+        "description": "The domain's DMARC policy is quarantine or reject, but pct applies it to only part of the failing mail.",
+        "impact": "Receivers apply the next weaker action to the rest of the failing mail, so spoofed messages can still be delivered; pct=0 enforces nothing.",
+        "remediation": "Once SPF and DKIM cover every sender, set pct to 100 or remove it, so the policy applies to every message.",
+        "expected_value": "The domain's DMARC policy applies to all failing mail (pct absent or 100).",
+        "references": ["RFC 7489 section 6.3"],
     },
     "google.dns_dkim_missing": {
         "title": "Google DKIM selector not found",
@@ -2411,6 +2422,26 @@ def build_google_findings(
                     description="The domain's DMARC policy does not enforce quarantine or reject.",
                     remediation="Move DMARC toward quarantine or reject after validating mail flows.",
                     returned_value=policy,
+                )
+            )
+        # Partial enforcement from a readable percentage alone, as the Microsoft 365 rule reads it.
+        pct = dmarc.get("pct")
+        if (
+            dmarc.get("present") is True and str(policy or "").lower() in {"quarantine", "reject"}
+            and type(pct) is int and 0 <= pct < 100
+        ):
+            findings.append(
+                _finding(
+                    rule_id="google.dns_dmarc_pct_partial",
+                    title="DMARC enforcement is partial (pct < 100)",
+                    severity="medium",
+                    category="dns",
+                    collector="google_dns_posture",
+                    section="google_dns_posture",
+                    record=posture,
+                    description="The domain's DMARC policy is quarantine or reject, but pct applies it to only part of the failing mail.",
+                    remediation="Once SPF and DKIM cover every sender, set pct to 100 or remove it, so the policy applies to every message.",
+                    returned_value=pct,
                 )
             )
         if not is_alias and "dkim" not in unreadable and not dkim.get("selectors_present"):

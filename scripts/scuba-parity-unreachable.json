@@ -250,6 +250,10 @@
       "reason": "src/azure_tenant_audit/value_rules/gws/events.py:306-314 - the policy read and service gates run only for a row that names a service; this one names none"
     },
     {
+      "cell": "GWS.COMMONCONTROLS.2.1v1|not_assessed/data_unavailable_unit_without_event",
+      "reason": "src/azure_tenant_audit/value_rules/gws/events.py:360-363 - only a slot read per unit needs an event for every org unit; this row's one slot is read by event name"
+    },
+    {
       "cell": "GWS.COMMONCONTROLS.2.1v1|not_assessed/data_unusable_section_shape",
       "reason": "src/azure_tenant_audit/value_rules/gws/events.py:296-305 - shape is answered only for a malformed section (never written by src/auditex/google_workspace/scuba_projection.py _events) or an incomplete topology, and src/auditex/google_workspace/scuba_projection.py:860 marks the event read incomplete whenever the topology is, so event_read_incomplete (events.py:297) answers first"
     },

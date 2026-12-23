@@ -8,7 +8,7 @@
   "sources": {
     "gws-design": "Auditex M13 design for SCuBA on Google Workspace (gws-scuba/design.md, owner records): section 8.3 rows D1-D10 and the 25 Nov 2026 addendum rows D11-D22 (cited as 8.3a); policy scope from its section 14 per-policy table (kind and not_assessed reasons)",
     "m365-spec": "Auditex value-rules spec v3.9.1 replay vectors (sha256 3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e): every vector whose disagreement reads 'expected: Dnn', grouped by policy and Dnn",
-    "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23 and D24, added after the design addendum; policy scope and verdicts from the shipped rules",
+    "output-contract": "Auditex output contract (docs/reference/output-contract.md), section Google Workspace evidence scope, domains and rules, the Divergences from ScubaGoggles table: rows D23, D24, D26 and D27, added after the design addendum; policy scope and verdicts from the shipped rules",
     "parity-t7": "SCuBA parity triage wave T7 (GWS Calendar, Chat, Classroom, Drive and Docs, Gemini, Groups, Meet, Sites, Assured Controls; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice or an upstream limit; the rows text gives the reason and the evidence",
     "parity-triage-aad": "SCuBA parity sweep triage, AAD block D2000-D2199 (plan D11, D12): rows found by the parity sweep on the p1-cut spec, each with the upstream Rego line or the field one side cannot hold",
     "parity-t4": "SCuBA parity triage wave T4 (SharePoint, Teams, Power Platform, Power BI; 30 Nov 2026): one entry per policy for each non-agreement class of the generated p1-cut tenants whose reading is a design choice (unknown is not safe, or a decision in the value-rules spec); the rows text below gives the reason and the evidence",
@@ -47,7 +47,9 @@
     },
     "output-contract": {
       "D23": "ScubaGoggles: GMAIL.14.1 counts the allow-list only with Gmail on at the top unit; Auditex: with Gmail on in any unit",
-      "D24": "ScubaGoggles: CC.6.1 privileged accounts are super and delegated admins only; Auditex adds privileged role holders, and an unproven role holder is unplaceable"
+      "D24": "ScubaGoggles: CC.6.1 privileged accounts are super and delegated admins only; Auditex adds privileged role holders, and an unproven role holder is unplaceable",
+      "D26": "ScubaGoggles: an org unit with no setting event in the log is not looked at, so a compliant top-level event passes; Auditex: not_assessed, because an older override there leaves no event",
+      "D27": "ScubaGoggles: CC.10.1 pools the restricted Google services of every org unit and group; Auditex: the top unit's list and every own list must cover every service"
     },
     "parity-t7": {
       "D3200": "A service-status record tied at the top unit (two equal-ranked rows with different states, or a state outside ENABLED and DISABLED): ScubaGoggles reads the first row, finds the service on and judges the setting, so it can fail the policy; Auditex reads a tied or unknown status as unknown (spec D11, D12), so a violation under it is not_assessed with the service-status reason, because the unit may be off. Evidence: ScubaGoggles Utils.rego:605-625 (AppEnabled); reproducers seed 7102 index 37 (DRIVEDOCS.1.5, ENABLED against unknown), 1031 (CHAT.2.1) and 71 (CHAT.1.1)",
@@ -26449,6 +26451,174 @@
         "service_off_everywhere"
       ],
       "kind": "upstream_bug"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.ASSUREDCONTROLS.2.1v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.CHAT.5.1v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.CHAT.5.2v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.COMMONCONTROLS.3.1v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.COMMONCONTROLS.3.2v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.GEMINI.1.1v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.GEMINI.2.1v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.GMAIL.13.1v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.GMAIL.16.1v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.MEET.6.1v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D26",
+      "id": "D26",
+      "policy_id": "GWS.MEET.6.2v1",
+      "reason_codes": [
+        "data_unavailable_unit_without_event"
+      ]
+    },
+    {
+      "auditex": [
+        "not_met"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "output-contract D27",
+      "id": "D27",
+      "policy_id": "GWS.COMMONCONTROLS.10.1v1",
+      "reason_codes": [
+        "unit_violates"
+      ]
     }
   ]
 }

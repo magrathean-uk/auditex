@@ -31,7 +31,11 @@ the service gate (GEMINI.1.1).
 - A violation at the top unit counts only once every slot has a readable, current top-level event (Chat.rego:323-349):
   a slot whose top value is absent, unreadable, tied with a reset or possibly superseded voids it. A child or group
   violation counts on its own (D17, D19) and wins over unusable values elsewhere. With no violation, an unusable
-  value answers not_assessed, then a top unit lacking any slot's event answers ``no_setting_event`` (D1), else met.
+  value answers not_assessed, then a top unit lacking any slot's event answers ``no_setting_event`` (D1), then an OU
+  below it lacking one answers ``unit_without_event`` (D26), else met. An override older than the log leaves no
+  event, and a later change at the top unit does not remove it, so such an OU's value is unknown, never inherited. An
+  OU with the service off that no unit with it on or unknown inherits from needs no event. The topology names no
+  groups, so an older override on a group stays invisible; the met text says so.
 - The service gate skips a bad or unreadable value only where the service is off and no unit that could inherit the
   value has it on or unknown; a bad value under an unknown state is unusable.
 
@@ -314,7 +318,7 @@ def setting_event(policy_id: str, row: dict, sections: dict) -> dict:
             return _answer(policy_id, row, "service_status_absent")
 
     top_delete, groups = params.get("top_delete", "absent"), params.get("groups", False)
-    unusable = absent = False
+    unusable = absent = unlogged = False
     top_ready = True  # every slot has a readable, current top-level event (Chat.rego:364-379, Assuredcontrols 174-178)
     violations: list[tuple[bool, Fraction | None, list[Fraction | None]]] = []
     for slot in slots:
@@ -353,6 +357,10 @@ def setting_event(policy_id: str, row: dict, sections: dict) -> dict:
         if top_place not in streams:
             absent = True
             top_ready = False
+        if not slot.by_event and any(
+                ("ou", ou) not in streams and (gate is None or gate.bad_at_ou(ou) != "skip")
+                for ou in org_units if ou != top):
+            unlogged = True
         for place, entries in streams.items():
             when, value = _last(entries)
             verdict = _classify(slot, value, place == top_place, top_delete)
@@ -386,6 +394,8 @@ def setting_event(policy_id: str, row: dict, sections: dict) -> dict:
         return _answer(policy_id, row, "event_value_unusable")
     if absent:
         return _answer(policy_id, row, "no_setting_event")
+    if unlogged:
+        return _answer(policy_id, row, "unit_without_event")
     return _answer(policy_id, row, "no_unit_violates")
 
 

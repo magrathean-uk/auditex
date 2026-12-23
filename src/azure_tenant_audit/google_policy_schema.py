@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+# Set to true in a minimised policy value that held a field its schema does not name; the name and value are dropped.
+UNRECOGNISED_POLICY_FIELD = "unrecognised_field"
 CUSTOMER_ID = re.compile(r"C0[0-9A-Za-z]{5,}")
 # Google Policy API UserTakeout Settings; ScubaGoggles v1.1.0, Commoncontrols.rego, policy 12.1.
 TAKEOUT_SETTING_TYPES = (
@@ -499,6 +501,10 @@ def _value_schemas() -> dict[str, dict[str, Any]]:
         ("workspace_marketplace.apps_allowlist",),
     )
     schemas = {row[0]: _object(*row[1:]) for row in rows}
+    # ScubaGoggles' section table names this setting's field after the setting; its Rego reads ``option``. Both are kept,
+    # so the evidence shows which one Google returned.
+    accounts = schemas["provisioning.conflicting_accounts_management"]
+    accounts.update((("conflictingAccountsManagement", accounts["option"]),))
     # Older 2SV samples and API responses use both spellings, sometimes with more than one of these fields on a
     # 2SV row. Keep the spelling so older bundle shapes survive.
     factor_set = schemas["security.two_step_verification_enforcement_factor"]["allowedSignInFactorSet"]

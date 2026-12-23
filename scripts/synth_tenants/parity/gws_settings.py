@@ -41,7 +41,7 @@ _NOT_RAW = frozenset({
 })
 # Sections whose lists hold ids of Gmail address lists; Google never sends an id that names no list.
 _LIST_REFERENCES = ("gmail_spam_override_lists", "gmail_blocked_sender_lists")
-_NOT_RAW_KEYS = frozenset({"other", "note", "conflictingAccountsManagement"})  # fields no schema names
+_NOT_RAW_KEYS = frozenset({"other", "note"})  # fields no schema names
 _DURATION = re.compile(r"[0-9]{1,12}(?:\.[0-9]{1,9})?s")
 _STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _ENUM = re.compile(r"[A-Z][A-Z0-9_]*")

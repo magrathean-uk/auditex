@@ -57,8 +57,12 @@ GEMINI_ON = {"complete": True, "policies": [
      "value": {"serviceState": "ENABLED"}}]}
 
 TEXT = {
-    "no_unit_violates": "Requirement met: the top-level unit has a logged setting change for every setting this "
-                        "policy reads, and the last change for every unit is compliant.",
+    "no_unit_violates": "Requirement met: the last logged change of every setting this policy reads is compliant at "
+                        "the top level and in every organisational unit in scope that can hold its own value; an "
+                        "override on a group older than the log would not show.",
+    "unit_without_event": "Data unavailable: the admin logs hold no change of every setting this policy reads for at "
+                          "least one organisational unit below the top level; logs are kept about six months, so an "
+                          "older override there cannot be seen.",
     "unit_violates": "Requirement not met: the last logged setting change for at least one unit sets a "
                      "non-compliant value.",
     "no_setting_event": "Data unavailable: the admin logs hold no current setting change at the top-level unit for "
@@ -81,8 +85,20 @@ def _delete(setting, unit="ou:root", time=T3):
     return {"time": time, "event": DELETE, "setting": setting, "new_value": None, "unit": unit, "application": None}
 
 
+def _tenant_of(evs):
+    """TENANT cut to the units the events name and the units above them, so a test about events is not also a test
+    about units without one; those tests pass ``tenant=TENANT``."""
+    kept = {"ou:root"}
+    for event in evs:
+        unit = event.get("unit") if isinstance(event, dict) else None
+        while isinstance(unit, str) and unit in TENANT["org_units"]:
+            kept.add(unit)
+            unit = TENANT["org_units"][unit]
+    return {**TENANT, "org_units": {unit: parent for unit, parent in TENANT["org_units"].items() if unit in kept}}
+
+
 def _sections(evs, policy="GWS.GMAIL.13.1v1", complete=True, tenant=None):
-    sections = {"gws_tenant": copy.deepcopy(tenant or TENANT),
+    sections = {"gws_tenant": copy.deepcopy(tenant or _tenant_of(evs)),
                 "gws_setting_events": {"complete": complete, "window_start": "2026-05-25T00:00:00Z",
                                        "window_end": "2026-11-25T00:00:00Z", "events": evs}}
     if policy == "GWS.GEMINI.1.1v1":
@@ -102,6 +118,7 @@ def _answer(policy, evs, **kwargs):
 MET = ("met", "no_unit_violates")
 NOT_MET = ("not_met", "unit_violates")
 NO_EVENT = ("not_assessed", "no_setting_event")
+NO_UNIT_EVENT = ("not_assessed", "unit_without_event")
 UNUSABLE = ("not_assessed", "event_value_unusable")
 SHAPE = ("not_assessed", "section_shape_unusable")
 TOPOLOGY = SHAPE  # a cut or broken topology (review M13-L12 B1)
@@ -130,6 +147,25 @@ def test_kind_texts_are_the_catalogued_constants():
 @pytest.mark.parametrize("policy", UNIT_ROWS)
 def test_met_when_every_top_level_setting_is_compliant(policy):
     assert _answer(policy, _good_top(policy)) == MET
+
+
+@pytest.mark.parametrize("policy", UNIT_ROWS)
+def test_a_child_unit_without_an_event_is_never_met(policy):
+    # The log keeps about six months: an older override in ou:a or ou:b leaves no event, and a later change at the top
+    # does not remove it.
+    top = _good_top(policy)
+    assert _answer(policy, top, tenant=TENANT) == NO_UNIT_EVENT
+    at_a, at_b = ([{**event, "unit": unit} for event in top] for unit in ("ou:a", "ou:b"))
+    assert _answer(policy, top + at_a, tenant=TENANT) == NO_UNIT_EVENT
+    assert _answer(policy, top + at_a + at_b[1:], tenant=TENANT) == NO_UNIT_EVENT
+    assert _answer(policy, top + at_a + at_b, tenant=TENANT) == MET
+    # A logged reset hands the setting back to the parent, whose own value is known.
+    resets = [_delete(event["setting"], unit="ou:b") for event in top]
+    assert _answer(policy, top + at_a + resets, tenant=TENANT) == MET
+    assert _answer(policy, top + resets, tenant=TENANT) == NO_UNIT_EVENT
+    # A violation that was read still decides.
+    assert _answer(policy, top + [_event(ROWS[policy][0][0][0], ROWS[policy][0][0][2], unit="ou:b")],
+                   tenant=TENANT) == NOT_MET
 
 
 @pytest.mark.parametrize("policy", UNIT_ROWS)
@@ -189,7 +225,8 @@ def test_group_unit(policy):
 def test_delete_setting(policy):
     setting, _, bad = ROWS[policy][0][0]
     # Below the top unit a delete hands the setting back to the parent.
-    evs = _good_top(policy) + [_event(setting, bad, unit="ou:a", time=T1), _delete(setting, unit="ou:a")]
+    others = [{**event, "unit": "ou:a"} for event in _good_top(policy)[1:]]
+    evs = _good_top(policy) + others + [_event(setting, bad, unit="ou:a", time=T1), _delete(setting, unit="ou:a")]
     assert _answer(policy, evs) == MET
     # At the top unit it returns the setting to a default no log shows (D1), unless the Rego counts it as off.
     evs = _good_top(policy) + [_delete(setting)]
@@ -275,7 +312,8 @@ def test_missing_section_is_the_shared_gate():
 
 def test_commoncontrols_2_1_reads_the_event_name_with_no_unit():
     caa = "TOGGLE_CAA_ENABLEMENT"
-    assert _answer("GWS.COMMONCONTROLS.2.1v1", [_event(None, "ENABLED", unit=None, name=caa)]) == MET
+    # The toggle is tenant-wide, so a unit below the top needs no event of its own.
+    assert _answer("GWS.COMMONCONTROLS.2.1v1", [_event(None, "ENABLED", unit=None, name=caa)], tenant=TENANT) == MET
     assert _answer("GWS.COMMONCONTROLS.2.1v1", [_event(None, "DISABLED", unit="ou:a", name=caa)]) == NOT_MET
     assert _answer("GWS.COMMONCONTROLS.2.1v1", [_event(None, "ENABLED", time=T1, name=caa),
                                                 _event(None, "DISABLED", time=T3, name=caa)]) == NOT_MET
@@ -354,7 +392,7 @@ def _status(unit, state, unit_kind="org_unit", sort_order=1):
 
 
 def _gemini(evs, statuses, complete=True):
-    sections = _sections(evs, "GWS.GEMINI.1.1v1")
+    sections = _sections(evs, "GWS.GEMINI.1.1v1", tenant=TENANT)
     sections["gws_policies"] = {"complete": complete, "policies": statuses}
     record = gws.assess("GWS.GEMINI.1.1v1", sections)
     return record["verdict"], record["cell"]
@@ -384,6 +422,11 @@ def test_gemini_1_1_service_gate():
     assert _gemini(child, [on, _status("ou:a", "DISABLED")]) == MET
     # ... but not when a unit below it could inherit the value with the service on.
     assert _gemini(child, [on, _status("ou:a", "DISABLED"), _status("ou:b", "ENABLED")]) == UNUSABLE
+    # A unit without an event is out of scope only while no unit with the service on could inherit its value.
+    top = child[:1]
+    assert _gemini(top, [on]) == NO_UNIT_EVENT
+    assert _gemini(top, [on, _status("ou:a", "DISABLED")]) == MET
+    assert _gemini(top, [on, _status("ou:a", "DISABLED"), _status("ou:b", "ENABLED")]) == NO_UNIT_EVENT
     # An incomplete topology may hide a unit below the off child that takes the top unit's service state (lens review).
     partial = {**TENANT, "complete": False}
     sections = _sections(child, "GWS.GEMINI.1.1v1", tenant=partial)

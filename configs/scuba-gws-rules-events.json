@@ -118,11 +118,26 @@
             "recollect_unusable_evidence"
           ]
         },
+        "unit_without_event": {
+          "verdict": "not_assessed",
+          "reason_code": "data_unavailable_unit_without_event",
+          "reason_texts": [
+            "Data unavailable: the admin logs hold no change of every setting this policy reads for at least one organisational unit below the top level; logs are kept about six months, so an older override there cannot be seen."
+          ],
+          "evidence_kind": "absent",
+          "limitations": [
+            "evidence_unusable",
+            "evidence_unusable:<section>:absent"
+          ],
+          "recommendations": [
+            "recollect_unusable_evidence"
+          ]
+        },
         "no_unit_violates": {
           "verdict": "met",
           "reason_code": "no_unit_violates",
           "reason_texts": [
-            "Requirement met: the top-level unit has a logged setting change for every setting this policy reads, and the last change for every unit is compliant."
+            "Requirement met: the last logged change of every setting this policy reads is compliant at the top level and in every organisational unit in scope that can hold its own value; an override on a group older than the log would not show."
           ]
         }
       }
