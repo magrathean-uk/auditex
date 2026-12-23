@@ -1,20 +1,18 @@
 """Bounded customer-confidential domains; private copy and in-memory use only.
 
 SS 2.3 v3.9.1 uses exact trimmed, lower-case strings, without IDNA or wildcard
-semantics. Keep the sibling sensitive-users channel behaviour independent.
+semantics. Keep its normalisation independent of the sibling sensitive-users list.
 """
 from __future__ import annotations
 
 import hmac
-import json
 import os
 import re
-from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 
-MAX_BYTES = 256 * 1024
-MAX_ENTRIES = 10_000
+from .operator_lists import parse_operator_list, read_operator_list
+
 BUNDLE_PATH = "operator-inputs/partner-domains.txt"
 KEY_PATH = "operator-inputs/partner-domains.key"
 ENV_VAR = "AUDITEX_PARTNER_DOMAINS_FILE"
@@ -80,50 +78,6 @@ def _error(line: int, reason: str) -> PartnerDomainsError:
     return PartnerDomainsError(f"Partner-domains input: line {line}: {reason}.")
 
 
-def _json_entries(text: str) -> list[tuple[int, str]]:
-    """Decode entries separately to retain physical line numbers without echoing JSON errors."""
-    decoder = json.JSONDecoder()
-    pos = text.index("[") + 1
-    newlines = [index for index, char in enumerate(text) if char == "\n"]
-
-    def line_at(index: int) -> int:
-        return bisect_right(newlines, index - 1) + 1
-
-    entries: list[tuple[int, str]] = []
-    while True:
-        while pos < len(text) and text[pos] in " \t\r\n":
-            pos += 1
-        line = line_at(pos)
-        if pos < len(text) and text[pos] == "]" and not entries:
-            pos += 1
-            break
-        try:
-            entry, end = decoder.raw_decode(text, pos)
-        except json.JSONDecodeError as exc:
-            raise _error(exc.lineno, "invalid JSON array") from None
-        except (ValueError, RecursionError):
-            raise _error(line, "invalid JSON array") from None
-        if not isinstance(entry, str):
-            raise _error(line, "expected a domain string")
-        entries.append((line, entry))
-        if len(entries) > MAX_ENTRIES:
-            raise _error(line, "too many entries (maximum 10000)")
-        pos = end
-        while pos < len(text) and text[pos] in " \t\r\n":
-            pos += 1
-        if pos < len(text) and text[pos] == "]":
-            pos += 1
-            break
-        if pos >= len(text) or text[pos] != ",":
-            raise _error(line_at(pos), "invalid JSON array")
-        pos += 1
-    while pos < len(text) and text[pos] in " \t\r\n":
-        pos += 1
-    if pos < len(text):
-        raise _error(line_at(pos), "unexpected text after JSON array")
-    return entries
-
-
 def _normalise(entry: str, line: int) -> str:
     if "\x00" in entry:
         raise _error(line, "NUL is not allowed")
@@ -142,22 +96,7 @@ def _normalise(entry: str, line: int) -> str:
 
 def parse_partner_domains(data: bytes) -> PartnerDomains:
     """Validate captured input bytes without reopening the source."""
-    if len(data) > MAX_BYTES:
-        raise _error(1, "file exceeds 256 KiB")
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeError as exc:
-        raise _error(exc.object[:exc.start].count(b"\n") + 1, "expected UTF-8") from None
-    if "\x00" in text:
-        raise _error(text.count("\n", 0, text.index("\x00")) + 1, "NUL is not allowed")
-    entries = _json_entries(text) if text.lstrip(" \t\r\n").startswith("[") else [
-        (line, entry.rstrip("\r")) for line, entry in enumerate(text.split("\n"), 1) if entry.strip()
-    ]
-    if not entries:
-        raise _error(1, "empty list")
-    if len(entries) > MAX_ENTRIES:
-        raise _error(entries[MAX_ENTRIES][0], "too many entries (maximum 10000)")
-    return PartnerDomains(tuple(sorted({_normalise(entry, line) for line, entry in entries})))
+    return PartnerDomains(parse_operator_list(data, _normalise, _error, "a domain"))
 
 
 def load_partner_domains(path: str | Path | None = None) -> PartnerDomains:
@@ -165,16 +104,9 @@ def load_partner_domains(path: str | Path | None = None) -> PartnerDomains:
     selected = path if path is not None else (os.environ.get(ENV_VAR) or None)
     if selected is None:
         return PartnerDomains()
-    if selected == "":
-        raise _error(1, "unable to read a regular local file")
+    from .guarded_io import UnsafeRunFileError
     try:
-        from .guarded_io import UnsafeRunFileError, read_guarded_bytes
-        data = read_guarded_bytes(selected, field="partner-domains", max_bytes=MAX_BYTES)
-    except UnsafeRunFileError as exc:
-        reason = {"type": "expected a regular file", "oversize": "file exceeds 256 KiB"}.get(
-            exc.reason, "unable to read a regular local file"
-        )
-        raise _error(1, reason) from None
-    except (OSError, ValueError, RuntimeError):
+        data = read_operator_list(selected, "partner-domains", _error)
+    except UnsafeRunFileError:
         raise _error(1, "unable to read a regular local file") from None
     return parse_partner_domains(data)

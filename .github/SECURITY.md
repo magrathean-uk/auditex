@@ -10,10 +10,13 @@ SharePoint, or OneDrive file content.
 
 Treat a violation of that boundary, exposure of tenant evidence or credentials,
 or a defect that changes the trustworthiness of audit evidence as a security
-issue. The generated `data-handling.json` and `api-inventory.json` records are
-the run-specific evidence for read-only, no-content-read, and API-call claims.
-They are checks, not a substitute for reviewing an actual tenant authorization
-or deployment.
+issue. Each run writes two records for its read-only, no-content-read and
+API-call claims. `data-handling.json` is a declaration: its content-read and
+secret-capture fields are fixed values, not measurements. For Microsoft 365,
+`api-inventory.json` also holds a ledger read back from the run's own audit log
+of the requests and commands that were sent; for Google Workspace nothing
+observes the calls, so both records are declarations. Neither replaces
+reviewing the actual tenant authorization or deployment.
 
 ## Supported versions
 

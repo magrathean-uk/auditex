@@ -330,3 +330,23 @@ def test_the_readable_ledger_shows_the_sharepoint_admin_requests() -> None:
     assert f"| GET | {host} | /_api/SPO.Tenant | 1 | 200: 1 |" in text
     assert f"| sharepoint_admin_rest | GET https://{host}/_api/Web | not_the_pinned_read |" in text
     assert f"| sharepoint_admin_rest | GET https://{host}/_api/SPO.Tenant/sites |" in text
+
+
+def _data_handling(tmp_path: Path, mode: str) -> dict:
+    writer, kwargs = _prepare_bundle_for_finalize(tmp_path)
+    kwargs["bundle_metadata"]["mode"] = kwargs["run_metadata"]["mode"] = mode
+    kwargs["capability_rows"] = [
+        {"collector": name, "status": "supported_exact_scope", "required_permissions": ["Directory.Read.All"],
+         "missing_permissions": [], "observed_permissions": ["Directory.Read.All"]}
+        for name in ("sharepoint_admin", "power_platform")
+    ]
+    finalize_bundle_contract(**kwargs)
+    return json.loads((writer.run_dir / "data-handling.json").read_text(encoding="utf-8"))
+
+
+def test_write_capable_access_outside_graph_is_recorded_for_a_live_run_only(tmp_path: Path) -> None:
+    live = _data_handling(tmp_path / "live", "app")
+    assert live["scope_risk"] == "write_capable_scope_present"
+    assert live["write_capable_scopes"] == ["Management application (Power Platform)", "Sites.FullControl.All (SharePoint)"]
+    offline = _data_handling(tmp_path / "offline", "offline")
+    assert offline["scope_risk"] == "read_only_scopes" and offline["write_capable_scopes"] == []

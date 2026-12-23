@@ -153,7 +153,7 @@ Typical Microsoft Graph application permissions depend on selected collectors, b
 
 - `Directory.Read.All`
 - `User.Read.All`
-- `Group.Read.All`
+- `Group.Read.All`. Blast radius: group properties, members and owners and, by the permission's nature, the conversations of Microsoft 365 groups; Auditex never reads a conversation, and its read guard refuses the commands that would.
 - `RoleManagement.Read.Directory` (also reads the PIM assignment and eligibility schedules, which the administrator set needs)
 - `AccessReview.Read.All` and `EntitlementManagement.Read.All` (the rest of the `identity_governance` collector, which the `auto`, `global-reader` and `full` and `config-only` presets now include)
 - The PIM role policies of the directory roles (expiration, notification and approval rules, read for the `privileged_roles` evidence) need no scope beyond `RoleManagement.Read.Directory`, which covers them: an existing registration that grants it needs no change and is not asked to consent again. A new registration that wants least privilege for these policy reads may grant `RoleManagementPolicy.Read.Directory` for them (the `identity_governance` schedule reads still need `RoleManagement.Read.Directory`). Auditex does not require `RoleManagementPolicy.Read.Directory`: scope names are compared exactly, so a tenant that granted the existing set is never shown as blocked for want of it. PIM for Groups policies need `RoleManagementPolicy.Read.AzureADGroup` and are not read. Without either scope the policy reads are recorded as `blocked_permission` and named in `collection_gaps`, the `identity_governance` collector reads `partial`, and no `privileged_roles` evidence is written; its other reads are unaffected.

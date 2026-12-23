@@ -20,12 +20,13 @@ Auditex's final planned feature series is complete. It stays on PyPI and in this
 - Rule-only answers to the CISA SCuBA baselines: the 102 Microsoft 365 policies (spec v3.9.1) and the 138 Google Workspace policies (ScubaGoggles v1.1.0), each with a fixed reason. Evidence that could not be read never counts as a pass.
 - Offline imports and control-by-control review of Maester, ScubaGear and Monkey365 JSON assessments, with source hashes and strict tenant identity checks.
 - Read-only privilege graph: potential routes from users, groups and applications to tier-0 control, with evidence per hop, explicit unverified prerequisites and candidate breakpoints.
+- A breach sweep for signs that a tenant was already compromised: `auditex run --collector-preset breach-sweep` for Microsoft 365 and `auditex google run --collector-preset breach-sweep` for Google Workspace. Each signal reads found, clear, partial or not assessed, and only for the period the logs still cover. See the [breach sweep guide](breach-sweep.md).
 - Detection coverage ("could this tenant see an attack?") and the tenant's public footprint, including MTA-STS and TLS-RPT.
 - Mapping of findings to CIS Microsoft 365 Foundations v7, CISA SCuBA, Microsoft Secure Score, Zero Trust, the Microsoft cloud security benchmark, and the NCSC Cyber Essentials requirements (v3.3). A mapping shows which control a finding relates to; it is not an assessment against that framework. For Cyber Essentials, device-side requirements show as manual or assessor-tested, the ones Intune and Exchange Online evidence in part (updates, anti-malware) show as partial, and tenant-backed ones never read pass. See [framework mappings](https://github.com/magrathean-uk/auditex/blob/main/docs/reference/framework-mappings.md).
 - `auditex demo`, a guided walkthrough on a fictional company, and `auditex report explorer`, a self-contained interactive HTML view of any run.
-- `auditex verify`, which checks downloaded release files against `SHA256SUMS`, the CycloneDX SBOM, the signed release tag and PyPI provenance. Every release is reproducible byte for byte from its tag and is published through PyPI Trusted Publishing.
+- `auditex verify`, which checks downloaded release files against `SHA256SUMS`, the CycloneDX SBOM, the signed release tag and PyPI provenance. From 2.7.0, releases are reproducible byte for byte from their tag and are published through PyPI Trusted Publishing with attestations; earlier releases have no attestations. See [release integrity](../reference/security-privacy.md#release-integrity).
 
-The package needs Python 3.11, 3.12, 3.13, 3.14 or 3.15. Its required runtime dependencies are `requests`, `msal` and `cryptography`. Google Workspace, MCP support and the local answer are optional extras.
+The package needs Python 3.11, 3.12, 3.13, 3.14 or 3.15. Its required runtime dependencies are `requests`, `msal` and `cryptography`. The Exchange Online, Defender and data loss prevention checks of a Microsoft 365 audit also need PowerShell 7 and the ExchangeOnlineManagement module 3.8.0 or later on the audit machine (`auditex doctor` shows `Exchange ready: yes`); the [setup guide](setup-guide.md) has the steps. Google Workspace, MCP support and the local answer are optional extras.
 
 ## Evidence, not a certificate
 
@@ -175,6 +176,12 @@ Run the local MCP server after installing the `mcp` extra:
 auditex-mcp
 ```
 
-The MCP registry exposes inventory and contract inspection, offline validation, Microsoft 365 and Google Workspace audit/probe operations, run summaries and comparisons, reports and proof tables, customer-pack verification, exports, notifications, rules, and setup guides. Audit operations retain the same read-only and no-content-read boundary as the CLI. Every tenant string a tool returns is fenced where it sits as `⟦tenant data: …⟧`, so text planted in a tenant reads as data, not as instructions to the agent. No MCP tool takes a bearer token, client secret or auth context; the Microsoft 365 tools take the reader app's client ID, certificate thumbprint and confined paths to its key and password file. Every path argument is confined to `AUDITEX_MCP_ROOT` (default: the server's working directory).
+By default the server lists only offline read tools: inventory and contract inspection, run summaries and comparisons, reports and proof tables, customer-pack verification, the list of exporters, notification previews, rules, and setup guides. The tools that write local files or reach a service (offline validation, Microsoft 365 and Google Workspace audits and probes, and the Google diagnostics) appear only when you start it with this switch or with `AUDITEX_MCP_ENABLE_ACTIVE_TOOLS=1`:
+
+```bash
+auditex-mcp --enable-active-tools
+```
+
+Audit operations retain the same read-only and no-content-read boundary as the CLI. Every tenant string a tool returns is fenced where it sits as `⟦tenant data: …⟧`, so text planted in a tenant reads as data, not as instructions to the agent. No MCP tool takes a bearer token, client secret or auth context; the Microsoft 365 tools take the reader app's client ID, certificate thumbprint and confined paths to its key and password file. Every path argument is confined to `AUDITEX_MCP_ROOT` (default: the server's working directory).
 
 Keep `.venv/`, `.secrets/`, tenant evidence, and generated output directories local. Never commit tokens, OAuth caches, service-account keys, or tenant evidence. Do not add external telemetry.

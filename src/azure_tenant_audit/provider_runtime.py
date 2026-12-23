@@ -23,11 +23,9 @@ def _optional_fixture_provenance(bundle_metadata: dict[str, Any]) -> dict[str, A
     return dict(fixture_provenance) if isinstance(fixture_provenance, dict) else None
 
 
-def _attack_graph_for(
-    normalized_snapshot: dict[str, dict[str, Any]] | None, *, now: datetime | None = None
-) -> dict[str, Any] | None:
+def _attack_graph_for(plan: ProviderFinalizePlan) -> dict[str, Any] | None:
     """Privilege-escalation graph analysis, or None when the run has no directory data."""
-    analysis = analyze_attack_graph(normalized_snapshot or {}, now=now)
+    analysis = plan.attack_graph or analyze_attack_graph(plan.normalized_snapshot or {}, now=plan.as_of)
     if not analysis["summary"].get("node_count"):
         return None
     return analysis
@@ -63,6 +61,8 @@ class ProviderFinalizePlan:
     run_metadata: dict[str, Any] = field(default_factory=dict)
     # An offline run's --as-of: the instant the attack graph judges credential expiry at. Live runs leave it None.
     as_of: datetime | None = None
+    # The analysis the findings were built from, so that the report judges the same graph at the same instant.
+    attack_graph: dict[str, Any] | None = None
     # The run's resolved DNS-over-HTTPS endpoint, so data-handling.json names the resolver dns_posture really queried.
     doh_endpoint: str | None = None
 
@@ -79,7 +79,7 @@ def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[st
         evidence_paths=plan.evidence_paths,
         blocker_count=len(plan.blockers),
         privacy=plan.privacy,
-        attack_graph=_attack_graph_for(plan.normalized_snapshot, now=plan.as_of),
+        attack_graph=_attack_graph_for(plan),
         normalized_snapshot=plan.normalized_snapshot,
         coverage_ledger=plan.coverage_ledger,
         breach_window=window_days,

@@ -6,7 +6,6 @@ from azure_tenant_audit.adapters.read_guard import (
     CONTENT_CMDLET_DENY,
     CommandRefused,
     check_command,
-    classify_command,
     words_are_read,
 )
 
@@ -118,7 +117,6 @@ def test_content_cmdlets_are_refused_everywhere(adapter, cmdlet, variant):
     ):
         with pytest.raises(CommandRefused):
             check_command(adapter, script)
-        assert not classify_command(adapter, script).read_only
     assert not words_are_read(adapter, [word])
     assert not words_are_read(adapter, ["Get-Module", word])
 
@@ -126,7 +124,6 @@ def test_content_cmdlets_are_refused_everywhere(adapter, cmdlet, variant):
 @pytest.mark.parametrize("command", _shipped_powershell_commands() + list(METADATA))
 def test_shipped_and_metadata_commands_remain_allowed(command):
     assert check_command("powershell_graph", command)
-    assert classify_command("powershell_graph", command).read_only
 
 
 @pytest.mark.parametrize("cmdlet", METADATA)

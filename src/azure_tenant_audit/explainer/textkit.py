@@ -302,25 +302,6 @@ def shared_exceptions():
     return {FAULT["reason_code"]: FAULT, NOT_IMPLEMENTED["reason_code"]: NOT_IMPLEMENTED}
 
 
-def resolved_units(baselines, policy_id):
-    """Own units followed by the pinned XREF range, including nested children."""
-    from copy import deepcopy
-    rows = list(baselines["policies"].get(policy_id, {}).get("instructions", []))
-    for xref in baselines["xrefs"]:
-        if xref["policy_id"] != policy_id:
-            continue
-        enabled = xref["labels"] is None
-        for unit in baselines["policies"][xref["target"]]["instructions"]:
-            if xref["labels"] is not None and unit["level"] == 0:
-                enabled = unit["kind"] == "num" and unit["label"] in xref["labels"]
-            if enabled:
-                rows.append(unit)
-    # Same whole-trailing-unit cap as the reader; never slice customer prose.
-    while rows and len(canonical([u["text"] for u in rows])) > 6000:
-        rows.pop()
-    return deepcopy(rows)
-
-
 def collection_lines(entry, cited):
     """Expand only the fixed section-name slot; never evidence-derived values."""
     from string import Formatter

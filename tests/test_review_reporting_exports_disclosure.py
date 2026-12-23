@@ -406,12 +406,6 @@ def test_r126_known_section_names_still_work(tmp_path: Path) -> None:
     assert "normalized" not in preview["sections"]
 
 
-def test_r126_section_registry_lists_every_report_section_in_order() -> None:
-    from auditex.reporting import _SECTION_ORDER, load_section_registry
-
-    assert [row["id"] for row in load_section_registry()] == list(_SECTION_ORDER)
-
-
 # R129 ---------------------------------------------------------------------------------------------------------------
 
 _GAP_ACTION = {"id": "coverage_gap:mail", "title": "Resolve mail coverage gap", "severity": "medium", "status": "open"}

@@ -6,19 +6,6 @@ from typing import Any
 
 from .collection_gaps import section_was_cut
 
-BLOCKER_KINDS = (
-    "none",
-    "auth_scope",
-    "admin_role",
-    "license",
-    "service_absent",
-    "local_tool",
-    "tenant_policy",
-    "runtime",
-    "unverified",
-)
-
-
 _TRUSTED_STATUSES = {
     "supported",
     "supported_exact_scope",

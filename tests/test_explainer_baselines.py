@@ -196,14 +196,14 @@ def test_nested_children_counting_note_and_uncovered_pp_pointer(index):
 
 def test_no_default_cap_hit_and_all_policies_preserved(index):
     assert len(index["xrefs"]) == 16
-    assert all(bl.cap_report(index, pid) is None for pid in POLICIES)
+    # The default cap changes no pinned policy.
+    assert all(bl.instructions(index, pid) == bl.instructions(index, pid, cap=10**9) for pid in POLICIES)
     assert max(len(bl.canon([u["text"] for u in bl.instructions(index, pid)])) for pid in POLICIES) <= 6000
     # Missing public text (including the rule-only PP 2.3 id) never gains prose.
     for pid in ["MS.POWERPLATFORM.2.3v1", "MS.UNKNOWN.1.1v1"]:
         assert bl.requirement(index, pid) == ""
         assert bl.criticality(index, pid) is None
         assert bl.instructions(index, pid) == []
-        assert bl.cap_report(index, pid) is None
 
 
 def _synthetic():
@@ -227,10 +227,7 @@ def test_cap_exact_json_character_boundary_and_whole_trailing_units():
     full = bl.instructions(index, "p")
     full_size = len(bl.canon([u["text"] for u in full]))
     assert bl.instructions(index, "p", cap=full_size) == full
-    assert bl.cap_report(index, "p", cap=full_size) is None
-    report = bl.cap_report(index, "p", cap=size)
-    assert {k: v for k, v in report.items() if k != "rule"} == {
-        "lines_total": 3, "lines_kept": 1, "own_lines": 2, "chars_full": full_size, "chars_kept": size}
+    assert bl.instructions(index, "p", cap=full_size - 1) == full[:2]
     assert bl.instructions(index, "p", cap=2) == []
     full[0]["source"]["file"] = "changed"
     assert index == before
@@ -240,7 +237,6 @@ def test_cap_does_not_skip_an_oversized_unit_to_keep_a_later_short_unit():
     index = _synthetic()
     index["policies"]["p"]["instructions"][0]["text"] = "x" * 40
     assert bl.instructions(index, "p", cap=20) == []
-    assert bl.cap_report(index, "p", cap=20)["chars_kept"] == 2
 
 
 def test_missing_target_label_is_rejected(index):

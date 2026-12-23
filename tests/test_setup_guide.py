@@ -367,7 +367,7 @@ def test_reader_app_guide_check_command_parses_with_the_certificate():
     words = _reader_app_guide_check_command()
     assert words[:2] == ["auditex", "run"]
     args = tenant_cli.build_parser().parse_args(words[2:])
-    assert args.certificate_path == "auditex-reader.key.pem"
+    assert args.certificate_path == "~/audit-keys/auditex-reader.key.pem"
     assert args.certificate_thumbprint == "0123456789ABCDEF0123456789ABCDEF01234567"
     assert args.client_id == "00000000-0000-0000-0000-000000000001"
     from azure_tenant_audit.config import CollectorConfig

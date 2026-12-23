@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from azure_tenant_audit import exchange_protection as xp
-from azure_tenant_audit.adapters.read_guard import check_command, classify_command
+from azure_tenant_audit.adapters.read_guard import CommandRefused, check_command
 from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
 from azure_tenant_audit.collectors.exchange_policy import ExchangePolicyCollector
 from azure_tenant_audit.findings import build_findings
@@ -60,8 +62,6 @@ def _dns(domain: str, selectors: list[str], *, managed: bool = False) -> dict[st
 def test_the_three_commands_are_read_only_get_cmdlets_that_pass_the_shared_guard() -> None:
     commands = dict(ExchangePolicyCollector.command_collectors)
     for name in ("malwareFilterPolicy", "transportConfig", "casMailboxSmtpAuth", "dkimSigningConfig"):
-        classification = classify_command("powershell_graph", commands[name])
-        assert classification.read_only, (name, classification.reason)
         assert check_command("powershell_graph", commands[name])[0].startswith("Get-")
     assert commands["malwareFilterPolicy"].startswith("Get-MalwareFilterPolicy |")
     assert commands["transportConfig"].startswith("Get-TransportConfig |")
@@ -69,8 +69,10 @@ def test_the_three_commands_are_read_only_get_cmdlets_that_pass_the_shared_guard
     assert commands["casMailboxSmtpAuth"].startswith("Get-CASMailbox ") and commands["casMailboxSmtpAuth"].endswith("Measure-Object | Select-Object Count")
     assert commands["dkimSigningConfig"] == ",@(Get-DkimSigningConfig | Select-Object Domain,Enabled,Status)"
     # A write cmdlet the remediation text names is refused by the same guard.
-    assert not classify_command("powershell_graph", "Set-TransportConfig -SmtpClientAuthenticationDisabled $true").read_only
-    assert not classify_command("powershell_graph", "Get-DkimSigningConfig | Set-DkimSigningConfig -Enabled $true").read_only
+    for write in ("Set-TransportConfig -SmtpClientAuthenticationDisabled $true",
+                  "Get-DkimSigningConfig | Set-DkimSigningConfig -Enabled $true"):
+        with pytest.raises(CommandRefused):
+            check_command("powershell_graph", write)
 
 
 def test_every_declared_command_is_in_the_collector_definitions_and_the_permission_notes() -> None:

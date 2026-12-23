@@ -27,10 +27,8 @@ not walked: a malformed target entry only makes that policy's coverage unusable,
 usable. Every other key, including case or separator variants of that name and the same name below the top level, is
 walked like any other field.
 
-``scan_admitted`` is the scan/count/chunk part alone, for any operation envelope the boundary reduces.
-
-Pure and data-free: both functions return only fixed constants, never mutate, retain, log or echo their input, never
-call into a non-JSON object, and never raise. Walks are iterative and linear, bounded by ``MAX_DEPTH`` container levels
+Pure and data-free: the function returns only fixed constants, never mutates, retains, logs or echoes its input, never
+calls into a non-JSON object, and never raises. Walks are iterative and linear, bounded by ``MAX_DEPTH`` container levels
 and ``MAX_NODES`` walked values; past either bound the response is refused. Nothing from ``auditex`` or from the
 boundary helper is imported, so the helper can import this module without a cycle.
 """
@@ -314,32 +312,4 @@ def subtree_healthy(value: object) -> bool:
                 return False
         return True
     except Exception:  # noqa: BLE001 - generic admission never exposes input text or invokes an unsupported value
-        return False
-
-
-def scan_admitted(envelope: object) -> bool:
-    """Whether an operation envelope's scan/count/chunk metadata is supported inline.
-
-    False for a non-mapping, any ``chunk_files`` or ``chunk_count`` (never an inline fallback), a present
-    ``sample_truncated`` that is not exactly ``False``, an ``item_count`` or ``sample_truncated`` without an inline
-    ``value`` list, or an ``item_count`` that is not an exact ``int`` equal to that list's length. Health markers and
-    other keys are not judged here.
-    """
-    try:
-        if type(envelope) is not dict or any(type(key) is not str for key in envelope):
-            return False
-        if any(key in envelope for key in _CHUNK_KEYS):
-            return False
-        if "sample_truncated" in envelope and envelope["sample_truncated"] is not False:
-            return False
-        if "item_count" not in envelope and "sample_truncated" not in envelope:
-            return True
-        rows = envelope.get("value")
-        if type(rows) is not list:
-            return False  # a scan or count key with no inline rows, as the projection refuses
-        if "item_count" in envelope:
-            count = envelope["item_count"]
-            return type(count) is int and count == len(rows)
-        return True
-    except Exception:  # noqa: BLE001 - unexpected input refuses without text
         return False

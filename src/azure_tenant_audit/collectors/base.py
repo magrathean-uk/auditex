@@ -191,10 +191,6 @@ def context_limit(context: Mapping[str, Any], *, default: int | None = None) -> 
     return normalize_collection_limit(context.get("top"), default=None)
 
 
-def apply_collection_limit(rows: list[dict[str, Any]], limit: int | None) -> list[dict[str, Any]]:
-    return list(rows) if limit is None else rows[:limit]
-
-
 def limit_rows(rows: list[Any], limit: int | None) -> tuple[list[Any], bool]:
     """Rows cut to ``limit`` and whether any were cut."""
     if limit is None or len(rows) <= limit:
@@ -582,12 +578,3 @@ class Collector:
 
     def run(self, context: CollectorRunContext | dict[str, Any]) -> CollectorResult:
         raise NotImplementedError
-
-    @staticmethod
-    def _safe_count(payload: dict[str, Any]) -> int:
-        value = payload.get("value")
-        if isinstance(value, list):
-            return len(value)
-        if isinstance(payload, dict):
-            return len(payload)
-        return 0

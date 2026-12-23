@@ -102,6 +102,23 @@ def fixture_provenance_for_bundle(provenance: Any) -> Any:
     return {**provenance, "bootstrap_seed": seed}
 
 
+def merged_fixture_provenance(
+    sample_fixture_provenance: dict[str, Any] | None,
+    fixture_provenance_override: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """The sample's own provenance with an explicit override laid over it, as a bundle may record it."""
+    merged: dict[str, Any] = {}
+    if isinstance(sample_fixture_provenance, dict):
+        merged.update(sample_fixture_provenance)
+    if isinstance(fixture_provenance_override, dict):
+        for key, value in fixture_provenance_override.items():
+            if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                merged[key] = {**merged[key], **value}
+            else:
+                merged[key] = value
+    return fixture_provenance_for_bundle(merged) or None
+
+
 @lru_cache(maxsize=1)
 def _collector_sections() -> dict[str, tuple[str, ...]]:
     """``collector -> sections its live run records``, from the shipped collector definitions."""

@@ -93,12 +93,6 @@ def address_key(value: Any) -> str:
     return f"{local}@{host}" if sep and local and host else ""
 
 
-def security_address(value: Any, domains: set[str], vendor: str) -> bool:
-    address = address_key(value)
-    local, _, host = address.partition("@")
-    return address == vendor or (local in {"security", "helpdesk", "it"} and host in domains)
-
-
 @dataclass(frozen=True)
 class Hit:
     signal: str

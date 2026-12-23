@@ -408,8 +408,6 @@ UPDATE_RING_FIELDS = (
     "driversExcluded",
     "userPauseAccess",
 )
-QUALITY_PROFILE_FIELDS = ("id", "displayName", "lastModifiedDateTime", "expeditedUpdateSettings", "releaseDateDisplayName")
-FEATURE_PROFILE_FIELDS = ("id", "displayName", "lastModifiedDateTime", "featureUpdateVersion", "rolloutSettings", "endOfSupportDate")
 
 
 RING_NOTIFIES_ONLY = "update_ring_only_notifies"

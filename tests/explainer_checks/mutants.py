@@ -313,10 +313,6 @@ def _(p, c, r, env):
 
 
 # ------------------------------------------------------------------------------------------------ e: remediation
-def _first_step(o):
-    return o["remediation_steps"][0] if o["remediation_steps"] else None
-
-
 @mutant("e01_not_met_invented_extra_step", "e", ["e"])
 def _(p, c, r, env):
     o = base(p)

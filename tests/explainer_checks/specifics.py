@@ -44,7 +44,6 @@ NUMWORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "e
             "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
             "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "thousand": 1000, "million": 10 ** 6, "billion": 10 ** 9, "dozen": 12}
 NUMWORD_RX = re.compile(r"\b(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)-(?:one|two|three|four|five|six|seven|eight|nine)|{})\b".format("|".join(NUMWORDS)), re.I)
-IDENT_CLASSES = ("url", "email", "guid", "ipv4", "domain", "policy_id", "hex")
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,13 +112,6 @@ def _extract(text):
         specs.append(Spec("number", m.group(0), numword_value(m.group(0)), m.start(), m.end()))
     specs.sort(key=lambda s: s.start)
     return tuple(specs)
-
-
-def keys_by_class(text):
-    d = {}
-    for s in extract(text):
-        d.setdefault(s.cls, set()).add(s.key)
-    return d
 
 
 def identifiers(text):

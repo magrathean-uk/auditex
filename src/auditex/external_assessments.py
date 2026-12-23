@@ -395,6 +395,15 @@ def import_assessment(source: str, input_path: str | Path, tenant_id: str | None
         raise ValueError(f"unsupported assessment source: {source}")
     path = Path(input_path)
     from azure_tenant_audit.guarded_io import read_guarded_bytes
+    from azure_tenant_audit.resources import (
+        is_shipped_resource,
+        path_exists,
+        resolve_resource_path,
+    )
+
+    if not path_exists(path) and is_shipped_resource(path):
+        # A shipped example named by its repository path, as --sample takes it; a file at the given path comes first.
+        path = resolve_resource_path(path)
     raw = read_guarded_bytes(path, field="input", max_bytes=64 * 1024 * 1024)
     if len(raw) > 64 * 1024 * 1024:
         raise ValueError("external assessment exceeds 64 MiB")

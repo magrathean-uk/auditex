@@ -8,7 +8,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import BinaryIO
 
 from .guarded_io import (
     GuardContext,  # noqa: F401 - re-exported for callers of this module
@@ -16,7 +15,6 @@ from .guarded_io import (
     current_context,  # noqa: F401 - re-exported for callers of this module
     guard_session,
     open_guarded_file,  # noqa: F401 - re-exported for callers of this module
-    open_private_output,
 )
 
 MAX_RUN_FILE_BYTES = 32 * 1024 * 1024
@@ -163,20 +161,3 @@ def hash_run_file(run_dir: str | Path, relative: str | Path, *, max_bytes: int |
             digest.update(chunk)
             size += len(chunk)
     return digest.hexdigest(), size
-
-
-def copy_run_file(run_dir: str | Path, relative: str | Path, destination: str | Path | BinaryIO, *,
-                  max_bytes: int | None | object = _DEFAULT_LIMIT) -> None:
-    """Copy a guarded descriptor in chunks, opening a destination only after the source."""
-    limit = _effective_limit(relative, max_bytes)
-    with open_run_file(run_dir, relative, max_bytes=limit) as descriptor:
-        if isinstance(destination, (str, Path)):
-            with guard_session() as context, open_private_output(
-                destination, field="output", context=context, exclusive=True
-            ) as output_fd:
-                with os.fdopen(os.dup(output_fd), "wb") as output:
-                    for chunk in _chunks(descriptor, limit):
-                        output.write(chunk)
-        else:
-            for chunk in _chunks(descriptor, limit):
-                destination.write(chunk)

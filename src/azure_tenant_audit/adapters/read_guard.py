@@ -208,7 +208,6 @@ POWERSHELL_READ_METHODS = frozenset(
     {"tostring", "tolower", "toupper", "trim", "contains", "startswith", "endswith"}
 )
 
-ADAPTER_KINDS = ("m365_cli", "powershell_graph", "m365dsc")
 REFUSED_ERROR_CLASS = "command_refused"
 
 
@@ -257,20 +256,6 @@ class VettedCommand(str):
         item.source_adapter = source_adapter
         item.command_words = tuple(command_words)
         return item
-
-
-@dataclass(frozen=True)
-class CommandClass:
-    """What the guard made of one command string."""
-
-    adapter: str
-    read_only: bool
-    words: tuple[str, ...]
-    reason: str | None = None
-
-    @property
-    def family(self) -> str:
-        return " ".join(self.words)
 
 
 @dataclass(frozen=True)
@@ -695,15 +680,6 @@ def words_are_read(adapter: str, words: list[str] | tuple[str, ...]) -> bool:
         extra = DSC_READ_COMMANDS if adapter == "m365dsc" else frozenset()
         return all(_allowed_word(str(word), extra) for word in words)
     return False
-
-
-def classify_command(adapter: str, command: str | list[str]) -> CommandClass:
-    """Classify a logged command with the same rules the adapters enforce."""
-    try:
-        words = check_command(adapter, command)
-    except CommandRefused as exc:
-        return CommandClass(adapter=adapter, read_only=False, words=(), reason=exc.reason)
-    return CommandClass(adapter=adapter, read_only=True, words=words)
 
 
 def refusal_response(command: str, exc: CommandRefused) -> dict[str, str]:

@@ -14,6 +14,7 @@ from typing import Any
 
 from . import run as run_core
 from .ai_context import build_privacy_block
+from .attack_graph import analyze_attack_graph
 from .auth_runtime import (
     build_auth_context_payload as _build_auth_context_payload,
 )
@@ -79,6 +80,7 @@ from .normalize import (
 from .offline_replay import (
     absent_section_rows,
     fixture_provenance_for_bundle,
+    merged_fixture_provenance,
     planned_sections,
     replay_collector_status,
     replay_coverage_rows,
@@ -124,22 +126,6 @@ def _contract_exit_code(finalized: Any, exit_code: int) -> int:
     codes = sorted({str(item.get("code")) for item in issues or [] if isinstance(item, dict)})
     LOG.error("The run bundle failed its contract validation (%s); see validation.json.", ", ".join(codes) or "unknown")
     return 1
-
-
-def _merged_fixture_provenance(
-    sample_fixture_provenance: dict[str, Any] | None,
-    fixture_provenance_override: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    merged: dict[str, Any] = {}
-    if isinstance(sample_fixture_provenance, dict):
-        merged.update(sample_fixture_provenance)
-    if isinstance(fixture_provenance_override, dict):
-        for key, value in fixture_provenance_override.items():
-            if isinstance(value, dict) and isinstance(merged.get(key), dict):
-                merged[key] = {**merged[key], **value}
-            else:
-                merged[key] = value
-    return fixture_provenance_for_bundle(merged) or None
 
 
 def _offline_item_count(payload: Any) -> int:
@@ -464,7 +450,7 @@ def run_offline(
     sample = sanitise_sample(sample, sensitive_users, sensitive_binding)
     # Provenance is persisted separately in the manifest and report pack. Derive it only from the sanitised
     # sample, and give an explicit override the same boundary before it can bypass the replay-copy boundary.
-    fixture_provenance = strip_targets(_merged_fixture_provenance(
+    fixture_provenance = strip_targets(merged_fixture_provenance(
         sample.get("_fixture_provenance") if isinstance(sample.get("_fixture_provenance"), dict) else None,
         fixture_provenance_override,
     ))
@@ -576,12 +562,14 @@ def run_offline(
         result_rows=result_rows,
         diagnostics=diagnostics,
     )
+    attack_graph = analyze_attack_graph(normalized_snapshot, now=as_of)
     findings = build_findings(
         diagnostics,
         normalized_snapshot=normalized_snapshot,
         stale_sync_days=stale_sync_days,
         breach_window_days=breach_window_days,
         now=as_of,
+        attack_graph=attack_graph,
     )
     writer.write_normalized("capability_matrix", {"kind": "capability_matrix", "records": capability_rows})
     writer.write_normalized("coverage_ledger", {"kind": "coverage_ledger", "records": coverage_ledger})
@@ -647,6 +635,7 @@ def run_offline(
                 "as_of": as_of.astimezone(UTC).isoformat().replace("+00:00", "Z") if as_of is not None else None,
             },
             as_of=as_of,
+            attack_graph=attack_graph,
         ),
     )
     LOG.info("Offline sample written to %s", writer.run_dir)
@@ -1346,11 +1335,13 @@ def run_live(
     )
     # Waivers are the last step build_findings would take; applying the rows read at the start of
     # the run keeps the file from being read a second time after the tenant calls.
+    attack_graph = analyze_attack_graph(normalized_snapshot)
     findings = build_findings(
         diagnostics,
         normalized_snapshot=normalized_snapshot,
         stale_sync_days=getattr(args, "stale_sync_days", None),
         breach_window_days=getattr(args, "breach_window_days", None),
+        attack_graph=attack_graph,
     )
     if waiver_rows:
         findings = apply_waivers(findings, waiver_rows)
@@ -1420,6 +1411,7 @@ def run_live(
             privacy=privacy,
             trust_selected_collectors=selected_before_preflight,
             doh_endpoint=doh_endpoint,
+            attack_graph=attack_graph,
             bundle_metadata={
                 "collector_preset": args.collector_preset,
                 "waiver_path": args.waiver_file,

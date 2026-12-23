@@ -803,7 +803,8 @@ def minimise_user_text(value: Any) -> Any:
 
     Keyed on the shape of the data, so it covers a payload whatever collector or replay fixture
     produced it: a ``vacation`` object or any object with ``enableAutoReply``; an object with
-    ``sendAsEmail`` (a Gmail send-as entry); any object with an automatic-reply message field.
+    ``sendAsEmail`` (a Gmail send-as entry); any object with an automatic-reply message field. A directory-audit
+    event loses the old and new values no rule reads.
     """
     if isinstance(value, list):
         return [minimise_user_text(item) for item in value]
@@ -813,6 +814,11 @@ def minimise_user_text(value: Any) -> Any:
         return minimise_ca_audit_row(value)
     if (activity := application_audit_activity(value.get("activityDisplayName"))) is not None:
         return minimise_application_audit_row(value, activity)
+    if "activityDisplayName" in value and ("targetResources" in value or "initiatedBy" in value):
+        # Imported here because ``breach.mail`` imports this module.
+        from .breach import minimise_directory_audit_row
+
+        return minimise_directory_audit_row(value)
     result = {key: minimise_user_text(item) for key, item in value.items()}
     if "enableAutoReply" in result:
         result = strip_text_fields(result, VACATION_TEXT_FIELDS, keep_presence=False)

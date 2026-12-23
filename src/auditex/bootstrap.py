@@ -155,7 +155,6 @@ def _toolchain_runtime() -> ToolchainRuntime:
     return ToolchainRuntime(
         ToolchainRuntimeAdapters(
             which=shutil.which,
-            run_json_command=_run_json_command,
             detect_package_manager=detect_package_manager,
         ),
         repo_root=REPO_ROOT,
@@ -163,52 +162,6 @@ def _toolchain_runtime() -> ToolchainRuntime:
         select_python_script=SELECT_PYTHON_SCRIPT,
         venv_dir=DEFAULT_VENV_DIR,
     )
-
-
-# A local readiness command (version check, select-python.sh) that runs longer than this is reported as blocked,
-# so auditex doctor always returns.
-COMMAND_TIMEOUT_SECONDS = 60
-
-
-def _run_json_command(command: list[str]) -> dict[str, Any]:
-    try:
-        completed = subprocess.run(
-            command,
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=COMMAND_TIMEOUT_SECONDS,
-        )
-    except FileNotFoundError:
-        return {
-            "status": "blocked",
-            "command": command,
-            "error": "command_not_found",
-        }
-    except OSError:
-        return {
-            "status": "blocked",
-            "command": command,
-            "error": "command_not_started",
-        }
-    except subprocess.TimeoutExpired:
-        return {
-            "status": "blocked",
-            "command": command,
-            "error": "command_timeout",
-        }
-
-    return {
-        "status": "supported" if completed.returncode == 0 else "blocked",
-        "command": command,
-        "returncode": completed.returncode,
-        "stdout": completed.stdout,
-        "stderr": completed.stderr,
-    }
-
-
-def _command_version(command: list[str], *, parser: Callable[[str], str | None] | None = None) -> tuple[str | None, str | None]:
-    return _toolchain_runtime().command_version(command, parser=parser)
 
 
 def _tool_status(
