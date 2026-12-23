@@ -14,6 +14,7 @@ from .breach import (
     BREACH_AUDIT_VALUE_LIMIT,
     BREACH_AUDIT_VALUE_PROPERTIES,
     CROSS_TENANT_PARTNER_ADD,
+    minimise_directory_audit_row,
     sanitise_audit_row,
     sanitise_audit_section,
 )
@@ -1073,7 +1074,7 @@ def _normalize_mfa_registration(user_registration_rows: list[dict[str, Any]]) ->
 
 def _extract_conditional_access_reference(
     *,
-    references: dict[str, list[str]],
+    references: set[str],
     target_type: str,
     source_id: str,
     resolved_target: dict[str, Any] | None,
@@ -1097,10 +1098,9 @@ def _extract_conditional_access_reference(
         target_name = None
         status = "unresolved"
     reference_key = f"{source_id}:{direction}:{target_type}:{target_id}:{relationship_type}"
-    if reference_key in references.get("edges", []):
+    if reference_key in references:
         return {}
-    references.setdefault("edges", [])
-    references["edges"].append(reference_key)
+    references.add(reference_key)
     return {
         "kind": "relationship",
         "source_type": "conditional_access_policy",
@@ -1227,9 +1227,10 @@ def _build_conditional_access_graph(
     break_glass_unverified: list[dict[str, Any]] = []
     break_glass_in_scope = 0
 
-    reference_tracker: dict[str, list[str]] = {}
+    reference_tracker: set[str] = set()
     graph_records: list[dict[str, Any]] = []
-    relationship_records: list[dict[str, Any]] = []
+    # Relationships by policy id, each distinct one once.
+    policy_relationships: dict[str, dict[tuple[tuple[str, Any], ...], dict[str, Any]]] = {}
     policy_findings: list[dict[str, Any]] = []
 
     for policy in policies:
@@ -1237,6 +1238,7 @@ def _build_conditional_access_graph(
         if not policy_id:
             continue
 
+        relationship_records: list[dict[str, Any]] = []
         policy_state = str(policy.get("state", "") or "")
         conditions = policy.get("conditions") if isinstance(policy.get("conditions"), dict) else {}
         grant = policy.get("grantControls") if isinstance(policy.get("grantControls"), dict) else {}
@@ -1345,7 +1347,7 @@ def _build_conditional_access_graph(
             direction = "include" if app_id in included_apps else "exclude"
             record, status = _resolve_reference("application", app_id, indices)
             if status != "resolved":
-                record = _build_index(service_principals).get(app_id) or _build_index(service_principals).get(app_id.lower())
+                record = indices["service_principal"].get(app_id) or indices["service_principal"].get(app_id.lower())
                 if record is not None:
                     status = "resolved"
                 else:
@@ -1431,11 +1433,8 @@ def _build_conditional_access_graph(
             )
 
         # Filter out accidental empty placeholder dictionaries from helper paths.
-        relationship_records = [item for item in relationship_records if item]
-        unique_relationship_records = list(
-            {tuple(sorted(record.items())): record for record in relationship_records}.values()
-        )
-        relationship_records = unique_relationship_records
+        relationships = policy_relationships.setdefault(policy_id, {})
+        relationships.update((tuple(sorted(record.items())), record) for record in relationship_records if record)
 
         targeting = policy_targeting(policy)
         requires_mfa: bool | None = "mfa" in built_in_controls
@@ -1539,11 +1538,7 @@ def _build_conditional_access_graph(
                 break_glass_unverified_groups=unverified_groups or None,
                 targeting=compact_targeting(targeting),
                 mfa_enforcement=mfa_enforcement,
-                relationships=[
-                    item
-                    for item in relationship_records
-                    if item.get("source_id") == policy_id
-                ],
+                relationships=list(relationships.values()),
             )
         )
 
@@ -1650,8 +1645,9 @@ def _build_conditional_access_graph(
                 )
             )
 
-    relationship_records = [_keyed_relationship(item) for item in relationship_records if item]
-    unique_relationship_records = list({tuple(sorted(item.items())): item for item in relationship_records}.values())
+    unique_relationship_records = [
+        _keyed_relationship(item) for relationships in policy_relationships.values() for item in relationships.values()
+    ]
 
     summary = {
         "policy_count": len(policies),
@@ -2426,7 +2422,11 @@ def build_normalized_snapshot(
             target_resources=item.get("targetResources") or [],
         )
         for audit in _values(collector_payloads.get("security", {}), "directoryAudits")
-        for item in [sanitise_audit_row(audit) if _has_audit_projection(audit.get("activityDisplayName")) else audit]
+        for item in [
+            sanitise_audit_row(audit)
+            if _has_audit_projection(audit.get("activityDisplayName"))
+            else minimise_directory_audit_row(audit)
+        ]
         if item and item.get("id")
     ]
     exchange_mailbox_records: list[dict[str, Any]] = []
@@ -3953,7 +3953,7 @@ def build_normalized_snapshot(
     }
     for section, records in records_by_section.items():
         if records:
-            normalized[section] = {"kind": section, "records": _ordered_value(records)}
+            normalized[section] = {"kind": section, "records": records}  # ordered with the whole result below
     if privileged_role_rows is not None:
         # The envelope says the read succeeded, so an empty list (no privileged role) is a known empty one.
         normalized[privileged_roles_artifact.SECTION] = {
