@@ -8,6 +8,7 @@ import re
 from copy import deepcopy
 
 from . import textkit as tk
+from .baselines import instructions
 
 LIMITS = {"explanation_words": 80, "explanation_sentences": 3, "max_steps": 6, "step_words": 30,
           "command_units": "whole approved executable pre block is one step; exempt from step_words only"}
@@ -82,7 +83,7 @@ def _chunk(units):
 
 
 def _baseline_steps(pid, baselines):
-    rows = tk.resolved_units(baselines, pid)
+    rows = instructions(baselines, pid)
     units, dropped, orientation = _units(rows, False)
     full = _chunk(units)
     if len(full) > 6:
@@ -166,7 +167,7 @@ def generate_template(catalogue, baselines, collection):
             raise ValueError("template and builder policy read sets disagree")
         public = baselines["policies"].get(pid, {})
         bs = _baseline_steps(pid, baselines)
-        rows = tk.resolved_units(baselines, pid)
+        rows = instructions(baselines, pid)
         xref = next((x for x in baselines["xrefs"] if x["policy_id"] == pid), None)
         result["policies"][pid] = {
             "requirement": public.get("requirement", ""), "criticality": public.get("criticality"),

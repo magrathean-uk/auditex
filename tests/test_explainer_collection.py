@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 from explainer_checks.review_overlay import review_catalogue
 
-from azure_tenant_audit.explainer import collection
+from azure_tenant_audit.explainer import build_view, collection
+from azure_tenant_audit.explainer.textkit import collection_lines
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/explainer/collection"
@@ -21,6 +22,7 @@ RAW = json.loads(RESOURCE.read_text(encoding="utf-8"))
 # Review lane rules-followup adds its documented SS 7.x Built-In deviation (explainer_checks/review_overlay.py).
 CATALOGUE = review_catalogue(
     json.loads(gzip.decompress((ROOT / "tests/fixtures/explainer/renderer/catalogue-v391-fixture.json.gz").read_bytes())))
+BASELINES = json.loads((ROOT / "configs/explainer-baselines.json").read_text(encoding="utf-8"))
 RECONCILIATION = json.loads(gzip.decompress((FIXTURES / "reconciliation.json.gz").read_bytes()))
 MANUAL_POLICY = "MS.SECURITYSUITE.5.2v1"
 MANUAL_CELL = f"{MANUAL_POLICY}/manual_check"
@@ -48,6 +50,15 @@ def load(data):
 @pytest.fixture(scope="module")
 def data():
     return load(RAW)
+
+
+def steps_shown(data, policy_id, cell, cites):
+    """The collection steps an explanation of this cell shows."""
+    verdict = next((e["verdict"] for e in data["cells"] if e["id"] == f"{policy_id}/{cell}"), "not_assessed")
+    record = {"policy_id": policy_id, "cell": cell, "verdict": verdict, "reason_code": "synthetic",
+              "reason_text": "Synthetic.", "cited_sections": cites}
+    order = data["policy_sections"].get(policy_id, [])
+    return build_view(record, {}, order, baselines=BASELINES, collection=data)["approved_remediation"]
 
 
 def canonical_sha(value):
@@ -124,12 +135,12 @@ def test_manual_wording_has_no_collection_key_or_section(data):
     entry = next(entry for entry in data["cells"] if entry["id"] == MANUAL_CELL)
     assert "collect" not in entry
     assert data["policy_sections"][MANUAL_POLICY] == []
-    assert collection.collection_steps(data, MANUAL_POLICY, "manual_check", []) == [
+    assert steps_shown(data, MANUAL_POLICY, "manual_check", []) == [
         "Confirm that audit logs are searchable for at least three months.",
         "Confirm that audit logs are retrievable for at least twelve months.",
     ]
-    with pytest.raises(ValueError, match="cannot cite collection sections"):
-        collection.collection_steps(data, MANUAL_POLICY, "manual_check", ["admin_audit_log_config"])
+    with pytest.raises(ValueError, match="invalid citations"):
+        steps_shown(data, MANUAL_POLICY, "manual_check", ["admin_audit_log_config"])
 
 
 @pytest.mark.parametrize("problem", ["missing_collect", "empty_collect", "null_collect", "string_collect",
@@ -156,11 +167,11 @@ def test_non_manual_entry_requires_collection_key_and_sections(problem):
 @pytest.mark.parametrize("case", CITATIONS, ids=lambda c: f"{c['policy_id']}/{c['cell']}:{c['cited_sections']}")
 def test_all_vector_citation_cases(data, case):
     p, cell, cites = case["policy_id"], case["cell"], case["cited_sections"]
-    steps = collection.collection_steps(data, p, cell, cites)
     entry = next(e for e in data["cells"] if e["id"] == f"{p}/{cell}")
     if CATALOGUE[p]["cells"][cell]["verdict"] != "not_assessed":
-        assert steps == []
+        assert collection_lines(entry, cites or []) == []
         return
+    steps = steps_shown(data, p, cell, cites)
     names = CATALOGUE[p]["sections"] if cites is None else cites
     assert steps == [entry["text"].replace("{sections}", ", ".join(names)),
                      entry["rerun_text"].replace("{sections}", ", ".join(names))]
@@ -178,9 +189,9 @@ def test_none_uses_full_policy_sections_and_preserves_supplied_order(data):
     p, cell = "MS.SECURITYSUITE.7.1v1", "preset_rule_unusable"
     cites = ["protection_policy_rules", "atp_policy_rules"]
     before_data, before_cites = copy.deepcopy(data), list(cites)
-    assert "protection_policy_rules, atp_policy_rules" in collection.collection_steps(data, p, cell, cites)[0]
+    assert "protection_policy_rules, atp_policy_rules" in steps_shown(data, p, cell, cites)[0]
     full = ", ".join(data["policy_sections"][p])
-    assert full in collection.collection_steps(data, p, cell, None)[0]
+    assert full in steps_shown(data, p, cell, None)[0]
     assert data == before_data and cites == before_cites
 
 
@@ -188,17 +199,17 @@ def test_minimal_injected_mapping_needs_no_other_part():
     entry = copy.deepcopy(next(e for e in RAW["cells"] if e["applies"]))
     minimal = {"schema_version": 1, "version": "test", "dependency_text": {}, "cells": [entry]}
     data = load(minimal)
-    assert collection.collection_steps(data, entry["policy_id"], entry["cell"], None) == [
+    assert collection_lines(data["cells"][0], entry["collect"]) == [
         "Check that the conditional_access_policies evidence holds the entries this policy reads (the export returned none), then export it again.",
         "Run the assessment again once the conditional_access_policies evidence is complete."]
 
 
-@pytest.mark.parametrize("cites", [[], "conditional_access_policies", ["conditional_access_policies"] * 2,
+@pytest.mark.parametrize("cites", ["conditional_access_policies", ["conditional_access_policies"] * 2,
                                     ["owner@example.test"], [{"DisplayName": "DO_NOT_ECHO"}],
                                     ["conditional_access_policies\nDO_NOT_ECHO"], ["transport_config"], [None], [1]])
 def test_input_values_and_unknown_or_malformed_sections_are_rejected(data, cites):
     with pytest.raises(ValueError) as exc:
-        collection.collection_steps(data, "MS.AAD.1.1v1", "no_usable_items", cites)
+        steps_shown(data, "MS.AAD.1.1v1", "no_usable_items", cites)
     assert "DO_NOT_ECHO" not in str(exc.value)
     assert "owner@example.test" not in str(exc.value)
 
@@ -208,14 +219,14 @@ def test_input_values_and_unknown_or_malformed_sections_are_rejected(data, cites
                                    ("MS.AAD.1.1v1", "rule_not_implemented")])
 def test_unknown_keys_and_shared_reasons_never_invent_collection_steps(data, p, cell):
     with pytest.raises(KeyError):
-        collection.collection_steps(data, p, cell, ["conditional_access_policies"])
+        steps_shown(data, p, cell, ["conditional_access_policies"])
 
 
 def test_no_inactive_cell_ever_acquires_steps(data):
     inactive = [r for r in data["cells"] if not r["applies"]]
     assert len(inactive) == 323
     for r in inactive:
-        assert collection.collection_steps(data, r["policy_id"], r["cell"], None) == []
+        assert collection_lines(r, data["policy_sections"][r["policy_id"]]) == []
 
 
 def test_dependencies_are_metadata_and_a1_blocked_wording_is_fixed(data):
@@ -227,7 +238,7 @@ def test_dependencies_are_metadata_and_a1_blocked_wording_is_fixed(data):
         assert set(r["product_dependencies"]) <= data["dependency_text"].keys()
         if "check_licence_or_permissions" in r["recommendations"]:
             assert r["text"] == data["recommendation_text"]["check_licence_or_permissions"]
-        text = " ".join(collection.collection_steps(data, r["policy_id"], r["cell"], None))
+        text = " ".join(steps_shown(data, r["policy_id"], r["cell"], None))
         for dep in r["product_dependencies"]:
             assert dep not in text.split()
             assert data["dependency_text"][dep] not in text

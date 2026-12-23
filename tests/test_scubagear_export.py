@@ -1421,7 +1421,8 @@ def test_guid_key_and_id_forms_never_leak_even_on_rejection(tmp_path, caplog, ca
     with caplog.at_level("DEBUG"):
         result, sidecar, prompts = _assess(tmp_path / "valid", source)
     text = json.dumps(result) + json.dumps(sidecar) + canonical(prompts)
-    assert all(form not in text + caplog.text + str(capsys.readouterr()) for form in forms)
+    emitted = text + caplog.text + str(capsys.readouterr())
+    assert all(form not in emitted for form in forms)
     envelope = assess_scubagear_export(source, tmp_path / "valid-envelope",
                                        policies=["MS.AAD.3.3v2"])
     validate_assessment(envelope)
@@ -1431,7 +1432,8 @@ def test_guid_key_and_id_forms_never_leak_even_on_rejection(tmp_path, caplog, ca
     with caplog.at_level("DEBUG"):
         result, sidecar, prompts = _assess(tmp_path / "rejected", rejected)
     text = json.dumps(result) + json.dumps(sidecar) + canonical(prompts)
-    assert all(form not in text + caplog.text + str(capsys.readouterr()) for form in forms)
+    emitted = text + caplog.text + str(capsys.readouterr())
+    assert all(form not in emitted for form in forms)
     assert sidecar["disposition"]["MS.AAD.7.1v1"]["status"] == "withheld"
     for index, malformed_id in enumerate((guid.upper(), guid.replace("-", "").upper())):
         changed = deepcopy(raw)
@@ -1946,8 +1948,9 @@ def test_rule_view_canaries_never_enter_outputs_or_logs(tmp_path, caplog, capsys
                                 policies=['MS.POWERBI.1.1v1'])
     written = ''.join(path.read_text() for folder in ('dry/assessment', 'assessed')
                       for path in (tmp_path / folder).iterdir() if path.is_file())
-    assert canary_email not in written + caplog.text + str(capsys.readouterr())
-    assert canary_name not in written + caplog.text + str(capsys.readouterr())
+    emitted = written + caplog.text + str(capsys.readouterr())
+    assert canary_email not in emitted
+    assert canary_name not in emitted
 
 
 @pytest.mark.parametrize('section', ['defender_license', 'defender_dlp_license'])
@@ -2014,10 +2017,9 @@ def test_atp_preset_rule_scope_reaches_each_private_policy_reader(tmp_path, pid)
     assert projection['atp_policy_rules'] == NOT_COLLECTED
 
 
-@pytest.mark.parametrize('redact', [True, False])
 @pytest.mark.parametrize('failed_ledger', [False, True])
 def test_atp_recipients_and_ledger_never_enter_persisted_outputs(
-        tmp_path, monkeypatch, caplog, capsys, redact, failed_ledger):
+        tmp_path, monkeypatch, caplog, capsys, failed_ledger):
     from azure_tenant_audit import value_rules
     from azure_tenant_audit.value_rules import catalogue
     canary = 'atp-private-canary@example.invalid'

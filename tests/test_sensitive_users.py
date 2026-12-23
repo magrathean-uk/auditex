@@ -17,10 +17,10 @@ from support import FAKE_CERTIFICATE_ARGS, use_fake_certificate
 
 from azure_tenant_audit import cli
 from azure_tenant_audit.guarded_io import UnsafeRunFileError
+from azure_tenant_audit.operator_lists import MAX_BYTES, MAX_ENTRIES
 from azure_tenant_audit.sensitive_users import (
     BUNDLE_PATH,
     KEY_PATH,
-    MAX_BYTES,
     SensitiveUsers,
     SensitiveUsersError,
     load_sensitive_users,
@@ -89,11 +89,10 @@ def test_normalisation_and_hash(tmp_path, content):
 def test_invalid_file_is_sanitised(tmp_path, content, line):
     path = tmp_path / "input.txt"
     path.write_bytes(content)
-    expected = UnsafeRunFileError if len(content) > MAX_BYTES else SensitiveUsersError
-    with pytest.raises(expected) as caught:
+    with pytest.raises(SensitiveUsersError, match=f"line {line}:") as caught:
         load_sensitive_users(path)
-    if expected is SensitiveUsersError:
-        assert f"line {line}:" in str(caught.value)
+    if len(content) > MAX_BYTES:
+        assert "file exceeds 256 KiB" in str(caught.value)
     assert "@" not in str(caught.value)
     assert str(path) not in str(caught.value)
 
@@ -125,10 +124,10 @@ def test_regular_file_only_and_read_once(tmp_path, monkeypatch):
         load_sensitive_users(link)
     fifo = tmp_path / "fifo"
     os.mkfifo(fifo)
-    with pytest.raises(UnsafeRunFileError):
+    with pytest.raises(SensitiveUsersError, match="line 1: expected a regular file"):
         load_sensitive_users(fifo)
     if Path("/dev/zero").exists():
-        with pytest.raises(UnsafeRunFileError):
+        with pytest.raises(SensitiveUsersError, match="line 1: expected a regular file"):
             load_sensitive_users("/dev/zero")
 
 
@@ -855,7 +854,6 @@ def expected_private_config(root, addresses):
 ])
 def test_rule_input_rejects_mutation(tmp_path, monkeypatch, damage, capsys, caplog):
     from auditex.scuba_projection import project_run
-    from azure_tenant_audit.sensitive_users import MAX_ENTRIES
 
     root = rule_input_bundle(tmp_path)
     target, key_path = root / BUNDLE_PATH, root / KEY_PATH

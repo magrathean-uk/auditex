@@ -297,9 +297,3 @@ class SecurityCollector(Collector):
         else:
             section["collection_truncated"] = False
         return section, row
-
-    @staticmethod
-    def _safe_count(payload: dict[str, Any]) -> int:
-        if not payload or "value" not in payload:
-            return 0
-        return len(payload["value"]) if isinstance(payload["value"], list) else 0

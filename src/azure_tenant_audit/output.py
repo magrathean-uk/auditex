@@ -1537,7 +1537,8 @@ def _chunk_references(payload: Any) -> set[str]:
 
 def _sensitive_users_binding(supplied: SensitiveUsers, entry: object) -> Any:
     """The SS 2.1 summary binding of a written manifest entry, when the tuple is canonical; never the key."""
-    from .sensitive_users import MAX_ENTRIES, SensitiveUsersError, _normalise
+    from .operator_lists import MAX_ENTRIES
+    from .sensitive_users import SensitiveUsersError, _normalise
     from .value_rules.defender_targeted_users import SensitiveUsersBinding
 
     if type(entry) is not dict or entry.get("supplied") is not True:

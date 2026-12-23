@@ -30,7 +30,6 @@ from auditex.scubagear_export import assess_export_in_memory, record_verdict  # 
 from azure_tenant_audit.value_rules import gws  # noqa: E402
 
 Verdicts = dict[str, dict[str, str]]
-EXPORT_PROVIDERS = ("m365",)
 GWS_SECTIONS = ("gws_tenant", "gws_policies", "gws_setting_events", "gws_dns", "gws_admins", "gws_sso")
 
 

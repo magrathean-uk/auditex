@@ -123,11 +123,6 @@ def resolve_doh_endpoint(value: str | None = None, environ: Mapping[str, str] | 
     return text
 
 
-def doh_resolver_origin(endpoint: str) -> str | None:
-    """``https://host[:port]`` of a resolver URL: never its path, which can hold an account token, nor user info."""
-    return doh_resolver_display(endpoint)
-
-
 def doh_resolver_disclosure(endpoint: str) -> str:
     """Notice wording for the resolver that receives the tenant's domain names.
 

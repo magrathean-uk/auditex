@@ -208,11 +208,3 @@ def parse_parity_spec(raw: Any) -> ParitySpec:
         seed=seed, provider=provider, count=count, as_of=as_of, users=(users[0], users[1]),
         mix=_mix(raw.get("mix", [0.4, 0.4, 0.2]), "mix"), boosts=tuple(clean), clean_every=clean_every,
     )
-
-
-def load_parity_spec(path: Path) -> ParitySpec:
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise SpecError(f"cannot read spec: {exc}") from exc
-    return parse_parity_spec(raw)

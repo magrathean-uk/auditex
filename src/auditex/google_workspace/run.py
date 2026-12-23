@@ -31,7 +31,7 @@ from azure_tenant_audit.dns_lookup import (
 from azure_tenant_audit.guarded_io import UnsafeRunFileError
 from azure_tenant_audit.offline_replay import (
     absent_section_rows,
-    fixture_provenance_for_bundle,
+    merged_fixture_provenance,
     replay_collector_status,
     replay_coverage_rows,
     replay_refusal,
@@ -117,21 +117,6 @@ from .security_senders import filter_domains, minimise_gmail_filter_senders
 LOG = logging.getLogger("auditex.google_workspace")
 _OFFLINE_SAMPLE_METADATA_KEYS = frozenset({"_fixture_provenance"})
 
-
-def _merged_fixture_provenance(
-    sample_fixture_provenance: dict[str, Any] | None,
-    fixture_provenance_override: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    merged: dict[str, Any] = {}
-    if isinstance(sample_fixture_provenance, dict):
-        merged.update(sample_fixture_provenance)
-    if isinstance(fixture_provenance_override, dict):
-        for key, value in fixture_provenance_override.items():
-            if isinstance(value, dict) and isinstance(merged.get(key), dict):
-                merged[key] = {**merged[key], **value}
-            else:
-                merged[key] = value
-    return fixture_provenance_for_bundle(merged) or None
 # --doh-endpoint: a DoH resolver URL path can carry an account token.
 # ``--customer-id`` is not a secret, but no customer id may enter a bundle (PRIV-CUSTOMER-ID).
 _SENSITIVE_COMMAND_FLAGS = {"--sensitive-users", "--partner-domains", "--service-account-key", "--oauth-client", "--token-cache",
@@ -1072,7 +1057,7 @@ def run_google_offline(
         if changed or safe_key != key:
             withheld_collectors.add(safe_key)
     sample = safe_sample
-    fixture_provenance = ids.scrub(_merged_fixture_provenance(
+    fixture_provenance = ids.scrub(merged_fixture_provenance(
         sample.get("_fixture_provenance") if isinstance(sample.get("_fixture_provenance"), dict) else None,
         fixture_provenance_override,
     ))

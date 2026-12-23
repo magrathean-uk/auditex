@@ -19,7 +19,6 @@ from azure_tenant_audit.explainer.textkit import shared_exceptions
 
 from . import mutants, pool
 from .context import Context
-from .driver import run_pair
 from .support import ROOT, config, corpus_resources, read_json
 from .textnorm import norm
 
@@ -275,17 +274,3 @@ def load_manifest():
 def pair_rows_for_manifest():
     return [{"id": p["id"], "vector_id": p["vector_id"], "prompt": p["prompt"], "output": p["output"]}
             for p in base_pairs()]
-
-
-def check_all(pairs, resources=None):
-    """Run the eight checks over pairs; return (failures, skips) as lists of (id, check)."""
-    resources = resources or corpus_resources()
-    failures, skips = [], []
-    for pair in pairs:
-        for check, result in run_pair(pair, resources).items():
-            if result["pass"] is False:
-                failures.append((pair["id"], check, [f["code"] for f in result["failures"]]))
-            elif result["pass"] is None:
-                skips.append((pair["id"], check))
-    return failures, skips
-

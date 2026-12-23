@@ -208,7 +208,6 @@ POWERSHELL_READ_METHODS = frozenset(
     {"tostring", "tolower", "toupper", "trim", "contains", "startswith", "endswith"}
 )
 
-ADAPTER_KINDS = ("m365_cli", "powershell_graph", "m365dsc")
 REFUSED_ERROR_CLASS = "command_refused"
 
 
