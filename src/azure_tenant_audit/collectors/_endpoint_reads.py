@@ -95,7 +95,12 @@ def _from_batch(result: Any, endpoint: str, *, rows: bool) -> ObjectRead:
     status = result.get("status") if isinstance(result, dict) else None
     body = result.get("body") if isinstance(result, dict) else None
     if status == 200 and isinstance(body, dict):
-        return ObjectRead(STATUS_OK, body=body, rows=[row for row in body.get("value", []) if isinstance(row, dict)] if rows else None)
+        if not rows:
+            return ObjectRead(STATUS_OK, body=body)
+        if not isinstance(body.get("value"), list):
+            # An answer without its list says nothing about the object: it is not an empty list.
+            return ObjectRead(STATUS_FAILED, body=body, error_class="incomplete_evidence", error="The reply carried no list; evidence withheld.")
+        return ObjectRead(STATUS_OK, body=body, rows=[row for row in body["value"] if isinstance(row, dict)])
     error_code = result.get("error_code") if isinstance(result, dict) else None
     message = result.get("error") if isinstance(result, dict) else None
     if isinstance(body, dict):

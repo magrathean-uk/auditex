@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .capability_gate import capability_blocker_summary, classify_capability_blocker
+from .collection_gaps import section_gap_records, section_gap_summary
 
 _TRUSTED_CAPABILITY_STATUSES = {
     "ok",
@@ -73,6 +74,11 @@ def build_evidence_gate_summary(
     # A successful empty read is still evidence; a derived fan-out summary is
     # not a read and cannot establish live access on its own.
     read_collectors = collectors_with_successful_reads(coverage_rows)
+    # A section-scoped read that failed or was cut leaves its collector ``ok``, but not all of its evidence was read.
+    section_gaps: dict[str, list[dict[str, Any]]] = {}
+    for gap in section_gap_records(_rows(coverage_rows)):
+        if gap["status"] != "skipped":
+            section_gaps.setdefault(gap["collector"], []).append(gap)
 
     trusted: list[str] = []
     partial: list[str] = []
@@ -107,6 +113,13 @@ def build_evidence_gate_summary(
             )
             if no_live_read and status == "complete":
                 status = "unverified"
+            if row is not None and status == "complete" and collector in section_gaps:
+                status = "partial"
+                row = {
+                    **row,
+                    "status": status,
+                    "reason": f"section-scoped reads not completed: {section_gap_summary(section_gaps[collector])}",
+                }
             if status == "complete":
                 trusted.append(collector)
             elif status == "partial":

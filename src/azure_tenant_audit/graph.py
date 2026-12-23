@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import logging
 import math
 import random
@@ -12,6 +13,7 @@ from typing import Any
 from urllib.parse import urlencode, urljoin, urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import RequestException, Timeout
 
@@ -301,10 +303,34 @@ class GraphError(RuntimeError):
         self.error_code = error_code
 
 
+def keep_authorization(prepared: Any) -> Any:
+    """A requests auth hook that leaves the request as it was built.
+
+    Without an explicit ``auth``, requests looks the host up in the user's ``.netrc`` and puts that login in the
+    Authorization header, over the bearer token or on a hop that must carry none.
+    """
+    return prepared
+
+
+def token_only_session() -> requests.Session:
+    """A session that never reads ``.netrc``; proxy and CA settings of the environment still apply."""
+    session = requests.Session()
+    session.auth = keep_authorization
+    return session
+
+
+def _certificate_exchange_session(timeout: float | None) -> requests.Session:
+    """The session for msal's token request, set up as msal does for its own: one retry and a timeout on every call."""
+    session = token_only_session()
+    session.request = functools.partial(session.request, timeout=timeout)  # type: ignore[method-assign]
+    session.mount("https://", HTTPAdapter(max_retries=1))
+    return session
+
+
 @dataclass
 class GraphClient:
     auth: AuthConfig
-    session: requests.Session = field(default_factory=requests.Session)
+    session: requests.Session = field(default_factory=token_only_session)
     _token: str | None = None
     audit_event: Callable[[str, str, dict[str, Any] | None], None] | None = None
     # Explicit caller backstop only; ordinary inventories have no page-count ceiling.
@@ -475,6 +501,7 @@ class GraphClient:
                         client_id=self.auth.client_id,
                         authority=authority,
                         timeout=self.auth.timeout_seconds,
+                        http_client=_certificate_exchange_session(self.auth.timeout_seconds),
                     )
                     self._certificate_app = app
                 result = app.acquire_token_for_client(scopes=[scope])
@@ -874,9 +901,10 @@ class GraphClient:
     ) -> Iterator[dict[str, Any]]:
         yielded = 0
         for payload in self.iter_pages(path, params=params):
-            values = payload.get("value", [])
+            values = payload.get("value")
             if not isinstance(values, list):
-                raise GraphError(f"Non-list page payload from {path}", request=path)
+                # A page without its list is an unreadable answer, never an empty list.
+                raise GraphError(f"Non-list page payload from {path}", request=path, error_code=INCOMPLETE_EVIDENCE)
             for row in values:
                 if result_limit is not None and yielded >= result_limit:
                     return

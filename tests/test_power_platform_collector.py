@@ -169,7 +169,7 @@ def test_dlp_scope_exact_shapes(constraint, expected):
     result = _run(_FakeBapClient(scopes=[policy, {}]))
     assert result.payload["dlpPolicyScopes"]["value"] == [
         {"name": "policy", "displayName": "Policy", **expected},
-        {"environmentType": "AllEnvironments", "environments": []},
+        {"environmentType": None},
     ]
     _assert_retention(result.payload)
 

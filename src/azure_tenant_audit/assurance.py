@@ -93,6 +93,16 @@ def _status_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
     return {key: counts[key] for key in sorted(counts)}
 
 
+def _read_status(row: Mapping[str, Any]) -> str:
+    """The row's status as coverage counts it: a collector the preflight blocked had its reads refused, so it failed."""
+    status = str(row.get("status") or "unknown")
+    return "failed" if status == "skipped" and row.get("error_class") == "preflight_blocked" else status
+
+
+def _read_status_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+    return dict(Counter(_read_status(row) for row in rows if isinstance(row, Mapping)))
+
+
 def _grade(score: int) -> str:
     if score == 100:
         return "complete"
@@ -113,9 +123,10 @@ def build_assurance_summary(
 ) -> dict[str, Any]:
     collector_counts = _status_counts(collector_rows)
     coverage_counts = _status_counts(coverage_rows)
+    read_counts = _read_status_counts(collector_rows)
     penalty = 0
-    penalty += collector_counts.get("failed", 0) * 25
-    penalty += collector_counts.get("partial", 0) * 15
+    penalty += read_counts.get("failed", 0) * 25
+    penalty += read_counts.get("partial", 0) * 15
     penalty += coverage_counts.get("failed", 0) * 5
     penalty += coverage_counts.get("partial", 0) * 3
     if sample_truncated:
@@ -138,7 +149,8 @@ def _collector_surfaces(name: str, platform: str) -> tuple[str, ...]:
 
 
 def _surface_status(status_counts: dict[str, int]) -> str:
-    if status_counts.get("ok") and not (status_counts.get("partial") or status_counts.get("failed")):
+    # A skip is a collector that does not apply here; any status other than that and "ok" is not a full read.
+    if status_counts.get("ok") and not any(count for name, count in status_counts.items() if name not in {"ok", "skipped"}):
         return "complete"
     if status_counts.get("ok") or status_counts.get("partial"):
         return "partial"
@@ -220,7 +232,7 @@ def build_surface_coverage_map(
         rows = grouped[surface]
         counts = _status_counts(rows)
         collectors = [str(row.get("name") or row.get("collector")) for row in rows]
-        status = _surface_status(counts)
+        status = _surface_status(_read_status_counts(rows))
         record: dict[str, Any] = {
             "surface": surface,
             "status": status,
@@ -263,10 +275,11 @@ def build_coverage_gap_summary(
         own_section_gaps = [item for item in section_gaps if item["collector"] in collectors]
         error_classes = sorted(
             {
-                str(row.get("error_class"))
+                str(error_class)
                 for collector in collectors
                 for row in rows_by_collector.get(collector, [])
-                if row.get("error_class")
+                for error_class in (row.get("error_class"), row.get("cause_error_class"))
+                if error_class
             }
             | {error_class for item in own_section_gaps for error_class in item.get("error_classes", [])}
         )
@@ -287,7 +300,11 @@ def build_coverage_gap_summary(
         # A section-scoped read that was cut or refused leaves its collector ``ok``; it is named here all the same.
         if own_section_gaps:
             gap["section_gaps"] = own_section_gaps
-            if not (surface.get("status_counts") or {}).get("partial") and not (surface.get("status_counts") or {}).get("failed"):
+            if not any(
+                _read_status(row) not in {"ok", "skipped"}
+                for row in collector_rows
+                if isinstance(row, Mapping) and str(row.get("name") or row.get("collector") or "") in collectors
+            ):
                 gap["scope"] = "section"
                 message = (
                     f"{surface_name} collectors completed, but section-scoped reads did not: "
