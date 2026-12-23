@@ -367,6 +367,22 @@ def _command_tool(script: str):
     return serve_handler(entry, run)
 
 
+@pytest.mark.parametrize(("summary", "expected"), [
+    ('{"overall_status": "partial", "partial_workload_notice": "Partial: purview did not finish"}',
+     {"run_status": "partial", "partial_workload_notice": "Partial: purview did not finish"}),
+    ('{"overall_status": "ok"}', {"run_status": "ok"}),
+    ('{"overall_status": "o', {"run_status": None}),
+])
+def test_a_command_result_carries_the_status_of_the_run_it_made(tmp_path, summary, expected) -> None:
+    """A partial run exits 0 and says so only on the last line of its log."""
+    from auditex.command_runner import run_cli_command
+
+    script = f"{_RECORD} && printf '%s' \"$3\" > \"$1/$2/summary.json\""
+    result = run_cli_command(["sh", "-c", script, "sh", str(tmp_path), "acme-run", summary])
+    assert result["returncode"] == 0 and result["run_dir"] == str(tmp_path / "acme-run")
+    assert {key: result[key] for key in ("run_status", "partial_workload_notice") if key in result} == expected
+
+
 _RECORD = 'mkdir -p "$1/$2" && printf "%s\\0" "$1/$2" >> "$AUDITEX_RUN_DIR_RECORD"'
 
 

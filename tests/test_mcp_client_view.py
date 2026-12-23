@@ -658,6 +658,72 @@ def test_active_tool_page_is_rejected_before_handler_runs(_root: Path) -> None:
     assert calls == [1]
 
 
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize("ending", ["cancelled", "closed"])
+def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_root: Path, ending: str) -> None:
+    """A running audit held the event loop: no ping, no read tool and no cancellation until it had finished."""
+    import anyio
+    from mcp import types
+    from mcp.shared.exceptions import McpError
+    from mcp.shared.memory import create_connected_server_and_client_session
+
+    from auditex.command_runner import run_cli_command
+    from auditex.mcp_registry import register_fastmcp_tools
+
+    pid_file = _root / "command.pid"
+    script = f"sleep 60 & echo $! > '{pid_file}.tmp' && mv '{pid_file}.tmp' '{pid_file}'; wait"
+    started = []
+
+    def audit(out_dir: str, sample_path: str = "", tenant_name: str = "sample") -> dict:
+        started.append(out_dir)
+        return run_cli_command(["sh", "-c", script])
+
+    server = client.bare_server()
+    register_fastmcp_tools(server, {"auditex_run_offline_validation": audit, "auditex_list_profiles": lambda: {"count": 0}},
+                           include_active=True)
+
+    async def until(condition) -> None:
+        with anyio.fail_after(20):
+            while not condition():
+                await anyio.sleep(0.02)
+
+    async def audit_request(session) -> None:
+        with pytest.raises(McpError):
+            await session.call_tool("auditex_run_offline_validation", {"out_dir": "first"})
+
+    async def scenario() -> None:
+        async with create_connected_server_and_client_session(server._mcp_server) as session, anyio.create_task_group() as tasks:
+            request_id = session._request_id
+            tasks.start_soon(audit_request, session)
+            await until(pid_file.exists)
+            with anyio.fail_after(20):
+                await session.send_ping()
+                assert _payload(await session.call_tool("auditex_list_profiles", {})) == {"count": 0}
+                second = _payload(await session.call_tool("auditex_run_offline_validation", {"out_dir": "second"}))
+            assert second["error_class"] == "command_running" and "auditex_run_offline_validation" in second["error"]
+            assert len(started) == 1
+            if ending == "closed":
+                tasks.cancel_scope.cancel()
+                return
+            await session.send_notification(types.ClientNotification(types.CancelledNotification(
+                method="notifications/cancelled", params=types.CancelledNotificationParams(requestId=request_id))))
+            await until(lambda: _gone(int(pid_file.read_text())))
+            pid_file.unlink()
+            tasks.start_soon(audit_request, session)  # the server takes the next command
+            await until(pid_file.exists)
+            tasks.cancel_scope.cancel()
+
+    anyio.run(scenario)
+    anyio.run(until, lambda: _gone(int(pid_file.read_text())))
+
+
 def test_sdk_error_scrubs_host_paths(_root: Path) -> None:
     result = client.call(client.server(), sys.executable + "/unknown", {})
     assert result.isError

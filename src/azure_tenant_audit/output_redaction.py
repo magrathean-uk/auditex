@@ -2495,14 +2495,18 @@ def redact_payload(
     paths: Iterable[str | Path] = (),
     profile: str = PROFILE_SHAREABLE,
     markup: bool = False,
+    context: RedactionContext | None = None,
 ) -> Any:
     """The complete payload a tool or command returns, redacted with the context of the runs it was built from
     and with its citation summary re-derived. For return values that can leave the machine (MCP tools, notifications).
 
+    ``context`` is the ``context_for_runs`` of the same runs and paths, for a caller that already built it.
+
     A mapping made with a temporary key (the first run is keyless) gains ``pseudonym_notice``
     (``TEMPORARY_KEY_NOTICE``): its pseudonyms are not stable across sessions until ``auditex report prepare-key``."""
     dirs = list(run_dirs)
-    context = context_for_runs(dirs, paths)
+    if context is None:
+        context = context_for_runs(dirs, paths)
     redacted = redact_output(value, profile=profile, context=context, markup=markup)
     if dirs and profile != PROFILE_LOCAL:
         assert_runs_stable(dirs, context)  # the files discovery read are the files there still are

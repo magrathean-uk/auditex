@@ -151,7 +151,41 @@ def test_mcp_tools_reject_unsafe_manifests(tmp_path: Path, tool: str, kind: str)
     with pytest.raises(UnsafeRunFileError):
         read_run_file(bad, "run-manifest.json")
     assert _CANARY not in json.dumps(outcome)
-    assert outcome.get("error") in (None, "UnsafeRunFileError", "ValueError"), outcome
+    assert outcome.get("error") == "UnsafeRunFileError", outcome
+
+
+_TENANT = {"tenant_id": "11111111-1111-4111-8111-111111111111", "tenant_name": "Example", "created_utc": "2026-10-18T10:00:00Z"}
+
+
+def _assert_bundle_file_outcome(tool: str, relative: str, kind: str, outcome: dict[str, object]) -> None:
+    """Each tool either refuses the planted file or says in its answer what became of it."""
+    result = outcome.get("result")
+    if relative.startswith("normalized/") and kind != "directory":
+        assert outcome.get("error") == "ContextIncompleteError", outcome
+    elif relative.startswith("normalized/") and tool == "auditex_report_preview":
+        # A folder is not a section file, whatever its name: the report holds no such section.
+        assert json.loads(result["content"])["sections"]["normalized"] == {}
+    elif relative == "raw/identity.json":
+        assert result["evidence_missing"] == ["summary.json"]  # raw evidence is not read for a summary
+        assert result["citation_summary"]["artifacts"] == ["run-manifest.json"]
+    elif relative == "index/evidence.sqlite" and kind == "oversize":
+        assert result["evidence_db_path"] == relative and result["metadata"]["item_count"] == 0  # the index has no size cap
+    elif relative == "bundle-hashes.json" and tool == "auditex_enterprise_handoff":
+        assert result["integrity"]["status"] == "invalid" and result["handoff_status"] == "unusable"
+    elif relative == "bundle-hashes.json":
+        assert result["adjacent_diffs"][0]["reason"] == "run_unverified:baseline:bundle_integrity_invalid"
+    else:
+        assert outcome.get("error") == "UnsafeRunFileError", outcome
+
+
+def _write_local_answer(run: Path) -> None:
+    """A rule assessment and a local answer that checks against it."""
+    from auditex.answer_digest import build_digest
+    from auditex.local_answer import assemble_answer, write_answer
+    from auditex.rule_assessment import assess_run
+
+    assess_run(run, policies=["MS.AAD.1.1v1"])
+    write_answer(run, assemble_answer(build_digest(run), {}, None, model=None, runtime=None, reason="runtime_missing"))
 
 
 @pytest.mark.parametrize("tool,relative", (
@@ -182,8 +216,14 @@ def test_mcp_tools_reject_unsafe_bundle_files(tmp_path: Path, tool: str, relativ
     good = tmp_path / "good"
     bad.mkdir()
     good.mkdir()
-    (bad / "run-manifest.json").write_text('{"mode": "offline"}', encoding="utf-8")
-    (good / "run-manifest.json").write_text("{}", encoding="utf-8")
+    (bad / "run-manifest.json").write_text(json.dumps({"mode": "offline", "run_id": "bad", **_TENANT}), encoding="utf-8")
+    later = {**_TENANT, "created_utc": "2026-10-19T10:00:00Z"}
+    (good / "run-manifest.json").write_text(json.dumps(later), encoding="utf-8")
+    if (tool, relative) == ("auditex_local_answer", "model_assessment.json"):
+        # The answer is read first; the assessment is opened only to check an answer that is there.
+        _write_local_answer(bad)
+        assert _call_tool(tool, str(bad))["result"]["status"] == "fixed_text"
+        (bad / relative).unlink()
     _plant_bad_file(bad / relative, kind)
 
     name, args = _tool_args(tool, bad, good)
@@ -192,9 +232,7 @@ def test_mcp_tools_reject_unsafe_bundle_files(tmp_path: Path, tool: str, relativ
     with pytest.raises(UnsafeRunFileError):
         read_run_file(bad, relative)
     assert _CANARY not in json.dumps(outcome)
-    assert outcome.get("error") in (None, "UnsafeRunFileError", "ValueError", "ContextIncompleteError"), outcome
-    if outcome.get("error") == "ContextIncompleteError":
-        assert "result" not in outcome
+    _assert_bundle_file_outcome(name, relative, kind, outcome)
 
 
 @pytest.mark.parametrize("kind", ("fifo", "symlink", "directory", "oversize"))
