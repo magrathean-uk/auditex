@@ -201,7 +201,7 @@ def test_a_failed_section_scoped_read_keeps_its_collector_out_of_can_trust() -> 
 
 @pytest.mark.parametrize(("reason", "complete"), [
     ("m365_cli_not_used", False),
-    ("ipps_session_not_opened", False),
+    ("ipps_session_not_opened", True),
     ("dlp_licence_not_detected", True),
     ("teams_powershell_not_supported", True),
 ])

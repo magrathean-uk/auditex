@@ -378,10 +378,10 @@ def test_gemini_1_1_service_gate():
     assert _gemini(bad_top, [on], complete=False) == ("not_assessed", "policy_read_incomplete")
     assert _gemini(bad_top, [{"unit": "ou:root"}]) == ("not_assessed", "section_shape_unusable")
     # Off at a child: its own bad value is skipped when nothing below it has the service on. A unit without its own
-    # status takes the top unit's (AppEnabled has no parent walk), so ou:b needs its own here.
+    # status takes the nearest parent's (output contract D25), so ou:b is off with or without its own here.
     child = [_event(BARD, "false"), _event(BARD, "true", unit="ou:a")]
     assert _gemini(child, [on, _status("ou:a", "DISABLED"), _status("ou:b", "DISABLED")]) == MET
-    assert _gemini(child, [on, _status("ou:a", "DISABLED")]) == UNUSABLE
+    assert _gemini(child, [on, _status("ou:a", "DISABLED")]) == MET
     # ... but not when a unit below it could inherit the value with the service on.
     assert _gemini(child, [on, _status("ou:a", "DISABLED"), _status("ou:b", "ENABLED")]) == UNUSABLE
     # An incomplete topology may hide a unit below the off child that takes the top unit's service state (lens review).
@@ -541,7 +541,8 @@ def test_m2_unreadable_value_in_a_proven_off_leaf_is_out_of_scope():
     sections["gws_policies"]["policies"][1] = _status("ou:a", "ENABLED")
     record = gws.assess("GWS.GEMINI.1.1v1", sections)
     assert (record["verdict"], record["cell"]) == UNUSABLE
-    assert _gemini(evs, [_status("ou:root", "ENABLED"), _status("ou:a", "DISABLED")]) == UNUSABLE
+    assert _gemini(evs, [_status("ou:root", "ENABLED"), _status("ou:a", "DISABLED")]) == MET  # ou:b is off with ou:a (D25)
+    assert _gemini(evs, [_status("ou:root", "ENABLED"), _status("ou:a", "DISABLED"), _status("ou:b", "ENABLED")]) == UNUSABLE
 
 
 # --- review M13-L12 round 2 -------------------------------------------------------------------------------------------

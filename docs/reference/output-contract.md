@@ -390,7 +390,8 @@ gate: findings that got worse"). A handoff gains the limitation `run_status` whe
 export can end with more than one `row_source` row, and an entry of `omitted_sections` can carry `artifact` in place of
 `read_with`. The `overall_status` of a notification is `invalid` when the run failed contract validation. In the MFA
 verdicts of `identity_control_verdicts.json`, `excluded_locations` stays but is always empty (see "MFA verdicts:
-conditions that leave a sign-in out"). `probe`'s `evidence_gates` and `can_trust` judge a collector by all its reads.
+conditions that leave a sign-in out"). `probe`'s `evidence_gates` and `can_trust` judge a collector by all its reads; a read skipped as
+`m365_cli_not_used` makes it partial, any other skipped section does not.
 The `auth-context.json` of a Google Workspace run gains `workspace_identity` (`matched`, `unverified` or `not_requested`;
 a probe can also hold `mismatch`). `verify-pack` can report `invalid_accepted_risks`, and an issue repeats a value of the
 pack only as text, a number or a list of them.

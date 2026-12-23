@@ -308,9 +308,9 @@ def _oauth_client_id(client_file: Path) -> str | None:
     except (OSError, ValueError):
         return None
     for kind in ("installed", "web"):
-        client = info.get(kind) if isinstance(info, dict) else None
-        if isinstance(client, dict) and isinstance(client.get("client_id"), str) and client["client_id"]:
-            return client["client_id"]
+        entry = info.get(kind) if isinstance(info, dict) else None
+        if isinstance(entry, dict) and isinstance(entry.get("client_id"), str) and entry["client_id"]:
+            return entry["client_id"]
     return None
 
 

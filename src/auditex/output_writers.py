@@ -120,6 +120,7 @@ SINK_INVENTORY: tuple[SinkEntry, ...] = (
     SinkEntry("auditex.demo:*", "private", "demo tenant script output (synthetic data)"),
     SinkEntry("auditex.explorer:write_explorer", "private", "operator's local interactive run explorer"),
     SinkEntry("auditex.google_workspace.run:run_google_*", "private", "operator terminal output of live Google runs"),
+    SinkEntry("auditex.google_workspace.run:_selection_or_none", "private", "operator terminal (stderr): the unknown collector or preset name that the operator gave, customer IDs masked"),
     SinkEntry("auditex.guided:*", "private", "operator terminal prompts and the operator's own setup file"),
     SinkEntry("auditex.command_runner:install_signal_stop.handle", "private", "writes the received signal number (one byte) to the stop thread's self-pipe; no run data"),
     SinkEntry("auditex.mcp_server:main", "private", "server start-up text on the operator's terminal; tool responses are inventoried in MCP_TOOL_INVENTORY"),
