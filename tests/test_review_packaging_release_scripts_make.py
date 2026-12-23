@@ -374,3 +374,35 @@ def test_release_check_runs_the_reproducible_build_check() -> None:
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nrelease-check:\n", 1)[1].split("\n\n", 1)[0]
     steps = [line.strip() for line in recipe.splitlines()]
     assert steps.index("$(MAKE) repro-check") == steps.index("$(MAKE) release-archive") + 1
+
+
+def test_release_check_runs_every_step_the_runbook_names() -> None:
+    recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nrelease-check:\n", 1)[1].split("\n\n", 1)[0]
+    assert re.findall(r"^\t\$\(MAKE\) (\S+)$", recipe, flags=re.M) == [
+        "lint", "test", "acceptance", "contract-smoke", "release-archive", "repro-check"]
+    for command in ("generate-rule-packs.py --check", "generate-report-tokens.py --check", "oss-taint-scan.sh", "gitleaks"):
+        assert command in recipe, command
+
+
+# A taint scan that could not list or read the files must not say "clean".
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_the_taint_scan_is_clean_only_after_it_searched_every_file(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    script = shutil.copy2(ROOT / "scripts" / "oss-taint-scan.sh", tmp_path / "scripts")
+
+    def scan() -> tuple[int, bool]:
+        done = subprocess.run(["bash", str(script)], env=_env(GIT_CEILING_DIRECTORIES=str(tmp_path.parent)),
+                              capture_output=True, text=True, timeout=60)
+        return done.returncode, "clean" in done.stdout
+
+    assert scan() == (2, False)  # no Git data
+    _git(tmp_path, "init", "-q")
+    assert scan() == (2, False)  # nothing listed
+    (tmp_path / "a file.txt").write_text("plain\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    assert scan() == (0, True)
+    (tmp_path / "marked.txt").write_text("see docs/" + "research\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    assert scan() == (1, False)
+    (tmp_path / "marked.txt").unlink()  # listed, but it cannot be read
+    assert scan() == (2, False)

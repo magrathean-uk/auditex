@@ -4,7 +4,8 @@
 ``--write FILE`` records the digests (with the commit they were taken at).
 ``--digests FILE RUNDIR`` recompares and exits non-zero naming every artefact that differs
 or is missing, and on an empty or unreadable digest file.  RUNDIR is the directory holding
-the ``ci-*`` run directories (``outputs/ci-contract``).
+the ``ci-*`` run directories (``outputs/ci-contract``).  ``make contract-smoke`` ends with this comparison
+against ``tests/fixtures/contract-smoke-digests.json``.
 
 Volatile fields (run-time timestamps, run ids, durations, absolute paths, and values derived from the run date:
 credential expiry day counts and expiry states) are normalised first.
@@ -273,7 +274,9 @@ def compare_digests(digest_file: Path, rundir: Path) -> int:
             elif got != want:
                 problems.append(f"{name}/{art}: differs")
     if problems:
-        print("run outputs differ from the recorded digests:\n  " + "\n  ".join(problems), file=sys.stderr)
+        print("run outputs differ from the recorded digests:\n  " + "\n  ".join(problems)
+              + "\nIf the output change is intended, record it: python3 scripts/compare-run-outputs.py "
+              f"--write {digest_file} {rundir}", file=sys.stderr)
         return 1
     print(f"all {sum(len(v) for v in runs.values())} digests match (baseline commit {recorded.get('commit')})")
     return 0

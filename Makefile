@@ -119,6 +119,7 @@ release-check:
 	@test -z "$$(git status --porcelain)" || { echo "make release-check: uncommitted changes or untracked files; the checks run on the working tree but release-archive and dist package HEAD, so commit them first" >&2; exit 2; }
 	$(MAKE) lint
 	$(MAKE) test
+	$(MAKE) acceptance
 	$(MAKE) contract-smoke
 	$(MAKE) release-archive
 	$(MAKE) repro-check
@@ -246,3 +247,4 @@ contract-smoke: source-roots
 	$(PYTHON) -m azure_tenant_audit --offline --as-of 2026-11-11 --sample examples/demo_tenant/demo_tenant.json --tenant-name ci --run-name projection-demo --out outputs/ci-contract
 	$(SMOKE_SEED_PSEUDONYM_KEY) outputs/ci-contract/ci-projection-demo
 	$(PYTHON) -c 'import sys; from pathlib import Path; from auditex.rule_assessment import assess_run; from auditex.scuba_projection import project_run; from azure_tenant_audit.bundle_integrity import verify_bundle_hashes; run = Path("outputs/ci-contract/ci-projection-demo"); projection = project_run(run); projected = sum(s["status"] == "projected" for s in projection.report["sections"].values()); assert projected == 5, projected; roles = projection.report["sections"]["privileged_roles"]; assert (roles["reason"], roles["detail"]["kind"]) == ("incomplete_shape", "unseen_shape"), roles; assessment = assess_run(run); rows = assessment["policies"]; assert (len(rows), assessment["totals"]["rule_answered"], sum(r["reason"] == "rule_not_implemented" for r in rows)) == (103, 103, 0), assessment["totals"]; original = [r for r in rows if r["policy_id"] != "MS.SECURITYSUITE.5.2v1"]; assert len(original) == 102 and sum(r["comparison"]["model_status"] in ("pass", "fail") for r in original) == 25; manual = next(r for r in rows if r["policy_id"] == "MS.SECURITYSUITE.5.2v1"); assert manual["rule_precheck"]["cell"] == "manual_check" and manual["comparison"]["model_status"] is None; assert (assessment["endpoint_host"], assessment["model_name"]) == ("none", "rules-only") and "serving" not in assessment; assert verify_bundle_hashes(run)["status"] == "verified"; loaded = sorted(m for m in sys.modules if m.startswith(("auditex.model_", "azure_tenant_audit.model_"))); assert not loaded, loaded; print("Projection demo: 5 projected sections (scuba_config synthesised, accepted_domains extra fields ignored), 103 value-rule rows (102 original, one manual), 0 not assessed for want of a rule; no model calls; privileged_roles artefact written, withheld by the frozen shape gate; bundle seal verified")'
+	$(PYTHON) scripts/compare-run-outputs.py --digests tests/fixtures/contract-smoke-digests.json outputs/ci-contract

@@ -1,0 +1,4 @@
+# Optional, for the tests that run auditex verify against the real Sigstore library; they skip without it:
+# pip install -r tests/requirements-verify.txt
+# The verify manual names the same range.
+pypi-attestations>=0.0.32,<0.1
