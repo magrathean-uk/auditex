@@ -1,6 +1,7 @@
 """Deep-review lane reporting-exports-disclosure: SARIF/OSCAL, sections, CSV and report wording."""
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 from typing import Any
@@ -358,7 +359,8 @@ def test_r125_a_local_export_keeps_the_waiver_reason_with_the_customer_id_masked
     run = _write_google_run(tmp_path / "run-a", domain="alpha.example", customer_id=_CUSTOMER,
                             findings=[_google_waived(reason)])
     content = preview_report(run_dir=str(run), format_name=format_name, profile="local")["content"]
-    assert "Approved under workspace_<customer-id>_rollout" in _accepted_text(content, format_name)
+    text = _accepted_text(content, format_name)  # an OSCAL remark is Markdown, so its angle bracket is escaped
+    assert "Approved under workspace_<customer-id>_rollout" in (html.unescape(text) if format_name == "oscal" else text)
     assert _CUSTOMER not in content
 
 

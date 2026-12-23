@@ -830,7 +830,7 @@ def test_fetch_provenance_from_pypi(tmp_path, capsys, monkeypatch, no_pypi_attes
     digest = _sha((folder / WHEEL).read_bytes())
     seen: list = []
 
-    def fake_get(url, *, headers, timeout, stream, allow_redirects):
+    def fake_get(url, *, headers, timeout, stream, allow_redirects, auth):
         seen.append((url, headers["Accept"], allow_redirects))
         if url.endswith(f"/{WHEEL}/provenance"):
             return _Response(200, json.dumps(_provenance(WHEEL, digest)).encode())

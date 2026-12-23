@@ -226,6 +226,10 @@ def _text(value: Any, default: str = "") -> str:
     return str(value)
 
 
+# What a report says for a value the run never recorded.
+DATA_NOT_RECORDED = "not recorded in this bundle"
+
+
 def _provider_platform(summary: Mapping[str, Any], manifest: Mapping[str, Any]) -> str:
     platform = _text(manifest.get("platform") or summary.get("platform") or "m365").strip()
     return platform or "m365"
@@ -639,7 +643,7 @@ def load_report_bundle(run_dir: str | Path, *, shareable: bool = False) -> dict[
     bundle = {"run_dir": str(run_path), "manifest": manifest, "summary_json": fallback_summary, "sections": sections}
     if heading is not None:
         # The section's heading, outside the sections: chosen from the validated baseline here, before any redaction,
-        # and never part of the JSON report, so the row contract and the Microsoft 365 output stay as they were.
+        # and never part of the JSON report, so the row contract stays as it was.
         bundle["policy_explanations"] = heading
     return bundle
 
@@ -670,10 +674,25 @@ def _load_policy_explanations(run_path: Path, manifest: Mapping[str, Any]) -> li
     return _load_policy_section(run_path, manifest)[0]
 
 
+def _unexplained_policy(row: dict[str, Any], context: RedactionContext) -> dict[str, str]:
+    """An assessed policy the report has no explanation for: its id, its verdict and the rule's fixed reason text."""
+    from azure_tenant_audit.scuba_assessment import value_rule_verdict
+
+    try:
+        verdict = value_rule_verdict(row)
+    except (StopIteration, ValueError):
+        verdict = "not_assessed"  # a skipped policy has no requirement claim
+    detail = _mapping(row.get("rule_precheck"))
+    reason = _text(detail.get("reason_text") or row.get("reason_text"))
+    return {"policy_id": row["policy_id"], "verdict": verdict,
+            "reason": redact_output(reason, profile=PROFILE_EXPLAINER, context=context)}
+
+
 def _load_policy_section(run_path: Path, manifest: Mapping[str, Any]
                          ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """The policy explanation rows and, for a Google Workspace assessment, the section heading: its title and
-    coverage (None for Microsoft 365). Missing, damaged or foreign content gives no rows."""
+    """The policy explanation rows and the section heading. For a Google Workspace assessment the heading is its title
+    and coverage; for Microsoft 365 it names the assessed policies that have no explanation to show, with their
+    verdicts, and is None when there are none. Missing, damaged or foreign content gives no rows."""
     from azure_tenant_audit.scuba_assessment import (
         GWS_BASELINE,
         derive_explainer,
@@ -690,7 +709,7 @@ def _load_policy_section(run_path: Path, manifest: Mapping[str, Any]
             return [], None
         google = assessment.get("baseline") == GWS_BASELINE
         candidates = [row for row in assessment["policies"] if "explainer" in row]
-        if candidates:
+        if candidates or not google:
             # Assessment files can be changed after creation, so apply the explainer boundary again even for local reports.
             context = context_for_run(run_path)
             rows = []
@@ -704,12 +723,17 @@ def _load_policy_section(run_path: Path, manifest: Mapping[str, Any]
                 if safe_derived == redact_output(row["explainer"], profile=PROFILE_EXPLAINER, context=context):
                     rows.append({"policy_id": row["policy_id"], "verdict": value_rule_verdict(row),
                                  "explainer": safe_derived})
+            shown = {row["policy_id"] for row in rows}
+            left_out = [] if google else [
+                _unexplained_policy(row, context) for row in assessment["policies"] if row["policy_id"] not in shown]
             assert_snapshot_stable(run_path, context.snapshot)
-            if not rows or not google:
+            if not google:
+                return rows, {"title": POLICY_EXPLANATIONS_TITLE, "left_out": left_out,
+                              "policies": len(assessment["policies"])} if left_out else None
+            if not rows:
                 return rows, None
             # Coverage counts the rows this report shows, not the rows the assessment holds: an explainer the
             # report drops (missing, mismatched or unredactable) is a check the report does not carry.
-            shown = {row["policy_id"] for row in rows}
             heading = {"title": GWS_POLICY_EXPLANATIONS_TITLE,
                        "coverage": gws_coverage({"policies": [row for row in assessment["policies"]
                                                               if row["policy_id"] in shown]})}
@@ -1010,7 +1034,7 @@ def _sha256_file(path: Path, *, root: Path | None = None) -> str | None:
         relative = path.relative_to(base)
     except ValueError:
         relative = None
-    if relative is None:
+    if relative is None or ".." in relative.parts:
         raise UnsafeRunFileError("run-file", reason="outside") from None
     try:
         digest = hashlib.sha256()
@@ -1252,6 +1276,19 @@ def _integrity_summary(result: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+_RUN_STATUS_SURFACE = "run_status"
+
+
+def _handoff_run_status(payload: Mapping[str, Any]) -> str:
+    """The run status a handoff payload carries: its run status limitation, or ``ok`` when its limitations name none."""
+    if "limitations" not in payload:
+        return DATA_NOT_RECORDED
+    for row in _dict_rows(payload.get("limitations")):
+        if row.get("surface") == _RUN_STATUS_SURFACE:
+            return _text(row.get("status"), DATA_NOT_RECORDED)
+    return "ok"
+
+
 def enterprise_handoff(run_dir: str | Path) -> dict[str, Any]:
     run_path = Path(run_dir)
     bundle = RunBundle(run_path)
@@ -1299,6 +1336,21 @@ def enterprise_handoff(run_dir: str | Path) -> dict[str, Any]:
     if blocked_collectors_limitation:
         limitations.append(blocked_collectors_limitation)
     limitations.extend(_collector_issue_limitations(bundle.finding_rows()))
+    run_status = _text(summary.get("overall_status") or manifest.get("overall_status")).strip()
+    if run_status != "ok":
+        # The run status is a check of its own: a run can be partial without a recorded gap or blocker.
+        notice = _text(summary.get("partial_workload_notice")).strip()
+        limitations.append(
+            {
+                "surface": _RUN_STATUS_SURFACE,
+                "status": run_status or DATA_NOT_RECORDED,
+                "message": (
+                    (f"The run status is {run_status}: the run does not hold all the evidence it was meant to collect."
+                     if run_status else "The run status is not recorded, so nothing shows that the run was complete.")
+                    + (f" {notice}" if notice else "")
+                ),
+            }
+        )
 
     integrity = _integrity_summary(bundle.integrity())
     if integrity_failed(integrity):
@@ -1882,6 +1934,7 @@ def render_enterprise_handoff_markdown(payload: Mapping[str, Any], *, pack_inclu
         f"- Run: {_markdown_cell(payload.get('run_dir'))}",
         f"- Status: {_markdown_cell(payload.get('handoff_status'))}"
         + (f" ({_markdown_cell(', '.join(payload.get('status_reasons') or []))})" if payload.get("status_reasons") else ""),
+        f"- Run status: {_markdown_cell(_handoff_run_status(payload))}",
         f"- Tenant: {_markdown_cell(tenant.get('name'))}",
         f"- Platform: {_markdown_cell(tenant.get('platform'))}",
         f"- Contract valid: {_markdown_cell(_check_text(contract.get('valid'), passed='yes', failed='no'))}",
@@ -2519,13 +2572,13 @@ def _pack_file_path(pack_dir: Path, manifest_output_dir: Path, value: Any) -> Pa
     if not value:
         return None
     path = Path(str(value))
+    if ".." in path.parts:
+        return None
     if path.is_absolute():
         try:
             return pack_dir / path.relative_to(manifest_output_dir)
         except ValueError:
             return None
-    if ".." in path.parts:
-        return None
     if manifest_output_dir.parts:
         try:
             return pack_dir / path.relative_to(manifest_output_dir)
@@ -2534,7 +2587,7 @@ def _pack_file_path(pack_dir: Path, manifest_output_dir: Path, value: Any) -> Pa
     return pack_dir / path
 
 
-def _render_pack_readme(manifest: Mapping[str, Any]) -> str:
+def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_NOT_RECORDED) -> str:
     source = _mapping(manifest.get("source"))
     tenant = _mapping(source.get("tenant"))
     validation_summary = _mapping(source.get("validation_summary"))
@@ -2560,6 +2613,7 @@ def _render_pack_readme(manifest: Mapping[str, Any]) -> str:
         f"- Provider: {_provider_label(platform) if platform else DATA_NOT_RECORDED}",
         "- Handling: customer pack profile (identifiers masked for sharing)",
         f"- Status: {_markdown_cell(manifest.get('handoff_status'))}",
+        f"- Run status: {_markdown_cell(run_status)}",
         f"- Readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
         f"- Known limitations: {_markdown_cell(_shown_data(limitation_count, count=True))}; blockers: "
         f"{_markdown_cell(_shown_data(blocker_count, count=True))}; stale accepted risks: "
@@ -3052,7 +3106,8 @@ def write_enterprise_handoff_pack(run_dir: str | Path, output_dir: str | Path) -
     }
     rebuild.admit(target_dir / "README.md")
     readme = _write_text_artifact(
-        target_dir / "README.md", _with_temporary_key_notice(_render_pack_readme(manifest), "md", redaction), redaction,
+        target_dir / "README.md", _with_temporary_key_notice(
+            _render_pack_readme(manifest, run_status=_handoff_run_status(handoff_payload)), "md", redaction), redaction,
         writer=rebuild._write,
     )
     readme["path"] = "README.md"
@@ -3889,13 +3944,31 @@ def _policy_explanations_heading(heading: Any) -> tuple[str, str | None]:
     return GWS_POLICY_EXPLANATIONS_TITLE, note
 
 
-def _append_policy_explanations_markdown(lines: list[str], rows: list[dict[str, Any]], heading: Any = None) -> None:
+def _unexplained_policies(heading: Any) -> tuple[list[dict[str, Any]], str]:
+    """The assessed policies a Microsoft 365 heading names as having no explanation, and the line that leads them."""
+    rows = _dict_rows(heading.get("left_out")) if isinstance(heading, Mapping) else []
     if not rows:
+        return [], ""
+    return rows, (f"{len(rows)} of the {_text(heading.get('policies'))} assessed policies have no explanation in this "
+                  "report. Each one is listed here with its verdict and the reason the rule gave.")
+
+
+def _unexplained_policy_text(row: Mapping[str, Any]) -> str:
+    verdict = _text(row.get("verdict")).replace("_", " ").capitalize()
+    reason = _text(row.get("reason")).strip()
+    return f"{_text(row.get('policy_id'))} - {verdict}" + (f": {reason}" if reason else "")
+
+
+def _append_policy_explanations_markdown(lines: list[str], rows: list[dict[str, Any]], heading: Any = None) -> None:
+    left_out, left_out_note = _unexplained_policies(heading)
+    if not rows and not left_out:
         return
     title, note = _policy_explanations_heading(heading)
     lines.extend(["", f"## {title}", ""])
     if note:
         lines.extend([note, ""])
+    if left_out:
+        lines.extend([left_out_note, "", *(f"- {_markdown_plain(_unexplained_policy_text(row))}" for row in left_out), ""])
     for row in rows:
         explainer = row["explainer"]
         verdict = row["verdict"].replace("_", " ").capitalize()
@@ -4137,7 +4210,6 @@ _FIRST_READER_SOURCE_LIMIT = 5
 
 # One vocabulary for data a human report cannot show as a number: a value the run never recorded, a section the
 # reader left out of this report, and a measured zero are three different things and never read alike.
-DATA_NOT_RECORDED = "not recorded in this bundle"
 DATA_NOT_INCLUDED = "not included in this report"
 
 
@@ -4178,6 +4250,49 @@ def _first_reader_coverage_rows(selected_sections: Mapping[str, Any], key: str) 
     return _dict_rows(_mapping(selected_sections.get("manifest")).get(key))
 
 
+def _sampled_lists(sections: Mapping[str, Any]) -> list[str]:
+    """Each list the run read only up to a row limit it chose (``normalized/bounded_samples.json``), as one phrase."""
+    records = _mapping(_mapping(sections.get("normalized")).get("bounded_samples")).get("records")
+    phrases = []
+
+    def name(value: Any) -> str:
+        # Product names only: anything else in the file is not repeated, whatever the report's profile.
+        return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.\-]{1,80}", value) else "unnamed"
+
+    for row in _dict_rows(records):
+        limit = f", limit {row['sample_limit']}" if _is_count(row.get("sample_limit")) else ""
+        phrases.append(f"{name(row.get('collector'))}.{name(row.get('list'))} "
+                       f"({_shown_data(row.get('rows_collected'), count=True)} rows read{limit})")
+    return phrases
+
+
+def _gap_collectors(gap: Mapping[str, Any], summary: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The collectors of a coverage gap that were not read in full, each with its own error classes.
+
+    A gap names every collector of its surface, also those that finished. The collector statuses in the summary, and
+    the section and list gaps the gap records, tell them apart; without them every named collector is kept.
+    """
+    names = [item for item in gap.get("collectors") or [] if isinstance(item, str) and item.strip()]
+    shared = [item for item in gap.get("error_classes") or [] if isinstance(item, str)]
+    rows = {_text(row.get("name")): row for row in _dict_rows(summary.get("collectors"))}
+    own: dict[str, list[str]] = {}
+    for part in [*_dict_rows(gap.get("section_gaps")), *_dict_rows(gap.get("truncated_lists"))]:
+        classes = own.setdefault(_text(part.get("collector")), [])
+        classes.extend(item for item in part.get("error_classes") or [] if isinstance(item, str) and item not in classes)
+    affected = [name for name in names if name in own or name not in rows or rows[name].get("status") != "ok"]
+    if not affected or not any(name in rows for name in names):
+        return dict.fromkeys(names, shared)
+    found = {}
+    for name in affected:
+        classes = list(own.get(name, []))
+        error_class = _mapping(rows.get(name)).get("error_class")
+        if isinstance(error_class, str) and error_class and error_class not in classes:
+            classes.append(error_class)
+        # The classes of the surface belong to a collector only when it is the only one they can come from.
+        found[name] = classes or (shared if len(affected) == 1 else [])
+    return found
+
+
 def _first_reader_unavailable(selected_sections: Mapping[str, Any]) -> list[tuple[str, str]]:
     """Each collector the run could not read in full, by its exact id, with the surface and error class known for it."""
     summary = _mapping(selected_sections.get("summary"))
@@ -4191,11 +4306,10 @@ def _first_reader_unavailable(selected_sections: Mapping[str, Any]) -> list[tupl
             notes.append(detail)
 
     for gap in _first_reader_coverage_rows(selected_sections, "coverage_gaps"):
-        classes = ", ".join(_text(item) for item in gap.get("error_classes") or [] if isinstance(item, str))
         surface = _text(gap.get("surface"))
-        detail = f"{surface}: {classes}" if surface and classes else surface or classes
-        for collector in gap.get("collectors") or []:
-            add(collector, detail)
+        for collector, error_classes in _gap_collectors(gap, summary).items():
+            classes = ", ".join(error_classes)
+            add(collector, f"{surface}: {classes}" if surface and classes else surface or classes)
     for blocker in _dict_rows(selected_sections.get("blockers")):
         add(blocker.get("collector"), _text(blocker.get("error_class")) if blocker.get("error_class") != "unknown" else "")
     for collector in _mapping(summary.get("live_readiness")).get("cannot_trust") or []:
@@ -4298,7 +4412,7 @@ def _masking_reader_lines(temporary_key: bool) -> list[tuple[str, str]]:
 
 def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str = "md",
                         findings_available: bool = True, profile: str | None = None,
-                        temporary_key: bool = False) -> list[tuple[str, str]]:
+                        temporary_key: bool = False, sampled: Iterable[str] = ()) -> list[tuple[str, str]]:
     """The first-reader summary as (label, text) pairs, the same wording in every presentation format (W13).
 
     Status, scope, date, coverage and one evidence pointer come before any action text; a partial run names each
@@ -4313,6 +4427,7 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     status = _text(summary.get("overall_status") or manifest.get("overall_status")).strip()
     not_complete = [row for row in surfaces if _text(row.get("status")) != "complete"]
     complete = status == "ok" and bool(surfaces) and not unavailable and not not_complete
+    sampled = list(sampled)
     if "summary" not in selected_sections and "manifest" not in selected_sections:
         # Neither run-level section is selected (for example an action-plan-only report): there is no run status,
         # scope or coverage to state, and none is assumed.
@@ -4339,6 +4454,17 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
             result += " No findings from what was read is not a clear result."
         elif findings_unknown and "findings" in selected_sections:
             result += " The findings source is unavailable, so no finding count is known."
+    elif complete and sampled:
+        result = ("all planned reads finished, but some lists were read only up to a row limit. They are named below, and "
+                  "records past the limit were not read.")
+        if findings_unknown:
+            result += (" The findings source is "
+                       f"{'unavailable' if 'findings' in selected_sections else 'not part of this report'}, so no finding "
+                       "count is known.")
+        elif no_findings:
+            result += " No rule raised a finding from what was read; for the sampled lists this is not a clear result."
+        else:
+            result += " The findings below do not cover those records."
     elif complete and findings_unknown:
         result = ("complete, findings unknown. Every surface was read in full, but the findings source is "
                   f"{'unavailable' if 'findings' in selected_sections else 'not part of this report'} and no finding "
@@ -4385,6 +4511,10 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     # the one action that recovers it, before coverage detail or any optional narrative.
     for collector, detail in unavailable[:_FIRST_READER_SOURCE_LIMIT]:
         lines.append(("Unavailable source", f"{collector} ({detail})" if detail else collector))
+    lines.extend(("Sampled list", text) for text in sampled[:_FIRST_READER_SOURCE_LIMIT])
+    if len(sampled) > _FIRST_READER_SOURCE_LIMIT:
+        lines.append(("Sampled list", f"{len(sampled) - _FIRST_READER_SOURCE_LIMIT} more, {len(sampled)} sampled in all; "
+                                      "all are listed in normalized/bounded_samples.json of the run"))
     where = _first_reader_reason_section(selected_sections, format_name) if unavailable else ""
     if len(unavailable) > _FIRST_READER_SOURCE_LIMIT:
         rest = f"{len(unavailable) - _FIRST_READER_SOURCE_LIMIT} more, {len(unavailable)} unavailable in all"
@@ -4488,7 +4618,7 @@ def _markdown_fact_lines(selected_sections: Mapping[str, Any], findings_availabl
 
 def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any = None,
                      findings_available: bool = True, profile: str | None = None,
-                     temporary_key: bool = False) -> str:
+                     temporary_key: bool = False, sampled: Iterable[str] = ()) -> str:
     summary = _mapping(selected_sections.get("summary"))
     findings = _dict_rows(selected_sections.get("findings"))
     proof_rows = _dict_rows(selected_sections.get("proof_table"))
@@ -4505,7 +4635,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         "",
         "## Read this first",
         "",
-        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available, profile, temporary_key)),
+        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available, profile, temporary_key, sampled)),
         "",
     ]
     lines.pop()
@@ -4721,7 +4851,18 @@ CSV_ACTION_PLAN_NOTICE = (
 )
 
 
-def _render_csv(selected_sections: dict[str, Any]) -> str:
+def _export_notes(bundle: Mapping[str, Any], sampled: list[str]) -> list[str]:
+    """What a CSV, SARIF or OSCAL export must say about its own limits: these formats carry findings only."""
+    notes = []
+    if _mapping(bundle.get("sections")).get("policy_explanations") or bundle.get("policy_explanations"):
+        notes.append("The policy verdicts of the run's rule assessment are not included in this export.")
+    if sampled:
+        notes.append("Some lists were read only up to a row limit, and records past the limit were not read: "
+                     + "; ".join(sampled) + ".")
+    return notes
+
+
+def _render_csv(selected_sections: dict[str, Any], *, notes: Iterable[str] = ()) -> str:
     # Finding rows; action-plan rows only when the findings section was left out (never for a run with no findings),
     # and then a closing ``row_source`` row says so.
     from_action_plan = "findings" not in selected_sections
@@ -4736,6 +4877,8 @@ def _render_csv(selected_sections: dict[str, Any]) -> str:
         csv.writer(buffer).writerow(
             ["row_source", csv_safe_cell(CSV_ACTION_PLAN_NOTICE), *([""] * (len(_CSV_COLUMNS) - 2))]
         )
+    for note in notes:
+        csv.writer(buffer).writerow(["row_source", csv_safe_cell(note), *([""] * (len(_CSV_COLUMNS) - 2))])
     return buffer.getvalue()
 
 
@@ -4743,10 +4886,13 @@ def _render_csv(selected_sections: dict[str, Any]) -> str:
 # return are on the list for the same reason, though `display_text` already writes them as visible `<U+0009>` and
 # `<U+000D>`.
 _CSV_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
+# Where the list separator is a semicolon, a spreadsheet splits a cell at each one and reads the rest as a new cell.
+_CSV_SPLIT_FORMULA = re.compile(r';(?=[\s"]*[=+\-@])')
 
 
 def csv_safe_cell(value: Any) -> str:
-    """The text of one CSV cell, with a single quote in front of any text that starts a spreadsheet formula.
+    """The text of one CSV cell, with a single quote in front of any text that starts a spreadsheet formula, also where
+    a spreadsheet that separates at semicolons would start a new cell.
 
     Every CSV writer in the product goes through this helper. A number the code writes itself (an `int` or `float`,
     never text that merely looks like one) stays numeric, so `-5` stays `-5`.
@@ -4754,6 +4900,7 @@ def csv_safe_cell(value: Any) -> str:
     text = _csv_value(value)
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return text
+    text = _CSV_SPLIT_FORMULA.sub(";'", text)
     return "'" + text if text.startswith(_CSV_FORMULA_LEADS) else text
 
 
@@ -5145,6 +5292,10 @@ def _render_policy_explanations_html(rows: list[dict[str, Any]], heading: Any = 
     parts = [f"<section><h2>{_html(title)}</h2>"]
     if note:
         parts.append(f'<p class="coverage-note">{_html(note)}</p>')
+    left_out, left_out_note = _unexplained_policies(heading)
+    if left_out:
+        parts.append(f'<p class="coverage-note">{_html(left_out_note)}</p><ul>'
+                     + "".join(f"<li>{_html(_unexplained_policy_text(row))}</li>" for row in left_out) + "</ul>")
     for row in rows:
         explainer = row["explainer"]
         verdict = row["verdict"].replace("_", " ").capitalize()
@@ -5217,7 +5368,7 @@ def _render_bundle_reference(key: str, citations: Iterable[Mapping[str, Any]]) -
 def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = None,
                  findings_available: bool = True, citations: Iterable[Mapping[str, Any]] = (),
                  links: Mapping[str, Any] | None = None, profile: str | None = None,
-                 temporary_key: bool = False) -> str:
+                 temporary_key: bool = False, sampled: Iterable[str] = ()) -> str:
     summary = _mapping(selected_sections.get("summary"))
     # Anchors come from relationships settled before masking; a renderer called on its own settles them here.
     links = _link_map(selected_sections) if links is None else links
@@ -5231,7 +5382,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         "<h1>Auditex Report</h1>",
         f"<p class=\"report-disclaimer\">{_html(REPORT_DISCLAIMER)}</p>",
         "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
-        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html", findings_available, profile, temporary_key)),
+        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html", findings_available, profile, temporary_key, sampled)),
         "</ul></section>",
         _render_figures(selected_sections, findings_available=findings_available),
         "<p class=\"facts\">",
@@ -5249,7 +5400,10 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
     if "findings" in selected_sections:
         finding_rows = _dict_rows(selected_sections.get("findings"))
         sections.append(_render_findings_table("Findings", finding_rows, "findings",
-                                               links if links.get("findings") == len(finding_rows) else None))
+                                               links if links.get("findings") == len(finding_rows) else None)
+                        if findings_available else
+                        '<section id="findings"><h2>Findings</h2><p class="empty">Findings source unavailable: no findings '
+                        "are shown and none are concluded.</p></section>")
     if "proof_table" in selected_sections:
         sections.append(_render_proof_table(_dict_rows(selected_sections.get("proof_table")), links))
     if "next_actions" in selected_sections:
@@ -5278,8 +5432,8 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         sections.append(_render_register_section("Reviewer Index", selected_sections.get("reviewer_index")))
     if "baseline_alignment" in selected_sections:
         sections.append(_render_bundle_reference("baseline_alignment", citations))
-    if "policy_explanations" in selected_sections:
-        sections.append(_render_policy_explanations_html(_dict_rows(selected_sections["policy_explanations"]),
+    if "policy_explanations" in selected_sections or _unexplained_policies(policy_heading)[0]:
+        sections.append(_render_policy_explanations_html(_dict_rows(selected_sections.get("policy_explanations")),
                                                          policy_heading))
     for key, title in (
         ("detection_coverage", "Detection Coverage"),
@@ -5306,21 +5460,22 @@ def _sarif_rule_help_markdown(finding: Mapping[str, Any]) -> str:
     GitHub Code Scanning surfaces ``help.markdown`` in the Security UI;
     a structured block (description / impact / remediation / mapped controls /
     references) makes findings actionable inline rather than forcing operators
-    to open the auditex bundle to figure out what a rule means.
+    to open the auditex bundle to figure out what a rule means. Every value can
+    hold tenant text, so each is escaped to show literally.
     """
     parts: list[str] = []
-    title = _text(finding.get("title")) or _text(finding.get("rule_id")) or "Auditex finding"
+    title = markdown_inline(finding.get("title")) or markdown_inline(finding.get("rule_id")) or "Auditex finding"
     parts.append(f"## {title}")
-    description = _text(finding.get("description"))
+    description = markdown_inline(finding.get("description"))
     if description:
         parts.append(f"**Description:** {description}")
-    impact = _text(finding.get("impact"))
+    impact = markdown_inline(finding.get("impact"))
     if impact:
         parts.append(f"**Impact:** {impact}")
-    remediation = _text(finding.get("remediation"))
+    remediation = markdown_inline(finding.get("remediation"))
     if remediation:
         parts.append(f"**Remediation:** {remediation}")
-    severity = _text(finding.get("severity"))
+    severity = markdown_inline(finding.get("severity"))
     if severity:
         parts.append(f"**Severity:** {severity}")
     framework_mappings = (
@@ -5332,17 +5487,22 @@ def _sarif_rule_help_markdown(finding: Mapping[str, Any]) -> str:
         rows: list[str] = []
         for framework, controls in sorted(framework_mappings.items()):
             if isinstance(controls, list) and controls:
-                control_text = ", ".join(_text(c) for c in controls if _text(c))
+                control_text = ", ".join(markdown_inline(c) for c in controls if markdown_inline(c))
                 if control_text:
-                    rows.append(f"- **{framework}**: {control_text}")
+                    rows.append(f"- **{markdown_inline(framework)}**: {control_text}")
         if rows:
             parts.append("**Mapped controls:**\n\n" + "\n".join(rows))
     references = finding.get("references")
     if isinstance(references, list) and references:
-        ref_lines = "\n".join(f"- {_text(ref)}" for ref in references if _text(ref))
+        ref_lines = "\n".join(f"- {markdown_inline(ref)}" for ref in references if markdown_inline(ref))
         if ref_lines:
             parts.append("**References:**\n\n" + ref_lines)
     return "\n\n".join(parts)
+
+
+def _sarif_message(text: str) -> str:
+    """Plain message text: SARIF reads ``[text](target)`` in it as a link, so backslashes and brackets are escaped."""
+    return re.sub(r"([\\\[\]])", r"\\\1", text)
 
 
 def _sarif_help_uri(rule_id: str, *, platform: str = "") -> str:
@@ -5497,6 +5657,7 @@ def render_sarif(
     stable_keys: list[dict[str, Any]] | None = None,
     dispositions: list[str] | None = None,
     withhold_waiver_reason: bool = False,
+    notes: Iterable[str] = (),
 ) -> dict[str, Any]:
     """SARIF 2.1.0 for the findings of a run. ``stable_keys`` (``stable_export_keys``, aligned with ``findings``)
     replace the fingerprints a shareable export would otherwise take from pseudonymised ids; ``dispositions``
@@ -5566,7 +5727,7 @@ def render_sarif(
             "ruleIndex": rule_index.get(rule_id, 0),
             "level": _SARIF_LEVELS.get(_text(finding.get("severity")).lower(), "warning"),
             "message": {
-                "text": _text(finding.get("title")) or _text(finding.get("description")) or rule_id,
+                "text": _sarif_message(_text(finding.get("title")) or _text(finding.get("description")) or rule_id),
             },
             "locations": [
                 {
@@ -5639,7 +5800,8 @@ def render_sarif(
                 "automationDetails": {
                     "id": _text(manifest_dict.get("run_id") or summary_dict.get("run_id") or "auditex-run"),
                     "description": {
-                        "text": f"Auditex {platform_label} audit run for tenant {_text(summary_dict.get('tenant_name'), 'unknown')}",
+                        "text": f"Auditex {platform_label} audit run for tenant {_text(summary_dict.get('tenant_name'), 'unknown')}"
+                        + "".join(f". {note.rstrip('.')}" for note in notes),
                     },
                 },
                 "properties": {"auditex.platform": platform},
@@ -5698,7 +5860,7 @@ def _oscal_evidence(refs: Any) -> list[dict[str, Any]]:
         )
         row: dict[str, Any] = {
             "href": href,
-            "description": f"{_text(ref.get('artifact_kind'), 'artifact')} {_text(ref.get('record_key'))}".strip(),
+            "description": markdown_inline(f"{_text(ref.get('artifact_kind'), 'artifact')} {_text(ref.get('record_key'))}"),
         }
         if props:
             row["props"] = props
@@ -5716,6 +5878,7 @@ def render_oscal(
     stable_keys: list[dict[str, Any]] | None = None,
     dispositions: list[str] | None = None,
     withhold_waiver_reason: bool = False,
+    notes: Iterable[str] = (),
 ) -> dict[str, Any]:
     """OSCAL Assessment Results 1.1.2 for the findings of a run.
 
@@ -5780,8 +5943,10 @@ def render_oscal(
             )
             if stamp
         )
-        title = _text(finding.get("title")) or _text(finding.get("rule_id")) or _text(finding.get("id")) or "Auditex finding"
-        description = _text(finding.get("description")) or title
+        # OSCAL reads titles, descriptions and remarks as Markdown, so tenant text in them is escaped.
+        title = (markdown_inline(finding.get("title")) or markdown_inline(finding.get("rule_id"))
+                 or markdown_inline(finding.get("id")) or "Auditex finding")
+        description = markdown_inline(finding.get("description")) or title
         observation: dict[str, Any] = {
             "uuid": observation_uuid,
             "title": title,
@@ -5805,7 +5970,7 @@ def render_oscal(
             {
                 "subject-uuid": str(_uuid.uuid5(_uuid.NAMESPACE_URL, f"{AUDITEX_OSCAL_NS}/subject/{name}")),
                 "type": "inventory-item",
-                "title": _text(item),
+                "title": markdown_inline(item),
             }
             for item, name in zip(subject_items, subject_names, strict=True)
         ]
@@ -5840,10 +6005,10 @@ def render_oscal(
         }
         remediation = _text(finding.get("remediation")).strip()
         if remediation:
-            finding_entry["remarks"] = remediation
+            finding_entry["remarks"] = markdown_inline(remediation)
         if disposition == "accepted":
             finding_entry["target"]["status"]["remarks"] = (
-                f"Accepted risk: {_waiver_justification(finding, withhold_reason=withhold_waiver_reason)}. "
+                f"Accepted risk: {markdown_inline(_waiver_justification(finding, withhold_reason=withhold_waiver_reason))}. "
                 "The control stays not satisfied."
             )
         findings_oscal.append(finding_entry)
@@ -5851,7 +6016,7 @@ def render_oscal(
     result: dict[str, Any] = {
         "uuid": str(_uuid.uuid5(_uuid.NAMESPACE_URL, f"{AUDITEX_OSCAL_NS}/result/{assessment_uuid}")),
         "title": "Auditex audit findings",
-        "description": "Findings produced by Auditex collectors and rules.",
+        "description": " ".join(["Findings produced by Auditex collectors and rules.", *map(markdown_inline, notes)]),
         "start": collected,
         "end": ended,
         "props": _oscal_props(("auditex.collection_time_basis", time_basis)),
@@ -5877,7 +6042,7 @@ def render_oscal(
         "assessment-results": {
             "uuid": str(_uuid.uuid5(_uuid.NAMESPACE_URL, f"{AUDITEX_OSCAL_NS}/assessment/{assessment_uuid}")),
             "metadata": {
-                "title": f"Auditex {platform_label} Assessment Results for {_text(summary_dict.get('tenant_name'), 'unknown tenant')}",
+                "title": f"Auditex {platform_label} Assessment Results for {markdown_inline(_text(summary_dict.get('tenant_name'), 'unknown tenant'))}",
                 "version": _text(manifest_dict.get("schema_contract_version") or summary_dict.get("schema_version") or "0"),
                 "oscal-version": "1.1.2",
                 "last-modified": now,
@@ -5894,13 +6059,14 @@ def _render_sarif(
     stable_keys: list[dict[str, Any]] | None = None,
     dispositions: list[str] | None = None,
     withhold_waiver_reason: bool = False,
+    notes: Iterable[str] = (),
 ) -> str:
     findings = _dict_rows(selected_sections.get("findings"))
     summary = _mapping(selected_sections.get("summary"))
     manifest = _mapping(selected_sections.get("manifest"))
     return _json(render_sarif(
         findings=findings, summary=summary, manifest=manifest, stable_keys=stable_keys, dispositions=dispositions,
-        withhold_waiver_reason=withhold_waiver_reason,
+        withhold_waiver_reason=withhold_waiver_reason, notes=notes,
     ))
 
 
@@ -5909,13 +6075,14 @@ def _render_oscal(
     stable_keys: list[dict[str, Any]] | None = None,
     dispositions: list[str] | None = None,
     withhold_waiver_reason: bool = False,
+    notes: Iterable[str] = (),
 ) -> str:
     findings = _dict_rows(selected_sections.get("findings"))
     summary = _mapping(selected_sections.get("summary"))
     manifest = _mapping(selected_sections.get("manifest"))
     return _json(render_oscal(
         findings=findings, summary=summary, manifest=manifest, stable_keys=stable_keys, dispositions=dispositions,
-        withhold_waiver_reason=withhold_waiver_reason,
+        withhold_waiver_reason=withhold_waiver_reason, notes=notes,
     ))
 
 
@@ -5979,6 +6146,20 @@ def _with_temporary_key_notice(content: str, format_name: str, context: Redactio
     return _json(document) + ("\n" if content.endswith("\n") else "")
 
 
+class FindingsUnavailableError(ValueError):
+    """A findings export with no findings to read: written anyway, it would look like a run without findings."""
+
+
+def _refuse_empty_findings_export(format_name: str, selected: Mapping[str, Any], findings_available: bool) -> None:
+    if format_name in {"sarif", "oscal"} and "findings" not in selected:
+        raise FindingsUnavailableError(
+            f"a {format_name} export holds findings only, and the findings section is left out; nothing was written")
+    if format_name in {"csv", "sarif", "oscal"} and "findings" in selected and not findings_available:
+        raise FindingsUnavailableError(
+            f"the run's findings are missing or cannot be read, so a {format_name} export would show none; nothing was "
+            "written. Restore reports/report-pack.json and findings/findings.json, or run the audit again")
+
+
 def preview_report(
     *,
     run_dir: str,
@@ -6004,7 +6185,12 @@ def preview_report(
         selected.pop("policy_explanations", None)
         selected.pop("local_answer", None)
     # The Google heading comes from the unredacted, validated baseline, never from the masked rows.
-    heading = bundle.get("policy_explanations") if "policy_explanations" in selected else None
+    # The policies without an explanation have no row in the section, so the heading follows the reader's choice of it.
+    wanted = (include_sections is None or "policy_explanations" in include_sections) and (
+        "policy_explanations" not in (exclude_sections or []))
+    heading = bundle.get("policy_explanations") if wanted else None
+    sampled = _sampled_lists(_mapping(bundle.get("sections")))
+    notes = _export_notes(bundle, sampled)
     run_path = Path(run_dir)
     citations, evidence_missing = _preview_section_citations(
         run_path=run_path,
@@ -6020,17 +6206,18 @@ def preview_report(
         isinstance(finding_data, list) and all(isinstance(row, Mapping) for row in finding_data)
     )
     findings_available = findings_available and RunBundle(run_path).unreadable_finding_source() is None
+    _refuse_empty_findings_export(format_name, selected, findings_available)
     # Finding-to-proof anchors are settled from the unmasked sections, before masking can make two labels equal.
     links = _link_map(selected)
     renderers = {
         "json": _render_json,
         "md": functools.partial(_render_markdown, policy_heading=heading, findings_available=findings_available,
-                                profile=profile),
-        "csv": _render_csv,
+                                profile=profile, sampled=sampled),
+        "csv": functools.partial(_render_csv, notes=notes),
         "html": functools.partial(_render_html, policy_heading=heading, findings_available=findings_available,
-                                  links=links, profile=profile),
-        "sarif": _render_sarif,
-        "oscal": _render_oscal,
+                                  links=links, profile=profile, sampled=sampled),
+        "sarif": functools.partial(_render_sarif, notes=notes),
+        "oscal": functools.partial(_render_oscal, notes=notes),
     }
     manifest = RunBundle(run_path).manifest()
     ids = legacy_google_customer_ids(manifest)

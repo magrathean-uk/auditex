@@ -496,7 +496,7 @@ def test_report_escapes_markup_and_redacts_assessment_again(tmp_path, assessment
 
 
 @pytest.mark.parametrize("fmt", ["json", "md", "html", "csv", "sarif", "oscal"])
-def test_no_explainer_keeps_report_unchanged(tmp_path, assessment, fmt, monkeypatch):
+def test_no_explainer_adds_no_section_but_the_report_says_so(tmp_path, assessment, fmt, monkeypatch):
     import datetime
     class FrozenDateTime(datetime.datetime):
         @classmethod
@@ -505,12 +505,22 @@ def test_no_explainer_keeps_report_unchanged(tmp_path, assessment, fmt, monkeypa
     root = tmp_path / "report"
     root.mkdir()
     (root / "run-manifest.json").write_text('{"run_id":"wire-test"}')
+    (root / "findings").mkdir()
+    (root / "findings" / "findings.json").write_text("[]")
     before = preview_report(run_dir=str(root), format_name=fmt, profile="local")
     payload = assessment_with_row(assessment, "not_met")
     del payload["policies"][0]["explainer"]
     (root / "model_assessment.json").write_text(json.dumps(payload))
     after = preview_report(run_dir=str(root), format_name=fmt, profile="local")
-    assert after == before
+    assert after["sections"] == before["sections"]
+    if fmt == "json":
+        assert after == before
+    elif fmt in {"md", "html"}:
+        assert PBI not in before["content"].replace("\\", "")
+        assert f"{PBI} - Not met: " in after["content"].replace("\\", "")
+    else:
+        note = "policy verdicts of the run's rule assessment are not included in this export"
+        assert note not in before["content"] and note in after["content"]
 
 
 def test_markdown_keeps_apostrophes_but_escapes_markup():
