@@ -41,10 +41,21 @@ further than Reports keeps), `audit_span_short:<days>` (the read did not cover t
 instant: short, stale or disjoint; the number is the days of the window it did cover), `collection_truncated`, `invalid_window`, `hide_state_unknown`, `modified_time_unavailable`,
 `own_tenant_unknown`, `events_read_incomplete` and `window_unreadable` (Google Workspace), `oauth_grants_unreadable`,
 `apps_script_not_assessed` (the Apps Script part of the Google OAuth signal, see below), `subject_scoped` (Gmail
-settings were read for one mailbox, not the domain) and `wave_2_planned` (the signal is catalogued but its rule is not
-built yet). On Google Workspace `malformed_section` means the saved breach-event read is not exactly what the collector
+settings were read for one mailbox, not the domain), the Google Workspace codes in the table below and
+`wave_2_planned` (the signal is catalogued but its rule is not built yet). On Google Workspace `malformed_section` means the saved breach-event read is not exactly what the collector
 writes (a missing, extra or repeated stream, a status that is not one of `ok`, `partial` or `failed`, a truncation flag
 that is not a real boolean); such a read is `not_assessed`, never partial evidence or clear.
+
+| Google Workspace code | Meaning |
+|---|---|
+| `inactive_mailboxes_not_read:<n>` | `<n>` suspended or archived mailboxes were not read, because delegation does not act as an inactive account. Both Gmail signals read `partial`. An attacker's filter is still there when the account is restored, so check these mailboxes separately. |
+| `internal_domains_unknown` | A mailbox forwards mail, but the run knew none of the tenant's own domains, so whether the address is outside was not judged. Collect the Directory domains list or give `--domain`. |
+| `no_mailbox_read` | The run holds no mailbox settings at all. |
+| `gmail_security_filter_unreadable` | A filter or a mailbox's filter list could not be read. |
+| `creation_time_unreadable`, `admin_flag_unreadable` | A super admin's creation time, or whether an account is a super admin, was not returned. |
+| `grant_target_not_current_admin` | Super admin was granted in the window to an address that is no current super admin's (renamed, demoted or deleted). `context_rows` points to each such record. |
+| `token_authorise_window_short`, `token_authorise_read_incomplete` | The OAuth authorisation read did not cover the whole window, or was cut or partly unreadable. |
+
 A found signal keeps any gap in `limits`, so you see what the run could not read. Findings from existing hygiene rules
 that the catalogue maps to a signal appear as `supporting_finding_ids`; they do not make the signal `found`, except for
 a signal with no breach rule of its own (the Gmail forwarding filter) and the Exchange mailbox-forwarding and
@@ -78,9 +89,12 @@ A run that never collected any breach evidence carries no block.
   `apps_script_not_assessed`, and a found signal lists that limit.
 - **OAuth token spread (Google)** raises a finding when five distinct users authorised a client outside the allow list
   within the breach window.
-  The Reports read covers the window plus an hour, up to 180 days and 20,000 activities. A capped read or one with
-  unreadable events can still establish a finding once a client reaches the threshold. The count is a lower bound
-  and the signal records incomplete coverage. When no client reaches the threshold, the incomplete read stays partial.
+  The Reports read covers the window plus an hour, up to 180 days and 20,000 activities. A capped read, one shorter
+  than the window or one with unreadable events can still establish a finding once a client reaches the threshold.
+  The count is a lower bound and the signal records incomplete coverage. When no client reaches the threshold, the incomplete read stays partial.
+- **Super admins (Google)** are the accounts that hold the role when the run reads the Directory. A grant in the
+  window to an account that was renamed, demoted or deleted since is not a finding: the signal reads `partial`, and
+  its `context_rows` points to the event, which names the account.
 - **Replay bounds** for Google admin breach events are compared exactly against the window ending at the run's as-of
   instant. Short or retention-limited bounds read `partial`. A live admin-event read allows up to an hour between
   the end of its read and the report. The separate token authorisation check uses that hour of end-time tolerance

@@ -26,6 +26,7 @@ from auditex.google_workspace.collectors import (
 from auditex.google_workspace.findings import build_google_findings
 from auditex.google_workspace.scuba_projection import _dkim_text
 from azure_tenant_audit import dns_lookup
+from azure_tenant_audit.breach.report import build_breach_sweep
 from azure_tenant_audit.collection_gaps import (
     bounded_sample_gap,
     bounded_sample_records,
@@ -346,6 +347,107 @@ def test_a_super_admin_grant_for_an_account_that_is_no_longer_one_is_never_clear
     assert super_admin_coverage(snapshot, now=NOW, window_days=30) == ({}, {})
 
 
+@pytest.mark.parametrize("flag", [{}, {"is_admin": None}, {"is_admin": "false"}])
+def test_a_user_row_that_does_not_say_whether_it_is_an_admin_leaves_the_signal_not_assessed(flag: dict[str, Any]) -> None:
+    snapshot = {"google_users": _section({"primary_email": "ada@example.com", **flag})}
+    assert super_admin_coverage(snapshot, now=NOW, window_days=30) == ({SUPER_ADMIN_RULE: "admin_flag_unreadable"}, {})
+
+
+def _signal(snapshot: dict[str, Any], signal: str, *findings: dict[str, Any]) -> dict[str, Any]:
+    ledger = [{"collector": name, "coverage_status": "complete"}
+              for name in ("google_directory", "google_gmail_settings", "google_breach_events")]
+    block = build_breach_sweep(provider="gws", findings=list(findings), normalized_snapshot=snapshot, coverage_ledger=ledger,
+                               window_days=30, now=NOW)
+    return next(row for row in block["signals"] if row["id"] == signal)
+
+
+def test_the_report_points_to_a_grant_for_an_account_that_is_no_longer_a_super_admin() -> None:
+    grant = {"kind": "google_breach_event", "event": "GRANT_ADMIN_PRIVILEGE", "event_time": "2026-11-27T09:00:00Z"}
+    snapshot = {
+        "google_users": _section({"primary_email": "ada@example.com", "is_admin": True, "creation_time": "2020-01-01T00:00:00Z"}),
+        "google_breach_events": _section(
+            {**grant, "user_email": "ada@example.com"}, {**grant, "user_email": "gone@example.com"},
+            {"kind": "google_breach_events_read_state", "complete": True, "removal_stream_complete": True,
+             "window_start": "2026-06-01T00:00:00Z", "window_end": NOW.isoformat()}),
+    }
+    row = _signal(snapshot, "gws.super_admin")
+    assert (row["status"], row["reason"]) == ("partial", "grant_target_not_current_admin")
+    [entry] = row["context_rows"]
+    assert (entry["artifact_path"], entry["json_pointer"]) == ("normalized/google_breach_events.json", "/records/1")
+    assert "2026-11-27T09:00:00Z" in entry["message"] and "gone@example.com" not in entry["message"]
+
+
+@pytest.mark.parametrize("forward", [
+    {"filters": [{"id": "f1", "criteria": {}, "action": {"forward": "out@example.net"}}]},
+    {"auto_forwarding": {"enabled": True, "emailAddress": "out@example.net"}},
+])
+def test_forwarding_nobody_could_judge_is_never_clear(forward: dict[str, Any]) -> None:
+    signal = "gws.gmail_forwarding_filter"
+    mailbox = {"id": "m1", "user_email": "ada@example.com", "filters": [], **forward}
+    unknown = {"google_mailbox_settings": _section(mailbox),
+               "snapshot": {"internal_domains": [], "internal_domains_status": "unknown"}}
+    assert not [row for row in build_google_findings(unknown, now=NOW) if row["category"] == "mail"]
+    row = _signal(unknown, signal)
+    assert (row["status"], row["reason"]) == ("not_assessed", "internal_domains_unknown")
+    known = {**unknown, "snapshot": {"internal_domains": ["example.net"], "internal_domains_status": "known"}}
+    assert _signal(known, signal)["status"] == "clear"
+    # No mailbox forwards anything, so the domains do not matter.
+    quiet = {**unknown, "google_mailbox_settings": _section({"id": "m1", "user_email": "ada@example.com", "filters": []})}
+    assert _signal(quiet, signal)["status"] == "clear"
+
+
+def test_both_gmail_signals_name_mailboxes_that_were_not_read() -> None:
+    read = {"google_mailbox_settings": _section({"id": "m1", "user_email": "ada@example.com", "filters": []})}
+    skipped = {**read, "google_users": _section({"primary_email": "ada@example.com"},
+                                                {"primary_email": "bo@example.com", "suspended": True})}
+    for signal in ("gws.gmail_forwarding_filter", "gws.filter_trashes_security_sender"):
+        assert _signal(read, signal)["status"] == "clear"
+        row = _signal(skipped, signal)
+        assert (row["status"], row["reason"]) == ("partial", "inactive_mailboxes_not_read:1")
+        row = _signal({}, signal)
+        assert (row["status"], row["reason"]) == ("not_assessed", "no_mailbox_read")
+
+
+# ---- an empty users list is not an empty tenant ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("collector", [GoogleDirectoryCollector, GoogleGmailSettingsCollector])
+def test_an_empty_users_list_is_a_failed_read(collector: type) -> None:
+    result = collector().run({"client": _Directory()})
+    [row] = [row for row in result.coverage if row["name"] == "users"]
+    assert (result.status, row["status"], row["error_class"]) == ("partial", "failed", "malformed_response")
+
+
+def test_a_replay_with_an_empty_users_list_is_not_complete(tmp_path: Path) -> None:
+    sample = tmp_path / "sample.json"
+    for name, users, code in (("empty", [], 1), ("one", [{"id": "u1", "primaryEmail": "ada@example.com", "isAdmin": True}], 0)):
+        sample.write_text(json.dumps({"google_directory": {"users": {"value": users}}}), encoding="utf-8")
+        assert google_run.run_google_offline(sample_path=sample, out=tmp_path / "out", tenant_name="Example", run_name=name,
+                                             domain="example.com", customer_id=None) == code
+    ledger = json.loads((tmp_path / "out/Example-empty/normalized/coverage_ledger.json").read_text(encoding="utf-8"))
+    [row] = [row for row in ledger["records"] if row["collector"] == "google_directory"]
+    assert row["coverage_status"] == "partial_success"
+
+
+# ---- SPF records that protect nothing --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("spf", "rules"), [
+    ({"present": True, "all_qualifier": "+"}, {"google.dns_spf_passthrough"}),
+    ({"present": True, "all_qualifier": "?"}, {"google.dns_spf_passthrough"}),
+    ({"present": True, "all_qualifier": "-", "multiple_records": True}, {"google.dns_spf_multiple_records"}),
+    ({"present": True, "all_qualifier": "~", "multiple_records": False}, set()),
+    ({"present": False}, {"google.dns_spf_missing"}),
+])
+def test_a_google_domain_with_an_open_or_void_spf_record_has_a_finding(spf: dict[str, Any], rules: set[str]) -> None:
+    posture = {"id": "example.com", "domain": "example.com", "spf": spf}
+    findings = {row["rule_id"]: row for row in build_google_findings({"google_dns_posture": _section(posture)}, now=NOW)}
+    assert {rule for rule in findings if rule.startswith("google.dns_spf")} == rules
+    assert all(findings[rule]["severity"] == "high" for rule in rules - {"google.dns_spf_missing"})
+    alias = build_google_findings({"google_dns_posture": _section({**posture, "alias": True})}, now=NOW)
+    assert not [row for row in alias if row["rule_id"].startswith("google.dns_spf")]
+
+
 # ---- calendar, mailbox, group and sampled reads carry their gap on the raw section -----------------------------------
 
 
@@ -432,7 +534,7 @@ def _unknown(*users: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def test_absent_two_step_and_login_evidence_names_every_rule_it_leaves_unjudged() -> None:
     admin = {"id": "a", "primary_email": "admin@example.com", "is_admin": True}
-    user = {"id": "u", "primary_email": "user@example.com", "is_enforced_in_2sv": True,
+    user = {"id": "u", "primary_email": "user@example.com", "is_admin": False, "is_delegated_admin": False, "is_enforced_in_2sv": True,
             "last_login_time": "2026-11-28T00:00:00Z"}
     unknown = _unknown(admin, user)
     assert unknown["user_2sv_enforcement"]["rules_not_evaluated"] == [

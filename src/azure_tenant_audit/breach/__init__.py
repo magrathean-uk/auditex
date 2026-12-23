@@ -77,6 +77,7 @@ RuleFunction = Callable[..., list[dict[str, Any]]]
 CoverageCheck = Callable[..., tuple[dict[str, str], dict[str, str]]]
 _REGISTRY: dict[str, list[RuleFunction]] = {provider: [] for provider in PROVIDERS}
 _COVERAGE_CHECKS: dict[str, list[CoverageCheck]] = {provider: [] for provider in PROVIDERS}
+_SIGNAL_CONTEXT: dict[str, Callable[..., list[dict[str, str]]]] = {}
 
 
 def window_days(source: Any = None) -> int:
@@ -120,6 +121,16 @@ def register_coverage(check: CoverageCheck, *, provider: str = "m365") -> Covera
 
 def coverage_checks(provider: str) -> tuple[CoverageCheck, ...]:
     return tuple(_COVERAGE_CHECKS[provider])
+
+
+def register_context(signal_id: str, rows: Callable[..., list[dict[str, str]]]) -> None:
+    """Register the function that points a signal's report row at evidence its rules did not judge."""
+    _SIGNAL_CONTEXT[signal_id] = rows
+
+
+def signal_context(signal_id: str, snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, str]]:
+    rows = _SIGNAL_CONTEXT.get(signal_id)
+    return rows(snapshot, now=now, window_days=window_days) if rows else []
 
 
 def run_rules(

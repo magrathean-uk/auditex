@@ -528,7 +528,7 @@ def _returned(rule: str, value: Any, pseudonymise: Pseudonymise) -> Any:
     ``unusable``."""
     if rule in ("dns_posture.dmarc_monitor_only", "google.dns_dmarc_monitor_only"):
         return "" if value == "" else _vocab(value, _DMARC_POLICIES)
-    if rule == "dns_posture.spf_passthrough":
+    if rule in ("dns_posture.spf_passthrough", "google.dns_spf_passthrough"):
         return _vocab(value, _SPF_QUALIFIERS)
     if rule == "dns_posture.mta_sts_testing_mode":
         return _vocab(value, _MTA_STS_MODES)
@@ -547,7 +547,7 @@ def _returned(rule: str, value: Any, pseudonymise: Pseudonymise) -> Any:
             return UNUSABLE
         return {"fetch_status": _vocab(value.get("fetch_status"), _MTA_STS_FETCH),
                 "http_status": _count_value(value.get("http_status"))}
-    if rule in ("google.dns_spf_missing", "google.dns_dkim_missing"):
+    if rule in ("google.dns_spf_missing", "google.dns_spf_multiple_records", "google.dns_dkim_missing"):
         return _name(value, pseudonymise)
     return None if value is None else UNUSABLE
 

@@ -100,21 +100,24 @@ def test_token_spread_uses_distinct_users_one_finding_per_client_and_client_id_w
     (grant("42", scopes=""), {}, "token_authorise_read_incomplete"),
     (grant("42", when="bad"), {}, "token_authorise_read_incomplete"),
 ])
-def test_incomplete_token_evidence_suppresses_even_apparent_hits(bad, fields, reason):
+def test_incomplete_token_evidence_keeps_a_proven_hit_and_reads_partial(bad, fields, reason):
     events = [grant(str(user)) for user in range(10, 15)]
     events += [grant(str(user), client="222") for user in range(10, 14)]
     if bad is not None:
         events.append(bad)
     snap = snapshot(section(events, **fields))
     findings = token_authorize_spread(snap, now=AS_OF, window_days=30)
-    if reason == "token_authorise_window_short":
-        assert findings == []
-        assert token_authorize_coverage(snap, now=AS_OF, window_days=30) == ({RULE: reason}, {})
-    else:
-        assert [(row["id"], row["returned_value"]["users"]) for row in findings] == [
-            ("google.breach_token_authorize_spread:123456789-test.apps.googleusercontent.com", 5),
-        ]
-        assert token_authorize_coverage(snap, now=AS_OF, window_days=30) == ({}, {RULE: reason})
+    assert [(row["id"], row["returned_value"]["users"]) for row in findings] == [
+        ("google.breach_token_authorize_spread:123456789-test.apps.googleusercontent.com", 5),
+    ]
+    assert token_authorize_coverage(snap, now=AS_OF, window_days=30) == ({}, {RULE: reason})
+
+
+def test_a_window_longer_than_the_log_keeps_the_client_that_many_users_authorised():
+    snap = snapshot(section([grant(str(user)) for user in range(10, 15)]))
+    [finding] = token_authorize_spread(snap, now=AS_OF, window_days=365)
+    assert finding["affected_objects"] == [CLIENT] and "lower bound" in finding["description"]
+    assert token_authorize_coverage(snap, now=AS_OF, window_days=365) == ({}, {RULE: "token_authorise_window_short"})
 
 
 def test_cut_token_read_below_threshold_is_partial():

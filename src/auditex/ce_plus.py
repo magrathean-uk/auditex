@@ -89,11 +89,11 @@ _KNOWN_RULE_REASONS = frozenset(
     federation_configuration_not_collected federation_setting_not_read inputs_not_available
     mailbox_smtp_auth_count_not_returned malware_filter_settings_not_returned mta_sts_policy_not_fetched
     no_assigned_update_ring no_collector_mapping no_custom_domains no_device_configurations
-    no_devices_in_os_lifecycle_scope no_domain_records no_managed_devices no_windows_devices
+    no_devices_in_os_lifecycle_scope no_domain_records no_managed_devices no_users no_windows_devices
     policy_assignments_not_read_for_every_policy policy_assignments_not_read_in_full resolver_error
     ring_assignments_not_read_for_every_ring ring_settings_not_returned risk_detail_hidden
     sharepoint_settings_not_collected signal_not_collected signin_activity_unavailable site_permissions_not_read
-    smtp_auth_setting_not_returned status_unreadable tenant_domains_unknown tls_rpt_not_collected
+    smtp_auth_setting_not_returned status_unreadable subject_scoped tenant_domains_unknown tls_rpt_not_collected
     transport_config_not_returned update_managed_by_other_means update_management_not_collected
     """.split()
 )

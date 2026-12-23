@@ -919,7 +919,7 @@ def _record_policy_placement(
                     "status": "partial",
                     "item_count": 0,
                     "error_class": "malformed_response",
-                    "error": "A Directory user has no usable id, primary address or organisational unit path.",
+                    "error": "The Directory users list is empty, or a user has no usable id, primary address or organisational unit path.",
                 },
             )
         )

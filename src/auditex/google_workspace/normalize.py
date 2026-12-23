@@ -89,6 +89,10 @@ def _record(kind: str, source: str, object_id: str, **fields: Any) -> dict[str, 
     return _compact(payload)
 
 
+def _flag(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
 def _email_domain(value: Any) -> str | None:
     text = str(value or "")
     if "@" not in text:
@@ -256,11 +260,14 @@ def user_read_malformed(directory: dict[str, Any] | None) -> bool:
     """Whether the listed Directory users cannot be joined: a row that is not an object or has an id, primary address
     or (when given) OU path outside the identity grammar, or two different rows sharing an id or (ignoring case) a
     primary address. The projection refuses such a read, so the read must say so. An identical repeat (a replayed
-    row) is the same account and is kept once, as the record keys keep it (GWS-R2)."""
+    row) is the same account and is kept once, as the record keys keep it (GWS-R2). A list read without an error that
+    holds no user at all is malformed too: a tenant always has an administrator's account."""
     users = directory.get("users") if isinstance(directory, dict) else None
     values = users.get("value") if isinstance(users, dict) else None
     if not isinstance(values, list):
         return False
+    if not values:
+        return not (users.get("error") or users.get("error_class") or section_was_cut(users))
     distinct: dict[str, dict[str, Any]] = {}
     for row in values:
         if (not isinstance(row, dict) or not identity_key(row.get("id")) or not identity_key(row.get("primaryEmail"))
@@ -1156,10 +1163,11 @@ def build_google_normalized_snapshot(
             str(item.get("id") or item.get("primaryEmail")),
             primary_email=item.get("primaryEmail"),
             display_name=(item.get("name") or {}).get("fullName") if isinstance(item.get("name"), dict) else item.get("name"),
-            is_admin=bool(item.get("isAdmin")),
-            is_delegated_admin=bool(item.get("isDelegatedAdmin")),
+            # Only a real boolean is an answer: an absent, null or text flag is left out, so it reads unknown.
+            is_admin=_flag(item.get("isAdmin")),
+            is_delegated_admin=_flag(item.get("isDelegatedAdmin")),
             # Super admin or delegated admin: the flag the 2-step verification and stale-account rules use.
-            is_privileged=bool(item.get("isAdmin") or item.get("isDelegatedAdmin")),
+            is_privileged=item.get("isAdmin") is True or item.get("isDelegatedAdmin") is True,
             suspended=bool(item.get("suspended")),
             archived=bool(item.get("archived")),
             is_enrolled_in_2sv=item.get("isEnrolledIn2Sv"),

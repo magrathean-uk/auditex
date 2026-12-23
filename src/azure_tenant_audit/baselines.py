@@ -949,8 +949,23 @@ def _google_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str 
     list_name = _GOOGLE_RULE_LISTS.get((_GOOGLE_RULE_COLLECTORS.get(rule_id) or ("",))[0])
     if list_name and list_name in (state.get("truncated_sections") or []):
         return f"{list_name.split('.', 1)[1]}_truncated"
+    if list_name == "google_directory.users" and not _records(snapshot, "google_users"):
+        return "no_users"  # a tenant always has an administrator's account
     # A crawl read as a sample by design (the Drive files) and cut at its bound proves nothing about the files past it.
     return bounded_sample_gap(rule_id, snapshot)
+
+
+def _google_admin_view_only(snapshot: Mapping[str, Any] | None, rule_id: str) -> bool:
+    """Whether the rule's evidence is what one administrator can see (Drive, Calendar), not the tenant's.
+
+    Kept out of :func:`_google_inputs_gap`: run comparison can still call a finding resolved, because the later run
+    looked through the same administrator's view.
+    """
+    state = snapshot.get("snapshot") if isinstance(snapshot, Mapping) else None
+    scope = state.get("subject_scope") if isinstance(state, Mapping) else None
+    return isinstance(scope, Mapping) and any(
+        scope.get(collector) == "admin" for collector in _GOOGLE_RULE_COLLECTORS[rule_id]
+    )
 
 
 # Coverage row the intune_depth collector writes when it expanded only its first policies.
@@ -1297,6 +1312,8 @@ def _rule_evaluation(
         # The sign-in read itself was refused (no Microsoft Entra ID P1): even a tenant with no account to judge
         # has no sign-in data, so a stale-account rule is never a pass here.
         reason = "signin_activity_unavailable"
+    if reason is None and rule_id in _GOOGLE_RULE_COLLECTORS and _google_admin_view_only(snapshot, rule_id):
+        reason = "subject_scoped"
     if reason is None and unevaluated:
         reason = unevaluated.get(rule_id)
     if reason is not None:

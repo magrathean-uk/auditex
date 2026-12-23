@@ -481,7 +481,8 @@ def test_waiving_evidence_google_did_not_return_does_not_pass_the_rules_it_block
         "status": "accepted_risk",
         "returned_value": {"check": "user_login_time", "rules_not_evaluated": ["google.stale_user"]},
     }
-    snapshot = {"snapshot": {"platform": "google_workspace", "truncated_sections": [], "two_step_policy_status": "enforcing"}}
+    snapshot = {"snapshot": {"platform": "google_workspace", "truncated_sections": [], "two_step_policy_status": "enforcing"},
+                "google_users": {"records": [{"primary_email": "user@example.com"}]}}
 
     row = _aligned_rule("google.stale_user", snapshot, "google_directory", findings=[waived])
 

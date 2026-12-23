@@ -32,7 +32,7 @@ SUFFIXED = re.compile(r"~[0-9a-f]{8,64}")
 def _sample(**directory: Any) -> dict[str, Any]:
     users = directory.pop("users", [
         {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": True},
-        {"id": "u-2", "primaryEmail": "user@example.com", "isEnrolledIn2Sv": True},
+        {"id": "u-2", "primaryEmail": "user@example.com", "isAdmin": False, "isEnrolledIn2Sv": True},
     ])
     groups = directory.pop("groups", [{"id": "g-1", "email": "all@example.com", "name": "All"}])
     sample: dict[str, Any] = {
@@ -194,7 +194,7 @@ def test_reordering_colliding_records_changes_no_key_finding_or_evidence_ref(sec
 def test_a_repeated_identical_super_admin_is_one_admin_and_keeps_the_singleton_finding(tmp_path: Path) -> None:
     """Review P2: one super admin listed twice made the high single-super-admin finding disappear."""
     admin = {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": True}
-    user = {"id": "u-2", "primaryEmail": "user@example.com", "isEnrolledIn2Sv": True}
+    user = {"id": "u-2", "primaryEmail": "user@example.com", "isAdmin": False, "isEnrolledIn2Sv": True}
     rc, run_dir = _run(tmp_path, _sample(users=[admin, user, dict(admin)]))
     assert rc == 0
     _assert_valid_with_pack(tmp_path, run_dir)
@@ -211,7 +211,7 @@ def test_one_super_admin_repeated_with_differing_fields_is_still_one_admin() -> 
     admin = {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": True}
     snapshot = _snapshot(google_directory={"users": {"value": [
         admin, dict(admin, lastLoginTime="2026-11-01T00:00:00.000Z"),
-        {"id": "u-2", "primaryEmail": "user@example.com"},
+        {"id": "u-2", "primaryEmail": "user@example.com", "isAdmin": False},
     ]}})
     assert len(snapshot["google_users"]["records"]) == 3
     rules = [item["rule_id"] for item in build_google_findings(snapshot)]
@@ -395,7 +395,7 @@ def test_the_singleton_admin_finding_names_the_same_record_whatever_the_row_orde
     """Delta review P2: two rows for one admin differing only in last login picked the first in input order, so
     reversing them changed the finding id, evidence key and fingerprint (false drift in compare)."""
     admin = {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": True}
-    rows = [admin, dict(admin, lastLoginTime="2026-11-01T00:00:00.000Z"), {"id": "u-2", "primaryEmail": "user@example.com"}]
+    rows = [admin, dict(admin, lastLoginTime="2026-11-01T00:00:00.000Z"), {"id": "u-2", "primaryEmail": "user@example.com", "isAdmin": False}]
 
     def singleton(users: list[dict[str, Any]]) -> dict[str, Any]:
         found = [item for item in build_google_findings(_snapshot(google_directory={"users": {"value": users}}))
