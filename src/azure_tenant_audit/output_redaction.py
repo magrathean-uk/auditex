@@ -710,11 +710,34 @@ def _parse_json_flat(text: str) -> Any:
             raise ValueError("expected , or a closing bracket")
 
 
-# The key of a normalised Drive file record, and the fields that carry it: the record's own and an evidence reference's.
-_DRIVE_FILE_KEY = "google_drive_file:"
-_DRIVE_FILE_KEY_FIELDS = frozenset({"key", "recordkey"})
+# The keys of a normalised Drive file and shared drive record, and the fields that carry them: the record's own and an
+# evidence reference's.
+_DRIVE_KEYS = ("google_drive_file:", "google_shared_drive:")
+_DRIVE_KEY_FIELDS = frozenset({"key", "recordkey"})
+# Where a Drive audit event names a file, a folder or a shared drive: parameters of the Reports API.
+_DRIVE_EVENT_PARAMETERS = frozenset({"docid", "shareddriveid", "teamdriveid", "destinationfolderid", "sourcefolderid"})
+# An event value shorter than any Drive ID (``unknown``) is a word, which is never masked in a whole report.
+_DRIVE_ID_RE = re.compile(r"[A-Za-z0-9_\-]{15,}")
 # The working link of a Drive file, raw or normalised.
 _DRIVE_LINK_NORM = "webviewlink"
+
+
+def _drive_ids(normed: Mapping[str, Any]) -> set[str]:
+    """The Drive IDs a record names. The ID of a file or folder opens it when its link is shared, so it is masked
+    wherever it is quoted: a finding id, an affected object, a record key or a link."""
+    found = {
+        member.partition(":")[2] for member in (normed.get(key) for key in _DRIVE_KEY_FIELDS)
+        if isinstance(member, str) and member.startswith(_DRIVE_KEYS)
+    }
+    named: list[Any] = []
+    name = normed.get("name")
+    if isinstance(name, str) and len(name) <= 32 and _norm(name) in _DRIVE_EVENT_PARAMETERS:
+        several = normed.get("multivalue")
+        named = [normed.get("value"), *(several if isinstance(several, (list, tuple)) else ())]
+    if normed.get("type") == "DRIVE_ITEM":  # a resource that an audit event lists
+        named.append(normed.get("id"))
+    found.update(member for member in named if isinstance(member, str) and _DRIVE_ID_RE.fullmatch(member))
+    return {member for member in found if member and not _PSEUDONYM_RE.match(member)}
 
 
 def _collect(value: Any, found: _Found, *, names: bool) -> None:
@@ -750,6 +773,7 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
             if names:
                 normed = {_norm(k): v for k, v in item.items()}
                 privileged = _privileged_keys(normed)
+                found.ids.update(_drive_ids(normed))
                 if _is_directory_person(normed):
                     person = _person(normed)
                     if person is not None:
@@ -766,12 +790,6 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
                     # under its own key.
                     if norm in _CUSTOMER_ID_KEYS and google_customer_id(member):
                         found.ids.add(member)
-                    # The ID of a Drive file opens the file when its link is shared, so it is masked wherever it is
-                    # quoted: a finding id, an affected object, a record key or a link.
-                    if norm in _DRIVE_FILE_KEY_FIELDS and isinstance(member, str) and member.startswith(_DRIVE_FILE_KEY):
-                        file_id = member.removeprefix(_DRIVE_FILE_KEY)
-                        if file_id and not _PSEUDONYM_RE.match(file_id):
-                            found.ids.add(file_id)
                     if norm in _ROLE_KEYS or (_is_group(item) and norm == "displayname"):
                         if isinstance(member, str) and member:
                             found.vocabulary.add(member.lower())
@@ -3049,5 +3067,8 @@ absentearlier absentlater acceptance acceptedcounts appaccess classified codes c
 detbeforenote edges mailexfiltration movedin movedout nodes opencounts pathsnote phishingresilience reconciles recorded
 routecount routeevaluation sequencecount stagelabel stages statuschanges
 contractstate findingssource aborted gaplist gaps ordinal proofowner
+artifactlocation destinationfolderid docid endcolumn endline executionsuccessful findingsavailable invocations physicallocation
+policieswithoutexplanation primarylocationlinehash sampledlists shareddriveid sourcefolderid startcolumn startline teamdriveid
+toolexecutionnotifications unjudgedpolicies unreadcollectors
     """.split()
 )

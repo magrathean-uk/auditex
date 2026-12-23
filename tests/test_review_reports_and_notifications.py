@@ -14,6 +14,7 @@ from auditex import notify
 from auditex.reporting import (
     FindingsUnavailableError,
     _first_reader_lines,
+    _first_reader_unavailable,
     csv_safe_cell,
     enterprise_handoff,
     preview_report,
@@ -71,6 +72,10 @@ def test_policies_without_an_explanation_are_named_with_their_verdict(tmp_path: 
         for policy in left_out:
             assert f"{policy} - " in text, (fmt, policy)
         assert "have no explanation" not in _content(run, fmt, exclude_sections=["policy_explanations"])
+    listed = json.loads(_content(run, "json"))["policies_without_explanation"]
+    assert [row["policy_id"] for row in listed] == left_out
+    assert all(row["verdict"] and row["reason"] for row in listed)
+    assert "policies_without_explanation" not in json.loads(_content(run, "json", exclude_sections=["policy_explanations"]))
     for fmt in ("csv", "sarif", "oscal"):
         assert "policy verdicts of the run's rule assessment are not included in this export" in _content(run, fmt)
 
@@ -91,6 +96,40 @@ def test_a_sampled_list_is_named_and_the_report_does_not_claim_complete_data(tmp
         assert "read in full" not in text and "complete data" not in text and "complete, no findings" not in text
     for fmt in ("csv", "sarif", "oscal"):
         assert "audit_logs.signIns (500 rows read, limit 500)" in _content(run, fmt)
+    assert json.loads(_content(run, "json", include_sections=["findings"]))["sampled_lists"] == [
+        {"collector": "audit_logs", "list": "signIns", "rows_collected": 500, "sample_limit": 500}]
+
+
+# -- policies that only the rule assessment can judge ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("findings", [[], [FINDING]])
+def test_a_run_names_the_policies_that_no_finding_rule_judges(tmp_path: Path, findings: list) -> None:
+    run = _run(tmp_path / "run", findings=findings)
+    summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
+    _json(run / "summary.json", {**summary, "collectors": [{"name": "identity", "status": "ok"},
+                                                          {"name": "power_bi", "status": "ok"}]})
+    _json(run / "raw" / "power_bi.json", {"tenantSettings": {"value": [{"settingName": "PublishToWeb", "enabled": True}]}})
+
+    for fmt in ("md", "html"):
+        text = _content(run, fmt)
+        assert "some policies were not judged" in text and "No finding rule reads power_bi, so 8 SCuBA policies" in text
+        assert "read in full" not in text and "complete data" not in text and "not a skipped check" not in text
+        assert "scuba_policies" in text  # the limitations name them too
+    for fmt in ("csv", "sarif", "oscal"):
+        assert "No finding rule reads power_bi" in _content(run, fmt)
+    [row] = json.loads(_content(run, "json"))["unjudged_policies"]
+    assert row["collector"] == "power_bi" and "MS.POWERBI.1.1v1" in row["policies"] and len(row["policies"]) == 8
+
+
+def test_policies_that_the_rule_assessment_answered_are_not_called_unjudged() -> None:
+    from auditex.reporting import _unjudged_policies
+
+    summary = {"collectors": [{"name": "power_bi", "status": "ok"}, {"name": "power_platform", "status": "failed"}]}
+    [row] = _unjudged_policies(summary, [], None)
+    explained, unexplained = ([{"policy_id": policy, "verdict": "not_met"} for policy in part]
+                              for part in (row["policies"][:4], row["policies"][4:]))
+    assert _unjudged_policies(summary, explained, {"left_out": unexplained, "policies": 8}) == []
 
 
 # -- the collectors a gap names --------------------------------------------------------------------------------------
@@ -109,6 +148,16 @@ def test_the_opening_names_only_the_collector_that_was_not_read() -> None:
     assert [text for label, text in lines if label == "Unavailable source"] == [
         "conditional_access (identity: insufficient_permissions)"]
     assert dict(lines)["Next action"].startswith("restore the read for conditional_access and run")
+
+    # A report without its summary section reads the same collectors from the manifest.
+    gap = sections["summary"]["coverage_gaps"][0]
+    alone = {"manifest": {"overall_status": "partial", "coverage_gaps": [gap]}}
+    states = sections["summary"]["collectors"]
+    assert [name for name, _ in _first_reader_unavailable(alone, states)] == ["conditional_access"]
+    named = {**gap, "unread_collectors": [{"collector": "conditional_access", "status": "failed",
+                                           "error_classes": ["insufficient_permissions"]}]}
+    assert _first_reader_unavailable({"manifest": {"coverage_gaps": [named]}}) == [
+        ("conditional_access", "identity: insufficient_permissions")]
 
     # Without collector statuses (an older bundle) nothing tells them apart, so every named collector stays.
     del sections["summary"]["collectors"]
@@ -146,7 +195,86 @@ def test_html_and_the_command_say_that_the_findings_cannot_be_read(tmp_path: Pat
     assert not (tmp_path / "out.sarif").exists()
     capsys.readouterr()
     assert main(["report", "render", str(run), "--format", "json", "--output", str(tmp_path / "out.json")]) == 0
-    assert "findings source is unreadable" in capsys.readouterr().err
+    printed = capsys.readouterr()
+    assert "findings source is unreadable" in printed.err
+    assert "reports/report-pack.json" in json.loads(printed.out)["evidence_missing"]
+    assert json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["findings_available"] is False
+
+
+# -- what SARIF and OSCAL say about their run ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("selection", [{"exclude_sections": ["manifest"]}, {"include_sections": ["findings"]}])
+def test_sarif_and_oscal_name_their_run_whichever_sections_are_selected(tmp_path: Path, selection: dict) -> None:
+    run = _run(tmp_path / "run", findings=[FINDING], platform="google_workspace", created_utc="2026-11-11T08:00:00Z",
+               duration_seconds=60, schema_contract_version="2026-12-05")
+    sarif = json.loads(_content(run, "sarif", **selection))["runs"][0]
+    assert sarif["properties"]["auditex.platform"] == "google_workspace"
+    assert sarif["automationDetails"]["id"] == "run-1" and sarif["tool"]["driver"]["version"] == "2026-12-05"
+    assert sarif["automationDetails"]["description"]["text"] == "Auditex Google Workspace audit run for tenant Example"
+
+    first, second = (json.loads(_content(run, "oscal", **selection))["assessment-results"] for _ in range(2))
+    assert first["metadata"]["title"] == "Auditex Google Workspace Assessment Results for Example"
+    assert first["uuid"] == second["uuid"]
+    result = first["results"][0]
+    assert (result["start"], result["end"]) == ("2026-11-11T08:00:00Z", "2026-11-11T08:01:00Z")
+
+
+def test_sarif_and_oscal_say_that_a_run_was_partial(tmp_path: Path) -> None:
+    whole = json.loads(_content(_run(tmp_path / "whole", findings=[FINDING]), "sarif"))["runs"][0]
+    assert whole["invocations"] == [{"executionSuccessful": True}]
+    assert whole["properties"]["auditex.coverage_complete"] is True
+
+    run = _run(tmp_path / "run", status="partial", findings=[FINDING])
+    summary = json.loads((run / "summary.json").read_text(encoding="utf-8"))
+    _json(run / "summary.json", {
+        **summary, "surface_coverage": [{"surface": "mail", "status": "blocked", "collectors": ["exchange_policy"]}],
+        "coverage_gaps": [{"surface": "mail", "status": "blocked", "collectors": ["exchange_policy"], "error_classes": []}]})
+    sarif = json.loads(_content(run, "sarif", include_sections=["findings"]))["runs"][0]
+    [invocation] = sarif["invocations"]
+    assert invocation["executionSuccessful"] is False
+    assert "mail (blocked: exchange_policy)" in invocation["toolExecutionNotifications"][0]["message"]["text"]
+    assert sarif["properties"]["auditex.incomplete_surfaces"] == [
+        {"surface": "mail", "status": "blocked", "collectors": ["exchange_policy"]}]
+
+    result = json.loads(_content(run, "oscal", include_sections=["findings"]))["assessment-results"]["results"][0]
+    assert {"name": "auditex.incomplete_surface", "value": "mail", "class": "blocked"} in result["props"]
+    assert "not read in full" in result["remarks"]
+    assert "Coverage was not complete" in result["reviewed-controls"]["control-selections"][0]["description"]
+
+
+@pytest.mark.parametrize("rule_id", ["google.evidence_unknown", "google.collector_issue", "collector.issue.permission",
+                                     "identity.admin_set_unverified"])
+def test_an_evidence_gap_is_not_exported_as_a_failed_control(rule_id: str) -> None:
+    findings = [{**FINDING, "rule_id": rule_id}, FINDING]
+    gap, failed = render_sarif(findings=findings, summary={}, manifest={})["runs"][0]["results"]
+    assert (gap["kind"], gap["level"]) == ("open", "none")
+    assert "kind" not in failed and failed["level"] == "error"
+
+    gap, failed = render_oscal(findings=findings, summary={}, manifest={})["assessment-results"]["results"][0]["findings"]
+    assert gap["target"]["status"]["reason"] == "other" and "missing evidence" in gap["target"]["status"]["remarks"]
+    assert {"name": "auditex.assessment", "value": "not_assessed"} in gap["props"]
+    assert failed["target"]["status"] == {"state": "not-satisfied", "reason": "fail"}
+
+
+def test_each_sarif_result_keeps_its_own_description() -> None:
+    def unknown(field: str) -> dict[str, Any]:
+        return {**FINDING, "id": f"google.evidence_unknown:{field}", "rule_id": "google.evidence_unknown",
+                "title": "Evidence needed for a check was not returned", "description": f"Google returned no {field}.",
+                "impact": "Unknown.", "remediation": f"Collect {field}.", "returned_value": {"field": field}}
+
+    run = render_sarif(findings=[unknown("lastLoginTime"), unknown("encryptionStatus")], summary={}, manifest={})["runs"][0]
+    for field, result in zip(("lastLoginTime", "encryptionStatus"), run["results"], strict=True):
+        assert result["message"]["text"] == f"Evidence needed for a check was not returned. Google returned no {field}."
+        assert result["properties"]["auditex.remediation"] == f"Collect {field}."
+        assert result["properties"]["auditex.returned_value"] == {"field": field}
+    [rule] = run["tool"]["driver"]["rules"]
+    assert "lastLoginTime" not in json.dumps(rule) and rule["fullDescription"]["text"].startswith("Google returned no usable")
+
+    # A rule without shipped text keeps what its findings share and nothing that belongs to one of them.
+    own = render_sarif(findings=[{**FINDING, "description": "One."}, {**FINDING, "description": "Two."}], summary={}, manifest={})
+    [rule] = own["runs"][0]["tool"]["driver"]["rules"]
+    assert rule["shortDescription"]["text"] == rule["fullDescription"]["text"] == "Fix it"
 
 
 # -- notifications ---------------------------------------------------------------------------------------------------
@@ -271,7 +399,7 @@ def test_sarif_and_oscal_show_tenant_markdown_literally() -> None:
     rule = run["tool"]["driver"]["rules"][0]
     escaped = "\\[Sign in\\](https://example.com/x)"
     assert link not in rule["help"]["markdown"] and escaped in rule["help"]["markdown"]
-    assert run["results"][0]["message"]["text"] == f"App {escaped}"
+    assert run["results"][0]["message"]["text"] == f"App {escaped}. {escaped}"
     assert rule["shortDescription"]["text"] == f"App {link}" and rule["help"]["text"] == link
 
     result = render_oscal(findings=[finding], summary={}, manifest={})["assessment-results"]["results"][0]
@@ -315,26 +443,33 @@ def test_an_inbox_rule_name_is_not_a_person(tmp_path: Path) -> None:
     assert by_name.split()[-1] == carol.split()[-1].removeprefix("user-")
 
 
-def test_a_drive_file_id_is_masked_in_every_shareable_output(tmp_path: Path) -> None:
+def test_drive_ids_are_masked_in_every_shareable_output(tmp_path: Path) -> None:
     from auditex.cli import main, run_exporter
 
     file_id = "1AbCdEfGhIjKlMnOpQrStUvWxYz-0123456789_example"
+    drive_id, event_id = "0AExampleSharedDrivePVA", "1EventOnlyFile-0123456789_example"
     sample = json.loads(GOOGLE_SAMPLE.read_text(encoding="utf-8"))
     [item] = [row for row in sample["google_drive_posture"]["driveFiles"]["value"] if row["id"] == "file-1"]
     item.update(id=file_id, webViewLink=f"https://docs.google.com/spreadsheets/d/{file_id}/edit")
+    sample["google_drive_posture"]["sharedDrives"]["value"][0]["id"] = drive_id
+    sample.setdefault("google_reports", {})["driveActivities"] = {"value": [{
+        "actor": {"email": "admin@example.com"},
+        "events": [{"name": "change_user_access", "parameters": [{"name": "doc_id", "value": event_id}]}]}]}
     _json(tmp_path / "sample.json", sample)
     assert main(["google", "run", "--offline", "--sample", str(tmp_path / "sample.json"), "--domain", "example.com",
                  "--customer-id", "my_customer", "--tenant-name", "Example", "--run-name", "drive",
                  "--out", str(tmp_path / "out")]) == 0
     run = tmp_path / "out" / "Example-drive"
     assert f"google.drive_anyone_with_link:{file_id}" in _content(run, "csv")  # the operator keeps the real id
+    assert drive_id in _content(run, "csv") and event_id in _content(run, "json")
 
     shared = tmp_path / "shared"
     for fmt in ("json", "md", "csv", "html", "sarif", "oscal"):
         run_exporter(name=fmt, run_dir=str(run), output_path=str(shared / f"export.{fmt}"))
     write_enterprise_handoff_pack(run, shared / "pack")
     assert verify_enterprise_handoff_pack(shared / "pack")["valid"]
-    holding = [path.name for path in shared.rglob("*") if path.is_file() and file_id.encode() in path.read_bytes()]
+    holding = [path.name for path in shared.rglob("*") if path.is_file()
+               and any(value.encode() in path.read_bytes() for value in (file_id, drive_id, event_id))]
     assert holding == []
     assert "google.drive_anyone_with_link:Id " in (shared / "export.csv").read_text(encoding="utf-8")
 

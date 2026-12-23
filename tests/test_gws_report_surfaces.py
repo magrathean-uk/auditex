@@ -536,14 +536,9 @@ def test_a_person_named_like_the_title_cannot_change_the_google_heading(tmp_path
     assert name not in report.replace(GWS_TITLE, "").replace(PARTIAL_REPORT, "")
 
 
-@pytest.mark.parametrize("fmt,partial", [
-    ("md", "Partial: the rules assessed 137 of the 138 SCuBA Google Workspace checks in the shipped catalogue; "
-           "the other 1 are not in this report."),
-    ("html", "Partial: the rules assessed 137 of the 138 SCuBA Google Workspace checks in the shipped catalogue; "
-             "the other 1 are not in this report."),
-])
-def test_coverage_counts_only_the_rows_the_report_shows(google_run: Path, tmp_path: Path, fmt: str,
-                                                        partial: str) -> None:
+@pytest.mark.parametrize("fmt", ["md", "html", "json"])
+def test_a_google_policy_without_an_explanation_is_named_with_its_verdict(google_run: Path, tmp_path: Path,
+                                                                          fmt: str) -> None:
     import shutil
     run = tmp_path / "run"
     shutil.copytree(google_run, run)
@@ -555,9 +550,14 @@ def test_coverage_counts_only_the_rows_the_report_shows(google_run: Path, tmp_pa
     path.write_text(json.dumps(payload))
     content = preview_report(run_dir=str(run), format_name=fmt, profile="customer_pack",
                              include_sections=["policy_explanations"])["content"]
-    assert partial in content
-    assert content.count("GWS.GMAIL.4.1v1" if fmt == "html" else "GWS\\.GMAIL\\.4\\.1v1") == 0
-    assert content.count("GWS.GMAIL.4.2v1" if fmt == "html" else "GWS\\.GMAIL\\.4\\.2v1") == 1
+    if fmt == "json":
+        [left_out] = json.loads(content)["policies_without_explanation"]
+        assert left_out["policy_id"] == DMARC_POLICY and left_out["verdict"] and left_out["reason"]
+        return
+    text = content.replace("\\", "")
+    assert "1 of the 138 assessed policies have no explanation in this report." in text and "Partial:" not in text
+    assert text.count(f"{DMARC_POLICY} - ") == 1
+    assert text.count("GWS.GMAIL.4.2v1") == 1
 
 
 @pytest.mark.parametrize("depth", [101, 1000])

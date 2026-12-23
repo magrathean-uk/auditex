@@ -885,3 +885,54 @@ def test_review_r066_r125_shareable_exports_with_accepted_risk_are_schema_valid(
     assert sarif["runs"][0]["results"][0]["suppressions"][0]["status"] == "accepted"
     assert _schema_errors(sarif_validator, sarif) == []
     assert _schema_errors(oscal_validator, oscal) == []
+
+
+def _code_scanning_errors(document: dict) -> list[str]:
+    """What GitHub Code Scanning asks for beyond the SARIF schema: a located file and region, 20 tags, one fingerprint."""
+    errors = []
+    for run in document["runs"]:
+        for rule in run["tool"]["driver"]["rules"]:
+            if len(rule["properties"]["tags"]) > 20:
+                errors.append(f"{rule['id']}: {len(rule['properties']['tags'])} tags")
+        seen = set()
+        for result in run["results"]:
+            place = result["locations"][0]["physicalLocation"]
+            uri = place["artifactLocation"]["uri"]
+            if not uri or uri.startswith("/") or ".." in uri.split("/") or ":" in uri:
+                errors.append(f"{result['ruleId']}: artifact {uri!r}")
+            if set(place["region"]) != {"startLine", "startColumn", "endLine", "endColumn"}:
+                errors.append(f"{result['ruleId']}: region")
+            key = (result["ruleId"], result["partialFingerprints"]["primaryLocationLineHash"])
+            if key in seen:
+                errors.append(f"{result['ruleId']}: repeated fingerprint")
+            seen.add(key)
+    return errors
+
+
+def test_sarif_exports_meet_the_code_scanning_requirements(demo_bundle: Path, google_bundle: Path) -> None:
+    from auditex.reporting import render_sarif
+
+    assert _code_scanning_errors(_export(demo_bundle, "sarif")) == []
+    assert _code_scanning_errors(_export(google_bundle, "sarif")) == []
+
+    controls = [f"AC-{number}" for number in range(1, 25)]
+    finding = {"id": "f1", "rule_id": "rule.alpha", "title": "Alpha", "severity": "high", "category": "identity",
+               "framework_mappings": {"cis_m365_v7": controls}, "evidence_refs": [{"artifact_path": "/etc/passwd"}]}
+    document = render_sarif(findings=[finding], summary={}, manifest={})
+    assert _code_scanning_errors(document) == []
+    properties = document["runs"][0]["tool"]["driver"]["rules"][0]["properties"]
+    assert "category:identity" in properties["tags"] and len(properties["tags"]) == 20
+    assert len(properties["auditex.tags"]) == 25
+    place = document["runs"][0]["results"][0]["locations"][0]["physicalLocation"]
+    assert place["artifactLocation"]["uri"] == "findings/findings.json"
+
+
+def test_sarif_with_two_objects_of_one_name_is_valid(sarif_validator) -> None:
+    from auditex.reporting import render_sarif
+
+    document = render_sarif(
+        findings=[{"id": "f1", "rule_id": "ca.break_glass_exclusion_missing", "title": "Alpha", "severity": "high",
+                   "affected_objects": ["Require MFA", "Block legacy", "Require MFA"]}], summary={}, manifest={})
+    assert _schema_errors(sarif_validator, document) == []
+    places = document["runs"][0]["results"][0]["locations"][0]["logicalLocations"]
+    assert [row["name"] for row in places] == ["Require MFA", "Block legacy"]

@@ -14,7 +14,6 @@ from .capability_gate import (
 )
 from .collection_gaps import (
     NON_FATAL_COLLECTORS,
-    REASON_M365_CLI_NOT_USED,
     collector_gap_reason,
     is_expected_skip,
     sample_only,
@@ -209,14 +208,21 @@ def reconcile_capability_matrix_rows(
     return reconciled
 
 
-def _retired_cli_only(coverage_rows: list[dict[str, Any]]) -> set[str]:
-    """Collectors whose every operation belonged to the retired CLI for Microsoft 365, so nothing at all was read."""
-    unread: dict[str, bool] = {}
+def _unread_collectors(coverage_rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Collectors whose every operation was skipped, so nothing at all was read, each with the reason its rows share."""
+    reasons: dict[str, set[str]] = defaultdict(set)
+    read: set[str] = set()
     for row in coverage_rows:
         collector = str(row.get("collector") or "")
-        retired = row.get("status") == "skipped" and row.get("reason") == REASON_M365_CLI_NOT_USED
-        unread[collector] = unread.get(collector, True) and retired
-    return {collector for collector, only_retired in unread.items() if only_retired}
+        if row.get("status") == "skipped":
+            reasons[collector].add(str(row.get("reason") or ""))
+        else:
+            read.add(collector)
+    return {
+        collector: (next(iter(found)) if len(found) == 1 else "") or "every_read_skipped"
+        for collector, found in reasons.items()
+        if collector not in read
+    }
 
 
 def build_coverage_ledger(
@@ -226,7 +232,7 @@ def build_coverage_ledger(
     diagnostics: list[dict[str, Any]],
     coverage_rows: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    unread = _retired_cli_only(coverage_rows or [])
+    unread = _unread_collectors(coverage_rows or [])
     results_by_collector = {str(row.get("name")): row for row in result_rows}
     diagnostics_by_collector: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in diagnostics:
@@ -259,7 +265,7 @@ def build_coverage_ledger(
             coverage_reason = str(result.get("reason") or "no_live_read")
         elif actual_status == "ok" and collector in unread:
             coverage_status = "not_run"
-            coverage_reason = REASON_M365_CLI_NOT_USED
+            coverage_reason = unread[collector]
         elif actual_status == "ok":
             if expected_status == "supported_effective_role":
                 coverage_status = "complete_effective_role"
