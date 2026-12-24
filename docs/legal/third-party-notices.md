@@ -42,11 +42,12 @@ These ship in the wheel and the source package.
 - Changes: extraction and reformatting, listed in [explainer baselines](../provenance/explainer-baselines.md).
 - CISA provides the baselines "as is" and does not endorse any commercial product or service, including Auditex.
 
-### CISA SCuBA baselines from ScubaGoggles
+### CISA SCuBA baselines for Google Workspace (ScubaGoggles)
 
-- Location: `configs/scuba-gws-policy-sections.json` (baseline excerpts for 138 Google Workspace policies), `configs/explainer-gws-template.json` (the same policy texts)
+- Location: `configs/scuba-gws-policy-sections.json` (texts of 138 policies), `configs/explainer-gws-template.json` (the same texts in the fix guide), `configs/scuba-gws-value-rules.json` and `configs/scuba-gws-rules-*.json` (policy ids; the rules are Auditex's own). In the public repository but not in the wheel: `tests/fixtures/gws-baselines/scubagoggles/baselines/gemini.md` and `sites.md`, unchanged
 - Upstream: `cisagov/ScubaGoggles` v1.1.0, commit `08a08ce145178582284d81ab1f3625987f3ad66b`
 - License: CC0 1.0 Universal
+- Changes: the policy texts were extracted and reformatted. `configs/scuba-gws-policy-sections.json` records the SHA-256 of each source file.
 - CISA does not endorse any commercial product or service, including Auditex.
 
 ### Framework identifiers
@@ -70,10 +71,10 @@ Auditex contains no language model and does not redistribute one. `auditex expla
 
 ## Vendored test fixtures
 
-These are used only by the test suite and live under `tests/schemas/`. They are in the public
-repository but not in the wheel. They are kept byte for byte as published, so the exports are
+These are used only by the test suite. They are in the public repository but not in the wheel. The
+two schemas live under `tests/schemas/` and are kept byte for byte as published, so the exports are
 validated against the official text. `tests/schemas/README.md` records the source URL, retrieval date
-and SHA-256 of each file.
+and SHA-256 of each schema file.
 
 ### OSCAL Assessment Results JSON Schema
 
@@ -88,6 +89,12 @@ and SHA-256 of each file.
 - Upstream: OASIS SARIF Technical Committee, SARIF Version 2.1.0 Errata 01
 - License: governed by the OASIS Intellectual Property Rights Policy (RF on RAND Terms mode); the file carries no licence text of its own
 - Notice: the OASIS copyright notice and Notices section that must accompany copies are reproduced word for word at `tests/schemas/LICENSE-SARIF.md`. The file is used unmodified as a test fixture, in the public repository but not in the wheel.
+
+### PyPI provenance of `requests` 2.34.2
+
+- Location: `tests/fixtures/pypi-provenance/` (compressed, unchanged)
+- Upstream: PyPI integrity API, PEP 740 provenance of a release of `psf/requests` (Apache-2.0)
+- Notice: a public Sigstore signing record, used only to test `auditex verify` against a genuine signature. In the public repository but not in the wheel.
 
 ## Declared Python dependencies
 

@@ -16,14 +16,21 @@ src/auditex/explorer_assets/ (run explorer) bundles:
   Licence text: src/auditex/explorer_assets/LICENSE-lucide.txt.
 
 configs/scuba-policy-sections.json, configs/explainer-baselines.json,
-configs/explainer-template.json and configs/risky-delegated-permissions.json contain
-text and data from the CISA SCuBA baselines and ScubaGear (cisagov/ScubaGear, commit
+configs/explainer-template.json, configs/risky-delegated-permissions.json and
+configs/risky-application-permissions.json contain text and data from the CISA SCuBA
+baselines and ScubaGear (cisagov/ScubaGear, commit
 2446ad723b7f55031cc02c8aca244d731d468cba), dedicated to the public domain under
 CC0 1.0 Universal. Portions of that baseline text were adapted by CISA from
 Microsoft documentation, (c) Microsoft Corporation, licensed under the Creative
 Commons Attribution 4.0 International licence
 (https://creativecommons.org/licenses/by/4.0/). Auditex extracted and reformatted
 the text; the changes are listed in docs/provenance/explainer-baselines.md.
+
+configs/scuba-gws-policy-sections.json, configs/scuba-gws-value-rules.json, the
+configs/scuba-gws-rules-*.json files and configs/explainer-gws-template.json contain or
+refer to text from the CISA SCuBA baselines for Google Workspace (cisagov/ScubaGoggles
+v1.1.0, commit 08a08ce145178582284d81ab1f3625987f3ad66b), dedicated to the public domain
+under CC0 1.0 Universal.
 
 configs/framework-catalog.json and configs/ce-plus-practice.json cite headings of the
 NCSC Cyber Essentials: Requirements for IT Infrastructure v3.3. Contains public sector
