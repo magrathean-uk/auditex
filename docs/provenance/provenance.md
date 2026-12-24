@@ -157,7 +157,7 @@ marked `derived` and explain how the date was reached. No page text is copied.
 ## Run explorer icons
 
 The run explorer (`src/auditex/explorer_assets/`) inlines SVG path data for
-23 icons from Lucide (`lucide-icons/lucide`, ISC licence, Copyright (c) Lucide
+24 icons from Lucide (`lucide-icons/lucide`, ISC licence, Copyright (c) Lucide
 Contributors), some simplified. The script carries an attribution comment, and
 the explorer page loads no icon font or remote asset. The explorer's control
 rules come from the run-explorer design the owner produced in Claude Design for
