@@ -34,6 +34,7 @@ questions and issue reports, see [SUPPORT.md](../.github/SUPPORT.md).
 - [Runbook](development/runbook.md): source install, operator commands, the local and release check matrix, and publication.
 - [Release Verification](development/release-verification.md): checking a release by hand: signed tag, byte-for-byte rebuild, SBOM and attestations.
 - [Fuzzing](development/fuzzing.md): the coverage-guided harnesses, their oracles and the December 2026 campaign results.
+- [Next target](development/next-target.md): the laptop run of the CE fix guide's local reader, not started.
 
 ## Legal
 
