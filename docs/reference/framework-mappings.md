@@ -186,7 +186,9 @@ was not evaluated also has a `reason`:
   inputs could not be checked.
 - `no_domain_records`, `resolver_error`: DNS rules need the record they read answered for every verified domain. `no_domain_records` also stands for a rule that judges none of the tenant's domains: on `*.onmicrosoft.com` only SPF and DMARC are judged, on `*.mail.onmicrosoft.com` only SPF, and nothing on a Microsoft domain that Exchange does not accept mail for or lists as a coexistence domain. A resolver failure (SERVFAIL, REFUSED) is unknown, never a missing record: the `dns_posture` collector is `partial` and the rules read `collector_not_complete:dns_posture` (`resolver_error` for an offline bundle whose collector is complete).
 - `bounded_sample:<collector>.<list>`: a rule whose question cannot be answered from a sample (`security.risky_signin` reads the newest 500 sign-ins, `security.privilege_change_event` the newest 500 directory audit events) reads `not_assessed` when no finding was raised and the list was cut at the bound. A finding raised from the sample still reads `fail`.
-- `registration_report_incomplete:<n>`: the MFA registration rules judge only the rows the registration report returned; `<n>` enabled users and counted administrators have no row (or no `isMfaRegistered` answer), so the rule is `not_assessed` and an empty report no longer passes CIS `5.2.3.4`.
+- `registration_report_incomplete:<n>`: the MFA registration rules judge only the rows the registration report returned; `<n>` enabled users and counted administrators have no row (or no `isMfaRegistered` answer, or no `isMfaCapable` answer in a report that has the field), so the rule is `not_assessed` and an empty report no longer passes CIS `5.2.3.4`.
+- `admin_consent_setting_not_read`: Microsoft Graph returned the admin consent request policy without a readable `isEnabled`.
+- `admin_set_unknown:group_eligible_members_not_collected`: a group holds Global Administrator, and who is eligible for it in PIM for Groups is not read. `identity.global_admin_sprawl` then has no upper bound to judge; `identity.global_admin_singleton` has the reason only when the group has no standing member.
 - `tenant_domains_unknown`: `sharepoint.external_principal` needs the verified domain list `domains_hybrid` reads (the rule is gated on that collector).
 - `risk_detail_hidden`: every sampled sign-in hides its risk level, so `security.risky_signin` judged nothing.
 - `collector_not_complete:<collectors>` also applies to `attack_path.app_owner_to_tier0` and `attack_path.privilege_escalation`, which need `identity`, `app_consent`, `directory_relationships` and (unless `not_applicable`) `identity_governance`.
@@ -348,7 +350,8 @@ claim no benchmark control, so an unreadable policy list is neither a pass nor a
 - The registration rules (`identity.global_admin_mfa_not_registered`,
   `identity.privileged_mfa_not_registered`, `identity.user_mfa_not_registered`,
   `attack_path.no_mfa_to_tier0`) say who could use MFA, never whether it is required, so they map only to
-  controls about registration (CIS `5.2.3.4`, Secure Score `MFARegistrationV2`) and to the
+  controls about registration (CIS `5.2.3.4`, Secure Score `MFARegistrationV2`; an account counts only with a method that
+  the authentication methods policy allows, `isMfaCapable`) and to the
   framework anchors that name no enforcement condition (MCSB, Zero Trust). They used to satisfy
   `5.2.2.1`, `MS.AAD.3.6v1` and `AdminMFAV2` in a tenant where nothing required MFA, which a test now rules out
   for every MFA-titled control that is not about registration.
@@ -387,7 +390,8 @@ way the SCuBA `MS.AAD.7.1v1` instructions say to count, with one gap: PIM for Gr
 membership of a role-assignable group is not read, so a user who is only eligible to join such a
 group is not in the set (ScubaGear counts them; the follow-up is in the changelog). The SCuBA value
 rules therefore answer `MS.AAD.7.1v1` to `7.3v1` and `7.6v1` to `7.9v1` as not assessed when a group holds
-one of the highly privileged roles and its unread members or settings could change the answer. Groups and service
+one of the highly privileged roles and its unread members or settings could change the answer. The report does the same
+for `MS.AAD.7.1v1` and CIS `1.1.3`, unless the counted administrators alone are already too many. Groups and service
 principals that hold a role are listed but not counted.
 
 When a source of the set was blocked, truncated or not run, the set is `unknown`. A skipped

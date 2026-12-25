@@ -1234,11 +1234,13 @@ def test_the_offline_fixture_raises_the_new_rules_and_every_reference_resolves(f
     assert [(ref["artifact_path"], ref["record_key"]) for ref in refs if not index.resolve(ref).resolved] == []
 
 
-def test_the_offline_fixture_reads_cis_failed_and_scuba_passed_for_five_administrators(fixture_bundle: Path) -> None:
+def test_the_offline_fixture_reads_cis_failed_and_scuba_undecided_for_five_administrators(fixture_bundle: Path) -> None:
     alignment = _json(fixture_bundle / "reports" / "report-pack.json")["baseline_alignment"]
 
     assert _control(alignment, "cis_m365_v7", "1.1.3")["status"] == "fail"
-    assert _control(alignment, "cisa_scuba", "MS.AAD.7.1v1")["status"] == "pass"
+    # Five is within the SCuBA range, but "Tier 0 administrators" holds the role too, and who is eligible for that group
+    # is not read. The value rules answer the same.
+    assert _control(alignment, "cisa_scuba", "MS.AAD.7.1v1")["status"] == "not_assessed"
     assert _control(alignment, "cis_m365_v7", "1.1.4")["status"] == "fail"
 
 

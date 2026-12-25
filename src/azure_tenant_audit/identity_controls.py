@@ -131,8 +131,10 @@ SCUBA_PRIVILEGED_ROLES: Mapping[str, str] = {
     "158c047a-c907-4556-b7ef-446551a6b5f7": "Cloud Application Administrator",
 }
 
-_SELF_CONSENT_PREFIX = "ManagePermissionGrantsForSelf."
-_OWNED_RESOURCE_CONSENT_PREFIX = "ManagePermissionGrantsForOwnedResource."
+# Compared without regard to letter case: Microsoft writes both ``ManagePermissionGrantsForSelf`` and
+# ``managePermissionGrantsForSelf`` (the second in every code example of its consent guide), and one example has it twice.
+_SELF_CONSENT_PREFIX = "managepermissiongrantsforself."
+_OWNED_RESOURCE_CONSENT_PREFIX = "managepermissiongrantsforownedresource."
 # Microsoft built-in permission grant policies for user consent (Microsoft Learn:
 # configure user consent settings).
 _CONSENT_UNRESTRICTED_POLICIES = frozenset({"microsoft-user-default-legacy"})
@@ -1905,7 +1907,7 @@ def evaluate_user_consent(*, authorization_policy: Evidence, permission_grant_po
 
     assigned = [str(item) for item in assigned_raw if item not in (None, "")]
     definitions = {
-        str(item.get("id")): item.get("displayName")
+        str(item.get("id")).lower(): item.get("displayName")
         for item in permission_grant_policies.rows
         if isinstance(item, Mapping) and item.get("id")
     }
@@ -1913,10 +1915,16 @@ def evaluate_user_consent(*, authorization_policy: Evidence, permission_grant_po
     limited: dict[str, str] = {}
     custom: list[dict[str, Any]] = []
     built_in: list[dict[str, Any]] = []
+    owned = [item for item in assigned if item.strip().lower().startswith(_OWNED_RESOURCE_CONSENT_PREFIX)]
+    unrecognised: list[str] = []
     for item in assigned:
-        if not item.startswith(_SELF_CONSENT_PREFIX):
+        policy_id = item.strip().lower()
+        if not policy_id.startswith(_SELF_CONSENT_PREFIX):
+            if item not in owned:
+                unrecognised.append(item)
             continue
-        policy_id = item[len(_SELF_CONSENT_PREFIX):]
+        while policy_id.startswith(_SELF_CONSENT_PREFIX):
+            policy_id = policy_id[len(_SELF_CONSENT_PREFIX):]
         if policy_id in _CONSENT_UNRESTRICTED_POLICIES:
             unrestricted.append(item)
         elif policy_id in _CONSENT_LIMITED_POLICIES:
@@ -1927,8 +1935,11 @@ def evaluate_user_consent(*, authorization_policy: Evidence, permission_grant_po
             custom.append({"id": item, "display_name": definitions.get(policy_id)})
     if unrestricted:
         verdict, mode = "unrestricted", "unrestricted"
-    elif custom or built_in:
-        verdict, mode = "unknown", "custom" if custom else "built_in"
+    elif custom or built_in or unrecognised:
+        verdict, mode = "unknown", "custom" if custom else "built_in" if built_in else "unknown"
+        if unrecognised:
+            # What such an assignment lets users do is not known, so it never reads as no consent.
+            reasons.append("permission_grant_policy_not_recognised")
         if custom:
             reasons.append("custom_permission_grant_policy_not_evaluated")
         if built_in:
@@ -1948,7 +1959,8 @@ def evaluate_user_consent(*, authorization_policy: Evidence, permission_grant_po
             "limited_policies": [{"id": key, "mode": value} for key, value in sorted(limited.items())],
             "custom_policies": custom,
             "built_in_policies": built_in,
-            "owned_resource_policies": [item for item in assigned if item.startswith(_OWNED_RESOURCE_CONSENT_PREFIX)],
+            "owned_resource_policies": owned,
+            **({"unrecognised_policies": unrecognised} if unrecognised else {}),
         }
     )
     return record

@@ -448,6 +448,14 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - `normalized/identity_control_verdicts.json`, `administrator_mfa`: new `undecided_reasons` (per narrower verdict
   field) and `undecided_conditions`. `ca.enforcement_unverified` adds the same reason codes to
   `returned_value.reasons` after the existing `<field>_unknown` entries.
+- `normalized/identity_control_verdicts.json`, `user_consent`: prefixes and policy ids are compared without regard to letter
+  case. New `unrecognised_policies` (only when there are any) with the reason `permission_grant_policy_not_recognised`; the
+  verdict is then `unknown` and `consent_mode` can be `unknown`. The assigned values stay as Graph returned them.
+- `identity.*_mfa_not_registered` are also raised for an account whose registered methods the policy does not allow
+  (`is_mfa_registered` true, `is_mfa_capable` false), with their own title, description and remediation. The
+  `returned_value` of `identity.privileged_mfa_not_registered` gains `is_mfa_capable`. The ids are unchanged.
+- New reason `admin_consent_setting_not_read`. `identity.global_admin_sprawl` can read `not_assessed` with
+  `admin_set_unknown:group_eligible_members_not_collected` where it was `pass`.
 - `normalized/exchange_policy_objects.json`, transportRules records: new `add_to_recipients` and
   `recipient_actions_read`.
 - `normalized/governance_objects.json`, role schedule records: new `expiration_type` and `end_date_time`.
@@ -2094,6 +2102,7 @@ A rule reads `not_assessed` with a reason, never `pass`, when an input it judges
 - `application_permission_not_identified`, `consent_client_owners_not_read` (`app_consent.high_privilege`): an application permission is known by its id only, or the owners of an application that holds a delegated grant were not read.
 - `cross_tenant_access_scoped`, `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded`, `cross_tenant_default_policy_not_read` (`cross_tenant_access.default_b2b_*`), and `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded` and `partner_mfa_trust_not_read` (`cross_tenant_access.partner_inbound_no_mfa`): the setting names some users or applications only, was not returned, or comes from a bundle that did not record what it applies to. In `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json` a `b2b_*_access` value is `allowed` or `blocked` for everyone and every application, `scoped` for some of them, or `unknown`; `b2b_*_access_scope` keeps the access type and the targets of `users_and_groups` and `applications`.
 - `guest_invite_setting_not_read` (`external_identity.broad_guest_invite_policy`): `allowInvitesFrom` is missing or not a known value.
+- `admin_consent_setting_not_read` (`consent_policy.admin_consent_workflow_disabled`): `isEnabled` of the admin consent request policy is missing or not a boolean.
 - `secure_score_not_returned` (`secure_score.low_overall`): Microsoft returned no score with a maximum.
 - `role_schedules_not_read_in_full`, `role_assignment_schedules_not_returned`, `role_assignment_schedule_incomplete`, `role_assignment_end_date_not_read`, `role_group_members_not_known` (`identity_governance.standing_privilege_only`): a schedule list was not read in full, the list of active role assignments is empty, or a privileged role has an assignment without a readable end date or a group with no standing member.
 - `remoteDomains_not_read_in_full`, `remote_domains_not_returned`, `remote_domain_auto_forward_not_returned` (`exchange.remote_domain_auto_forward_enabled`), and `transportRules_not_read_in_full`, `transport_rule_recipients_not_returned`, `transport_rule_recipient_without_address`, `transport_rule_state_not_recognised`, `acceptedDomains_not_read_in_full`, `accepted_domain_names_not_returned` (`exchange.transport_external_redirect`): a value the rule judges was not returned. A bundle recorded before `AddToRecipients` was read has `transport_rule_recipients_not_returned`.

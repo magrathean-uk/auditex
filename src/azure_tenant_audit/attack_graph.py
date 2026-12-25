@@ -149,6 +149,12 @@ _FOOTHOLD_LABELS = {
 NO_MFA_ROUTE_RULE = "attack_path.no_mfa_to_tier0"
 
 
+def mfa_missing(registration: Any) -> bool:
+    """Whether a registration report row shows an account that cannot answer an MFA request: it registered no method, or
+    none that the authentication methods policy allows (``isMfaCapable``)."""
+    return registration.get("is_mfa_registered") is False or registration.get("is_mfa_capable") is False
+
+
 def route_rule_id(foothold: Any, edges: Iterable[Any]) -> str:
     """The rule a route belongs to: one that runs through an owned app, one that starts at a user without MFA, or any other."""
     if "owns" in set(edges):
@@ -585,7 +591,7 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
 
     # Entry edges: how an outsider gets the foothold principal.
     for registration in _records(snapshot, "auth_method_registration_objects"):
-        if registration.get("is_mfa_registered") is not False:
+        if not mfa_missing(registration):
             continue
         node = principal_index.get(str(registration.get("id") or "").lower()) or principal_index.get(
             str(registration.get("user_principal_name") or "").lower()

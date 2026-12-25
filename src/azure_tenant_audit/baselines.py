@@ -822,6 +822,15 @@ def _verdict_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str
 _GLOBAL_ADMIN_COUNT_RULES = frozenset({"identity.global_admin_singleton", "identity.global_admin_sprawl"})
 
 
+def global_admin_held_by_a_group(snapshot: Mapping[str, Any]) -> bool:
+    """Whether a group holds Global Administrator. The run does not read who is eligible for it in PIM for Groups, so more
+    people than the counted ones may get the role: the number has no known upper bound."""
+    return any(
+        row.get("kind") == "effective_admin" and row.get("principal_type") == "group" and row.get("global_administrator")
+        for row in _records(snapshot, _ADMIN_SET_SECTION)
+    )
+
+
 def global_admin_group_without_members(snapshot: Mapping[str, Any]) -> bool:
     """Whether a group with no standing members holds Global Administrator.
 
@@ -868,6 +877,8 @@ def _admin_set_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> s
     if summary.get("state") != _ADMIN_SET_COMPLETE:
         return f"admin_set_unknown:{','.join(str(item) for item in summary.get('reasons') or ['unspecified'])}"
     if rule_id in _GLOBAL_ADMIN_COUNT_RULES and global_admin_group_without_members(snapshot):
+        return "admin_set_unknown:group_eligible_members_not_collected"
+    if rule_id == "identity.global_admin_sprawl" and global_admin_held_by_a_group(snapshot):
         return "admin_set_unknown:group_eligible_members_not_collected"
     if rule_id == "identity.global_admin_singleton" and _enough_global_admins_only_if_enabled(snapshot):
         return "admin_set_unknown:global_admin_account_state_unknown"
@@ -942,8 +953,14 @@ def _mfa_registration_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: st
         return "inputs_not_available"
     scope = _MFA_REGISTRATION_RULE_SCOPES[rule_id]
     answered: set[str] = set()
-    for row in _records(snapshot, "auth_method_registration_objects"):
-        if isinstance(row.get("is_mfa_registered"), bool):
+    report = _records(snapshot, "auth_method_registration_objects")
+    # Whether the policy allows a registered method is part of the answer. Only a report that never had the field, in a
+    # bundle of an earlier version or a sample, is judged on the registration alone.
+    with_capability = any("is_mfa_capable" in row for row in report)
+    for row in report:
+        if isinstance(row.get("is_mfa_registered"), bool) and (
+            row["is_mfa_registered"] is False or not with_capability or isinstance(row.get("is_mfa_capable"), bool)
+        ):
             answered.update(key for key in (_lower(row.get("id")), _lower(row.get("user_principal_name"))) if key)
     admins = [
         row
@@ -1393,9 +1410,21 @@ def _breach_domain_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
 
 
 _GUEST_INVITE_RULE = "external_identity.broad_guest_invite_policy"
+_ADMIN_CONSENT_RULE = "consent_policy.admin_consent_workflow_disabled"
 # ``allowInvitesFrom``, lower-cased: the settings that let more people invite guests than the Guest Inviter role needs.
 BROAD_GUEST_INVITE_SETTINGS = frozenset({"everyone", "everyoneandguestinviters", "adminsguestinvitersandallmembers"})
 _LIMITED_GUEST_INVITE_SETTINGS = frozenset({"none", "adminsandguestinviters"})
+
+
+def _admin_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    """The rule is raised by a switch that is off, so an answer without a readable switch raises nothing and shows nothing."""
+    if snapshot is None:
+        return "inputs_not_available"
+    read = any(
+        record.get("source_name") == "adminConsentRequestPolicy" and isinstance(record.get("is_enabled"), bool)
+        for record in _records(snapshot, "consent_policy_objects")
+    )
+    return None if read else "admin_consent_setting_not_read"
 
 
 def _guest_invite_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
@@ -1554,6 +1583,8 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return _service_issue_inputs_gap(snapshot)
     if rule_id == _GUEST_INVITE_RULE:
         return _guest_invite_inputs_gap(snapshot)
+    if rule_id == _ADMIN_CONSENT_RULE:
+        return _admin_consent_inputs_gap(snapshot)
     if rule_id == _STANDING_PRIVILEGE_RULE:
         if snapshot is None:
             return "inputs_not_available"
