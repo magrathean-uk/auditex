@@ -377,8 +377,7 @@ the five CE+ tests, each `witness_status: assessor_witness_required`. A customer
 `ce-plus-practice.json` (customer-pack profile, no as-of date) when the run's report pack carries the section; a pack
 directory reused for a run without the section loses an earlier run's copies of both files when the previous
 `pack-manifest.json` lists them as generated; a file of that name the previous manifest never listed is left in
-place, and `verify-pack` reports it as `unexpected_file`. `CONTRACT_VERSION` is unchanged: nothing in the bundle
-changes.
+place, and `verify-pack` reports it as `unexpected_file`. The practice run itself adds nothing to the bundle.
 
 ## Contract history
 
@@ -1916,7 +1915,8 @@ no single folder was written it answers nothing and says to run `auditex explain
 present by bundle validation: a damaged file, counts that disagree with its items or another run's `run_id` give the
 warning `invalid_local_answer` and never change the deterministic gate result. Like `model_assessment.json` it is a
 named post-finalisation output: it is not hashed, the integrity check reports it as unlisted, a copy already sealed into
-the hash manifest cannot be replaced and a symbolic link is refused. `CONTRACT_VERSION` is unchanged.
+the hash manifest cannot be replaced and a symbolic link is refused. The file came without a new contract version, so
+runs of contract `2026-12-05` can hold it too.
 
 It holds `run_id`, `generated_at`, the digest and frame versions it was made with (`answer-digest-v2`,
 `answer-frames-v2`), `status` (`model`, or `fixed_text` when no model ran), `reason` (null, `runtime_missing`,
