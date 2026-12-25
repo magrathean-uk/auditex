@@ -991,6 +991,8 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   row's `item` is `<read>:*`, such as `messageRules:*`, its `endpoint` has `{id}` in place of the object, and its new field
   `refused_read_count` holds the number. The finding cites that row and states the number in `error`. `coverage.json` keeps
   a row for each object. A user without a mailbox (`reason` `no_mailbox`) raises no blocker.
+- Coverage of a probe and of the check before a run: the `users` row of `mailbox_forwarding` is a `bounded_sample` of at most 500
+  users, and the `breachAudits` row of `security` one of `--top` events for each activity. A run reads both as before.
 - Coverage rows of `mailbox_forwarding`: an answer that holds only an error object now has `incomplete_evidence`
   instead of `malformed_response`; an answer without a rule list keeps `malformed_response`. Unreadable mailbox
   settings are `failed` instead of `ok`. `duration_ms` is the time of the shared batch.

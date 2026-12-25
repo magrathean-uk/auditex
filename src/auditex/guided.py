@@ -280,11 +280,12 @@ def _certificate_argv(args: argparse.Namespace) -> list[str]:
 
 def _selected_collectors(args: argparse.Namespace) -> set[str]:
     # The same order the engine uses: --collectors, else the preset, else AUDIT_COLLECTORS, else the profile's defaults.
-    if args.collector_preset and not args.collectors:
+    chosen = args.collectors or ("" if args.collector_preset else os.environ.get("AUDIT_COLLECTORS"))
+    names = {name.strip() for name in str(chosen or "").split(",") if name.strip()}
+    if names:
+        return names
+    if args.collector_preset:
         return set(preset_collectors(args.collector_preset))
-    chosen = args.collectors or (os.environ.get("AUDIT_COLLECTORS") or "").strip()
-    if chosen:
-        return {name.strip() for name in str(chosen).split(",") if name.strip()}
     return set(get_profile(args.auditor_profile).default_collectors)
 
 
@@ -483,9 +484,11 @@ def run_guided(args: argparse.Namespace) -> int:
     argv.extend(["--client-id", client_id, *_certificate_argv(args)])
     if args.run_name:
         argv.extend(["--run-name", args.run_name])
+    # The engine records the preset it is given, so it gets only the one that decides the selection.
+    named = any(name.strip() for name in (args.collectors or "").split(","))
     if args.collectors:
         argv.extend(["--collectors", args.collectors])
-    if args.collector_preset:
+    if args.collector_preset and not named:
         argv.extend(["--collector-preset", args.collector_preset])
     if args.doh_endpoint:
         argv.extend(["--doh-endpoint", args.doh_endpoint])

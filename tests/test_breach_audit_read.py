@@ -472,3 +472,32 @@ def test_an_ordinary_directory_audit_event_keeps_values_only_where_a_rule_reads_
     for text in (json.dumps(written), json.dumps(snapshot)):
         assert "7946" not in text
         assert "MobilePhone" in text and "Global Administrator" in text and "admin@example.com" in text
+
+
+def test_an_access_check_reads_a_few_events_of_each_activity() -> None:
+    """It read up to 5,000 events for each of the pinned activities, five to a page."""
+    from azure_tenant_audit.collection_gaps import sample_only
+
+    class Paged(_AuditClient):
+        """Hands out rows one by one and counts them."""
+
+        def __init__(self) -> None:
+            super().__init__(rows_per_call=1000)
+            self.handed_out = 0
+
+        def iter_items(self, path, params=None, result_limit=None):  # noqa: ANN001, ANN202
+            for row in self.get_all(path, params)[:result_limit]:
+                self.handed_out += path == "/auditLogs/directoryAudits"
+                yield row
+
+    activities = len(security.BREACH_AUDIT_ACTIVITIES)
+    client = Paged()
+    with sample_only():
+        result = _run(client, top=5, page_size=5, **cli._collector_extra("security", {}, None, None))
+    assert client.handed_out <= activities * 6
+    # What it left out is a sample, neither a gap nor a complete read.
+    audits = next(row for row in result.coverage if row["name"] == security.BREACH_AUDIT_SECTION)
+    assert audits["bounded_sample"] is True and audits["error_class"] in {None, "incomplete_evidence"}
+    client = Paged()
+    _run(client, top=5, page_size=5, **cli._collector_extra("security", {}, None, None))
+    assert client.handed_out > activities * 900, "a run reads every event, whatever --top says"

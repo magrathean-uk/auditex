@@ -1765,13 +1765,22 @@ def main(argv: list[str] | None = None) -> int:
             # Same fallback as `auditex run`: the tenant and the reader app's client ID may come from the environment.
             args.tenant_id = args.tenant_id or os.environ.get("AZURE_TENANT_ID")
             args.client_id = args.client_id or os.environ.get("AZURE_CLIENT_ID")
+        surface = args.surface
+        if args.collector_preset:
+            names = [] if args.mode == "response" else preset_collectors(args.collector_preset)
+            if not names:
+                why = ("cannot be used with --mode response, which probes no collector" if args.mode == "response"
+                       else f"selects no collector: {args.collector_preset}")
+                print(f"auditex probe: --collector-preset {why}.", file=sys.stderr)
+                return 2
+            surface = ",".join(names)
         cfg = ProbeConfig(
             tenant_name=args.tenant_name,
             output_dir=Path(args.out),
             tenant_id=args.tenant_id,
             auditor_profile=args.auditor_profile,
             mode=args.mode,
-            surface=",".join(preset_collectors(args.collector_preset)) if args.collector_preset else args.surface,
+            surface=surface,
             run_name=args.run_name,
             since=args.since,
             until=args.until,

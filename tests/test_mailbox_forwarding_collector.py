@@ -615,3 +615,24 @@ def test_a_mailbox_that_is_refused_or_missing_leaves_the_others_of_its_batch_alo
     assert rows["messageRules:u1"]["error_class"] == "insufficient_permissions"
     assert rows["mailboxSettings:u1"]["status"] == rows["messageRules:u2"]["status"] == "ok"
     assert client.posts[1] == ["/users/u1/mailboxSettings", "/users/u2/mailboxSettings"]
+
+
+def test_an_access_check_looks_at_one_page_of_users_however_few_have_a_mailbox() -> None:
+    """The limit counts mailboxes. In a tenant with few of them it paged through every user, five at a time."""
+    from azure_tenant_audit.collection_gaps import sample_only
+
+    class NoMail(_SweepClient):
+        def __init__(self, count: int) -> None:
+            super().__init__(count)
+            for user in self._users:
+                user["mail"] = None
+
+    client = NoMail(3000)
+    with sample_only():
+        result = MailboxForwardingCollector().run({"client": client, "top": 5, "page_size": 5})
+    assert client.listed <= 501 and client.calls[0][1]["$top"] == "500"
+    assert result.status == "ok" and result.coverage[0]["bounded_sample"] is True
+
+    # A run reads them all: only that shows that nobody else has a mailbox.
+    client = NoMail(3000)
+    assert MailboxForwardingCollector().run({"client": client, "top": 5}).status == "ok" and client.listed == 3001

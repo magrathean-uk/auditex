@@ -58,6 +58,7 @@ class AuditRunCommandSpec:
     certificate_password_env: str | None = None
     certificate_password_file: str | None = None
     collectors: str | Sequence[str] | None = None
+    collector_preset: str | None = None
     since: str | None = None
     until: str | None = None
     offline: bool = False
@@ -90,6 +91,7 @@ def build_audit_run_command(spec: AuditRunCommandSpec) -> list[str]:
     _add_option(command, "--auditor-profile", spec.auditor_profile)
     _add_option(command, "--plane", spec.plane)
     _add_option(command, "--collectors", _csv(spec.collectors))
+    _add_option(command, "--collector-preset", spec.collector_preset)
     _add_option(command, "--since", spec.since)
     _add_option(command, "--until", spec.until)
     if spec.offline:
@@ -174,6 +176,7 @@ class ProbeCommandSpec:
     auditor_profile: str = "global-reader"
     mode: str = "app"
     surface: str = "all"
+    collector_preset: str | None = None
     since: str | None = None
     until: str | None = None
     allow_lab_response: bool = False
@@ -192,7 +195,10 @@ def build_probe_command(spec: ProbeCommandSpec) -> list[str]:
         raise ValueError(response_disabled_message())
     command = [_python_executable(spec.python_executable), _SAFE_PATH, "-m", "auditex", "probe", "live", "--tenant-name", spec.tenant_name, "--out", spec.out_dir]
     _add_option(command, "--tenant-id", spec.tenant_id)
-    command.extend(["--auditor-profile", spec.auditor_profile, "--mode", spec.mode, "--surface", spec.surface])
+    command.extend(["--auditor-profile", spec.auditor_profile, "--mode", spec.mode])
+    if spec.collector_preset and spec.surface != "all":
+        raise ValueError("Name either surface or collector_preset: both select what the probe tries.")
+    command.extend(["--collector-preset", spec.collector_preset] if spec.collector_preset else ["--surface", spec.surface])
     _add_option(command, "--since", spec.since)
     _add_option(command, "--until", spec.until)
     _add_bool(command, "--allow-lab-response", spec.allow_lab_response)

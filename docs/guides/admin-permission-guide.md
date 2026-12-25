@@ -353,11 +353,11 @@ auditex run --tenant-name CLIENT --tenant-id <tenant-id-or-domain> \
   --collector-preset power-platform --plane inventory
 ```
 
-For an app-mode probe, explicitly select the surfaces instead:
+Probe the same selection first:
 
 ```bash
 auditex probe live --tenant-name CLIENT --tenant-id <tenant-id-or-domain> \
-  --mode app --surface identity,licensing,power_platform,power_bi
+  --mode app --collector-preset power-platform
 ```
 
 The preset selects `identity`, `licensing`,

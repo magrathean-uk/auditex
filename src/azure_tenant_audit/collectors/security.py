@@ -10,9 +10,15 @@ from ..breach import (
     sanitise_audit_row,
 )
 from ..breach._build import parse_time
-from ..collection_gaps import REASON_OPERATOR_LIMIT, TIME_WINDOW_KEY
+from ..collection_gaps import REASON_OPERATOR_LIMIT, TIME_WINDOW_KEY, sampling
 from ..graph import GraphClient
-from .base import Collector, CollectorResult, record_truncation, run_graph_endpoints
+from .base import (
+    Collector,
+    CollectorResult,
+    context_limit,
+    record_truncation,
+    run_graph_endpoints,
+)
 
 # Most recent events kept per Entra log when the operator sets no row limit.
 LOG_SAMPLE_LIMIT = 500
@@ -224,9 +230,13 @@ class SecurityCollector(Collector):
                 "params": {"$filter": " and ".join(clauses)},
                 "inline": True,
             }
+        # ``--top`` never cuts the read of a run. An access check only asks whether the log can be read.
+        limit = min(context_limit(context) or BREACH_AUDIT_MAX_ROWS, BREACH_AUDIT_MAX_ROWS) if sampling() else BREACH_AUDIT_MAX_ROWS
         sub_payload, sub_coverage = run_graph_endpoints(
-            self.name, client, specs, BREACH_AUDIT_MAX_ROWS, page_size=page_size, log_event=context.get("audit_logger")
+            self.name, client, specs, limit, page_size=page_size, log_event=context.get("audit_logger")
         )
+        if any(sub_row.get("bounded_sample") for sub_row in sub_coverage):
+            row["bounded_sample"] = True
         seen: set[str] = set()
         errors: list[str] = []
         truncated_rows: int | None = None
@@ -289,7 +299,7 @@ class SecurityCollector(Collector):
                 row,
                 list_name=BREACH_AUDIT_SECTION,
                 rows=truncated_rows,
-                limit=BREACH_AUDIT_MAX_ROWS,
+                limit=limit,
                 reason=REASON_OPERATOR_LIMIT,
             )
             section["collection_truncated"] = True

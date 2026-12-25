@@ -42,6 +42,9 @@ def test_the_guided_run_hands_the_preset_to_the_engine(monkeypatch: pytest.Monke
     (("--collector-preset", "identity-only"), "exchange_policy", False),
     ((), "identity", False),
     ((), None, True),
+    # A list without a name in it selects nothing, so the next in the order counts, as in the engine.
+    (("--collector-preset", "full", "--collectors", ","), None, True),
+    (("--collector-preset", "identity-only", "--collectors", " , "), None, False),
 ])
 def test_the_guided_run_checks_the_tools_that_the_selection_needs(
     monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...], environment: str | None, needs_exchange: bool,
@@ -105,3 +108,65 @@ def test_a_probe_of_the_preset_shows_each_missing_permission(tmp_path: Path, mon
     run_dir = next(path.parent for path in tmp_path.glob("*/run-manifest.json"))
     blockers = json.loads((run_dir / "blockers" / "blockers.json").read_text(encoding="utf-8"))
     assert {row["collector"] for row in blockers if row["error_class"] == "insufficient_permissions"} == {"mailbox_forwarding", "intune_depth"}
+
+
+@pytest.mark.parametrize(("extra", "preset", "words"), [
+    (("--mode", "response"), ["identity"], "--mode response"),
+    # A preset of the operator's own (AUDITEX_RESOURCE_ROOT) that leaves nothing over must not become the default list.
+    ((), [], "selects no collector"),
+])
+def test_a_preset_the_probe_cannot_take_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...], preset: list[str], words: str,
+) -> None:
+    monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")  # The parser knows the mode only then; the probe itself is a stand-in.
+    monkeypatch.setattr("auditex.cli.preset_collectors", lambda name: preset)
+    code, surface = _probed(monkeypatch, "--collector-preset", "full", *extra)
+    message = capsys.readouterr().err
+    assert (code, surface) == (2, None) and "--collector-preset" in message and words in message and "--surface" not in message
+
+
+def test_the_mcp_tools_take_the_preset_as_the_commands_do() -> None:
+    from auditex.cli import _build_probe_parser
+    from auditex.mcp_server import build_cli_command, build_probe_command
+
+    certificate = {"certificate_path": "reader.key.pem", "certificate_thumbprint": "A" * 40}
+    audit = build_cli_command(tenant_name="acme", out_dir="out", collector_preset="full", **certificate)
+    assert audit[audit.index("--collector-preset") + 1] == "full" and "--collectors" not in audit
+    assert "--collector-preset" not in build_cli_command(tenant_name="acme", out_dir="out", **certificate)
+
+    probe = build_probe_command(tenant_name="acme", out_dir="out", collector_preset="full", **certificate)
+    parsed = _build_probe_parser().parse_args(probe[probe.index("live"):])
+    assert (parsed.collector_preset, parsed.surface) == ("full", "all")
+    plain = build_probe_command(tenant_name="acme", out_dir="out", surface="identity", **certificate)
+    assert plain[plain.index("--surface") + 1] == "identity" and "--collector-preset" not in plain
+    with pytest.raises(ValueError, match="surface or collector_preset"):
+        build_probe_command(tenant_name="acme", out_dir="out", surface="identity", collector_preset="full", **certificate)
+
+
+def test_the_mcp_tools_offer_the_preset() -> None:
+    import inspect
+
+    from auditex import mcp_server
+
+    source = inspect.getsource(mcp_server)
+    for tool in ("auditex_run_certificate_audit", "auditex_probe_live"):
+        signature = source.partition(f"def {tool}(")[2].partition("->")[0]
+        assert 'collector_preset: str = ""' in signature, tool
+
+
+def test_a_preset_that_does_not_decide_the_selection_is_not_recorded(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The explorer said of the preset's own collectors that they are not in it."""
+    _setup_spy(monkeypatch, _doctor())
+    engine = _engine_spy(monkeypatch)
+    assert _guided(tmp_path, "--collector-preset", "full", "--collectors", "identity") == 0
+    assert "--collector-preset" not in engine["argv"] and engine["argv"][engine["argv"].index("--collectors") + 1] == "identity"
+
+
+def test_the_demo_prints_a_probe_of_the_plan_it_prints() -> None:
+    import inspect
+
+    from auditex import demo
+
+    source = inspect.getsource(demo).replace('"\n                    "', "")
+    probe = source[source.index("auditex probe live --tenant-name CONTOSO"):].partition('"')[0]
+    assert "--collector-preset full" in probe

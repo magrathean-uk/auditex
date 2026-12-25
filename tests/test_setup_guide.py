@@ -11,6 +11,7 @@ from auditex.mcp_registry import iter_tool_specs
 from auditex.mcp_server import setup_guide as mcp_setup_guide
 from auditex.setup_guide import build_setup_guide, render_setup_guide_markdown
 from azure_tenant_audit import cli as tenant_cli
+from azure_tenant_audit.presets import preset_collectors
 
 
 def test_google_setup_guide_outputs_dwd_scopes_and_readonly_claims() -> None:
@@ -192,7 +193,8 @@ def test_documented_optional_run_and_probe_examples_parse() -> None:
     assert run.collector_preset == "power-platform"
     assert run.plane == "inventory"
     assert probe.mode == "app"
-    assert probe.surface == "identity,licensing,power_platform,power_bi"
+    assert probe.collector_preset == "power-platform"
+    assert preset_collectors("power-platform") == ["identity", "licensing", "power_platform", "power_bi"]
 
 
 def test_default_setup_discloses_sessions_public_resolver_and_failures():

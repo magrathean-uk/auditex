@@ -304,7 +304,7 @@ def test_a_page_that_plans_the_full_preset_also_runs_it() -> None:
             if line.startswith("auditex run ") and "--auditor-profile global-reader" in line and "--collectors" not in line:
                 assert "--collector-preset full" in line, f"{page.name}: {line[:120]}"
                 checked.add(page.name)
-            if line.startswith("auditex probe live ") and "--surface" not in line:
+            if line.startswith("auditex probe live ") and "--surface" not in line and "--collector-preset power-platform" not in line:
                 assert "--collector-preset full" in line, f"{page.name}: {line[:120]}"
                 probed.add(page.name)
     assert {"product-manual.md", "admin-permission-guide.md", "agent-prompt.md"} <= checked
