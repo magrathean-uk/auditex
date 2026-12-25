@@ -9,7 +9,7 @@ from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection, external_sharing
 from . import privileged_roles as privileged_roles_artifact
-from .app_password_lifetime import password_lifetime_cap
+from .app_password_lifetime import app_lifetime_cap
 from .application_audit import application_audit_activity
 from .breach import (
     BREACH_AUDIT_VALUE_LIMIT,
@@ -2967,7 +2967,7 @@ def build_normalized_snapshot(
                 source_name="defaultAppManagementPolicy",
                 display_name=item.get("displayName"),
                 is_enabled=item.get("isEnabled"),
-                **password_lifetime_cap(app_policies),
+                **app_lifetime_cap(app_policies),
             )
         )
     domain_hybrid_objects: list[dict[str, Any]] = []

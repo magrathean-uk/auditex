@@ -9,7 +9,7 @@ import pytest
 from graph_fakes import FakeGraph, load, run_collectors
 
 from auditex.scuba_projection import project_run
-from azure_tenant_audit.app_password_lifetime import password_lifetime_cap
+from azure_tenant_audit.app_password_lifetime import app_lifetime_cap
 from azure_tenant_audit.value_rules import assess
 
 RULE = "consent_policy.app_password_lifetime_not_capped"
@@ -204,11 +204,11 @@ def _payload(**sections: Any) -> dict[str, Any]:
         "value": [{"policyId": "custom-1", "appliesTo": ["a"], "appliesToTruncated": False}]}},
 ])
 def test_an_answer_that_cannot_be_read_decides_nothing(sections: dict[str, Any]) -> None:
-    assert password_lifetime_cap(_payload(**sections))["lifetime_cap"] == "unknown"
+    assert app_lifetime_cap(_payload(**sections))["lifetime_cap"] == "unknown"
 
 
 def test_the_readable_payload_beside_them_is_a_cap() -> None:
-    assert password_lifetime_cap(_payload())["lifetime_cap"] == "capped"
+    assert app_lifetime_cap(_payload())["lifetime_cap"] == "capped"
 
 
 def test_a_run_from_before_the_field_is_not_assessed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

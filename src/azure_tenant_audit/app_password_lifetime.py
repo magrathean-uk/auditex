@@ -113,7 +113,7 @@ def _entries(sections: Mapping[str, list[dict[str, Any]]]) -> list[dict[str, Any
     return [entry for scope in scopes if scope for entry in scope["PasswordCredentials"]]
 
 
-def _missing_whatever_blocks_passwords(sections: Mapping[str, list[dict[str, Any]]]) -> bool:
+def _missing_whatever_is_blocked(sections: Mapping[str, list[dict[str, Any]]]) -> bool:
     """Whether a lifetime is missing even if each block of new passwords that could not be read is in force. Where no
     password can be added, none needs a lifetime."""
     blocked = deepcopy(dict(sections))
@@ -136,7 +136,7 @@ def _met_only_by_181_days(sections: Mapping[str, list[dict[str, Any]]]) -> bool:
     return assess("MS.AAD.5.6v1", stricter)["verdict"] != "met"
 
 
-def password_lifetime_cap(payload: Mapping[str, Any]) -> dict[str, str]:
+def app_lifetime_cap(payload: Mapping[str, Any]) -> dict[str, str]:
     """``lifetime_cap`` (``capped``, ``not_capped`` or ``unknown``) and why."""
     try:
         sections = _sections(payload)
@@ -150,7 +150,7 @@ def password_lifetime_cap(payload: Mapping[str, Any]) -> dict[str, str]:
         return {"lifetime_cap": "not_capped", "lifetime_cap_reason": "policy_switched_off" if off else reason}
     if reason == "entry_missing" and all(default[0][name] for name in _SCOPES.values()):
         # Graph returned both lists, and at least one holds no lifetime restriction.
-        if _missing_whatever_blocks_passwords(sections):
+        if _missing_whatever_is_blocked(sections):
             return {"lifetime_cap": "not_capped", "lifetime_cap_reason": "restriction_missing"}
         return {"lifetime_cap": "unknown", "lifetime_cap_reason": _ADDITION_UNKNOWN}
     if verdict == "met" and _met_only_by_181_days(sections):

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection
-from .app_password_lifetime import NOT_READ as PASSWORD_POLICY_NOT_READ
+from .app_password_lifetime import NOT_READ as APP_POLICY_NOT_READ
 from .attack_graph import GRAPH_APP_ROLE_IDS, TIER0_ROLE_TEMPLATES, analyze_attack_graph
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
 from .collection_gaps import bounded_sample_gap
@@ -1412,7 +1412,7 @@ def _breach_domain_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
 
 _GUEST_INVITE_RULE = "external_identity.broad_guest_invite_policy"
 _ADMIN_CONSENT_RULE = "consent_policy.admin_consent_workflow_disabled"
-_PASSWORD_LIFETIME_RULE = "consent_policy.app_password_lifetime_not_capped"
+_LIFETIME_CAP_RULE = "consent_policy.app_password_lifetime_not_capped"
 # ``allowInvitesFrom``, lower-cased: the settings that let more people invite guests than the Guest Inviter role needs.
 BROAD_GUEST_INVITE_SETTINGS = frozenset({"everyone", "everyoneandguestinviters", "adminsguestinvitersandallmembers"})
 _LIMITED_GUEST_INVITE_SETTINGS = frozenset({"none", "adminsandguestinviters"})
@@ -1429,7 +1429,7 @@ def _admin_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     return None if read else "admin_consent_setting_not_read"
 
 
-def _password_lifetime_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+def _lifetime_cap_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     if snapshot is None:
         return "inputs_not_available"
     for record in _records(snapshot, "consent_policy_objects"):
@@ -1438,8 +1438,8 @@ def _password_lifetime_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | N
         if record["lifetime_cap"] != "unknown":
             return None
         reason = record.get("lifetime_cap_reason")
-        return reason if reason == PASSWORD_POLICY_NOT_READ else f"app_password_lifetime_unknown:{reason}"
-    return PASSWORD_POLICY_NOT_READ
+        return reason if reason == APP_POLICY_NOT_READ else f"app_password_lifetime_unknown:{reason}"
+    return APP_POLICY_NOT_READ
 
 
 def _guest_invite_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
@@ -1600,8 +1600,8 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return _guest_invite_inputs_gap(snapshot)
     if rule_id == _ADMIN_CONSENT_RULE:
         return _admin_consent_inputs_gap(snapshot)
-    if rule_id == _PASSWORD_LIFETIME_RULE:
-        return _password_lifetime_inputs_gap(snapshot)
+    if rule_id == _LIFETIME_CAP_RULE:
+        return _lifetime_cap_inputs_gap(snapshot)
     if rule_id == _STANDING_PRIVILEGE_RULE:
         if snapshot is None:
             return "inputs_not_available"
