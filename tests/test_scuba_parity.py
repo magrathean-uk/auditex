@@ -1005,3 +1005,11 @@ def test_a_tampered_divergence_map_is_refused(tmp_path, bad):
     with pytest.raises(parity.ParityError) as exc:
         parity.load_divergences(path)
     assert str(exc.value) == "the divergence map is invalid"
+
+
+def test_the_replay_kit_pins_the_files_of_this_checkout():
+    """The acceptance replay is not part of the normal suite. A new divergence entry without its pin stops it before the
+    first vector."""
+    from scripts.value_rule_replay_kit import SOURCES, _payloads
+
+    assert set(_payloads(SOURCES)) == set(SOURCES)

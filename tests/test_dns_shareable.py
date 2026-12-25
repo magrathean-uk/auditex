@@ -1135,3 +1135,11 @@ def test_a_live_run_shares_no_domain_that_only_its_dns_reads_name(tmp_path: Path
     (federated,) = [row for row in shared["findings"] if row["rule_id"] == "exposure.federated_domain_metadata_public"]
     assert federated["affected_objects"] == monitor["affected_objects"] == [federated["evidence"]["domain"]]
     assert federated["returned_value"] == {"authentication_type": "Federated", "tenant_id_public": False}
+
+
+@pytest.mark.parametrize("name", ["Certificate", "Resolve"])
+def test_a_word_of_a_transport_reason_is_no_field_name(name: str) -> None:
+    """The list of product fields is collected from the source. A group or person with such a name is still masked as a key."""
+    shared = redact_output({"users": [{"id": "u", "displayName": name, "userPrincipalName": "a@x.test"}], "counts": {name: 3}})
+
+    assert name not in json.dumps(shared) and list(shared["counts"].values()) == [3]

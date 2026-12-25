@@ -35,6 +35,8 @@ MASKABLE = frozenset({
     # The Power Platform names of two connector groups, a service issue status, a key of the shipped answer frames and
     # one of the collectors' run context: none is a field of an output.
     "confidential", "general", "mitigated", "always", "progress",
+    # Words that the masking looks for in the error text of a failed policy read.
+    "certificate", "resolve",
 })
 
 # Names the scan does not find: Google and Microsoft settings the code holds as values, keys it builds or reads in
