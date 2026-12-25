@@ -969,10 +969,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - Coverage rows of reads that were not sent because of an announced wait are `failed` with the existing error class
   `graph_http_429` and an error that begins with `Not sent:`.
 - `blockers/blockers.json`, `diagnostics.json` and the collector findings of a Microsoft 365 run: a read that is made once per
-  object, was refused with the same class for at least ten objects and succeeded for none is one row and one finding. Its
-  `item` is `<read>:*`, such as `messageRules:*`, its `endpoint` has `{id}` in place of the object, and the new field
-  `refused_read_count` holds the number. `coverage.json` keeps a row for each object. A user without a mailbox
-  (`reason` `no_mailbox`) raises no blocker.
+  object, was refused with the same class for at least ten objects and succeeded for none is one row and one finding. The
+  row's `item` is `<read>:*`, such as `messageRules:*`, its `endpoint` has `{id}` in place of the object, and its new field
+  `refused_read_count` holds the number. The finding cites that row and states the number in `error`. `coverage.json` keeps
+  a row for each object. A user without a mailbox (`reason` `no_mailbox`) raises no blocker.
 - Coverage rows of `mailbox_forwarding`: an answer that holds only an error object now has `incomplete_evidence`
   instead of `malformed_response`; an answer without a rule list keeps `malformed_response`. Unreadable mailbox
   settings are `failed` instead of `ok`. `duration_ms` is the time of the shared batch.
