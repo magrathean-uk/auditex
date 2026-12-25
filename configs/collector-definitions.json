@@ -90,7 +90,7 @@
       "description": "Authentication methods policy and MFA registration posture",
       "required_permissions": [
         "Policy.Read.All",
-        "Reports.Read.All"
+        "AuditLog.Read.All"
       ],
       "query_plan": [
         "authenticationMethodsPolicy",
@@ -244,7 +244,7 @@
     },
     "sentinel_xdr": {
       "enabled": false,
-      "description": "Microsoft Sentinel / unified XDR posture via Graph (capability-gated).",
+      "description": "Microsoft Sentinel / unified XDR posture via Graph (capability-gated). Sentinel appears there only when it is onboarded to the Defender portal.",
       "required_permissions": [
         "SecurityIncident.Read.All",
         "SecurityAlert.Read.All"
@@ -266,7 +266,7 @@
     },
     "defender_cloud_apps": {
       "enabled": false,
-      "description": "App consent request inventory via documented Graph endpoints (capability-gated). Defender for Cloud Apps app risk profiles have no Graph REST endpoint and are reviewed in the Defender portal.",
+      "description": "App consent request inventory via documented Graph endpoints (capability-gated). The app risk scores of Defender for Cloud Apps are not read (Microsoft Graph has them only in beta); review them in the Defender portal.",
       "required_permissions": [
         "ConsentRequest.Read.All"
       ],

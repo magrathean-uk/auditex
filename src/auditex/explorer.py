@@ -196,7 +196,6 @@ _LICENCE_PRODUCTS = {
     "intune_depth": "Microsoft Intune",
     "identity_governance": "Microsoft Entra ID P2",
     "identity_protection": "Microsoft Entra ID P2",
-    "defender_cloud_apps": "Microsoft Defender for Cloud Apps",
 }
 _MS_STATE_LABELS = {"implemented": "Completed", "partial": "Partial", "not_implemented": "To address", "no_data": "No data"}
 

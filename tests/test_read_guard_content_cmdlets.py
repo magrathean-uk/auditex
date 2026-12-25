@@ -69,6 +69,7 @@ METADATA = (
     "Get-Command",
     "Get-MessageTrace",
     "Get-MessageTraceDetail",
+    "Get-MessageTraceV2",
     "Get-EXOMailbox",
     "Get-MgServiceAnnouncementMessage",
     "Get-MgUserMessageRule",

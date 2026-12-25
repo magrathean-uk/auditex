@@ -67,6 +67,8 @@ class ResponseAction:
     needs_exchange_session: bool = False
     # ``commands`` holds two forms, with the time window and without it, and not alternatives to try in turn.
     windowed: bool = False
+    # A windowed action without a form for no window. An override carries its own dates.
+    window_required: bool = False
     # The most rows one command returns, as set in the command itself. An answer of that size may have been cut.
     result_limit: int | None = None
 
@@ -103,9 +105,10 @@ RESPONSE_ACTIONS: dict[str, ResponseAction] = {
         name="message_trace",
         description="Collect message trace evidence for one recipient over a time window.",
         adapter="powershell_graph",
+        # Get-MessageTraceV2 replaced Get-MessageTrace. It returns 1,000 rows unless -ResultSize says otherwise, and 5,000 at most.
         commands=(
-            'Get-MessageTrace -RecipientAddress "{target}" -StartDate "{since}" -EndDate "{until}" -PageSize 5000',
-            'Get-MessageTrace -RecipientAddress "{target}" -PageSize 5000',
+            'Get-MessageTraceV2 -RecipientAddress "{target}" -StartDate "{since}" -EndDate "{until}" -ResultSize 5000',
+            'Get-MessageTraceV2 -RecipientAddress "{target}" -ResultSize 5000',
         ),
         required_fields=("target",),
         needs_exchange_session=True,
@@ -118,11 +121,11 @@ RESPONSE_ACTIONS: dict[str, ResponseAction] = {
         adapter="powershell_graph",
         commands=(
             'Search-UnifiedAuditLog -UserIds "{target}" -StartDate "{since}" -EndDate "{until}" -ResultSize 5000',
-            'Search-UnifiedAuditLog -UserIds "{target}" -ResultSize 5000',
         ),
         required_fields=("target",),
         needs_exchange_session=True,
         windowed=True,
+        window_required=True,  # The cmdlet has no form without its two dates.
         result_limit=5000,
     ),
     "purview_audit_export": ResponseAction(
@@ -474,9 +477,9 @@ def run_response(config: ResponseConfig, command_line: list[str] | None = None) 
             )
 
         missing = [name for name in action.required_fields if not getattr(config, name, None)]
-        if action.windowed and not config.command_override and bool(config.since) != bool(config.until):
+        if action.windowed and not config.command_override and (action.window_required or config.since or config.until):
             # Half a window cannot be sent, and the read without a window answers another question.
-            missing.append("until" if config.since else "since")
+            missing.extend(name for name in ("since", "until") if not getattr(config, name))
         if missing:
             blockers.append(
                 {

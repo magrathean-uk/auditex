@@ -41,7 +41,9 @@ authoritative wording.
 Verification sources:
 
 - CIS Microsoft 365 Foundations Benchmark: <https://www.cisecurity.org/benchmark/microsoft_365>
-  lists 7.0.0 as the supported version. The release date and new numbering are described at
+  listed 7.0.0 as the supported version on 2026-10-02. On 2026-12-25 it lists 8.0.0 as the only benchmark version.
+  Auditex still maps to 7.0.0: no 8.0.0 number has been checked or mapped, and a 7.0.0 number can name another
+  recommendation in 8.0.0. The 7.0.0 release date and numbering are described at
   <https://www.oneadvanced.com/resources/whats-new---cis-microsoft-365-foundations-benchmark-v7.0.0/>.
   Recommendation numbers were checked against the published v7.0.0 audit item lists at
   <https://www.tenable.com/audits/CIS_Microsoft_365_Foundations_v7.0.0_L1_E3> and
@@ -90,7 +92,7 @@ The CISA SCuBA Google Workspace baselines (ScubaGoggles v1.1.0, tag `v1.1.0`, co
 key. `auditex assess` answers their 138 policies on a Google Workspace run with value rules, as it answers the
 Microsoft 365 baselines, and writes the answers to `model_assessment.json`, not to `baseline_alignment`. Per product:
 Assured Controls 3, Calendar 6, Chat 7, Classroom 6, Common Controls 42, Drive and Docs 17, Gemini 5, Gmail 36,
-Groups 6, Meet 9 and Sites 1; 17 of them have no read-only API and always read `not_assessed` with
+Groups 6, Meet 9 and Sites 1; ScubaGoggles v1.1.0 leaves 17 of them to a manual check, and they always read `not_assessed` with
 `data_unavailable_manual_check`. Google findings keep their `google_workspace_baseline` taxonomy and gain no
 `cisa_scuba` mapping. See "SCuBA answers for Google Workspace" in [the output contract](output-contract.md).
 
@@ -99,8 +101,8 @@ Groups 6, Meet 9 and Sites 1; 17 of them have no read-only API and always read `
 The earlier `cis_m365_v3` values could not be verified. Several were wrong. For example, SPF,
 DKIM, and DMARC were mapped to `4.4`, `4.5`, and `4.6`, but section 4 covers Intune. Every
 diagnostic rule claimed `1.1.1`. The Intune rules pointed at `8.5.x`, which covers Teams
-meetings. CIS now lists only version 7.0.0 as supported, and v3 numbers cannot be converted to
-v7 numbers mechanically.
+meetings. CIS no longer lists version 3 as supported (it listed 7.0.0 when Auditex switched),
+and v3 numbers cannot be converted to v7 numbers mechanically.
 
 Auditex therefore switched to `cis_m365_v7` and kept `cis_m365_v3` only as a deprecated key. The
 bundle validator still accepts it, so older bundles and operator overrides stay valid. Shipped
@@ -530,7 +532,7 @@ every recipient. See "Microsoft 365 device, update and malware evidence" in the
 The `cyber_essentials` key follows **Cyber Essentials: Requirements for IT Infrastructure v3.3**
 (NCSC, April 2026, listed as current on 2026-10-20). IASME applies v3.3 and the Danzell question set
 to assessment accounts created after 26 April 2026 (its November 2025 notice says 27 April).
-Accounts created earlier keep v3.2 for six months, so both versions are still in use until late
+Accounts created earlier had six months to certify against v3.2, a period that ended in late
 October 2026. The Cyber Essentials Plus Test Specification is still v3.2 (28 April 2025); there is no
 v3.3 test specification. The catalog entry records the title, version, dates and URLs. The NCSC
 documents are Crown copyright and are reused under the
@@ -659,7 +661,7 @@ each CE+ assessor test and what the assessor must witness. It adds no verdict. S
 
 ## Limitations
 
-- CIS v7 coverage is partial. Auditex maps 17 of the benchmark's recommendations, chosen where
+- CIS v7 coverage is partial, and CIS has since published version 8.0.0, which Auditex does not map. Auditex maps 17 of the benchmark's recommendations, chosen where
   its evidence tests the condition directly. A `pass` status means every mapped rule was evaluated (its
   collectors completed and its inputs were present) and raised no finding, not a full CIS audit
   result.

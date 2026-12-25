@@ -64,7 +64,10 @@ def test_device_fields_read_the_v1_owner_field_and_fall_back_to_the_beta_one() -
     v1 = ep.device_fields({"managedDeviceOwnerType": "Company", "isEncrypted": True, "jailBroken": "False", "operatingSystem": "iOS",
                            "enrolledDateTime": "2025-01-01T00:00:00Z", "deviceEnrollmentType": "appleBulkWithUser"})
     assert v1 == {"is_encrypted": True, "jail_broken": False, "owner_type": "company", "enrolled_at": "2025-01-01T00:00:00Z",
-                  "enrollment_type": "appleBulkWithUser", "os_family": "ios"}
+                  "enrollment_type": "appleBulkWithUser", "os_family": "ios", "apple_device": None}
+    assert ep.device_fields({"operatingSystem": "iOS", "model": "iPhone XR"})["apple_device"] == "iphone"
+    assert ep.device_fields({"operatingSystem": "iOS", "model": "iPad Pro (10.5-inch)"})["apple_device"] == "ipad"
+    assert ep.device_fields({"operatingSystem": "macOS", "model": "iPad"})["apple_device"] is None
     assert ep.device_fields({"ownerType": "personal"})["owner_type"] == "personal"
     assert ep.device_fields({"managedDeviceOwnerType": "company", "ownerType": "personal"})["owner_type"] == "company"
     blank = ep.device_fields({"isEncrypted": None, "jailBroken": "Unknown", "managedDeviceOwnerType": "corporate"})

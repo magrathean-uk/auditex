@@ -221,7 +221,7 @@ Pwsh ready: no (need pwsh)
 ```
 
 `Core ready: yes` is all you need for Microsoft 365 Graph collection, the offline demo and every report.
-`Exchange ready` and `Pwsh ready` concern only the optional Exchange Online checks, which need PowerShell 7 and the
+`Exchange ready` and `Pwsh ready` concern only the optional Exchange Online checks, which need PowerShell 7 (7.6 or later for module 3.10.0 and newer) and the
 ExchangeOnlineManagement module; the [setup guide](setup-guide.md) explains when you need them. For a
 machine-readable result (for example to keep with an audit record), run `auditex doctor --json`.
 

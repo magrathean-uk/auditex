@@ -7,7 +7,7 @@ from ._capability_gated import build_collector_result, run_capability_gated_endp
 from .base import Collector
 
 # Aggregate counts only: the per-user detail report and interaction APIs are not collected.
-USER_COUNT_SUMMARY_ENDPOINT = "/copilot/reports/getMicrosoft365CopilotUserCountSummary(period='D30')"
+USER_COUNT_SUMMARY_ENDPOINT = "/copilot/reports/getMicrosoft365CopilotUserCountSummary(period='D28')"
 LIMITED_MODE_ENDPOINT = "/copilot/admin/settings/limitedMode"
 
 

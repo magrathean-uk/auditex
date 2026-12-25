@@ -263,7 +263,10 @@ def test_off_signals_emit_detection_findings_with_mitre_mapping() -> None:
     }
     ual = by_rule["detection.unified_audit_log_disabled"]
     assert ual["severity"] == "high"
-    assert "T1562.008" in ual["framework_mappings"]["mitre_attack"]
+    assert "T1685.002" in ual["framework_mappings"]["mitre_attack"]
+    # MITRE revoked T1562 and its sub-techniques in ATT&CK v19 (April 2026).
+    mappings = json.loads(Path("configs/control-mappings.json").read_text(encoding="utf-8"))
+    assert not [item for item in mappings.values() if isinstance(item, dict) for tid in item.get("mitre_attack", []) if tid.startswith("T1562")]
     assert ual["evidence_refs"][0]["artifact_path"] == "normalized/detection_signal_objects.json"
 
 

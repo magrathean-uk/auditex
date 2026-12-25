@@ -90,7 +90,7 @@ def test_copilot_governance_handles_404_as_service_not_available() -> None:
 
     payloads = {
         "/copilot/admin/settings/limitedMode": GraphError("not found", status=404, request="/copilot/admin/settings/limitedMode"),
-        "/copilot/reports/getMicrosoft365CopilotUserCountSummary(period='D30')": GraphError(
+        "/copilot/reports/getMicrosoft365CopilotUserCountSummary(period='D28')": GraphError(
             "not found", status=404, request="/copilot/reports/getMicrosoft365CopilotUserCountSummary"
         ),
     }
@@ -105,12 +105,12 @@ def test_copilot_governance_reads_aggregate_user_count_summary_csv() -> None:
     csv_report = (
         "\ufeffReport Refresh Date,Report Period,Any App Enabled Users,Any App Active Users,"
         "Copilot Chat Enabled Users,Copilot Chat Active Users\n"
-        "2026-09-30,30,25,9,25,14\n"
+        "2026-09-30,28,25,9,25,14\n"
     )
     stub = _GraphStub(
         {
             "/copilot/admin/settings/limitedMode": {"isEnabledForGroup": False, "groupId": None},
-            "/copilot/reports/getMicrosoft365CopilotUserCountSummary(period='D30')": csv_report,
+            "/copilot/reports/getMicrosoft365CopilotUserCountSummary(period='D28')": csv_report,
         }
     )
     result = CopilotGovernanceCollector().run({"client": stub, "top": 100})
@@ -119,8 +119,8 @@ def test_copilot_governance_reads_aggregate_user_count_summary_csv() -> None:
     usage = result.payload["copilotUsageReports"]["value"]
     assert usage == [
         {
-            "id": "D30",
-            "reportPeriod": "D30",
+            "id": "D28",
+            "reportPeriod": "D28",
             "reportRefreshDate": "2026-09-30",
             "assignedUsers": 25,
             "activeUsers": 9,
@@ -130,3 +130,11 @@ def test_copilot_governance_reads_aggregate_user_count_summary_csv() -> None:
     ]
     assert result.payload["copilotAdminSettings"]["value"] == [{"isEnabledForGroup": False, "groupId": None}]
     assert "AiEnterpriseInteraction.Read.All" not in CopilotGovernanceCollector.required_permissions
+
+
+def test_a_licence_block_on_app_consent_requests_does_not_name_another_product() -> None:
+    """The collector reads Entra consent requests; Defender for Cloud Apps licenses none of them."""
+    from auditex.explorer import _collector_reason
+
+    reason = _collector_reason("defender_cloud_apps", {}, {"blocker_kind": "license", "blocker_reason": "service_not_available"})
+    assert reason == "Licence missing: service_not_available"

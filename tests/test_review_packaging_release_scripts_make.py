@@ -286,6 +286,15 @@ def test_dependabot_leaves_the_ruff_pin_to_the_pre_commit_update() -> None:
     assert 'dependency-name: "ruff"' not in blocks["pre-commit"]
 
 
+def test_dependabot_ignore_rules_name_versions_it_can_read() -> None:
+    """Dependabot refuses "3.1.x" for Python, so the rule held nothing back and it proposed the version all the same."""
+    text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    versions = [item.strip().strip('"') for line in re.findall(r"versions: \[(.*)\]", text) for item in line.split(",")]
+    assert versions
+    for version in versions:
+        assert re.fullmatch(r"(>=|<=|<|>|~=|==)?\s*\d+(\.\d+)*(\.\*)?", version), version
+
+
 @needs_git_checkout
 def test_release_check_refuses_untracked_files(tmp_path: Path) -> None:
     # Review of R139: an untracked file can satisfy a working-tree check while git archive HEAD leaves it out.

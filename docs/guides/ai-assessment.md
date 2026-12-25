@@ -21,7 +21,8 @@ not substitute for that policy in the assessment. See [Microsoft Security Defaul
 and the [tagged CISA rule](https://github.com/cisagov/ScubaGear/blob/v2.0.0/PowerShell/ScubaGear/Rego/AADConfig.rego).
 
 The authentication methods policy describes tenant configuration; the registration report describes user
-registration. Microsoft ended legacy MFA and SSPR policy method management on 30 September 2025. Its migration guide
+registration. Microsoft ended legacy MFA and SSPR policy method management on 30 September 2025. Security questions are an exception: they are still managed in the legacy password reset policy, which Auditex does not read, and Microsoft [retires them](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-security-questions) for password reset in March 2027.
+Its migration guide
 covers tenant settings, not individual user settings. See [policy management](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-methods-manage)
 and the [migration guide](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-authentication-methods-manage).
 

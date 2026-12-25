@@ -1908,7 +1908,7 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
             metadata["description"] = (
                 "Everyone is required to use MFA, but only by combining policies: the all-users policy excludes "
                 f"{_exclusion_text(rows, len(covered))}, and a separate policy for the administrator roles requires MFA "
-                "of them. CIS 5.2.2.2 and ScubaGear MS.AAD.3.2v2 look for one all-users policy that excludes nobody but "
+                "of them. CIS v7.0.0 5.2.2.2 and ScubaGear MS.AAD.3.2v2 look for one all-users policy that excludes nobody but "
                 "documented emergency access accounts, so they are not met. Cyber Essentials reads the combined result."
             )
         else:
@@ -1919,7 +1919,7 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
             )
             metadata["description"] = (
                 "Everyone is required to use MFA, but only by combining policies: each all-users policy excludes someone "
-                f"the other policies cover ({listed}). CIS 5.2.2.2 and ScubaGear MS.AAD.3.2v2 look for one all-users "
+                f"the other policies cover ({listed}). CIS v7.0.0 5.2.2.2 and ScubaGear MS.AAD.3.2v2 look for one all-users "
                 "policy that excludes nobody but documented emergency access accounts, so they are not met. Cyber "
                 "Essentials reads the combined result."
             )
@@ -2018,7 +2018,7 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
         metadata = _metadata_for("ca.admin_mfa_role_set_incomplete")
         metadata["description"] = (
             "MFA is required of the administrators the tenant has today, but the policies together do not include every "
-            f"administrator role the CIS 5.2.2.1 list names, or exclude one ({_role_gap_text(uncovered)}). Whoever is "
+            f"administrator role the CIS v7.0.0 5.2.2.1 list names, or exclude one ({_role_gap_text(uncovered)}). Whoever is "
             "given one of those roles next is not required to use MFA by Conditional Access."
         )
         findings.append(
@@ -2101,7 +2101,7 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
         (
             "conditional_access:administrator_mfa_role_set:unverified",
             "MFA for every administrator role could not be verified",
-            "the policies cover every administrator role the CIS 5.2.2.1 list names",
+            "the policies cover every administrator role the CIS v7.0.0 5.2.2.1 list names",
             ("role_catalog_verdict",),
         ),
     )
@@ -2148,7 +2148,7 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                 "Security defaults are off and no single enabled Conditional Access policy blocks both the Exchange "
                 "ActiveSync and the other legacy client types for all users on all cloud apps. "
                 f"{len(legacy['block_split_across_policies'])} policies each block one of them, so legacy protocols are "
-                "probably blocked, but CIS 5.2.2.3 and ScubaGear MS.AAD.1.1v1 look for one policy that names both, "
+                "probably blocked, but CIS v7.0.0 5.2.2.3 and ScubaGear MS.AAD.1.1v1 look for one policy that names both, "
                 "and the exclusions of the separate policies are not compared. Combine them into one policy."
             )
         if with_exclusions:

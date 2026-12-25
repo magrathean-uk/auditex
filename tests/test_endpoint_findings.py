@@ -222,6 +222,25 @@ def test_an_unlisted_release_is_unknown_for_the_end_of_life_rule() -> None:
     assert summary["os_lifecycle_not_covered"] == 1
 
 
+def test_an_iphone_on_a_release_patched_for_ipads_only_is_past_end_of_life() -> None:
+    snapshot = _snapshot(**_devices(
+        _device("phone", "iOS", "17.7.2", model="iPhone XR"),
+        _device("tablet", "iOS", "17.7.12", model="iPad Pro (10.5-inch)"),
+        _device("tablet-os", "iPadOS", "17.7.12"),
+    ))
+    (finding,) = _by_rule(_findings(snapshot), "intune.device_os_end_of_life")
+    assert finding["id"] == "intune:phone:device_os_end_of_life" and finding["severity"] == "medium"
+    assert "2025-05-13" in finding["description"] and finding["evidence"]["apple_device"] == "iphone"
+    assert rule_inputs_gap("intune.device_os_end_of_life", snapshot) is None
+
+    # Without a model it can be either, so the rule does not pass; a run from before this field reads the same.
+    unknown = _snapshot(**_devices(_device("either", "iOS", "17.7.2")))
+    assert not _by_rule(_findings(unknown), "intune.device_os_end_of_life")
+    summary = _record(unknown, "device_posture", "device_posture_summary")
+    assert summary["os_lifecycle_unknown_reasons"] == [{"reason": "apple_device_type_unknown", "count": 1}]
+    assert rule_inputs_gap("intune.device_os_end_of_life", unknown)
+
+
 # ---- compliance policies ----------------------------------------------------------------------------------
 
 

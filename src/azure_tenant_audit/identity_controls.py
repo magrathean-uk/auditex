@@ -162,7 +162,7 @@ _PER_USER_MFA_LIMITATION = (
     "without security defaults or Conditional Access, reads not_enforced."
 )
 _ROLE_CATALOG_SCOPE = (
-    "role_catalog_verdict: every role of the CIS 5.2.2.1 administrator list (15 roles) included by a policy that requires "
+    "role_catalog_verdict: every role of the CIS v7.0.0 5.2.2.1 administrator list (15 roles) included by a policy that requires "
     "MFA and none excluded, whoever holds it now. phishing_resistant_role_catalog_verdict: the same over ScubaGear's "
     "default privileged roles (8 roles, MS.AAD.3.6v1) for phishing-resistant policies. Both are static lists by role "
     "template id; the verdict itself reads the roles administrators hold today."

@@ -49,7 +49,7 @@
         "Security Reader",
         "Global Reader"
       ],
-      "notes": "Defender alerts (alerts_v2), incidents and secure score APIs are covered by Security Reader in most environments. The legacy /security/alerts API retires on 2026-10-15."
+      "notes": "Defender alerts (alerts_v2), incidents and secure score APIs are covered by Security Reader in most environments. Auditex does not use the legacy /security/alerts API, for which Microsoft published 2026-10-15 as the retirement date."
     },
     "service_health": {
       "graph_scopes": [
@@ -84,13 +84,13 @@
     "auth_methods": {
       "graph_scopes": [
         "Policy.Read.All",
-        "Reports.Read.All"
+        "AuditLog.Read.All"
       ],
       "minimum_role_hints": [
         "Global Reader",
         "Security Reader"
       ],
-      "notes": "Authentication method policy and registration reports can require report-reading access. The registration report is read with a fixed $select of metadata fields (userType and isAdmin included) and returns no authentication method values. Policy.Read.All also covers the typed authentication method configurations, which come inline in the policy read (the separate list endpoint is not called); no per-user method values are read."
+      "notes": "The registration report needs AuditLog.Read.All; Reports.Read.All does not cover it. It is read with a fixed $select of metadata fields (userType and isAdmin included) and returns no authentication method values. Policy.Read.All also covers the typed authentication method configurations, which come inline in the policy read (the separate list endpoint is not called); no per-user method values are read."
     },
     "reports_usage": {
       "graph_scopes": [
@@ -210,7 +210,7 @@
       "minimum_role_hints": [
         "Global Reader"
       ],
-      "notes": "Opt-in, off by default and in no profile or preset; select it with --collectors sharepoint_admin. Reads one thing: GET https://{tenant}-admin.sharepoint.com/_api/SPO.Tenant (Accept application/json;odata=verbose), keeping only ODBSharingCapability, DefaultSharingLinkType, DefaultLinkPermission, RequireAnonymousLinksExpireInDays, FileAnonymousLinkType, FolderAnonymousLinkType, EmailAttestationRequired and EmailAttestationReAuthDays. {tenant} is the prefix of the tenant's current SharePoint host, siteCollection.hostname from GET /sites/root?$select=siteCollection (Sites.Read.All, read-only, in the default set), which follows a SharePoint rename; it must be <prefix>.sharepoint.com, otherwise the read is the named skip sharepoint_admin_host_unresolved. The host is never guessed and never taken from the initial onmicrosoft.com domain. The reader app needs the SharePoint (Office 365 SharePoint Online, 00000003-0000-0ff1-ce00-000000000000) application permission Sites.FullControl.All with admin consent; its token is minted from the certificate (--certificate-path with --certificate-thumbprint), the only credential Auditex accepts. The permission is write-capable: blast radius full control of every site collection. Auditex makes no mutating call: the read guard admits only that one body-free GET, and the API ledger records it under observed_ledger.sharepoint_admin_rest. Remove the permission after the engagement (Entra admin center > App registrations > the app > API permissions > SharePoint > remove, then revoke admin consent), or delete the app."
+      "notes": "Opt-in, off by default and in no profile or preset; select it with --collectors sharepoint_admin. Reads one thing: GET https://{tenant}-admin.sharepoint.com/_api/SPO.Tenant (Accept application/json;odata=verbose), keeping only ODBSharingCapability, DefaultSharingLinkType, DefaultLinkPermission, RequireAnonymousLinksExpireInDays, FileAnonymousLinkType, FolderAnonymousLinkType, EmailAttestationRequired and EmailAttestationReAuthDays. Microsoft documents newer settings per service (CoreDefaultShareLinkScope, OneDriveDefaultShareLinkScope, CoreDefaultShareLinkRole and OneDriveDefaultShareLinkRole) as replacing DefaultSharingLinkType and DefaultLinkPermission; they are not read, so MS.SHAREPOINT.2.1v1 and 2.2v1 describe the older settings only. {tenant} is the prefix of the tenant's current SharePoint host, siteCollection.hostname from GET /sites/root?$select=siteCollection (Sites.Read.All, read-only, in the default set), which follows a SharePoint rename; it must be <prefix>.sharepoint.com, otherwise the read is the named skip sharepoint_admin_host_unresolved. The host is never guessed and never taken from the initial onmicrosoft.com domain. The reader app needs the SharePoint (Office 365 SharePoint Online, 00000003-0000-0ff1-ce00-000000000000) application permission Sites.FullControl.All with admin consent; its token is minted from the certificate (--certificate-path with --certificate-thumbprint), the only credential Auditex accepts. The permission is write-capable: blast radius full control of every site collection. Auditex makes no mutating call: the read guard admits only that one body-free GET, and the API ledger records it under observed_ledger.sharepoint_admin_rest. Remove the permission after the engagement (Entra admin center > App registrations > the app > API permissions > SharePoint > remove, then revoke admin consent), or delete the app."
     },
     "power_bi": {
       "graph_scopes": [],
@@ -237,7 +237,7 @@
         "Security Reader",
         "Global Reader"
       ],
-      "notes": "Capability-gated. Reads /security/incidents and /security/alerts_v2 from Microsoft Graph; tenants without unified XDR / Sentinel ingestion will yield empty results, surfaced as 'service_not_available' diagnostics."
+      "notes": "Capability-gated. Reads /security/incidents and /security/alerts_v2 from Microsoft Graph; Sentinel incidents and alerts appear there only when Sentinel is onboarded to the Defender portal. An empty list is recorded as a successful read without rows: it does not show that Sentinel is absent or has no incidents. A tenant whose Defender account is not provisioned answers with an error, which is recorded as service_not_available."
     },
     "identity_protection": {
       "graph_scopes": [
@@ -257,7 +257,7 @@
         "Security Reader",
         "Global Reader"
       ],
-      "notes": "Capability-gated. Reads pending app consent requests only. Microsoft Graph has no documented REST endpoint for Defender for Cloud Apps app risk profiles, so those are not collected; review them in the Defender portal."
+      "notes": "Capability-gated. Reads pending app consent requests only. Microsoft Graph documents the risk score of apps that Cloud Discovery found only in beta (/security/dataDiscovery/cloudAppDiscovery, CloudApp-Discovery.Read.All). Auditex does not read it; review it in the Defender portal."
     },
     "copilot_governance": {
       "graph_scopes": [

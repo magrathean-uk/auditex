@@ -22,7 +22,7 @@ selection. Power Platform and Power BI remain opt-in.
 A default run opens an Exchange Online PowerShell session for read-only
 `Get-*` policy reads, with an Exchange token minted silently from the reader app's
 certificate. Each fresh PowerShell process cannot inherit an operator's session.
-`auditex doctor` and the probe report the highest installed ExchangeOnlineManagement version and the local PowerShell version. Microsoft recommends upgrading to 3.10.1 and plans enforcement from 31 March 2027; older versions may fail in certain interactive logons. ExchangeOnlineManagement 3.10.x on PowerShell 7 needs PowerShell 7.6 or later. This is readiness advice and does not change the existing collection compatibility floor. See the [Exchange Team announcement](https://techcommunity.microsoft.com/blog/exchange/action-required-upgrade-exchangeonlinemanagement-powershell-module-to-version-3-/4561418).
+`auditex doctor` and the probe report the highest installed ExchangeOnlineManagement version and the local PowerShell version. Microsoft recommends upgrading to 3.10.1 and plans enforcement from 31 March 2027; older versions may fail in certain interactive logons. ExchangeOnlineManagement 3.10.0 or later on PowerShell 7 needs PowerShell 7.6 or later. This is readiness advice and does not change the existing collection compatibility floor. See the [Exchange Team announcement](https://techcommunity.microsoft.com/blog/exchange/action-required-upgrade-exchangeonlinemanagement-powershell-module-to-version-3-/4561418).
 
 Install `pwsh` and `ExchangeOnlineManagement`; the app's `Exchange.ManageAsApp`
 permission and the Global Reader role are in [Reader app permissions](reader-app-permissions.md).
@@ -39,6 +39,8 @@ minted silently from the certificate for Microsoft Exchange Online Protection is
 Exchange Online Protection** (a second admin consent) with Global Reader, and
 `ExchangeOnlineManagement` 3.8.0 or later; only read-only `Get-*` reads are issued
 (see the [admin permission guide](admin-permission-guide.md#security--compliance-in-app-only-certificate-runs)).
+Microsoft's [module page](https://learn.microsoft.com/en-us/powershell/exchange/exchange-online-powershell-v2) says that Security & Compliance PowerShell is not available in PowerShell 7 on Linux or macOS.
+If the connection fails although the rest is right, this may be the reason.
 A connect that fails stops the reads that follow: alert and DLP policies are then **not
 assessed**, with reason `ipps_session_not_opened`. A session without the DLP cmdlets
 skips the DLP reads as `dlp_licence_not_detected`. These section skips leave the

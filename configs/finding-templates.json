@@ -96,7 +96,7 @@
   },
   "sharepoint.external_sharing_broad": {
     "risk_rating": "high",
-    "description": "SharePoint and OneDrive external sharing allows more than existing guests. Anyone links are high unless anonymous links are known to expire within 30 days and to be view-only (then medium; a setting that was not read never mitigates). New and existing guests are low: CIS 7.2.3 allows them, ScubaGear's MS.SHAREPOINT.1.1v1 does not.",
+    "description": "SharePoint and OneDrive external sharing allows more than existing guests. Anyone links are high unless anonymous links are known to expire within 30 days and to be view-only (then medium; a setting that was not read never mitigates). New and existing guests are low: CIS v7.0.0 7.2.3 allows them, ScubaGear's MS.SHAREPOINT.1.1v1 does not.",
     "impact": "With anyone links, anyone who obtains a link can open the content and a forwarded link cannot be tied to a person. With new guests, any user can invite an outside account that the organisation has not yet vetted.",
     "remediation": "Set external sharing to existing guests or stricter (SharePoint admin center, Policies, Sharing). Where anyone links are needed, require them to expire within 30 days and limit them to view.",
     "references": [
@@ -109,7 +109,7 @@
   },
   "sharepoint.sharing_domains_unrestricted": {
     "risk_rating": "medium",
-    "description": "External sharing is allowed but is not limited to an allow list of approved domains. No list at all is medium (low when only existing guests may be shared with); a block list alone is low: CIS 7.2.6 accepts it, ScubaGear's MS.SHAREPOINT.1.3v1 does not.",
+    "description": "External sharing is allowed but is not limited to an allow list of approved domains. No list at all is medium (low when only existing guests may be shared with); a block list alone is low: CIS v7.0.0 7.2.6 accepts it, ScubaGear's MS.SHAREPOINT.1.3v1 does not.",
     "impact": "Users can share with any external domain, including personal and unvetted ones, so content can reach parties the organisation has no relationship with.",
     "remediation": "Limit external sharing to approved partner domains with an allow list, or block unwanted domains (SharePoint admin center, Policies, Sharing, More external sharing settings).",
     "references": [
@@ -122,7 +122,7 @@
   },
   "sharepoint.default_link_type_broad": {
     "risk_rating": "high",
-    "description": "The default sharing link is not a link for specific people: an anyone link (high), an organisation-wide link or no default set (low). CIS 7.2.7 and ScubaGear's MS.SHAREPOINT.2.1v1 both require specific people (Direct).",
+    "description": "The default sharing link is not a link for specific people: an anyone link (high), an organisation-wide link or no default set (low). CIS v7.0.0 7.2.7 and ScubaGear's MS.SHAREPOINT.2.1v1 both require specific people (Direct).",
     "impact": "A user who shares without changing the link type gives access to anyone holding the link, or to the whole organisation, instead of the people named.",
     "remediation": "Set the default sharing link type to Specific people (Direct) in the SharePoint admin center, Policies, Sharing.",
     "references": [
@@ -875,7 +875,7 @@
     "risk_rating": "high",
     "description": "Security defaults are off and no enabled Conditional Access policy requires MFA, or an authentication strength that requires MFA, for all users on all cloud apps. Policies that are report-only, scoped to groups or roles, narrowed by platform, location, risk or device, that exclude platforms, devices or applications, or that accept a non-MFA alternative do not count. A policy that targets all users but excludes anything other than the emergency access accounts listed with --break-glass-accounts (an administrator role, a guest type, another user or group) does not require MFA of the excluded principals: the verdict is enforced_with_exclusions and this rule is raised at medium. Per-user (legacy) MFA states are not read, so this verdict does not cover a tenant that enforces MFA only through per-user MFA.",
     "impact": "Nothing in security defaults or Conditional Access requires MFA. Unless per-user MFA is configured, which this rule does not assess, users can sign in with a password alone, so password spray, phishing and credential stuffing can succeed even where every user has registered an MFA method.",
-    "remediation": "Enable security defaults, or create an enabled Conditional Access policy that targets all users and all cloud apps and requires MFA or an MFA authentication strength. Exclude only documented emergency access accounts and list them with --break-glass-accounts, start in report-only mode, then enable. If MFA is enforced only through per-user MFA, move it to Conditional Access, which is the supported model.",
+    "remediation": "Enable security defaults, or create an enabled Conditional Access policy that targets all users and all cloud apps and requires MFA or an MFA authentication strength. Exclude only documented emergency access accounts and list them with --break-glass-accounts, start in report-only mode, then enable. If MFA is enforced only through per-user MFA, move it to Conditional Access, which Microsoft recommends and which needs Microsoft Entra ID P1 or P2, or to security defaults if the tenant has no such licence.",
     "references": [
       "Microsoft Entra Conditional Access: require MFA for all users",
       "Microsoft Entra security defaults",
@@ -889,7 +889,7 @@
   },
   "ca.mfa_split_across_policies": {
     "risk_rating": "low",
-    "description": "Every user is required to use MFA, but only by combining policies: an enabled all-users, all-apps MFA policy excludes an administrator role (or an administrator) that a separate, role-targeted MFA policy requires MFA of. Cyber Essentials and the tenant verdict read the combined result, and this rule is not raised for it. CIS Microsoft 365 Foundations 5.2.2.2 and ScubaGear MS.AAD.3.2v2 look for one all-users policy that excludes nobody but documented emergency access accounts (ScubaGear fails any role exclusion), so they read this rule. Group and guest exclusions are not covered by a role policy and still raise ca.mfa_not_enforced.",
+    "description": "Every user is required to use MFA, but only by combining policies: an enabled all-users, all-apps MFA policy excludes an administrator role (or an administrator) that a separate, role-targeted MFA policy requires MFA of. Cyber Essentials and the tenant verdict read the combined result, and this rule is not raised for it. CIS Microsoft 365 Foundations v7.0.0 5.2.2.2 and ScubaGear MS.AAD.3.2v2 look for one all-users policy that excludes nobody but documented emergency access accounts (ScubaGear fails any role exclusion), so they read this rule. Group and guest exclusions are not covered by a role policy and still raise ca.mfa_not_enforced.",
     "impact": "Protection depends on two policies staying in step: if the role policy is disabled, narrowed or loses the role, the excluded administrators are no longer required to use MFA and nothing else in the all-users policy notices.",
     "remediation": "Remove the role exclusion from the all-users policy and keep the role-targeted policy for the stricter requirement (for example a phishing-resistant strength), so that both apply to the administrators. Exclude only documented emergency access accounts and list them with --break-glass-accounts.",
     "references": [
@@ -920,7 +920,7 @@
   },
   "ca.admin_mfa_role_set_incomplete": {
     "risk_rating": "medium",
-    "description": "Administrator MFA is enforced for the administrators the tenant has today, but the enabled policies that require MFA do not, together, include every administrator role in the CIS 5.2.2.1 list (Application, Authentication, Billing, Cloud Application, Conditional Access, Exchange, Global, Helpdesk, Password, Privileged Authentication, Privileged Role, Security, SharePoint and User Administrator, and Global Reader), or exclude one of them. A role nobody holds today still counts: a policy that covers only the roles currently held, or that excludes a role nobody holds, leaves the next person given that role without an MFA requirement. A policy for all users covers every role it does not exclude. Security defaults cover every administrator role. Cyber Essentials reads the roles held today and is not affected.",
+    "description": "Administrator MFA is enforced for the administrators the tenant has today, but the enabled policies that require MFA do not, together, include every administrator role in the CIS v7.0.0 5.2.2.1 list (Application, Authentication, Billing, Cloud Application, Conditional Access, Exchange, Global, Helpdesk, Password, Privileged Authentication, Privileged Role, Security, SharePoint and User Administrator, and Global Reader), or exclude one of them. A role nobody holds today still counts: a policy that covers only the roles currently held, or that excludes a role nobody holds, leaves the next person given that role without an MFA requirement. A policy for all users covers every role it does not exclude. Security defaults cover every administrator role. Cyber Essentials reads the roles held today and is not affected.",
     "impact": "An administrator role that no policy requires MFA for is a standing gap: the role can be assigned in a minute, and the new holder signs in with a password alone until someone notices.",
     "remediation": "Target all users with the MFA policy, or add every administrator role in the CIS list to the policy's included directory roles, and remove role exclusions. Exclude only documented emergency access accounts and list them with --break-glass-accounts.",
     "references": [
@@ -930,7 +930,7 @@
     "control_ids": [
       "AUDITEX-CA-ADMIN-MFA-ROLE-SET-INCOMPLETE"
     ],
-    "expected_value": "Enabled Conditional Access policies require MFA for all users, or for every administrator role in the CIS 5.2.2.1 list, with no administrator role excluded."
+    "expected_value": "Enabled Conditional Access policies require MFA for all users, or for every administrator role in the CIS v7.0.0 5.2.2.1 list, with no administrator role excluded."
   },
   "ca.admin_phishing_resistant_mfa_not_enforced": {
     "risk_rating": "low",
@@ -1176,11 +1176,11 @@
   "detection.unified_audit_log_disabled": {
     "risk_rating": "high",
     "description": "Exchange Online reports UnifiedAuditLogIngestionEnabled = False, so the Microsoft Purview unified audit log is not recording user and admin activity.",
-    "impact": "Attacker activity such as mailbox access, inbox-rule creation, file downloads, and admin changes is not recorded, and the Management Activity API and Microsoft Sentinel receive no Microsoft 365 audit data. Disabling the audit log is a known defense-evasion step (MITRE T1562.008).",
+    "impact": "Attacker activity such as mailbox access, inbox-rule creation, file downloads, and admin changes is not recorded, and the Management Activity API and Microsoft Sentinel receive no Microsoft 365 audit data. Disabling the audit log is a known defense-impairment step (MITRE T1685.002).",
     "remediation": "Turn auditing on in the Microsoft Purview portal (Audit > Start recording user and admin activity) or have an authorised admin run Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled $true in Exchange Online PowerShell, then confirm with Get-AdminAuditLogConfig.",
     "references": [
       "https://learn.microsoft.com/en-us/purview/audit-log-enable-disable",
-      "MITRE ATT&CK T1562.008"
+      "MITRE ATT&CK T1685.002"
     ],
     "control_ids": [
       "AUDITEX-DETECTION-UAL-DISABLED"
@@ -1194,7 +1194,7 @@
     "remediation": "Have an authorised Exchange admin run Set-OrganizationConfig -AuditDisabled $false and verify with Get-OrganizationConfig | Format-List AuditDisabled.",
     "references": [
       "https://learn.microsoft.com/en-us/purview/audit-mailboxes",
-      "MITRE ATT&CK T1562.008"
+      "MITRE ATT&CK T1685.002"
     ],
     "control_ids": [
       "AUDITEX-DETECTION-MAILBOX-AUDIT-DISABLED"

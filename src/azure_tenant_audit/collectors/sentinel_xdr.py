@@ -17,6 +17,7 @@ class SentinelXdrCollector(Collector):
     time_windowed = True
     description = (
         "Microsoft Sentinel / unified XDR posture via Graph: incidents and alerts. "
+        "Sentinel appears there only when it is onboarded to the Defender portal. "
         "Capability-gated; returns structured diagnostics when the service is not licensed."
     )
     required_permissions = [

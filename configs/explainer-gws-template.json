@@ -167,9 +167,9 @@
     "manual_only": {
       "manual_check": {
         "reason_texts": [
-          "Data unavailable: no read-only Google Workspace API exposes this setting; check it by hand in the Admin console against the baseline text."
+          "Data unavailable: ScubaGoggles v1.1.0 marks this policy for a manual check and Auditex has no rule for it; check it by hand in the Admin console against the baseline text."
         ],
-        "remediation_steps": "Check the setting by hand in the Admin console against the baseline; no read-only API exposes it."
+        "remediation_steps": "Check the setting by hand in the Admin console against the baseline."
       }
     },
     "setting": {
