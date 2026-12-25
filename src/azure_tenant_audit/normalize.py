@@ -51,7 +51,13 @@ from .distinct_records import (
     conflicting_rows_issue,
     distinct_record_keys,
 )
-from .dns_lookup import dmarc_without_policy, spf_without_all, unresolved_sections
+from .dns_lookup import (
+    DMARC_RULE_TAGS,
+    dmarc_without_policy,
+    own_report_addresses,
+    spf_without_all,
+    unresolved_sections,
+)
 from .effective_admins import (
     SECTION as EFFECTIVE_ADMIN_SECTION,
 )
@@ -752,10 +758,22 @@ def _ordered_value(value: Any) -> Any:
     return value
 
 
+def _ai_safe_sources(sources: Any) -> list[str]:
+    """The names of reads without the object they were made for (``messageRules:<user>``, ``ediscovery.case_<id>.searches``),
+    each once: the AI-safe summary says that it holds no personal data."""
+    names = [re.sub(r"\bcase_[^.]+", "case", str(source).split(":", 1)[0]) for source in sources or []]
+    return list(dict.fromkeys(names))
+
+
 def _canonical_count_key(name: str) -> str:
     """The count key for a section name, or ``""`` (not counted) when the AI-safe scan would reject it as a name: a
-    sample can carry any section name, and the counts are written to the AI-safe summaries (M18-T03c)."""
-    text = re.sub(r"(?<!^)(?=[A-Z])", "_", str(name or "")).replace("-", "_").lower().strip("_")
+    sample can carry any section name, and the counts are written to the AI-safe summaries (M18-T03c).
+
+    The read of one object is named ``<kind>:<identifier>`` (a mailbox user, a group, a domain). Only the kind is a key:
+    the summaries say that they hold no personal data (F-447).
+    """
+    kind = str(name or "").split(":", 1)[0]
+    text = re.sub(r"(?<!^)(?=[A-Z])", "_", kind).replace("-", "_").lower().strip("_")
     return "" if ai_safe_key_is_sensitive(text) else text
 
 
@@ -2064,9 +2082,32 @@ def _dmarc_present(item: dict[str, Any]) -> bool | None:
 
 
 def _dmarc_rua_count(item: dict[str, Any]) -> int | None:
-    """How many aggregate report addresses a published DMARC record lists; ``None`` when that was not read."""
+    """How many aggregate report addresses a published DMARC record lists; ``None`` when that was not read, or when the
+    record has more than one list."""
     addresses = (item.get("dmarc") or {}).get("aggregate_addresses")
-    return len(addresses) if _dmarc_present(item) is True and isinstance(addresses, list) else None
+    readable = _dmarc_present(item) is True and "rua" not in (_dmarc_duplicate_tags(item) or [])
+    return len(addresses) if readable and isinstance(addresses, list) else None
+
+
+def _dmarc_ruf_count(item: dict[str, Any]) -> int | None:
+    """How many failure report addresses of the organisation a published DMARC record lists; ``None`` as for the
+    aggregate ones."""
+    own = own_report_addresses((item.get("dmarc") or {}).get("forensic_addresses"))
+    readable = _dmarc_present(item) is True and "ruf" not in (_dmarc_duplicate_tags(item) or [])
+    return len(own) if readable and own is not None else None
+
+
+def _dmarc_rua_own_count(item: dict[str, Any]) -> int | None:
+    """How many of the aggregate report addresses reach the organisation; ``None`` as for the count of all of them."""
+    own = own_report_addresses((item.get("dmarc") or {}).get("aggregate_addresses"))
+    return len(own) if _dmarc_rua_count(item) is not None and own is not None else None
+
+
+def _dmarc_duplicate_tags(item: dict[str, Any]) -> list[str] | None:
+    """The rule tags that the DMARC record gives more than once, or ``None``."""
+    section = item.get("dmarc")
+    tags = section.get("duplicate_tags") if isinstance(section, dict) else None
+    return [tag for tag in DMARC_RULE_TAGS if tag in tags] or None if isinstance(tags, list) else None
 
 
 def build_normalized_snapshot(
@@ -3221,6 +3262,7 @@ def build_normalized_snapshot(
             str(item.get("domain")),
             domain=item.get("domain"),
             managed_by_microsoft=bool(item.get("managed_by_microsoft")),
+            email_service=False if item.get("email_service") is False else None,
             authentication_type=item.get("authentication_type") or item.get("authenticationType"),
             is_default=item.get("isDefault"),
             resolver_error=item.get("resolver_error"),
@@ -3239,9 +3281,14 @@ def build_normalized_snapshot(
             dmarc_subdomain_policy=_scalar_or_none((item.get("dmarc") or {}).get("subdomain_policy")),
             dmarc_pct=_scalar_or_none((item.get("dmarc") or {}).get("pct")),
             dmarc_pct_partial=bool((item.get("dmarc") or {}).get("pct_partial")),
+            dmarc_duplicate_tags=_dmarc_duplicate_tags(item),
             dmarc_rua_count=_dmarc_rua_count(item),
+            dmarc_ruf_count=_dmarc_ruf_count(item),
+            dmarc_rua_own_count=_dmarc_rua_own_count(item),
+            dmarc_record_invalid=True if (item.get("dmarc") or {}).get("record_invalid") is True else None,
             dmarc_aggregate_addresses=(item.get("dmarc") or {}).get("aggregate_addresses"),
-            dmarc_aggregate_invalid=(item.get("dmarc") or {}).get("aggregate_addresses_invalid") or [],
+            dmarc_aggregate_invalid=None if "rua" in (_dmarc_duplicate_tags(item) or [])
+            else (item.get("dmarc") or {}).get("aggregate_addresses_invalid") or [],
             dkim_selectors_present=(item.get("dkim") or {}).get("selectors_present") or [],
             dkim_selectors_missing=(item.get("dkim") or {}).get("selectors_missing") or [],
             dkim_selectors_unresolved=(item.get("dkim") or {}).get("selectors_unresolved") or [],
@@ -3865,12 +3912,12 @@ def build_ai_safe_summary(
         "sample_counts": snapshot.get("sample_counts", {}),
         "chunk_counts": snapshot.get("chunk_counts", {}),
         "sample_truncated": snapshot.get("sample_truncated", False),
-        "truncated_sections": snapshot.get("truncated_sections", []),
+        "truncated_sections": _ai_safe_sources(snapshot.get("truncated_sections")),
         "normalization_scope": snapshot.get("normalization_scope"),
         "normalization_complete": snapshot.get("normalization_complete"),
         "normalization_issue_count": snapshot.get("normalization_issue_count", 0),
-        "normalization_incomplete_sections": snapshot.get("normalization_incomplete_sections", []),
-        "collection_limited_sections": snapshot.get("collection_limited_sections", []),
+        "normalization_incomplete_sections": _ai_safe_sources(snapshot.get("normalization_incomplete_sections")),
+        "collection_limited_sections": _ai_safe_sources(snapshot.get("collection_limited_sections")),
         "collection_gap_count": snapshot.get("collection_gap_count", 0),
         "blocker_count": snapshot.get("blocker_count", 0),
         "translation_catalog_count": len((normalized_snapshot.get("translation_catalog") or {}).get("records", [])),

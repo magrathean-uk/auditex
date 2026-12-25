@@ -420,7 +420,7 @@ def enterprise_handoff(run_dir: str | Path) -> dict[str, Any]:
         _artifact_row(run_path, live_readiness_relative, "Trusted and untrusted collector surfaces with blocker summary."),
         _artifact_row(run_path, report_pack_relative, "Executive report pack, findings, proof table, limitations, and QA."),
         _artifact_row(run_path, "findings/findings.json", "Raw finding register with evidence refs."),
-        _artifact_row(run_path, "ai_context.json", "AI-safe bundle context and artifact index."),
+        _artifact_row(run_path, "ai_context.json", "Bundle context and artifact index for AI tools. It can hold tenant identifiers and personal data."),
         _artifact_row(run_path, "index/evidence.sqlite", "Indexed normalized evidence for replay and lookup."),
         _artifact_row(run_path, validation_relative, "Bundle contract validation result."),
     ]

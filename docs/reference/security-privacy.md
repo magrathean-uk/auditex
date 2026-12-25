@@ -835,9 +835,9 @@ Each record section becomes fixed-vocabulary predicates marked `record_text: "wi
 
 | Record | Shareable, customer-pack and explainer output | Withheld |
 |---|---|---|
-| Posture | `domain`, `id` and `key` as keyed `Id` pseudonyms; `alias`, `is_primary`, `is_default`, `managed_by_microsoft`, `authentication_type` (`managed`, `federated`), `resolver_error` (a flag; its text can name the resolver host), `unresolved_records` (names of record sections) | the domain name, any other field |
+| Posture | `domain`, `id` and `key` as keyed `Id` pseudonyms; `alias`, `is_primary`, `is_default`, `managed_by_microsoft`, `email_service`, `authentication_type` (`managed`, `federated`), `resolver_error` (a flag; its text can name the resolver host), `unresolved_records` (names of record sections) | the domain name, any other field |
 | SPF | `present`, `all_qualifier` (`+`, `-`, `~`, `?`), `multiple_records`, `mechanism_count`, `record_count` | `raw`, `records`, `mechanisms` |
-| DMARC | `present`, `policy` and `subdomain_policy` (`none`, `quarantine`, `reject`), `subdomain_policy_present`, `pct`, `pct_partial` (from a readable `pct` only), `rua_count`, `rua_invalid_count`, `ruf_count`, `ruf_invalid_count`, `cisa_rua_present` (a valid `mailto:` URI for the CISA address only), `inherited`, `multiple_records`, `record_count`, `query_domain` (a keyed `Id` pseudonym of the query name, or of any `query_domain` the input carried) | `raw`, `records`, report addresses, `query_name` |
+| DMARC | `present`, `policy` and `subdomain_policy` (`none`, `quarantine`, `reject`), `subdomain_policy_present`, `pct`, `pct_partial` (from a readable `pct` only), `rua_count`, `rua_invalid_count`, `ruf_count`, `ruf_invalid_count`, `duplicate_tags` (only `p`, `sp`, `pct`, `rua` and `ruf`), `record_invalid`, `own_record_skipped`, `cisa_rua_present` (a valid `mailto:` URI for the CISA address only), `inherited`, `multiple_records`, `record_count`, `query_domain` (a keyed `Id` pseudonym of the query name, or of any `query_domain` the input carried) | `raw`, `records`, report addresses, `query_name` |
 | DKIM | selector names (Auditex's fixed probe list), `selector_record_count` | `selectors` and `selector_details` record text |
 | MTA-STS, TLS-RPT, BIMI | `dns_present`, `id_present`, `policy_fetch_status`, `policy_mode`; `present`, `rua_count`; `record_invalid`; `present`, `logo_url_present`, `authority_url_present` and their `_is_https` flags | `raw`, `id`, policy URL and MX patterns, report addresses, URLs |
 
@@ -846,9 +846,11 @@ the same way: `spf_mechanism_count`, `dmarc_rua_count`, `dmarc_rua_invalid_count
 `tls_rpt_rua_count` and `mta_sts_id_present` replace `spf_mechanisms`, `dmarc_aggregate_addresses`,
 `dmarc_aggregate_invalid`, `tls_rpt_rua` and `mta_sts_id`, and the remaining flags, policies, counts and selector
 lists are checked against their types and vocabularies. A DNS finding (`dns_posture.*`, `google.dns_*`) and every row
-built from one (proof table, reviewer index) shows its id, `affected_objects`, `blast_radius.affected_objects` and
+built from one (proof table, reviewer index, next actions) shows its id, `affected_objects`, `blast_radius.affected_objects` and
 evidence `record_key` with the domain pseudonymised, and its `returned_value` as the rule's own predicate (a policy
-word, qualifier, mode, percentage, count, selector list or the pseudonymised domain). Every DNS-derived id and key
+word, qualifier, mode, percentage, count, selector list or the pseudonymised domain). The Google findings on a DNS read
+that failed or gave an ambiguous DMARC record (`google.collector_issue` and `google.evidence_unknown`) show their domains
+as pseudonyms too. Every DNS-derived id and key
 (`dns_posture:<domain>[:<rule>]`, `google_domain_posture:<domain>`, `google.dns_<rule>:<domain>`), as a field value,
 a mapping key or quoted in free text, is built from the pseudonymised domain whatever the domain's shape
 (internationalised, punycode, single-label, URL-shaped or with trailing dots); a URL-shaped domain is reduced to its
@@ -1305,7 +1307,11 @@ messages from the same window (in any thread) are dropped too. `urllib3` logs on
 Use AI and MCP only with bundle artifacts intended for reasoning, such as
 `summary.json`, `summary.md`, `data-handling.json`, `audit-plan.json`,
 `api-inventory.json`, report-pack data, proof-table rows, `ai_context.json`,
-and `validation.json`. If evidence is missing, say so rather than inferring a
+and `validation.json`. These can hold tenant identifiers and personal data, and `ai_context.json` says so about itself
+(`safe_for_external_llm: false`). For a model outside your control use `ai_safe/run_summary.json`: it holds
+counts, names of reads and the rule, severity and category of the first findings, and no user, mailbox or message. It does
+hold the tenant name, the run id and, for Google Workspace, the domain and the customer id, so take these out first if the
+model must not learn whose audit it is. If evidence is missing, say so rather than inferring a
 fact. Auditex sends no telemetry, crash reports or analytics anywhere; the only hosts it contacts are listed under
 [Outbound destinations](#outbound-destinations). PowerShell itself sends usage data to Microsoft and looks for a newer
 version when it starts; Auditex switches both off (`POWERSHELL_TELEMETRY_OPTOUT=1`, `POWERSHELL_UPDATECHECK=Off`) in

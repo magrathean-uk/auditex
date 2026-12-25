@@ -574,6 +574,7 @@ def test_a_scope_rated_on_one_resource_is_not_a_risk_on_another() -> None:
 @pytest.mark.parametrize(("value", "status", "reason"), [
     ("everyone", "fail", None),
     ("adminsGuestInvitersAndAllMembers", "fail", None),
+    (" everyone ", "fail", None),
     ("adminsAndGuestInviters", "pass", None),
     ("none", "pass", None),
     (None, "not_assessed", "guest_invite_setting_not_read"),
@@ -590,8 +591,19 @@ def test_guest_invitations_pass_only_for_a_known_limited_setting(value: str | No
     assert (row["status"], row.get("reason")) == (status, reason)
 
 
-@pytest.mark.parametrize("rows", [[], [{"id": "s-1", "currentScore": None, "maxScore": 100}], [{"id": "s-1", "currentScore": 0, "maxScore": 0}]])
+@pytest.mark.parametrize("rows", [[], [{"id": "s-1", "currentScore": None, "maxScore": 100}], [{"id": "s-1", "currentScore": 0, "maxScore": 0}],
+                                  [{"id": "s-1", "currentScore": "INF", "maxScore": 100}], [{"id": "s-1", "currentScore": "NaN", "maxScore": 100}],
+                                  [{"id": "s-1", "currentScore": 500, "maxScore": 100}], [{"id": "s-1", "currentScore": -5, "maxScore": 100}]])
 def test_a_secure_score_that_was_not_returned_is_not_a_pass(rows: list[dict[str, Any]]) -> None:
+    row = _aligned_rule("secure_score.low_overall", _snapshot({"defender": {"secureScores": {"value": rows}}}), "defender")
+
+    assert (row["status"], row["reason"]) == ("not_assessed", "secure_score_not_returned")
+
+
+@pytest.mark.parametrize("score", [None, -5, 500])
+def test_an_older_secure_score_does_not_stand_in_for_an_unusable_newest_one(score: float | None) -> None:
+    rows = [{"id": "s-1", "createdDateTime": "2026-10-01T00:00:00Z", "currentScore": 80, "maxScore": 100},
+            {"id": "s-2", "createdDateTime": "2026-12-24T00:00:00Z", "currentScore": score, "maxScore": 100}]
     row = _aligned_rule("secure_score.low_overall", _snapshot({"defender": {"secureScores": {"value": rows}}}), "defender")
 
     assert (row["status"], row["reason"]) == ("not_assessed", "secure_score_not_returned")

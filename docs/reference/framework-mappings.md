@@ -112,7 +112,7 @@ Corrections compared with the old `cis_m365_v3` values:
 | --- | --- | --- |
 | `dns_posture.spf_*` | `4.4` | `2.1.8` |
 | `dns_posture.dkim_missing` | `4.5` | `2.1.9` |
-| `dns_posture.dmarc_*` | `4.6` | `2.1.10` (none for `dmarc_not_reject`: the CIS control accepts quarantine) |
+| `dns_posture.dmarc_*` | `4.6` | `2.1.10` (none for `dmarc_not_reject`: the CIS control accepts quarantine; none for `dmarc_ruf_missing`: only SCuBA asks for failure reports) |
 | `dns_posture.bimi_logo_insecure` | `4.5` | none (BIMI has no CIS control) |
 | `collector.issue.*`, `coverage.gap`, `service_health.active_service_issue` | `1.1.1` | none (diagnostic) |
 | `sharepoint.broad_link` | `7.2.5`, `7.2.7` | none (a per-link finding; the sharing settings are read by the setting rules) |
@@ -184,7 +184,7 @@ was not evaluated also has a `reason`:
 - `no_collector_mapping`: the rule's namespace is not in the collector map.
 - `inputs_not_available`: the report was built without the normalized snapshot, so the rule's
   inputs could not be checked.
-- `no_domain_records`, `resolver_error`: DNS rules need the record they read answered for every verified domain. A resolver failure (SERVFAIL, REFUSED) is unknown, never a missing record: the `dns_posture` collector is `partial` and the rules read `collector_not_complete:dns_posture` (`resolver_error` for an offline bundle whose collector is complete).
+- `no_domain_records`, `resolver_error`: DNS rules need the record they read answered for every verified domain. `no_domain_records` also stands for a rule that judges none of the tenant's domains: on `*.onmicrosoft.com` only SPF and DMARC are judged, on `*.mail.onmicrosoft.com` only SPF, and nothing on a Microsoft domain that Exchange does not accept mail for or lists as a coexistence domain. A resolver failure (SERVFAIL, REFUSED) is unknown, never a missing record: the `dns_posture` collector is `partial` and the rules read `collector_not_complete:dns_posture` (`resolver_error` for an offline bundle whose collector is complete).
 - `bounded_sample:<collector>.<list>`: a rule whose question cannot be answered from a sample (`security.risky_signin` reads the newest 500 sign-ins, `security.privilege_change_event` the newest 500 directory audit events) reads `not_assessed` when no finding was raised and the list was cut at the bound. A finding raised from the sample still reads `fail`.
 - `registration_report_incomplete:<n>`: the MFA registration rules judge only the rows the registration report returned; `<n>` enabled users and counted administrators have no row (or no `isMfaRegistered` answer), so the rule is `not_assessed` and an empty report no longer passes CIS `5.2.3.4`.
 - `tenant_domains_unknown`: `sharepoint.external_principal` needs the verified domain list `domains_hybrid` reads (the rule is gated on that collector).
@@ -198,7 +198,8 @@ was not evaluated also has a `reason`:
   that publishes DMARC; an unreadable or missing percentage, or a percentage beside an unread presence flag, proves
   neither full nor partial enforcement. The `pct_partial` flag is never read.
 - `dmarc_record_unreadable`: a DMARC rule needs a readable publication flag, and the policy rules a readable `p=` and the
-  report rules a readable `rua=` list, on every domain that publishes DMARC.
+  report rules a readable `rua=` or `ruf=` list, on every domain that publishes DMARC. A tag that the record gives twice is
+  not readable. Comparisons give the same reason for the `google.dns_dmarc_*` rules.
 - `spf_all_unreadable`: `dns_posture.spf_passthrough` needs the `all` qualifier or the terms of every published record.
 - `public_footprint_not_collected`, `public_footprint_incomplete`: the public footprint rule needs a footprint record for
   every verified domain. A bundle from before each domain had one stops at 25.

@@ -9,7 +9,7 @@ Auditex is an audit-only evidence collection and reporting toolkit for Microsoft
 - Runs Microsoft 365 audits as a reader app with a certificate, and offline sample audits.
 - Runs Google Workspace domain-wide delegation, OAuth, and offline sample audits.
 - Flags Google collaboration posture from metadata-only evidence, including public group visibility, public membership visibility, shared-drive external-member allowance, calendar ACL exposure, and Drive sharing exposure.
-- Produces a local evidence bundle with manifest, summary, raw evidence, normalized records, findings, report pack, API inventory, proof table, evidence index, AI-safe context, and validation.
+- Produces a local evidence bundle with manifest, summary, raw evidence, normalized records, findings, report pack, API inventory, proof table, evidence index, context for AI tools, and validation.
 - Explains coverage gaps as structured blockers instead of pretending the audit is complete.
 - Produces customer handoff packs with checksums and a verifier command.
 - Provides CLI and MCP surfaces for the same bundle evidence.

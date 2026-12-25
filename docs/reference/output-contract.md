@@ -480,7 +480,8 @@ Auditex treats completed run directories as product contracts, not incidental im
 - `normalized/effective_admin_set.json`: a role held at two scopes has one entry in roles for each scope; the record's
   scope no longer depends on the order of the rows.
 - `normalized/teams_policy_objects.json`: federation records gain `customize_federation`. New not-assessed reason
-  `federation_user_policies_not_read` for `teams.external_federation_open`.
+  `federation_user_policies_not_read` for `teams.external_federation_open`, unless `customize_federation` is false: a
+  missing or null value is not a reading.
 - Raw Exchange evidence: transport rules gain ConditionCount and ExceptionCount, DLP policies gain
   <location>LimitCount, Safe Attachments policies gain Enable. Raw Teams federation gains CustomizeFederation.
 - `model_assessment.json`: met rows of MS.TEAMS.5.1v2 to 5.3v2 can carry the limitation
@@ -497,6 +498,32 @@ Auditex treats completed run directories as product contracts, not incidental im
 - New rule ids: `dns_posture.dmarc_policy_invalid` (high), `dns_posture.dmarc_not_reject` (low),
   `dns_posture.dmarc_rua_missing` (low). `dns_posture.dmarc_missing` and `dns_posture.dmarc_multiple_records` now also
   map to MS.EXO.4.2v1 and MS.EXO.4.4v1.
+- New rule id `dns_posture.dmarc_ruf_missing` (low), mapped to MS.EXO.4.4v1, NIST AU-6 and SI-4 and ISO A.5.14 and
+  A.8.16. The `spf_*` and `dmarc_*` rules also judge `*.onmicrosoft.com` domains (`dmarc_*` not on
+  `*.mail.onmicrosoft.com`, neither rule on a Microsoft domain with `email_service` false). A `dns_posture` rule that
+  judges none of the tenant's domains reads `not_assessed` with `no_domain_records`; it read `pass`.
+- `auditex compare` and `gate-drift` ask about a `dns_posture.*` or `google.dns_*` finding on the record of its own domain
+  when the other run has one. The reason `rule_inputs:no_domain_records` then means that this domain was not judged there,
+  for example because its `email_service` is false.
+- Raw and normalised domain records gain `email_service`, written only as false: Exchange does not list the domain among
+  its accepted ones or lists it as a coexistence domain, or, when that list was not read, Microsoft Graph lists it without
+  the Email service.
+- Raw `dmarc` sections gain `record_invalid` (true for a record that only looks like DMARC) and normalised records
+  `dmarc_record_invalid`; `dns_posture.dmarc_missing` then returns `invalid_record`. Normalised records gain
+  `dmarc_rua_own_count`, the `mailto:` addresses other than CISA's, and `dns_posture.dmarc_rua_missing` is raised when it is
+  0 and `dns_posture.dmarc_rua_invalid` is not raised. The parent's DMARC record is looked up for `*.onmicrosoft.com` domains too.
+- The raw `dmarc` section of a Google domain gains `own_record_skipped`, written only as true: the domain publishes a record
+  of its own that Google's record selection cannot read, and the section holds the parent's. The `google.dns_dmarc_*`
+  rules leave such a domain open.
+- Raw `dmarc` sections gain `duplicate_tags`: those of `p`, `sp`, `pct`, `rua` and `ruf` that the record gives more than
+  once. It is written only when there are any. `pct`, `aggregate_addresses` and `forensic_addresses` (with their `_invalid`
+  lists) are null for a duplicated tag. Normalised `dns_posture_objects`
+  records gain `dmarc_duplicate_tags` and `dmarc_ruf_count` (addresses of the organisation itself); `dmarc_rua_count` and
+  `dmarc_ruf_count` are missing for a duplicated list. The `dns_posture` rules that read a duplicated tag read
+  `not_assessed` with `dmarc_record_unreadable` or `dmarc_pct_unreadable`. A Google Workspace run raises
+  `google.evidence_unknown` with check `dns_dmarc_policy` or `dns_dmarc_pct` (one finding each for all its domains), and comparisons give the reason
+  `rule_inputs:dmarc_record_unreadable`. A bundle without `forensic_addresses` in its raw records leaves
+  `dns_posture.dmarc_ruf_missing` not assessed.
 - Raw `dns_posture.domainPosture` gains `unresolved_records` (names of the record sections that were not answered;
   `resolver_error` then holds the first failure), `dmarc.inherited` and `dmarc.query_name` for a parent's record, and
   `mta_sts.record_invalid` and `tls_rpt.record_invalid`. Changed meaning: a `resolver_error` with `unresolved_records`
@@ -538,6 +565,12 @@ Auditex treats completed run directories as product contracts, not incidental im
 - `mailbox_forwarding.hide_from_user` can be medium as well as high.
 - `mailbox_forwarding` is partial (`incomplete_evidence` on the mailbox's `messageRules` row) when an enabled rule has
   unreadable actions or a forwarding recipient without a readable address.
+- `full_counts` in `ai_safe/run_summary.json`, `ai_context.json` and `normalized/snapshot.json`: the read of one mailbox
+  user, group or domain is counted under its kind (`message_rules`, `mailbox_settings`, `mail_folders`, `posture`,
+  `public_footprint`), with the counts added up. Before, each had a key of its own that held the identifier. The change is
+  needed because the summary declares `contains_pii: false`. For the same reason `truncated_sections`,
+  `normalization_incomplete_sections` and `collection_limited_sections` of `ai_safe/run_summary.json` name a cut
+  eDiscovery read `ediscovery.case.searches`, without the case.
 - `ai_safe/run_summary.json`: `top_findings[]` rows lose `id` and `title` and gain `rule_id`. The removal is needed
   because both can hold personal data.
 - `baseline_alignment` controls: new `rules_not_covered`, listing site permission rules no current run can judge. Such
@@ -2538,7 +2571,7 @@ policies may replace the organisation-wide list; absent when it was not read).
 | `sharepoint.external_sharing_broad` | `sharing_capability` allows more than existing guests. Anyone links: high unless anonymous links are known to expire within 30 days and both file and folder links are known to be view-only (then medium); a setting that was not read never mitigates. New and existing guests: low. CIS `7.2.3` allows new and existing guests, ScubaGear `MS.SHAREPOINT.1.1v1` passes only existing guests or off, so the low finding breaches SCuBA only (`framework_thresholds`) | high, medium or low | as above |
 | `sharepoint.sharing_domains_unrestricted` | External sharing is on and `sharing_domain_restriction_mode` is `none` (medium; low when only existing guests may be shared with), or `blockList` (low). CIS `7.2.6` accepts a block list, ScubaGear `MS.SHAREPOINT.1.3v1` passes only an allow list, so a block list breaches SCuBA only. Sharing off is not applicable | medium or low | `sharing_setting_not_read:sharing_domain_restriction_mode` |
 | `sharepoint.default_link_type_broad` | `default_sharing_link_type` is not `direct` (specific people), the requirement of CIS `7.2.7` and `MS.SHAREPOINT.2.1v1`: `anonymous` is high; `internal` and `none` (no default set) are low | high or low | `sharing_setting_not_read:default_sharing_link_type` |
-| `teams.external_federation_open` | `AllowFederatedUsers` is true and no allow list restricts it (`allowed_domains_state` `open`). Federation to an allow list (including an allow list object with no domains, which allows federation with none), federation that is off, and a configuration whose allow list was not collected, is empty, or has an unrecognised shape raise nothing. `AllowFederatedUsers` must be a boolean; any other value reads `federation_setting_not_read`. `AllowTeamsConsumer`, `AllowPublicUsers` and the blocked-domain count are evidence only | medium | `federation_configuration_not_collected`, `federation_setting_not_read`, `federation_allow_list_not_read`, `federation_user_policies_not_read` (`customize_federation` is true) |
+| `teams.external_federation_open` | `AllowFederatedUsers` is true and no allow list restricts it (`allowed_domains_state` `open`). Federation to an allow list (including an allow list object with no domains, which allows federation with none), federation that is off, and a configuration whose allow list was not collected, is empty, or has an unrecognised shape raise nothing. `AllowFederatedUsers` must be a boolean; any other value reads `federation_setting_not_read`. `AllowTeamsConsumer`, `AllowPublicUsers` and the blocked-domain count are evidence only | medium | `federation_configuration_not_collected`, `federation_setting_not_read`, `federation_allow_list_not_read`, `federation_user_policies_not_read` (`customize_federation` is not false: on, or not read) |
 | `ca.break_glass_exclusion_missing` | See below | high or medium | `break_glass_accounts_not_identified`, `break_glass_accounts_unresolved` |
 
 The tenant-level SharePoint findings have the ids `sharepoint_tenant:external_sharing_broad`,
@@ -2727,7 +2760,7 @@ Each pinned event stream is read over the Reports API retention window with a 20
 
 **Devices.** Mobile devices (`google_mobile_devices`) gain `encryption_status` and `encryption` (`encrypted` or `not_encrypted`), `device_lock_status` and `device_lock_policy` (`enabled` or `disabled`), `security_patch_level` and `security_patch_date`, `os_release` and `device_type`; ChromeOS devices gain `auto_update_expiration` (from `autoUpdateThrough`, else the deprecated `autoUpdateExpiration`) with `auto_update_source`, `platform_version`, `model`, `boot_mode`, `org_unit_path` and `support_end_date`. The Directory API does not enumerate the values of `encryptionStatus` and `devicePasswordStatus`: a value this tool does not recognise leaves `encryption` or `device_lock_policy` absent (unknown) and keeps the raw text beside it. The device list requests the posture fields by name with the `FULL` projection, so installed-app and recent-user telemetry is not collected. The lock fields avoid the word the bundle's sensitive-key scanner rejects.
 
-**Rules.** An absent field is unknown, never a pass: one `google.evidence_unknown` finding per check (`user_login_time`, `user_2sv_enforcement`, `user_admin_flag`, `mobile_encryption`, `mobile_compromised_status`, `mobile_last_sync`, `chromeos_last_sync`, `chromeos_auto_update_expiration`) gives the number of objects without the field and cites the first of them.
+**Rules.** An absent field is unknown, never a pass: one `google.evidence_unknown` finding per check (`user_login_time`, `user_2sv_enforcement`, `user_admin_flag`, `mobile_encryption`, `mobile_compromised_status`, `mobile_last_sync`, `chromeos_last_sync`, `chromeos_auto_update_expiration`, `dns_dmarc_policy`, `dns_dmarc_pct`) gives the number of objects without the field and cites the first of them. The two DNS checks count the domains whose DMARC record was read but is ambiguous.
 
 | Rule | Condition | Severity | Cyber Essentials (confidence) |
 | --- | --- | --- | --- |
@@ -2740,7 +2773,7 @@ Each pinned event stream is read over the Reports API retention window with a 20
 | `google.dns_spf_passthrough` | The SPF record of a primary or secondary domain ends in `+all` or `?all`, or has neither an `all` term nor a `redirect=` (`returned_value` `absent`) | high | none |
 | `google.dns_spf_multiple_records` | A primary or secondary domain publishes more than one SPF record | high | none |
 | `google.dns_dmarc_pct_partial` | The effective DMARC policy is `quarantine` or `reject` with a readable `pct` below 100 (`returned_value`); GMAIL.4.2 still reads the policy word alone, as ScubaGoggles does | medium | none |
-| `google.internal_domains_unknown`, `google.evidence_unknown` | Diagnostics: the domain set is missing or limited, or a field a check needs was not returned | medium | none |
+| `google.internal_domains_unknown`, `google.evidence_unknown` | Diagnostics: the domain set is missing or limited, a field a check needs was not returned, or a DMARC record is ambiguous | medium | none |
 
 The delegated-admin flag also moves `google.admin_2sv_not_enforced`, `google.admin_2sv_not_enrolled`, `google.suspended_admin` and `google.admin_stale_login` onto delegated admins. The two 2-step verification rules judge active accounts only; `google.suspended_admin` reports an admin that is suspended or archived. `google.mobile_device_compromised` reads the API's `deviceCompromisedStatus` (the older `compromisedStatus` key still works). The Directory API documents the field only as "the compromised device status" and lists no values, so Auditex classifies by the texts seen in the Admin console and API output and the Cloud Identity Devices enum: `compromised` ("Compromised", "Compromise detected"), `not_compromised` ("No compromise detected", "Not compromised", "Uncompromised") and `unknown` for an absent field, `UNKNOWN`, `COMPROMISED_STATE_UNSPECIFIED` or any text not listed. Each `google_mobile_devices` record carries `compromised_status` (the raw text) and `compromised_state`; only `compromised` raises the rule, and devices in the `unknown` state are counted in one `google.evidence_unknown:mobile_compromised_status` finding (with the unrecognised texts), never passed or failed. The stale-sync rules (`google.mobile_device_stale_sync`, `google.chromeos_device_stale_sync`) use `--stale-device-days` (default 90); the description names the threshold. A deprovisioned or disabled ChromeOS device is not judged, because it no longer syncs, and one that is not enrolled yet has no sync time to miss.
 

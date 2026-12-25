@@ -246,11 +246,19 @@ def test_teams_replay_preserves_new_skips_and_older_failures(tmp_path, monkeypat
 
     context = {}
     if mode == "certificate_token":
-        from test_teams_admin_rest import Client, Response, command_reader, connect
+        from test_teams_admin_rest import (
+            CONSTRUCTED_ROW,
+            Client,
+            Response,
+            command_reader,
+            connect,
+        )
 
         context["client"] = Client()
         commands = command_reader(monkeypatch)
-        session = connect(monkeypatch, [Response() for _ in range(5)])
+        # The rule on open federation can pass only when the switch for user-level policies was read as off.
+        rows = {"value": [{**CONSTRUCTED_ROW, "CustomizeFederation": False}]}
+        session = connect(monkeypatch, [Response(parsed=rows) for _ in range(5)])
     result = TeamsPolicyCollector().run(context)
     if mode == "certificate_token":
         assert result.status == "ok" and len(session.calls) == 5 and commands.calls == []

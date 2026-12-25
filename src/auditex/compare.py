@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import ChainMap
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -714,6 +715,30 @@ def _breach_window_gap(
     return "breach_window_moved"
 
 
+_DOMAIN_SECTIONS = {"dns_posture.": "dns_posture_objects", "google.dns_": "google_dns_posture"}
+
+
+def _own_domain_only(finding: Mapping[str, Any], snapshot: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """``snapshot`` with the record of the domain that a DNS finding is about alone, when the run has one.
+
+    Baseline alignment asks whether a rule could judge every domain. A finding is about one: whether it is resolved, or
+    new, depends on whether that domain was judged (it may take no mail in one of the runs), not on another domain.
+    """
+    rule_id, objects = str(finding.get("rule_id") or ""), finding.get("affected_objects")
+    section = next((name for prefix, name in _DOMAIN_SECTIONS.items() if rule_id.startswith(prefix)), None)
+    if snapshot is None or section is None or not isinstance(objects, list) or len(objects) != 1:
+        return snapshot
+    payload, domain = snapshot.get(section), str(objects[0]).casefold()
+    rows = payload.get("records") if isinstance(payload, Mapping) else None
+    own = [row for row in rows if isinstance(row, dict) and str(row.get("domain") or "").casefold() == domain] if isinstance(rows, list) else []
+    return ChainMap({section: {**payload, "records": own}}, snapshot) if own else snapshot  # type: ignore[arg-type, dict-item]
+
+
+# What a rule needs before it can pass, but not before it can raise its finding: a baseline without it could have raised a
+# finding that only the later run has, so that finding is new. Open federation shows in the organisation-wide setting alone.
+_GAPS_OF_THE_PASS_ONLY = frozenset({"rule_inputs:federation_user_policies_not_read"})
+
+
 def reassessment_gap(
     finding: dict[str, Any],
     coverage: dict[str, dict[str, Any]],
@@ -762,7 +787,8 @@ def reassessment_gap(
     if unmet:
         status = coverage[unmet[0]]["status"] if unmet[0] in coverage else "not_run"
         return f"rule_collector_{status}:{unmet[0]}"
-    inputs = rule_inputs_gap(rule_id, snapshot)
+    own = _own_domain_only(finding, snapshot)
+    inputs = rule_inputs_gap(rule_id, own)
     if inputs:
         return f"rule_inputs:{inputs}"
     if "identity" in limited and rule_id in _SIGNIN_ACTIVITY_RULES:
@@ -771,7 +797,8 @@ def reassessment_gap(
         google_gap = google_reassessment_gap(rule_id, coverage, snapshot)
         if google_gap:
             return google_gap
-    if unevaluated and rule_id in unevaluated:
+    # What a rule could not evaluate somewhere in the tenant says nothing about a domain that was asked on its own record.
+    if unevaluated and rule_id in unevaluated and own is snapshot:
         return f"rule_inputs:{unevaluated[rule_id]}"
     if parameters is not None:
         return rule_parameter_gap(rule_id, parameters[0], parameters[1])
@@ -965,6 +992,8 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
             gap: str | None = "rule_not_in_baseline"
         else:
             gap = reassessment_gap(right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]))
+            if gap in _GAPS_OF_THE_PASS_ONLY:
+                gap = None
         # A finding that names no collector gives no evidence either way about the baseline; it stays new.
         if gap is None or gap == "collector_unknown":
             new.append(_summary(right[key]))

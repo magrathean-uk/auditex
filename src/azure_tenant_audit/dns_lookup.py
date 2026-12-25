@@ -413,7 +413,7 @@ def scuba_spf_record(domain: str, resolver: DnsResolver) -> dict[str, Any]:
     spf = [r for r in answer.records if r.startswith("v=spf1 ")]
     # Divergence beside R102: ScubaGear passes a domain when any of its records does. More than one v=spf1 record (in any
     # case) is a permanent error at every receiver (RFC 7208 section 4.5), so none of them protects the domain.
-    several = sum(1 for r in answer.records if re.match(r"v=spf1(?: |$)", r, re.IGNORECASE)) > 1
+    several = sum(1 for r in answer.records if _SPF_RECORD_START.match(r)) > 1
     compliant = not several and any(spf_fails_unapproved_senders(r) for r in spf)
     if compliant:
         message = "SPF record found."
@@ -551,14 +551,22 @@ def dmarc_with_tree_walk(domain: str, resolver: DnsResolver) -> dict[str, Any]:
             previous_name, previous_records, previous_tags = name, records, tags
         name, records = selected_name, selected_records
     summary = _summarize_dmarc(records)
-    return {**summary, "query_name": name, "inherited": name != author, "records": records}
+    # Google passes over a record of the domain itself that it cannot read (a tag given twice, a tag without a value, a
+    # second record) and takes the parent's. Receivers need not do so: the parent's policy does not show what applies.
+    own = _summarize_dmarc(author_records) if name != author else {}
+    skipped = {"own_record_skipped": True} if own.get("present") or own.get("multiple_records") else {}
+    return {**summary, "query_name": name, "inherited": name != author, **skipped, "records": records}
+
+
+_SPF_RECORD_START = re.compile(r"v=spf1(?: |$)", re.IGNORECASE)
 
 
 def parse_spf(record: str) -> dict[str, Any] | None:
-    text = record.strip()
-    if not text.lower().startswith("v=spf1"):
+    # RFC 7208 section 4.5: a record begins with exactly "v=spf1", ended by a space or the end of the record. Receivers
+    # discard anything else ("v=spf1include:...", "v=spf10", a leading space), so it protects no domain.
+    if not _SPF_RECORD_START.match(record):
         return None
-    tokens = text.split()
+    tokens = record.split()
     mechanisms = [token for token in tokens[1:] if not token.lower().startswith("v=")]
     all_qualifier = None
     for token in mechanisms:
@@ -580,19 +588,21 @@ def parse_dmarc(record: str) -> dict[str, Any] | None:
     text = record.strip()
     # RFC 7489 section 6.4: a record begins with the version tag, which may have whitespace around its "=" ("v = DMARC1");
     # a v=DMARC1 later in the string does not make it a record.
-    if not _DMARC_RECORD_START.match(text):
+    if not _DMARC_RECORD_START.match(record):
         return None
     tags = _split_semicolon_tags(text)
+    duplicates = _duplicate_dmarc_tags(text)
     pct_raw = tags.get("pct")
     pct: int | None
     try:
-        pct = int(pct_raw) if pct_raw is not None else 100
+        pct = None if "pct" in duplicates else int(pct_raw) if pct_raw is not None else 100
     except (TypeError, ValueError):
         pct = None
-    aggregate = _split_csv(tags.get("rua"))
-    forensic = _split_csv(tags.get("ruf"))
-    aggregate_invalid = [uri for uri in aggregate if not _is_valid_dmarc_uri(uri)]
-    forensic_invalid = [uri for uri in forensic if not _is_valid_dmarc_uri(uri)]
+    # Of two address lists neither is the one that counts, so none is recorded.
+    aggregate = None if "rua" in duplicates else _split_csv(tags.get("rua"))
+    forensic = None if "ruf" in duplicates else _split_csv(tags.get("ruf"))
+    aggregate_invalid = None if aggregate is None else [uri for uri in aggregate if not _is_valid_dmarc_uri(uri)]
+    forensic_invalid = None if forensic is None else [uri for uri in forensic if not _is_valid_dmarc_uri(uri)]
     return {
         "version": "DMARC1",
         "policy": tags.get("p"),
@@ -602,8 +612,19 @@ def parse_dmarc(record: str) -> dict[str, Any] | None:
         "aggregate_addresses_invalid": aggregate_invalid,
         "forensic_addresses": forensic,
         "forensic_addresses_invalid": forensic_invalid,
+        "duplicate_tags": duplicates,
         "raw": record,
     }
+
+
+# The DMARC tags that a rule reads. Only these are ever named as duplicated: any other tag is the domain's own text.
+DMARC_RULE_TAGS = ("p", "sp", "pct", "rua", "ruf")
+
+
+def _duplicate_dmarc_tags(text: str) -> list[str]:
+    """The rule tags given more than once. RFC 7489 does not say which value a receiver uses, so none of them is one."""
+    names = [chunk.split("=", 1)[0].strip().lower() for chunk in text.split(";") if "=" in chunk]
+    return [tag for tag in DMARC_RULE_TAGS if names.count(tag) > 1]
 
 
 def parse_mta_sts(record: str) -> dict[str, Any] | None:
@@ -691,6 +712,22 @@ def is_microsoft_managed_domain(domain: str) -> bool:
     return domain.lower().endswith(".onmicrosoft.com")
 
 
+def judged_record_sections(record: Mapping[str, Any]) -> frozenset[str]:
+    """The record sections of a normalised DNS posture record that the rules judge.
+
+    Every section of a domain of the customer's own. For a ``*.onmicrosoft.com`` domain SPF and DMARC: anyone can send
+    mail in its name, and an administrator can publish its DMARC record in the Microsoft 365 admin center, so the value
+    rules of ``auditex assess`` judge it too. Microsoft runs its DKIM keys and the other records. A coexistence domain
+    (``*.mail.onmicrosoft.com``) cannot publish a DMARC record.
+    """
+    if not record.get("managed_by_microsoft"):
+        return frozenset(DNS_RECORD_SECTIONS)
+    if record.get("email_service") is False:
+        return frozenset()  # not a mail domain: Exchange does not accept mail for it, and assess leaves it out
+    domain = str(record.get("domain") or record.get("id") or "")
+    return frozenset({"spf"}) if is_coexistence_domain(domain) else frozenset({"spf", "dmarc"})
+
+
 def collect_domain_posture(
     domain: str,
     resolver: DnsResolver,
@@ -749,7 +786,7 @@ def collect_domain_posture(
 def _dmarc_or_inherited(domain: str, records: list[str], resolver: DnsResolver) -> dict[str, Any]:
     """The domain's own DMARC record, else the parent's, which receivers apply to a domain that publishes none."""
     own = _summarize_dmarc(records)
-    if own["present"] or own.get("multiple_records") or is_microsoft_managed_domain(domain):
+    if own["present"] or own.get("multiple_records") or own.get("record_invalid") or is_coexistence_domain(domain):
         return own
     log: list[dict[str, Any]] = []
     selected = _dmarc_walk(domain, resolver, log)
@@ -822,8 +859,50 @@ def dmarc_without_policy(section: Any) -> bool | None:
 _DMARC_POLICIES = frozenset({"none", "quarantine", "reject"})
 
 
+def dmarc_tag_duplicated(record: Mapping[str, Any], tag: str) -> bool:
+    """Whether the DMARC record of a normalised DNS posture record gives ``tag`` more than once."""
+    tags = record.get("dmarc_duplicate_tags")
+    return isinstance(tags, list) and tag in tags
+
+
+def dmarc_undecided_rules(section: Any) -> frozenset[str]:
+    """What a raw DMARC section leaves open because it gives a tag more than once: ``policy`` (``p=``, or an inherited
+    ``sp=``) and ``pct``. An open policy leaves both open, and a percentage matters only for a policy that enforces.
+    A parent's section says nothing about a domain whose own record was passed over."""
+    if isinstance(section, Mapping) and section.get("own_record_skipped") is True:
+        return frozenset({"policy", "pct"})
+    tags = section.get("duplicate_tags") if isinstance(section, Mapping) else None
+    if not isinstance(tags, list):
+        return frozenset()
+    inherited = section.get("inherited") is True
+    if "p" in tags or ("sp" in tags and inherited):
+        return frozenset({"policy", "pct"})
+    policy = section.get("subdomain_policy") if inherited and section.get("subdomain_policy") is not None else section.get("policy")
+    enforces = str(policy or "").strip().lower() in {"quarantine", "reject"}
+    return frozenset({"pct"}) if "pct" in tags and enforces else frozenset()
+
+
+# CISA's DMARC aggregate report address (BOD 18-01; SCuBA MS.EXO.4.3v1 and GWS.GMAIL.4.3v1).
+CISA_RUA = "reports@dmarc.cyber.dhs.gov"
+
+
+def own_report_addresses(addresses: Any) -> list[str] | None:
+    """The entries of a DMARC address list at which the organisation itself can get reports, or ``None``.
+
+    Receivers send reports to ``mailto:`` addresses only (RFC 7489 section 6.2), and CISA's address is not a contact of
+    the organisation. A ``!`` and a size may follow an address.
+    """
+    if not isinstance(addresses, list):
+        return None
+    usable = [entry for entry in addresses if isinstance(entry, str) and entry.strip().lower().startswith("mailto:") and _is_valid_dmarc_uri(entry)]
+    return [entry for entry in usable if entry.strip().lower().split("!", 1)[0] != f"mailto:{CISA_RUA}"]
+
+
 def dmarc_policy_valid(record: Mapping[str, Any]) -> bool | None:
-    """Whether the ``p=`` of a normalised DNS posture record is a DMARC policy; ``None`` when it cannot be read."""
+    """Whether the ``p=`` of a normalised DNS posture record is a DMARC policy; ``None`` when it cannot be read, or when
+    the record gives more than one."""
+    if dmarc_tag_duplicated(record, "p"):
+        return None
     policy = record.get("dmarc_policy")
     if isinstance(policy, str):
         return policy.strip().lower() in _DMARC_POLICIES
@@ -839,6 +918,8 @@ def applied_dmarc_policy(record: Mapping[str, Any]) -> str | None:
     if not dmarc_policy_valid(record):
         return None
     policy = record["dmarc_policy"]
+    if record.get("dmarc_inherited") is True and dmarc_tag_duplicated(record, "sp"):
+        return None
     if record.get("dmarc_inherited") is True and record.get("dmarc_subdomain_policy") is not None:
         policy = str(record["dmarc_subdomain_policy"])
         if policy.strip().lower() not in _DMARC_POLICIES:
@@ -878,19 +959,27 @@ def _summarize_spf(records: list[str]) -> dict[str, Any]:
     }
 
 
-_DMARC_RECORD_START = re.compile(r"^\s*v\s*=\s*DMARC1\s*(?:;|$)", re.IGNORECASE)
+# A record begins with the version, whose value must match precisely, else receivers ignore the whole record (RFC 7489
+# sections 6.3 and 6.6.3); only the name of the tag is case-insensitive.
+_DMARC_RECORD_START = re.compile(r"[vV]\s*=\s*DMARC1\s*(?:;|$)")
+_DMARC_RECORD_ALIKE = re.compile(r"\s*v\s*=\s*DMARC1\s*(?:;|$)", re.IGNORECASE)
+# Also a version that runs on: "v=DMARC1 p=reject" without the semicolon is a common slip.
+_DMARC_RECORD_MEANT = re.compile(r"\s*v\s*=\s*DMARC1", re.IGNORECASE)
 
 
 def _summarize_dmarc(records: list[str]) -> dict[str, Any]:
-    parsed_records = [parsed for rec in records if (parsed := parse_dmarc(rec)) is not None]
-    if not parsed_records:
-        return _absent("dmarc")
     # RFC 7489 section 6.6.3: only strings that begin with v=DMARC1 are records; with more than one a receiver applies
-    # no DMARC policy at all, so the domain has no effective record (dmarc_missing fires) (review R109).
-    records_proper = [rec for rec in records if _DMARC_RECORD_START.match(rec)]
-    if len(records_proper) > 1:
-        return {**_absent("dmarc"), "multiple_records": True, "record_count": len(records_proper)}
-    parsed = (parse_dmarc(records_proper[0]) if records_proper else None) or parsed_records[0]
+    # no DMARC policy at all, so the domain has no effective record (dmarc_missing fires) (review R109). A string that
+    # only looks like a record (v=dmarc1, a space in front) counts here too: receivers ignore it, but somebody meant to
+    # publish something else than what applies, so it never helps a control to pass. One whose version runs on
+    # (v=DMARC1 p=none) counts only when no record stands beside it.
+    alike = [rec for rec in records if _DMARC_RECORD_ALIKE.match(rec)]
+    if len(alike) > 1:
+        return {**_absent("dmarc"), "multiple_records": True, "record_count": len(alike)}
+    parsed = parse_dmarc(alike[0]) if alike else None
+    if parsed is None:
+        meant = any(_DMARC_RECORD_MEANT.match(rec) for rec in records)
+        return {**_absent("dmarc"), **({"record_invalid": True} if meant else {})}
     pct = parsed.get("pct")
     pct_partial = isinstance(pct, int) and 0 <= pct < 100
     return {
@@ -900,11 +989,12 @@ def _summarize_dmarc(records: list[str]) -> dict[str, Any]:
         "pct": pct,
         "pct_partial": pct_partial,
         "aggregate_addresses": parsed.get("aggregate_addresses"),
-        "aggregate_addresses_invalid": parsed.get("aggregate_addresses_invalid") or [],
+        "aggregate_addresses_invalid": parsed.get("aggregate_addresses_invalid"),
         "forensic_addresses": parsed.get("forensic_addresses"),
-        "forensic_addresses_invalid": parsed.get("forensic_addresses_invalid") or [],
+        "forensic_addresses_invalid": parsed.get("forensic_addresses_invalid"),
         "raw": parsed.get("raw"),
         "multiple_records": False,
+        **({"duplicate_tags": parsed["duplicate_tags"]} if parsed["duplicate_tags"] else {}),
     }
 
 

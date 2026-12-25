@@ -611,9 +611,19 @@ def test_a_renamed_finding_and_a_new_rule_are_not_changes_of_the_tenant(tmp_path
     assert "different Auditex versions" in render_compare_markdown(result)
     # Once the exposure is closed, the old id is resolved.
     closed = _finding_run(tmp_path, "closed", "2026-10-03T00:00:00Z", [], sections={"teams_policy_objects": [
-        {"source_name": "tenantFederationConfiguration", "allow_federated_users": False, "allowed_domains_state": "open"}
+        {"source_name": "tenantFederationConfiguration", "allow_federated_users": False, "allowed_domains_state": "open",
+         "customize_federation": False}
     ]}, product_version="2.0.0", rule_ids=rules)
     assert [row["id"] for row in _delta(before, closed)["resolved"]] == [old_id]
+    # The switch for user-level policies was not read in the later run: they may still open federation.
+    unread = _finding_run(tmp_path, "unread", "2026-10-04T00:00:00Z", [], sections={"teams_policy_objects": [
+        {"source_name": "tenantFederationConfiguration", "allow_federated_users": False, "allowed_domains_state": "open"}
+    ]}, product_version="2.0.0", rule_ids=rules)
+    assert _delta(before, unread)["resolved"] == []
+    # In the other direction the switch does not matter: open federation shows in the organisation-wide setting alone.
+    assert [row["id"] for row in _delta(unread, _finding_run(
+        tmp_path, "reopened", "2026-10-05T00:00:00Z", [{**teams, "id": new_id}], product_version="2.0.0", rule_ids=rules,
+    ))["new"]] == [new_id]
 
 
 def test_two_runs_are_compared_once(tmp_path: Path, monkeypatch) -> None:
@@ -642,3 +652,90 @@ def test_a_blocked_middle_run_is_named_in_the_markdown_and_on_stderr(tmp_path: P
     assert "- Not compared: a and b (run_unverified:current:contract_invalid)" in captured.out
     assert "- Not compared: b and c (run_unverified:baseline:contract_invalid)" in captured.out
     assert "runs 1 and 2 in time order were not compared" in captured.err
+
+
+def _domain_run(root: Path, name: str, day: int, findings: list[dict], *records: dict, section: str = "dns_posture_objects") -> Path:
+    return _finding_run(
+        root, name, f"2026-11-{day:02d}T00:00:00Z", findings, sections={section: list(records)},
+        ledger=[{"collector": collector, "coverage_status": "complete"} for collector in ("dns_posture", "google_dns_posture")],
+    )
+
+
+def test_a_mail_finding_on_a_domain_that_one_run_did_not_judge_is_neither_resolved_nor_new(tmp_path: Path) -> None:
+    """Without the Exchange accepted domains another list says which Microsoft domains take mail, so a domain can leave
+    the judged ones, or join them, although nobody changed it."""
+    initial = {"domain": "contoso.onmicrosoft.com", "managed_by_microsoft": True, "spf_present": True, "dmarc_present": False}
+    good = {"domain": "contoso.example", "spf_present": True, "dmarc_present": True, "dmarc_policy": "reject", "dmarc_pct": 100}
+    finding = {
+        "id": "dns_posture:contoso.onmicrosoft.com:dmarc_missing", "rule_id": "dns_posture.dmarc_missing", "severity": "high",
+        "collector": "dns_posture", "affected_objects": ["contoso.onmicrosoft.com"],
+    }
+    judged = _domain_run(tmp_path, "judged", 1, [finding], good, initial)
+    left_out = _domain_run(tmp_path, "left-out", 2, [], good, {**initial, "email_service": False})
+    again = _domain_run(tmp_path, "again", 3, [finding], good, initial)
+    fixed = _domain_run(tmp_path, "fixed", 4, [], good, {**good, "domain": "contoso.onmicrosoft.com", "managed_by_microsoft": True})
+    removed = _domain_run(tmp_path, "removed", 5, [], good)
+
+    delta = _delta(judged, left_out)
+    assert delta["resolved"] == [] and _reasons(delta, "not_reassessed") == {finding["id"]: "rule_inputs:no_domain_records"}
+    delta = _delta(left_out, again)
+    assert delta["new"] == [] and _reasons(delta, "newly_assessed") == {finding["id"]: "rule_inputs:no_domain_records"}
+    for later in (fixed, removed):
+        assert [row["id"] for row in _delta(judged, later)["resolved"]] == [finding["id"]]
+
+
+@pytest.mark.parametrize("provider", ["m365", "google"])
+def test_a_domain_is_compared_on_its_own_record_beside_one_that_is_unclear(tmp_path: Path, provider: str) -> None:
+    """A tag given twice on one domain says nothing about what was read on another."""
+    if provider == "m365":
+        rule, prefix, section = "dns_posture.dmarc_monitor_only", "dns_posture:{}:dmarc_monitor_only", "dns_posture_objects"
+        collector = "dns_posture"
+
+        def record(domain: str, policy: str, **extra: object) -> dict:
+            return {"domain": domain, "spf_present": True, "dmarc_present": True, "dmarc_policy": policy, "dmarc_pct": 100,
+                    **({"dmarc_duplicate_tags": ["p"]} if extra else {})}
+    else:
+        rule, prefix, section = "google.dns_dmarc_monitor_only", "google.dns_dmarc_monitor_only:{}", "google_dns_posture"
+        collector = "google_dns_posture"
+
+        def record(domain: str, policy: str, **extra: object) -> dict:
+            return {"domain": domain, "resolver_error": False, "dmarc": {
+                "present": True, "policy": policy, "pct": 100, **({"duplicate_tags": ["p"]} if extra else {})}}
+
+    def finding(domain: str) -> dict:
+        return {"id": prefix.format(domain), "rule_id": rule, "severity": "medium", "collector": collector, "affected_objects": [domain]}
+
+    unclear = record("unclear.example", "reject", twice=True)
+    strong = _domain_run(tmp_path, "strong", 1, [], record("own.example", "reject"), unclear, section=section)
+    weak = _domain_run(tmp_path, "weak", 2, [finding("own.example")], record("own.example", "none"), unclear, section=section)
+    both = _domain_run(tmp_path, "both", 1, [finding("unclear.example")], record("own.example", "none"), record("unclear.example", "none"), section=section)
+
+    delta = _delta(strong, weak)
+    assert [row["id"] for row in delta["new"]] == [finding("own.example")["id"]] and delta["newly_assessed"] == []
+    # The other way round nobody knows what became of the unclear domain.
+    delta = _delta(both, weak)
+    assert delta["resolved"] == []
+    assert _reasons(delta, "not_reassessed") == {finding("unclear.example")["id"]: "rule_inputs:dmarc_record_unreadable"}
+    # The later run says which rules it could not evaluate; that is about the unclear domain, and the other one is fixed.
+    unknown = {"id": "google.evidence_unknown:dns_dmarc_policy", "rule_id": "google.evidence_unknown", "severity": "medium",
+               "collector": collector, "affected_objects": ["unclear.example"],
+               "returned_value": {"check": "dns_dmarc_policy", "rules_not_evaluated": [rule], "field": "dmarc"}}
+    fixed = _domain_run(tmp_path, "fixed", 3, [unknown] if provider == "google" else [], record("own.example", "reject"), unclear, section=section)
+    assert [row["id"] for row in _delta(weak, fixed)["resolved"]] == [finding("own.example")["id"]]
+    assert _delta(both, fixed)["resolved"] == []
+
+
+def test_a_google_domain_that_became_an_alias_has_no_resolved_spf_or_dkim_finding(tmp_path: Path) -> None:
+    """Only the DMARC record of an alias domain is read."""
+    findings = [{"id": f"{rule}:second.example", "rule_id": rule, "severity": "high", "collector": "google_dns_posture",
+                 "affected_objects": ["second.example"]} for rule in ("google.dns_spf_passthrough", "google.dns_dkim_missing")]
+    first = {"domain": "first.example", "resolver_error": False, "spf": {"present": True, "all_qualifier": "-"}, "dkim": {"selectors_present": ["google"]},
+             "dmarc": {"present": True, "policy": "reject", "pct": 100}}
+    before = _domain_run(tmp_path, "before", 1, findings, first, {**first, "domain": "second.example"}, section="google_dns_posture")
+    alias = {"domain": "second.example", "alias": True, "resolver_error": False, "dmarc": first["dmarc"]}
+    after = _domain_run(tmp_path, "after", 2, [], first, alias, section="google_dns_posture")
+    fixed = _domain_run(tmp_path, "fixed", 3, [], first, {**first, "domain": "second.example"}, section="google_dns_posture")
+
+    delta = _delta(before, after)
+    assert delta["resolved"] == [] and _reasons(delta, "not_reassessed") == {row["id"]: "rule_inputs:no_domain_records" for row in findings}
+    assert {row["id"] for row in _delta(before, fixed)["resolved"]} == {row["id"] for row in findings}

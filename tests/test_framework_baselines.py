@@ -162,8 +162,11 @@ def test_mapping_completeness_for_verified_benchmarks() -> None:
     assert _rules_with("ms_secure_score") == _EXPECTED_SECURE_SCORE
     # Every non-diagnostic rule either has a verified CIS v7 control or a
     # Microsoft framework anchor (Zero Trust pillar or MCSB control), except
-    # BIMI which has no Microsoft or CIS counterpart.
-    for rule_id in set(_MAPPINGS) - _DIAGNOSTIC_RULES - {"dns_posture.bimi_logo_insecure"}:
+    # BIMI, which has no Microsoft or CIS counterpart, and DMARC failure
+    # reports, which only the SCuBA baseline asks for (a SHOULD): a missing
+    # address must not fail a whole pillar.
+    unanchored = {"dns_posture.bimi_logo_insecure", "dns_posture.dmarc_ruf_missing"}
+    for rule_id in set(_MAPPINGS) - _DIAGNOSTIC_RULES - unanchored:
         mapping = _MAPPINGS[rule_id]
         assert mapping.get("cis_m365_v7") or mapping.get("ms_zero_trust") or mapping.get("mcsb"), rule_id
     assert set(_MAPPINGS) == {key for key in _TEMPLATES if not key.startswith("_")}
@@ -176,6 +179,8 @@ def test_corrected_cis_numbers_for_email_authentication() -> None:
     # A domain without one effective record has no policy and names no report address either.
     for rule in ("dns_posture.dmarc_missing", "dns_posture.dmarc_multiple_records"):
         assert _MAPPINGS[rule]["cisa_scuba"] == ["MS.EXO.4.1v1", "MS.EXO.4.2v1", "MS.EXO.4.4v1"]
+    ruf = _MAPPINGS["dns_posture.dmarc_ruf_missing"]
+    assert ruf["cisa_scuba"] == ["MS.EXO.4.4v1"] and set(ruf) == {"cisa_scuba", "nist_800_53", "iso_27001"}
 
 
 def _finding(mappings: dict) -> dict:

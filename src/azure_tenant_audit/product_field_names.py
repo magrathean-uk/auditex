@@ -1265,6 +1265,7 @@ dmarcaggregateinvalid
 dmarccisacontact
 dmarccisaruapresent
 dmarcdhsrua
+dmarcduplicatetags
 dmarcinherited
 dmarcmultiplerecords
 dmarcpct
@@ -1278,6 +1279,7 @@ dmarcrecords
 dmarcreject
 dmarcruacount
 dmarcruainvalidcount
+dmarcrufcount
 dmarcsubdomainpolicy
 dnsposture
 dnsposturefailed
@@ -1335,6 +1337,7 @@ droppedconditions
 dryrun
 dscexport
 duplicatekeys
+duplicatetags
 durationms
 durationseconds
 dwdclientsnotlistableeventsonly
@@ -1367,6 +1370,7 @@ emailaddress
 emailaddresses
 emailattestationreauthdays
 emailattestationrequired
+emailservice
 emergencyaccess
 emitted
 empty
@@ -2202,6 +2206,7 @@ invaliddocument
 invalidgrant
 invalidobjectid
 invalidreasons
+invalidrecord
 invalidscope
 invalidtype
 inventory
@@ -2998,6 +3003,7 @@ owners
 ownership
 ownershipstate
 ownertype
+ownrecordskipped
 owns
 ownsgroup
 pabsent
