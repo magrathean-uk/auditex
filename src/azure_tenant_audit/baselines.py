@@ -945,7 +945,7 @@ def _signin_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str 
 # ``everyone`` every enabled member user and every counted administrator (a report that misses a user says nothing
 # about the user rule, and the attack graph may start from any of them), ``privileged`` the counted administrators who
 # are not Global Administrators, ``global_admin`` the Global Administrators, ``accounts`` everyone and every enabled guest.
-_MFA_REGISTRATION_RULE_SCOPES = {
+_REGISTRATION_REPORT_RULE_SCOPES = {
     "identity.user_mfa_not_registered": "everyone",
     "identity.privileged_mfa_not_registered": "privileged",
     "identity.global_admin_mfa_not_registered": "global_admin",
@@ -953,14 +953,14 @@ _MFA_REGISTRATION_RULE_SCOPES = {
     "identity.mfa_phone_only": "accounts",
     "identity.mfa_phone_only_unverified": "accounts",
 }
-MFA_REGISTRATION_GAP_PREFIX = "registration_report_incomplete"
+REGISTRATION_REPORT_GAP_PREFIX = "registration_report_incomplete"
 
 
 def _lower(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
-def _mfa_registration_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
+def _registration_report_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
     """``registration_report_incomplete:<n>`` when the registration report does not cover the people this rule judges.
 
     The rules read the report's rows only, so an enabled user or a counted administrator the report has no row for (or a
@@ -969,7 +969,7 @@ def _mfa_registration_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: st
     """
     if snapshot is None:
         return "inputs_not_available"
-    scope = _MFA_REGISTRATION_RULE_SCOPES[rule_id]
+    scope = _REGISTRATION_REPORT_RULE_SCOPES[rule_id]
     answered: set[str] = set()
     report = _records(snapshot, "auth_method_registration_objects")
     # Whether the policy allows a registered method is part of the answer. Only a report that never had the field, in a
@@ -1002,12 +1002,12 @@ def _mfa_registration_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: st
         if scope == "global_admin" and not row.get("global_administrator"):
             continue
         consider(row.get("principal_id"), row.get("principal_name"))
-    return f"{MFA_REGISTRATION_GAP_PREFIX}:{len(uncovered)}" if uncovered else None
+    return f"{REGISTRATION_REPORT_GAP_PREFIX}:{len(uncovered)}" if uncovered else None
 
 
 def _phone_only_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
     """Whether the registration report settles, for every account, that its MFA methods are not phone methods alone."""
-    if gap := _mfa_registration_inputs_gap(snapshot, rule_id):
+    if gap := _registration_report_inputs_gap(snapshot, rule_id):
         return gap
     enabled: dict[str, bool] = {}
     for user in _records(snapshot, "users"):
@@ -1726,9 +1726,9 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return _strength_sms_voice_inputs_gap(snapshot, rule_id)
     if rule_id.startswith("identity.mfa_phone_only"):
         return _phone_only_inputs_gap(snapshot, rule_id)
-    if rule_id in _MFA_REGISTRATION_RULE_SCOPES:
+    if rule_id in _REGISTRATION_REPORT_RULE_SCOPES:
         gap = _admin_set_inputs_gap(snapshot, rule_id) if rule_id in _ADMIN_SET_RULES else None
-        return gap or _mfa_registration_inputs_gap(snapshot, rule_id)
+        return gap or _registration_report_inputs_gap(snapshot, rule_id)
     if rule_id in _ADMIN_SET_RULES:
         return _admin_set_inputs_gap(snapshot, rule_id)
     if rule_id in _SITE_PERMISSION_RULES and (gap := _site_permission_inputs_gap(snapshot)):
