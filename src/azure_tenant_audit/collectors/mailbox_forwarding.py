@@ -124,7 +124,7 @@ class MailboxForwardingCollector(Collector):
                 else:
                     hide_folder_ids, deleted_folder_ids, folders_status = self._resolve_hide_folders(client, user_id)
                     coverage.append(folders_status)
-                    if folders_status.get("error_class") in _FOLDER_REFUSAL_CLASSES:
+                    if folders_status.get("error_class") in _REFUSAL_CLASSES:
                         folder_refusal = folders_status
             for rule in user_rules:
                 classified = _classify_message_rule(
@@ -158,8 +158,9 @@ class MailboxForwardingCollector(Collector):
                     "coverage": coverage[first_row:],
                 })
 
+        coverage = _one_gap_per_refused_read(coverage)
         rules_incomplete = recipients_unknown or any(
-            (row["name"] == "users" or row["name"].startswith("messageRules:"))
+            (row["name"] == "users" or row["name"].partition(":")[0] == "messageRules")
             and row["status"] not in {"ok", "skipped"}
             for row in coverage
         )
@@ -512,9 +513,32 @@ class MailboxForwardingCollector(Collector):
 
 
 NO_MAILBOX = "no_mailbox"
-# A folder read refused for the run's credential (the mail-folder permission is not granted): it is not retried per user.
-_FOLDER_REFUSAL_CLASSES = frozenset({"insufficient_permissions", "unauthenticated", "permission_stop"})
+# A read refused for the run's credential (the permission is not granted). A folder read is then not retried per user.
+_REFUSAL_CLASSES = frozenset({"insufficient_permissions", "unauthenticated", "permission_stop"})
+# Mailboxes that must all be refused alike before their rows become one (see ``_one_gap_per_refused_read``).
+_REFUSED_MAILBOXES = 10
 _NO_MAILBOX_CODES = frozenset({"mailboxnotenabledforrestapi", "errornonexistentmailbox"})
+
+
+def _one_gap_per_refused_read(coverage: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows of a sweep, with one row for a read that was refused for every mailbox.
+
+    A missing grant refuses each mailbox alike, and a row for each would raise a finding for each. Once one mailbox was
+    read, the rows stay: an app can be limited to some mailboxes, and then it matters which ones were not read.
+    """
+    for name, endpoint in (("messageRules", _rules_path("{id}")), ("mailboxSettings", _settings_path("{id}"))):
+        rows = [row for row in coverage if row["name"].startswith(f"{name}:") and row["status"] != "skipped"]
+        classes = {row["error_class"] if row["status"] == "failed" else None for row in rows}
+        if len(rows) < _REFUSED_MAILBOXES or len(classes) != 1 or not classes <= _REFUSAL_CLASSES:
+            continue
+        gap = {
+            **rows[0], "name": name, "endpoint": endpoint, "unread_mailbox_count": len(rows),
+            "duration_ms": round(sum(row["duration_ms"] for row in rows), 2),
+            "error": f"Refused for all {len(rows)} mailboxes. The first answer: {rows[0]['error']}",
+        }
+        first, merged = rows[0], {id(row) for row in rows}
+        coverage = [gap if row is first else row for row in coverage if row is first or id(row) not in merged]
+    return coverage
 
 
 def _no_mailbox(answer: ObjectRead) -> bool:

@@ -108,6 +108,7 @@ auditex run \
   --certificate-path ~/audit-keys/auditex-reader.pem \
   --certificate-thumbprint <sha1-thumbprint> \
   --auditor-profile global-reader \
+  --collector-preset full \
   --plane full \
   --out outputs/live
 ```
@@ -234,6 +235,8 @@ A list that `--top` cuts, a later page that cannot be read, or a next-page link 
 - Baseline rules that read the list report `not_assessed` with `collector_not_complete:<collector>` instead of `pass`, so a limited run never reads as clean.
 
 Use `--top` for a quick look, not for evidence you report as complete. A few reads are bounded samples by default and are not gaps: the Microsoft 365 sign-in and directory audit logs and the Google Reports event logs and Drive file crawl keep the most recent 500 rows (narrow them with `--since` and `--until`), and capability probes read only a few rows. Per-object reads are different: they open one call per object and read only the first ten sites, Intune policies, teams or service principals (and 50 privileged groups), so when more exist the collector reports a `fanout_limit` gap and the rules that read it are `not_assessed`; they are never a clean run.
+
+Large Microsoft 365 tenants are slow with the `full` preset. `mailbox_forwarding` asks for the inbox rules and settings of every mailbox, twenty in one request: the pauses that keep Auditex below Microsoft's limits alone add about four minutes for 10,000 mailboxes, and more when many rules move mail and `Mail.ReadBasic.All` is granted. `app_credentials` reads the owners of every application and service principal, about five minutes of pauses for 5,000 applications and 10,000 service principals. `directory_relationships` stops at 100 security groups and 100 applications and records the rest as a gap, so the run is partial in a tenant with more. To leave them out, add `--exclude mailbox_forwarding,app_credentials,directory_relationships`.
 
 Large Google Workspace domains are slow because of those per-object calls: one directory call per user (OAuth grants), one per group, and eight Gmail settings calls per user. Two of them have limits of their own: the grants of 20,000 users (`--oauth-user-limit`, administrators and active users first) and the settings of 500 mailboxes (`--top 0` does not lift it; `--top` set above the number of active users reads them all). Users left out are a `fanout_limit` gap. When ten reads in a row fail alike, because an API is not enabled or the service is down, the rest are not tried and are recorded as one gap. For a large domain run with `--top` for a first pass and expect the run to be recorded as `partial`, or schedule the full run for off-hours with `--top` set above the number of active users: without it the Gmail settings of a domain with more than 500 active users stop at 500 mailboxes. `--top` caps every other list too, so choose a number above the longest one. [Output Contract](../reference/output-contract.md) lists the fields.
 

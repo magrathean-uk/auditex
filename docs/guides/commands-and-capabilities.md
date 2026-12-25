@@ -113,7 +113,7 @@ For an authorized live Microsoft 365 audit, use the reader app with its certific
 auditex run --tenant-name CONTOSO --tenant-id contoso.onmicrosoft.com \
   --client-id <app-id> --certificate-path ~/audit-keys/auditex-reader.pem \
   --certificate-thumbprint <sha1-thumbprint> \
-  --auditor-profile global-reader --out outputs/live
+  --auditor-profile global-reader --collector-preset full --out outputs/live
 ```
 
 Use `auditex probe live` after permission changes to identify capability blockers before a full run, and follow the generated setup guide.

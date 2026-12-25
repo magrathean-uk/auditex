@@ -29,6 +29,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - **Mail records.** Several SPF records, or a revoked DKIM key, no longer pass. The report now judges
   SPF and DMARC on the `*.onmicrosoft.com` domain, as `auditex assess` does, so a tenant that never published a DMARC
   record for it gets a high finding and fails CIS 2.1.10 and MS.EXO.4.1v1, 4.2v1 and 4.4v1.
+- **Application passwords.** CIS 5.1.5.4 asks for a cap on the lifetime of application passwords. It passed whenever no
+  secret was valid for more than two years, with or without a cap. It now follows the app management policies: a tenant
+  without an enforced cap of 180 days or less fails it, with a new medium finding.
 - **Breach sweep.** Excluding a Global Administrator who is not an emergency access account, or guests, from a policy is
   reported. A cut audit log keeps the changes that were read, and old evidence no longer reads as clear.
 - **Framework tables.** A rule whose input is missing is `not_assessed`, not a pass, also when the finding that says so
@@ -39,6 +42,15 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Things that now stop or fail
 
+- The `full` preset reads five more areas: `directory_relationships`, `cross_tenant_access`, `app_credentials`,
+  `intune_depth` and `mailbox_forwarding`, which are on by default but were missing from it. It needs three more read
+  permissions: `MailboxSettings.Read`, `DeviceManagementApps.Read.All` and `DeviceManagementScripts.Read.All`. Until they are
+  granted, a run with this preset is partial and exits 1, and `auditex gate` blocks it. To keep the earlier scope, add
+  `--exclude directory_relationships,cross_tenant_access,app_credentials,intune_depth,mailbox_forwarding`. The profiles,
+  and runs without the preset, do not change.
+- With all three granted, a run with the `full` preset is still partial when an inbox rule moves mail to a folder and the
+  optional `Mail.ReadBasic.All` is not granted, or when the tenant has more than 100 security groups or applications. In a
+  large tenant it also takes longer; the product manual gives figures.
 - `auditex gate` and `gate-drift` block a run in which a collector read nothing at all, for example when no Teams token
   was available. `--allow-partial` still accepts such a run.
 - `gate-drift` blocks when the current run is not newer than the baseline.
@@ -98,6 +110,11 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - CIS 5.2.3.4 passed for users who registered only an MFA method that the authentication methods policy does not allow,
   for example SMS after it was switched off. The MFA registration findings now cover them, and the attack path rule counts
   them as accounts without MFA. Expect new findings, critical for a Global Administrator.
+- New medium finding `consent_policy.app_password_lifetime_not_capped`: the app management policies do not hold every
+  application and service principal to a password lifetime of 180 days or less. It decides CIS 5.1.5.4, by the same rule as
+  MS.AAD.5.6 in `auditex assess`. A policy that returns no lifetime restriction fails in the report, while MS.AAD.5.6 stays
+  not assessed. A cap of 181 days, which CISA accepts, leaves CIS 5.1.5.4 not assessed, and so does a policy that was not
+  read. `app_credentials.secret_long_validity` still reports each long-lived secret, but no longer decides a CIS control.
 - CIS 5.1.5.2 and MS.AAD.5.3 (admin consent workflow) read not assessed when Microsoft returned no readable switch. They
   passed.
 - CIS 1.1.3 and MS.AAD.7.1 read not assessed in the report too when a group holds Global Administrator, because who is
@@ -208,6 +225,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### SharePoint, mailboxes and Conditional Access
 
+- Without `MailboxSettings.Read`, `mailbox_forwarding` raised two high findings for every mailbox. When a read is refused for
+  all of at least ten mailboxes, it is now one gap and one finding, with the number of mailboxes. Every mailbox is still
+  asked, because an app can be limited to some of them.
 - SharePoint and OneDrive findings and baselines use the settings the `sharepoint_admin` collector reads: OneDrive's
   own sharing level, the default link type, and how long Anyone links last and what they allow.
 - `MS.SHAREPOINT.1.3v1` is judged when sharing is set to Existing guests; it used to read not applicable there.

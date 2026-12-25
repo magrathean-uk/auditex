@@ -19,7 +19,7 @@
       "plane": "inventory"
     },
     "full": {
-      "description": "Run the broad collector set intended for a first reader-app assessment.",
+      "description": "Every collector that is on by default: the broad set for a first reader-app assessment.",
       "include": [
         "identity",
         "app_consent",
@@ -41,7 +41,12 @@
         "teams",
         "teams_policy",
         "exchange_policy",
-        "dns_posture"
+        "dns_posture",
+        "directory_relationships",
+        "cross_tenant_access",
+        "app_credentials",
+        "intune_depth",
+        "mailbox_forwarding"
       ],
       "exclude": [],
       "plane": "full"

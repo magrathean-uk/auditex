@@ -44,7 +44,8 @@ reader app with a certificate. The tenant administrator grants it once from
    ```sh
    auditex run --tenant-name <label> --tenant-id <tenant> \
      --client-id <app-id> --certificate-path <private-key-file> \
-     --certificate-thumbprint <sha1-thumbprint> --auditor-profile global-reader
+     --certificate-thumbprint <sha1-thumbprint> --auditor-profile global-reader \
+     --collector-preset full
    ```
 
    The guided form asks for the same values: `auditex guided-run` (one flow,
