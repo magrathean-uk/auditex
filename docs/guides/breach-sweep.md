@@ -50,6 +50,13 @@ failed, `audit_span` is null, because nothing was read. On Google Workspace `mal
 writes (a missing, extra or repeated stream, a status that is not one of `ok`, `partial` or `failed`, a truncation flag
 that is not a real boolean); such a read is `not_assessed`, never partial evidence or clear.
 
+The mail signal also stands for checks of the main report, such as forwarding to outside addresses. When one of them could not be
+judged, `limits` names it with its own reason, for example `mailbox_forwarding.hide_from_user:inbox_rule_folder_not_read:1`. The
+last number counts the inbox rules concerned: `inbox_rule_folder_not_read:<n>` (the name of the folder a rule moves mail to was
+not read, which needs the optional `Mail.ReadBasic.All`), `inbox_rule_recipient_not_read:<n>` (whom a rule forwards to cannot
+be judged) and `inbox_rule_state_not_read:<n>` (it is not known whether a rule is on). The Exchange checks have reasons of
+their own, such as `transport_rule_recipients_not_returned`. The [output contract](../reference/output-contract.md) lists them.
+
 | Google Workspace code | Meaning |
 |---|---|
 | `inactive_mailboxes_not_read:<n>` | `<n>` suspended or archived mailboxes were not read, because delegation does not act as an inactive account. Both Gmail signals read `partial`. An attacker's filter is still there when the account is restored, so check these mailboxes separately. |

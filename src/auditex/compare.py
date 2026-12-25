@@ -16,7 +16,7 @@ from azure_tenant_audit.baselines import (
     rule_judged_on_inputs,
     unmet_rule_collectors,
 )
-from azure_tenant_audit.breach import coverage_checks, is_breach_rule, window_days
+from azure_tenant_audit.breach import coverage_checks, is_breach_rule, mail, window_days
 from azure_tenant_audit.breach._build import AUDIT_SPAN_TOLERANCE, records
 from azure_tenant_audit.breach.conditional_access import _policies, _relevant
 from azure_tenant_audit.bundle_integrity import (
@@ -25,6 +25,7 @@ from azure_tenant_audit.bundle_integrity import (
     normalize_digest,
 )
 from azure_tenant_audit.citations import build_citation_summary, dedupe_citations
+from azure_tenant_audit.collection_gaps import section_name
 from azure_tenant_audit.diffing import (
     MalformedRunEvidence,
     diff_run_directories,
@@ -734,6 +735,32 @@ def _own_domain_only(finding: Mapping[str, Any], snapshot: Mapping[str, Any] | N
     return ChainMap({section: {**payload, "records": own}}, snapshot) if own else snapshot  # type: ignore[arg-type, dict-item]
 
 
+_INBOX_RULE_CHECKS = frozenset({
+    "mailbox_forwarding.external_inbox_rule", "mailbox_forwarding.hide_from_user",
+    mail.FORWARD_AND_HIDE, mail.OBSCURE_NAME, mail.DELETES_SECURITY_SENDER,
+})
+
+
+def _own_inbox_rule_only(finding: Mapping[str, Any], snapshot: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """The run's sections with only the inbox rule that a finding is about, or with none when the run does not hold it.
+
+    What is unknown about a rule in another mailbox says nothing about this one: neither that the finding is resolved nor
+    that it was there before. That every mailbox was read is a matter for the collector's status.
+    """
+    if snapshot is None or str(finding.get("rule_id") or "") not in _INBOX_RULE_CHECKS:
+        return snapshot
+    payload, wanted = snapshot.get(mail.SECTION), str(finding.get("id") or "").partition(":")[2]
+    rows = payload.get("records") if isinstance(payload, Mapping) else None
+    own = [row for row in rows if isinstance(row, dict) and wanted.startswith(f"{row.get('user_id')}:{row.get('rule_id')}:")] if isinstance(rows, list) else []
+    return ChainMap({mail.SECTION: {**(payload if isinstance(payload, Mapping) else {}), "records": own}}, snapshot)  # type: ignore[arg-type, dict-item]
+
+
+def _inbox_rule_breach_gap(rule_id: str, own: Mapping[str, Any]) -> str | None:
+    """Why a breach check could not judge the one inbox rule that ``own`` holds."""
+    now = datetime.now(UTC)  # neither check looks at a time
+    return {**mail.coverage(own, now=now, window_days=1)[0], **mail.security_sender_coverage(own, now=now, window_days=1)[0]}.get(rule_id)
+
+
 # What a rule needs before it can pass, but not before it can raise its finding: a baseline without it could have raised a
 # finding that only the later run has, so that finding is new. Open federation shows in the organisation-wide setting alone.
 _GAPS_OF_THE_PASS_ONLY = frozenset({"rule_inputs:federation_user_policies_not_read"})
@@ -787,8 +814,10 @@ def reassessment_gap(
     if unmet:
         status = coverage[unmet[0]]["status"] if unmet[0] in coverage else "not_run"
         return f"rule_collector_{status}:{unmet[0]}"
-    own = _own_domain_only(finding, snapshot)
+    own = _own_inbox_rule_only(finding, _own_domain_only(finding, snapshot))
     inputs = rule_inputs_gap(rule_id, own)
+    if not inputs and own is not None and own is not snapshot and is_breach_rule(rule_id):
+        inputs = _inbox_rule_breach_gap(rule_id, own)
     if inputs:
         return f"rule_inputs:{inputs}"
     if "identity" in limited and rule_id in _SIGNIN_ACTIVITY_RULES:
@@ -797,7 +826,8 @@ def reassessment_gap(
         google_gap = google_reassessment_gap(rule_id, coverage, snapshot)
         if google_gap:
             return google_gap
-    # What a rule could not evaluate somewhere in the tenant says nothing about a domain that was asked on its own record.
+    # What a rule could not evaluate somewhere in the tenant says nothing about a domain, or an inbox rule, that was asked
+    # on its own record.
     if unevaluated and rule_id in unevaluated and own is snapshot:
         return f"rule_inputs:{unevaluated[rule_id]}"
     if parameters is not None:
@@ -811,7 +841,7 @@ def _section_gap(finding: Mapping[str, Any], manifest: Mapping[str, Any]) -> str
     collector = str(finding.get("collector") or "")
     if not str(finding.get("rule_id") or "").startswith("collector.issue."):
         return None
-    section = str(finding.get("id") or "").removeprefix(f"{collector}:").partition(":")[0]
+    section = section_name(str(finding.get("id") or "").removeprefix(f"{collector}:"))
     surfaces = manifest.get("coverage_gaps")
     for surface in surfaces if isinstance(surfaces, list) else []:
         gaps = surface.get("section_gaps") if isinstance(surface, Mapping) else None
@@ -998,7 +1028,6 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
 
     new: list[dict[str, Any]] = []
     newly_assessed: list[dict[str, Any]] = []
-    baseline_breach_gaps: dict[str, str] | None = None
     for key in sorted(set(right) - set(left)):
         # R133: a finding the baseline could not have raised (its collector or its rule's inputs were missing there)
         # is newly assessed, not a regression. A baseline that recorded no coverage at all assessed nothing, as a later
@@ -1008,10 +1037,8 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
         if rule_only_in(str(right[key].get("rule_id") or ""), right_manifest, left_manifest):
             gap: str | None = "rule_not_in_baseline"
         else:
-            if baseline_breach_gaps is None and left_sections is not None and is_breach_rule(str(right[key].get("rule_id") or "")):
-                baseline_breach_gaps = _breach_coverage_gaps(left_manifest, left_sections)
             gap = reassessment_gap(
-                right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]), unevaluated=baseline_breach_gaps,
+                right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]),
             ) or _section_gap(right[key], left_manifest)
             if gap in _GAPS_OF_THE_PASS_ONLY:
                 gap = None

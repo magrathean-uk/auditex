@@ -974,8 +974,13 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - Breach signal `m365.mail_forwarding_rule`: `partial` instead of `clear` when one of the rules it maps
   (`mailbox_forwarding.external_inbox_rule`, `mailbox_forwarding.hide_from_user`, `exchange.mailbox_forwarding_configured`,
   `exchange.transport_external_redirect`) could not be judged; `limits` names the rule and its reason.
-- `auditex compare` and `gate-drift`: new reason `section_gap:<reason>` for a finding on a refused read when the other run names
-  the same section as a gap. A breach finding is `newly_assessed`, not `new`, when the baseline could not judge its rule.
+- `auditex compare` and `gate-drift`: new reason `section_gap:<reason>` for a finding on a refused or cut read when the other run
+  names the same section as a gap.
+- `auditex compare` and `gate-drift` judge a finding on an inbox rule (`mailbox_forwarding.external_inbox_rule`,
+  `mailbox_forwarding.hide_from_user`, `breach.inbox_rule_*`) on the record of that rule in the other run. It is `resolved` when
+  the rule is gone or off, and `not_reassessed` when that rule could not be judged there. `auditex compare` calls it `new` when the
+  baseline does not hold the rule, and `newly_assessed` when the baseline could not judge it; `gate-drift` counts both as
+  new.
 - `blockers/blockers.json`, `diagnostics.json` and the collector findings of a Microsoft 365 run: a read that is made once per
   object, was refused with the same class for at least ten objects and succeeded for none is one row and one finding. The
   row's `item` is `<read>:*`, such as `messageRules:*`, its `endpoint` has `{id}` in place of the object, and its new field

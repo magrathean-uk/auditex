@@ -234,8 +234,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   of the breach sweep included. They passed.
 - The breach signal on forwarding and hiding inbox rules reads partial, not clear, when one of the checks it stands for could
   not be judged, for example because the recipients of a transport rule were not read.
-- `auditex compare` and `gate-drift` no longer call a refused read resolved while the other run was refused the same read, and no
-  longer call a breach finding new when the baseline could not judge its rule.
+- `auditex compare` and `gate-drift` no longer call a refused or cut read resolved while the later run has the same gap. A
+  finding on an inbox rule is compared on that rule alone: what is unknown in another mailbox no longer keeps it from being
+  resolved or, in `auditex compare`, from being new.
 - A user without an Exchange Online mailbox no longer raises a finding when the sweep is partial for another reason.
 - SharePoint and OneDrive findings and baselines use the settings the `sharepoint_admin` collector reads: OneDrive's
   own sharing level, the default link type, and how long Anyone links last and what they allow.

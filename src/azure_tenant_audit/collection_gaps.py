@@ -353,7 +353,7 @@ def list_truncations(coverage_rows: Iterable[Any], *, require_reason: bool = Fal
     return sorted(records, key=lambda item: (item["collector"], item["list"], item.get("endpoint", "")))
 
 
-def _section_name(name: str) -> str:
+def section_name(name: str) -> str:
     """The section a coverage row belongs to: a derived ``<section>Fanout`` row restates its section, and a read of one
     object (``mailFolders:<user>``) is part of the section it is named for."""
     name = name.partition(":")[0]
@@ -375,7 +375,7 @@ def section_gap_records(coverage_rows: Iterable[Any]) -> list[dict[str, Any]]:
         if row.get(SECTION_SCOPED) is not True or row.get("status") == "ok":
             continue
         collector = str(row.get("collector") or "")
-        section = _section_name(str(row.get("name") or ""))
+        section = section_name(str(row.get("name") or ""))
         if collector and section:
             groups.setdefault((collector, section), []).append(row)
     records: list[dict[str, Any]] = []

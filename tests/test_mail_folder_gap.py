@@ -23,11 +23,12 @@ OUT = {"forwardTo": [{"emailAddress": {"address": "x@outside.example"}}]}
 
 def _run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *rules: dict[str, Any], errors: dict[str, Any] | None = None,
-    objects: dict[str, Any] | None = None,
+    objects: dict[str, Any] | None = None, others: tuple[dict[str, Any], ...] = (),
 ) -> tuple[int, Path, dict[str, Any]]:
+    """``rules`` are those of the first mailbox, ``others`` those of the second."""
     users = [{"id": f"u{n}", "userPrincipalName": f"u{n}@contoso.example", "mail": f"u{n}@contoso.example", "userType": "Member"} for n in range(2)]
     lists = {"/users": users, "/domains": [{"id": "contoso.example", "isVerified": True}],
-             "/users/u0/mailFolders/inbox/messageRules": list(rules), "/users/u1/mailFolders/inbox/messageRules": []}
+             "/users/u0/mailFolders/inbox/messageRules": list(rules), "/users/u1/mailFolders/inbox/messageRules": list(others)}
     objects = {**{f"/users/u{n}/mailboxSettings": {"timeZone": "UTC"} for n in range(2)}, **(objects or {})}
     errors = {key: value for key, value in {"/users/u0/mailFolders": REFUSED, **(errors or {})}.items() if value}
     fake = FakeGraph(lists=lists, objects=objects, errors=errors)
@@ -205,3 +206,71 @@ def test_a_rule_whose_folder_becomes_known_is_newly_assessed_not_new(tmp_path: P
     assert not changes["new"]
     assert changes["newly_assessed"][next(key for key in changes["newly_assessed"] if key.endswith("forward_and_hide"))] == "rule_inputs:hide_state_unknown"
     assert any(row["rule_id"] == FORWARD_AND_HIDE for row in load(right, "findings/findings.json"))
+
+
+# ---- A comparison judges a finding on an inbox rule by that rule, not by what is unknown elsewhere in the tenant --------
+
+ATTACK = _rule(".", delete=True, **OUT)
+
+
+def test_a_new_rule_is_new_whatever_another_mailbox_leaves_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, left, _ = _run(tmp_path / "a", monkeypatch, _rule(**MOVE, **OUT))
+    _, right, _ = _run(tmp_path / "b", monkeypatch, _rule(**MOVE, **OUT), others=(ATTACK,))
+    changes = _compare(left, right)
+    assert {key.rpartition(":")[2] for key in changes["new"]} == {"external_forward", "hide_from_user", "forward_and_hide", "obscure_name"}
+    assert not changes["newly_assessed"]
+
+
+def test_a_rule_that_is_gone_is_resolved_whatever_another_mailbox_leaves_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, left, _ = _run(tmp_path / "a", monkeypatch, _rule(**MOVE, **OUT), others=(ATTACK,))
+    for name, rules in (("deleted", ()), ("switched off", ({**ATTACK, "isEnabled": False},))):
+        _, right, _ = _run(tmp_path / name, monkeypatch, _rule(**MOVE, **OUT), others=rules)
+        changes = _compare(left, right)
+        assert {key.rpartition(":")[2] for key in changes["resolved"]} == {"external_forward", "hide_from_user", "forward_and_hide", "obscure_name"}
+        assert not changes["not_reassessed"], name
+
+
+def test_a_rule_that_cannot_be_judged_any_more_is_not_resolved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, left, _ = _run(tmp_path / "a", monkeypatch, others=(ATTACK,))
+    _, right, _ = _run(tmp_path / "b", monkeypatch, others=({**ATTACK, "isEnabled": None},))
+    changes = _compare(left, right)
+    assert not changes["resolved"]
+    assert {key.rpartition(":")[2]: reason for key, reason in changes["not_reassessed"].items()} == dict.fromkeys(
+        ("external_forward", "hide_from_user"), "rule_inputs:inbox_rule_state_not_read:1") | dict.fromkeys(
+        ("forward_and_hide", "obscure_name"), "rule_inputs:inbox_rule_state_not_read")
+
+
+def test_a_breach_finding_is_new_although_the_baseline_looked_back_a_shorter_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tenant without Entra P1 keeps its audit log for seven days. That stops no finding from being raised."""
+    from datetime import UTC, datetime, timedelta
+
+    def run(name: str, *secrets: dict[str, Any]) -> Path:
+        app = {"id": "11111111-1111-1111-1111-111111111111", "appId": "22222222-2222-2222-2222-222222222222", "displayName": "Payroll",
+               "signInAudience": "AzureADMyOrg", "passwordCredentials": list(secrets), "keyCredentials": [], "createdDateTime": "2024-01-01T00:00:00Z"}
+        plan = {"skuPartNumber": "O365_BUSINESS_ESSENTIALS", "capabilityStatus": "Enabled",
+                "servicePlans": [{"servicePlanName": "EXCHANGE_S_STANDARD", "provisioningStatus": "Success"}]}
+        fake = FakeGraph(lists={
+            "/applications": [app], "/servicePrincipals": [], "/subscribedSkus": [plan], "/users": [],
+            f"/applications/{app['id']}/owners": [{"id": "44444444-4444-4444-4444-444444444444"}],
+            f"/applications/{app['id']}/federatedIdentityCredentials": []})
+        return run_collectors(monkeypatch, tmp_path / name, fake, "app_credentials,security")[1]
+
+    now = datetime.now(UTC)
+    changes = _compare(run("a"), run("b", {
+        "keyId": "33333333-3333-3333-3333-333333333333", "displayName": "x",
+        "startDateTime": (now - timedelta(minutes=5)).isoformat(), "endDateTime": (now + timedelta(days=90)).isoformat()}))
+    assert [key for key in changes["new"] if key.startswith("breach:app_credential_added")]
+
+
+def test_a_read_that_is_still_cut_is_not_resolved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The finding names the row of the cut (``<section>Fanout``), the manifest its section."""
+    def run(name: str, errors: dict[str, Any]) -> Path:
+        path = "/deviceManagement/deviceConfigurations"
+        profiles = [{"id": f"c{n}", "displayName": f"C{n}", "@odata.type": "#microsoft.graph.windows10GeneralConfiguration"} for n in range(12)]
+        target = {"target": {"@odata.type": "#microsoft.graph.allDevicesAssignmentTarget"}}
+        fake = FakeGraph(lists={path: profiles, **{f"{path}/c{n}/assignments": [{"id": f"a{n}", **target}] for n in range(12)}}, errors=errors)
+        return run_collectors(monkeypatch, tmp_path / name, fake, "intune_depth")[1]
+
+    changes = _compare(run("a", {"beta:/deviceManagement/deviceManagementScripts": (500, "Service unavailable")}), run("b", {}))
+    assert changes["not_reassessed"]["intune_depth:deviceConfigurationAssignmentsFanout"] == "section_gap:fanout_limit"
+    assert "intune_depth:deviceManagementScripts" in changes["resolved"]
