@@ -396,9 +396,9 @@
     var g = clear(document.getElementById('ax-guarantees'));
     var declared = dh.observed ? '' : ' (declared)', basis = dh.observed ? '' : ' (declared, not observed)';
     var item = function (ic, tone, text, full) { return h('li', { 'class': tone ? 'pc-' + tone : null, title: full || null }, icon(ic, 14, { sw: 2 }), h('span', { text: text })); };
-    // Nothing was written, but a refused call or an unreadable audit log means that the run is not called read-only.
+    // Nothing was written, but a run that is not recorded as read-only is not called so; its tooltip gives the recorded reason.
     var ws = writeState(r), doubt = ws === 'none' && dh.read_only === false;
-    g.appendChild(ws === 'wrote' ? item('x', 'bad', 'Wrote to the tenant') : doubt ? item('circle-help', 'warn', 'Read-only not confirmed', 'No write was recorded, but a call was refused or the audit log could not be read')
+    g.appendChild(ws === 'wrote' ? item('x', 'bad', 'Wrote to the tenant') : doubt ? item('circle-help', 'warn', 'Read-only not confirmed', 'No write was recorded, but ' + (dh.refused_calls ? 'a call was refused' : dh.log_incomplete ? 'the audit log could not be read in full' : 'the run does not state that it was read-only') + '.')
       : ws === 'none' ? item('lock', 'ok', 'No writes' + declared, 'Wrote nothing to the tenant' + basis) : item('circle-help', 'muted', 'Write activity not recorded'));
     g.appendChild(content === false ? item('eye-off', 'ok', 'No content read' + declared, 'Read no mail bodies or file contents' + basis) : content ? item('x', 'bad', 'Read mail bodies or file contents') : item('circle-help', 'muted', 'Content reads not recorded'));
     var full = m.findings.length > 0 && m.supported === m.findings.length;
@@ -1394,7 +1394,8 @@
     layoutPass(document, {
       read: function () { return { w: ROOT.getBoundingClientRect().width, mw: MAIN.getBoundingClientRect().width }; },
       write: function (m) {
-        var narrow = m.w > 0 && m.w < 760;
+        // The width of the window says nothing about the paper, which has its own rules.
+        var narrow = !S.printing && m.w > 0 && m.w < 760;
         if (narrow !== S.narrow) { S.narrow = narrow; ROOT.classList.toggle('ax-narrow', narrow); if (S.view === 'findings' && !S.printing && findingsLayout) findingsLayout(); }
         ROOT.classList.toggle('ax-compact', m.mw > 0 && m.mw < 600);
       }

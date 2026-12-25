@@ -285,13 +285,22 @@ def test_a_narrow_screen_and_paper_open_a_finding_under_its_row(single: dict[str
         const rec = { wide: at() };
         width = 500; a.fireResize(); rec.narrow = at();
         width = 1200; a.fireResize(); rec.again = at();
-        a.click(a.get('ax-print')); rec.paper = root.querySelectorAll('.ax-card-panel').length; rec.pane = pane().hidden;
+        width = 500; a.fireResize();
+        const narrow = () => a.get('ax-root').classList.contains('ax-narrow');
+        rec.before = narrow();
+        a.win.listeners.beforeprint.forEach((f) => f());
+        rec.paper = root.querySelectorAll('.ax-card-panel').length; rec.pane = pane().hidden; rec.narrowPaper = narrow();
+        a.win.listeners.afterprint.forEach((f) => f());
+        rec.after = [narrow()].concat(at());
         return rec;
     """)
 
     detailed = sum(1 for row in _inflate(single, 30)["runs"][0]["findings"] if row["severity"] in ("critical", "high"))
     assert out["wide"] == [True, 0] and out["narrow"] == [False, 1] and out["again"] == [True, 0]
     assert out["paper"] == detailed and out["pane"] is True
+    # The width of the window says nothing about the paper: the narrow rules would hide the reference of every finding.
+    assert (out["before"], out["narrowPaper"]) == (True, False)
+    assert out["after"] == [True, False, 1], "the screen comes back as it was"
 
 
 @needs_node
@@ -963,3 +972,22 @@ def test_the_two_scores_say_which_way_they_run(single: dict[str, Any], tmp_path:
     # 97 of 100 is a very bad risk score, and would be a very good Secure Score.
     assert "Risk Critical , higher is worse" in out["both"] and "Secure Score, higher is better" in out["both"]
     assert "Secure Score" not in out["without"] and "higher is worse" in out["without"], "a score that was not read is left out, not shown as zero"
+
+
+@needs_node
+@pytest.mark.parametrize(("recorded", "reason"), [
+    ({"refused_calls": 2}, "a call was refused"),
+    ({"log_incomplete": True}, "the audit log could not be read in full"),
+    ({}, "the run does not state that it was read-only"),
+])
+def test_an_unconfirmed_read_only_run_gives_the_recorded_reason(
+    single: dict[str, Any], tmp_path: Path, recorded: dict[str, Any], reason: str,
+) -> None:
+    bundle = copy.deepcopy(single)
+    bundle["runs"][0]["data_handling"].update({"read_only": False, "write_actions": False, "refused_calls": 0, "log_incomplete": False, **recorded})
+    title = _run_js(tmp_path, bundle, """
+        const a = boot({ bundle, script, view: 'overview' });
+        return a.get('ax-guarantees').children[0].attributes.title;
+    """)
+
+    assert title == f"No write was recorded, but {reason}."
