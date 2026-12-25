@@ -270,7 +270,8 @@ def test_the_demo_judges_its_devices_as_of_the_snapshot_date_not_today(tmp_path:
     # Eight of the ten demo devices synced within 14 days of the snapshot; only the April one is stale.
     assert by_rule["intune.device_stale_sync"] == {"HFL-LT-019"}
     assert by_rule["intune.device_encryption_off"] == {"HFL-LT-007", "HFL-LT-011", "HFL-IPH-022"}
-    assert by_rule["intune.device_os_end_of_life"] == {"HFL-LT-007"}, "Windows 10 22H2 only; the 23H2 devices depend on the edition until November"
+    # Windows 10 22H2 and the iPhone on iOS 17, which Apple patches for iPads only; the 23H2 devices depend on the edition until November.
+    assert by_rule["intune.device_os_end_of_life"] == {"HFL-LT-007", "HFL-IPH-022"}
     assert DEMO_AS_OF == datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
 
     # A caller can pin another day; the same fixture is judged as of that day.

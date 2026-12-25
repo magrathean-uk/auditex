@@ -276,7 +276,7 @@ def test_message_trace_uses_the_current_cmdlet_and_its_own_row_limit(monkeypatch
     monkeypatch.setattr(probe, "_subprocess_probe", lambda command: (asked.append(command[-1]), (0, "{}", ""))[1])
     rows = {row["name"]: row for row in probe._probe_toolchain_statuses(include_response=True)}
     # The cmdlet exists only inside a connected session, so the check without one looked for something that is never there.
-    assert [text for text in asked if "Get-Command Connect-ExchangeOnline " in text] and not [text for text in asked if "MessageTrace" in text]
+    assert [text for text in asked if "Get-Command -Verb Connect -Noun ExchangeOnline " in text] and not [text for text in asked if "MessageTrace" in text]
     row = rows["response_message_trace_cmdlet"]
     assert row["status"] == "supported" and "was not checked" in row["message"]
 

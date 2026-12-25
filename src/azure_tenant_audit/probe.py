@@ -375,7 +375,7 @@ def _probe_toolchain_statuses(
                 "-NoLogo",
                 "-NoProfile",
                 "-Command",
-                "Import-Module ExchangeOnlineManagement; if (Get-Command Connect-ExchangeOnline -ErrorAction SilentlyContinue) { '{\"available\":true}' } else { exit 3 }",
+                "Import-Module ExchangeOnlineManagement; if (Get-Command -Verb Connect -Noun ExchangeOnline -ErrorAction SilentlyContinue) { '{\"available\":true}' } else { exit 3 }",
             ]
             code, stdout, stderr = _subprocess_probe(response_command)
             results.append(
@@ -385,7 +385,7 @@ def _probe_toolchain_statuses(
                     status="supported" if code == 0 else "blocked",
                     message="The module can open an Exchange Online session. The message trace cmdlet loads with a connection and was not checked."
                     if code == 0
-                    else "Connect-ExchangeOnline is not available through the local PowerShell module path.",
+                    else "The command that opens an Exchange Online session is not available through the local PowerShell module path.",
                     command=" ".join([Path(pwsh_exe).name, *response_command[1:]]),
                     error_class=None if code == 0 else "command_timeout" if code is None else "command_not_available",
                     error=None if code == 0 else _module_lookup_error((stderr or stdout).strip()) or f"return_code:{code}",
