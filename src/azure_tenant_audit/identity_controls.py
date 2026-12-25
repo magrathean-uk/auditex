@@ -1935,20 +1935,21 @@ def evaluate_user_consent(*, authorization_policy: Evidence, permission_grant_po
             custom.append({"id": item, "display_name": definitions.get(policy_id)})
     if unrestricted:
         verdict, mode = "unrestricted", "unrestricted"
-    elif custom or built_in or unrecognised:
-        verdict, mode = "unknown", "custom" if custom else "built_in" if built_in else "unknown"
-        if unrecognised:
-            # What such an assignment lets users do is not known, so it never reads as no consent.
-            reasons.append("permission_grant_policy_not_recognised")
-        if custom:
-            reasons.append("custom_permission_grant_policy_not_evaluated")
-        if built_in:
-            reasons.append("built_in_permission_grant_policy_not_evaluated")
     elif limited:
-        # Users can still consent: CIS 5.1.5.1 asks for no user consent, so this is not ``restricted``.
+        # Users can still consent: CIS 5.1.5.1 asks for no user consent, so this is not ``restricted``. That holds
+        # whatever a further assignment allows; the reasons below say that one was not evaluated.
         verdict, mode = "limited", sorted(set(limited.values()))[0]
+    elif custom or built_in or unrecognised:
+        # What such an assignment lets users do is not known, so it never reads as no consent.
+        verdict, mode = "unknown", "custom" if custom else "built_in" if built_in else "unknown"
     else:
         verdict, mode = "restricted", "none"
+    if verdict != "unrestricted":
+        reasons.extend(reason for found, reason in (
+            (unrecognised, "permission_grant_policy_not_recognised"),
+            (custom, "custom_permission_grant_policy_not_evaluated"),
+            (built_in, "built_in_permission_grant_policy_not_evaluated"),
+        ) if found)
     record.update(
         {
             "verdict": verdict,

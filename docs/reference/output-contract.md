@@ -450,7 +450,9 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   `returned_value.reasons` after the existing `<field>_unknown` entries.
 - `normalized/identity_control_verdicts.json`, `user_consent`: prefixes and policy ids are compared without regard to letter
   case. New `unrecognised_policies` (only when there are any) with the reason `permission_grant_policy_not_recognised`; the
-  verdict is then `unknown` and `consent_mode` can be `unknown`. The assigned values stay as Graph returned them.
+  verdict is then `unknown` and `consent_mode` can be `unknown`. The assigned values stay as Graph returned them. A
+  limited policy beside one that is not evaluated reads `limited`, not `unknown`, and keeps the `reasons`; the
+  `returned_value` of `consent_policy.user_consent_limited` then carries them too.
 - `identity.*_mfa_not_registered` are also raised for an account whose registered methods the policy does not allow
   (`is_mfa_registered` true, `is_mfa_capable` false), with their own title, description and remediation. The
   `returned_value` of `identity.privileged_mfa_not_registered` gains `is_mfa_capable`. The ids are unchanged.

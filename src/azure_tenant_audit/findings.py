@@ -633,7 +633,9 @@ def _first_long_validity_secret(credentials: list[Any]) -> dict[str, Any] | None
             return {**credential, "validity_days": None, "open_ended": True}
         if start is None:
             start = _utc_now()  # what is left of its life is the least it can be valid for
-        if (end if end.tzinfo else end.replace(tzinfo=UTC)) <= _utc_now():
+        # A time without an offset is UTC: an offline bundle can hold one beside a time that has one.
+        start, end = (moment if moment.tzinfo else moment.replace(tzinfo=UTC) for moment in (start, end))
+        if end <= _utc_now():
             # An expired secret cannot be used; secret_expired reports it.
             continue
         validity_days = int((end - start).total_seconds() // 86400)
@@ -2221,6 +2223,8 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                         "verdict": "limited",
                         "consent_mode": consent.get("consent_mode"),
                         "limited_policies": consent.get("limited_policies") or [],
+                        # Another assignment that was not evaluated can allow more than the limited one.
+                        **({"reasons": consent["reasons"]} if consent.get("reasons") else {}),
                     },
                     "evidence_refs": [
                         *_verdict_ref("user_consent", "consent_policy"),

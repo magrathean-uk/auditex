@@ -51,6 +51,10 @@ SELF = "managePermissionGrantsForSelf."
     ([SELF + "microsoft-user-default-low"], "fail", "consent_policy.user_consent_limited"),
     ([SELF + "contoso-consent"], "not_assessed", "consent_policy.user_consent_unverified"),
     (["contoso-consent"], "not_assessed", "consent_policy.user_consent_unverified"),
+    # A known grant already shows that users can consent, whatever the other assignment allows.
+    ([SELF + "microsoft-user-default-low", "contoso-consent"], "fail", "consent_policy.user_consent_limited"),
+    ([SELF + "microsoft-user-default-low", SELF + "contoso-consent"], "fail", "consent_policy.user_consent_limited"),
+    ([SELF + "microsoft-user-default-low", SELF + "microsoft-user-default-future"], "fail", "consent_policy.user_consent_limited"),
     (["managePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-team"], "pass", None),
     ([], "pass", None),
 ])
@@ -190,11 +194,14 @@ def test_global_administrators_without_a_group_are_counted(tmp_path: Path, monke
 # ---- An app secret without a start date --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("end", "raised"), [("2099-12-31T00:00:00Z", True), ("2020-01-01T00:00:00Z", False)])
-def test_a_secret_without_a_start_date_is_measured_from_now(end: str, raised: bool) -> None:
+@pytest.mark.parametrize("start", [None, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00"])
+@pytest.mark.parametrize(("end", "raised"), [
+    ("2099-12-31T00:00:00Z", True), ("2099-12-31T00:00:00", True), ("2020-01-01T00:00:00Z", False), ("2020-01-01T00:00:00", False),
+])
+def test_a_secret_without_a_start_date_is_measured_from_now(start: str | None, end: str, raised: bool) -> None:
     from azure_tenant_audit.findings import _first_long_validity_secret
 
-    found = _first_long_validity_secret([{"key_id": "k1", "start_date_time": None, "end_date_time": end}])
+    found = _first_long_validity_secret([{"key_id": "k1", "start_date_time": start, "end_date_time": end}])
     assert (found is not None) is raised
     if found:
-        assert found["validity_days"] > 730 and found["start_date_time"] is None
+        assert found["validity_days"] > 730 and found["start_date_time"] == start
