@@ -1,3 +1,4 @@
+# Modified by MAGRATHEAN UK LTD: removed one blank line among the imports and passed strict=False to a zip call.
 """MCP Server Evaluation Harness
 
 This script evaluates MCP servers by running test questions against them using Claude.

@@ -20,6 +20,7 @@ configs/assessment-sources.json,referenced repositories,source metadata only,rep
 src/azure_tenant_audit/attack_graph.py,cartography-cncf/cartography,not applicable to independent semantics changes,"observed relationships separated from conditional paths; own implementation and synthetic counterexamples",keep
 src/azure_tenant_audit/adapters/m365dsc.py,Microsoft365DSC/Microsoft365DSC,not applicable to independent compatibility checks,"local version preflight from published module metadata; no upstream runtime source copied",keep
 tenant-bootstrap/vendor/microsoft-skills/*,microsoft/skills,MIT,curated vendored subset retained with license notice,keep
+tenant-bootstrap/vendor/microsoft-skills/skills/mcp-builder/*,anthropics/skills (by way of microsoft/skills),Apache-2.0,copied by Microsoft in January 2026 and extended; two files modified here; licence text kept,keep
 pyproject.toml dependency requests,psf/requests,Apache-2.0,declared runtime dependency not vendored,keep
 pyproject.toml dependency msal,AzureAD/microsoft-authentication-library-for-python,MIT,declared runtime dependency not vendored,keep
 pyproject.toml dependency cryptography,pyca/cryptography,Apache-2.0 OR BSD-3-Clause,declared runtime dependency not vendored,keep

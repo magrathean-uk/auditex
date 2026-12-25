@@ -10,11 +10,21 @@ component that remains in or is declared by this repository.
 
 - Location: `tenant-bootstrap/vendor/microsoft-skills/`
 - Upstream: `microsoft/skills`
-- License: MIT
-- Status: curated vendored subset retained
+- License: MIT, and Apache License 2.0 for the part that comes from Anthropic (see "Anthropic mcp-builder" below)
+- Status: curated vendored subset retained, in the public repository but not in the wheel or the source package
 - Notice: the upstream MIT license is copied at `tenant-bootstrap/vendor/microsoft-skills/LICENSE`.
-- Retained scope: 11 selected `SKILL.md` files plus required reference files, catalog, and manifest. The full upstream repository is not included in this package.
-- Modifications: MAGRATHEAN UK LTD modified one retained file. `tenant-bootstrap/vendor/microsoft-skills/skills/mcp-builder/scripts/requirements.txt` raises the declared minimum versions to `anthropic>=1.8.0,<2` and `mcp>=1.30.0,<2` (upstream: `anthropic>=0.39.0`, `mcp>=1.1.0`) and carries a comment marking the change. Every other retained skill file matches upstream commit `33b598366fd91350f032be9b385389ff14876dcc`.
+- Retained scope: 11 selected `SKILL.md` files plus required reference files, catalog, and manifest. The full upstream repository is not included.
+- Modifications: MAGRATHEAN UK LTD modified two retained files, and each carries a comment marking the change. `tenant-bootstrap/vendor/microsoft-skills/skills/mcp-builder/scripts/requirements.txt` raises the declared minimum versions to `anthropic>=1.8.0,<2` and `mcp>=1.30.0,<2` (upstream: `anthropic>=0.39.0`, `mcp>=1.1.0`). `tenant-bootstrap/vendor/microsoft-skills/skills/mcp-builder/scripts/evaluation.py` has one blank line less among its imports and passes `strict=False` to a `zip` call. Every other retained upstream file matches commit `33b598366fd91350f032be9b385389ff14876dcc`, which keeps the skills under `.github/` and `LICENSE` at its root.
+
+### Anthropic mcp-builder
+
+- Location: `tenant-bootstrap/vendor/microsoft-skills/skills/mcp-builder/`
+- Origin: the skill `mcp-builder` of `anthropics/skills`, commit `ef740771`; copied into `microsoft/skills` in January 2026 and extended there
+- License: Apache License 2.0, Anthropic, PBC
+- Notice: the licence text that the folder had when Microsoft took it over is copied at `tenant-bootstrap/vendor/microsoft-skills/skills/mcp-builder/LICENSE.txt`. The upstream copy at the vendored commit no longer has it.
+- Taken over unchanged by Microsoft: `evaluation.md`, `connections.py`, `evaluation.py`, `example_evaluation.xml`, `requirements.txt`. The changes of MAGRATHEAN UK LTD to two of them are listed above.
+- Extended by Microsoft: `SKILL.md`, `mcp_best_practices.md`, `node_mcp_server.md`, `python_mcp_server.md`.
+- Not from Anthropic: `microsoft_mcp_patterns.md`, `acceptance-criteria.md`.
 
 ## Bundled run-explorer assets
 

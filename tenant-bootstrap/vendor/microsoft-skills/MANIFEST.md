@@ -11,7 +11,7 @@ Source:
 
 ## Layout retained in this product tree
 
-This source package keeps a curated subset only. It does not carry the full upstream repository.
+This repository keeps a curated subset only. It does not carry the full upstream repository.
 
 - `ALL-SKILLS-CATALOG.md`: generated catalog for the retained skills.
 - `skills/`: retained core Microsoft agent skills used by the tenant-auditor workflow.
@@ -46,9 +46,13 @@ Azure operations selected skills:
 
 The retained Microsoft material is MIT-licensed. The license text is copied in this directory and the component is listed in `NOTICE` and `docs/legal/third-party-notices.md`.
 
+`skills/mcp-builder` comes from `anthropics/skills` (Apache License 2.0, Anthropic, PBC). Upstream removed the licence file from its copy; it is kept here as `skills/mcp-builder/LICENSE.txt`.
+
 ## Local modifications
 
 - `skills/mcp-builder/scripts/requirements.txt`: MAGRATHEAN UK LTD raised the declared versions to `anthropic>=1.8.0,<2` and `mcp>=1.30.0,<2` (upstream: `anthropic>=0.39.0`, `mcp>=1.1.0`), and added a comment line marking the change.
+- `skills/mcp-builder/scripts/evaluation.py`: MAGRATHEAN UK LTD removed one blank line among the imports and passed `strict=False` to a `zip` call, which is what it does without it, and added a comment line marking the change.
+- `skills/mcp-builder/LICENSE.txt`: added; it is not in the upstream commit.
 
 Reapply or drop these changes after a refresh, and keep this list current.
 
@@ -65,6 +69,6 @@ git -C /tmp/microsoft-skills rev-parse HEAD
 After refresh:
 
 1. Copy only selected `SKILL.md` files and required reference files.
-2. Keep `LICENSE` beside the vendored subset.
+2. Keep `LICENSE` beside the vendored subset and `LICENSE.txt` in `skills/mcp-builder`.
 3. Regenerate `ALL-SKILLS-CATALOG.md` from retained files only.
 4. Update this manifest, `NOTICE` and `docs/legal/third-party-notices.md` if the source commit, retained set or local modifications change.
