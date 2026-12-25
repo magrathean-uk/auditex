@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..collection_gaps import sampling
+from ..collection_gaps import REASON_NO_MAILBOX, sampling
 from ..data_minimisation import (
     SECURITY_SENDER_SUPPRESSED,
     graph_security_sender_suppressed,
@@ -511,7 +511,7 @@ class MailboxForwardingCollector(Collector):
         return minimise_mailbox_settings(answer.body), row
 
 
-NO_MAILBOX = "no_mailbox"
+NO_MAILBOX = REASON_NO_MAILBOX
 # A folder read refused for the run's credential (the mail-folder permission is not granted): it is not retried per user.
 _FOLDER_REFUSAL_CLASSES = frozenset({"insufficient_permissions", "unauthenticated", "permission_stop"})
 _NO_MAILBOX_CODES = frozenset({"mailboxnotenabledforrestapi", "errornonexistentmailbox"})

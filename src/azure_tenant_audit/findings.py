@@ -4499,6 +4499,28 @@ def _normalized_findings(
             )
         )
 
+    for item in consent_policy_records:
+        if item.get("lifetime_cap") != "not_capped":
+            continue
+        findings.append(
+            _finalize_finding(
+                {
+                    "id": f"consent_policy:{item.get('id')}:app_password_lifetime_not_capped",
+                    "rule_id": "consent_policy.app_password_lifetime_not_capped",
+                    "severity": "medium",
+                    "category": "application",
+                    "title": "Application passwords can be created with a lifetime of more than 180 days",
+                    "status": "open",
+                    "collector": "consent_policy",
+                    "affected_objects": [item.get("id")],
+                    "evidence": item,
+                    "returned_value": item.get("lifetime_cap_reason"),
+                    "evidence_refs": _normalized_evidence_refs("consent_policy_objects", item, "consent_policy"),
+                    **_metadata_for("consent_policy.app_password_lifetime_not_capped"),
+                }
+            )
+        )
+
     for device in ((normalized_snapshot.get("devices") or {}).get("records") or []):
         compliance_state = str(device.get("compliance_state") or "").strip().lower()
         if compliance_state not in {"noncompliant", "error", "conflict"}:

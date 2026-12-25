@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from .collection_gaps import collector_gap_reason
+from .collection_gaps import REASON_NO_MAILBOX, collector_gap_reason
 from .profiles import get_profile
 
 LOG = logging.getLogger(__name__)
@@ -71,6 +71,43 @@ def reader_roles(roles: Any) -> list[str]:
     return kept
 
 
+# A read that is made once per object (``messageRules:<user>``) and refused for at least this many, with none read, is
+# refused by the grant and not by the objects.
+_REFUSED_OBJECTS = 10
+_REFUSAL_CLASSES = frozenset({"insufficient_permissions", "unauthenticated", "permission_stop"})
+
+
+def _one_issue_per_refused_read(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The coverage rows to raise a blocker for, with one row for a read that was refused for every object.
+
+    Once one object was read, each refusal stays: an app can be limited to some mailboxes, and then it matters which ones
+    were not read. The coverage itself keeps a row for each object either way.
+    """
+    kinds: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        kind, _, object_id = str(row.get("name") or "").partition(":")
+        if object_id and row.get("status") != "skipped":
+            kinds[kind].append(row)
+    merged: dict[int, dict[str, Any] | None] = {}
+    for kind, reads in kinds.items():
+        if any(row.get("status") != "failed" for row in reads):
+            continue
+        for error_class in _REFUSAL_CLASSES:
+            refused = [row for row in reads if row.get("error_class") == error_class]
+            if len(refused) < _REFUSED_OBJECTS:
+                continue
+            first = refused[0]
+            merged.update({id(row): None for row in refused})
+            merged[id(first)] = {
+                **first, "name": f"{kind}:*",
+                "endpoint": str(first.get("endpoint") or "").replace(str(first["name"]).partition(":")[2], "{id}"),
+                "error": f"Refused for {len(refused)} objects, and none was read. The first answer: {first.get('error')}",
+                "refused_read_count": len(refused),
+            }
+    kept = (merged.get(id(row), row) for row in rows)
+    return [row for row in kept if row is not None]
+
+
 def build_diagnostics(
     result_rows: list[dict[str, Any]],
     coverage_rows: list[dict[str, Any]],
@@ -126,9 +163,10 @@ def build_diagnostics(
             )
             continue
 
-        for item in issue_rows:
+        for item in _one_issue_per_refused_read(issue_rows):
             status = item.get("status")
-            if status == "ok" or (status == "skipped" and item.get("section_scoped")):
+            # A user without a mailbox has nothing that could be read.
+            if status == "ok" or (status == "skipped" and (item.get("section_scoped") or item.get("reason") == REASON_NO_MAILBOX)):
                 continue
             failure: dict[str, Any] = {
                 "collector": collector_name,
@@ -140,6 +178,8 @@ def build_diagnostics(
                 "top": item.get("top"),
                 "command_type": item.get("type"),
             }
+            if item.get("refused_read_count"):
+                failure["refused_read_count"] = item["refused_read_count"]
             if item.get("doh_endpoint"):
                 failure["doh_endpoint"] = item["doh_endpoint"]
             if item.get("type") == "command":

@@ -725,6 +725,20 @@
     ],
     "expected_value": "Admin consent request workflow enabled with named reviewers."
   },
+  "consent_policy.app_password_lifetime_not_capped": {
+    "risk_rating": "medium",
+    "description": "No app management policy holds every application and service principal to a password lifetime of 180 days or less. The returned value says why: ``policy_switched_off`` (the default policy is not enforced), ``restriction_missing`` (it holds no lifetime restriction for applications or for service principals) or ``restriction_not_met`` (the restriction is disabled, longer than 180 days, limited to newer apps, or a custom policy weakens it for some apps).",
+    "impact": "Anyone who can manage an application can give it a password that stays valid for years. A leaked one then works until somebody notices it.",
+    "remediation": "In Microsoft Entra, under Enterprise applications, Application policies, turn on the restriction of the maximum password lifetime for all applications and set it to 180 days. First list the applications that use longer passwords, because their next renewal will be refused. An application that must keep a longer lifetime needs a custom policy, which this check still reports: record it as an accepted risk with an expiry date, and remove the policy when it is no longer needed.",
+    "references": [
+      "Microsoft Entra application management policies",
+      "CIS Microsoft 365 Foundations v7.0.0 5.1.5.4"
+    ],
+    "control_ids": [
+      "AUDITEX-APP-PASSWORD-LIFETIME"
+    ],
+    "expected_value": "Password lifetime restricted to 180 days or less for every application and service principal."
+  },
   "consent_policy.user_consent_unrestricted": {
     "risk_rating": "high",
     "description": "The authorization policy assigns the legacy user consent policy, so any user can grant any app access to their data without administrator approval, provided the permissions do not require admin consent. Limited consent (the Microsoft-managed policy, or verified publishers and low-risk permissions) is reported by consent_policy.user_consent_limited.",

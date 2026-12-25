@@ -9,6 +9,7 @@ from typing import Any
 
 from . import break_glass, endpoint_posture, exchange_protection, external_sharing
 from . import privileged_roles as privileged_roles_artifact
+from .app_password_lifetime import app_lifetime_cap
 from .application_audit import application_audit_activity
 from .breach import (
     BREACH_AUDIT_VALUE_LIMIT,
@@ -2956,6 +2957,19 @@ def build_normalized_snapshot(
                     **(_authorization_policy_fields(item) if source_name == "authorizationPolicy" else {}),
                 )
             )
+    app_policies = collector_payloads.get("consent_policy", {})
+    for item in _policy_rows(app_policies, "defaultAppManagementPolicy"):
+        consent_policy_objects.append(
+            _record(
+                "consent_policy_object",
+                "consent_policy.defaultAppManagementPolicy",
+                str(item.get("id") or "defaultAppManagementPolicy"),
+                source_name="defaultAppManagementPolicy",
+                display_name=item.get("displayName"),
+                is_enabled=item.get("isEnabled"),
+                **app_lifetime_cap(app_policies),
+            )
+        )
     domain_hybrid_objects: list[dict[str, Any]] = []
     for item in _values(collector_payloads.get("domains_hybrid", {}), "domains"):
         object_id = str(item.get("id") or item.get("name"))

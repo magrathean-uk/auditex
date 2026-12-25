@@ -53,6 +53,9 @@ The cross-tenant access collector uses the existing `Policy.Read.All` permission
 metadata on the partner list. From each expanded policy it retains only the partner tenant ID, inbound permission and
 read status. The filtered Entra partner-add event retains a validated new partner UUID for correlation.
 [Microsoft Graph permissions and request fields](https://learn.microsoft.com/en-us/graph/api/crosstenantaccesspolicy-list-partners?view=graph-rest-1.0)
+With the `MailboxSettings.Read` permission, `mailbox_forwarding` reads the inbox rules and mailbox settings of every
+mailbox. The text of automatic replies comes with the settings; it is dropped before anything is stored and only its
+length is kept.
 With the optional `Mail.ReadBasic.All` permission, `mailbox_forwarding` reads mailbox folder metadata
 (folder IDs and display names) for users whose inbox rules move mail, never a message or header. The
 permission itself also allows basic message properties (subject, sender, recipients, dates), which

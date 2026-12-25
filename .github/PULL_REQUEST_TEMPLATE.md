@@ -14,4 +14,4 @@ For bundle, collector, report, schema, evidence-reference, or customer-pack chan
 - [ ] No credentials, local auth files, or tenant evidence are included.
 - [ ] Related command, permission, artifact, and operator documentation is current.
 - [ ] Third-party code and data retain their license and attribution.
-- [ ] Every commit is signed off (`git commit -s`).
+- [ ] Every commit carries a verified signature (`git commit -S`).

@@ -284,6 +284,7 @@ appliestotruncated
 applytop
 appmanagementpolicies
 appmanagementpolicyappliesto
+appmanagementpolicynotread
 appmissingreplyurl
 appowneredges
 appownerorganizationid
@@ -2382,6 +2383,8 @@ licensetiers
 licensing
 licensingreadattempted
 lifecycletableoutofdate
+lifetimecap
+lifetimecapreason
 limit
 limitationids
 limitations
@@ -3061,6 +3064,7 @@ passivesigninuri
 passphrase
 passwd
 password
+passwordadditionnotreadable
 passwordcredentials
 passwordexpiryset
 passwordsneverexpire
@@ -3464,6 +3468,7 @@ refusalreason
 refused
 refusedcalls
 refusedcount
+refusedreadcount
 refusedrecipientcount
 registrationcontext
 registrationreportincomplete

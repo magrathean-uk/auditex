@@ -91,7 +91,7 @@ auditex guided-run
 auditex guided-run --flow app-audit
 ```
 
-The guided flow audits as the reader app and creates nothing in the tenant. The tenant administrator sets the app up once; every permission and setting is in [Reader app permissions](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/reader-app-permissions.md).
+The guided flow audits as the reader app and creates nothing in the tenant. It reads the selection of the `global-reader` profile, not the five more collectors of the `full` preset; name them with `--collectors` to read all that the plan for `full` grants. The tenant administrator sets the app up once; every permission and setting is in [Reader app permissions](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/reader-app-permissions.md).
 
 Offline runs contact no tenant and need no credentials:
 
@@ -113,7 +113,7 @@ For an authorized live Microsoft 365 audit, use the reader app with its certific
 auditex run --tenant-name CONTOSO --tenant-id contoso.onmicrosoft.com \
   --client-id <app-id> --certificate-path ~/audit-keys/auditex-reader.pem \
   --certificate-thumbprint <sha1-thumbprint> \
-  --auditor-profile global-reader --out outputs/live
+  --auditor-profile global-reader --collector-preset full --out outputs/live
 ```
 
 Use `auditex probe live` after permission changes to identify capability blockers before a full run, and follow the generated setup guide.

@@ -182,15 +182,18 @@ def test_reader_guide_lists_exactly_what_the_check_run_needs() -> None:
     text = READER_GUIDE.read_text(encoding="utf-8")
     assert _reader_findings(text) == []
     rows = reader_grant(text)
-    assert len(rows) == 29
+    assert len(rows) == 30
     collectors = reader_check_collectors(text)
     assert set(PROFILES["global-reader"].default_collectors) <= set(collectors)
     assert {"power_bi", "power_platform", "sharepoint_admin"} <= set(collectors)
     # The guide's Graph list is the permission config's recommendation without the opt-in collectors' scopes.
     graph = {perm for api, perm, _, _ in rows if api == "Microsoft Graph"}
     recommendation = set(_load("collector-permissions.json")["global_app_recommendation"])
-    assert recommendation - graph == {"MailboxSettings.Read"}
-    assert graph <= recommendation
+    assert graph == recommendation
+    # The setup guide sends the administrator of a ``full`` run here, so the page has to cover that run.
+    full = _load("collector-presets.json")["presets"]["full"]["include"]
+    assert set(full) <= set(collectors)
+    assert _needs(full) == recommendation
 
 
 def test_reader_guide_optional_collectors_are_outside_the_grant() -> None:
@@ -225,7 +228,7 @@ def test_reader_guide_check_rejects_extra_missing_delegated_and_wrong_api_rows()
                                   "| Microsoft Graph | `Exchange.ManageAsApp`", 1),
         "dropped exchange": text.replace("| Microsoft Exchange Online Protection | `Exchange.ManageAsApp`",
                                          "| Microsoft Exchange Online Protection | Exchange.ManageAsApp", 1),
-        "opt-in collector in the run": text.replace("--collectors identity,", "--collectors mailbox_forwarding,identity,", 1),
+        "opt-in collector in the run": text.replace("--collectors identity,", "--collectors identity_protection,identity,", 1),
     }
     for name, changed in cases.items():
         assert changed != text, name
@@ -284,3 +287,19 @@ def test_a_collector_asks_for_exactly_the_permissions_its_reads_need(name: str) 
     assert needed == set(REGISTRY[name].required_permissions)
     assert needed == set(_load("collector-definitions.json")["collectors"][name]["required_permissions"])
     assert needed == set(_load("collector-permissions.json")["collector_permissions"][name]["graph_scopes"])
+
+
+def test_a_page_that_plans_the_full_preset_also_runs_it() -> None:
+    """The plan names the permissions to grant. A run without the preset would leave some of them unused."""
+    pages = [*sorted((ROOT / "docs").rglob("*.md")), ROOT / "agent" / "agent-prompt.md", ROOT / "README.md"]
+    checked = set()
+    for page in pages:
+        text = page.read_text(encoding="utf-8").replace("\\\n", " ")
+        commands = [line.strip() for line in text.splitlines() if line.strip().startswith("auditex ")]
+        if not any(line.startswith("auditex setup-guide") and "--collector-preset full" in line for line in commands):
+            continue
+        for line in commands:
+            if line.startswith("auditex run ") and "--auditor-profile global-reader" in line and "--collectors" not in line:
+                assert "--collector-preset full" in line, f"{page.name}: {line[:120]}"
+                checked.add(page.name)
+    assert {"product-manual.md", "admin-permission-guide.md", "agent-prompt.md"} <= checked

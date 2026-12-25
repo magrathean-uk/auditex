@@ -456,6 +456,13 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - `identity.*_mfa_not_registered` are also raised for an account whose registered methods the policy does not allow
   (`is_mfa_registered` true, `is_mfa_capable` false), with their own title, description and remediation. The
   `returned_value` of `identity.privileged_mfa_not_registered` gains `is_mfa_capable`. The ids are unchanged.
+- New rule `consent_policy.app_password_lifetime_not_capped`, mapped to `cis_m365_v7` `5.1.5.4`. The `returned_value` is
+  `policy_switched_off`, `restriction_missing` or `restriction_not_met`. Findings of
+  `app_credentials.secret_long_validity` no longer carry `cis_m365_v7` in `framework_mappings`, because an old secret does not
+  show whether the tenant caps new ones.
+- `normalized/consent_policy_objects.json`: new record with `source_name` `defaultAppManagementPolicy`, `lifetime_cap`
+  (`capped`, `not_capped` or `unknown`) and `lifetime_cap_reason`. New reasons `app_management_policy_not_read` and
+  `app_password_lifetime_unknown:<reason>`.
 - New reason `admin_consent_setting_not_read`. `identity.global_admin_sprawl` can read `not_assessed` with
   `admin_set_unknown:group_eligible_members_not_collected` where it was `pass`.
 - `normalized/exchange_policy_objects.json`, transportRules records: new `add_to_recipients` and
@@ -961,6 +968,11 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   so such a run is partial; before, `--top` had no effect on this collector.
 - Coverage rows of reads that were not sent because of an announced wait are `failed` with the existing error class
   `graph_http_429` and an error that begins with `Not sent:`.
+- `blockers/blockers.json`, `diagnostics.json` and the collector findings of a Microsoft 365 run: a read that is made once per
+  object, was refused with the same class for at least ten objects and succeeded for none is one row and one finding. The
+  row's `item` is `<read>:*`, such as `messageRules:*`, its `endpoint` has `{id}` in place of the object, and its new field
+  `refused_read_count` holds the number. The finding cites that row and states the number in `error`. `coverage.json` keeps
+  a row for each object. A user without a mailbox (`reason` `no_mailbox`) raises no blocker.
 - Coverage rows of `mailbox_forwarding`: an answer that holds only an error object now has `incomplete_evidence`
   instead of `malformed_response`; an answer without a rule list keeps `malformed_response`. Unreadable mailbox
   settings are `failed` instead of `ok`. `duration_ms` is the time of the shared batch.
@@ -2124,6 +2136,7 @@ A rule reads `not_assessed` with a reason, never `pass`, when an input it judges
 - `cross_tenant_access_scoped`, `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded`, `cross_tenant_default_policy_not_read` (`cross_tenant_access.default_b2b_*`), and `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded` and `partner_mfa_trust_not_read` (`cross_tenant_access.partner_inbound_no_mfa`): the setting names some users or applications only, was not returned, or comes from a bundle that did not record what it applies to. In `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json` a `b2b_*_access` value is `allowed` or `blocked` for everyone and every application, `scoped` for some of them, or `unknown`; `b2b_*_access_scope` keeps the access type and the targets of `users_and_groups` and `applications`.
 - `guest_invite_setting_not_read` (`external_identity.broad_guest_invite_policy`): `allowInvitesFrom` is missing or not a known value.
 - `admin_consent_setting_not_read` (`consent_policy.admin_consent_workflow_disabled`): `isEnabled` of the admin consent request policy is missing or not a boolean.
+- `app_management_policy_not_read`, `app_password_lifetime_unknown:<reason>` (`consent_policy.app_password_lifetime_not_capped`): the default or a custom app management policy, or the applications a custom one applies to, was not read in full, or it cannot be said whether a cap applies. `<reason>` is `limit_of_181_days`, `password_addition_not_readable` (no lifetime is set, and whether new passwords are blocked could not be read), or the cell of `MS.AAD.5.6v1` that `auditex assess` gives for the same policies, such as `moot_addition_blocked` when no new password can be added at all.
 - `secure_score_not_returned` (`secure_score.low_overall`): Microsoft returned no score with a maximum.
 - `role_schedules_not_read_in_full`, `role_assignment_schedules_not_returned`, `role_assignment_schedule_incomplete`, `role_assignment_end_date_not_read`, `role_group_members_not_known` (`identity_governance.standing_privilege_only`): a schedule list was not read in full, the list of active role assignments is empty, or a privileged role has an assignment without a readable end date or a group with no standing member.
 - `remoteDomains_not_read_in_full`, `remote_domains_not_returned`, `remote_domain_auto_forward_not_returned` (`exchange.remote_domain_auto_forward_enabled`), and `transportRules_not_read_in_full`, `transport_rule_recipients_not_returned`, `transport_rule_recipient_without_address`, `transport_rule_state_not_recognised`, `acceptedDomains_not_read_in_full`, `accepted_domain_names_not_returned` (`exchange.transport_external_redirect`): a value the rule judges was not returned. A bundle recorded before `AddToRecipients` was read has `transport_rule_recipients_not_returned`.
@@ -2512,7 +2525,7 @@ any read or validation failure, including exceeding 5,000 pages; ordinary lists 
 no default page-count ceiling. The strict validator reads one additional page to
 detect that ceiling, without publishing its rows.
 
-The optional `directory_relationships` collector emits
+The `directory_relationships` collector emits
 `directory_relationship_objects` and `directory_relationship_coverage`.
 Relationships have stable parent/relation/object keys; failed owner/member
 reads retain an unknown count rather than claiming zero. Graph evidence points

@@ -24,7 +24,7 @@ Who does what:
 ## The whole grant at a glance
 
 1. One app registration, single tenant, no redirect URI, no client secret, no delegated permission.
-2. 29 application permissions with admin consent: 26 on Microsoft Graph, `Exchange.ManageAsApp` on Office 365
+2. 30 application permissions with admin consent: 27 on Microsoft Graph, `Exchange.ManageAsApp` on Office 365
    Exchange Online, `Exchange.ManageAsApp` on Microsoft Exchange Online Protection and `Sites.FullControl.All`
    on SharePoint.
 3. The **Global Reader** directory role on the app, and no other role.
@@ -58,7 +58,7 @@ permissions** (never **Delegated permissions**), tick the permission and select 
 - **Office 365 Exchange Online** and **Microsoft Exchange Online Protection** are on the **APIs my organization
   uses** tab: search for the name. Exchange.ManageAsApp is under the **Exchange** group.
 
-When all 29 are listed, select **Grant admin consent for** your organisation and confirm. Every row must then
+When all 30 are listed, select **Grant admin consent for** your organisation and confirm. Every row must then
 show **Type: Application** and **Status: Granted for** your organisation.
 
 Every permission below is of type **Application** and needs **admin consent** (Microsoft requires admin consent
@@ -76,9 +76,10 @@ the CISA SCuBA baseline policies that depend on it.
 | Microsoft Graph | `DeviceManagementConfiguration.Read.All` | Application | Yes | Reads Intune compliance and configuration policies, update rings and their assignments. | intune, intune_depth | none |
 | Microsoft Graph | `DeviceManagementManagedDevices.Read.All` | Application | Yes | Reads managed device posture and Defender antivirus state. | intune | none |
 | Microsoft Graph | `DeviceManagementScripts.Read.All` | Application | Yes | Reads Intune script names and settings (never the script body). | intune_depth | none |
-| Microsoft Graph | `Directory.Read.All` | Application | Yes | Reads users, groups, roles, domains, organisation, licences and directory settings. | identity, app_consent, conditional_access, consent_policy, domains_hybrid, licensing, identity_governance, dns_posture, app_credentials, directory_relationships, exchange_policy (the tenant's initial domain, without which no Exchange session opens), power_platform (the tenant's own ID) | MS.AAD 5.3, 6.1, 7.1-7.3; licence checks |
+| Microsoft Graph | `Directory.Read.All` | Application | Yes | Reads users, groups, roles, domains, organisation, licences and directory settings. | identity, app_consent, conditional_access, consent_policy, domains_hybrid, licensing, identity_governance, dns_posture, app_credentials, directory_relationships, mailbox_forwarding (the tenant's own domains), exchange_policy (the tenant's initial domain, without which no Exchange session opens), power_platform (the tenant's own ID) | MS.AAD 5.3, 6.1, 7.1-7.3; licence checks |
 | Microsoft Graph | `EntitlementManagement.Read.All` | Application | Yes | Reads access packages and catalogues. | identity_governance | none |
 | Microsoft Graph | `Group.Read.All` | Application | Yes | Reads groups, their members and owners, and Teams-enabled groups; never group conversations, which the permission also allows. | identity, teams, directory_relationships | none |
+| Microsoft Graph | `MailboxSettings.Read` | Application | Yes | Reads the inbox rules and the mailbox settings of every mailbox; never a message. | mailbox_forwarding | none |
 | Microsoft Graph | `Organization.Read.All` | Application | Yes | Reads tenant details and licence plans. | licensing | MS.AAD 2.1, 2.3, 7.4-7.9, 9.1; MS.POWERBI licence check |
 | Microsoft Graph | `Policy.Read.All` | Application | Yes | Reads Conditional Access, security defaults, authentication methods, authorisation, app management and cross-tenant access policies. | conditional_access, auth_methods, external_identity, consent_policy, cross_tenant_access | MS.AAD 1.1, 2.1, 2.3, 3.1-3.9, 5.1, 5.2, 5.5-5.7, 8.1, 8.2, 9.1 |
 | Microsoft Graph | `Policy.Read.PermissionGrant` | Application | Yes | Reads the app consent (permission grant) policies. | consent_policy | none |
@@ -92,7 +93,7 @@ the CISA SCuBA baseline policies that depend on it.
 | Microsoft Graph | `ServiceMessage.Read.All` | Application | Yes | Reads message centre posts. | service_health | none |
 | Microsoft Graph | `SharePointTenantSettings.Read.All` | Application | Yes | Reads SharePoint and OneDrive tenant sharing settings. | sharepoint, sharepoint_access, onedrive_posture | MS.SHAREPOINT 1.1, 1.3 |
 | Microsoft Graph | `Sites.Read.All` | Application | Yes | Reads the site list (names, addresses, dates) and the SharePoint host name; never files or list items. | sharepoint, sharepoint_access, onedrive_posture, sharepoint_admin | MS.SHAREPOINT 1.2, 2.1, 2.2, 3.1-3.3 (host name) |
-| Microsoft Graph | `User.Read.All` | Application | Yes | Reads user accounts. | identity | none |
+| Microsoft Graph | `User.Read.All` | Application | Yes | Reads user accounts. | identity, mailbox_forwarding | none |
 | Office 365 Exchange Online | `Exchange.ManageAsApp` | Application | Yes | Opens Exchange Online PowerShell as the app for read-only `Get-` commands. | exchange_policy (and dns_posture, which reuses its accepted domains) | MS.EXO 1.1, 3.1, 5.1, 6.1, 6.2, 7.1, 13.1; MS.SECURITYSUITE 1.1-1.4, 2.1-2.4, 5.1, 6.1, 6.2, 7.1-7.3, 8.1, 8.2 |
 | Microsoft Exchange Online Protection | `Exchange.ManageAsApp` | Application | Yes | Opens Security & Compliance PowerShell as the app for the alert and DLP policy reads. | exchange_policy | MS.SECURITYSUITE 3.1-3.4, 4.1 |
 | SharePoint (Office 365 SharePoint Online) | `Sites.FullControl.All` | Application | Yes | Reads SharePoint and OneDrive sharing settings that only the SharePoint admin API carries. | sharepoint_admin | MS.SHAREPOINT 1.2, 2.1, 2.2, 3.1-3.3 |
@@ -237,7 +238,7 @@ with your own value before you run it:
 auditex run --tenant-name CONTOSO --tenant-id <directory (tenant) id> --client-id <application (client) id> \
   --certificate-path ~/audit-keys/auditex-reader.key.pem --certificate-thumbprint <thumbprint> \
   --auditor-profile global-reader --plane full --probe-first \
-  --collectors identity,app_consent,security,conditional_access,defender,service_health,auth_methods,reports_usage,external_identity,consent_policy,domains_hybrid,licensing,identity_governance,intune,sharepoint,sharepoint_access,onedrive_posture,teams,exchange_policy,dns_posture,app_credentials,directory_relationships,cross_tenant_access,intune_depth,teams_policy,power_bi,power_platform,sharepoint_admin
+  --collectors identity,app_consent,security,conditional_access,defender,service_health,auth_methods,reports_usage,external_identity,consent_policy,domains_hybrid,licensing,identity_governance,intune,sharepoint,sharepoint_access,onedrive_posture,teams,exchange_policy,dns_posture,app_credentials,directory_relationships,cross_tenant_access,intune_depth,teams_policy,power_bi,power_platform,sharepoint_admin,mailbox_forwarding
 ```
 
 The last line printed names the run folder (`Output in ...`). Open `summary.md` there. A good result shows:
@@ -245,7 +246,7 @@ The last line printed names the run folder (`Output in ...`). Open `summary.md` 
 - the run went past sign-in: no certificate message, and the collector table lists the collectors with their
   item counts;
 - `exchange_policy`, `teams_policy`, `power_bi`, `power_platform` and `sharepoint_admin` read `ok`;
-- no line under **Coverage Gaps** names `insufficient_permissions`, `unauthenticated`, `session_not_connected`,
+- apart from the mail folder gap described below, no line under **Coverage Gaps** names `insufficient_permissions`, `unauthenticated`, `session_not_connected`,
   `command_not_authenticated`, `ipps_session_not_opened`, `teams_token_unavailable` or
   `sharepoint_admin_access_denied`.
 
@@ -255,12 +256,20 @@ These coverage gaps are expected and are not permission problems: `sharepoint_ac
 not have that service (for example `defender` without the Defender alerts service) is also not a permission
 problem.
 
+A `mailbox_forwarding` gap named `mailFolders:<user>` with `insufficient_permissions` appears as soon as one inbox rule
+moves mail to a folder, because Graph names the folder by an ID and reading its name needs the optional
+`Mail.ReadBasic.All` ([below](#optional-collectors-and-federation-settings)). `mailbox_forwarding` and the run are then
+partial, and the inbox rule checks read not assessed. Many tenants have such a rule. `summary.md` does not show the name:
+open `blockers/blockers.json` in the run folder. An `item` that begins with `messageRules` or `mailboxSettings` is not this
+gap but a missing `MailboxSettings.Read`.
+
 If something is missing:
 
 | What the run shows | Recheck |
 | --- | --- |
 | A certificate message before any collection (key file refused, key unreadable, thumbprint mismatch, certificate not valid, token not acquired) | Step 4: the key file mode, the thumbprint, the expiry, that the certificate was uploaded to this app |
 | `insufficient_permissions` on a Microsoft Graph read | Step 2: the permission, and that admin consent shows **Granted** |
+| `insufficient_permissions` on `mailbox_forwarding`, with an `item` in `blockers/blockers.json` that begins with `messageRules` or `mailboxSettings` | Step 2: `MailboxSettings.Read`, which a reader app set up before December 2026 does not have |
 | `session_not_connected` or `command_not_authenticated` on `exchange_policy` | Step 2 (Office 365 Exchange Online, and `Directory.Read.All` if a gap names `initialDomain`), step 3, and the module version |
 | `ipps_session_not_opened` | Step 2 (Microsoft Exchange Online Protection), step 3, and module 3.8.0 or later |
 | `command_not_authenticated` on `teams_policy` | Step 3 |
@@ -274,7 +283,8 @@ Anyone who holds the private key file (and its password, if it has one) can sign
 anywhere, without any further check, until the certificate expires or is deleted from the app. They then hold
 everything this guide grants: they can read the directory and the configuration the 27 Microsoft Graph
 permissions cover, every file in every SharePoint site and OneDrive (`Sites.Read.All` and `Sites.FullControl.All`),
-the conversations in the mailboxes of Microsoft 365 groups (`Group.Read.All`), and Exchange, compliance and Teams configuration as Global Reader. Two grants go further than reading: `Sites.FullControl.All` lets them read, change and delete every SharePoint site and OneDrive, and while
+the conversations in the mailboxes of Microsoft 365 groups (`Group.Read.All`), the inbox rules and settings of every
+mailbox with the text of automatic replies (`MailboxSettings.Read`), and Exchange, compliance and Teams configuration as Global Reader. Two grants go further than reading: `Sites.FullControl.All` lets them read, change and delete every SharePoint site and OneDrive, and while
 the Power Platform registration exists they can administer Power Platform. Auditex never does either, but a
 thief could.
 
@@ -308,12 +318,13 @@ registration); without a certificate nobody can sign in as it. Upload a new cert
 
 - No client secret, no delegated permission, no redirect URI and no user sign-in.
 - No directory role other than Global Reader.
-- No permission for users' mailboxes or chats (never `Mail.Read` or `Chat.Read.All`), no `Files.Read.All`, and no permission that
+- No permission to read users' mail or chats (never `Mail.Read` or `Chat.Read.All`), no `Files.Read.All`, and no permission that
   can grant permissions (never `AppRoleAssignment.ReadWrite.All`). Two permissions in this guide do allow reading
   documents: `Sites.Read.All` and `Sites.FullControl.All` let the app read the files in every SharePoint site and
   OneDrive. Microsoft offers no narrower permission for the site and SharePoint admin settings Auditex reads.
   `Group.Read.All` also allows reading the conversations of Microsoft 365 groups; Auditex uses it only for groups,
-  members and owners.
+  members and owners. `MailboxSettings.Read` allows reading the text of automatic replies along with the settings it
+  comes with; Auditex drops the text at once and keeps its length.
   Auditex itself never opens or downloads a file or a message; it reads settings, permissions and counts only.
 - No Power BI API permission (never `Tenant.Read.All`).
 - Nothing outside steps 1 to 6.
@@ -329,15 +340,11 @@ below. Without it the `ediscovery` collector fails on the missing permission and
 
 | Collector | Adds | API | Type | Admin consent | Why |
 | --- | --- | --- | --- | --- | --- |
-| mailbox_forwarding | `MailboxSettings.Read` | Microsoft Graph | Application | Yes | Reads the inbox rules and mailbox settings of every mailbox (no messages). The full audit reads mailbox forwarding through Exchange Online instead. |
-| mailbox_forwarding (inbox-rule move targets) | `Mail.ReadBasic.All` | Microsoft Graph | Application | Yes | The least-privileged grant Microsoft documents for `/users/{id}/mailFolders`. By its nature it allows basic message properties (subject, sender, recipients, dates, never a body or attachment) in every mailbox; Auditex calls only the folder routes and reads folder metadata (folder IDs and names, never a message) to tell whether an inbox rule moves mail to a folder that hides it (Junk Email, Deleted Items, Archive, Conversation History, RSS Feeds). Without it those rules are reported as not assessed, never as clean. |
+| mailbox_forwarding (inbox-rule move targets) | `Mail.ReadBasic.All` | Microsoft Graph | Application | Yes | The least-privileged grant Microsoft documents for `/users/{id}/mailFolders`. By its nature it allows basic message properties (subject, sender, recipients, dates, never a body or attachment) in every mailbox; Auditex calls only the folder routes and reads folder metadata (folder IDs and names, never a message) to tell whether an inbox rule moves mail to a folder that hides it (Junk Email, Deleted Items, Archive, Conversation History, RSS Feeds). Without it those rules are reported as not assessed, never as clean, and the collector and the run are partial. |
 | domains_hybrid (federation settings) | `Domain-InternalFederation.Read.All` | Microsoft Graph | Application | Yes | The least-privileged application grant Microsoft documents for the [federation configuration list call](https://learn.microsoft.com/en-us/graph/api/domain-list-federationconfiguration?view=graph-rest-1.0). It gives read-only access to every domain’s federation settings. Auditex retains the scheme, host and path of the URLs, MFA behaviour, the signed-request flag, and each certificate’s thumbprint, validity dates and subject hash. The Golden SAML breach check reads not assessed without the grant. |
 | identity_protection | `IdentityRiskyUser.Read.All` | Microsoft Graph | Application | Yes | Counts risky users (Microsoft Entra ID P2). |
 | defender_cloud_apps | `ConsentRequest.Read.All` | Microsoft Graph | Application | Yes | Reads app consent requests. |
 | ediscovery | `eDiscovery.Read.All` | Microsoft Graph | Application | Yes | Reads eDiscovery cases with their searches and operations. |
-
-`mailbox_forwarding` also uses `Directory.Read.All` and `User.Read.All`, already granted: the tenant's own domains tell
-an outside forwarding address from an inside one.
 
 `copilot_governance` adds nothing to grant: its usage counts use `Reports.Read.All`, already granted, and its
 limited-mode read needs `CopilotSettings-LimitedMode.Read`, which Microsoft publishes only as a delegated

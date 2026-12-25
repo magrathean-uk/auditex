@@ -44,11 +44,14 @@ reader app with a certificate. The tenant administrator grants it once from
    ```sh
    auditex run --tenant-name <label> --tenant-id <tenant> \
      --client-id <app-id> --certificate-path <private-key-file> \
-     --certificate-thumbprint <sha1-thumbprint> --auditor-profile global-reader
+     --certificate-thumbprint <sha1-thumbprint> --auditor-profile global-reader \
+     --collector-preset full
    ```
 
    The guided form asks for the same values: `auditex guided-run` (one flow,
-   also `auditex guided-run --flow app-audit`).
+   also `auditex guided-run --flow app-audit`). It reads the selection of the
+   `global-reader` profile, not the five more collectors of the `full` preset;
+   name those with `--collectors` to read all that the plan above grants.
 4. Record the reader app's client ID and its Global Reader role in the run
    evidence.
 5. Review `summary.json`, `run-manifest.json`, `data-handling.json`,
