@@ -11,7 +11,7 @@ class AuthMethodsCollector(Collector):
     description = "Authentication methods policy and registration posture."
     required_permissions = [
         "Policy.Read.All",
-        "Reports.Read.All",
+        "AuditLog.Read.All",
     ]
 
     def run(self, context: dict[str, Any]) -> CollectorResult:

@@ -39,6 +39,8 @@ minted silently from the certificate for Microsoft Exchange Online Protection is
 Exchange Online Protection** (a second admin consent) with Global Reader, and
 `ExchangeOnlineManagement` 3.8.0 or later; only read-only `Get-*` reads are issued
 (see the [admin permission guide](admin-permission-guide.md#security--compliance-in-app-only-certificate-runs)).
+Microsoft's [module page](https://learn.microsoft.com/en-us/powershell/exchange/exchange-online-powershell-v2) says that Security & Compliance PowerShell is not available in PowerShell 7 on Linux or macOS.
+If the connection fails although the rest is right, this may be the reason.
 A connect that fails stops the reads that follow: alert and DLP policies are then **not
 assessed**, with reason `ipps_session_not_opened`. A session without the DLP cmdlets
 skips the DLP reads as `dlp_licence_not_detected`. These section skips leave the

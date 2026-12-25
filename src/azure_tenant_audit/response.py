@@ -103,9 +103,10 @@ RESPONSE_ACTIONS: dict[str, ResponseAction] = {
         name="message_trace",
         description="Collect message trace evidence for one recipient over a time window.",
         adapter="powershell_graph",
+        # Get-MessageTraceV2 replaced Get-MessageTrace. It returns 1,000 rows unless -ResultSize says otherwise, and 5,000 at most.
         commands=(
-            'Get-MessageTrace -RecipientAddress "{target}" -StartDate "{since}" -EndDate "{until}" -PageSize 5000',
-            'Get-MessageTrace -RecipientAddress "{target}" -PageSize 5000',
+            'Get-MessageTraceV2 -RecipientAddress "{target}" -StartDate "{since}" -EndDate "{until}" -ResultSize 5000',
+            'Get-MessageTraceV2 -RecipientAddress "{target}" -ResultSize 5000',
         ),
         required_fields=("target",),
         needs_exchange_session=True,
@@ -118,11 +119,10 @@ RESPONSE_ACTIONS: dict[str, ResponseAction] = {
         adapter="powershell_graph",
         commands=(
             'Search-UnifiedAuditLog -UserIds "{target}" -StartDate "{since}" -EndDate "{until}" -ResultSize 5000',
-            'Search-UnifiedAuditLog -UserIds "{target}" -ResultSize 5000',
         ),
-        required_fields=("target",),
+        # The cmdlet has no form without its two dates.
+        required_fields=("target", "since", "until"),
         needs_exchange_session=True,
-        windowed=True,
         result_limit=5000,
     ),
     "purview_audit_export": ResponseAction(

@@ -557,11 +557,13 @@ The deterministic rule pre-checks are described in [AI assessment](ai-assessment
 
 ### Reading Exchange results alongside mailbox aggregates
 
-Microsoft's published plan changes Basic authentication for SMTP AUTH at the end of December 2026: existing tenants
-can re-enable Basic, while it is unavailable by default for newly created tenants after December. Microsoft plans to
-announce the final removal date in the second half of 2027. OAuth is separate. Mailbox settings can override the
-organisation's SMTP AUTH setting. The schedule alone does not establish a tenant's effective configuration. See the
-[Exchange team announcement](https://techcommunity.microsoft.com/blog/exchange/updated-exchange-online-smtp-auth-basic-authentication-deprecation-timeline/4489835)
+Microsoft starts to switch Basic authentication for SMTP AUTH off by default towards the end of January 2027, in a gradual
+rollout across existing tenants. In tenants created after that it is unavailable by default. Microsoft plans to announce the
+final removal date in the second half of 2027. OAuth is separate. A mailbox setting can override the organisation's SMTP AUTH
+setting, but it does not exempt the mailbox from this change: only Microsoft's own diagnostic does, for up to 50 mailboxes and
+until 31 March 2027. The settings that Auditex reads say whether SMTP AUTH is switched on, not whether Microsoft still accepts
+Basic authentication there. See the [timeline](https://techcommunity.microsoft.com/blog/exchange/exchange-online-smtp-auth-basic-authentication-deprecation-timeline/4489835),
+the [announcement of 16 December 2026](https://techcommunity.microsoft.com/blog/exchange/reminder-smtp-auth-basic-authentication-will-be-disabled-by-default-soon/4583078)
 and [SMTP AUTH settings](https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission).
 
 Read the MS.EXO.5.1 SCuBA result in `model_assessment.json` alongside the separate SMTP posture finding and

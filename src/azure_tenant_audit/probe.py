@@ -369,12 +369,13 @@ def _probe_toolchain_statuses(
 
     if include_response:
         if pwsh_exe:
+            # The module loads the trace cmdlet with a connection, and this check opens none.
             response_command = [
                 pwsh_exe,
                 "-NoLogo",
                 "-NoProfile",
                 "-Command",
-                "Import-Module ExchangeOnlineManagement; if (Get-Command Get-MessageTrace -ErrorAction SilentlyContinue) { '{\"available\":true}' } else { exit 3 }",
+                "Import-Module ExchangeOnlineManagement; if (Get-Command Connect-ExchangeOnline -ErrorAction SilentlyContinue) { '{\"available\":true}' } else { exit 3 }",
             ]
             code, stdout, stderr = _subprocess_probe(response_command)
             results.append(
@@ -382,9 +383,9 @@ def _probe_toolchain_statuses(
                     name="response_message_trace_cmdlet",
                     toolchain="pwsh",
                     status="supported" if code == 0 else "blocked",
-                    message="Message trace cmdlet is available."
+                    message="The module can open an Exchange Online session. The message trace cmdlet loads with a connection and was not checked."
                     if code == 0
-                    else "Message trace cmdlet is not available through the local PowerShell module path.",
+                    else "Connect-ExchangeOnline is not available through the local PowerShell module path.",
                     command=" ".join([Path(pwsh_exe).name, *response_command[1:]]),
                     error_class=None if code == 0 else "command_timeout" if code is None else "command_not_available",
                     error=None if code == 0 else _module_lookup_error((stderr or stdout).strip()) or f"return_code:{code}",

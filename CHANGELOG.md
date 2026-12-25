@@ -548,6 +548,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Commands and runs
 
+- Response features (off by default, lab only). The message trace uses `Get-MessageTraceV2`, which replaced
+  `Get-MessageTrace`. The audit history of a user needs `--since` and `--until`, without which its command could only fail. The
+  probe checks that the module can open a session: the trace cmdlet exists only inside one, so the check always failed.
 - A Microsoft 365 run narrowed with `--since` or `--until` no longer passes the risky sign-in and privilege-change
   rules when nothing was found in the window: they read `not_assessed` with `time_window_limited`, and `compare` and
   `gate-drift` do not call an earlier finding resolved.
@@ -613,6 +616,11 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Devices, detection and scores
 
+- macOS 14 is no longer called end of life. Apple left it out of five rounds of security updates and then patched it on
+  21 December 2026 (14.8.10), so the end-of-life finding for these devices is replaced by an unknown state: they read
+  neither supported nor ended.
+- Findings and mappings name the current MITRE ATT&CK techniques: T1685 and T1685.002 instead of T1562 and T1562.008, which
+  MITRE revoked in April 2026. Earlier runs keep the old identifiers.
 - Enterprise applications. Secrets and certificates held by a service principal itself, SAML signing certificates
   included, are checked for expiry and long validity. Principals that Microsoft owns and managed identities are left
   out.
@@ -644,6 +652,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 collection
 
+- The MFA registration report (`auth_methods`) needs `AuditLog.Read.All`. Auditex named `Reports.Read.All`, which does not
+  cover it. The recommended grant and the presets already hold both; an app that was granted only the permissions of
+  `auth_methods` needs `AuditLog.Read.All` as well.
+- The Microsoft 365 Copilot user count covers 28 days instead of 30, a period that Microsoft does not list for this report.
 - The mailbox sweep reads twenty mailboxes in one request instead of one, so that 50,000 mailboxes need about 5,000
   requests instead of 100,000. `--top N` now also limits it to N mailboxes, recorded as a cut list, and the preflight
   reads only five.
@@ -735,6 +747,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Set-up and guides
 
+- The guides follow what vendors changed: Microsoft moved the default for SMTP AUTH Basic authentication to the end of January
+  2027, CIS lists version 8.0.0 of its Microsoft 365 benchmark (Auditex still maps 7.0.0 and now names that version wherever it
+  cites a number), Microsoft documents Security & Compliance PowerShell as unavailable on Linux and macOS, and macOS 13 needs
+  Exchange module 3.9.2.
 - `auditex guided-run` and `auditex probe live` take `--collector-preset`. The guided run can read what the permission plan of
   a preset grants, and the probe tries every collector of the preset instead of its fixed list, so that a missing permission
   shows before the run. The guides probe with `--collector-preset full` now; the probe they printed left out most of the

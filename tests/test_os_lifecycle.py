@@ -213,9 +213,12 @@ def test_a_windows_build_between_the_home_pro_and_enterprise_dates_depends_on_th
 
 
 def test_apple_and_android_releases_are_matched_on_the_major_version() -> None:
-    assert classify("macOS", "14.5", _TODAY).state == STATE_PAST_END_OF_LIFE
+    assert classify("macOS", "13.7", _TODAY).state == STATE_PAST_END_OF_LIFE
     assert classify("macOS", "15.1", _TODAY).state == STATE_SUPPORTED
-    assert classify("macOS", "14.5", _TODAY).confidence == "derived"
+    assert classify("macOS", "13.7", _TODAY).confidence == "derived"
+    # Apple left macOS 14 out of five rounds of fixes and then patched it on 2026-12-21: neither supported nor ended.
+    sonoma = classify("macOS", "14.8.9", _TODAY)
+    assert (sonoma.state, sonoma.reason) == (STATE_UNKNOWN, REASON_NOT_IN_TABLE)
     # Releases older than the oldest listed major ended no later than the floor entry's date.
     assert classify("macOS", "10.15.7", _TODAY).state == STATE_PAST_END_OF_LIFE
     # Apple still patched iPadOS 17 (17.7.11) and iOS 16 and 15 in May 2026, so none is called end of life.

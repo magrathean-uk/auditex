@@ -2923,7 +2923,7 @@
       "ce.mp.antimalware"
     ],
     "mitre_attack": [
-      "T1562"
+      "T1685"
     ]
   },
   "intune.defender_realtime_protection_off": {
@@ -2955,7 +2955,7 @@
       "ce.mp.antimalware"
     ],
     "mitre_attack": [
-      "T1562"
+      "T1685"
     ]
   },
   "intune.defender_signatures_stale": {
@@ -3007,7 +3007,7 @@
       "Article 10(1)"
     ],
     "mitre_attack": [
-      "T1562.008"
+      "T1685.002"
     ],
     "mcsb": [
       "LT-1"
@@ -3034,7 +3034,7 @@
       "Article 10(1)"
     ],
     "mitre_attack": [
-      "T1562.008",
+      "T1685.002",
       "T1114.002"
     ],
     "mcsb": [
@@ -3064,7 +3064,7 @@
       "Article 10(1)"
     ],
     "mitre_attack": [
-      "T1562.008",
+      "T1685.002",
       "T1114.002"
     ],
     "mcsb": [
@@ -3097,7 +3097,7 @@
       "Article 10(1)"
     ],
     "mitre_attack": [
-      "T1562"
+      "T1685"
     ],
     "mcsb": [
       "LT-1"

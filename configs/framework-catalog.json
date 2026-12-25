@@ -6,7 +6,8 @@
       "title": "CIS Microsoft 365 Foundations Benchmark",
       "version": "7.0.0",
       "published": "2026-05-19",
-      "status": "current",
+      "status": "superseded by 8.0.0; still the version Auditex maps",
+      "note": "On 2026-12-25 the CIS page listed 8.0.0 as the only benchmark version. Auditex has not checked its numbers and keeps the 7.0.0 mapping.",
       "id_format": "Section recommendation number, for example 5.2.2.1",
       "sources": [
         "https://www.cisecurity.org/benchmark/microsoft_365",
@@ -207,7 +208,7 @@
       "id_format": "Auditex-local requirement id ce.<theme>.<name>. The NCSC document has no numbered requirements, so each id cites the heading path as printed in the document.",
       "document_title": "Cyber Essentials: Requirements for IT Infrastructure v3.3",
       "document_url": "https://www.ncsc.gov.uk/sites/default/files/documents/cyber-essentials-requirements-for-it-infrastructure-v3-3.pdf",
-      "effective_note": "NCSC lists v3.3 as the current Requirements for IT infrastructure, dated 27 April 2026. IASME applies it to assessment accounts created after 26 April 2026 (its November 2025 notice says 27 April); accounts created earlier keep v3.2 for six months, so both versions are in use until late October 2026.",
+      "effective_note": "NCSC lists v3.3 as the current Requirements for IT infrastructure, dated 27 April 2026. IASME applies it to assessment accounts created after 26 April 2026 (its November 2025 notice says 27 April); accounts created earlier had six months to certify against v3.2, a period that ended in late October 2026.",
       "related_documents": [
         {
           "title": "Cyber Essentials Plus Test Specification",
@@ -503,7 +504,7 @@
     "mitre_attack": {
       "title": "MITRE ATT&CK Enterprise",
       "status": "current",
-      "note": "Pre-existing Auditex key; identifiers are not enumerated in this catalog.",
+      "note": "Pre-existing Auditex key; identifiers are not enumerated in this catalog. The identifiers in use were checked against ATT&CK v20.2 on 2026-12-25.",
       "controls": null
     }
   }

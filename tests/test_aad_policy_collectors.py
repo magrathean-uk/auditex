@@ -470,7 +470,7 @@ def test_new_raw_names_are_not_sensitive_keys_and_scope_membership_is_unchanged(
     assert not [name for name in names if _secret_key(name)]
     expected = {
         "identity": {"Directory.Read.All", "User.Read.All", "Group.Read.All", "Application.Read.All", "AuditLog.Read.All"},
-        "auth_methods": {"Policy.Read.All", "Reports.Read.All"},
+        "auth_methods": {"Policy.Read.All", "AuditLog.Read.All"},
         "consent_policy": {"Policy.Read.All", "Directory.Read.All", "Policy.Read.PermissionGrant"},
         "app_consent": {"Directory.Read.All", "DelegatedPermissionGrant.Read.All", "Application.Read.All"},
     }

@@ -69,7 +69,7 @@ the CISA SCuBA baseline policies that depend on it.
 | --- | --- | --- | --- | --- | --- | --- |
 | Microsoft Graph | `AccessReview.Read.All` | Application | Yes | Reads access review definitions. | identity_governance | none |
 | Microsoft Graph | `Application.Read.All` | Application | Yes | Reads app registrations, enterprise apps, their credentials, owners and permission classifications. | identity, app_consent, app_credentials, directory_relationships | MS.AAD 5.2 |
-| Microsoft Graph | `AuditLog.Read.All` | Application | Yes | Reads sign-in and directory audit logs and last sign-in times of users and apps. | identity, security, app_credentials | none |
+| Microsoft Graph | `AuditLog.Read.All` | Application | Yes | Reads sign-in and directory audit logs, last sign-in times of users and apps, and MFA registration details. | identity, security, app_credentials, auth_methods | none |
 | Microsoft Graph | `Channel.ReadBasic.All` | Application | Yes | Reads channel names of each team (no messages). | teams | none |
 | Microsoft Graph | `DelegatedPermissionGrant.Read.All` | Application | Yes | Reads which delegated permissions users and admins granted to apps. | app_consent | none |
 | Microsoft Graph | `DeviceManagementApps.Read.All` | Application | Yes | Reads Intune app protection policies. | intune_depth | none |
@@ -84,7 +84,7 @@ the CISA SCuBA baseline policies that depend on it.
 | Microsoft Graph | `Policy.Read.All` | Application | Yes | Reads Conditional Access, security defaults, authentication methods, authorisation, app management and cross-tenant access policies. | conditional_access, auth_methods, external_identity, consent_policy, cross_tenant_access | MS.AAD 1.1, 2.1, 2.3, 3.1-3.9, 5.1, 5.2, 5.5-5.7, 8.1, 8.2, 9.1 |
 | Microsoft Graph | `Policy.Read.PermissionGrant` | Application | Yes | Reads the app consent (permission grant) policies. | consent_policy | none |
 | Microsoft Graph | `ReportSettings.Read.All` | Application | Yes | Reads whether usage reports hide user names. | reports_usage | none |
-| Microsoft Graph | `Reports.Read.All` | Application | Yes | Reads usage reports and MFA registration details. | auth_methods, reports_usage | none |
+| Microsoft Graph | `Reports.Read.All` | Application | Yes | Reads usage reports. | reports_usage | none |
 | Microsoft Graph | `RoleManagement.Read.Directory` | Application | Yes | Reads Privileged Identity Management role assignments, eligibilities and role settings. | identity_governance | MS.AAD 3.6, 7.4-7.9 |
 | Microsoft Graph | `SecurityAlert.Read.All` | Application | Yes | Reads Microsoft Defender alerts. | defender | none |
 | Microsoft Graph | `SecurityEvents.Read.All` | Application | Yes | Reads Microsoft Secure Score. | defender | none |
@@ -135,8 +135,8 @@ every site; see [If the private key is stolen](#if-the-private-key-is-stolen).
 The collected attestation switch and reauthentication interval are SharePoint settings, not proof of matching
 Entra guest objects or invitation restrictions. Microsoft distinguishes the retiring SharePoint/OneDrive email OTP
 from continuing Entra B2B email OTP. Its May to July commercial rollout enables integration for new external sharing,
-including in existing tenants, and makes the old integration switch ineffective for that sharing. Retirement of the
-SharePoint/OneDrive OTP occurs during October; check for a matching guest object when reviewing older Specific people
+including in existing tenants, and makes the old integration switch ineffective for that sharing. Microsoft
+scheduled the retirement of the SharePoint/OneDrive OTP in commercial tenants for October 2026; check for a matching guest object when reviewing older Specific people
 links. Anyone links are unaffected. The published rollout does not prove a particular tenant's state. See the
 [Microsoft FAQ](https://learn.microsoft.com/en-us/sharepoint/faqs-odspintegrationwithentrab2b),
 [integration guidance](https://learn.microsoft.com/en-us/sharepoint/sharepoint-azureb2b-integration) and
@@ -270,7 +270,7 @@ If something is missing:
 | `insufficient_permissions` on a Microsoft Graph read | Step 2: the permission, and that admin consent shows **Granted** |
 | `mailbox_forwarding` is partial with `insufficient_permissions` | Step 2: `MailboxSettings.Read`, which a reader app set up before December 2026 does not have |
 | `session_not_connected` or `command_not_authenticated` on `exchange_policy` | Step 2 (Office 365 Exchange Online, and `Directory.Read.All` if a gap names `initialDomain`), step 3, and the module version |
-| `ipps_session_not_opened` | Step 2 (Microsoft Exchange Online Protection), step 3, and module 3.8.0 or later |
+| `ipps_session_not_opened` | Step 2 (Microsoft Exchange Online Protection), step 3, and module 3.8.0 or later. If all are right: Microsoft's [module page](https://learn.microsoft.com/en-us/powershell/exchange/exchange-online-powershell-v2) says that Security & Compliance PowerShell is not available in PowerShell 7 on Linux or macOS. |
 | `command_not_authenticated` on `teams_policy` | Step 3 |
 | `sharepoint_admin_access_denied` | Step 2 (SharePoint `Sites.FullControl.All` and its consent) |
 | `insufficient_permissions` on `power_bi` | Step 5: the setting, the group member, 15 minutes, and no Power BI API permission on the app |
