@@ -133,6 +133,10 @@ def test_the_mcp_tools_take_the_preset_as_the_commands_do() -> None:
     audit = build_cli_command(tenant_name="acme", out_dir="out", collector_preset="full", **certificate)
     assert audit[audit.index("--collector-preset") + 1] == "full" and "--collectors" not in audit
     assert "--collector-preset" not in build_cli_command(tenant_name="acme", out_dir="out", **certificate)
+    # The engine records the preset it is given, so it gets only the one that decides the selection.
+    for names, passed in (("identity", False), (["identity", "security"], False), (",", True), ([], True)):
+        both = build_cli_command(tenant_name="acme", out_dir="out", collectors=names, collector_preset="full", **certificate)
+        assert ("--collector-preset" in both) is passed, names
 
     probe = build_probe_command(tenant_name="acme", out_dir="out", collector_preset="full", **certificate)
     parsed = _build_probe_parser().parse_args(probe[probe.index("live"):])

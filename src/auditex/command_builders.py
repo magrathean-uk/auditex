@@ -90,8 +90,11 @@ def build_audit_run_command(spec: AuditRunCommandSpec) -> list[str]:
     _add_option(command, "--tenant-id", spec.tenant_id)
     _add_option(command, "--auditor-profile", spec.auditor_profile)
     _add_option(command, "--plane", spec.plane)
-    _add_option(command, "--collectors", _csv(spec.collectors))
-    _add_option(command, "--collector-preset", spec.collector_preset)
+    collectors = _csv(spec.collectors)
+    _add_option(command, "--collectors", collectors)
+    # The engine records the preset it is given, so it gets only the one that decides the selection.
+    if not any(name.strip() for name in (collectors or "").split(",")):
+        _add_option(command, "--collector-preset", spec.collector_preset)
     _add_option(command, "--since", spec.since)
     _add_option(command, "--until", spec.until)
     if spec.offline:
