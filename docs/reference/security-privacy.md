@@ -927,9 +927,23 @@ name (a user reference such as an audit-event initiator, which also finds people
 seen only in events), it is a mailbox with a primary SMTP address and a display name, or it is the owner of a Google Drive file, who can be
 outside the organisation. A record that names a user in prefixed fields (the
 owner of an application, the member of a group, the user who gave a consent, the
-user a permission or policy targets) counts for that person when its type field
+user a permission or policy targets, the object of a directory relationship) counts for that person when its type field
 says user, and the name field is pseudonymised. A principal type that is not a user (service principal,
 group, device and similar) is not a person.
+
+Three kinds of record hold a person's name without being a person's record, and their name fields are
+pseudonymised whole as well: a OneDrive (its address ends after `-my.sharepoint.<tld>/personal/<account>`), whose
+title is the name of its owner; a Gmail send-as address; and a row of `translation_catalog` whose kind or object id
+says that it names a person. The account in the address decides whose pseudonym a OneDrive row carries: that of the
+person who has the account, else of the person whose name the title is, else of the person whose full name starts the
+account name, else that of the account name itself. A one-word account under a changed domain, on a site without a
+name in its title, therefore gets a pseudonym of its own. The title is masked in free text too when it has two words
+or more and either shares a whole word with the person's name or the account name is made from it (`jlee` of `John Lee`,
+`ocastle` of `Oakley Castleton`); another title (`Projects`, the name of the organisation) is masked only in its
+field. The owner of a OneDrive counts as a person even after they left the directory. The account name in a OneDrive
+address becomes `user-<16 hex>` as a whole, for everyone. A server-relative path
+(`/personal/name_contoso_com/...`) is masked the same way when the account name holds a domain; `/personal/` inside
+another address or name stays.
 
 Where: the shareable, customer-pack and explainer profiles, in every string the
 redactor visits: values, values under controlled keys, group and role display
@@ -953,7 +967,7 @@ one linear pass with a bounded window and at most six dictionary probes per
 word, so its cost does not depend on the number of people.
 
 Replacement forms: prose becomes `User <16 hex>`. An identifier keeps its shape
-and becomes `user-<16 hex>` (for example `/personal/user-<hex>_contoso_com`).
+and becomes `user-<16 hex>` (for example `exchange:user-<hex>:mailbox_forwarding`).
 In a directory-person record `displayName` and `fullName` become
 `User <digest>` whole and `givenName`, `surname` and `familyName` become
 `<redacted-text>`. The pass is idempotent: a pseudonym is never matched again.
@@ -980,13 +994,13 @@ id, else principal name), under the first applicable reason:
 
 | Reason | Meaning |
 |---|---|
-| `too_short` | fewer than four letters and digits |
+| `too_short` | fewer than four letters and digits; a name of two or three letters that is not plain Latin (`李伟`, `Zoë`) is masked exactly as it is recorded |
 | `no_letters` | no letter at all (a numeric name must not rewrite numbers) |
 | `too_many_tokens` | more than six words or a word over 64 characters |
 | `vocabulary` | equal to product, role or group vocabulary found in the run, a pseudonym word, or a product field name (only the mapping key stays; see the limits below) |
 | `common_word` | only common words such as `admin`, `support` or `meeting room` |
 | `structural` | a structural code such as a policy id or snake-case name |
-| `separator` | a separator the matcher does not follow (for example `/` or `+`); the spellings it does follow are still masked |
+| `separator` | a separator the matcher does not follow (for example `/`, `+` or a bracket); the name is masked exactly as it is recorded (up to 256 characters) and in the spellings the matcher does follow, not in another spelling with that separator |
 | `limit` | more than 16 keys for the person |
 
 Limits, as implemented. A name left as written is not reported unless it is in
@@ -1090,7 +1104,10 @@ the table above.
 - Over-masking: an ordinary word equal to a person's name and outside the
   common-word and vocabulary lists is masked too.
 - Immutable-ID matching is unchanged and is one alternation over every
-  discovered ID.
+  discovered ID. Google account ids (the all-digit id of a user, a group member or the holder of an administrator
+  role) and the ids of role assignments, role schedules and consents (base64url of the object GUIDs they join) are
+  matched as whole tokens against the ids the run holds. An id of that shape which no such record names, for
+  example the client id of an application, stays readable.
 - The explainer context of an internal ScubaGear export has no run, so it uses a
   fresh random key for that one context and knows no run paths or undiscovered
   names.

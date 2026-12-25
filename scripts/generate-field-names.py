@@ -69,7 +69,7 @@ KEPT = frozenset("""
     responseadapteroverridedisabled responseargumentmalformed responseargumentunsafe
     responsecommandoverridedisabled responseinvalidadapteroverride responsewriteguard ruacount ruainvalidcount
     rufcount rufinvalidcount securitytwostepverification senderblocklist serviceabsent
-    sharepointadminhostunknown signoutdatadeletionenforced site sitecollection spfallmissing spfmultiplerecords
+    sharepointadminhostunknown signoutdatadeletionenforced sitecollection spfallmissing spfmultiplerecords
     spfpresent takeoutstatus targetlist tenantpolicy tlsrptpresent tlsrptrecordinvalid tokenfile
     trustinternalapps unauthenticatedemailconsequence unauthenticatedemailquarantineid unauthorized
     unconsentedchildgroup unknownaction unknownactivity unsupportedenvironment unsupportedquery username

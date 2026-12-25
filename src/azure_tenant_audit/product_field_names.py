@@ -489,6 +489,7 @@ authenticationtype
 authenticatorduplicated
 authenticatorentryabsent
 authenticatorstateunusable
+authmethodregistration
 authmethodregistrationobjects
 authmethods
 authmode
@@ -3106,6 +3107,7 @@ persistingcount
 personalmicrosoftaccount
 personalsitecount
 personalsites
+personids
 peruserdelegation
 phishexists
 phishingresilience
@@ -4603,6 +4605,7 @@ userprincipalname
 userratelimitexceeded
 userreadincomplete
 userrecordunusable
+userregistrationdetail
 userregistrationdetails
 userriskhigh
 userrisklevels

@@ -29,7 +29,7 @@ from .breach import (
     window_days_arg,
 )
 from .breach._build import parse_time
-from .break_glass import load_accounts_argument as load_break_glass_accounts
+from .break_glass import load_operator_accounts as load_break_glass_accounts
 from .capability_gate import relabel_intune_license_blockers
 from .certificate_auth import (
     CertificateAuthError,
@@ -287,7 +287,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Emergency-access accounts for the Conditional Access exclusion check: comma-separated object IDs, "
             "user principal names or group names, or @file with one per line. List the group your policies exclude "
             "when the accounts are excluded through it. Without a list the accounts are inferred from names and the "
-            "Global Administrator role (weaker evidence, rated medium at most). Also read from AUDITEX_BREAK_GLASS_ACCOUNTS."
+            "Global Administrator role (weaker evidence, rated medium at most). Also read from AUDITEX_BREAK_GLASS_ACCOUNTS, in the same forms."
         ),
     )
     parser.add_argument(
@@ -397,7 +397,7 @@ def run_offline(
     since: str | None = None,
     until: str | None = None,
     fixture_provenance_override: dict[str, Any] | None = None,
-    break_glass_accounts: Sequence[str] | None = None,
+    break_glass_accounts: str | Sequence[str] | None = None,
     stale_sync_days: int | None = None,
     breach_window_days: int | None = None,
     as_of: datetime | None = None,
@@ -412,6 +412,12 @@ def run_offline(
     window_error = _time_window_error(since, until)
     if window_error:
         LOG.error("%s", window_error)
+        return 2
+    try:
+        # Before the run folder exists, for a caller without the command line too (``auditex demo``).
+        break_glass_accounts = load_break_glass_accounts(break_glass_accounts)
+    except (OSError, UnicodeError) as exc:
+        LOG.error("Unable to read the break-glass accounts: %s", exc)
         return 2
     from .resources import read_selected_resource, selected_resource_record
 
@@ -915,7 +921,7 @@ def run_live(
     try:
         break_glass_list = load_break_glass_accounts(getattr(args, "break_glass_accounts", None))
     except (OSError, UnicodeError) as exc:
-        LOG.error("Unable to read the break-glass accounts file: %s", exc)
+        LOG.error("Unable to read the break-glass accounts: %s", exc)
         return 2
     # The reader app's certificate is the one credential (DEC-107). It is loaded and checked before the run folder
     # exists or any request is made; its errors are fixed text: never the path, the password or a library diagnostic.
@@ -1503,11 +1509,6 @@ def main(
     if args.collector_preset and not args.collectors and (os.environ.get("AUDIT_COLLECTORS") or "").strip():
         LOG.warning("Ignoring AUDIT_COLLECTORS: --collector-preset was given.")
     if args.offline:
-        try:
-            offline_break_glass = load_break_glass_accounts(args.break_glass_accounts)
-        except (OSError, UnicodeError) as exc:
-            LOG.error("Unable to read the break-glass accounts file: %s", exc)
-            return 2
         return run_offline(
             Path(args.sample),
             Path(args.out),
@@ -1517,7 +1518,7 @@ def main(
             plane=args.plane,
             since=args.since,
             until=args.until,
-            break_glass_accounts=offline_break_glass,
+            break_glass_accounts=args.break_glass_accounts,
             stale_sync_days=args.stale_sync_days,
             breach_window_days=getattr(args, "breach_window_days", None),
             as_of=args.as_of,
