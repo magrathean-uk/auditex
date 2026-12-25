@@ -1,6 +1,6 @@
 # Auditex Output Contract
 
-Contract version: `2026-12-05` (2.5.0). It adds the evidence and report fields listed under "Contract history" to `2026-11-11`. Earlier bundles remain readable. `REFS_MUST_RESOLVE_SINCE` stays `2026-10-22`, so the legacy-bundle cut-off does not move.
+Contract version: `2026-12-25`. It adds the fields listed under "Added or changed after 2026.12.1, by area" to `2026-12-05`, and changes or removes some values there. Earlier bundles remain readable. `REFS_MUST_RESOLVE_SINCE` stays `2026-10-22`, so the legacy-bundle cut-off does not move.
 
 ## Local sensitive-user operator input (additive)
 
@@ -377,10 +377,16 @@ the five CE+ tests, each `witness_status: assessor_witness_required`. A customer
 `ce-plus-practice.json` (customer-pack profile, no as-of date) when the run's report pack carries the section; a pack
 directory reused for a run without the section loses an earlier run's copies of both files when the previous
 `pack-manifest.json` lists them as generated; a file of that name the previous manifest never listed is left in
-place, and `verify-pack` reports it as `unexpected_file`. `CONTRACT_VERSION` is unchanged: nothing in the bundle
-changes.
+place, and `verify-pack` reports it as `unexpected_file`. The practice run itself adds nothing to the bundle.
 
 ## Contract history
+
+Version `2026-12-25` (the release after 2026.12.1) covers the paragraph "Added in `2026-12-25`" and everything under "Added or changed after 2026.12.1, by area" below. A run that was finalized under an earlier version keeps that version in its manifest, still loads and validates, and can be compared with a new one. A tool that reads runs or shared output should look at these changes first:
+
+- Values that changed their form: the domain of a DNS read in the shareable exports and the customer pack is a pseudonym everywhere; Google `truncated_sections` name the kind of list without an address; the count keys of `ai_safe/run_summary.json` name the kind of read without its object.
+- Values that are new in a known field: `not_assessed` reasons such as `dmarc_record_unreadable` and `attack_routes_without_finding:<n>`, the returned value `invalid_record`, and new `error_class` values on Google coverage rows.
+- Rows and fields that are no longer written: per-site `sitePermissions` rows, the Google `aliases:<user>` coverage rows, and the descriptions of Google groups and calendars in the normalised records.
+- Verdicts: controls that read `pass` or `met` on missing or unusable evidence no longer do. The changelog lists them under "Verdicts that change".
 
 Version `2026-12-05` (2.5.0) adds breach-sweep evidence for federation configuration, inbound partner synchronisation, directory audit changes, Google OAuth authorisation spread and security-mail rules. The report pack adds optional `context_rows`. See the breach sweep sections below for the evidence shapes.
 
@@ -388,8 +394,7 @@ The optional `operator_inputs.sensitive_users`, `operator_inputs.partner_domains
 and `redacted_artifacts` manifest keys and the private-input integrity exclusions
 above are additive under this version.
 
-Added within `2026-12-05` after 2026.12.1 (`CONTRACT_VERSION` is unchanged and older bundles still load and
-validate). `gate-drift` gains `worsened_count_at_or_above_threshold` and `worsened_at_or_above_threshold` (see "Drift
+Added in `2026-12-25` (older bundles still load and validate). `gate-drift` gains `worsened_count_at_or_above_threshold` and `worsened_at_or_above_threshold` (see "Drift
 gate: findings that got worse"). A handoff gains the limitation `run_status` when the run status is not `ok`, a CSV
 export can end with more than one `row_source` row, and an entry of `omitted_sections` can carry `artifact` in place of
 `read_with`. The `overall_status` of a notification is `invalid` when the run failed contract validation. In the MFA
@@ -433,7 +438,7 @@ Auditex treats completed run directories as product contracts, not incidental im
 
 ### Added or changed after 2026.12.1, by area
 
-`CONTRACT_VERSION` is unchanged. A line says so where a field was removed or a value changed its meaning.
+These changes make up version `2026-12-25`. A line says so where a field was removed or a value changed its meaning.
 
 #### Microsoft 365 identity, consent and policy rules
 
@@ -1910,7 +1915,8 @@ no single folder was written it answers nothing and says to run `auditex explain
 present by bundle validation: a damaged file, counts that disagree with its items or another run's `run_id` give the
 warning `invalid_local_answer` and never change the deterministic gate result. Like `model_assessment.json` it is a
 named post-finalisation output: it is not hashed, the integrity check reports it as unlisted, a copy already sealed into
-the hash manifest cannot be replaced and a symbolic link is refused. `CONTRACT_VERSION` is unchanged.
+the hash manifest cannot be replaced and a symbolic link is refused. The file came without a new contract version, so
+runs of contract `2026-12-05` can hold it too.
 
 It holds `run_id`, `generated_at`, the digest and frame versions it was made with (`answer-digest-v2`,
 `answer-frames-v2`), `status` (`model`, or `fixed_text` when no model ran), `reason` (null, `runtime_missing`,

@@ -11,8 +11,9 @@ date-based version, `CONTRACT_VERSION` (see `docs/reference/output-contract.md`)
 
 Many checks used to read as a pass, complete or clear when their evidence was missing. They no longer do, so a tenant
 that has not changed can show new findings, more `not_assessed` controls and more `partial` runs than before. The
-run-bundle contract stays `2026-12-05`; new fields are listed under "Contract history" in
-`docs/reference/output-contract.md`.
+run-bundle contract is now `2026-12-25`: `schema_contract_version` in `run-manifest.json` and `contract_version` in
+`validation.json` say so. Runs of earlier versions stay readable and comparable. What a tool that reads runs should check
+is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Verdicts that change
 
