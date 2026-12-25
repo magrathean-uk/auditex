@@ -31,9 +31,12 @@ def test_auth_methods_collector_collects_policy_and_registration_details() -> No
     assert result.status == "ok"
     assert result.payload["authenticationMethodsPolicy"]["id"] == "policy-1"
     assert result.payload["userRegistrationDetails"]["value"][0]["id"] == "user-1"
-    # isAdmin and userType identify privileged and guest accounts; the select stays metadata-only.
-    selected = client.registration_params["$select"].split(",")
-    assert {"isAdmin", "userType", "isMfaRegistered"} <= set(selected)
-    assert not {"methodsRegistered", "defaultMfaMethod", "userPreferredMethodForSecondaryAuthentication"} & set(selected)
+    # isAdmin and userType identify privileged and guest accounts. methodsRegistered gives the names of the method types and
+    # shows who depends on SMS and voice, which Microsoft retires. The select stays metadata-only: which method a user
+    # prefers or has as the default is not needed for that, so it is not read.
+    assert client.registration_params["$select"].split(",") == [
+        "id", "userPrincipalName", "userType", "isAdmin", "isMfaCapable", "isMfaRegistered", "isPasswordlessCapable",
+        "isSsprEnabled", "methodsRegistered",
+    ]
     assert "authenticationMethodConfigurations" not in result.payload
     assert result.payload["authenticationMethodsPolicy"]["authenticationMethodConfigurations"][0]["id"] == "MicrosoftAuthenticator"

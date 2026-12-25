@@ -906,6 +906,9 @@
     ]
   },
   "dns_posture.dmarc_ruf_missing": {
+    "cis_m365_v7": [
+      "2.1.10"
+    ],
     "cisa_scuba": [
       "MS.EXO.4.4v1"
     ],
@@ -2547,6 +2550,22 @@
       "T1078"
     ]
   },
+  "ca.strength_sms_voice_only": {
+    "iso_27001": [
+      "A.8.5"
+    ]
+  },
+  "ca.strength_sms_voice_only_unverified": {
+    "nist_800_53": [
+      "CA-7"
+    ],
+    "iso_27001": [
+      "A.8.16"
+    ],
+    "soc2": [
+      "CC7.2"
+    ]
+  },
   "identity.user_mfa_not_registered": {
     "cis_m365_v7": [
       "5.2.3.4"
@@ -2581,6 +2600,22 @@
     ],
     "cyber_essentials": [
       "ce.uac.mfa_cloud_services"
+    ]
+  },
+  "identity.mfa_phone_only": {
+    "iso_27001": [
+      "A.8.5"
+    ]
+  },
+  "identity.mfa_phone_only_unverified": {
+    "nist_800_53": [
+      "CA-7"
+    ],
+    "iso_27001": [
+      "A.8.16"
+    ],
+    "soc2": [
+      "CC7.2"
     ]
   },
   "identity.stale_enabled_account": {

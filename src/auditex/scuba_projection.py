@@ -1788,9 +1788,16 @@ def project_run(run_dir: str | Path, *, redact: bool = True,
     aad_rule_views: dict[str, Any] = {}
     if ("auditex.scuba_adapters_aad" in AREA_ADAPTER_MODULES
             and manifest_error is None and manifest.get("platform", "m365") == "m365"):
-        from auditex.scuba_adapters_aad import RULE_VIEWS, privileged_role_groups
+        from auditex.scuba_adapters_aad import (
+            RULE_VIEWS,
+            policy_plans,
+            privileged_role_groups,
+        )
 
         aad_rule_views = RULE_VIEWS
+        plans_state = policy_plans(bundle)
+        if plans_state is not None:
+            result.rule_sections["conditional_access_plans"] = plans_state
         # Rule-only, and set for a run alone: the marker tells the rules that the run could not tell.
         try:
             result.rule_sections["privileged_role_groups"] = privileged_role_groups(bundle)

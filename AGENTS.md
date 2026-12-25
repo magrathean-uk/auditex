@@ -111,8 +111,8 @@ weights or paths from your own machine. `outputs/`, `audit-output/` and `.secret
 
 `CHANGELOG.md` holds what changed for users. The output contract holds the history of the contract. The provenance
 notes hold where rules and text came from, and `scripts/audit-deps-ignore.json` holds each accepted dependency
-advisory with its reason. Planning notes are not in the repository, so write a decision that a reader needs into the
-document that it affects.
+advisory with its reason. `PROGRESS.md` lists what is done and what is open. Other planning notes are not in the
+repository, so write a decision that a reader needs into the document that it affects.
 
 ## Done means
 

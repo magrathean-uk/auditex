@@ -29,7 +29,8 @@
     "m365-followup": "Auditex W09 follow-up: intended divergence for malformed role entries, recorded in the v3.9.1 replay kit",
     "parity-coverage": "SCuBA parity coverage slice (F1 coverage criterion, 1 Dec 2026): generator draws for the read-level states a collector writes (GWS: a Policy API read absent or failed, rows on an org unit the Directory read does not list, a user read that repeats an account; Microsoft 365: a section absent from the export); one entry per policy for each non-agreement class they produce; the rows text gives the reason and the evidence",
     "parity-run-limits": "Microsoft 365 runs read more than the pinned ScubaGear rule does about whether a setting covers everyone, and answer not assessed where it may not; the rows text gives the reason",
-    "parity-visible-warning": "Microsoft 365: a value that meets the letter of the pinned ScubaGear rule and not the text of the baseline; the rows text gives the reason"
+    "parity-visible-warning": "Microsoft 365: a value that meets the letter of the pinned ScubaGear rule and not the text of the baseline; the rows text gives the reason",
+    "parity-app-centric": "Microsoft 365: app permission policies of Teams that ScubaGear judges after a sign-in with a certificate, although they may no longer apply; the rows text gives the reason and the evidence"
   },
   "rows": {
     "gws-design": {
@@ -267,6 +268,9 @@
     },
     "parity-visible-warning": {
       "D3600": "The rule prepends a subject prefix that no reader can see (a space). ScubaGear counts its characters and passes; Auditex answers not met, because the baseline asks for a warning."
+    },
+    "parity-app-centric": {
+      "D3700": "MS.TEAMS.5.1v2 to 5.3v2 after a sign-in with a certificate, which cannot read the org-wide app settings. ScubaGear passes or fails on the app permission policies. Auditex does not assess, because Microsoft says that these policies no longer apply in a tenant that has moved to app centric management, and that tenants are migrated automatically from April 2025, and nothing that was read says whether this one was. Sources: learn.microsoft.com/microsoftteams/teams-app-permission-policies (27 Feb 2026) and learn.microsoft.com/microsoftteams/app-centric-management (14 Apr 2026)."
     }
   },
   "entries": [
@@ -26708,6 +26712,54 @@
       ],
       "kind": "intended",
       "condition": "subject_prefix_without_visible_text"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-app-centric D3700",
+      "id": "D3700",
+      "policy_id": "MS.TEAMS.5.1v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-app-centric D3700",
+      "id": "D3700",
+      "policy_id": "MS.TEAMS.5.2v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "fail",
+        "pass"
+      ],
+      "cite": "parity-app-centric D3700",
+      "id": "D3700",
+      "policy_id": "MS.TEAMS.5.3v2",
+      "reason_codes": [
+        "required_evidence_section_not_collected"
+      ],
+      "kind": "intended"
     }
   ]
 }

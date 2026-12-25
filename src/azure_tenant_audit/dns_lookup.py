@@ -934,6 +934,25 @@ def applied_dmarc_policy(record: Mapping[str, Any]) -> str | None:
     return policy.strip().lower()
 
 
+def sends_no_mail(record: Mapping[str, Any]) -> bool | None:
+    """Whether a normalised DNS posture record is that of a domain that says it sends no mail: ``v=spf1 -all``, which
+    approves no sender, is its whole SPF record, and none of the DKIM selectors that were tried holds a key.
+
+    A domain that signs its mail under another selector is not seen, so this is the domain's own word, not a proof.
+    ``None`` when an answer that decides it was not read and nothing that was read rules it out.
+    """
+    unread = unresolved_sections(record)
+    if record.get("dkim_selectors_present"):
+        return False
+    if "spf" not in unread:
+        terms = record.get("spf_mechanisms")
+        if record.get("spf_present") is not True or record.get("spf_multiple_records") or not isinstance(terms, list):
+            return False
+        if [str(term).lower() for term in terms] != ["-all"]:
+            return False
+    return None if {"spf", "dkim"} & unread or record.get("dkim_selectors_unresolved") else True
+
+
 def unknown_posture(probed_selectors: Iterable[str]) -> dict[str, Any]:
     """The record sections before the resolver answered for them: ``present`` is ``None``, never ``False``.
 

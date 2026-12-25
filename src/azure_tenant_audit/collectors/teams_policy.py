@@ -26,7 +26,7 @@ TEAMS_OPERATIONS: tuple[str, ...] = (
 # PowerShell list): the cmdlet and its REST source (``teams_admin_rest.TEAMS_UNIFIED_READ_PATHS``) answer
 # only a user sign-in, so this app-only collector records the named skip and never sends the read. The
 # rule adapter then gives the rules ScubaGear's certificate-authentication input, and MS.TEAMS 5.1-5.3
-# are judged from appPermissionPolicies, as ScubaGear judges them with certificate authentication.
+# read not assessed: appPermissionPolicies may no longer apply (``value_rules.lookups.setting_cascade``).
 APP_SETTINGS_OPERATION = "tenantAppSettings"
 APP_SETTINGS_COMMAND = "Get-M365UnifiedTenantSettings | Select-Object SettingName,SettingValue"
 

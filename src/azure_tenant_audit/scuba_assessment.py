@@ -578,6 +578,7 @@ def validate_assessment(payload: Any) -> None:
                     RULE_FAILURE_CODE,
                     RULE_NOT_IMPLEMENTED_CODE,
                     is_shared_reason,
+                    names_missing_sections,
                 )
                 if google:
                     from .value_rules.gws import catalogue as gws_catalogue
@@ -631,9 +632,7 @@ def validate_assessment(payload: Any) -> None:
                 raise ValueError("Unsupported rule pre-check section")
             if detail["class"] == "value_rule":
                 if cell["verdict"] == "not_assessed" and detail["cell"] == "section_not_collected":
-                    expected_text = ("Data unavailable: required evidence section(s) not collected: "
-                                     + ", ".join(detail["section"]) + ".")
-                    if detail["reason_text"] != expected_text:
+                    if not names_missing_sections(detail["reason_text"], detail["section"]):
                         raise ValueError("Value-rule missing-section reason differs from citation")
                 elif detail["section"] not in citation_variants(cell):
                     raise ValueError("Value-rule decision cites the wrong section")

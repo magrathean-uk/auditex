@@ -25,6 +25,7 @@ from .record import (
     ITEM_LABEL,
     ITEM_VALUE,
     ORG_APP_SETTING_UNREAD,
+    SECTION_NOT_COLLECTED,
     _rec,
 )
 
@@ -202,7 +203,13 @@ def setting_cascade(policy_id: str, row: dict[str, Any], sections: dict[str, Any
                         "org_setting_none")
         return _rec(policy_id, "not_met", "org_setting_not_none",
                     f"Requirement not met: org-wide app setting {setting} is not None.", "org_setting_not_none")
-    # Legacy per-policy check: the setting absent, tenant_app_settings null or empty, or certificate authentication in use.
+    # ``OrgSettingsRead`` false: this sign-in could not read the org-wide setting. ScubaGear then answers from the app
+    # permission policies, but they no longer apply if the tenant has moved to app centric management, and nothing that was
+    # read says whether it has.
+    if any(item.get("OrgSettingsRead") is False for item in certificate):
+        return _A(policy_id, SECTION_NOT_COLLECTED, ORG_APP_SETTING_UNREAD, "section_not_collected", cite_settings)
+    # Legacy per-policy check: the setting absent, tenant_app_settings null or empty, or a certificate entry that does not
+    # say what was read (only a replay vector of ScubaGear's own input).
     legacy = sections["app_policies"]
     cite_legacy = ["app_policies"]
     if not isinstance(legacy, list):
@@ -233,11 +240,8 @@ def setting_cascade(policy_id: str, row: dict[str, Any], sections: dict[str, Any
         return _A(policy_id, ITEM_VALUE,
                   f"Data unusable: an app permission policy lacks a recognised {legacy_field}; the policy was not assessed.",
                   "legacy_unusable", cite_legacy)
-    # ``OrgSettingsRead`` false: the sign-in could not read the org-wide setting, which takes priority over these policies.
-    unread = any(item.get("OrgSettingsRead") is False for item in certificate)
     return _rec(policy_id, "met", "legacy_policies_allowed_list",
-                f"Requirement met: every app permission policy uses {legacy_field} AllowedAppList" + (ORG_APP_SETTING_UNREAD if unread else "."),
-                "legacy_allowed")
+                f"Requirement met: every app permission policy uses {legacy_field} AllowedAppList.", "legacy_allowed")
 
 
 # ---- list_exists: EXO 7.1 (transport_rule) and SS 4.1 (alerts) ----

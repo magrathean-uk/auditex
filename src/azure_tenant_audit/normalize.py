@@ -7,7 +7,13 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from . import break_glass, endpoint_posture, exchange_protection, external_sharing
+from . import (
+    break_glass,
+    endpoint_posture,
+    exchange_protection,
+    external_sharing,
+    sms_voice_retirement,
+)
 from . import privileged_roles as privileged_roles_artifact
 from .app_password_lifetime import app_lifetime_cap
 from .application_audit import application_audit_activity
@@ -37,6 +43,7 @@ from .collection_gaps import (
 )
 from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
 from .conditional_access_audit import ALL_GUESTS, is_ca_update
+from .conditional_access_plans import read_policy_plans
 from .contracts import ai_safe_key_is_sensitive
 from .data_minimisation import (
     SECURITY_SENDER_SUPPRESSED,
@@ -1409,6 +1416,7 @@ def _build_conditional_access_graph(
                 break_glass_unverified_groups=unverified_groups or None,
                 targeting=compact_targeting(targeting),
                 mfa_enforcement=mfa_enforcement,
+                sms_voice_requirement=sms_voice_retirement.policy_requirement(policy, auth_strengths),
                 relationships=list(relationships.values()),
             )
         )
@@ -1699,6 +1707,7 @@ def _build_identity_control_verdicts(
             access_payload, "identitySecurityDefaultsEnforcementPolicy", singleton=True
         )
         strengths = sources.endpoint_evidence(access_payload, "authenticationStrengthPolicies")
+        policy_plans = read_policy_plans(access_payload)
         auth_payload = collector_payloads.get("auth_methods", {})
         registration = _normalize_mfa_registration(sources.values(auth_payload, "userRegistrationDetails"))
         verdicts.append(
@@ -1711,6 +1720,7 @@ def _build_identity_control_verdicts(
                 sanctioned=sanctioned,
                 admin_scope=admin_scope,
                 unresolved_accounts=unresolved,
+                policy_plans=policy_plans,
             )
         )
         verdicts.append(
@@ -1722,6 +1732,7 @@ def _build_identity_control_verdicts(
                 admin_scope=admin_scope,
                 sanctioned=sanctioned,
                 unresolved_accounts=unresolved,
+                policy_plans=policy_plans,
             )
         )
         verdicts.append(
@@ -1732,6 +1743,7 @@ def _build_identity_control_verdicts(
                 sanctioned=sanctioned,
                 admin_scope=admin_scope,
                 unresolved_accounts=unresolved,
+                policy_plans=policy_plans,
             )
         )
     consent_payload = collector_payloads.get("consent_policy")
@@ -2402,6 +2414,7 @@ def build_normalized_snapshot(
             is_mfa_capable=item.get("isMfaCapable"),
             is_passwordless_capable=item.get("isPasswordlessCapable"),
             is_sspr_enabled=item.get("isSsprEnabled"),
+            **sms_voice_retirement.registration_fields(item),
         )
         for item in _values(collector_payloads.get("auth_methods", {}), "userRegistrationDetails")
         if item.get("id") or item.get("userPrincipalName")

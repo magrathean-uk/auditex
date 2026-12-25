@@ -33,11 +33,14 @@ accessreviews
 accesstoken
 accesstype
 account
+accountcount
 accountdisabledhijacked
 accountdisabledpasswordleak
 accountenabled
 accounting
 accounts
+accountsbyretirementdate
+accountsnotlisted
 accountsource
 action
 actionplan
@@ -101,6 +104,7 @@ advicemessage
 affected
 affectedcount
 affectedobjects
+affectedplans
 after
 afterdatetime
 afterduration
@@ -889,6 +893,8 @@ compromised
 concealednames
 conditionalaccess
 conditionalaccessgraph
+conditionalaccessplanrules
+conditionalaccessplans
 conditionalaccesspolicies
 conditionalaccesspolicy
 conditions
@@ -1394,6 +1400,8 @@ enabledmissing
 enablednotboolean
 enabledpolicies
 enabledpolicycount
+enabledrule
+enabledrulecount
 enabledsecuritygroups
 enablefilefilter
 enablefirstcontactsafetytips
@@ -1827,6 +1835,7 @@ gethostedcontentfilterrule
 getitem
 getitemproperty
 getitempropertyvalue
+getm365unifiedtenantsettings
 getmalwarefilterrule
 getmessage
 getmg
@@ -1888,6 +1897,7 @@ getsafelinkspolicy
 getsafelinksrule
 getsecret
 getsharingpolicy
+getteamsm365unifiedtenantsettingsrest
 getvariable
 getwinevent
 github
@@ -2560,6 +2570,7 @@ method
 methodenabled
 methodentrymissing
 methods
+methodsregistered
 methodsseen
 methodstateunusable
 metlownorisk
@@ -2571,12 +2582,15 @@ mfacombinations
 mfaenrollmentratio
 mfageneral
 mfanotregistered
+mfaphoneonly
+mfaphoneonlyreason
 mfaregistered
 mfaregistration
 mfaregistrationv2
 microsoft365
 microsoft365dsc
 microsoftadminportals
+microsoftauthenticatorpush
 microsoftgraphfound
 microsoftmanaged
 microsoftmaxscore
@@ -2729,6 +2743,7 @@ nodomains
 nodomainviolates
 noenabledalertpolicies
 noenabledriskpolicies
+noenabledrule
 noevidence
 noexpiration
 nofullprotectionrule
@@ -2786,6 +2801,8 @@ notcollected
 notcollectedarmdiagnosticsettings
 notcompared
 notcompromised
+notdetermined
+notdeterminedcount
 note
 notenabled
 notenforced
@@ -2809,6 +2826,7 @@ notlookedup
 notlookedupcount
 notmet
 notneeded
+notoffered
 notread
 notreassessed
 notreassessedcount
@@ -3137,6 +3155,7 @@ pinnedrevision
 pinvalid
 placeholders
 plane
+planid
 plannedcommands
 platform
 platformcounts
@@ -3153,6 +3172,7 @@ pointersha256
 policies
 policiesexclusionunverified
 policiesmissingbreakglassexclusion
+policiesonlyverdict
 policiesread
 policieswithoutexclusion
 policieswithoutexplanation
@@ -3181,6 +3201,12 @@ policynames
 policynotincatalogue
 policynotinexport
 policyobjectabsent
+policyplans
+policyplansenabledrule
+policyplansnotoffered
+policyplansnotread
+policyplansrulestateunknown
+policyplanstruncated
 policyquery
 policyreadincomplete
 policyrisklevelsunreadable
@@ -3630,6 +3656,7 @@ resumefrom
 retentionbasis
 retentiondays
 retentionlimited
+retirementdates
 retryaftersec
 retryexhausted
 returncode
@@ -3752,6 +3779,7 @@ rulesourcetype
 rulespassed
 rulesspec
 rulessupporting
+rulestateunknown
 rulestateunusable
 rulestatuses
 ruleswithproofrows
@@ -4112,6 +4140,7 @@ small
 smbbusiness
 smbbusinessessentials
 smbbusinesspremium
+smsvoicerequirement
 smtp
 smtpauthenabledmailboxcount
 smtpclientauthdisabled
@@ -4503,6 +4532,7 @@ unbackedstatuscount
 unblockallthirdpartyapiaccess
 uncataloguedrequirementids
 unclassified
+unclassifiedmethods
 uncompromised
 unconsentedchildgroup
 uncoveredroles

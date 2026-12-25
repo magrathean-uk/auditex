@@ -153,7 +153,8 @@ links. Anyone links are unaffected. The published rollout does not prove a parti
 Why: Exchange Online PowerShell, Security & Compliance PowerShell and the Teams admin API decide what the app
 may see from its directory role, not from API permissions. Global Reader is a read-only role that Microsoft
 lists for app-only Exchange and Security & Compliance PowerShell. Collectors: exchange_policy, teams_policy.
-SCuBA: the MS.EXO and MS.SECURITYSUITE policies listed above and MS.TEAMS 1.1-1.7, 2.1-2.3, 4.1, 5.1-5.3.
+SCuBA: the MS.EXO and MS.SECURITYSUITE policies listed above and MS.TEAMS 1.1-1.7, 2.1-2.3 and 4.1. MS.TEAMS 5.1-5.3
+stay not assessed: only a user sign-in can read the org-wide app settings that decide them.
 
 ## Step 4: Create and upload the certificate
 

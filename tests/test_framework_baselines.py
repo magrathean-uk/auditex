@@ -33,8 +33,10 @@ _DIAGNOSTIC_RULES = {
     "collector.issue.permission",
     "ca.enforcement_unverified",
     "ca.break_glass_exclusion_unverified",
+    "ca.strength_sms_voice_only_unverified",
     "consent_policy.user_consent_unverified",
     "identity.admin_set_unverified",
+    "identity.mfa_phone_only_unverified",
     "reports_usage.concealed_names",
     "collector.issue.service",
     "collector.issue.collector",
@@ -63,6 +65,7 @@ _EXPECTED_CIS_V7 = {
     "dns_posture.dmarc_policy_invalid",
     "dns_posture.dmarc_rua_invalid",
     "dns_posture.dmarc_rua_missing",
+    "dns_posture.dmarc_ruf_missing",
     "dns_posture.spf_missing",
     "dns_posture.spf_multiple_records",
     "dns_posture.spf_passthrough",
@@ -162,10 +165,10 @@ def test_mapping_completeness_for_verified_benchmarks() -> None:
     assert _rules_with("ms_secure_score") == _EXPECTED_SECURE_SCORE
     # Every non-diagnostic rule either has a verified CIS v7 control or a
     # Microsoft framework anchor (Zero Trust pillar or MCSB control), except
-    # BIMI, which has no Microsoft or CIS counterpart, and DMARC failure
-    # reports, which only the SCuBA baseline asks for (a SHOULD): a missing
-    # address must not fail a whole pillar.
-    unanchored = {"dns_posture.bimi_logo_insecure", "dns_posture.dmarc_ruf_missing"}
+    # BIMI, which has no Microsoft or CIS counterpart. What still depends on SMS
+    # and voice is information about a change Microsoft makes later: it fails no
+    # control today, so those rules claim none.
+    unanchored = {"dns_posture.bimi_logo_insecure", "ca.strength_sms_voice_only", "identity.mfa_phone_only"}
     for rule_id in set(_MAPPINGS) - _DIAGNOSTIC_RULES - unanchored:
         mapping = _MAPPINGS[rule_id]
         assert mapping.get("cis_m365_v7") or mapping.get("ms_zero_trust") or mapping.get("mcsb"), rule_id
@@ -179,8 +182,11 @@ def test_corrected_cis_numbers_for_email_authentication() -> None:
     # A domain without one effective record has no policy and names no report address either.
     for rule in ("dns_posture.dmarc_missing", "dns_posture.dmarc_multiple_records"):
         assert _MAPPINGS[rule]["cisa_scuba"] == ["MS.EXO.4.1v1", "MS.EXO.4.2v1", "MS.EXO.4.4v1"]
+    # CIS v7.0.0 lists rua and ruf among its audit criteria for 2.1.10, SCuBA asks for both contacts. No Zero Trust pillar:
+    # a missing address for failure reports must not fail a whole pillar.
     ruf = _MAPPINGS["dns_posture.dmarc_ruf_missing"]
-    assert ruf["cisa_scuba"] == ["MS.EXO.4.4v1"] and set(ruf) == {"cisa_scuba", "nist_800_53", "iso_27001"}
+    assert ruf["cis_m365_v7"] == ["2.1.10"] and ruf["cisa_scuba"] == ["MS.EXO.4.4v1"]
+    assert set(ruf) == {"cis_m365_v7", "cisa_scuba", "nist_800_53", "iso_27001"}
 
 
 def _finding(mappings: dict) -> dict:

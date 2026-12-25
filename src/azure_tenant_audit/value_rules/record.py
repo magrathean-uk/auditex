@@ -15,10 +15,12 @@ ITEM_LABEL = "data_unusable_item_label_absent"
 MANUAL_ASSESSMENT_REQUIRED = "data_unavailable_manual_check"
 
 LIMIT_UNUSABLE = "evidence_unusable"
-# How a met answer ends when the setting that takes priority over the judged ones was not read, and the limitation the
-# answer then carries.
-ORG_APP_SETTING_UNREAD = "; the org-wide app setting, which takes priority over these policies, was not read."
-ORG_APP_SETTING_LIMITATION = f"{SECTION_NOT_COLLECTED}:tenant_app_settings"
+MISSING_SECTIONS = "Data unavailable: required evidence section(s) not collected: "
+# MS.TEAMS.5.1v2 to 5.3v2 after a sign-in with a certificate: the missing section, and why the policies that were read do
+# not answer in its place.
+ORG_APP_SETTING_UNREAD = (
+    f"{MISSING_SECTIONS}tenant_app_settings; a sign-in with a certificate cannot read the org-wide app settings, and the app "
+    "permission policies do not answer instead, because they no longer apply if the tenant has moved to app centric management.")
 REC_BY_KIND = {"blocked": "check_licence_or_permissions", "absent": "recollect_unusable_evidence",
                "unusable": "recollect_unusable_evidence", "undecidable": "review_policy_against_baseline_text"}
 BLOCKED_CODES = frozenset({"data_unavailable_no_licence", "data_unavailable_licence_flag_unusable",
@@ -45,9 +47,12 @@ def evidence_kind(code: str) -> str | None:
     raise ValueError("Unsupported evidence reason code")
 
 
-def met_limitations(reason_text: str) -> list[str]:
-    """What a met answer rests on besides the settings it judged: the deciding source it says was not read."""
-    return [ORG_APP_SETTING_LIMITATION] if reason_text.endswith(ORG_APP_SETTING_UNREAD) else []
+def names_missing_sections(text: str, cited: list[str]) -> bool:
+    """Whether a section_not_collected reason text names exactly the cited sections."""
+    texts = [MISSING_SECTIONS + ", ".join(cited) + "."]
+    if cited == ["tenant_app_settings"]:
+        texts.append(ORG_APP_SETTING_UNREAD)
+    return text in texts
 
 
 def _marker(value: Any) -> bool:
@@ -105,8 +110,7 @@ def checked(record: dict[str, Any]) -> dict[str, Any]:
     if record["cell"] == "section_not_collected":
         if not cited or cited != [name for name in row["sections"] if name in cited]:
             raise ValueError("Value-rule answer cites the wrong section")
-        if record["reason_text"] != ("Data unavailable: required evidence section(s) not collected: "
-                                      + ", ".join(cited) + "."):
+        if not names_missing_sections(record["reason_text"], cited):
             raise ValueError("Value-rule missing-section reason differs from citation")
     elif (row["sections"] if cited is None else cited) not in citation_variants(entry):
         raise ValueError("Value-rule answer cites the wrong section")
@@ -118,7 +122,7 @@ def _not_collected(policy_id: str, projection: dict[str, Any], names: list[str] 
     if not cited:
         return None
     return _A(policy_id, SECTION_NOT_COLLECTED,
-              "Data unavailable: required evidence section(s) not collected: " + ", ".join(cited) + ".",
+              MISSING_SECTIONS + ", ".join(cited) + ".",
               "section_not_collected", cited)
 
 

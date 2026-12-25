@@ -32,6 +32,13 @@ projection. See [role settings](https://learn.microsoft.com/en-us/entra/id-gover
 [Groups settings](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/groups-role-settings)
 and [schedule requests](https://learn.microsoft.com/en-us/graph/api/rbacapplication-list-roleassignmentschedulerequests?view=graph-rest-1.0).
 
+During sign-in, Microsoft Entra evaluates the rules of Conditional Access policy plans (preview) beside the policies, and
+access needs every applicable policy and rule to be satisfied. Auditex reads whether a rule is enabled and does not judge
+what it requires. A rule adds requirements only, so a met answer stands. A not met answer of the ten Conditional Access
+policies reads not assessed when a rule is enabled or the plans could not be read in full: review the enabled rules by hand.
+A run from before the plans were read, a tenant that Graph does not offer them to and a ScubaGear export are answered on
+the policies alone. See [policy plans](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-conditional-access-policy-plans).
+
 Token Protection is a Conditional Access session control with platform, client and resource restrictions; named
 locations supply location-condition inputs. Auditex reads Conditional Access and named locations but does not score
 Token Protection as a dedicated SCuBA policy. See [Token Protection](https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-token-protection)
