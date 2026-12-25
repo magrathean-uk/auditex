@@ -2230,6 +2230,7 @@ iserror
 isexpirationrequired
 isguest
 islocalhost
+ismfacapable
 ismfaregistered
 iso27001
 isolatedscopes
@@ -4535,6 +4536,7 @@ unreadcollectors
 unreadconditions
 unrecognised
 unrecognisedfield
+unrecognisedpolicies
 unrecognisedsettings
 unrecognisedseverityrows
 unrecognisedvalues

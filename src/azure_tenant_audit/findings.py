@@ -28,6 +28,7 @@ from .attack_graph import (
     TIER0_GRAPH_PERMISSIONS,
     TIER0_ROLE_TEMPLATES,
     analyze_attack_graph,
+    mfa_missing,
     route_rule_id,
 )
 from .autopilot import build_board_report_sections, completed_collector_count
@@ -631,8 +632,10 @@ def _first_long_validity_secret(credentials: list[Any]) -> dict[str, Any] | None
         if end is None:
             return {**credential, "validity_days": None, "open_ended": True}
         if start is None:
-            continue
-        if (end if end.tzinfo else end.replace(tzinfo=UTC)) <= _utc_now():
+            start = _utc_now()  # what is left of its life is the least it can be valid for
+        # A time without an offset is UTC: an offline bundle can hold one beside a time that has one.
+        start, end = (moment if moment.tzinfo else moment.replace(tzinfo=UTC) for moment in (start, end))
+        if end <= _utc_now():
             # An expired secret cannot be used; secret_expired reports it.
             continue
         validity_days = int((end - start).total_seconds() // 86400)
@@ -1322,7 +1325,7 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
             if row.get("principal_name")
             for registration in registrations.get(str(row.get("principal_name")).lower()) or []
         ]
-        unregistered = _by_record_key(row for row in candidates if row.get("is_mfa_registered") is False)
+        unregistered = _by_record_key(row for row in candidates if mfa_missing(row))
         if not unregistered:
             continue
         # A disabled account cannot sign in: identity.global_admin_disabled reports it.
@@ -1359,6 +1362,7 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
                         ),
                     ],
                     **_metadata_for("identity.global_admin_mfa_not_registered"),
+                    **_method_not_allowed("Global Administrator", registration),
                 }
             )
         )
@@ -1569,6 +1573,20 @@ def _privileged_roles_for_mfa(normalized_snapshot: dict[str, Any]) -> dict[str, 
     return by_principal
 
 
+def _method_not_allowed(subject: str, registration: dict[str, Any]) -> dict[str, str]:
+    """The texts of an MFA registration finding on an account that has a method, but none that the policy allows."""
+    if registration.get("is_mfa_registered") is not True:
+        return {}
+    return {
+        "title": f"{subject} has no MFA method that the policy allows",
+        "description": "The account registered an MFA method, but the authentication methods policy does not allow any method it "
+        "registered, so it is not capable of MFA (isMfaCapable is false). This reports the methods only, not whether MFA is required "
+        "at sign-in.",
+        "remediation": "Have the user register a method that the authentication methods policy allows, preferably a phishing-resistant "
+        "one. Do not allow a weak method again to clear this finding.",
+    }
+
+
 def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     """MFA registration findings.
 
@@ -1595,7 +1613,7 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
         subject = str(row.get("id") or "").lower() or str(row.get("user_principal_name") or "").lower() or f"#{position}"
         registrations_of.setdefault(subject, []).append(row)
     for subject_rows in registrations_of.values():
-        unregistered = _by_record_key(row for row in subject_rows if row.get("is_mfa_registered") is False)
+        unregistered = _by_record_key(row for row in subject_rows if mfa_missing(row))
         if not unregistered:
             continue
         registration = unregistered[0]
@@ -1639,13 +1657,18 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
                         "collector": "auth_methods",
                         "affected_objects": [affected],
                         "evidence": {**registration, "privileged_roles": role_rows, "identified_by": identified_by},
-                        "returned_value": {"is_mfa_registered": False, "privileged_roles": role_rows},
+                        "returned_value": {
+                            "is_mfa_registered": registration.get("is_mfa_registered"),
+                            **({"is_mfa_capable": registration["is_mfa_capable"]} if "is_mfa_capable" in registration else {}),
+                            "privileged_roles": role_rows,
+                        },
                         "evidence_refs": [
                             *registration_refs,
                             *(_normalized_evidence_refs(_ADMIN_SET_SECTION, admin_row, "identity") if admin_row else []),
                             *(ref for entry in roles for ref in entry["refs"]),
                         ],
                         **_metadata_for("identity.privileged_mfa_not_registered"),
+                        **_method_not_allowed("Privileged account", registration),
                     }
                 )
             )
@@ -1672,6 +1695,7 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
                     "returned_value": registration,
                     "evidence_refs": registration_refs,
                     **_metadata_for("identity.user_mfa_not_registered"),
+                    **_method_not_allowed("User", registration),
                 }
             )
         )
@@ -2199,6 +2223,8 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                         "verdict": "limited",
                         "consent_mode": consent.get("consent_mode"),
                         "limited_policies": consent.get("limited_policies") or [],
+                        # Another assignment that was not evaluated can allow more than the limited one.
+                        **({"reasons": consent["reasons"]} if consent.get("reasons") else {}),
                     },
                     "evidence_refs": [
                         *_verdict_ref("user_consent", "consent_policy"),

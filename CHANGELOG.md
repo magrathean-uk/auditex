@@ -91,6 +91,20 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - The mail-forwarding controls read not assessed when Exchange did not return the values behind them.
 - The guest invitation controls fail when every member may invite guests, and read not assessed when the setting was
   not returned.
+- CIS 5.1.5.1 and MS.AAD.5.2 passed in a tenant whose users may consent to any app when the grant was written
+  `managePermissionGrantsForSelf...`, as Microsoft's own examples write it. Letter case no longer matters, and an
+  assignment that Auditex does not recognise reads not assessed instead of no consent. A limited grant beside a policy
+  that Auditex does not evaluate now fails both controls; they read not assessed.
+- CIS 5.2.3.4 passed for users who registered only an MFA method that the authentication methods policy does not allow,
+  for example SMS after it was switched off. The MFA registration findings now cover them, and the attack path rule counts
+  them as accounts without MFA. Expect new findings, critical for a Global Administrator.
+- CIS 5.1.5.2 and MS.AAD.5.3 (admin consent workflow) read not assessed when Microsoft returned no readable switch. They
+  passed.
+- CIS 1.1.3 and MS.AAD.7.1 read not assessed in the report too when a group holds Global Administrator, because who is
+  eligible for the group is not read. They passed when the group had a standing member. More than the allowed number of
+  counted administrators still fails.
+- An app secret without a start date is measured from today, so one that ends decades from now raises the finding on long
+  validity.
 - The rule on open Teams external access reads not assessed when it was not read whether user-level policies may replace
   the organisation-wide domain list, as MS.TEAMS.2.1 already did. It passed when the switch was missing.
 - The Secure Score rule reads not assessed when the newest score that Microsoft returns is not usable, a score above the
