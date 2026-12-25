@@ -6,6 +6,7 @@ SS 4.1 are code (spec section 2).
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -243,16 +244,33 @@ def setting_cascade(policy_id: str, row: dict[str, Any], sections: dict[str, Any
 TRANSPORT_CONJUNCTS = (("State", "Enabled"), ("Mode", "Enforce"), ("FromScope", "NotInOrganization"))
 
 
+# Everything that shows nothing: controls, white space, the code points that Unicode lists as default-ignorable (Hangul
+# fillers, joiners, direction marks, variation selectors, tags), the blank Braille pattern and lone surrogates. A fixed
+# list, because what ``str.isprintable`` says depends on the Unicode version of the Python that runs.
+_VISIBLE_RE = re.compile(
+    r"[^\x00-\x20\x7f-\xa0\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180f\u2000-\u200f\u2028-\u202f"
+    r"\u205f-\u206f\u2800\u3000\u3164\ud800-\udfff\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb"
+    r"\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
+)
+
+
+def visible(text) -> bool:
+    """Whether a reader of the mail sees something: a prefix of spaces or of invisible characters warns nobody."""
+    return type(text) is str and _VISIBLE_RE.search(text) is not None
+
+
 def _transport_rule(rule: dict) -> str:
-    """'q' qualifies, 'x' excluded (a listed field present and different; PrependSubject null, "" or []), 'u' unusable."""
+    """'q' qualifies, 'x' excluded (a listed field present and different; PrependSubject null, [] or without a visible
+    character), 'u' unusable."""
     checks = ["u" if key not in rule else ("q" if rule[key] == want else "x") for key, want in TRANSPORT_CONJUNCTS]
     if "PrependSubject" not in rule:
         checks.append("u")
     else:
         prepend = rule["PrependSubject"]
-        if prepend is None or prepend == "" or prepend == []:
+        texts = prepend if isinstance(prepend, list) else [prepend]
+        if prepend is None or all(type(text) is str and not visible(text) for text in texts):
             checks.append("x")
-        elif isinstance(prepend, (str, list)):
+        elif any(visible(text) for text in texts):
             checks.append("q")
         else:
             checks.append("u")

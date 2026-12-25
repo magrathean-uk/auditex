@@ -303,3 +303,22 @@ def test_a_warning_rule_that_covers_only_some_external_mail_is_not_a_pass(tmp_pa
     # A second rule for all external mail settles it.
     make_bundle(tmp_path, {'transport_rule': [row, *ROWS['transport_rule']]})
     assert assess('MS.EXO.7.1v1', projection.project_run(tmp_path).rule_sections)['verdict'] == 'met'
+
+
+@pytest.mark.parametrize('prefix,verdict', [
+    ('[External]', 'met'), ('\u26a0 ', 'met'), (['', '[External]'], 'met'),
+    # ScubaGear counts characters, so one space is a warning there. Nobody who reads the mail sees one.
+    (' ', 'not_met'), (' \t\u00a0', 'not_met'), ('\u200b', 'not_met'), ([' '], 'not_met'), ('', 'not_met'), (None, 'not_met'), ([], 'not_met'),
+    # Characters that Unicode calls letters or symbols and that show nothing: Hangul fillers, the blank Braille pattern,
+    # variation selectors and tags.
+    *((char, 'not_met') for char in '\u3164\u115f\u1160\uffa0\u2800\u034f\ufe0f\U000e0100\u180b\u17b4\u00ad\u2060\ufeff\u200f\u3000\x07'),
+    # The answer does not depend on which characters the Python version knows.
+    ('\U0001fa77 ', 'met'), ('\U0001fae9', 'met'), ('\uf8ff', 'met'), ('\u0301', 'met'), ('.', 'met'),
+])
+def test_only_a_subject_prefix_that_a_reader_can_see_warns_on_external_mail(tmp_path, prefix, verdict):
+    from azure_tenant_audit.value_rules import assess
+    row = {**ROWS['transport_rule'][0], 'PrependSubject': prefix}
+    assert assess('MS.EXO.7.1v1', {'transport_rule': [row]})['verdict'] == verdict
+    if not isinstance(prefix, list):
+        make_bundle(tmp_path, {'transport_rule': [row]})
+        assert assess('MS.EXO.7.1v1', projection.project_run(tmp_path).rule_sections)['verdict'] == verdict

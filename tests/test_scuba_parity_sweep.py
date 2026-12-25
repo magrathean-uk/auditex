@@ -774,3 +774,15 @@ def test_failed_setting_event_read_renders_a_collector_error() -> None:
     assert render_events(sections) == {
         "google_setting_events": {"settingEvents": {"error": "Forbidden", "error_class": "insufficient_permissions"}}
     }
+
+
+@pytest.mark.parametrize(("rule", "expected"), [
+    ({"PrependSubject": " "}, True), ({"PrependSubject": "\u3164"}, True), ({"PrependSubject": "[External]"}, False), ({"PrependSubject": ""}, False), ({"PrependSubject": None}, False),
+    ({"PrependSubject": " ", "State": "Disabled"}, False), ({"PrependSubject": " ", "FromScope": None}, False),
+])
+def test_the_invisible_warning_is_documented_only_where_the_export_holds_one(rule: dict, expected: bool) -> None:
+    from scuba_parity.conditions import holds
+
+    row = {"State": "Enabled", "Mode": "Enforce", "FromScope": "NotInOrganization", **rule}
+    assert holds("subject_prefix_without_visible_text", "MS.EXO.7.1v1", {}, {"transport_rule": [row]}) is expected
+    assert holds("subject_prefix_without_visible_text", "MS.EXO.7.1v1", {}, None) is False

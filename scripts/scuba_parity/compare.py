@@ -50,7 +50,7 @@ DEFAULT_KIND = "intended"
 # was checked and found (``conditions.holds``, on a generated tenant); without a check it explains nothing.
 CONDITIONS = frozenset({
     "inherited_under_off_top_unit", "clocks_differ", "break_glass_accounts_configured", "null_power_bi_denial_reason",
-    "tenant_id_not_canonical", "consent_settings_group_without_name",
+    "tenant_id_not_canonical", "consent_settings_group_without_name", "subject_prefix_without_visible_text",
 })
 
 CATEGORIES = (

@@ -26,7 +26,12 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from .dns_lookup import CISA_RUA, DMARC_RULE_TAGS
+from .dns_lookup import (
+    CISA_RUA,
+    DEFAULT_DKIM_SELECTORS,
+    DMARC_RULE_TAGS,
+    FALLBACK_DKIM_SELECTORS,
+)
 
 WITHHELD = "withheld"
 UNUSABLE = "unusable"
@@ -53,7 +58,11 @@ _M365_DNS_RULES = frozenset(
     "dmarc_pct_partial dmarc_rua_invalid dkim_missing bimi_logo_insecure mta_sts_missing mta_sts_policy_invalid "
     "mta_sts_testing_mode tls_rpt_missing".split()
 )
-_REF_PREFIX = r"dns_posture|google_domain_posture|google\.dns_[a-z_]+"
+# The read of one domain is a call of its own, named after the domain (``posture:<domain>``, ``public_footprint:<domain>``)
+# in the coverage rows and in every ledger, gap record and finding built from them, with or without its collector in front.
+_CALL_PREFIX = r"(?:(?:google_)?dns_posture[.:])?(?:posture|public_footprint)"
+_REF_PREFIX = _CALL_PREFIX + r"|dns_posture|google_domain_posture|google\.dns_[a-z_]+"
+_CALL_PREFIX_RE = re.compile(_CALL_PREFIX)
 _REF_RE = re.compile(r"(?P<prefix>" + _REF_PREFIX + r"):(?P<rest>.*)\Z", re.DOTALL)
 # The domain part is all of an id but a final ``:<rule>`` (and an optional numeric row index after it): a real id is
 # ``dns_posture:<domain>:<rule>``, so a rule name inside the domain text (a URL path such as ``/x:spf_missing:y``) stays
@@ -63,10 +72,46 @@ _M365_RULE_RE = re.compile(
 )
 # In free text the domain part of an id runs to the next space, quote or delimiter, whatever its shape (internationalised,
 # single-label, URL-shaped, trailing dots). A pseudonym (``Id <hex>``) is matched first so a rewritten id stays as it is.
-_DNS_REF_RE = re.compile(
-    r"(?<![\w.])(?P<prefix>" + _REF_PREFIX + r"):"
-    r"(?P<name>(?:User|Id|Group|Guid) [0-9a-f]{16}(?![0-9a-f])|[^\s\"'`<>|,;&()\[\]{}]+)"
+_PSEUDONYM_TEXT = r"(?:User|Id|Group|Guid) [0-9a-f]{16}(?![0-9a-f])"
+_TOKEN = r"[^\s\"'`<>|,;&()\[\]{}]"
+_DNS_REF_RE = re.compile(r"(?<![\w.])(?P<prefix>" + _REF_PREFIX + r"):(?P<name>" + _PSEUDONYM_TEXT + "|" + _TOKEN + "+)")
+# The part of a query name in front of the domain that Auditex chose itself, so it names no tenant.
+_QUERY_LABELS = (r"(?:(?:_dmarc|_mta-sts|_smtp\._tls|default\._bimi|(?:"
+                 + "|".join((*DEFAULT_DKIM_SELECTORS, *FALLBACK_DKIM_SELECTORS)) + r")\._domainkey)\.)?")
+FEDERATED_RULE = "exposure.federated_domain_metadata_public"
+_POLICY_HOST = r"(?<![\w.-])mta-sts\.(?!txt[.:!?]*(?![\w.-]))"
+_HOST_NAME = _PSEUDONYM_TEXT + r"|[^\s\"'`<>|,;&()\[\]{}/:\\]+"
+# The text of a failed MTA-STS policy read (``<class>: <what the library said>``, cut off after 300 characters). It can
+# quote every name on a certificate, so only the class, a reason of ours and the host are shared.
+_CELL = r"(?:(?!</)[^\n|])"
+_TRANSPORT_ERROR_RE = re.compile(
+    r"\b(?P<kind>[A-Za-z_]{0,60}(?:Error|Timeout|Exception|error)): " + _CELL + "{0,600}?" + _POLICY_HOST + "(?P<name>" + _HOST_NAME + ")"
+    + _CELL + "{0,600}"
 )
+_TRANSPORT_REASONS = (
+    ("timed out", "timed out"), ("resolve", "host name not found"), ("name or service", "host name not found"),
+    ("refused", "connection refused"), ("doesn't match", "certificate not valid for the host"),
+    ("not valid for", "certificate not valid for the host"), ("certificate", "certificate not accepted"),
+)
+# The addresses of these reads, the finding on the discovery read of a federated domain, the web host of an MTA-STS policy
+# (alone in the text of a transport error) and the error texts of ``DohClient``, which name the query.
+_DNS_ADDRESS_RES = (
+    re.compile(r"(?P<lead>(?<![\w.])doh://(?!records/))(?P<name>" + _PSEUDONYM_TEXT + "|" + _TOKEN + "+)(?P<end>)"),
+    re.compile(r"(?P<lead>https://login\.microsoftonline\.(?:com|us)/)(?P<name>" + _PSEUDONYM_TEXT + "|" + _TOKEN
+               + r"{1,2000}?)(?P<end>/v2\.0/\.well-known/openid-configuration)"),
+    re.compile(r"(?P<lead>(?<![\w.])exposure:)(?P<name>" + _PSEUDONYM_TEXT + "|" + _TOKEN
+               + r"{1,2000}?)(?P<end>:federated_domain_metadata_public)(?![\w])"),
+    re.compile(r"(?P<lead>" + _POLICY_HOST + r")(?P<name>" + _HOST_NAME + ")(?P<end>)"),
+    re.compile(r"(?P<lead>\bDoH\b[^\n]{0,400}?\b(?:for|answer) [A-Z]{1,10} " + _QUERY_LABELS + ")(?P<name>" + _PSEUDONYM_TEXT + r"|\S+)(?P<end>)"),
+)
+_DNS_ADDRESS_MARKS = ("://", "DoH ", "mta-sts.", "exposure:")
+# A read of the collector that covers all domains, and the row number of a ledger id: neither names a domain.
+_WHOLE_READ_RE = re.compile(
+    r"(?:domains|domainPosture|publicFootprint|posture|public_footprint|spf_records|dkim_records|dmarc_records|dohEndpoint|collector)"
+    r"(?::[0-9]+)?"
+)
+# What can stand where the discovery address has a domain and names none.
+_NO_DOMAIN_RE = re.compile(r"common|organizations|consumers|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 # Sentence punctuation after an id in free text stays outside the pseudonym.
 _TRAILING = ".:!?"
 _DNS_REF_FIELDS = ("id", "finding_id", "record_key", "key")
@@ -202,6 +247,8 @@ def _host(text: str) -> str:
         host = re.split(r"[/?#\\]", host, maxsplit=1)[0].rpartition("@")[2]
         host = re.sub(r":[0-9]*\Z", "", host)
     host = host.lower().rstrip(".")
+    if len(host) > 253 or any(len(label) > 63 for label in re.split("[.\u3002\uff0e\uff61]", host)):
+        return host  # no DNS name is that long, and the time to encode one grows with the square of its length
     try:
         return host.encode("idna").decode("ascii")
     except UnicodeError:
@@ -220,11 +267,19 @@ def _name(value: Any, pseudonymise: Pseudonymise) -> Any:
 
 
 def _split_rule(prefix: str, rest: str) -> tuple[str, str]:
-    """``rest`` of an id as (domain part, ``:<rule>`` suffix or ``""``)."""
+    """``rest`` of an id as (domain part, ``:<rule>`` suffix or ``""``). The domain part of an id without one is ``""``."""
     if prefix == "dns_posture":
+        if _WHOLE_READ_RE.fullmatch(rest):
+            return "", ":" + rest
         match = _M365_RULE_RE.match(rest)
         if match is not None:
             return match["name"], ":" + match["rule"]
+    elif _CALL_PREFIX_RE.fullmatch(prefix):
+        if rest.isdecimal():
+            return "", ":" + rest
+        name, separator, index = rest.rpartition(":")  # the id of a ledger row ends in its number
+        if separator and index.isdecimal():
+            return name, separator + index
     return rest, ""
 
 
@@ -235,12 +290,42 @@ def dns_ref(value: str, pseudonymise: Pseudonymise) -> str:
     if match is None:
         return _pseudo(pseudonymise, value)
     name, rule = _split_rule(match["prefix"], match["rest"])
+    if not name and rule:
+        return value
     return f"{match['prefix']}:{_pseudo(pseudonymise, name)}{rule}"
+
+
+def _address_text(text: str, pseudonymise: Pseudonymise) -> str:
+    """``text`` with the DNS name in the address of a DNS or discovery read, and in a resolver error, replaced."""
+    def replace(match: re.Match[str]) -> str:
+        token = match["name"]
+        if token.startswith(("User ", "Id ", "Group ", "Guid ")) or _NO_DOMAIN_RE.fullmatch(token):
+            return match[0]
+        body = token.rstrip(_TRAILING)
+        return f"{match['lead']}{_pseudo(pseudonymise, body)}{token[len(body):]}{match['end']}" if body else match[0]
+
+    def reason(match: re.Match[str]) -> str:
+        if re.fullmatch(_PSEUDONYM_TEXT, match["name"]):
+            return match[0]
+        said = match[0].lower()
+        why = next((ours for theirs, ours in _TRANSPORT_REASONS if theirs in said), "details withheld")
+        blank = match[0][len(match[0].rstrip()):]
+        return f"{match['kind']}: {why} (mta-sts.{_pseudo(pseudonymise, match['name'].rstrip(_TRAILING))}){blank}"
+
+    text = _TRANSPORT_ERROR_RE.sub(reason, text)
+    for pattern in _DNS_ADDRESS_RES:
+        text = pattern.sub(replace, text)
+    return text
 
 
 def dns_ref_text(text: str, pseudonymise: Pseudonymise) -> str:
     """``text`` with the DNS name in every DNS-derived id (``dns_posture:<name>``, ``google_domain_posture:<name>``,
-    ``google.dns_<rule>:<name>``) replaced by its pseudonym."""
+    ``google.dns_<rule>:<name>``), call name (``posture:<name>``) and address (``doh://<name>``) replaced by its
+    pseudonym."""
+    if any(mark in text for mark in _DNS_ADDRESS_MARKS):
+        # A call name whose domain is URL-shaped is one id, not an address.
+        if any(char.isspace() for char in text) or not _REF_RE.match(text):
+            text = _address_text(text, pseudonymise)
     if ":" not in text:
         return text
     if not any(char.isspace() for char in text) and _REF_RE.match(text):
@@ -542,7 +627,7 @@ def _scuba_row(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[An
 
 
 def _dns_rule(rule: Any) -> bool:
-    return isinstance(rule, str) and (rule.startswith("dns_posture.") or rule.startswith("google.dns_"))
+    return isinstance(rule, str) and (rule.startswith(("dns_posture.", "google.dns_")) or rule == FEDERATED_RULE)
 
 
 def _returned(rule: str, value: Any, pseudonymise: Pseudonymise) -> Any:
@@ -576,6 +661,8 @@ def _returned(rule: str, value: Any, pseudonymise: Pseudonymise) -> Any:
             return UNUSABLE
         return {"fetch_status": _vocab(value.get("fetch_status"), _MTA_STS_FETCH),
                 "http_status": _count_value(value.get("http_status"))}
+    if rule == FEDERATED_RULE:
+        return value  # how the domain signs in and whether a tenant id is public
     if rule in ("google.dns_spf_missing", "google.dns_spf_multiple_records", "google.dns_dkim_missing"):
         return _name(value, pseudonymise)
     return None if value is None else UNUSABLE
@@ -607,7 +694,11 @@ def _rule_of(record: Mapping[Any, Any]) -> Any:
     if record.get("rule_id") is not None or not isinstance(record.get("affected_objects"), list):
         return record.get("rule_id")
     name = str(record.get("id") or "")
+    if name.startswith("exposure:") and name.endswith(":" + FEDERATED_RULE.partition(".")[2]):
+        return FEDERATED_RULE
     match = _REF_RE.match(name)
+    if match is not None and match["prefix"] == "dns_posture" and _WHOLE_READ_RE.fullmatch(match["rest"]):
+        return None  # a read that covers all domains: its objects are addresses, not domains
     if match is None:
         return next((rule for rule in _DIAGNOSTIC_RULES if name.startswith(f"{rule}:")), None)
     if match["prefix"] == "dns_posture":
@@ -658,13 +749,22 @@ def _posture_kind(record: Mapping[Any, Any]) -> str | None:
     return None
 
 
+def _is_footprint(record: Mapping[Any, Any]) -> bool:
+    """A record of the public discovery read of one domain, or its row in the report."""
+    ref = record.get("evidence_ref")
+    keys = (record.get("key"), ref.get("record_key") if isinstance(ref, Mapping) else None)
+    return "domain" in record and (
+        record.get("kind") == "public_footprint" or any(isinstance(key, str) and key.startswith("public_footprint:") for key in keys)
+    )
+
+
 def shareable_dns_record(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> Mapping[Any, Any]:
     """``record`` rewritten for a shareable profile, or ``record`` itself when it is not DNS posture output.
 
     Recognised shapes: a domain posture with ``spf``/``dmarc``/``dkim``/``mta_sts``/``tls_rpt``/``bimi`` sections
     (Google normalised and raw, Microsoft 365 raw), a flat Microsoft 365 ``dns_posture`` record (normalised, and the
-    ``evidence`` of a DNS finding), a SCuBA DNS row (``rdata``) or its resolver log entry (``query_answers``), and a
-    DNS finding or a row built from one. ``pseudonymise`` maps a DNS name to its keyed pseudonym (idempotent).
+    ``evidence`` of a DNS finding), a SCuBA DNS row (``rdata``) or its resolver log entry (``query_answers``), the public
+    discovery record of a domain, and a DNS finding or a row built from one. ``pseudonymise`` maps a DNS name to its keyed pseudonym (idempotent).
     """
     shape = _posture_kind(record)
     if shape == "nested":
@@ -673,6 +773,8 @@ def shareable_dns_record(record: Mapping[Any, Any], pseudonymise: Pseudonymise) 
         return _flat(record, pseudonymise)
     if ("rdata" in record and "domain" in record) or "query_answers" in record:
         return _scuba_row(record, pseudonymise)
+    if _is_footprint(record):
+        return {key: _name(value, pseudonymise) if key in ("domain", "id") else value for key, value in record.items()}
     rule = _rule_of(record)
     if _dns_rule(rule):
         return _finding(record, rule, pseudonymise)

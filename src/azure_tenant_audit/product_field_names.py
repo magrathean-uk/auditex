@@ -708,6 +708,7 @@ cells
 cellsourcefile
 ceplusassessortest
 ceplustest
+certificate
 certificateauthorityrefused
 certificatebasedauth
 certificateerror
@@ -3558,6 +3559,7 @@ reruncollectors
 reruntext
 resolution
 resolutionbasis
+resolve
 resolved
 resolvedcount
 resolveddatetime

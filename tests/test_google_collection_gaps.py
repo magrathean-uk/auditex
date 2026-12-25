@@ -551,3 +551,18 @@ def test_a_replayed_sample_drops_what_a_live_read_never_asks_for(tmp_path: Path)
     files = [item for item in (tmp_path / "out" / "T-r").rglob("*") if item.is_file()]
     assert files
     assert [item.name for item in files if marker.encode() in item.read_bytes()] == []
+
+
+def test_a_cut_list_of_one_group_or_user_is_named_by_its_kind(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``groupMembers:<address>`` names a person or a group in files that only say which lists were cut. The gap record
+    keeps the full name, so that the list can be found."""
+    _, run_dir = _live(tmp_path, monkeypatch, 2)
+
+    def read(name: str) -> dict:
+        return json.loads((run_dir / name).read_text(encoding="utf-8"))
+
+    cut = read("normalized/snapshot.json")["truncated_sections"]
+    assert cut == read("ai_context.json")["counts"]["truncated_sections"] == read("run-manifest.json")["truncated_sections"]
+    assert {"google_directory.users", "google_directory.groupMembers", "google_directory.oauthGrants"} <= set(cut)
+    assert cut == sorted(set(cut)) and not [name for name in cut if ":" in name or "@" in name]
+    assert any("@" in row["list"] for row in read("normalized/collection_gaps.json")["records"])

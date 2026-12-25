@@ -857,6 +857,15 @@ a mapping key or quoted in free text, is built from the pseudonymised domain wha
 host first (scheme, user information, path, query, port and trailing dots removed, lower-cased, IDNA-encoded), so no
 part of the original text, a rule name in its path included, is emitted. Only the prefix and the Microsoft 365 rule
 name (the last segment of an id, with an optional numeric row index) stay readable.
+The read of one domain is a call of its own, and its rows (API calls, coverage, blockers, collection gaps, the findings
+built from them, the public footprint and the finding on a federated domain) carry the same pseudonym: in the call name
+(`posture:<domain>`, `public_footprint:<domain>`), in the address (`doh://<domain>`, the Entra discovery address, the
+MTA-STS policy host) and in the error text of the read. A resolver error keeps the label in front of the domain, such as
+`_dmarc`. A DKIM selector that is not in the probe list can hold a name, so a query with one gets a pseudonym of the whole
+query name. The text of a failed MTA-STS policy read can quote other names on the certificate, so it is replaced by its
+error class, a reason and the masked host. Other evidence still names the tenant's domains: a masked mail address keeps its
+domain, and the JSON export has the directory's own domain list (`domain_hybrid_objects`, the Google domains). So the
+pseudonym keeps a DNS weakness from being read off next to a name; it does not hide which domains the tenant has.
 Raw SCuBA DNS rows show `rdata_count` and a pseudonymised `domain`, and their resolver log entries
 `query_answer_count` and `query_domain`.
 

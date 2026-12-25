@@ -882,6 +882,13 @@ def dmarc_undecided_rules(section: Any) -> frozenset[str]:
     return frozenset({"pct"}) if "pct" in tags and enforces else frozenset()
 
 
+# The DKIM selectors that Auditex tries by itself.
+DEFAULT_DKIM_SELECTORS = ("selector1", "selector2")
+# Probed only when DEFAULT_DKIM_SELECTORS all miss. Covers common non-M365 origins
+# (Google Workspace ``google``; SendGrid/Mailchimp/MailerLite ``s1``/``s2``;
+# manual rotations ``k1``; legacy ``default``/``mail``).
+FALLBACK_DKIM_SELECTORS = ("s1", "s2", "google", "default", "k1", "mail")
+
 # CISA's DMARC aggregate report address (BOD 18-01; SCuBA MS.EXO.4.3v1 and GWS.GMAIL.4.3v1).
 CISA_RUA = "reports@dmarc.cyber.dhs.gov"
 

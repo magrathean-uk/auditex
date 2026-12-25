@@ -18,6 +18,7 @@ from azure_tenant_audit.value_rules.gws.reduce import (
     lineage,
     service_on,
 )
+from azure_tenant_audit.value_rules.lookups import visible
 
 
 def _inherited_under_off_top_unit(policy_id: str, sections: dict[str, Any]) -> bool:
@@ -56,6 +57,14 @@ def _tenant_id_not_canonical(export: dict[str, Any]) -> bool:
     return canonical is not None and canonical != export["tenant_id"]
 
 
+def _subject_prefix_without_visible_text(export: dict[str, Any]) -> bool:
+    rules = export.get("transport_rule")
+    return isinstance(rules, list) and any(
+        isinstance(rule, dict) and (rule.get("State"), rule.get("Mode"), rule.get("FromScope")) == ("Enabled", "Enforce", "NotInOrganization")
+        and isinstance(rule.get("PrependSubject"), str) and rule["PrependSubject"] and not visible(rule["PrependSubject"])
+        for rule in rules)
+
+
 def holds(condition: str, policy_id: str, sections: dict[str, Any], export: dict[str, Any] | None) -> bool:
     if condition in ("clocks_differ", "break_glass_accounts_configured"):
         return False  # a sweep pins both sides to one instant and gives ScubaGoggles no break-glass account
@@ -69,4 +78,6 @@ def holds(condition: str, policy_id: str, sections: dict[str, Any], export: dict
         return _tenant_id_not_canonical(export)
     if condition == "consent_settings_group_without_name":
         return _consent_settings_group_without_name(export)
+    if condition == "subject_prefix_without_visible_text":
+        return _subject_prefix_without_visible_text(export)
     raise ValueError(f"unknown divergence condition {condition!r}")

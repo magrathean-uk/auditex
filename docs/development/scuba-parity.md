@@ -129,6 +129,9 @@ row: a failed prerequisite is not a documented rule difference.
   narrows a setting: PIM for Groups behind a highly privileged role (D3500), and further conditions or exceptions of the
   external mail rule (D3501). The same reading of a switched-off Safe Attachments or default app management policy, of
   narrowed DLP locations and of user-level Teams external access lands on verdict pairs that the `m365-spec` rows cover.
+- `parity-visible-warning Dn`: a value that meets the letter of the pinned ScubaGear rule and not the text of the
+  baseline. D3600: a rule that prepends only a space to the subject of external mail warns nobody, so Auditex answers
+  not met. ScubaGear counts the characters and passes.
 - D19 (no top-level event before a child-unit violation) matches `no_events` only, never `Error`.
 
 An entry may name a `condition`: the tenant state the difference comes from, described under `conditions` in the file.
@@ -139,6 +142,7 @@ verdict pair with another cause stays open.
 |---|---|---|
 | `inherited_under_off_top_unit` | D21, for the Google policies that depend on a service | checked on the tenant model |
 | `null_power_bi_denial_reason`, `tenant_id_not_canonical`, `consent_settings_group_without_name` | D2604, D2610, D2617, D2005 | checked on the export; no real export holds these states |
+| `subject_prefix_without_visible_text` | D3600 | checked on the export |
 | `clocks_differ`, `break_glass_accounts_configured` | D8, D9 | never holds: both sides judge at one instant, and no break-glass account is configured |
 
 `scuba-parity.py` and the acceptance replay check no condition, so there these entries explain nothing. In a
