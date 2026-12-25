@@ -810,3 +810,26 @@ def test_nothing_in_the_page_text_copies_the_folder_as_a_run_id() -> None:
     script = SCRIPT.read_text(encoding="utf-8")
     assert "['Run ID', r.run_name" not in script
     assert "(run.run_id || run.run_name) + ' · created '" in script
+
+
+def test_a_read_that_this_version_never_makes_leaves_the_run_partial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Five listings of ``ediscovery`` belonged to the CLI for Microsoft 365. The rest of the collector is read, so its row
+    says collected, and only this notice tells a reader who does not open the Access page. A skip that says nothing about
+    the collector (no DLP licence) is no reason for it."""
+    from graph_fakes import FakeGraph, run_collectors
+
+    fake = FakeGraph(lists={"/users": [], "/security/cases/ediscoveryCases": []}, objects={})
+    _, run_dir = run_collectors(monkeypatch, tmp_path, fake, "ediscovery,identity")
+    run = build_explorer_data(run_dir)
+
+    assert {row["collector"]: row["status"] for row in run["collectors"] if row["status"] != "not_selected"} == {
+        "ediscovery": "verified", "identity": "verified"}
+    (notice,) = [banner for banner in run["banners"] if banner["title"].startswith("Partial run")]
+    assert notice["title"] == "Partial run · 1 of 2 selected collectors not read in full"
+
+    manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
+    for gap in manifest["coverage_gaps"]:
+        for section in gap.get("section_gaps") or []:
+            section["reason"] = "dlp_licence_not_detected"
+    (run_dir / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert not [banner for banner in build_explorer_data(run_dir)["banners"] if banner["title"].startswith("Partial run")]
