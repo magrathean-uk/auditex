@@ -38,7 +38,7 @@ Reasons: `collector_not_run`, `collector_blocked:<collector>`, `collector_failed
 counted, not used), `audit_read_partial`, `malformed_value` and `malformed_section` (the saved audit section could
 not be read), `retention_limited:<days>` (the log keeps fewer days than the window, or saved Google bounds reach back
 further than Reports keeps), `audit_span_short:<days>` (the read did not cover the whole window up to the run's as-of
-instant: short, stale or disjoint; the number is the days of the window it did cover), `collection_truncated`, `invalid_window`, `hide_state_unknown`, `inbox_rule_state_not_read`, `modified_time_unavailable`,
+instant: short, stale or disjoint; the number is the days of the window it did cover), `collection_truncated`, `invalid_window`, `hide_state_unknown`, `inbox_rule_state_not_read`, `inbox_rule_recipient_not_read`, `modified_time_unavailable`,
 `own_tenant_unknown`, `client_state_unknown`, `app_role_unresolved` (an unverified third-party app holds an application
 permission that the shipped classification does not know), `credential_start_unusable` (a credential whose start date is
 missing, unreadable or in the future), `events_read_incomplete` and `window_unreadable` (Google Workspace), `oauth_grants_unreadable`,

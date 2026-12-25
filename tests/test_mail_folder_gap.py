@@ -274,3 +274,85 @@ def test_a_read_that_is_still_cut_is_not_resolved(tmp_path: Path, monkeypatch: p
     changes = _compare(run("a", {"beta:/deviceManagement/deviceManagementScripts": (500, "Service unavailable")}), run("b", {}))
     assert changes["not_reassessed"]["intune_depth:deviceConfigurationAssignmentsFanout"] == "section_gap:fanout_limit"
     assert "intune_depth:deviceManagementScripts" in changes["resolved"]
+
+
+ALL_FOUR = {"external_forward", "hide_from_user", "forward_and_hide", "obscure_name"}
+
+
+def _kinds(rows: dict[str, str | None]) -> dict[str, str | None]:
+    return {key.rpartition(":")[2]: reason for key, reason in rows.items()}
+
+
+@pytest.mark.parametrize("case", ["no licence", "no mail address"])
+def test_a_rule_in_a_mailbox_that_was_not_read_is_not_resolved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+    """Exchange keeps the rules of a mailbox without a licence, and they work again when the licence is back."""
+    answered = FakeGraph.get_batch
+
+    def get_batch(self: FakeGraph, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        answers = answered(self, requests)
+        for answer in answers:
+            if answer["status"] == 404:
+                answer["body"]["error"]["code"] = "MailboxNotEnabledForRESTAPI"
+        return answers
+
+    monkeypatch.setattr(FakeGraph, "get_batch", get_batch)
+
+    def run(name: str, readable: bool) -> Path:
+        users = [{"id": f"u{n}", "userPrincipalName": f"u{n}@contoso.example", "mail": f"u{n}@contoso.example", "userType": "Member",
+                  "accountEnabled": True} for n in range(2)]
+        errors = {}
+        if not readable and case == "no licence":
+            errors = {"/users/u1/mailFolders/inbox/messageRules": (404, "The mailbox is inactive."), "/users/u1/mailboxSettings": (404, "The mailbox is inactive.")}
+        elif not readable:
+            users[1]["mail"] = None
+        fake = FakeGraph(
+            lists={"/users": users, "/domains": [{"id": "contoso.example", "isVerified": True}],
+                   "/users/u0/mailFolders/inbox/messageRules": [], "/users/u1/mailFolders/inbox/messageRules": [ATTACK]},
+            objects={f"/users/u{n}/mailboxSettings": {"timeZone": "UTC"} for n in range(2)}, errors=errors)
+        return run_collectors(monkeypatch, tmp_path / name, fake, "mailbox_forwarding,identity")[1]
+
+    before, without, back = run("a", True), run("b", False), run("c", True)
+    gone = _compare(before, without)
+    assert not ALL_FOUR & set(_kinds(gone["resolved"]))
+    assert {kind: _kinds(gone["not_reassessed"])[kind] for kind in ALL_FOUR} == dict.fromkeys(ALL_FOUR, "rule_inputs:mailbox_not_read")
+    returned = _compare(without, back)
+    assert {kind: _kinds(returned["newly_assessed"])[kind] for kind in ALL_FOUR} == dict.fromkeys(ALL_FOUR, "rule_inputs:mailbox_not_read")
+
+
+def test_a_rule_whose_recipient_became_unknown_is_not_resolved() -> None:
+    from azure_tenant_audit.breach.mail import FORWARD_AND_HIDE, gaps
+
+    rule = {"user_id": "u", "rule_id": "r", "display_name": "Bills", "is_enabled": True, "delete_action": True, "forwards_externally_state": "unknown"}
+    assert gaps({"inbox_rule_objects": {"records": [rule]}}) == {FORWARD_AND_HIDE: "inbox_rule_recipient_not_read"}
+    assert gaps({"inbox_rule_objects": {"records": [{**rule, "is_enabled": False}]}}) == {}
+
+
+def test_a_finding_is_matched_to_its_own_rule_exactly() -> None:
+    from auditex.compare import _own_inbox_rule_only
+
+    def own(finding_id: str) -> list[str]:
+        rows = [{"user_id": user, "rule_id": rule} for user, rule in (("u1", "a"), ("u1", "a:b"), ("u11", "a"), ("U2", "a"))]
+        narrowed = _own_inbox_rule_only({"id": finding_id, "rule_id": HIDE}, {"inbox_rule_objects": {"records": rows}})
+        return [f"{row['user_id']}/{row['rule_id']}" for row in narrowed["inbox_rule_objects"]["records"]]
+
+    assert own("mailbox_forwarding:u1:a:hide_from_user") == ["u1/a"]
+    assert own("mailbox_forwarding:u1:a:b:hide_from_user") == ["u1/a:b"]
+    assert own("mailbox_forwarding:u2:a:hide_from_user") == ["U2/a"]
+    assert own("mailbox_forwarding:u1:A:hide_from_user") == []
+
+
+@pytest.mark.parametrize(("days_ago", "listed"), [(5, "newly_assessed"), (-1, "new")])
+def test_an_event_from_before_an_unread_audit_log_is_not_new(days_ago: int, listed: str) -> None:
+    """What happened after the baseline is new, whatever the baseline could read."""
+    from datetime import UTC, datetime, timedelta
+
+    from auditex.compare import _unread_audit_gap
+
+    ended = datetime(2026, 11, 11, tzinfo=UTC)
+    finding = {"id": "breach:partner:x:added", "rule_id": "breach.partner_added_recent",
+               "evidence": {"activity_time": (ended - timedelta(days=days_ago)).isoformat()}}
+    window = {"kind": "breach_audit_window", "state": "not_assessed", "reason": "insufficient_permissions"}
+    manifest = {"as_of": ended.isoformat()}
+    gap = _unread_audit_gap(finding, manifest, {"breach_audit_events": {"records": [window]}})
+    assert (gap == "rule_inputs:insufficient_permissions") == (listed == "newly_assessed") and (gap is None) == (listed == "new")
+    assert _unread_audit_gap(finding, manifest, {"breach_audit_events": {"records": [{**window, "state": "read"}]}}) is None

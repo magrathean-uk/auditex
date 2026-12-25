@@ -976,11 +976,16 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   `exchange.transport_external_redirect`) could not be judged; `limits` names the rule and its reason.
 - `auditex compare` and `gate-drift`: new reason `section_gap:<reason>` for a finding on a refused or cut read when the other run
   names the same section as a gap.
-- `auditex compare` and `gate-drift` judge a finding on an inbox rule (`mailbox_forwarding.external_inbox_rule`,
-  `mailbox_forwarding.hide_from_user`, `breach.inbox_rule_*`) on the record of that rule in the other run. It is `resolved` when
-  the rule is gone or off, and `not_reassessed` when that rule could not be judged there. `auditex compare` calls it `new` when the
-  baseline does not hold the rule, and `newly_assessed` when the baseline could not judge it; `gate-drift` counts both as
-  new.
+- When `mailbox_forwarding` completed in the other run, `auditex compare` and `gate-drift` judge a finding on an inbox rule
+  (`mailbox_forwarding.external_inbox_rule`, `mailbox_forwarding.hide_from_user`, `breach.inbox_rule_*`) on the record of that
+  rule there; otherwise the reason stays `collector_<status>`. It is `resolved` when the rule is gone or off, and
+  `not_reassessed` when that rule could not be judged, or with `rule_inputs:mailbox_not_read` when the mailbox was skipped or its
+  user is listed without a read. `auditex compare` calls it `new` when the baseline read the mailbox and does not hold the rule,
+  and `newly_assessed` when the baseline could not judge it; `gate-drift` counts both as new.
+- `auditex compare`: a breach finding whose event is older than the baseline is `newly_assessed` when the baseline's audit read
+  has the state `not_assessed`. `gate-drift` counts it as new.
+- `breach.inbox_rule_forward_and_hide` has the reason `inbox_rule_recipient_not_read` for a rule that hides mail and whose
+  recipient cannot be judged.
 - `blockers/blockers.json`, `diagnostics.json` and the collector findings of a Microsoft 365 run: a read that is made once per
   object, was refused with the same class for at least ten objects and succeeded for none is one row and one finding. The
   row's `item` is `<read>:*`, such as `messageRules:*`, its `endpoint` has `{id}` in place of the object, and its new field

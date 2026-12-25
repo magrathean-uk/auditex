@@ -40,8 +40,8 @@ def _enabled(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
-    """Rule id to the reason it was not assessed (``section_absent``, ``hide_state_unknown`` or
-    ``inbox_rule_state_not_read``); absent means assessed."""
+    """Rule id to the reason it was not assessed (``section_absent``, ``hide_state_unknown``, ``inbox_rule_state_not_read``
+    or ``inbox_rule_recipient_not_read``); absent means assessed."""
     rows = records(snapshot, SECTION)
     if rows is None:
         return {FORWARD_AND_HIDE: "section_absent", OBSCURE_NAME: "section_absent"}
@@ -49,10 +49,15 @@ def gaps(snapshot: dict[str, Any]) -> dict[str, str]:
     for rule in rows:
         # A rule that came back without a readable switch may be on.
         switch_unread, hides = type(rule.get("is_enabled")) is not bool, _hides(rule)
-        if rule.get("is_enabled") is False or hides is False or (hides and not switch_unread):
+        if rule.get("is_enabled") is False or hides is False:
+            continue
+        recipient_unread = not rule.get("forwards_externally") and rule.get("forwards_externally_state") == "unknown"
+        if hides and not switch_unread:
+            if recipient_unread:
+                found.setdefault(FORWARD_AND_HIDE, "inbox_rule_recipient_not_read")
             continue
         reason = "inbox_rule_state_not_read" if switch_unread else "hide_state_unknown"
-        if rule.get("forwards_externally") or rule.get("forwards_externally_state") == "unknown":
+        if rule.get("forwards_externally") or recipient_unread:
             found[FORWARD_AND_HIDE] = reason
         if _obscure(rule.get("display_name")):
             found[OBSCURE_NAME] = reason
