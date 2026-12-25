@@ -356,7 +356,7 @@ def cell_with_earlier_answers(version: str, policy_id: str, detail: dict[str, An
         texts = _SHARING_GATE_EARLIER_TEXTS
     elif value_row.get("kind") == "setting_event" and detail["cell"] == "no_unit_violates":
         texts = [_SETTING_EVENT_EARLIER_TEXT]
-    elif policy_id.startswith("GWS.") and value_row.get("kind") == "manual_only":
+    elif value_row.get("kind") == "manual_only" and not policy_id.startswith("MS."):
         texts = [_MANUAL_CHECK_EARLIER_TEXT]
     elif (policy_id, detail["cell"]) in _EARLIER_TEXTS:
         written_in, text = _EARLIER_TEXTS[policy_id, detail["cell"]]
