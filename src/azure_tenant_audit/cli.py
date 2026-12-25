@@ -93,7 +93,7 @@ from .partner_domains import PartnerDomains, PartnerDomainsError, load_partner_d
 from .presets import load_collector_presets
 from .private_io import make_private_dirs
 from .profiles import get_profile, profile_choices
-from .provider_runtime import ProviderFinalizePlan, write_provider_bundle
+from .provider_runtime import ProviderFinalizePlan, run_outcome, write_provider_bundle
 from .rule_parameters import effective_rule_parameters
 from .secret_hygiene import build_argument_parser
 from .sensitive_users import SensitiveUsers, SensitiveUsersError, load_sensitive_users
@@ -644,7 +644,7 @@ def run_offline(
             attack_graph=attack_graph,
         ),
     )
-    LOG.info("Offline sample written to %s", writer.run_dir)
+    LOG.info("%s. Offline sample written to %s", run_outcome(writer, "partial" if diagnostics else "ok"), writer.run_dir)
     if partial_notice:
         print(partial_notice, file=sys.stderr)
     return _contract_exit_code(finalized, exit_code)
@@ -1441,7 +1441,7 @@ def run_live(
             },
         ),
     )
-    LOG.info("Completed in %.2fs. Output in %s", duration, writer.run_dir)
+    LOG.info("%s in %.2fs. Output in %s", run_outcome(writer, overall_status), duration, writer.run_dir)
     if partial_notice:
         print(partial_notice, file=sys.stderr)
     return _contract_exit_code(finalized, exit_code)

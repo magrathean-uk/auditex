@@ -760,9 +760,21 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   only the unread ones.
 - The `collectors` of the report pack's coverage limitations now name only the collectors that were not read in full.
 - JSON report: new top-level fields beside `sections`: `findings_available` (always), and `sampled_lists`,
-  `unjudged_policies` and `policies_without_explanation` (only when they hold something). `limitations` can have a row
-  with `surface` `scuba_policies` and `status` `not_judged`.
-- The receipt of `auditex report render` gains `evidence_missing`.
+  `unjudged_policies`, `policies_without_explanation` and `unselected_collectors` (only when they hold something), and
+  `access_check_only` (only `true`, for a probe). `limitations` can have a row with `surface` `scuba_policies` and
+  `status` `not_judged`.
+- SARIF carries a notification of level `note`, and OSCAL a remark, that names the collectors the run did not select or
+  says that the run was a probe. The CSV of a probe has a closing `row_source` row that says so.
+- The handoff gains `unselected_collectors`, and its `quality` gains `selected_collector_count` and
+  `selectable_collector_count`, only when the run left collectors out, and `access_check_only` for a probe. The counts
+  include a collector that the preflight found blocked; the existing list `selected_collectors` holds only those that made
+  calls. Its status,
+  its limitations and their count do not change.
+- The receipt of `auditex report render` gains `evidence_missing`. A missing `blockers/blockers.json` is not named there
+  when the manifest records `overall_status` `ok` and `autopilot_quality.blocker_count` 0; `auditex blockers` and
+  `auditex_list_blockers` then
+  answer `blockers: []` with `evidence_missing: false`. The proof table sets `evidence_missing` only when the report pack
+  is missing or it has findings without proof rows, not for an empty register.
 - SARIF results: new `physicalLocation`, `partialFingerprints.primaryLocationLineHash`, `auditex.impact`,
   `auditex.remediation` and `auditex.returned_value`; `message.text` now holds title and description; repeated
   `logicalLocations` are written once.
@@ -1910,6 +1922,8 @@ A JSON report has these fields beside `sections`, whichever sections are selecte
 | `policy_assessment_unusable` | `true` when `model_assessment.json` is in the run and could not be used (damaged, of another run or refused by this version), so the report shows no policy verdict. Left out with the `policy_explanations` section |
 | `sampled_lists` | Lists read only up to a row limit: `collector`, `list`, `rows_collected` and `sample_limit` |
 | `unjudged_policies` | SCuBA policies that rest on data no finding rule reads (Power Platform and Power BI) and that the run's rule assessment does not answer: `collector` and `policies` (policy IDs). `limitations` then has a row with `surface` `scuba_policies` and `status` `not_judged`, and `auditex assess` judges them |
+| `unselected_collectors` | The collectors this platform has and the run did not select, by name, the ones that are off by default included. The report says nothing about what they read. A collector that was refused, or read in an earlier session of a resumed run, was selected. Left out when every collector was selected, when the run records no selection and for a probe |
+| `access_check_only` | `true` for a run of `auditex probe live` or `auditex google probe`: it reads a few rows to test access and judges no rule, so an empty `findings` list says nothing about the tenant |
 | `policies_without_explanation` | Assessed policies missing from `policy_explanations` because no explanation can be shown: `policy_id`, `verdict` and `reason`. Left out with that section |
 
 `auditex report render` prints `evidence_missing`, the run files a selected section needed and that are missing or cannot be read, beside `format`, `output_path` and `sections`. It also prints `integrity`, as in the JSON report, and so does `auditex export run` for a built-in exporter. A report is still written when `integrity.status` is `mismatch` or `invalid`: Markdown and HTML then open with an "Integrity" line, CSV, SARIF and OSCAL carry the same sentence among their notices, and the command warns on stderr.
@@ -2172,7 +2186,7 @@ Both exports take the platform, tenant name, run ID, dates and coverage from the
 
 **Missing evidence is not a failed control.** A finding that only records what the run could not read or establish (`collector.issue.*`, `coverage.gap`, `ca.break_glass_exclusion_unverified`, `ca.enforcement_unverified`, `consent_policy.user_consent_unverified`, `identity.admin_set_unverified`, `google.collector_issue`, `google.evidence_unknown` and `google.internal_domains_unknown`) is a SARIF result with `kind` `open` and `level` `none`. OSCAL has no third state: such a finding keeps `not-satisfied`, with the reason `other`, a remark and the property `auditex.assessment` with the value `not_assessed`. Read that property before you count a control as failed.
 
-**A run that was not complete says so.** The SARIF run has `auditex.run_status`, `auditex.coverage_complete` and, where a surface was not read in full, `auditex.incomplete_surfaces` (`surface`, `status`, `collectors`); its one `invocations` entry has `executionSuccessful` `true` only for the run status `ok`, and a notification names what was not read. The OSCAL result has the properties `auditex.run_status`, `auditex.coverage_complete` and one `auditex.incomplete_surface` for each such surface (its status is the `class`), a remark, and a sentence in the control selection. Coverage is not complete either when a list was read only up to a row limit. Findings that rest on unread evidence are missing from such a file, so do not upload the SARIF file of a partial run over that of a complete one: Code Scanning would close the alerts of the missing results as fixed.
+**A run that was not complete says so.** `auditex.coverage_complete` speaks about the collectors the run selected; when it did not select every one, a notification of level `note` (SARIF) or the result's `remarks` (OSCAL) say how many it selected and name the others. The same place says that a run was a probe. The SARIF run has `auditex.run_status`, `auditex.coverage_complete` and, where a surface was not read in full, `auditex.incomplete_surfaces` (`surface`, `status`, `collectors`); its one `invocations` entry has `executionSuccessful` `true` only for the run status `ok`, and a notification names what was not read. The OSCAL result has the properties `auditex.run_status`, `auditex.coverage_complete` and one `auditex.incomplete_surface` for each such surface (its status is the `class`), a remark, and a sentence in the control selection. Coverage is not complete either when a list was read only up to a row limit. Findings that rest on unread evidence are missing from such a file, so do not upload the SARIF file of a partial run over that of a complete one: Code Scanning would close the alerts of the missing results as fixed.
 
 A finding accepted under a matching, unexpired waiver is a SARIF result with one `suppressions` entry (`kind: "external"`, `status: "accepted"`) and an OSCAL finding whose `auditex.status` property is `accepted` and whose `target.status.remarks` says the risk is accepted while the control stays not satisfied. In the local profile the SARIF `justification` and the OSCAL remark carry the waiver's `reason` (or `comment`). A shareable, customer-pack or explainer export never carries that free-text reason: the justification and the remark read `Accepted risk under a waiver, expires <YYYY-MM-DD>; the waiver reason is withheld from shareable output` (the expiry only when the waiver has a valid `expires_on`), so an identifier the operator typed into the reason cannot reach a recipient in any spelling.
 

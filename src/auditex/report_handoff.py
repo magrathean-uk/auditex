@@ -13,6 +13,7 @@ from azure_tenant_audit.citations import build_citation_summary
 from azure_tenant_audit.run_files import UnsafeRunFileError, hash_run_file
 from azure_tenant_audit.waivers import accepted_risk_summary
 
+from .collector_scope import run_scope
 from .report_ledgers import (
     _REPLAY_BASIS,
     _blocked_collectors_limitation,
@@ -256,6 +257,7 @@ def enterprise_handoff(run_dir: str | Path) -> dict[str, Any]:
     report_pack_path, report_pack_payload = bundle.report_pack()
     report_pack = _mapping(report_pack_payload)
     blockers = bundle.blocker_rows()
+    scope = run_scope(bundle)
     accepted_risks = accepted_risk_summary(bundle.finding_rows())
     coverage_gaps = _dict_rows(summary.get("coverage_gaps")) or _dict_rows(metadata.get("coverage_gaps"))
     api_safety = _mapping(api.get("safety"))
@@ -480,6 +482,8 @@ def enterprise_handoff(run_dir: str | Path) -> dict[str, Any]:
         },
         "quality": {
             "audit_plan_status": _mapping(audit_plan.get("quality_gate")).get("status"),
+            **({"access_check_only": True} if scope.probe else {}),
+            **({"selected_collector_count": len(scope.selected), "selectable_collector_count": scope.total} if scope.left_out else {}),
             "live_readiness": live_readiness.get("trust_level") or _offline_live_readiness(manifest, summary, metadata),
             "coverage_gap_count": len(limitations),
             "blocker_count": len(blockers),
@@ -511,10 +515,22 @@ def enterprise_handoff(run_dir: str | Path) -> dict[str, Any]:
             "handoff": f"auditex report handoff {run_path} --format md",
         },
         "limitations": limitations,
+        **({"unselected_collectors": list(scope.left_out)} if scope.left_out else {}),
         "blockers": blockers,
         "unsupported_claims": unsupported_claims,
         "findings_source": proof.get("findings_source"),
     }
+
+
+def _audit_quality(quality: Mapping[str, Any]) -> str:
+    """The quality of a run with what it covers: a run of a few collectors is complete only for those."""
+    status = _markdown_cell(quality.get("audit_plan_status"))
+    if quality.get("access_check_only"):
+        return f"{status} (access check only: a probe judges no rule)"
+    selected, total = quality.get("selected_collector_count"), quality.get("selectable_collector_count")
+    if isinstance(selected, int) and isinstance(total, int) and selected < total:
+        return f"{status} for the selected collectors ({selected} of {total})"
+    return status
 
 
 def _handoff_findings_text(payload: Mapping[str, Any], counts: Mapping[str, Any]) -> str:
@@ -624,7 +640,9 @@ def render_enterprise_handoff_markdown(payload: Mapping[str, Any], *, pack_inclu
         f"- Recomputed validation: {_markdown_cell(_check_text(_mapping(contract.get('recomputed')).get('valid')))}",
         f"- Run integrity: {_markdown_cell(_integrity_line(_mapping(payload.get('integrity'))))}",
         *_safety_lines(safety),
-        f"- Audit quality: {_markdown_cell(quality.get('audit_plan_status'))}",
+        f"- Audit quality: {_audit_quality(quality)}",
+        *([f"- Not selected, so nothing here covers them: {_markdown_cell(', '.join(map(str, left_out)))}"]
+          if (left_out := payload.get("unselected_collectors")) else []),
         f"- Live readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
         f"- Findings: {_handoff_findings_text(payload, counts)}",
         f"- Proof reference rows (all rules; not findings): {_markdown_cell(counts.get('proof_rows'))}"

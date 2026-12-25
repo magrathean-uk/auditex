@@ -1488,8 +1488,12 @@ def summary_outcome_lines(manifest: dict[str, Any], coverage_gaps: Any, collecto
     gaps = [gap for gap in coverage_gaps if isinstance(gap, dict)] if isinstance(coverage_gaps, list) else []
     if contract == "invalid":
         outcome = "INVALID - the bundle failed its contract validation; it is not a usable audit"
+    elif manifest.get("probe_mode"):
+        outcome = "Probe finished - an access check only; it judges no rule and says nothing about the tenant's settings"
     elif status == "ok":
-        outcome = "Complete" if contract == "valid" else "Complete (contract result not recorded)"
+        outcome = f"Finished with {len(gaps)} coverage gap(s); see below" if gaps else "Complete"
+        if contract != "valid":
+            outcome += " (contract result not recorded)"
     elif status == "partial":
         outcome = "PARTIAL - some coverage is missing; see the gaps below"
     else:

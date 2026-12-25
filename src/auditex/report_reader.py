@@ -14,6 +14,7 @@ from azure_tenant_audit.waivers import (
     waiver_expiry,
 )
 
+from .collector_scope import PROBE_RESULT, RunScope
 from .report_text import (
     DATA_NOT_INCLUDED,
     DATA_NOT_RECORDED,
@@ -294,13 +295,15 @@ def _masking_reader_lines(temporary_key: bool) -> list[tuple[str, str]]:
 def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str = "md",
                         findings_available: bool = True, profile: str | None = None,
                         temporary_key: bool = False, sampled: Iterable[str] = (), unjudged: str = "",
-                        states: Iterable[dict[str, Any]] = ()) -> list[tuple[str, str]]:
+                        states: Iterable[dict[str, Any]] = (),
+                        covers: RunScope | None = None) -> list[tuple[str, str]]:
     """The first-reader summary as (label, text) pairs, the same wording in every presentation format (W13).
 
     Status, scope, date, coverage and one evidence pointer come before any action text; a partial run names each
     unavailable source by its exact collector id and the next action. The states follow the evidence-eligibility
     contract: anything but a recorded, complete run is incomplete, and an empty result is clear only from complete
-    reads.
+    reads. ``covers`` is what the run set out to read (``collector_scope.run_scope``): a run that left collectors out is
+    complete for the ones it selected and says nothing about the rest of the tenant, and a probe judges nothing.
     """
     summary = _mapping(selected_sections.get("summary"))
     manifest = _mapping(selected_sections.get("manifest"))
@@ -349,6 +352,22 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
                        f"{'sampled lists' if sampled else 'policies that were not judged'} this is not a clear result.")
         else:
             result += f" The findings below do not cover those {'records' if sampled else 'policies'}."
+    elif complete and covers is not None and (covers.left_out or not covers.selected):
+        if covers.selected:
+            state = "complete for the selected collectors"
+            read = f"{len(covers.selected)} of {covers.total} collectors ran, and every surface they cover was read in full"
+        else:
+            state = "complete for what was read"
+            read = "This bundle does not record which collectors the run selected; every surface it names was read in full"
+        if findings_unknown:
+            result = (f"{state}, findings unknown. {read}, but the findings source is "
+                      f"{'unavailable' if 'findings' in selected_sections else 'not part of this report'} and no finding "
+                      "count is recorded, so this report does not conclude that there are no findings.")
+        elif no_findings:
+            result = (f"{state}, no findings. {read}. No rule raised a finding within this scope and date. This is no clear "
+                      "result for the rest of the tenant.")
+        else:
+            result = f"{state}. {read}; the findings below come from complete data and do not cover the rest of the tenant."
     elif complete and findings_unknown:
         result = ("complete, findings unknown. Every surface was read in full, but the findings source is "
                   f"{'unavailable' if 'findings' in selected_sections else 'not part of this report'} and no finding "
@@ -365,7 +384,9 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
             result += " No findings from what was read is not a clear result."
         elif findings_unknown and "findings" in selected_sections:
             result += " The findings source is unavailable, so no finding count is known."
-    if unjudged:
+    if covers is not None and covers.probe:
+        result = PROBE_RESULT + ("" if complete else " Some reads were blocked or skipped; they are named below.")
+    elif unjudged:
         result += f" {unjudged}"
     # No provider is assumed: a bundle without provider metadata names the tenant alone.
     platform = _text(manifest.get("platform") or summary.get("platform")
@@ -394,6 +415,10 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
         if profile != "local":
             lines.extend(_masking_reader_lines(temporary_key))
     lines.append(("Result", result))
+    if covers is not None and covers.left_out:
+        count = len(covers.left_out)
+        lines.append(("Not selected", f"{count} collector{'' if count == 1 else 's'}, so nothing here covers them: "
+                                      f"{covers.names_left_out}"))
 
     # The limitation comes straight after the outcome: each unavailable source by its exact id, the full count, and
     # the one action that recovers it, before coverage detail or any optional narrative.
@@ -409,7 +434,8 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
         lines.append(("Unavailable source", rest + (f"; all are listed in {where} below" if where else "; all are listed below")))
     if unavailable:
         names = ", ".join(collector for collector, _ in unavailable[:_FIRST_READER_SOURCE_LIMIT])
-        action = (f"restore the read for {names} and run the audit again; until then every rule that depends on it "
+        action = (f"restore the read for {names} and run the probe again." if covers is not None and covers.probe else
+                  f"restore the read for {names} and run the audit again; until then every rule that depends on it "
                   "stays not_assessed.")
         if where:
             action += f" {where} below gives the reason for each."

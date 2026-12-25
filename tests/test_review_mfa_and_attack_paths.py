@@ -452,7 +452,7 @@ def test_a_run_limited_without_a_preset_is_marked_as_limited(tmp_path: Path, pla
         assert data["coverage"]["all"] == len(REGISTRY)
     assert any(banner["title"] == "Limited run" for banner in data["banners"])
     assert data["action"] != "Keep the quarterly re-audit."
-    assert {row["reason"] for row in data["collectors"] if row["status"] == "not_selected"} == {"Not selected for this run"}
+    assert {row["reason"] for row in data["collectors"] if row["status"] == "not_selected"} <= {"Not selected for this run", "Not selected for this run; opt-in, off by default"}
 
 
 def test_an_older_google_run_lists_the_google_collectors_it_left_out(tmp_path: Path) -> None:

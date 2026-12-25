@@ -155,6 +155,7 @@ SINK_INVENTORY: tuple[SinkEntry, ...] = (
     SinkEntry("azure_tenant_audit.power_bi:*", "private", "read-only Power BI requests"),
     SinkEntry("azure_tenant_audit.power_platform:*", "private", "read-only Power Platform requests"),
     SinkEntry("azure_tenant_audit.private_io:*", "private", "unredacted 0600 file primitives; protection is the caller's"),
+    SinkEntry("azure_tenant_audit.run:finalize_probe_run", "private", "operator terminal (stderr): the outcome of the probe, its number of gaps and the run folder"),
     SinkEntry("azure_tenant_audit.probe:run_live_probe", "private", "operator terminal: fixed collection notices, including the default DNS endpoint; no tenant data"),
     SinkEntry("azure_tenant_audit.run_files:open_run_file", "private", "read-only guarded descriptor; the scanner treats its flags as a write"),
     SinkEntry("azure_tenant_audit.secret_hygiene:_open_lock_file", "private", "creates an empty 0600 lock file beside a credential file; writes no content"),

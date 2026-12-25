@@ -181,6 +181,14 @@ def summarize_recomputed_validation(recomputed: Mapping[str, Any], recorded: Map
 _NOT_JSON = object()
 
 
+def no_blockers_recorded(manifest: Mapping[str, Any]) -> bool:
+    """Whether a manifest says that nothing blocked the run. Such a run writes no ``blockers/blockers.json``, so the
+    absent file is an answer and not missing evidence. The count covers the last session only, so a partial run, one
+    resumed for the other collectors for example, cannot say so, and neither can a run without a count."""
+    count = _mapping(manifest.get("autopilot_quality")).get("blocker_count")
+    return manifest.get("overall_status") == "ok" and count == 0 and not isinstance(count, bool)
+
+
 class RunBundle:
     """One run folder, read for one operation.
 
@@ -339,6 +347,14 @@ class RunBundle:
 
     def blockers(self) -> tuple[Path | None, Any]:
         return self._artifact_json("blockers_path", "blockers/blockers.json", [])
+
+    def preflight_plan(self) -> tuple[Path | None, Any]:
+        return self._artifact_json("preflight_path", "preflight-plan.json", {})
+
+    def has_no_blockers(self) -> bool:
+        """Whether the run recorded that nothing blocked it (``no_blockers_recorded``) and holds no blockers file."""
+        path, _ = self.blockers()
+        return path is None and not self.unreadable(path, list, dict) and no_blockers_recorded(self.manifest())
 
     def findings(self) -> tuple[Path | None, Any]:
         return self._artifact_json("findings_path", "findings/findings.json", [])

@@ -984,7 +984,7 @@
     if (paths.length && ev.reason) sec.appendChild(notice('not_verified', 'Partially checked', 'This list of routes is incomplete', ev.reason + ' Other routes may exist.'));
     if (found > paths.length) sec.appendChild(notice('not_verified', 'Not all listed', 'The highest-ranked routes are listed', plural(found - paths.length, 'further route') + ' to tier-0 control ' + (found - paths.length === 1 ? 'was' : 'were') + ' found and ' + (found - paths.length === 1 ? 'is' : 'are') + ' not listed. Close the listed routes and run the audit again to see the rest.'));
     if (!paths.length) {
-      if (ev.state === 'not_evaluated') sec.appendChild(emptyFrame('not_verified', 'Not evaluated', 'Routes could not be evaluated', (ev.reason || 'The collectors that feed the privilege graph did not all run.') + ' Re-run with a fuller preset.'));
+      if (ev.state === 'not_evaluated') sec.appendChild(emptyFrame('not_verified', 'Not evaluated', 'Routes could not be evaluated', (ev.reason || 'The collectors that feed the privilege graph did not all run.') + (ev.advice ? ' ' + ev.advice : '')));
       else if (ev.state === 'partial') sec.appendChild(emptyFrame('not_verified', 'Partially checked', 'No route found in what was collected', ev.reason + ' This is not the same as no routes.'));
       else sec.appendChild(emptyFrame('pass', 'Evaluated, none found', 'No route from any foothold reaches tier-0 control', 'Checked ' + plural(ev.nodes || 0, 'object') + ' and ' + plural(ev.edges || 0, 'relationship') + ' in the privilege graph. Every collector that feeds it ran.'));
       if (seqs.length) {

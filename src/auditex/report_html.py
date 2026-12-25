@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from .collector_scope import RunScope
 from .report_policies import (
     UNUSABLE_ASSESSMENT_NOTICE,
     _assessment_unusable,
@@ -486,7 +487,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
                  links: Mapping[str, Any] | None = None, profile: str | None = None,
                  temporary_key: bool = False, sampled: Iterable[str] = (), unjudged: str = "",
                  states: Iterable[dict[str, Any]] = (), dispositions: list[str] | None = None,
-                 integrity_warning: str = "") -> str:
+                 integrity_warning: str = "", scope: RunScope | None = None) -> str:
     summary = _mapping(selected_sections.get("summary"))
     # Anchors come from relationships settled before masking; a renderer called on its own settles them here.
     links = _link_map(selected_sections) if links is None else links
@@ -501,7 +502,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         f"<p class=\"report-disclaimer\">{_html(REPORT_DISCLAIMER)}</p>",
         "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
         *([f"<li><strong>Integrity:</strong> {_html(integrity_warning)}</li>"] if integrity_warning else []),
-        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html", findings_available, profile, temporary_key, sampled, unjudged, states)),
+        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(selected_sections, "html", findings_available, profile, temporary_key, sampled, unjudged, states, scope)),
         "</ul></section>",
         _render_figures(selected_sections, findings_available=findings_available, states=states),
         "<p class=\"facts\">",

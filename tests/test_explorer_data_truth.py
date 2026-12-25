@@ -102,7 +102,7 @@ def test_a_limited_run_still_leads_with_its_critical_findings_and_names_unverifi
 
     assert verdict.startswith("1 critical issue is open in this tenant.")
     assert "18 of 20 collectors were selected and 17 of 18 selected collectors were verified" in verdict
-    assert action.startswith("1 critical issue needs action this week.") and "fuller preset" in action
+    assert action.startswith("1 critical issue needs action this week.") and "Re-run with --collectors and the full list of collectors, teams, intune included," in action
     titles = [banner["title"] for banner in _banners(False, {}, "live", coverage, "full")]
     assert titles == ['Limited run · preset "full"', "Partial run · 1 of 18 selected collectors not verified"]
 

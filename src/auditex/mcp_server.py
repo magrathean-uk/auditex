@@ -1000,21 +1000,24 @@ def list_blockers_raw(run_dir: str) -> dict[str, Any]:
     unreadable = bundle.unreadable(path, list, dict)
     if unreadable:
         path = None
+    none_recorded = not unreadable and bundle.has_no_blockers()
     citations = (
         [{"artifact_path": _relative_source(path, Path(run_dir)), "reason": "Recorded collector and runtime blockers for this run."}]
         if path is not None
+        # The answer that there are none has its evidence too: the count in the manifest.
+        else [{"artifact_path": "run-manifest.json", "reason": "The manifest records no blocker for this run."}] if none_recorded
         else []
     )
     result = {
         "run_dir": run_dir,
         "blockers_path": str(path or bundle.path(unreadable or "blockers/blockers.json")),
-        "evidence_missing": path is None,
+        "evidence_missing": path is None and not none_recorded,
         **({"unreadable_artifacts": [unreadable]} if unreadable else {}),
         "citations": citations,
         "citation_summary": build_citation_summary(citations),
     }
-    if path is not None:
-        result["blockers"] = blockers
+    if path is not None or none_recorded:
+        result["blockers"] = blockers if path is not None else []
     return result
 
 

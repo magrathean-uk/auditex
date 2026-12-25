@@ -37,6 +37,7 @@ from azure_tenant_audit.run_files import UnsafeRunFileError, read_run_file
 from .report_ce_plus import ce_plus_practice_run, render_ce_plus_markdown
 from .report_handoff import (
     _PACK_VERIFY_COMMAND,
+    _audit_quality,
     _handoff_run_status,
     _integrity_line,
     _pack_validation_reference,
@@ -373,7 +374,7 @@ def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_N
         f"- Validation result file: {_pack_validation_reference(included)}",
         f"- Run integrity: {_markdown_cell(_integrity_line(_mapping(source.get('integrity'))))}",
         *_safety_lines(safety),
-        f"- Audit quality: {_markdown_cell(quality.get('audit_plan_status'))}",
+        f"- Audit quality: {_audit_quality(quality)}",
         f"- Findings: {_markdown_cell(counts.get('findings'))}",
         *_handoff_call_lines(counts, safety, source.get("selected_collectors") or []),
         f"- Reviewer prove-this rows: {_markdown_cell(_mapping(reviewer_summary.get('counts')).get('prove_this'))}",

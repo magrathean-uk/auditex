@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from auditex.collector_scope import selectable_collectors
 from auditex.exporters import list_exporters, run_exporter
 from auditex.report_html import (
     _link_map,
@@ -364,6 +365,7 @@ def _write_clear_run(run_dir: Path) -> None:
                 "mode": "live",
                 "created_utc": "2026-11-28T08:00:00Z",
                 "overall_status": "ok",
+                "selected_collectors": sorted(selectable_collectors("m365")),  # an all-clear needs a run of all of them
             }
         ),
         encoding="utf-8",

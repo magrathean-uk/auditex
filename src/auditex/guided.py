@@ -17,6 +17,7 @@ from azure_tenant_audit.secret_hygiene import build_argument_parser, redact_outp
 
 from .bootstrap import build_doctor_report, is_source_checkout, run_setup
 from .operator_flow import flow_choices, flow_plan
+from .run_bundle import no_blockers_recorded
 
 REPORT_FORMAT_CHOICES = ("json", "md", "csv", "html", "sarif", "oscal")
 # Where the tenant administrator finds every permission, role and setting the reader app needs (DEC-107).
@@ -147,7 +148,7 @@ def _outcome_word(rc: int, manifest: dict[str, Any] | None, renderer: ProgressRe
     if status == "partial" or rc == 1:
         return "PARTIAL"
     if status == "ok" and rc == 0:
-        return "COMPLETE"
+        return "FINISHED WITH GAPS" if manifest.get("coverage_gaps") else "COMPLETE"
     return "STATUS NOT RECORDED"
 
 
@@ -176,7 +177,7 @@ def _closing_block(
         gaps = manifest.get("coverage_gaps")
         status = manifest.get("overall_status")
         gap_text = f", {len(gaps)} gap{'' if len(gaps) == 1 else 's'}" if isinstance(gaps, list) else ""
-        coverage = {"ok": "complete", "partial": "partial"}.get(str(status), "not recorded")
+        coverage = {"ok": "not complete" if gaps else "complete", "partial": "partial"}.get(str(status), "not recorded")
         lines.append(f"Coverage: {coverage}{gap_text}")
         contract = manifest.get("contract_status")
         issues = manifest.get("contract_issue_count")
@@ -185,6 +186,8 @@ def _closing_block(
             contract_text += f" ({issues} issue{'' if issues == 1 else 's'}; see validation.json)"
         lines.append(f"Contract: {contract_text}")
         blockers = manifest.get("blocker_count")
+        if blockers is None and no_blockers_recorded(manifest):
+            blockers = 0
         lines.append(f"Blockers: {blockers if isinstance(blockers, int) else 'not recorded'}")
         lines.append(f"Run ID: {_one_line(manifest.get('run_id') or 'not recorded')}")
         evidence = manifest.get("as_of") or manifest.get("created_utc")

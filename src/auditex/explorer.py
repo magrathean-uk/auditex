@@ -42,10 +42,17 @@ from azure_tenant_audit.guarded_io import (
     read_guarded_bytes,
 )
 from azure_tenant_audit.private_io import write_private_text
-from azure_tenant_audit.resources import load_json_resource, resolve_resource_path
+from azure_tenant_audit.resources import resolve_resource_path
 from azure_tenant_audit.waivers import accepted_risk_summary
 
 from . import report_tokens
+from .collector_scope import (
+    PROBE_RESULT,
+    collector_definitions,
+    collector_names,
+    selectable_collectors,
+    selected_collectors,
+)
 from .run_bundle import RunBundle
 
 FORMAT_VERSION = 2
@@ -453,17 +460,6 @@ def _collector_reason(name: str, coverage: dict[str, Any], capability: dict[str,
     }.get(status, "No coverage record for this collector")
 
 
-def _collector_catalogue(platform: str, definitions: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Every collector a run of this platform can select, with its definition where one is recorded."""
-    if platform == "google_workspace":
-        from .google_workspace.collectors import REGISTRY
-
-        return {name: {} for name in REGISTRY}
-    if platform != "m365":
-        return {}
-    return {name: row for name, row in definitions.items() if isinstance(row, dict) and row.get("enabled")}
-
-
 def _section_gaps(manifest: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
     """Collector -> the section reads the manifest records as skipped, refused or cut."""
     gaps: dict[str, list[dict[str, Any]]] = {}
@@ -486,12 +482,14 @@ def _section_gap_text(gap: dict[str, Any]) -> str:
 
 
 def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict[str, Any]) -> list[dict[str, Any]]:
-    selected = [str(name) for name in manifest.get("selected_collectors") or data_handling.get("collectors") or []]
-    definitions = (load_json_resource("configs/collector-definitions.json", default={}) or {}).get("collectors", {})
+    selected = collector_names(manifest.get("selected_collectors")) or collector_names(data_handling.get("collectors"))
+    # One that a preflight found blocked, or that an earlier session of a resumed run read, was selected as well.
+    selected = list(dict.fromkeys([*selected, *selected_collectors(RunBundle(run_dir))]))
+    definitions = collector_definitions()
     preset = _text(manifest.get("collector_preset"))
     # A run that records no selection cannot say what it left out.
     platform = _text(manifest.get("platform") or data_handling.get("platform") or "m365")
-    catalogue = _collector_catalogue(platform, definitions) if selected else {}
+    catalogue = selectable_collectors(platform, definitions) if selected else {}
     universe = list(dict.fromkeys([*selected, *catalogue]))
     coverage = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "coverage_ledger.json", {}))}
     capability = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "capability_matrix.json", {}))}
@@ -502,12 +500,20 @@ def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict
     read_coverage = _read_json(run_dir / "coverage.json", [])
     successful_reads = collectors_with_successful_reads(read_coverage)
     section_gaps = _section_gaps(manifest)
+    # A Microsoft 365 probe writes no ledger; its summary says of each surface whether the sample could be read.
+    probed = {_text(row.get("name")): row for row in RunBundle(run_dir).summary().get("collectors") or [] if isinstance(row, dict)}
     rows = []
     for name in universe:
         definition = definitions.get(name) if isinstance(definitions.get(name), dict) else {}
         ledger = coverage.get(name, {})
         if name not in selected:
             status, reason = "not_selected", f'Not in preset "{preset}"' if preset else "Not selected for this run"
+            if definition.get("enabled") is False:
+                reason += "; opt-in, off by default"
+        elif manifest.get("probe_mode") and not ledger and name in probed:
+            readable = probed[name].get("status") == "ok"
+            status = "verified" if readable else "not_verified"
+            reason = "Readable: the probe read a sample" if readable else _text(probed[name].get("message")) or "Not read in full"
         elif (not ledger.get("item_count") and section_gaps.get(name)
               and all(gap.get("status") == "skipped" for gap in section_gaps[name])):
             status = ("verified" if not offline and name in successful_reads
@@ -765,7 +771,8 @@ def _tolerated_graph_collectors(coverage_ledger: list[dict[str, Any]]) -> set[st
 
 
 def _route_evaluation(
-    paths: list[dict[str, Any]], collectors: list[dict[str, Any]], graph: dict[str, Any], *, tolerated: Collection[str] = ()
+    paths: list[dict[str, Any]], collectors: list[dict[str, Any]], graph: dict[str, Any], *, tolerated: Collection[str] = (),
+    platform: str = "m365", probe: bool = False,
 ) -> dict[str, Any]:
     """Whether routes to tier-0 control were evaluated, from the collectors that feed the privilege graph.
 
@@ -773,6 +780,8 @@ def _route_evaluation(
     ``partial`` (a feeding collector could not be verified) or ``evaluated_empty`` (the graph was built from every
     feeding collector and holds no route). A feeding collector with no row was not selected. ``reason`` names the
     collectors that are missing, beside a list of routes too: it is empty only when the evaluation is complete.
+    ``advice`` is what to do about them, ``""`` when nothing helps: no Google collector feeds the graph, and a probe
+    builds none.
     ``route_count`` is every route the graph found; the run lists only the highest ranked of them (``listed_count``).
     Illustrative sequences never count as routes.
     """
@@ -798,11 +807,19 @@ def _route_evaluation(
         "sequence_count": sum(1 for path in paths if path["kind"] == "sequence"),
         "nodes": graph.get("node_count") or 0,
         "edges": graph.get("edge_count") or 0,
+        "advice": " ".join(filter(None, (
+            f"Re-run with --collectors and include {', '.join(not_selected)}." if not_selected else "",
+            f"Resolve what stopped the reads of {', '.join(row['collector'] for row in not_verified)} and re-run." if not_verified else "",
+        ))),
     }
+    if not routes and (probe or platform != "m365"):
+        why = "This run was a probe, which builds no privilege graph." if probe else "The privilege graph covers Microsoft 365 tenants only."
+        return {**base, "state": "not_evaluated", "reason": why, "advice": ""}
     if routes:
         return {**base, "state": "routes", "reason": reason}
     if not graph.get("node_count"):
-        return {**base, "state": "not_evaluated", "reason": "The collectors that feed the privilege graph (users, app ownership, consent and role assignments) did not all run."}
+        return {**base, "state": "not_evaluated", "reason": reason or "The collectors that feed the privilege graph "
+                "(users, app ownership, consent and role assignments) returned nothing to build it from."}
     if not_selected:
         return {**base, "state": "not_evaluated", "reason": reason}
     if not_verified:
@@ -1156,15 +1173,19 @@ def _graded_verdict(
             verdict += " A mail forwarding or redirect setting is open; the setting alone does not show that mail was sent outside the company."
         return verdict, f"{_plural(counts['critical'], 'critical issue')} need{'s' if counts['critical'] == 1 else ''} action this week."
     if grade == "high":
-        lead = "No critical issues remain." if not counts["critical"] else f"{_plural(counts['critical'], 'critical issue')} remain{'s' if counts['critical'] == 1 else ''}."
-        return f"{lead} {_route_sentence(state, route_total)}", f"Next: {_plural(counts['high'], 'high-severity item')}."
+        lead = ("No critical finding is open in what was read." if not counts["critical"]
+                else f"{_plural(counts['critical'], 'critical issue')} remain{'s' if counts['critical'] == 1 else ''}.")
+        verdict = f"{lead} {_route_sentence(state, route_total)}"
+        if nv_areas:
+            verdict += " Some areas were not checked, so this grade may be optimistic."
+        return verdict, f"Next: {_plural(counts['high'], 'high-severity item')}."
     if grade == "medium":
         areas: dict[str, int] = {}
         for row in findings:
             if row["status"] == "open":
                 areas[row["area_label"]] = areas.get(row["area_label"], 0) + 1
         top = sorted(areas.items(), key=lambda item: (-item[1], item[0]))[0][0] if areas else "Configuration"
-        verdict = f"No critical or high-severity issues are open. {top} needs the most work."
+        verdict = f"No critical or high-severity finding is open in what was read. {top} needs the most work."
         if nv_areas:
             verdict += " Some areas were not checked, so this grade may be optimistic."
             return verdict, "Re-run with full coverage to confirm the grade."
@@ -1207,7 +1228,9 @@ def _verdict(
         return verdict, action
     names = list(not_selected_names)
     if coverage["not_selected"] > 1:
-        remedy = "Re-run with a fuller preset before treating this as tenant-wide."
+        # No preset holds every collector, so the remedy names the option that can. It replaces the selection.
+        added = f", {', '.join(names)} included," if 0 < len(names) <= 5 else ""
+        remedy = f"Re-run with --collectors and the full list of collectors{added} before treating this as tenant-wide."
     else:
         remedy = f"Re-run with {names[0] if names else 'the unselected collector'} included before treating this as tenant-wide."
     return f"{verdict} {_scope_line(coverage, names)}", remedy if action == _NO_ACTION else f"{action} {remedy}"
@@ -1223,8 +1246,10 @@ def _banners(
     revalidation: dict[str, Any] | None = None,
     *,
     incomplete_sections: int = 0,
+    probe: bool = False,
 ) -> list[dict[str, str]]:
-    """``incomplete_sections`` counts the selected collectors with a section read that was refused, cut or never made."""
+    """``incomplete_sections`` counts the selected collectors with a section read that was refused, cut or never made. A
+    ``probe`` is no run that was limited or cut short, so it has one banner that says what it is."""
     banners = []
     if revalidation and revalidation.get("valid") is False:
         legacy = bool(revalidation.get("only_legacy_unresolved_refs"))
@@ -1280,6 +1305,8 @@ def _banners(
                 "text": _text(provenance.get("description")) or "This run replays a saved sample. No live tenant was contacted.",
             }
         )
+    if probe:
+        return [*banners, {"kind": "partial", "title": "Access check only", "text": PROBE_RESULT[0].upper() + PROBE_RESULT[1:]}]
     if coverage["not_selected"]:
         banners.append(
             {
@@ -1375,7 +1402,8 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     attack_graph = report_pack.get("attack_graph") if isinstance(report_pack.get("attack_graph"), dict) else {}
     coverage_ledger = _records(_read_json(run_dir / "normalized" / "coverage_ledger.json", {}))
     route_evaluation = _route_evaluation(
-        paths, collectors, attack_graph, tolerated=_tolerated_graph_collectors(coverage_ledger)
+        paths, collectors, attack_graph, tolerated=_tolerated_graph_collectors(coverage_ledger),
+        platform=_text(manifest.get("platform") or data_handling.get("platform") or "m365"), probe=bool(manifest.get("probe_mode")),
     )
     selected_names = {row["collector"] for row in collectors if row["status"] != "not_selected"}
     incomplete_sections = sum(
@@ -1401,7 +1429,11 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     score = raw_score if type(raw_score) in (int, float) and 0 <= raw_score <= 100 and math.isfinite(raw_score) else None
     grade = _text(risk.get("grade")) if score is not None else "unknown"
     grade = grade if grade in (*_SEVERITIES, "clean") else "unknown"
-    if grade == "unknown":
+    if manifest.get("probe_mode"):
+        verdict = PROBE_RESULT[0].upper() + PROBE_RESULT[1:]
+        command = "auditex google run" if _text(manifest.get("platform")) == "google_workspace" else "auditex run"
+        action = f"Run an audit with {command}. The collectors listed here say which surfaces the probe could read."
+    elif grade == "unknown":
         verdict = "Risk is unknown because this run has no recorded risk score." if score is None else "Risk grade is unknown for this run."
         action = "Re-run the audit to assess risk before relying on this result."
     elif findings_source in {"missing", "unreadable"}:
@@ -1483,7 +1515,8 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         "coverage": coverage,
         "nv_areas": nv_areas,
         "banners": _banners(
-            synthetic, provenance, mode, coverage, preset, integrity, revalidation, incomplete_sections=incomplete_sections
+            synthetic, provenance, mode, coverage, preset, integrity, revalidation, incomplete_sections=incomplete_sections,
+            probe=bool(manifest.get("probe_mode")),
         ),
         "public_footprint": report_pack.get("public_footprint"),
     }

@@ -93,7 +93,10 @@ then the findings register. The Markdown and HTML say the same thing in the same
 - **Integrity**: only when the run folder fails its integrity check: a file changed or is gone since the run was
   finalized, or its hash manifest cannot be read. Do not rely on such a report before the cause is known.
 - **Result**: `complete` (the run status is `ok`, coverage per surface is recorded and every surface was read in
-  full), `complete, no findings` (an empty result from complete reads, not a skipped check), `all planned reads
+  full), `complete, no findings` (an empty result from complete reads, not a skipped check), `complete for the selected
+  collectors` (the same, but the run selected only some of the collectors, which a **Not selected** line names; the
+  report is no clear result for the rest of the tenant), `complete for what was read` (the bundle does not record which
+  collectors were selected), `access check only` (a probe, which judges no rule), `all planned reads
   finished, but some lists were read only up to a row limit` (each such list is named in a **Sampled list** line with
   the rows read and the limit; records past the limit were not read), `all planned reads finished, but some policies
   were not judged` (the run read Power Platform or Power BI, whose SCuBA policies only `auditex assess` judges; the

@@ -16,6 +16,7 @@ from azure_tenant_audit.autopilot import is_evidence_gap
 from azure_tenant_audit.tenant_identity import canonical_tenant_uuid
 from azure_tenant_audit.waivers import waiver_expiry
 
+from .collector_scope import RunScope
 from .report_policies import UNUSABLE_ASSESSMENT_NOTICE, _assessment_unusable
 from .report_reader import (
     _collector_states,
@@ -358,7 +359,7 @@ def _waiver_justification(finding: Mapping[str, Any], *, withhold_reason: bool =
     return reason or f"Accepted risk (status {_text(finding.get('status'))})"
 
 
-def _run_facts(bundle: Mapping[str, Any], sampled: list[str]) -> dict[str, dict[str, Any]]:
+def _run_facts(bundle: Mapping[str, Any], sampled: list[str], scope: RunScope) -> dict[str, dict[str, Any]]:
     """What a SARIF or OSCAL export states about its run, whichever sections the reader selected: identity, dates and
     coverage, in the ``manifest`` and ``summary`` shape the two renderers read."""
     manifest = _mapping(bundle.get("manifest"))
@@ -368,7 +369,7 @@ def _run_facts(bundle: Mapping[str, Any], sampled: list[str]) -> dict[str, dict[
     return {
         "manifest": {key: manifest[key] for key in (*keys, "schema_contract_version") if key in manifest},
         "summary": {**{key: summary[key] for key in (*keys, "schema_version") if key in summary},
-                    "collectors": _collector_states(summary), "sampled_lists": sampled},
+                    "collectors": _collector_states(summary), "sampled_lists": sampled, "scope_note": scope.note},
     }
 
 
@@ -586,6 +587,11 @@ def render_sarif(
             result_entry["properties"]["auditex.evidence_total"] = len(evidence)
         results.append(result_entry)
 
+    # What was not read in full is a warning; what the run never set out to read is a note.
+    notifications = [
+        {"level": level, "message": {"text": _sarif_message(text)}}
+        for level, text in (("warning", coverage_text), ("note", _text(summary_dict.get("scope_note")))) if text
+    ]
     return {
         "version": "2.1.0",
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -609,9 +615,7 @@ def render_sarif(
                 "invocations": [
                     {
                         "executionSuccessful": status == "ok",
-                        **({"toolExecutionNotifications": [
-                            {"level": "warning", "message": {"text": _sarif_message(coverage_text)}}
-                        ]} if coverage_text else {}),
+                        **({"toolExecutionNotifications": notifications} if notifications else {}),
                     }
                 ],
                 "properties": {
@@ -870,8 +874,8 @@ def render_oscal(
             ]
         },
     }
-    if coverage_text:
-        result["remarks"] = markdown_inline(coverage_text)
+    if remarks := " ".join(filter(None, (coverage_text, _text(summary_dict.get("scope_note"))))):
+        result["remarks"] = markdown_inline(remarks)
     if observations:
         result["observations"] = observations
     if findings_oscal:

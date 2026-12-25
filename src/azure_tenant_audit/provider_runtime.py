@@ -67,6 +67,16 @@ class ProviderFinalizePlan:
     doh_endpoint: str | None = None
 
 
+def run_outcome(writer: Any, overall_status: str) -> str:
+    """How a run ended, for the last line on the console: the coverage gaps are those of the manifest and the report.
+    A read that a run skips on purpose is a gap too, although the run keeps the status ``ok``: only one without any gap
+    is complete."""
+    gaps = len(writer.summary.get("coverage_gaps") or [])
+    if overall_status == "partial":
+        return f"Partial: {gaps} coverage gap(s)" if gaps else "Partial"
+    return f"Finished with {gaps} coverage gap(s)" if gaps else "Complete"
+
+
 def write_provider_bundle(*, writer: Any, plan: ProviderFinalizePlan) -> dict[str, Any]:
     """Write the report pack and finalise the bundle; returns the finalisation result (its ``validation`` report)."""
     # Every artifact the findings cite is on disk by now; seal the citations before the report is built.
