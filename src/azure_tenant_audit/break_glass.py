@@ -105,7 +105,7 @@ class PathGivenError(OSError):
     def __init__(self) -> None:
         super().__init__(
             "an entry is the path of a file, not an account. To read the accounts from a file, give @ and its path and "
-            "nothing else; a group whose name looks like a path can be given by its object ID or in such a file")
+            "nothing else; a group whose name looks like a path can be given by its object ID")
 
 
 # A path of any system, also behind a variable. A group name can hold these characters (``Ops/IT``, ``CORP\\bg.admin``,
@@ -124,8 +124,8 @@ def _is_path(entry: str) -> bool:
 
 
 def _accounts_in_text(value: str) -> list[str]:
-    """The entries of a list given as text. The list is recorded in the run and shared with the customer, so a path of
-    the operator's machine stops the run instead of being kept as an account that matches nobody."""
+    """The entries of a list, given as text or read from a file. The list is recorded in the run and shared with the
+    customer, so a path of the operator's machine stops the run instead of being kept as an account that matches nobody."""
     entries = parse_accounts(value)
     for entry in entries:
         if _is_path(entry):
@@ -136,7 +136,7 @@ def _accounts_in_text(value: str) -> list[str]:
 def load_accounts_argument(value: str | Sequence[str] | None) -> list[str]:
     """The ``--break-glass-accounts`` value: a list, or ``@path`` for a file with one entry per line.
 
-    Raises ``OSError`` for a file that cannot be admitted or read and for a path without the ``@``. Invalid
+    Raises ``OSError`` for a file that cannot be admitted or read and for an entry that is a path. Invalid
     UTF-8 is a fixed, path-free ``UnsafeRunFileError``, so a run stops before any tenant call.
     """
     if value is None:
@@ -153,7 +153,7 @@ def load_accounts_argument(value: str | Sequence[str] | None) -> list[str]:
             invalid = True
         if invalid:
             raise UnsafeRunFileError("break-glass-accounts") from None
-        return parse_accounts(text)
+        return _accounts_in_text(text)
     return _accounts_in_text(value)
 
 

@@ -187,7 +187,10 @@ def test_the_name_of_something_else_stays(fields: dict[str, Any]) -> None:
 ])
 def test_a_onedrive_address_in_text_hides_its_owner(address: str) -> None:
     once = redaction.redact_output(f"see {address}.")
-    assert "castle" not in once.lower() and "-my.sharepoint.com" in once and once.endswith(".")
+    # Only the account name changes: the rest of the address stays as it was written.
+    owner = re.search(r"ocastle(?:_|%5F)contoso(?:_|%5F)example", address, re.IGNORECASE)
+    assert owner is not None
+    assert re.sub(r"user-[0-9a-f]{16}", "OWNER", once) == f"see {address.replace(owner[0], 'OWNER')}."
     assert redaction.redact_output(once) == once
 
 
@@ -319,7 +322,7 @@ def test_a_name_field_that_holds_an_address_too_is_masked_whole(fields: dict[str
 
 @pytest.mark.parametrize("account", [
     "morgan%5Fbrandreth%5Fcontoso%5Fexample", "morgan_brandreth_contoso_example", "fran%C3%A7ois_leroux_contoso_example", "robin-ashdown_contoso_example",
-    "anna-smith-jones_contoso_example",
+    "anna-smith-jones_contoso_example", "sean_o'leroux_contoso_example", "sean_o%27leroux_contoso_example", "kim_o'leroux_north-west_co_example",
 ])
 @pytest.mark.parametrize("address", [
     "https://contoso-my.sharepoint.com/personal/{}/Documents", "https://contoso-my.sharepoint.com/my?id=%2Fpersonal%2F{}%2FDocuments", "folder /personal/{}/Documents",
@@ -436,27 +439,43 @@ def test_the_demo_tenant_has_one_pseudonym_for_each_person(tmp_path: Path) -> No
     assert _people_in(rows) <= _people_in(sections["users"]["records"])
 
 
-@pytest.mark.parametrize(("directory", "alias", "title"), [
-    ("Zoe Smyth-Farrow", "zsmyth", "Zoe Smyth"), ("Alice Smith", "alice.smith", "Alice Smith (Finance)"), ("Alice Smith", "asmith", "Projects"),
-    ("李伟", "wli", "Li Wei"), (None, "ocastle", "Oakley Castleton"), (None, "ocastle", "Projects"), (None, "ocastle", "OneDrive - Oakley Castleton"),
+@pytest.mark.parametrize(("directory", "alias", "title", "in_text"), [
+    ("Zoe Smyth-Farrow", "zsmyth", "Zoe Smyth", True), ("Alice Smith", "alice.smith", "Alice Smith (Finance)", True),
+    ("Alice Smith", "alice.smith", "OneDrive - Alice Smith", True), ("Sean O'Neil", "sean.o'neil", "Sean O'Neil", True),
+    (None, "ocastleton", "Oakley Castleton", True), (None, "sean.o'neil", "Sean O'Neil", True), (None, "ocastleton", "OneDrive - Oakley Castleton", True),
+    # A title that shares no word with the person or the account is no name to look for in text.
+    ("Alice Smith", "asmith", "Projects", False), ("Alice Smith", "alice.smith", "OneDrive - Contoso Ltd", False), ("李伟", "wli", "Li Wei", False),
+    (None, "ocastleton", "Projects", False), (None, "ocastleton", "Conditional Access", False), (None, "ocastleton", "Contoso Ltd", False),
 ])
-def test_a_onedrive_row_carries_the_one_pseudonym_of_its_owner(directory: str | None, alias: str, title: str) -> None:
+def test_a_onedrive_row_carries_the_one_pseudonym_of_its_owner(directory: str | None, alias: str, title: str, in_text: bool) -> None:
     site = {"kind": "site", "id": "contoso-my.sharepoint.com,1,2", "site_name": title, "name": f"{alias.replace('.', '_')}_contoso_example",
             "web_url": f"https://contoso-my.sharepoint.com/personal/{alias.replace('.', '_')}_contoso_example"}
     entry = {"object_kind": "onedrive_posture.site", "object_id": site["id"], "source_section": "s", "display_name": title}
     people = [{"kind": "user", "id": _oid(1), "display_name": directory, "user_principal_name": f"{alias}@contoso.example"}] if directory else []
-    masked = redaction.redact_output({"rows": [site, entry, *people], "text": f"Exclusion for {title}. All projects were read."})
+    shown = title.removeprefix("OneDrive - ")
+    masked = redaction.redact_output({"rows": [site, entry, *people], "text": f"Exclusion for {shown}. All projects were read."})
     owner = masked["rows"][0]["web_url"].rpartition("/user-")[2]
     assert masked["rows"][0]["site_name"] == masked["rows"][0]["name"] == masked["rows"][1]["display_name"] == f"User {owner}"
     assert not people or masked["rows"][2]["display_name"] == f"User {owner}"
-    if title == "Projects":  # one ordinary word is no name to look for in text
-        assert masked["text"] == "Exclusion for Projects. All projects were read."
-    else:
-        assert masked["text"].endswith(f"User {owner}. All projects were read.")
+    assert masked["text"].replace("user-", "User ") == f"Exclusion for {f'User {owner}' if in_text else shown}. All projects were read."
+
+
+@pytest.mark.parametrize(("user", "account", "title"), [
+    # A domain of many parts: the address has more words than a key of the text pass can hold.
+    ("jsmith@students.north-lincs-college.ac.example", "jsmith_students_north-lincs-college_ac_example", "John Smith"),
+    # The sign-in name or the domain changed after the site was made.
+    ("john.smith@contoso.example", "jsm_contoso_example", "John Smith"), ("john.smith@contoso.example", "john_smith_old_example", "John Smith (Finance)"),
+    ("john.smith@contoso.example", "john_smith_old_example", "Projects"),
+])
+def test_an_account_the_directory_writes_another_way_keeps_its_person(user: str, account: str, title: str) -> None:
+    people = [{"kind": "user", "id": _oid(1), "display_name": "John Smith", "user_principal_name": user}]
+    site = {"kind": "site", "id": "s", "site_name": title, "web_url": f"https://contoso-my.sharepoint.com/personal/{account}"}
+    masked = redaction.redact_output({"people": people, "sites": [site], "text": f"see {site['web_url']}/Documents"})
+    assert len(_people_in(masked)) == 1, masked
 
 
 def test_a_site_below_a_onedrive_is_no_person() -> None:
-    root = "https://contoso-my.sharepoint.com/personal/ocastle_contoso_example"
+    root = "https://contoso-my.sharepoint.com/personal/ocastleton_contoso_example"
     sites = [{"kind": "site", "id": "contoso-my.sharepoint.com,1,2", "site_name": "Oakley Castleton", "web_url": root},
              {"kind": "site", "id": "contoso-my.sharepoint.com,1,3", "site_name": "Evidence", "web_url": f"{root}/evidence"}]
     masked = redaction.redact_output({"sites": sites, "text": "Oakley Castleton. No evidence was read."})
@@ -469,3 +488,25 @@ def test_a_long_account_name_stays_quick() -> None:
     started = time.perf_counter()
     redaction.redact_output("https://x-my.sharepoint.com/personal/" + "a_" * 8_000)
     assert time.perf_counter() - started < 2
+
+
+@pytest.mark.parametrize("entry", ["/usr/share/clients/acme/bg.txt", r"C:\clients\acme\bg.txt", "@more.txt", "~/bg.txt"])
+def test_a_path_inside_the_file_is_no_account_either(entry: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = tmp_path / "accounts.txt"
+    listed.write_text(f"bg1@contoso.example\n{entry}\n", encoding="utf-8")
+    with pytest.raises(OSError, match="object ID") as refused:
+        break_glass.load_accounts_argument(f"@{listed}")
+    assert entry not in str(refused.value)
+    monkeypatch.setenv(break_glass.ENV_VAR, f"@{listed}")
+    with pytest.raises(OSError, match="object ID"):
+        break_glass.configured_accounts()
+
+
+@pytest.mark.parametrize("value", ["/usr/share/bg.txt", "@/usr/share/no-such-list.txt"])
+def test_the_demo_refuses_a_list_it_cannot_use(value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """It replays its sample without the command line of ``auditex run``, so the list is checked there too."""
+    monkeypatch.setenv(break_glass.ENV_VAR, value)
+    assert main(["demo", "--no-pause", "--out", str(tmp_path / "demo")]) != 0
+    printed = capsys.readouterr()
+    assert "Traceback" not in printed.err and "exit 2" in printed.out
+    assert not list(tmp_path.glob("demo/runs/*"))

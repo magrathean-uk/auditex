@@ -184,8 +184,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Google account ids, and the ids of role assignments and consents, which hold the object id of the person in encoded form,
   are pseudonyms in shareable output too. A Google finding id there reads `<rule>:Id <digest>`.
 - `AUDITEX_BREAK_GLASS_ACCOUNTS` reads `@file` as `--break-glass-accounts` does. It kept the path itself as an account and
-  the customer pack showed it. A path without the `@`, or beside other entries, now stops the
-  run with exit status 2, for the option as well.
+  the customer pack showed it. A path without the `@`, beside other entries or inside the
+  file now stops the run with exit status 2, for the option as well.
 - An MTA-STS policy host with a certificate for another name is reported as a certificate error with urllib3 1.26 too. There
   it read as a host that gave no answer.
 - An offline replay of a raw file from an earlier version keeps the earlier reading of its SPF and DMARC records.

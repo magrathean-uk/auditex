@@ -934,11 +934,13 @@ group, device and similar) is not a person.
 Three kinds of record hold a person's name without being a person's record, and their name fields are
 pseudonymised whole as well: a OneDrive (its address ends after `-my.sharepoint.<tld>/personal/<account>`), whose
 title is the name of its owner; a Gmail send-as address; and a row of `translation_catalog` whose kind or object id
-says that it names a person. The account in the address decides whose pseudonym a OneDrive row carries, so a site
-with a former name or a qualifier in its title stays one person with its owner, and that title is masked in free
-text too when it has more than one word. The owner of a OneDrive counts as a person even after they left the
-directory. The account name in a OneDrive address becomes `user-<16 hex>` as a whole, for everyone: the pseudonym of
-the person who has that account or whose full name starts it, else that of the account name. A server-relative path
+says that it names a person. The account in the address decides whose pseudonym a OneDrive row carries: that of the
+person who has the account, else of the person whose name the title is, else of the person whose full name starts the
+account name, else that of the account name itself. A one-word account under a changed domain, on a site without a
+name in its title, therefore gets a pseudonym of its own. The title is masked in free text too when it shares a word
+with the person's name or the account; another title (`Projects`, the name of the organisation) is masked only in its
+field. The owner of a OneDrive counts as a person even after they left the directory. The account name in a OneDrive
+address becomes `user-<16 hex>` as a whole, for everyone. A server-relative path
 (`/personal/name_contoso_com/...`) is masked the same way when the account name holds a domain; `/personal/` inside
 another address or name stays.
 

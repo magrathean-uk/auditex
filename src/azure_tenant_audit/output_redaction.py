@@ -12,7 +12,6 @@ import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from itertools import chain
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -776,11 +775,11 @@ _DRIVE_LINK_NORM = "webviewlink"
 
 
 # OneDrive addresses of every Microsoft cloud. The path holds the account name of the owner.
-_SITE_OWNER = r"(?:%(?!2f)[0-9a-f]{2}|[\w.~-])+"
+_SITE_OWNER = r"(?:%(?!2f)[0-9a-f]{2}|[\w.~!^-]|'(?=\w))+"  # ``sean_o'neil``; a closing quote stays outside
 _SITE_PATH = r"(?:/|%2f)personal(?:/|%2f)"
 # The address of a whole OneDrive, not of a folder or a site below it.
 _PERSONAL_SITE_RE = re.compile(
-    rf"https?://[a-z0-9-]+-my\.sharepoint(?:-[a-z]+)?\.[a-z.]+/personal/(?P<owner>{_SITE_OWNER})/?", re.IGNORECASE)
+    r"https?://[a-z0-9-]+-my\.sharepoint(?:-[a-z]+)?\.[a-z.]+/personal/(?P<owner>[^/?#\s]+)/?", re.IGNORECASE)
 # The account name in a text: behind the OneDrive host of the same address, or at the start of a server-relative path
 # (``?id=%2Fpersonal%2F...`` too). ``/personal/`` anywhere else is part of another address or name.
 _HOSTED_OWNER_RE = re.compile(
@@ -857,12 +856,36 @@ _ALIAS_IDENTITY = ("", "", "alias")
 
 
 def _site_owners(owner: str, titles: Iterable[Any]) -> Iterator[_Person]:
-    """The owner of a OneDrive as a person, from its title. The site list gives the account name as the title, which is
-    no name, and one ordinary word (``Projects``) is none to look for in text."""
+    """The owner of a OneDrive as a person, one for each title of the site; the site list gives the account name as the
+    title, which is no name. ``_link_owners`` decides what each of them adds."""
     for title in dict.fromkeys(_ONEDRIVE_TITLE_RE.sub("", title) for title in titles if _usable(title)):
-        phrase = _phrase(title)
-        if phrase != _phrase(owner) and not _structural(title) and (" " in phrase or not phrase.isascii()):
+        if _phrase(title) != _phrase(owner):
             yield (title, (title,), "", "", (owner,), _SITE_OWNER_IDENTITY)
+
+
+def _account_words(owner: str) -> set[str]:
+    """The words of an account name without its domain: ``alice_smith_contoso_co_uk`` is ``alice`` and ``smith``. The
+    domain is the last two parts, or three when both are as short as in ``co_uk``."""
+    parts = owner.split("_")
+    domain = 3 if len(parts) > 3 and len(parts[-1]) <= 3 and len(parts[-2]) <= 3 else 2
+    return set(_phrase(" ".join(parts[:-domain] or parts[:1])).split(" "))
+
+
+def _is_name_of(title: str, name: str, owner: str) -> bool:
+    """Whether the title of a OneDrive may be looked for in text as a name of its owner. Anybody can rename the site, to
+    ``Projects`` or to the name of the organisation, so it has to share a word with the person's name or the account."""
+    known = {*_phrase(name).split(" "), *_account_words(owner)}
+    words = {word for word in _phrase(title).split(" ") if len(word) >= 3 or not word.isascii()}
+    return bool(words & known) or any(word in account for word in words if len(word) >= 4 for account in _account_words(owner))
+
+
+def _leading_names(owner: str) -> Iterator[str]:
+    """The key phrases of two words or more that start an account name, longest first. The last part is never a name."""
+    parts = owner.split("_", _D5_MAX_KEY_TOKENS)
+    for count in range(min(len(parts) - 1, _D5_MAX_KEY_TOKENS), 0, -1):
+        phrase = _phrase(" ".join(parts[:count]))
+        if " " in phrase:
+            yield phrase
 
 
 def _drive_ids(normed: Mapping[str, Any]) -> set[str]:
@@ -1912,6 +1935,19 @@ class _NameIndex:
     # Recorded names that are safe to match but whose separators the word walk does not follow (``Kim Farrow / HR``),
     # and short ones in another script (``李伟``): matched only as written. First word -> what follows it -> spellings.
     spelled: dict[str, dict[str, _Spellings]] = field(default_factory=dict)
+    # Whose OneDrive an account name in an address is, for every account that is no key of ``table``: a domain of many
+    # parts, an address from before a sign-in name changed, an owner who left. Key phrase of the account -> name.
+    accounts: dict[str, str] = field(default_factory=dict)
+
+    def person(self, value: str) -> str | None:
+        """The canonical name of the person who has exactly this name or address on record."""
+        canonical = self.table.get(_phrase(value))
+        first = _D5_WORD_RE.search(value)
+        if canonical or first is None:
+            return canonical or None
+        written = value[first.start():].rstrip()
+        spellings = self.spelled.get(_fold(first[0]), {}).get(_fold(written[len(first[0]):len(first[0]) + 2]))
+        return spellings.names.get(_fold(written)) if spellings else None
 
     def add_spelling(self, raw: str, canonical: str) -> None:
         first = _D5_WORD_RE.search(raw)
@@ -1980,11 +2016,22 @@ def _build_index(
     of the context when ``persons`` were found in a value: a site owner whom either knows is no further person."""
     index = _NameIndex()
     pending: list[tuple[str, str, str, str]] = []
-    later: list[tuple[str, str]] = []
-    owners = sorted((person for person in persons if person[5] == _SITE_OWNER_IDENTITY), key=lambda person: (person[0], person[4]))
+    owners = sorted((person for person in persons if person[5] == _SITE_OWNER_IDENTITY), key=lambda person: (person[4], person[0]))
     if owners:
         persons = [person for person in persons if person[5] != _SITE_OWNER_IDENTITY]
-    for person in chain(persons, _unknown_owners(owners, index, base, later)):
+    _index_people(index, persons, vocabulary, pending)
+    if owners:
+        _index_people(index, _link_owners(owners, index, base), vocabulary, pending)
+    if pending:
+        index.unmatched = _unmatched_people(pending, persons)
+    return index
+
+
+def _index_people(
+    index: _NameIndex, persons: Iterable[_Person], vocabulary: frozenset[str], pending: list[tuple[str, str, str, str]],
+) -> None:
+    later: list[tuple[str, str]] = []
+    for person in persons:
         canonical = person[0]
         derived: set[str] = set()
         keys, reason = _person_keys(person, vocabulary, derived)
@@ -1993,6 +2040,9 @@ def _build_index(
                 later.append((key, canonical))
             else:
                 index.add(key, canonical)
+        for value in person[4]:
+            if "@" in value and (account := _phrase(value)) not in keys:
+                index.accounts.setdefault(account, canonical)
         if reason is not None:
             if person[5] != _ALIAS_IDENTITY:
                 pending.append((*_identity(person), canonical, reason))
@@ -2009,30 +2059,39 @@ def _build_index(
         if not table.get(key) or key in index.derived:
             index.add(key, canonical)
             index.derived.add(key)
-    if pending:
-        index.unmatched = _unmatched_people(pending, persons)
-    return index
 
 
-def _unknown_owners(
-    owners: Iterable[_Person], index: _NameIndex, base: _NameIndex | None, later: Iterable[tuple[str, str]],
-) -> Iterator[_Person]:
-    """What the titles of OneDrive sites add, read one by one after every person record is in ``index``: the owner as a
-    person when no record has that account or name, and the title as a further name of the person who has the account
-    when it is not one of their names already (a former name, a qualifier)."""
-    derived: set[str] | None = None
+def _account_person(owner: str, indexes: Iterable[_NameIndex], title: str | None = None) -> str | None:
+    """The person whose OneDrive an account name belongs to: who has the account on record, else who has the title of the
+    site as a name, else whose full name starts the account name (an address from before a domain change)."""
+    phrase, indexes = _phrase(owner), tuple(indexes)
+    for index in indexes:
+        if person := index.table.get(phrase) or index.accounts.get(phrase):
+            return person
+    for index in indexes:
+        if title is not None and (person := index.person(title)):
+            return person
+    for name in _leading_names(owner):
+        for index in indexes:
+            if person := index.table.get(name):
+                return person
+    return None
 
-    def known(phrase: str) -> str | None:
-        return next((name for table in (index, base) if table is not None and (name := table.table.get(phrase))), None)
 
-    for owner in owners:
-        if derived is None:
-            derived = {key for key, _canonical in later}
-        title = _phrase(owner[0])
-        if known(title) or title in derived:
-            continue
-        account = known(_phrase(owner[4][0]))
-        yield (account, owner[1], "", "", (), _ALIAS_IDENTITY) if account else owner
+def _link_owners(owners: Iterable[_Person], index: _NameIndex, base: _NameIndex | None) -> Iterator[_Person]:
+    """Put every OneDrive account into ``index.accounts`` with the name of its owner. What the title of the site adds is
+    yielded: a further name of a person on record (a former name, a qualifier), or the owner as a person when no record
+    has that account or name."""
+    indexes = [table for table in (index, base) if table is not None]
+    for title, names, _given, _family, (owner,), _site in owners:
+        person = _account_person(owner, indexes, title)
+        if person is None and not _is_name_of(title, "", owner):
+            continue  # nobody is known by this account; its pseudonym is made from the account name
+        index.accounts.setdefault(_phrase(owner), person or title)
+        if person is None:
+            yield (title, names, "", "", (owner,), _SITE_OWNER_IDENTITY)
+        elif not any(table.person(title) for table in indexes) and _is_name_of(title, person, owner):
+            yield (person, names, "", "", (), _ALIAS_IDENTITY)
 
 
 def _names_as_persons(names: Iterable[str]) -> list[_Person]:
@@ -2116,16 +2175,6 @@ class _NameMatcher:
                         best = (stop, canonical)
                         break
         return best
-
-    def person(self, value: str) -> str | None:
-        """The canonical name of the person whom ``value``, as a whole, names."""
-        phrase = _phrase(value)
-        canonical = self._probe(phrase) if phrase and phrase not in self.skip else None
-        if canonical:
-            return canonical
-        first = _D5_WORD_RE.search(value)
-        written = self._as_written(value, first, _fold(first[0])) if first is not None else None
-        return written[1] if written is not None and written[0] == len(value.rstrip()) else None
 
     def mask(self, text: str, markup: bool = False) -> str:
         if not text:
@@ -2476,13 +2525,10 @@ class _Redactor:
         persons = found.persons
         persons.update(_names_as_persons(found.names - context.protected_names))
         overlay: dict[str, str] = {}
-        unmatched = [base.unmatched]
-        spelled = [base.spelled]
+        self.indexes = [base]
         if persons:
             table = base.table
             found_index = _build_index(persons, context_vocabulary | value_vocabulary, base)
-            unmatched.append(found_index.unmatched)
-            spelled.append(found_index.spelled)
             for phrase, canonical in found_index.table.items():
                 current = table.get(phrase)
                 if current and canonical and (phrase in found_index.derived) != (phrase in base.derived):
@@ -2491,10 +2537,12 @@ class _Redactor:
                     combined = _combine(current, canonical)
                 if combined != current:
                     overlay[phrase] = combined
+            # Only what differs from the context stays in memory while the value is redacted.
+            found_index.table, found_index.derived = overlay, set()
+            self.indexes.insert(0, found_index)
             del found_index
         del found, persons  # this frame's last references to the value's discovery sets
-        self.unmatched = tuple(unmatched)  # by identity: the people whose names the text pass cannot follow
-        self.matcher = _NameMatcher(base.table, self.key, overlay, value_vocabulary, spelled)
+        self.matcher = _NameMatcher(base.table, self.key, overlay, value_vocabulary, [index.spelled for index in self.indexes])
         # Immutable ids are protected by value, whatever their shape and case (``planted_immutable_id`` is as much an id
         # as a base64 one); the pseudonym is that of the id as discovered, so every spelling gets the same one. The only
         # boundary is a word character (so ``key=ID``, ``/users/ID/`` and ``a-ID`` are all caught); the only floor is
@@ -2626,30 +2674,23 @@ class _Redactor:
         return f"{match['path']}{_D5_ID_PREFIX}{pseudonym(self.key, self._owner_name(owner))}{trail}"
 
     def _owner_name(self, owner: str) -> str:
-        """What the pseudonym of a OneDrive owner is made from: the name of the person who has this account, or whose
-        full name starts it (an address from before a domain change), else the account name. No key has more words than
-        ``_D5_MAX_KEY_TOKENS``, so a longer part of the account name is never looked up."""
-        parts = owner.split("_", _D5_MAX_KEY_TOKENS)
-        whole = len(parts) if len(parts) <= _D5_MAX_KEY_TOKENS else 0
-        for count in range(min(len(parts), _D5_MAX_KEY_TOKENS), 0, -1):
-            phrase = _phrase(" ".join(parts[:count]))
-            if count == whole or " " in phrase:
-                person = self.matcher.person(phrase)
-                if person:
-                    return person
-        return owner.lower()
+        """What the pseudonym of a OneDrive owner is made from: the name of the person, else the account name."""
+        return _account_person(owner, self.indexes) or owner.lower()
 
     def _named(self, value: str, owner: str | None) -> str:
         """A field that holds nothing but a person's name, as that person's pseudonym. The account of a OneDrive says
         who its owner is, whatever the site is called."""
         if _PSEUDONYM_RE.match(value):
             return value
-        return _USER_PREFIX + pseudonym(self.key, self._owner_name(owner) if owner else self.matcher.person(value) or value)
+        if owner:
+            return _USER_PREFIX + pseudonym(self.key, self._owner_name(owner))
+        known = next(filter(None, (index.person(value) for index in self.indexes)), None)
+        return _USER_PREFIX + pseudonym(self.key, known or value)
 
     def _belongs_to_a_person(self, object_id: str) -> bool:
         """Whether an id is that of a OneDrive or of a person whom the text pass cannot follow (it masks the others)."""
         group = "oid:" + object_id.lower()
-        return object_id in self.person_ids or any(group in people for people in self.unmatched)
+        return object_id in self.person_ids or any(group in index.unmatched for index in self.indexes)
 
     def _account_id(self, match: re.Match[str]) -> str:
         hit = match["hit"]
