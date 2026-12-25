@@ -1804,6 +1804,7 @@ def _build_sms_voice_policy_findings(normalized_snapshot: dict[str, Any]) -> lis
                             }
                             for policy, requirement in undecided[:_AGGREGATE_REF_LIMIT]
                         ],
+                        "policies_not_listed": max(0, len(undecided) - _AGGREGATE_REF_LIMIT),
                     },
                     "returned_value": {
                         "policy_count": len(undecided),
@@ -1890,6 +1891,25 @@ def _build_phone_only_findings(normalized_snapshot: dict[str, Any]) -> list[dict
             )
         )
 
+    registered = {
+        key
+        for row in _section_records(normalized_snapshot, "auth_method_registration_objects")
+        for key in (str(row.get("id") or "").lower(), str(row.get("user_principal_name") or "").lower())
+        if key
+    }
+    # Without any row the report was not read, which the coverage says. With some, a user it leaves out is not settled.
+    for user_rows in users_by_id.values() if registered else ():
+        keys = {str(row.get(name) or "").lower() for row in user_rows for name in ("id", "principal_name")} - {""}
+        if keys & registered or all(row.get("enabled") is False for row in user_rows):
+            continue
+        name = user_rows[0].get("principal_name") or user_rows[0].get("id")
+        undecided.append(({"account": name, "methods_registered": [], "reason": "no_registration_row"}, user_rows[0]))
+
+    def refs(account: dict[str, Any], record: dict[str, Any]) -> list[dict[str, Any]]:
+        if account.get("reason") == "no_registration_row":
+            return _normalized_evidence_refs("users", record, "identity")
+        return _normalized_evidence_refs("auth_method_registration_objects", record, "auth_methods")
+
     def listed(entries: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any]:
         """Affected objects, evidence and references: at most ``_AGGREGATE_REF_LIMIT`` accounts, by name."""
         shown = sorted(entries, key=lambda entry: (str(entry[0]["account"]).lower(), str(entry[1].get("key"))))[:_AGGREGATE_REF_LIMIT]
@@ -1899,11 +1919,7 @@ def _build_phone_only_findings(normalized_snapshot: dict[str, Any]) -> list[dict
                 "accounts": [account for account, _ in shown],
                 "accounts_not_listed": len(entries) - len(shown),
             },
-            "evidence_refs": [
-                ref
-                for _, registration in shown
-                for ref in _normalized_evidence_refs("auth_method_registration_objects", registration, "auth_methods")
-            ],
+            "evidence_refs": [ref for account, record in shown for ref in refs(account, record)],
         }
 
     findings: list[dict[str, Any]] = []
@@ -1913,6 +1929,11 @@ def _build_phone_only_findings(normalized_snapshot: dict[str, Any]) -> list[dict
             # The date of an account depends on whether it holds Global Administrator.
             listing["evidence_refs"] += _normalized_evidence_refs(_ADMIN_SET_SECTION, admin_set, "identity")
         by_date = Counter(tuple(account["retirement_dates"]) for account, _ in phone_only)
+        metadata = _metadata_for("identity.mfa_phone_only")
+        count, bounded = len(phone_only), len(phone_only) > _AGGREGATE_REF_LIMIT
+        # Reports print the impact and the listed accounts, not the counts in the returned value.
+        affected = f"{count} account{'s are' if count != 1 else ' is'} affected{f'; the first {_AGGREGATE_REF_LIMIT} are listed' if bounded else ''}."
+        metadata["impact"] = f"{affected} {metadata['impact']}"
         findings.append(
             _finalize_finding(
                 {
@@ -1931,7 +1952,7 @@ def _build_phone_only_findings(normalized_snapshot: dict[str, Any]) -> list[dict
                         "not_determined_count": len(undecided),
                     },
                     **listing,
-                    **_metadata_for("identity.mfa_phone_only"),
+                    **metadata,
                 }
             )
         )

@@ -36,6 +36,7 @@ NO = "no"
 NOT_DETERMINED = "not_determined"
 
 _RETIRED_MODES = frozenset({"sms", "voice"})
+_NOT_ENFORCED_STATES = frozenset({"disabled", "enabledforreportingbutnotenforced"})
 _KNOWN_MODES = _SINGLE_FACTOR_MODES | _MULTI_FACTOR_MODES | {"microsoftauthenticatorpush"}
 
 # ``methodsRegistered`` of the registration report, lower-case. Microsoft Graph documents the names by example only
@@ -43,7 +44,7 @@ _KNOWN_MODES = _SINGLE_FACTOR_MODES | _MULTI_FACTOR_MODES | {"microsoftauthentic
 # Temporary Access Pass is left out on purpose: it is an MFA method, but one that expires. They are values, never mapping
 # keys, so each list is one string and stays out of the field names that the redaction never renames.
 _PHONE_METHODS = frozenset("mobilephone alternatemobilephone officephone".split())
-_PASSWORD_RESET_METHODS = frozenset("email securityquestion".split())
+_RESET_ONLY_METHODS = frozenset("email securityquestion".split())
 _OTHER_MFA_METHODS = frozenset(
     """
     microsoftauthenticatorpush microsoftauthenticatorpasswordless softwareonetimepasscode hardwareonetimepasscode
@@ -96,7 +97,8 @@ def policy_requirement(policy: Mapping[str, Any], strengths: Iterable[Mapping[st
     The strength has to be the only way in: the policy asks for nothing else, or for all of its controls. A policy that
     is off or in report-only mode blocks nobody.
     """
-    if str(policy.get("state") or "").lower() != "enabled":
+    enforcement = str(policy.get("state") or "").lower()
+    if enforcement in _NOT_ENFORCED_STATES:
         return None
     controls = policy.get("grantControls")
     # Controls in a shape that cannot be read may hold a strength: they are kept, and read as not determined below.
@@ -126,6 +128,8 @@ def policy_requirement(policy: Mapping[str, Any], strengths: Iterable[Mapping[st
         state, reason = NO, None
     elif others and operator != "AND" and state == YES:
         state, reason = NOT_DETERMINED, "grant_operator_not_read"
+    if state != NO and enforcement != "enabled":
+        state, reason = NOT_DETERMINED, "policy_state_not_read"
     return {
         "state": state,
         **({"reason": reason} if reason else {}),
@@ -135,16 +139,17 @@ def policy_requirement(policy: Mapping[str, Any], strengths: Iterable[Mapping[st
 
 
 def unclassified_methods(methods: Iterable[str]) -> list[str]:
-    return [name for name in methods if name.lower() not in _PHONE_METHODS | _PASSWORD_RESET_METHODS | _OTHER_MFA_METHODS]
+    return [name for name in methods if name.lower() not in _PHONE_METHODS | _RESET_ONLY_METHODS | _OTHER_MFA_METHODS]
 
 
 def _phone_only(registered: Any, methods: list[str] | None) -> tuple[str, str | None]:
+    names = {name.lower() for name in methods or []}
     if registered is False:
-        # No MFA method to lose. The registration rules report the account.
-        return NO, None
+        # No MFA method to lose. The registration rules report the account. A phone method beside it says otherwise.
+        contradiction = names & _PHONE_METHODS and not names & _OTHER_MFA_METHODS
+        return (NOT_DETERMINED, "registration_contradicts_itself") if contradiction else (NO, None)
     if methods is None:
         return NOT_DETERMINED, "method_names_not_returned"
-    names = {name.lower() for name in methods}
     if names & _OTHER_MFA_METHODS:
         return NO, None
     if unclassified_methods(methods):

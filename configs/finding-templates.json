@@ -979,7 +979,7 @@
   "ca.strength_sms_voice_only": {
     "risk_rating": "low",
     "description": "Only SMS or voice can satisfy this enabled Conditional Access policy: every combination that its authentication strength allows contains one of them. Microsoft-provided SMS and voice authentication retires from 1 February 2027 (1 July 2027 for Global Administrators and external users; internal guests follow the February date). From then on the policy blocks the users it covers, unless they have moved to a supported telephony provider. Auditex does not read whether a telephony provider is configured. Microsoft's timeline covers the public cloud, including GCC.",
-    "impact": "When the retirement applies to a user, the user cannot satisfy the policy and is blocked. Registering a passkey does not resolve the block.",
+    "impact": "Microsoft-provided SMS and voice authentication retires from 1 February 2027 (1 July 2027 for Global Administrators and external users). When that applies to a user, the user cannot satisfy the policy and is blocked, unless a supported telephony provider is configured. Auditex does not read whether one is. Registering a passkey does not resolve the block.",
     "remediation": "Before the retirement, allow passkeys (FIDO2) or another supported method in the authentication strength, or complete a migration to a supported telephony provider.",
     "references": [
       "https://learn.microsoft.com/en-us/entra/identity/authentication/concept-sms-voice-retirement",
@@ -992,7 +992,7 @@
   },
   "ca.strength_sms_voice_only_unverified": {
     "risk_rating": "low",
-    "description": "Auditex could not determine whether only SMS or voice can satisfy one or more enabled Conditional Access policies. The combinations that the authentication strength allows were not returned, contradict each other or name a method that Auditex does not know, or the operator of the grant controls was not returned. The answer matters because a policy that accepts nothing else blocks the users it covers after the retirement. Microsoft-provided SMS and voice authentication retires from 1 February 2027 (1 July 2027 for Global Administrators and external users; internal guests follow the February date). Auditex does not read whether a telephony provider is configured.",
+    "description": "Auditex could not determine whether only SMS or voice can satisfy one or more enabled Conditional Access policies. The combinations that the authentication strength allows were not returned, contradict each other or name a method that Auditex does not know, or the operator of the grant controls or the state of the policy was not returned. The answer matters because a policy that accepts nothing else blocks the users it covers after the retirement. Microsoft-provided SMS and voice authentication retires from 1 February 2027 (1 July 2027 for Global Administrators and external users; internal guests follow the February date). Auditex does not read whether a telephony provider is configured.",
     "impact": "One of these policies may block the users it covers after the retirement. The run has no evidence either way.",
     "remediation": "Check in the Microsoft Entra admin centre that the authentication strength of each policy allows a method other than SMS and voice. If the list of authentication strengths was refused or cut, correct that and rerun the conditional_access collector.",
     "references": [
@@ -1021,7 +1021,7 @@
   "identity.mfa_phone_only": {
     "risk_rating": "low",
     "description": "The only MFA methods that these accounts have registered are phone methods. Microsoft-provided SMS and voice authentication retires from 1 February 2027 (1 July 2027 for Global Administrators and external users; internal guests follow the February date). After that the user must register a passkey at sign-in, unless a telephony provider is configured. Auditex does not read whether a telephony provider is configured. The registration report says whether an account is a member or a guest, not whether a guest is internal or external, so a guest is listed with both dates. This is information about a later change: the MFA results of this run do not depend on it. Microsoft's timeline covers the public cloud, including GCC.",
-    "impact": "When the retirement applies to a user, the user can no longer complete MFA with SMS or voice, unless a telephony provider is configured.",
+    "impact": "Microsoft-provided SMS and voice authentication retires from 1 February 2027 (1 July 2027 for Global Administrators and external users). When that applies to a user, the user can no longer complete MFA with SMS or voice, unless a telephony provider is configured. Auditex does not read whether one is.",
     "remediation": "Have each user register an MFA method other than SMS or voice, preferably a passkey, before the date that applies to the account, or complete a migration to a supported telephony provider.",
     "references": [
       "https://learn.microsoft.com/en-us/entra/identity/authentication/concept-sms-voice-retirement",
@@ -1034,7 +1034,7 @@
   },
   "identity.mfa_phone_only_unverified": {
     "risk_rating": "low",
-    "description": "Auditex could not determine whether phone methods are the only MFA methods of one or more accounts. The registration report returned no method names, named a method that does not settle the question, or contradicts itself. The answer matters because an account with phone methods alone can no longer complete MFA with them after the retirement. Microsoft-provided SMS and voice authentication retires from 1 February 2027 (1 July 2027 for Global Administrators and external users; internal guests follow the February date). Auditex does not read whether a telephony provider is configured.",
+    "description": "Auditex could not determine whether phone methods are the only MFA methods of one or more accounts. The registration report has no row for an account, returned no method names, named a method that does not settle the question, or contradicts itself. The answer matters because an account with phone methods alone can no longer complete MFA with them after the retirement. Microsoft-provided SMS and voice authentication retires from 1 February 2027 (1 July 2027 for Global Administrators and external users; internal guests follow the February date). Auditex does not read whether a telephony provider is configured.",
     "impact": "Some of these accounts may depend on SMS or voice alone. The run has no evidence either way.",
     "remediation": "Check the registered methods of these accounts in the Microsoft Entra admin centre. If the evidence was collected by a version of Auditex that did not read the method names, rerun the auth_methods collector.",
     "references": [

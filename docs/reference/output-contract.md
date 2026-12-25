@@ -2808,7 +2808,7 @@ MFA registration rule changes, and the rules map to no benchmark control.
 | Rule | Condition | Severity | Finding ids |
 | --- | --- | --- | --- |
 | `ca.strength_sms_voice_only` | An enabled policy requires an authentication strength in which every allowed combination contains `sms` or `voice`, and the strength is the only control or the operator is `AND`. After the retirement the policy blocks the users it covers. One finding for each policy | low | `conditional_access:strength_sms_voice_only:<policy id>` |
-| `ca.strength_sms_voice_only_unverified` | The run could not tell that for one or more enabled policies. One finding for the tenant, with each policy and its reason | low | `conditional_access:strength_sms_voice_only:unverified` |
+| `ca.strength_sms_voice_only_unverified` | The run could not tell that for one or more enabled policies. One finding for the tenant, with the reasons of at most 25 policies; `evidence.policies_not_listed` counts the rest | low | `conditional_access:strength_sms_voice_only:unverified` |
 | `identity.mfa_phone_only` | The only MFA methods an account has registered are phone methods. One finding for the tenant | low | `identity:mfa_phone_only` |
 | `identity.mfa_phone_only_unverified` | The registration report does not settle that for one or more accounts. One finding for the tenant | low | `identity:mfa_phone_only:unverified` |
 
@@ -2827,13 +2827,14 @@ A policy that is off or in report-only mode has no field. The reasons are:
 - `authentication_strength_conflict`: two rows of the same strength allow different combinations.
 - `authentication_method_not_recognised`: a combination without SMS or voice names a method that Auditex does not know.
 - `grant_operator_not_read`: the policy has other controls and no readable operator.
+- `policy_state_not_read`: the state is missing, or none that Auditex knows, so the policy may be enabled.
 
 **Accounts.** An `auth_method_registration_objects` record gains `methods_registered` (the names of the method types, as
 Microsoft Graph returns them, without a phone number, address or key), `mfa_phone_only` (`yes`, `no` or `not_determined`)
 and `mfa_phone_only_reason` (only for `not_determined`). Phone methods are `mobilePhone`, `alternateMobilePhone` and
 `officePhone`. `email` and `securityQuestion` serve password reset and are left out. The state is `no` when the account has
-another MFA method that Auditex knows, or when the report says that it is not registered for MFA, which the registration
-rules report. Microsoft documents the method names by example only, so a name that Auditex does not classify never decides
+another MFA method that Auditex knows, or when the report says that it is not registered for MFA and names no phone method; the
+registration rules report such an account. Microsoft documents the method names by example only, so a name that Auditex does not classify never decides
 the answer. The reasons are:
 
 - `method_names_not_returned`: no readable list of method names. A bundle from an earlier version has none.
@@ -2841,7 +2842,9 @@ the answer. The reasons are:
   Temporary Access Pass is one of them, because it expires.
 - `mfa_registration_not_returned`: the report does not say whether the account is registered for MFA.
 - `no_mfa_method_listed`: the report says that the account is registered for MFA and names no MFA method.
+- `registration_contradicts_itself`: the report says that the account is not registered for MFA and names a phone method.
 - `conflicting_rows`: in the finding only, when two rows of one account disagree.
+- `no_registration_row`: in the finding only, when the report has rows and none for an enabled user.
 
 Disabled accounts are left out of the findings. `returned_value` has the full `account_count`. The finding lists at most 25
 accounts by name (`affected_objects`, `evidence.accounts` and their records in `evidence_refs`), and

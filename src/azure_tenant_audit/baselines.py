@@ -951,14 +951,14 @@ def _signin_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str 
 # Rules that read the authentication method registration report -> the people whose registration they judge:
 # ``everyone`` every enabled member user and every counted administrator (a report that misses a user says nothing
 # about the user rule, and the attack graph may start from any of them), ``privileged`` the counted administrators who
-# are not Global Administrators, ``global_admin`` the Global Administrators.
+# are not Global Administrators, ``global_admin`` the Global Administrators, ``accounts`` everyone and every enabled guest.
 _MFA_REGISTRATION_RULE_SCOPES = {
     "identity.user_mfa_not_registered": "everyone",
     "identity.privileged_mfa_not_registered": "privileged",
     "identity.global_admin_mfa_not_registered": "global_admin",
     "attack_path.no_mfa_to_tier0": "everyone",
-    "identity.mfa_phone_only": "everyone",
-    "identity.mfa_phone_only_unverified": "everyone",
+    "identity.mfa_phone_only": "accounts",
+    "identity.mfa_phone_only_unverified": "accounts",
 }
 MFA_REGISTRATION_GAP_PREFIX = "registration_report_incomplete"
 
@@ -999,9 +999,9 @@ def _mfa_registration_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: st
         if keys and not keys & answered:
             uncovered.add(_lower(principal_id) or _lower(principal_name))
 
-    if scope == "everyone":
+    if scope in {"everyone", "accounts"}:
         for user in _records(snapshot, "users"):
-            if user.get("enabled") is not False and _lower(user.get("user_type")) in {"", "member"}:
+            if user.get("enabled") is not False and (scope == "accounts" or _lower(user.get("user_type")) in {"", "member"}):
                 consider(user.get("id"), user.get("principal_name"))
     for row in admins:
         if scope == "privileged" and row.get("global_administrator"):
@@ -1016,7 +1016,15 @@ def _phone_only_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> 
     """Whether the registration report settles, for every account, that its MFA methods are not phone methods alone."""
     if gap := _mfa_registration_inputs_gap(snapshot, rule_id):
         return gap
-    states = [row.get("mfa_phone_only") for row in _records(snapshot, "auth_method_registration_objects")]
+    enabled: dict[str, bool] = {}
+    for user in _records(snapshot, "users"):
+        for key in {_lower(user.get("id")), _lower(user.get("principal_name"))} - {""}:
+            enabled[key] = enabled.get(key, False) or user.get("enabled") is not False
+    # A disabled account is left out of the finding, so it leaves nothing open either.
+    states = [
+        row.get("mfa_phone_only") for row in _records(snapshot, "auth_method_registration_objects")
+        if enabled.get(_lower(row.get("id")), enabled.get(_lower(row.get("user_principal_name")), True))
+    ]
     if None in states:
         # A bundle from before the method names were read.
         return "mfa_method_names_not_collected"

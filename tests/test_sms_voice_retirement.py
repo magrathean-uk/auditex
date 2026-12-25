@@ -408,3 +408,65 @@ def test_the_advice_to_register_a_method_rules_out_sms_and_voice() -> None:
         "Have each user and administrator the audit lists register an MFA method other than SMS or voice, preferably a passkey, then "
         "re-run the audit to show the registration. Microsoft-provided SMS and voice authentication retires from 1 February 2027 "
         "(1 July 2027 for Global Administrators and external users).")
+
+
+def _without_row(*rows: dict[str, Any], missing: dict[str, Any], disabled: tuple[str, ...] = ()) -> dict[str, Any]:
+    """A tenant in which the registration report has no row for one user."""
+    full = _accounts(*rows, missing, disabled=disabled)
+    section = full["auth_method_registration_objects"]
+    section["records"] = [row for row in section["records"] if row["id"] != missing["id"]]
+    return full
+
+
+@pytest.mark.parametrize("user_type", ["member", "guest"])
+def test_an_account_without_a_row_in_the_report_is_not_silent(user_type: str) -> None:
+    snapshot = _without_row(_row("phone", ["mobilePhone"]), missing=_row("absent", ["mobilePhone"], user_type=user_type))
+    (main,) = _by_rule(snapshot, ACCOUNT_RULE)
+    assert (main["returned_value"]["account_count"], main["returned_value"]["not_determined_count"]) == (1, 1)
+    (gap,) = _by_rule(snapshot, ACCOUNT_GAP)
+    assert gap["affected_objects"] == ["absent@example.test"] and gap["returned_value"]["reasons"] == ["no_registration_row"]
+    _assert_refs_resolve(snapshot, gap)
+    # A later run that lost the row does not show that the account has another method.
+    assert rule_inputs_gap(ACCOUNT_RULE, snapshot) == "registration_report_incomplete:1"
+
+
+def test_a_disabled_account_leaves_nothing_open() -> None:
+    rows = _row("good", ["fido2"]), _row("off", ["mobilePhone", "temporaryAccessPass"])
+    assert rule_inputs_gap(ACCOUNT_RULE, _accounts(*rows, disabled=("off",))) is None
+    assert rule_inputs_gap(ACCOUNT_RULE, _accounts(*rows)) == "mfa_phone_only_not_determined:1"
+    lost = _without_row(rows[0], missing=rows[1], disabled=("off",))
+    assert rule_inputs_gap(ACCOUNT_RULE, lost) is None and not _by_rule(lost, ACCOUNT_GAP)
+
+
+def test_a_row_that_contradicts_itself_is_not_determined() -> None:
+    snapshot = _accounts(_row("guest", ["mobilePhone"], user_type="guest", registered=False), _row("none", ["email"], registered=False))
+    (gap,) = _by_rule(snapshot, ACCOUNT_GAP)
+    assert gap["affected_objects"] == ["guest@example.test"]
+    assert gap["returned_value"]["reasons"] == ["registration_contradicts_itself"]
+
+
+@pytest.mark.parametrize("state", [None, "", "unknownFutureValue"])
+def test_a_policy_whose_state_was_not_read_is_not_determined(state: Any) -> None:
+    snapshot = _access(_policy(_strength(combinations=PHONE_ONLY), state=state))
+    assert not _by_rule(snapshot, POLICY_RULE)
+    (gap,) = _by_rule(snapshot, POLICY_GAP)
+    assert gap["returned_value"]["reasons"] == ["policy_state_not_read"]
+    assert rule_inputs_gap(POLICY_RULE, snapshot) == "sms_voice_requirement_not_determined:1"
+    # The state does not matter when the strength accepts another method.
+    assert not _by_rule(_access(_policy(_strength(combinations=MIXED), state=state)), POLICY_GAP)
+
+
+def test_the_list_of_undecided_policies_says_what_it_leaves_out() -> None:
+    policies = [{**_policy(_strength(f"s-{index}")), "id": f"ca-{index}"} for index in range(31)]
+    (gap,) = _by_rule(_access(*policies, strengths=REFUSED), POLICY_GAP)
+    assert (gap["returned_value"]["policy_count"], len(gap["evidence"]["policies"]), gap["evidence"]["policies_not_listed"]) == (31, 25, 6)
+
+
+def test_the_text_that_reports_print_has_the_dates_the_provider_and_the_count() -> None:
+    """The Markdown and HTML reports print the impact and the remediation, not the description."""
+    (accounts,) = _by_rule(_accounts(*(_row(f"u{index:02}", ["mobilePhone"]) for index in range(33))), ACCOUNT_RULE)
+    (policy,) = _by_rule(_access(_policy(_strength(combinations=PHONE_ONLY))), POLICY_RULE)
+    for finding in (accounts, policy):
+        for words in ("Microsoft-provided", "1 February 2027", "1 July 2027", "Auditex does not read whether"):
+            assert words in finding["impact"], (finding["rule_id"], words)
+    assert accounts["impact"].startswith("33 accounts are affected; the first 25 are listed.")
