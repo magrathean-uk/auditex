@@ -863,20 +863,56 @@ def _site_owners(owner: str, titles: Iterable[Any]) -> Iterator[_Person]:
             yield (title, (title,), "", "", (owner,), _SITE_OWNER_IDENTITY)
 
 
-def _account_words(owner: str) -> set[str]:
-    """The words of an account name without its domain: ``alice_smith_contoso_co_uk`` is ``alice`` and ``smith``. The
-    domain is the last two parts, or three when both are as short as in ``co_uk``."""
-    parts = owner.split("_")
-    domain = 3 if len(parts) > 3 and len(parts[-1]) <= 3 and len(parts[-2]) <= 3 else 2
-    return set(_phrase(" ".join(parts[:-domain] or parts[:1])).split(" "))
+def _account_words(owner: str, domains: Iterable[str]) -> list[str]:
+    """The words of an account name without its domain. ``domains`` are those of the people on record, written as an
+    address has them (``contoso_co_uk``); for another one the last two parts are taken as the domain."""
+    account = owner.lower()
+    domain = max((name for name in domains if account.endswith("_" + name)), key=len, default="")
+    parts = account.split("_")
+    local = account[:-len(domain) - 1] if domain else " ".join(parts[:-2] or parts[:1])
+    return _phrase(local).split(" ")
 
 
-def _is_name_of(title: str, name: str, owner: str) -> bool:
+def _spells(account: str, words: tuple[str, ...]) -> bool:
+    """Whether a word of an account name is made from the words of a name: the start of each used word once, in any order
+    (``jlee`` and ``leej`` of ``john lee``, ``ocastle`` of ``oakley castleton``). Initials alone prove nothing, so one
+    word has to be whole, or four letters of it, or every word is used and one is whole."""
+    if len(account) > _D5_MAX_TOKEN_CHARS or len(words) > _D5_MAX_KEY_TOKENS:
+        return False
+    seen: set[tuple[int, int, int]] = set()
+    pending = [(0, 0, 0)]  # (letters of the account used, words used as bits, 1 for a short whole word, 2 for a proof)
+    while pending:
+        state = pending.pop()
+        if state in seen:
+            continue
+        seen.add(state)
+        at, used, proof = state
+        if at == len(account):
+            if proof == 2 or (proof == 1 and used == (1 << len(words)) - 1):
+                return True
+            continue
+        for number, word in enumerate(words):
+            if used >> number & 1:
+                continue
+            for size in range(1, len(word) + 1):
+                if account[at + size - 1:at + size] != word[size - 1]:
+                    break
+                whole = size == len(word)
+                strength = 2 if size >= 4 or (whole and size >= 3) else 1 if whole and size == 2 else 0
+                pending.append((at + size, used | 1 << number, max(proof, strength)))
+    return False
+
+
+def _is_name_of(title: str, name: str, account: list[str]) -> bool:
     """Whether the title of a OneDrive may be looked for in text as a name of its owner. Anybody can rename the site, to
-    ``Projects`` or to the name of the organisation, so it has to share a word with the person's name or the account."""
-    known = {*_phrase(name).split(" "), *_account_words(owner)}
-    words = {word for word in _phrase(title).split(" ") if len(word) >= 3 or not word.isascii()}
-    return bool(words & known) or any(word in account for word in words if len(word) >= 4 for account in _account_words(owner))
+    ``Projects`` or to the name of the organisation, so the title needs two words or more (one in another script) and has
+    to share a whole word with the person's name, or the account name has to be made from it."""
+    words = tuple(_phrase(title).split(" "))
+    if len(words) < 2 and words[0].isascii():
+        return False
+    whole = {word for word in words if len(word) >= 3 or not word.isascii()}
+    return not whole.isdisjoint((*_phrase(name).split(" "), *account)) or any(
+        _spells(part, words) for part in (*account, "".join(account)))
 
 
 def _leading_names(owner: str) -> Iterator[str]:
@@ -1938,6 +1974,12 @@ class _NameIndex:
     # Whose OneDrive an account name in an address is, for every account that is no key of ``table``: a domain of many
     # parts, an address from before a sign-in name changed, an owner who left. Key phrase of the account -> name.
     accounts: dict[str, str] = field(default_factory=dict)
+    # The domains of the people's addresses, written as in the address of a OneDrive (``contoso_co_uk``).
+    domains: set[str] = field(default_factory=set)
+
+    def add_account(self, account: str, canonical: str) -> None:
+        """Of two names for one account the smallest wins, as in ``table``, so the order of the records never decides."""
+        self.accounts[account] = min(canonical, self.accounts.get(account, canonical))
 
     def person(self, value: str) -> str | None:
         """The canonical name of the person who has exactly this name or address on record."""
@@ -2041,8 +2083,11 @@ def _index_people(
             else:
                 index.add(key, canonical)
         for value in person[4]:
-            if "@" in value and (account := _phrase(value)) not in keys:
-                index.accounts.setdefault(account, canonical)
+            _local, at, domain = value.partition("@")
+            if at:
+                index.domains.add(domain.lower().replace(".", "_"))
+                if (account := _phrase(value)) not in keys:
+                    index.add_account(account, canonical)
         if reason is not None:
             if person[5] != _ALIAS_IDENTITY:
                 pending.append((*_identity(person), canonical, reason))
@@ -2083,14 +2128,15 @@ def _link_owners(owners: Iterable[_Person], index: _NameIndex, base: _NameIndex 
     yielded: a further name of a person on record (a former name, a qualifier), or the owner as a person when no record
     has that account or name."""
     indexes = [table for table in (index, base) if table is not None]
+    domains = frozenset().union(*(table.domains for table in indexes))
     for title, names, _given, _family, (owner,), _site in owners:
-        person = _account_person(owner, indexes, title)
-        if person is None and not _is_name_of(title, "", owner):
+        person, account = _account_person(owner, indexes, title), _account_words(owner, domains)
+        if person is None and not _is_name_of(title, "", account):
             continue  # nobody is known by this account; its pseudonym is made from the account name
-        index.accounts.setdefault(_phrase(owner), person or title)
+        index.add_account(_phrase(owner), person or title)
         if person is None:
             yield (title, names, "", "", (owner,), _SITE_OWNER_IDENTITY)
-        elif not any(table.person(title) for table in indexes) and _is_name_of(title, person, owner):
+        elif not any(table.person(title) for table in indexes) and _is_name_of(title, person, account):
             yield (person, names, "", "", (), _ALIAS_IDENTITY)
 
 

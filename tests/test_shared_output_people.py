@@ -443,8 +443,8 @@ def test_the_demo_tenant_has_one_pseudonym_for_each_person(tmp_path: Path) -> No
     ("Zoe Smyth-Farrow", "zsmyth", "Zoe Smyth", True), ("Alice Smith", "alice.smith", "Alice Smith (Finance)", True),
     ("Alice Smith", "alice.smith", "OneDrive - Alice Smith", True), ("Sean O'Neil", "sean.o'neil", "Sean O'Neil", True),
     (None, "ocastleton", "Oakley Castleton", True), (None, "sean.o'neil", "Sean O'Neil", True), (None, "ocastleton", "OneDrive - Oakley Castleton", True),
-    # A title that shares no word with the person or the account is no name to look for in text.
-    ("Alice Smith", "asmith", "Projects", False), ("Alice Smith", "alice.smith", "OneDrive - Contoso Ltd", False), ("李伟", "wli", "Li Wei", False),
+    # A title the account is not made from is no name to look for in text.
+    ("Alice Smith", "asmith", "Projects", False), ("Alice Smith", "alice.smith", "OneDrive - Contoso Ltd", False), ("李伟", "wli", "Li Wei", True),
     (None, "ocastleton", "Projects", False), (None, "ocastleton", "Conditional Access", False), (None, "ocastleton", "Contoso Ltd", False),
 ])
 def test_a_onedrive_row_carries_the_one_pseudonym_of_its_owner(directory: str | None, alias: str, title: str, in_text: bool) -> None:
@@ -510,3 +510,30 @@ def test_the_demo_refuses_a_list_it_cannot_use(value: str, tmp_path: Path, monke
     printed = capsys.readouterr()
     assert "Traceback" not in printed.err and "exit 2" in printed.out
     assert not list(tmp_path.glob("demo/runs/*"))
+
+
+@pytest.mark.parametrize(("account", "title", "in_text"), [
+    # How an account name is made from a name: whole words, initials, a shortened word, any order.
+    ("john_smith_nhs_uk", "Johnny Smith", True), ("jlee_contoso_example", "John Lee", True), ("leej_contoso_example", "John Lee", True),
+    ("ocastle_contoso_example", "Oakley Castleton", True), ("wli_contoso_example", "Li Wei", True), ("alice_smith_contoso_co_uk", "Alice Smith", True),
+    # A title anybody can give a site: no name of the owner, although letters or the domain agree.
+    ("ocastleton_contoso_example", "Castle", False), ("alice_smith_contoso_example", "Alice", False), ("ocastleton_contoso_example", "Contoso Ltd", False),
+    ("alice_smith_contoso_co_uk", "Contoso Ltd", False), ("ca_contoso_example", "Conditional Access", False), ("bartlett_contoso_example", "Art Department", False),
+])
+def test_a_title_is_looked_for_in_text_only_when_the_account_is_made_from_it(account: str, title: str, in_text: bool) -> None:
+    domain = "contoso.co.uk" if account.endswith("co_uk") else "nhs.uk" if account.endswith("nhs_uk") else "contoso.example"
+    colleague = {"kind": "user", "id": _oid(1), "display_name": "Robin Ashdown", "user_principal_name": f"robin.ashdown@{domain}"}
+    site = {"kind": "site", "id": "s", "site_name": title, "web_url": f"https://contoso-my.sharepoint.com/personal/{account}"}
+    masked = redaction.redact_output({"people": [colleague], "sites": [site], "text": f"About {title}."})
+    assert masked["sites"][0]["site_name"].startswith("User ")
+    assert (masked["text"] != f"About {title}.") is in_text
+
+
+def test_the_pseudonym_of_an_owner_does_not_depend_on_the_order_of_the_records() -> None:
+    """Two records of one person write the name two ways, and the address has too many words for the text pass."""
+    def person(name: str) -> tuple:
+        return (name, (name,), "", "", ("asmith@students.north-lincs-college.ac.example",), (_oid(1), "asmith@students.north-lincs-college.ac.example"))
+
+    both = [person("Alice Smith"), person("Smith, Alice")]
+    accounts = [redaction._build_index(order, frozenset()).accounts for order in (both, both[::-1])]
+    assert accounts[0] == accounts[1] and set(accounts[0].values()) == {"Alice Smith"}

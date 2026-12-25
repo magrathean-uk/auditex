@@ -937,8 +937,9 @@ title is the name of its owner; a Gmail send-as address; and a row of `translati
 says that it names a person. The account in the address decides whose pseudonym a OneDrive row carries: that of the
 person who has the account, else of the person whose name the title is, else of the person whose full name starts the
 account name, else that of the account name itself. A one-word account under a changed domain, on a site without a
-name in its title, therefore gets a pseudonym of its own. The title is masked in free text too when it shares a word
-with the person's name or the account; another title (`Projects`, the name of the organisation) is masked only in its
+name in its title, therefore gets a pseudonym of its own. The title is masked in free text too when it has two words
+or more and either shares a whole word with the person's name or the account name is made from it (`jlee` of `John Lee`,
+`ocastle` of `Oakley Castleton`); another title (`Projects`, the name of the organisation) is masked only in its
 field. The owner of a OneDrive counts as a person even after they left the directory. The account name in a OneDrive
 address becomes `user-<16 hex>` as a whole, for everyone. A server-relative path
 (`/personal/name_contoso_com/...`) is masked the same way when the account name holds a domain; `/personal/` inside
