@@ -863,14 +863,20 @@ def _site_owners(owner: str, titles: Iterable[Any]) -> Iterator[_Person]:
             yield (title, (title,), "", "", (owner,), _SITE_OWNER_IDENTITY)
 
 
+# Second-level names under which a country registers domains, so that a domain has three parts (``contoso.co.uk``).
+_SECOND_LEVEL = frozenset({"ac", "co", "com", "edu", "gov", "ltd", "ne", "net", "or", "org", "plc", "sch"})
+
+
 def _account_words(owner: str, domains: Iterable[str]) -> list[str]:
-    """The words of an account name without its domain. ``domains`` are those of the people on record, written as an
-    address has them (``contoso_co_uk``); for another one the last two parts are taken as the domain."""
+    """The words of an account name without its domain and without the number of a second account (``jsmith2``).
+    ``domains`` are those of the people on record, written as an address has them (``contoso_co_uk``); for another one
+    the last two parts are taken as the domain, or three under a second-level name."""
     account = owner.lower()
     domain = max((name for name in domains if account.endswith("_" + name)), key=len, default="")
     parts = account.split("_")
-    local = account[:-len(domain) - 1] if domain else " ".join(parts[:-2] or parts[:1])
-    return _phrase(local).split(" ")
+    size = 3 if len(parts) > 3 and parts[-2] in _SECOND_LEVEL and len(parts[-1]) == 2 else 2
+    local = account[:-len(domain) - 1] if domain else " ".join(parts[:-size] or parts[:1])
+    return [word for word in (word.strip("0123456789") for word in _phrase(local).split(" ")) if word]
 
 
 def _spells(account: str, words: tuple[str, ...]) -> bool:

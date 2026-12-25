@@ -516,12 +516,15 @@ def test_the_demo_refuses_a_list_it_cannot_use(value: str, tmp_path: Path, monke
     # How an account name is made from a name: whole words, initials, a shortened word, any order.
     ("john_smith_nhs_uk", "Johnny Smith", True), ("jlee_contoso_example", "John Lee", True), ("leej_contoso_example", "John Lee", True),
     ("ocastle_contoso_example", "Oakley Castleton", True), ("wli_contoso_example", "Li Wei", True), ("alice_smith_contoso_co_uk", "Alice Smith", True),
+    ("jsmith2_contoso_example", "John Smith", True), ("adm-jsmith01_contoso_example", "John Smith", True), ("007_contoso_example", "John Smith", False),
     # A title anybody can give a site: no name of the owner, although letters or the domain agree.
     ("ocastleton_contoso_example", "Castle", False), ("alice_smith_contoso_example", "Alice", False), ("ocastleton_contoso_example", "Contoso Ltd", False),
     ("alice_smith_contoso_co_uk", "Contoso Ltd", False), ("ca_contoso_example", "Conditional Access", False), ("bartlett_contoso_example", "Art Department", False),
 ])
-def test_a_title_is_looked_for_in_text_only_when_the_account_is_made_from_it(account: str, title: str, in_text: bool) -> None:
+@pytest.mark.parametrize("known_domain", [True, False])
+def test_a_title_is_looked_for_in_text_only_when_the_account_is_made_from_it(account: str, title: str, in_text: bool, known_domain: bool) -> None:
     domain = "contoso.co.uk" if account.endswith("co_uk") else "nhs.uk" if account.endswith("nhs_uk") else "contoso.example"
+    domain = domain if known_domain else "another.example"
     colleague = {"kind": "user", "id": _oid(1), "display_name": "Robin Ashdown", "user_principal_name": f"robin.ashdown@{domain}"}
     site = {"kind": "site", "id": "s", "site_name": title, "web_url": f"https://contoso-my.sharepoint.com/personal/{account}"}
     masked = redaction.redact_output({"people": [colleague], "sites": [site], "text": f"About {title}."})
