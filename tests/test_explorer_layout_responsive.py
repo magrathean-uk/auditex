@@ -133,12 +133,12 @@ def test_showing_twenty_more_adds_only_the_new_cards(single: dict[str, Any], tmp
         const before = a.state.created.article;
         a.click(a.button(a.get('view-findings'), 'Show 20 more'));
         return { before, after: a.state.created.article, shown: a.cards(), firstKept: first.parentNode !== null && a.all(a.get('view-findings'), 'article')[0] === first,
-                 expand: a.text(a.button(a.get('view-findings'), 'Expand')) };
+                 live: a.text(a.get('view-findings').querySelector('[role="status"]')) };
     """)
 
     assert out["before"] == 20 and out["after"] == 40, "the next batch is appended; the earlier 20 are not rebuilt (a full rebuild would make 60)"
     assert out["shown"] == 40 and out["firstKept"] is True
-    assert out["expand"] == "Expand 40 shown"
+    assert out["live"] == "Showing 40 of 1000 findings"
 
 
 @needs_node
@@ -211,39 +211,116 @@ def test_severity_counts_say_whether_they_are_the_run_or_the_matches(single: dic
             assert out["scoped"][sev] == out["rows"].count(sev)
 
 
+# Keys and widths for the details beside the list.
+_PANE = """
+    const root = a.get('view-findings');
+    const pane = () => root.querySelector('.ax-detail');
+    const title = () => pane().hidden ? null : a.text(pane().querySelector('.ax-pane-title'));
+    const rows = () => root.querySelectorAll('.ax-card-btn');
+    const open = () => rows().filter((b) => b.attributes['aria-expanded'] === 'true').length;
+    const press = (el, key) => { let up = el, stopped = false; while (up) { (up.listeners.keydown || []).forEach((f) => f({ key, target: el, preventDefault() { stopped = true; } })); up = up.parentNode; } return stopped; };
+"""
+
+
 @needs_node
-def test_expand_names_its_scope_and_disabled_states_follow_the_list(single: dict[str, Any], tmp_path: Path) -> None:
+def test_a_finding_opens_beside_the_list_and_the_keys_move_through_it(single: dict[str, Any], tmp_path: Path) -> None:
+    big = _inflate(single, 100)
+    out = _run_js(tmp_path, big, """
+        const a = boot({ bundle, script, view: 'findings' });
+        """ + _PANE + """
+        const rec = { start: title(), built: a.state.created.article };
+        a.click(rows()[0]);
+        rec.first = title(); rec.open = open(); rec.rebuilt = a.state.created.article - rec.built; rec.under = root.querySelectorAll('.ax-card-panel').length;
+        rec.controls = rows()[0].attributes['aria-controls'] === pane().attributes.id;
+        rec.stopped = press(rows()[0], 'ArrowDown'); rec.second = title(); rec.focus = a.state.focused === rows()[1];
+        const tool = (label) => pane().querySelectorAll('button').find((b) => b.attributes['aria-label'] === label);
+        a.click(tool('Next finding')); rec.third = title();
+        a.click(tool('Previous finding')); a.click(tool('Previous finding')); rec.back = title(); rec.prevDisabled = tool('Previous finding').disabled;
+        press(pane(), 'Escape'); rec.closed = title(); rec.openAfter = open(); rec.focusBack = a.state.focused === rows()[0];
+        rec.edge = press(rows()[0], 'ArrowUp');
+        a.click(rows()[3]); a.click(tool('Close details')); rec.closedByButton = title();
+        return rec;
+    """)
+
+    titles = [row["title"] for row in big["runs"][0]["findings"]]
+    assert out["start"] is None and out["first"] == titles[0] and out["open"] == 1 and out["under"] == 0
+    assert out["rebuilt"] == 1, "one row is redrawn, the list is not rebuilt"
+    assert out["controls"] and out["stopped"] and out["focus"], "the row names the region it opens, and the page does not scroll as well"
+    assert [out["second"], out["third"], out["back"]] == [titles[1], titles[2], titles[0]] and out["prevDisabled"] is True
+    assert out["closed"] is None and out["openAfter"] == 0 and out["focusBack"] is True, "Escape gives the keyboard back to the row"
+    assert out["edge"] is False and out["closedByButton"] is None
+
+
+@needs_node
+def test_the_details_never_show_a_finding_that_the_list_does_not(single: dict[str, Any], tmp_path: Path) -> None:
     out = _run_js(tmp_path, _inflate(single, 100), """
         const a = boot({ bundle, script, view: 'findings' });
-        const root = a.get('view-findings');
-        const expanded = () => root.querySelectorAll('.ax-card-btn').filter((b) => b.attributes['aria-expanded'] === 'true').length;
-        const labels = [a.text(a.button(root, 'Expand'))];
-        const rec = { expandDisabledAtStart: a.button(root, 'Expand').disabled, collapseDisabledAtStart: a.button(root, 'Collapse').disabled };
-        const built = a.state.created.article;
-        a.click(a.button(root, 'Expand'));
-        rec.open = expanded(); rec.rebuilt = a.state.created.article - built;
-        rec.expandDisabled = a.button(root, 'Expand').disabled; rec.collapseDisabled = a.button(root, 'Collapse').disabled;
-        a.click(a.button(root, 'Collapse'));
-        rec.openAfterCollapse = expanded(); rec.expandAgain = !a.button(root, 'Expand').disabled; rec.collapseAgain = a.button(root, 'Collapse').disabled;
-        // zero matches: empty view, nothing to expand, a pressed chip stays usable, the other chips have nothing to add
+        """ + _PANE + """
+        a.click(rows()[0]);
+        const rec = { before: title() };
         a.click(root.querySelectorAll('.sevchip')[0]);
         a.input(root.querySelectorAll('input')[0], 'no such finding');
         a.runTimers();
-        rec.empty = a.text(root).includes('No findings match these filters');
-        rec.expandEmpty = a.text(a.button(root, 'Expand')); rec.expandEmptyDisabled = a.button(root, 'Expand').disabled;
+        rec.after = title(); rec.empty = a.text(root).includes('No findings match these filters');
         const chips = root.querySelectorAll('.sevchip');
         rec.pressedEnabled = chips[0].attributes['aria-pressed'] === 'true' && !chips[0].disabled;
         rec.othersDisabled = chips.slice(1).every((c) => c.disabled);
-        return Object.assign(rec, { labels });
+        a.click(a.button(root, 'Clear filters'));
+        rec.stays = title();
+        return rec;
     """)
 
-    assert out["labels"] == ["Expand 20 shown"]
-    assert out["expandDisabledAtStart"] is False and out["collapseDisabledAtStart"] is True
-    assert out["open"] == 20 and out["rebuilt"] == 20, "each shown card is replaced once, no list rebuild"
-    assert out["expandDisabled"] is True and out["collapseDisabled"] is False
-    assert out["openAfterCollapse"] == 0 and out["expandAgain"] is True and out["collapseAgain"] is True
-    assert out["empty"] is True and out["expandEmpty"] == "Expand 0 shown" and out["expandEmptyDisabled"] is True
-    assert out["pressedEnabled"] is True and out["othersDisabled"] is True
+    assert out["before"] and out["after"] is None and out["empty"] is True and out["stays"] is None
+    assert out["pressedEnabled"] is True and out["othersDisabled"] is True, "a pressed chip stays usable, the others have nothing to add"
+
+
+@needs_node
+def test_a_narrow_screen_and_paper_open_a_finding_under_its_row(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, _inflate(single, 30), """
+        let width = 1200;
+        const a = boot({ bundle, script, view: 'findings', widths: () => width });
+        """ + _PANE + """
+        const at = () => [title() !== null, root.querySelectorAll('.ax-card-panel').length];
+        a.click(rows()[0]);
+        const rec = { wide: at() };
+        width = 500; a.fireResize(); rec.narrow = at();
+        width = 1200; a.fireResize(); rec.again = at();
+        a.click(a.get('ax-print')); rec.paper = root.querySelectorAll('.ax-card-panel').length; rec.pane = pane().hidden;
+        return rec;
+    """)
+
+    detailed = sum(1 for row in _inflate(single, 30)["runs"][0]["findings"] if row["severity"] in ("critical", "high"))
+    assert out["wide"] == [True, 0] and out["narrow"] == [False, 1] and out["again"] == [True, 0]
+    assert out["paper"] == detailed and out["pane"] is True
+
+
+@needs_node
+def test_column_headings_sort_the_list_and_print_keeps_the_order_of_the_run(single: dict[str, Any], tmp_path: Path) -> None:
+    bundle = copy.deepcopy(single)
+    findings = bundle["runs"][0]["findings"]
+    findings[5]["proof"], findings[6]["object"] = "missing", ""
+    out = _run_js(tmp_path, bundle, """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        const col = (c) => root.querySelectorAll('.ax-card-btn').map((b) => a.text(b.querySelector(c)));
+        const by = (label) => root.querySelectorAll('.ax-sort').find((b) => a.text(b).startsWith(label));
+        const all = () => { let more; while ((more = a.button(root, 'Show '))) a.click(more); };
+        const rec = { refs: col('.c-ref') };
+        a.click(by('Object')); all(); rec.objects = col('.c-obj'); rec.said = a.text(by('Object')); rec.live = a.text(root.querySelector('[role="status"]'));
+        a.click(by('Object')); all(); rec.reversed = col('.c-obj');
+        a.click(by('Proof')); rec.weakest = col('.c-ref')[0];
+        a.click(a.get('ax-print')); rec.paper = col('.c-ref');
+        return rec;
+    """)
+
+    filled = sorted(str(row["object"]).lower() for row in findings if row["object"])
+    empty = len(findings) - len(filled)
+    assert out["refs"] == [row["n"] for row in findings[:20]], "severity first, as the run lists them"
+    assert [text.lower() for text in out["objects"]] == filled + [""] * empty
+    assert [text.lower() for text in out["reversed"]] == filled[::-1] + [""] * empty, "a finding without a value stays last"
+    assert "sorted" in out["said"] and f"of {len(findings)} findings" in out["live"]
+    assert out["weakest"] == findings[5]["n"], "the first press on Proof brings the weakest proof to the top"
+    assert out["paper"] == [row["n"] for row in findings]
 
 
 @needs_node
@@ -744,8 +821,8 @@ def test_confirmed_dead_decoration_is_gone_and_live_pieces_remain() -> None:
 @needs_node
 def test_cards_no_longer_carry_hidden_corner_elements(single: dict[str, Any], tmp_path: Path) -> None:
     out = _run_js(tmp_path, single, """
-        const a = boot({ bundle, script, view: 'overview' });
-        return { corners: a.get('view-overview').querySelectorAll('.corner').length, frames: a.get('view-overview').querySelectorAll('.blueprint').length };
+        const a = boot({ bundle, script, view: 'baselines' });
+        return { corners: a.get('view-baselines').querySelectorAll('.corner').length, frames: a.get('view-baselines').querySelectorAll('.blueprint').length };
     """)
 
     assert out["corners"] == 0 and out["frames"] > 0
@@ -768,3 +845,121 @@ def test_generated_tokens_stay_derived_from_their_source() -> None:
     tokens = json.loads(resources.files("auditex").joinpath("report_assets/magra-v1.json").read_text(encoding="utf-8"))
 
     assert report_tokens.derive_css(tokens) == resources.files("auditex").joinpath("report_assets/magra-v1.css").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------- operator view: short pages that still say what limits them
+
+
+def _limited(bundle: dict[str, Any]) -> dict[str, Any]:
+    """The demo run with every kind of notice, a refused call and one finding in each state of proof."""
+    limited = copy.deepcopy(bundle)
+    run = limited["runs"][0]
+    run["banners"] = [
+        {"kind": "integrity", "title": "Bundle changed since it was finalized", "text": "2 artifact(s) differ."},
+        {"kind": "partial", "title": "Partial run", "text": "They are never counted as passed or failed."},
+    ]
+    run["data_handling"]["read_only"] = False
+    for row, state in zip(run["findings"], ("supported", "partial", "unresolved", "missing"), strict=False):
+        row["proof"] = state
+    return limited
+
+
+@needs_node
+def test_the_status_line_keeps_the_words_that_limit_each_fact(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, single, """
+        const a = boot({ bundle, script, view: 'overview' });
+        const doubt = JSON.parse(bundle); doubt.runs[0].data_handling.read_only = false;
+        const b = boot({ bundle: JSON.stringify(doubt), script, view: 'overview' });
+        return { line: a.text(a.get('ax-guarantees')), doubt: b.text(b.get('ax-guarantees')) };
+    """)
+
+    # A declaration is not an observation, and verified collectors are not all collectors: neither may be shortened away.
+    assert "No writes (declared)" in out["line"] and "No content read (declared)" in out["line"]
+    assert "Collectors 25/25, 2 not selected" in out["line"]
+    assert "Read-only not confirmed" in out["doubt"] and "No writes" not in out["doubt"]
+
+
+@needs_node
+def test_an_integrity_notice_is_never_folded_and_print_opens_every_fold(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, _limited(single), """
+        const a = boot({ bundle, script, view: 'overview' });
+        const notices = () => a.get('ax-banners').children.map((e) => [e.attributes['data-kind'], e.tagName, e.attributes.role || '', 'open' in e.attributes]);
+        const views = ['overview', 'findings', 'paths', 'detection', 'baselines', 'access'];
+        const folds = () => views.flatMap((v) => a.get('view-' + v).querySelectorAll('details').map((e) => 'open' in e.attributes));
+        const screen = { notices: notices(), folds: folds() };
+        a.click(a.get('ax-print'));
+        return { screen, paper: { notices: notices(), folds: folds() } };
+    """)
+
+    assert out["screen"]["notices"] == [["integrity", "div", "alert", False], ["partial", "details", "", False]]
+    assert out["screen"]["folds"] and not any(out["screen"]["folds"])
+    assert out["paper"]["notices"][1] == ["partial", "details", "", True]
+    assert len(out["paper"]["folds"]) > 10 and all(out["paper"]["folds"]), "nothing can be opened on paper"
+
+
+@needs_node
+def test_only_full_proof_is_a_bare_tick_and_every_other_state_is_a_word(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, _limited(single), """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        const cells = () => root.querySelectorAll('.c-proof').slice(0, 4).map((c) => [a.text(c), c.querySelectorAll('.ax-sr').length]);
+        const id = JSON.parse(bundle).runs[0].findings[0].id;
+        const rec = { screen: cells(), closed: a.text(root).includes(id), wide: /ax-proof-wide/.test(root.attributes.class) };
+        a.click(root.querySelectorAll('.ax-card-btn')[0]);
+        rec.opened = a.text(root.querySelector('.ax-detail')).includes(id);
+        a.click(a.get('ax-print'));
+        rec.paper = cells(); rec.ids = JSON.parse(bundle).runs[0].findings.every((f) => a.text(root).includes(f.id));
+        return rec;
+    """)
+
+    assert out["screen"] == [["Evidence", 1], ["Mixed proof", 0], ["Unresolved reference", 0], ["No proof recorded", 0]]
+    assert out["paper"][0] == ["Evidence", 0], "on paper the word is printed"
+    assert out["wide"] is True, "the longer words widen the column of every row, so the columns stay in line"
+    assert (out["closed"], out["opened"], out["ids"]) == (False, True, True), "the ID is one press away and always on paper"
+
+
+@needs_node
+def test_the_overview_leads_with_the_conclusion_and_keeps_the_scope_with_the_evidence(single: dict[str, Any], tmp_path: Path) -> None:
+    run = single["runs"][0]
+    out = _run_js(tmp_path, single, """
+        const a = boot({ bundle, script, view: 'overview' });
+        const root = a.get('view-overview');
+        return { lead: a.text(root.querySelector('.verdict')), action: a.text(root.querySelector('.ax-lead')), basis: a.text(root.querySelector('.ax-basis')) };
+    """)
+
+    scope = run["verdict"][len(out["lead"]):].strip()
+    assert out["lead"] and run["verdict"].startswith(out["lead"]) and "collectors" not in out["lead"]
+    assert scope.startswith("25 of 27 collectors were selected") and "directory_relationships" in scope
+    assert scope in out["basis"], "the page script and the wording of _scope_line agree on where the scope starts"
+    assert "before treating this as tenant-wide" in out["action"], "the limit on the conclusion stays beside it"
+
+
+@needs_node
+def test_a_severity_figure_opens_exactly_the_findings_it_counts(single: dict[str, Any], tmp_path: Path) -> None:
+    bundle = copy.deepcopy(single)
+    run = bundle["runs"][0]
+    high = [row for row in run["findings"] if row["severity"] == "high"]
+    high[0]["status"] = "accepted"
+    run["accepted_count"], run["accepted_counts"], run["open_counts"] = 1, {"high": 1}, {**run["counts"], "high": len(high) - 1}
+    out = _run_js(tmp_path, bundle, """
+        const a = boot({ bundle, script, view: 'overview' });
+        const fig = a.all(a.get('view-overview'), 'button').find((b) => /High$/.test(a.text(b)));
+        const shown = Number(fig.querySelector('.v').textContent);
+        a.click(fig);
+        return { shown, live: a.text(a.get('view-findings').querySelector('[role="status"]')) };
+    """)
+
+    assert out["shown"] == len(high) - 1 and f"({len(high) - 1} match)" in out["live"]
+
+
+@needs_node
+def test_the_two_scores_say_which_way_they_run(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, single, """
+        const text = (b) => { const a = boot({ bundle: JSON.stringify(b), script, view: 'overview' }); return a.text(a.get('view-overview').querySelector('.ax-figs')); };
+        const without = JSON.parse(bundle); without.runs[0].baselines.secure = null;
+        return { both: text(JSON.parse(bundle)), without: text(without) };
+    """)
+
+    # 97 of 100 is a very bad risk score, and would be a very good Secure Score.
+    assert "Risk Critical , higher is worse" in out["both"] and "Secure Score, higher is better" in out["both"]
+    assert "Secure Score" not in out["without"] and "higher is worse" in out["without"], "a score that was not read is left out, not shown as zero"

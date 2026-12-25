@@ -176,6 +176,17 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 
 #### Attack paths and the explorer
 
+- The explorer is laid out for working through a run. Tabs replace the side menu, one status line replaces the notices
+  and checks that filled the top of every page, findings are a table that sorts by its headings, and a finding opens
+  beside the list, with the arrow keys and Esc, in place of the buttons that expanded and collapsed all rows. A print
+  still opens every critical and high finding. Pressing a severity figure lists those findings. Explanations are
+  folded and print opened. What limits a result stays on the page: declared, not selected, partial and every state of
+  proof other than full. An integrity notice is never folded.
+- The explorer's overview shows Microsoft's Secure Score beside the risk score and says which way each one runs: 97 of
+  100 is a very bad risk score.
+- The explorer's status line says that read-only is not confirmed when a call was refused or the audit log could not be
+  read. Before, it said in green that nothing was written while the header beside it said that this was not confirmed.
+- The finding ID is with the opened finding, in the tooltip of the short number and on paper, no longer on every row.
 - One user's own consent to an app was reported as a route to tenant control. A delegated grant counts as a tier-0
   target only when it was given for everyone or by a user who holds a tier-0 role. Any other user's grant stays in the
   graph and names the user, but raises no attack path or finding.

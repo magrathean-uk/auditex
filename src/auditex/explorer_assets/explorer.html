@@ -16,20 +16,18 @@ __STYLE__
 <a class="ax-skip" href="#ax-main">Skip to content</a>
 <header class="ax-header">
 <div class="ax-header-in">
-<div class="ax-brand">__LOGO__<span class="ax-brand-name">Auditex</span><span class="ax-brand-sub">Run explorer</span></div>
+<div class="ax-brand">__LOGO__<span class="ax-brand-name">Auditex</span></div>
 <span class="ax-hdr-div" aria-hidden="true"></span>
 <div class="ax-tenant"><span class="ax-tenant-name" id="ax-tenant-name"></span><span class="ax-tenant-sub" id="ax-tenant-sub"></span></div>
 <div class="ax-hdr-tools" data-noprint="">
 <label class="ax-run-label" id="ax-run-label"><span>Run</span><select id="ax-run" class="ax-run-select"></select></label>
 <span class="ax-run-one" id="ax-run-one" hidden></span>
-<span class="ax-ro-chip" title="Auditex never writes to the tenant" id="ax-ro-chip">Read-only</span>
 <button type="button" class="ax-icon-btn" id="ax-theme"></button>
-<button type="button" class="ax-print-btn" id="ax-print">Print this run (private)</button>
+<button type="button" class="ax-print-btn" id="ax-print">Print (private)</button>
 </div>
 </div>
 </header>
-<div class="ax-guarantees"><ul aria-label="Run checks" id="ax-guarantees"></ul></div>
-<div id="ax-banners"></div>
+<div class="ax-status"><div id="ax-banners"></div><ul aria-label="Run checks" id="ax-guarantees"></ul></div>
 <div class="ax-body" id="ax-body">
 <nav aria-label="Explorer sections" data-noprint="" class="ax-nav" id="ax-nav">
 <div class="ax-nav-in">
@@ -39,10 +37,9 @@ __STYLE__
 <li><button type="button" data-view="paths"><span class="ax-l">Attack paths</span><span class="ax-s">Paths</span><span class="ax-c"></span></button></li>
 <li><button type="button" data-view="detection"><span class="ax-l">Detection</span><span class="ax-s">Detection</span><span class="ax-c"></span></button></li>
 <li><button type="button" data-view="baselines"><span class="ax-l">Baselines</span><span class="ax-s">Baselines</span><span class="ax-c"></span></button></li>
-<li><button type="button" data-view="access"><span class="ax-l">Access &amp; data handling</span><span class="ax-s">Access</span><span class="ax-c"></span></button></li>
+<li><button type="button" data-view="access"><span class="ax-l">Access</span><span class="ax-s">Access</span><span class="ax-c"></span></button></li>
 <li><button type="button" data-view="compare"><span class="ax-l">Before / after</span><span class="ax-s">Compare</span><span class="ax-c"></span></button></li>
 </ul>
-<dl class="ax-nav-meta" id="ax-nav-meta"></dl>
 </div>
 </nav>
 <main id="ax-main" tabindex="-1" class="ax-main">
@@ -56,7 +53,7 @@ __STYLE__
 <section id="view-access" data-view-section="access" aria-labelledby="h-access" hidden></section>
 <section id="view-compare" data-view-section="compare" aria-labelledby="h-compare" hidden></section>
 <noscript><p class="ax-noscript">This explorer needs JavaScript. The same evidence is in the run folder: findings/findings.json and reports/report-pack.json.</p></noscript>
-<footer class="ax-footer"><span id="ax-footer-version"></span><span>Contains tenant evidence. Share it the way you would share the run folder.</span><span class="ax-disclaimer">This report is evidence from an automated, read-only audit run on the date shown. It is not a certificate, an assurance opinion or legal advice, and it covers only what the run could read. Coverage gaps are listed and are part of the result.</span></footer>
+<footer class="ax-footer"><dl class="ax-nav-meta" id="ax-nav-meta"></dl><span id="ax-footer-version"></span><span>Contains tenant evidence. Share it the way you would share the run folder.</span><span class="ax-disclaimer">This report is evidence from an automated, read-only audit run on the date shown. It is not a certificate, an assurance opinion or legal advice, and it covers only what the run could read. Coverage gaps are listed and are part of the result.</span></footer>
 </main>
 </div>
 </div>

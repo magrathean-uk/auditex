@@ -313,7 +313,8 @@ def _explorer_rules() -> dict[str, str]:
 
 
 def test_explorer_speaks_the_report_register_language() -> None:
-    """W17: ruled sheets, not framed boxes; status as words; kicker column labels; figures with the unit apart."""
+    """W17: ruled sheets, not framed boxes; status as words; figures with the unit apart. Labels are in sentence case, as in
+    the admin portals that its readers work in, where the report keeps its kicker labels."""
     rules = _explorer_rules()
 
     assert rules[".blueprint"] == "position: relative; border: 0; border-top: var(--rule-w) solid var(--rule);"
@@ -321,9 +322,7 @@ def test_explorer_speaks_the_report_register_language() -> None:
     assert rules[".ax-rule"] == "border-bottom: var(--hairline-w) solid var(--hairline);"
     assert "border: 0;" in rules[".ax-pill"] and "font-weight: var(--fw-semibold);" in rules[".ax-pill"]
     assert "border: 0;" in rules[".ax-sev"] and "font-weight: var(--fw-semibold);" in rules[".ax-sev"]
-    for selector in (".ax-thead", ".ax-group-h", ".ax-kicker", ".ax-h4"):
-        assert "letter-spacing: var(--track-kicker);" in rules[selector], selector
-        assert "text-transform: uppercase;" in rules[selector], selector
+    assert not any("uppercase" in body for body in rules.values())
     assert "font-size: var(--fs-metric);" in rules[".ax-tile .val .v"]
     assert "font-size: var(--fs-body);" in rules[".ax-tile .val .u"] and "color: var(--text-2);" in rules[".ax-tile .val .u"]
     assert "user-select: all;" in rules[".ax-objs li"]
@@ -484,7 +483,8 @@ def test_similar_titles_stay_distinguishable_by_id_across_run_order_changes() ->
     assert forward["mail:rule-a:contoso"]["n"] != forward["mail:rule-b:fabrikam"]["n"]
     script = _explorer_script()
     assert "f.title, f.id, f.object" in script, "the finding ID is indexed for search"
-    assert "text: f.id" in script, "the finding ID is shown beside the title"
+    assert "text: f.id" in script, "the finding ID is shown with an opened finding and on paper"
+    assert "'Finding ID ' + f.id" in script, "a closed row names it in the tooltip of the short number"
 
 
 def test_ordinals_past_999_sort_numerically_and_unknown_severity_is_not_info() -> None:
