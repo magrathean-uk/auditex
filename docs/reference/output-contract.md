@@ -482,6 +482,8 @@ Auditex treats completed run directories as product contracts, not incidental im
 - `normalized/teams_policy_objects.json`: federation records gain `customize_federation`. New not-assessed reason
   `federation_user_policies_not_read` for `teams.external_federation_open`, unless `customize_federation` is false: a
   missing or null value is not a reading.
+- MS.EXO.7.1v1: a transport rule whose `PrependSubject` holds only spaces or invisible characters does not qualify. The
+  answer is `not_met` (`no_qualifying_rule`) where it was `met`.
 - Raw Exchange evidence: transport rules gain ConditionCount and ExceptionCount, DLP policies gain
   <location>LimitCount, Safe Attachments policies gain Enable. Raw Teams federation gains CustomizeFederation.
 - `model_assessment.json`: met rows of MS.TEAMS.5.1v2 to 5.3v2 can carry the limitation
@@ -604,6 +606,9 @@ Auditex treats completed run directories as product contracts, not incidental im
 
 #### Google Workspace
 
+- Changed values in `truncated_sections` (`normalized/snapshot.json`, `ai_context.json`, `run-manifest.json`): the list
+  of one group or user is `google_directory.groupMembers`, no longer `google_directory.groupMembers:<address>`, and each
+  name is listed once.
 - New `error_class` values on Google Workspace coverage rows, blockers and capability `endpoint_statuses`:
   `api_not_enabled` (HTTP 403 `accessNotConfigured` or `SERVICE_DISABLED`, before `insufficient_permissions`) and
   `interrupted` (a collector that an operator's interrupt stopped or kept from starting; one failed row named
@@ -725,6 +730,16 @@ Auditex treats completed run directories as product contracts, not incidental im
 
 #### Reports and exports
 
+- Changed values in the shareable exports and the customer pack: the domain in the call names `posture:<domain>` and
+  `public_footprint:<domain>`, in `doh://<domain>` and the discovery and MTA-STS addresses, in the errors of these reads,
+  in `public_footprint.domains[].domain` and in `exposure.federated_domain_metadata_public` is the pseudonym that the
+  domain has in the DNS records and findings. A resolver error keeps the label in front of the domain (`_dmarc`,
+  `_mta-sts`, `_smtp._tls`, `default._bimi` and the DKIM selectors `selector1`, `selector2`, `s1`, `s2`, `google`,
+  `default`, `k1` and `mail`); with any other selector the whole query name has one pseudonym. The error of a failed
+  MTA-STS policy read is `<error class>: <reason> (mta-sts.<pseudonym>)` there: `timed out`, `host name not found`,
+  `connection refused`, `certificate not valid for the host`, `certificate not accepted` or `details withheld`. The run
+  folder keeps the full text. The ledger id of such a call is `<collector>:<call>:<pseudonym>:<n>`, and the id
+  of a read that covers all domains (`dns_posture:spf_records:<n>`) stays readable.
 - `coverage_gaps[]` (`run-manifest.json`, `summary.json`, report pack) gains `unread_collectors`: `collector`,
   `status`, `error_classes`. `collectors` still holds every collector of the surface; the gap's `message` now names
   only the unread ones.
@@ -2274,10 +2289,12 @@ Compatibility notes for consumers of earlier bundles:
   the sample bound for a sampled list (500 for event logs, 100 for the hybrid sync
   sample), and the operator's limit otherwise. It used to repeat the raw `--top` value
   even when the list was unlimited or sampled.
-- Google Workspace `truncated_sections` in `normalized/snapshot.json` and the manifest
-  changed format and meaning. It lists `<collector>.<list>` (for example
+- Google Workspace `truncated_sections` in `normalized/snapshot.json`, `ai_context.json` and the
+  manifest changed format and meaning. It lists `<collector>.<list>` (for example
   `google_directory.users`) for each list that was cut, where it used to list the names
-  of collectors whose total item count had reached `--top`. `sample_truncated` is true
+  of collectors whose total item count had reached `--top`. The list of one group or user is
+  named by its kind (`google_directory.groupMembers`), without the address; the gap record in
+  `normalized/collection_gaps.json` has the full name. `sample_truncated` is true
   only when a list was cut. Consumers that matched collector names must change; this is
   a breaking change. The Google `--top` default also changed from 100 to no limit, and
   `top_limit` is omitted from the manifest unless an operator set one.

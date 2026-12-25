@@ -1653,7 +1653,9 @@ def build_google_normalized_snapshot(
     sections = {name: _distinct_record_keys(name, records) for name, records in sections.items()}
     object_counts = {name: len(records) for name, records in sections.items()}
     status_counts = Counter(str(row.get("status") or "unknown") for row in result_rows if isinstance(row, dict))
-    truncated_sections = sorted({f"{item['collector']}.{item['list']}" for item in truncations})
+    # The members of one group or the grants of one user (``groupMembers:<address>``) are named by their kind: these names
+    # go into files that say nothing else about a person. ``collection_gaps`` keeps the full name.
+    truncated_sections = sorted({f"{item['collector']}.{str(item['list']).split(':', 1)[0]}" for item in truncations})
     # Which collectors' evidence is the view of one subject, not the tenant. Drive and Calendar are the
     # delegated admin's view; Gmail settings are "user" when each mailbox was read as its own user.
     scope_labels: dict[str, set[str]] = {

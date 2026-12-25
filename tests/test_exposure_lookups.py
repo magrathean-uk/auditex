@@ -347,3 +347,20 @@ def test_public_footprint_summary_is_informational() -> None:
     assert [row["domain"] for row in summary["domains"]] == ["a.example", "b.example"]
     assert summary["federated_domain_count"] == 1
     assert summary["tenant_ids_observed"] == [TENANT_ID]
+
+
+def test_a_certificate_for_another_host_is_rejected_whichever_library_checks_it() -> None:
+    """urllib3 1.26 compares the names itself and raises an error class of its own; 2.x leaves it to the ssl module."""
+    import ssl
+
+    import requests
+
+    from azure_tenant_audit.exposure_lookup import _certificate_rejected
+
+    class CertificateError(ValueError):
+        pass
+
+    old = requests.exceptions.SSLError(CertificateError("hostname 'mta-sts.x.test' doesn't match 'x.test'"))
+    assert _certificate_rejected(old) and _certificate_rejected(requests.exceptions.SSLError(ssl.SSLCertVerificationError(1, "mismatch")))
+    assert not _certificate_rejected(requests.exceptions.SSLError(ssl.SSLError(1, "handshake failure")))
+    assert not _certificate_rejected(requests.exceptions.ProxyError(CertificateError("hostname 'proxy' doesn't match 'x'")))

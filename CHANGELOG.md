@@ -123,7 +123,8 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - MS.SECURITYSUITE.3.2 reads not assessed when a DLP location has exceptions, sender groups or administrative units,
   or when a run did not count them.
 - MS.EXO.7.1 passes only on a warning rule that covers all external mail; a rule with further conditions or exceptions
-  reads not assessed.
+  reads not assessed. A rule that prepends only spaces or invisible characters to the subject warns nobody, so it no
+  longer passes, Hangul fillers and the blank Braille pattern included. ScubaGear still passes it.
 - MS.TEAMS.2.1 reads not assessed when user-level external access policies may replace the organisation-wide domain
   list.
 - A met answer for MS.TEAMS.5.1 to 5.3 from a certificate sign-in says that the org-wide app setting was not read and
@@ -156,8 +157,12 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
   finding, also for a subdomain whose own record it could not read: it judged such a subdomain by its parent's policy.
 - `auditex compare` and `gate-drift` judge a DNS finding on the record of its own domain. A finding is no longer called
   resolved because the later run did not judge that domain, and one unclear domain no longer hides what changed on another.
-- The next actions of the shareable exports and of the customer pack show the domain of a DNS finding as a pseudonym, as
-  the finding itself does. They showed its name.
+- The shareable exports and the customer pack show the domain of a DNS read as a pseudonym in every place that is built
+  from the read: next actions, the list of API calls, blockers, collection gaps, resolver and MTA-STS fetch errors, the
+  public footprint table and the finding on a federated domain. They showed its name, in some rows beside the pseudonym.
+  A pack that was made earlier keeps the names, so make it again before you share it.
+- An MTA-STS policy host with a certificate for another name is reported as a certificate error with urllib3 1.26 too. There
+  it read as a host that gave no answer.
 - An offline replay of a raw file from an earlier version keeps the earlier reading of its SPF and DMARC records.
 - An SPF record with neither an `all` term nor a `redirect=` raises `dns_posture.spf_passthrough` and fails
   MS.EXO.2.2v3, because receivers treat it as `?all`.
@@ -371,6 +376,9 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
   `message_rules`, and its lists of cut reads no longer name an eDiscovery case. A pack made from an older run folder
   keeps the old names. The lists that called `ai_context.json` AI-safe now say that it can hold personal data, as the
   file does.
+- In a Google Workspace run, `truncated_sections` in `ai_context.json`, `run-manifest.json` and
+  `normalized/snapshot.json` named the group or user whose list was cut (`google_directory.groupMembers:<address>`). It
+  names the kind of list, once. `normalized/collection_gaps.json` still says whose list it was.
 - Reports name only the collectors that were not read in full, also when the summary section is left out.
 - A run that read Power Platform or Power BI says that their 16 SCuBA policies were not judged until `auditex assess`
   has run; it no longer reads as complete.

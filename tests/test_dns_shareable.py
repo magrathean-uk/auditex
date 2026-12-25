@@ -43,6 +43,7 @@ GOOGLE_DOMAIN = "zq-posture-google.test"
 GOOGLE_ALIAS = "zq-alias-google.test"
 GOOGLE_DERIVED = "zq-derived-google.test"
 GOOGLE_DUPLICATE = "zq-posture-duplicate.test"
+GOOGLE_UNANSWERED = "zq-posture-unanswered.test"
 DERIVED_QUERY = "_dmarc.zq-derived-receiver.test"
 M365_DOMAIN = "zq-posture-m365.test"
 M365_PCT_DOMAIN = "zq-pct-m365.test"
@@ -118,13 +119,15 @@ def test_google_dns_posture_reaches_shareable_exports_and_the_pack_only_as_pseud
         # A record that gives a tag twice: its finding is not named after a DNS rule.
         {"domain": GOOGLE_DUPLICATE, "alias": True, "resolver_error": False,
          "dmarc": {"present": True, "policy": "reject", "duplicate_tags": ["p"], "raw": "v=DMARC1; p=none; p=reject"}},
+        # A domain without an answer: its read has a row in the call ledger.
+        {"domain": GOOGLE_UNANSWERED, "alias": True, "resolver_error": "DNS resolver could not answer."},
     ]
     path = tmp_path / "sample.json"
     path.write_text(json.dumps(sample), encoding="utf-8")
     assert auditex_cli.main([
         "google", "run", "--offline", "--sample", str(path), "--domain", "example.com", "--customer-id", "my_customer",
         "--tenant-name", "Example", "--run-name", "dns", "--out", str(tmp_path / "out"),
-    ]) == 0
+    ]) in (0, 1)
     run_dir = tmp_path / "out" / "Example-dns"
 
     exports, pack = _exports(run_dir, tmp_path)
@@ -132,7 +135,7 @@ def test_google_dns_posture_reaches_shareable_exports_and_the_pack_only_as_pseud
     assert _hits(exports) == {}
     assert _hits(pack) == {}
     shared = json.loads((exports / "export.json").read_text(encoding="utf-8"))
-    valid, alias, derived, *shaped, duplicate = shared["sections"]["normalized"]["google_dns_posture"]["records"]
+    valid, alias, derived, *shaped, duplicate, _ = shared["sections"]["normalized"]["google_dns_posture"]["records"]
     (unknown,) = [row for row in shared["sections"]["findings"] if row["id"] == "google.evidence_unknown:dns_dmarc_policy"]
     assert unknown["affected_objects"] == unknown["returned_value"]["examples"] == [duplicate["domain"]]
     assert unknown["returned_value"]["rules_not_evaluated"] == ["google.dns_dmarc_monitor_only", "google.dns_dmarc_pct_partial"]
@@ -954,6 +957,10 @@ def test_a_shared_next_action_names_no_domain(finding_id: str) -> None:
     assert "x.test" not in json.dumps(shared)
     assert PSEUDONYM.search(shared["next_actions"][0]["affected_objects"][0])
     assert redact_output(shared) == shared
+    # A read that covers all domains names none.
+    for whole, objects in (("dns_posture:domains", ["/domains"]), ("dns_posture:spf_records", ["doh://records/spf"]), ("dns_posture:collector", ["dns_posture"])):
+        row = {"id": whole, "title": "t", "affected_objects": objects}
+        assert redact_output({"next_actions": [row]}) == {"next_actions": [row]}
     other = {"id": "google.stale_user:u-1", "affected_objects": ["OU Sales"]}
     assert redact_output({"next_actions": [other]})["next_actions"][0]["affected_objects"] == ["OU Sales"]
 
@@ -989,3 +996,150 @@ def test_the_shared_finding_for_an_ignored_dmarc_record_keeps_its_reason() -> No
 
     assert redact_output(row)["returned_value"] == "invalid_record"
     assert redact_output({**row, "returned_value": "v=dmarc1; rua=mailto:a@x.test"})["returned_value"] == "unusable"
+
+
+# ---- The ledger of calls: one row per domain read, named after the domain ---------------------------------------
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("posture:X.test", "posture:{}"),
+    ("public_footprint:x.test", "public_footprint:{}"),
+    ("dns_posture:posture:x.test:3", "dns_posture:posture:{}:3"),
+    ("google_dns_posture:posture:x.test:1", "google_dns_posture:posture:{}:1"),
+    ("collection_gap:dns_posture.public_footprint:x.test", "collection_gap:dns_posture.public_footprint:{}"),
+    ("doh://x.test", "doh://{}"),
+    ("doh://https://x.test/private", "doh://{}"),
+    ("posture:https://x.test/private", "posture:{}"),
+    ("https://login.microsoftonline.com/x.test/v2.0/.well-known/openid-configuration",
+     "https://login.microsoftonline.com/{}/v2.0/.well-known/openid-configuration"),
+    ("https://mta-sts.x.test/.well-known/mta-sts.txt", "https://mta-sts.{}/.well-known/mta-sts.txt"),
+    ("exposure:x.test:federated_domain_metadata_public", "exposure:{}:federated_domain_metadata_public"),
+    # The text of a transport error can quote a certificate with other names of the tenant, and is cut off after 300
+    # characters. Its kind, a reason and the host are what is shared.
+    ("ConnectionError: HTTPSConnectionPool(host='mta-sts.x.test', port=443): Max retries exceeded (Failed to resolve 'mta-sts.x.te",
+     "ConnectionError: host name not found (mta-sts.{})"),
+    ("SSLError: HTTPSConnectionPool(host='mta-sts.x.test', port=443): Max retries exceeded (Caused by SSLError(CertificateError(\"hostname "
+     "'mta-sts.x.test' doesn't match either of 'www.x.test', 'other.test'\")))", "SSLError: certificate not valid for the host (mta-sts.{})"),
+    ("certificate_error: HTTPSConnectionPool(host='mta-sts.x.test', port=443): certificate verify failed: Hostname mismatch, certificate is "
+     "not valid for 'mta-sts.x.test'. (_ssl.c:1006)", "certificate_error: certificate not valid for the host (mta-sts.{})"),
+    ("SSLError: HTTPSConnectionPool(host='mta-sts.x.test', port=443): certificate verify failed: self-signed certificate",
+     "SSLError: certificate not accepted (mta-sts.{})"),
+    ("ReadTimeout: HTTPSConnectionPool(host='mta-sts.x.test', port=443): Read timed out. (read timeout=5)", "ReadTimeout: timed out (mta-sts.{})"),
+    ("ConnectionError: ('Connection aborted.', mta-sts.x.test)", "ConnectionError: details withheld (mta-sts.{})"),
+    ("| ConnectionError: Failed to resolve 'mta-sts.x.test' | next cell |", "| ConnectionError: host name not found (mta-sts.{}) | next cell |"),
+    ("certificate is not valid for 'mta-sts.x.test'.", "certificate is not valid for 'mta-sts.{}'."),
+    # The record that was asked for stays readable, so that a reader sees which one failed.
+    ("DoH query failed for TXT _dmarc.x.test at https://dns.example.net", "DoH query failed for TXT _dmarc.{} at https://dns.example.net"),
+    ("DoH query failed for TXT _smtp._tls.x.test at https://dns.example.net", "DoH query failed for TXT _smtp._tls.{} at https://dns.example.net"),
+    ("DoH query failed for TXT selector1._domainkey.x.test at https://dns.example.net",
+     "DoH query failed for TXT selector1._domainkey.{} at https://dns.example.net"),
+    ("DoH resolver at https://dns.example.net could not answer TXT x.test: SERVFAIL", "DoH resolver at https://dns.example.net could not answer TXT {}: SERVFAIL"),
+    ("See posture:x.test, doh://x.test and public_footprint:x.test.", "See posture:{0}, doh://{0} and public_footprint:{0}."),
+])
+def test_the_name_and_address_of_a_dns_read_carry_the_pseudonym_of_the_domain(text: str, expected: str) -> None:
+    context = RedactionContext()
+    name = redact_output({"dns_posture_objects": [{"kind": "dns_posture", "domain": "x.test"}]}, context=context)["dns_posture_objects"][0]["domain"]
+    shared = redact_output({"name": text}, context=context)
+
+    assert PSEUDONYM.fullmatch(name) and shared == {"name": expected.format(name)}
+    assert redact_output(shared, context=context) == shared
+    assert redact_output(text, profile=PROFILE_LOCAL) == text
+
+
+@pytest.mark.parametrize("text", [
+    "posture", "google.collector_issue:google_dns_posture:posture", "doh://records/spf_records", "DNS posture: two domains failed.",
+    "https://login.microsoftonline.com/organizations/v2.0/.well-known/openid-configuration", "https://login.microsoftonline.com/",
+    "Serve the policy file at https://mta-sts.<domain>/.well-known/mta-sts.txt", "The file mta-sts.txt", "Publish mta-sts.txt.", "exposure:tenant",
+    "dns_posture:collector", "dns_posture:dohEndpoint:1",
+    "dns_posture:spf_records", "dns_posture:spf_records:56", "dns_posture:domains:1", "dns_posture:public_footprint:55", "google_dns_posture:posture:3",
+])
+def test_a_read_that_names_no_domain_stays_readable(text: str) -> None:
+    assert redact_output({"name": text}) == {"name": text}
+
+
+@pytest.mark.parametrize("text", [
+    "DoH query failed for TXT {} at https://dns.example.net (timeout)", "DoH response from https://dns.example.net carried no usable status for TXT {}",
+    "DoH resolver at https://dns.example.net could not answer TXT {}: SERVFAIL",
+])
+def test_the_error_of_a_dns_read_names_no_domain(text: str) -> None:
+    # A selector that a tenant chose can hold its name, so only the selectors that Auditex tries by itself stay readable.
+    for query in ("_dmarc.x.test", "selector1._domainkey.x.test", "x.test", "selector1-x.test._domainkey.x.onmicrosoft.com"):
+        shared = redact_output({"error": text.format(query)})["error"]
+        assert "x.test" not in shared and PSEUDONYM.search(shared)
+        assert shared.startswith(text.split("{}")[0]) and shared.endswith(text.split("{}")[1])
+        assert redact_output({"error": shared})["error"] == shared
+
+
+def test_a_long_unspaced_text_after_a_call_name_takes_no_time() -> None:
+    """The IDNA encoding of one label takes time that grows with the square of its length, and no DNS name is that long."""
+    import time
+
+    text = "Security posture:" + "".join(chr(0x4E00 + index) for index in range(8000))
+    start = time.perf_counter()
+    shared = redact_output({"description": text})["description"]
+    assert time.perf_counter() - start < 2 and PSEUDONYM.search(shared)
+
+
+def test_a_live_run_shares_no_domain_that_only_its_dns_reads_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from graph_fakes import FakeGraph, run_collectors
+
+    from azure_tenant_audit.collectors import dns_posture
+    from azure_tenant_audit.dns_lookup import DnsAnswer, DohError
+
+    failing = "zq-posture-failing.test"
+
+    class Resolver:
+        endpoint = "https://dns.example.net/dns-query"
+
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def query_detailed(self, name: str, record_type: str) -> DnsAnswer:
+            if name.endswith(failing):
+                raise DohError(f"DoH resolver at https://dns.example.net could not answer {record_type} {name}: SERVFAIL")
+            records = {M365_DOMAIN: [SPF], f"_dmarc.{M365_DOMAIN}": ["v=DMARC1; p=none"], f"_mta-sts.{M365_DOMAIN}": ["v=STSv1; id=1"]}.get(name, [])
+            return DnsAnswer(list(records) if record_type == "TXT" else [], "answers" if records and record_type == "TXT" else "nxdomain")
+
+    class Fetcher:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def get_text(self, url: str, *args: object, **kwargs: object) -> tuple[None, str, str]:
+            host = url.split("/")[2]
+            return None, "", (f"ConnectionError: HTTPSConnectionPool(host='{host}', port=443): Max retries exceeded with url: /x (Caused by "
+                              f"NameResolutionError(\"HTTPSConnection(host='{host}', port=443): Failed to resolve '{host}'\"))")
+
+    monkeypatch.setattr(dns_posture, "DohClient", Resolver)
+    monkeypatch.setattr(dns_posture, "RequestsHttpsFetcher", Fetcher)
+    domains = [{"id": name, "isVerified": True, "isDefault": index == 0, "authenticationType": kind, "supportedServices": ["Email"]}
+               for index, (name, kind) in enumerate(((M365_DOMAIN, "Federated"), (failing, "Managed")))]
+    _, run_dir = run_collectors(monkeypatch, tmp_path, FakeGraph(lists={"/domains": domains}, objects={}), "dns_posture")
+    local = (run_dir / "findings" / "findings.json").read_text(encoding="utf-8")
+    assert f"exposure:{M365_DOMAIN}:federated_domain_metadata_public" in local and f"host='mta-sts.{M365_DOMAIN}'" in local
+    names = [row["name"] for row in json.loads((run_dir / "api-inventory.json").read_text(encoding="utf-8"))["observed_calls"]]
+    assert {f"posture:{M365_DOMAIN}", f"posture:{failing}", f"public_footprint:{M365_DOMAIN}"} <= set(names)
+
+    exports, pack = _exports(run_dir, tmp_path)
+
+    named = {str(path.relative_to(tmp_path)): found for root in (exports, pack) for path in sorted(root.rglob("*")) if path.is_file()
+             if (found := [name for name in (M365_DOMAIN, failing) if name in path.read_text(encoding="utf-8", errors="replace").lower()])}
+    assert named == {}
+    # One domain has one pseudonym in the ledger, the footprint and the findings, so a reader can still follow it.
+    calls = json.loads((pack / "api-calls.json").read_text(encoding="utf-8"))["observed_calls"]
+    shared = json.loads((exports / "export.json").read_text(encoding="utf-8"))["sections"]
+    footprint = {row["domain"] for row in shared["public_footprint"]["domains"]}
+    assert len(footprint) == 2 and all(PSEUDONYM.fullmatch(name) for name in footprint)
+    assert {row["name"].partition(":")[2] for row in calls if row["name"].startswith("posture:")} == footprint
+    (monitor,) = [row for row in shared["findings"] if row["rule_id"] == "dns_posture.dmarc_monitor_only"]
+    assert set(monitor["affected_objects"]) < footprint
+    (federated,) = [row for row in shared["findings"] if row["rule_id"] == "exposure.federated_domain_metadata_public"]
+    assert federated["affected_objects"] == monitor["affected_objects"] == [federated["evidence"]["domain"]]
+    assert federated["returned_value"] == {"authentication_type": "Federated", "tenant_id_public": False}
+
+
+@pytest.mark.parametrize("name", ["Certificate", "Resolve"])
+def test_a_word_of_a_transport_reason_is_no_field_name(name: str) -> None:
+    """The list of product fields is collected from the source. A group or person with such a name is still masked as a key."""
+    shared = redact_output({"users": [{"id": "u", "displayName": name, "userPrincipalName": "a@x.test"}], "counts": {name: 3}})
+
+    assert name not in json.dumps(shared) and list(shared["counts"].values()) == [3]

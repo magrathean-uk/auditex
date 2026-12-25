@@ -14,6 +14,8 @@ from typing import Any
 
 from ..collection_gaps import REASON_FANOUT_LIMIT, TRUNCATION_ERROR_CLASS
 from ..dns_lookup import (
+    DEFAULT_DKIM_SELECTORS,
+    FALLBACK_DKIM_SELECTORS,
     CachingResolver,
     DnsResolver,
     DohClient,
@@ -40,11 +42,6 @@ from ..exposure_lookup import (
 from ..graph import GraphClient, GraphError
 from .base import Collector, CollectorResult, _classify_graph_error
 
-DEFAULT_DKIM_SELECTORS = ("selector1", "selector2")
-# Probed only when DEFAULT_DKIM_SELECTORS all miss. Covers common non-M365 origins
-# (Google Workspace ``google``; SendGrid/Mailchimp/MailerLite ``s1``/``s2``;
-# manual rotations ``k1``; legacy ``default``/``mail``).
-FALLBACK_DKIM_SELECTORS = ("s1", "s2", "google", "default", "k1", "mail")
 # Upper bound on per-domain public HTTPS lookups so very large domain estates stay cheap.
 MAX_PUBLIC_LOOKUP_DOMAINS = 25
 # Bound only the new raw-record fanout; the existing posture loop is unchanged.

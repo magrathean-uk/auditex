@@ -283,14 +283,15 @@ def _watched_session() -> requests.Session:
 
 
 def _certificate_rejected(exc: BaseException) -> bool:
-    """Whether the request failed because the host's own certificate did not verify (not a proxy's)."""
+    """Whether the request failed because the host's own certificate did not verify (not a proxy's). urllib3 1.26 compares
+    the host name itself and raises a ``CertificateError`` that is no error of the ssl module."""
     if isinstance(exc, requests.exceptions.ProxyError):
         return False
     seen: set[int] = set()
     chain: list[Any] = [exc]
     while chain:
         item = chain.pop()
-        if isinstance(item, ssl.SSLCertVerificationError):
+        if isinstance(item, ssl.SSLCertVerificationError) or type(item).__name__ == "CertificateError":
             return True
         if isinstance(item, BaseException) and id(item) not in seen:
             seen.add(id(item))
