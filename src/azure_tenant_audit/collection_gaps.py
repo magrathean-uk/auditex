@@ -94,7 +94,8 @@ SECTION_GAP_REASON_TEXT = {
     REASON_TEAMS_POWERSHELL_NOT_SUPPORTED: "not collected: Teams PowerShell sessions are not supported",
     REASON_M365_CLI_NOT_USED: "not collected: the CLI for Microsoft 365 is no longer used, so this read was not made",
     REASON_MAIL_FOLDER_PERMISSION: (
-        "the optional permission Mail.ReadBasic.All is not granted, so inbox rules that move mail to a folder are not judged"
+        "the optional permission Mail.ReadBasic.All is not granted, so whether an inbox rule that moves mail to a folder hides it "
+        "is not judged"
     ),
 }
 

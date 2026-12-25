@@ -230,8 +230,12 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - An inbox rule that moves mail to a folder left every mailbox check not assessed, and the run partial, when the optional
   `Mail.ReadBasic.All` was not granted. The run is complete now and names the gap. Only the checks that ask whether a rule
   hides mail stay not assessed; forwarding to outside addresses is judged.
-- An inbox rule that forwards or hides mail, and whose on or off state could not be read, leaves its check not assessed. It
-  passed.
+- An inbox rule that forwards or hides mail, and whose on or off state could not be read, leaves its checks not assessed, those
+  of the breach sweep included. They passed.
+- The breach signal on forwarding and hiding inbox rules reads partial, not clear, when one of the checks it stands for could
+  not be judged, for example because the recipients of a transport rule were not read.
+- `auditex compare` and `gate-drift` no longer call a refused read resolved while the other run was refused the same read, and no
+  longer call a breach finding new when the baseline could not judge its rule.
 - A user without an Exchange Online mailbox no longer raises a finding when the sweep is partial for another reason.
 - SharePoint and OneDrive findings and baselines use the settings the `sharepoint_admin` collector reads: OneDrive's
   own sharing level, the default link type, and how long Anyone links last and what they allow.

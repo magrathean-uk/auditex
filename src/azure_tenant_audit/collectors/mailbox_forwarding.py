@@ -131,7 +131,8 @@ class MailboxForwardingCollector(Collector):
                     coverage.append(folders_status)
                     if folders_status.get("error_class") in _FOLDER_REFUSAL_CLASSES:
                         folder_refusal = folders_status
-                        folders_status["reason"] = REASON_MAIL_FOLDER_PERMISSION
+                        if folders_status["error_class"] == "insufficient_permissions":
+                            folders_status["reason"] = REASON_MAIL_FOLDER_PERMISSION
             for rule in user_rules:
                 classified = _classify_message_rule(
                     rule, user, accepted_domains, hide_folder_ids,

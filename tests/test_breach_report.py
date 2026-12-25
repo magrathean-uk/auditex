@@ -39,11 +39,15 @@ def _section(*records: dict) -> dict:
 
 M365_COLLECTORS = ("app_consent", "app_credentials", "identity", "mailbox_forwarding", "exchange_policy",
                    "domains_hybrid", "security", "conditional_access", "cross_tenant_access")
+# What every run writes beside its sections, empty ones included.
+TRANSPORT_RULES_READ = {"normalization_coverage": _section(
+    {"source": "exchange_policy.transportRules", "collection_status": "collected", "complete": True})}
 M365_SNAPSHOT = {
-    name: _section()
-    for name in ("application_consents", "application_credential_objects", "service_principal_credential_objects",
-                 "service_principals", "role_assignments", "inbox_rule_objects", "mailbox_setting_objects",
-                 "exchange_policy_objects", "domain_hybrid_objects", "policies")
+    **{name: _section()
+       for name in ("application_consents", "application_credential_objects", "service_principal_credential_objects",
+                    "service_principals", "role_assignments", "inbox_rule_objects", "mailbox_setting_objects",
+                    "exchange_policy_objects", "domain_hybrid_objects", "policies")},
+    **TRANSPORT_RULES_READ,
 }
 
 
@@ -337,7 +341,7 @@ def test_mail_ca_and_consent_gaps_are_not_assessed_and_an_empty_read_is_clear() 
     assert "breach.unverified_app_high_scope_consent:own_tenant_unknown" in rows["m365.consent_grant"]["limits"]
 
     # Sections a real run leaves out when empty (no inbox rule, no Conditional Access policy) read clear on a complete ledger.
-    bare = {"breach_audit_events": _section(_window())}
+    bare = {"breach_audit_events": _section(_window()), **TRANSPORT_RULES_READ}
     rows = _signals(build_breach_sweep(provider="m365", findings=[], normalized_snapshot=bare, coverage_ledger=ledger, now=AS_OF))
     assert rows["m365.mail_forwarding_rule"]["status"] == "clear" and rows["m365.ca_exclusion"]["status"] == "clear"
 

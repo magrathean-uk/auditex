@@ -805,6 +805,22 @@ def reassessment_gap(
     return None
 
 
+def _section_gap(finding: Mapping[str, Any], manifest: Mapping[str, Any]) -> str | None:
+    """A finding on a read that did not finish is not resolved while the other run names the same section as a gap: a
+    collector that is complete apart from that section raises no finding for it."""
+    collector = str(finding.get("collector") or "")
+    if not str(finding.get("rule_id") or "").startswith("collector.issue."):
+        return None
+    section = str(finding.get("id") or "").removeprefix(f"{collector}:").partition(":")[0]
+    surfaces = manifest.get("coverage_gaps")
+    for surface in surfaces if isinstance(surfaces, list) else []:
+        gaps = surface.get("section_gaps") if isinstance(surface, Mapping) else None
+        for gap in gaps if isinstance(gaps, list) else []:
+            if isinstance(gap, Mapping) and (gap.get("collector"), gap.get("section")) == (collector, section):
+                return f"section_gap:{gap.get('reason')}"
+    return None
+
+
 class LaterRun:
     """The later run of a pair, read once, to say why a baseline finding it does not raise is not resolved.
 
@@ -835,7 +851,7 @@ class LaterRun:
         )
         if gap is None and self._sections is not None:
             gap = _breach_window_gap(finding, self._manifest, self._sections)
-        return gap
+        return gap or _section_gap(finding, self._manifest)
 
 
 # Findings whose id a release changed -> the ids they have now. Each is one finding for the whole tenant.
@@ -982,6 +998,7 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
 
     new: list[dict[str, Any]] = []
     newly_assessed: list[dict[str, Any]] = []
+    baseline_breach_gaps: dict[str, str] | None = None
     for key in sorted(set(right) - set(left)):
         # R133: a finding the baseline could not have raised (its collector or its rule's inputs were missing there)
         # is newly assessed, not a regression. A baseline that recorded no coverage at all assessed nothing, as a later
@@ -991,7 +1008,11 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
         if rule_only_in(str(right[key].get("rule_id") or ""), right_manifest, left_manifest):
             gap: str | None = "rule_not_in_baseline"
         else:
-            gap = reassessment_gap(right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]))
+            if baseline_breach_gaps is None and left_sections is not None and is_breach_rule(str(right[key].get("rule_id") or "")):
+                baseline_breach_gaps = _breach_coverage_gaps(left_manifest, left_sections)
+            gap = reassessment_gap(
+                right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]), unevaluated=baseline_breach_gaps,
+            ) or _section_gap(right[key], left_manifest)
             if gap in _GAPS_OF_THE_PASS_ONLY:
                 gap = None
         # A finding that names no collector gives no evidence either way about the baseline; it stays new.
@@ -1071,6 +1092,8 @@ def reason_text(code: Any, *, side: str = "later") -> str:
         status = head.removeprefix("rule_collector_")
         verb = "did not run" if status == "not_run" else f"did not complete ({status})"
         cause = f"Collector {detail}, which the rule reads, {verb} in the {run}"
+    elif head == "section_gap":
+        cause = f"The same read did not finish in the {run} either ({detail})"
     elif head == "rule_inputs":
         cause = f"An input the rule needs was not known in the {run}"
     elif head.startswith("rule_parameters_"):
