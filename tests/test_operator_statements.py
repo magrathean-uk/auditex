@@ -333,3 +333,56 @@ def test_a_damaged_selection_stops_no_page(narrow: Path, tmp_path: Path, selecte
     (run_dir / "run-manifest.json").write_text(json.dumps({**manifest, "selected_collectors": selected}), encoding="utf-8")
     assert build_explorer_data(run_dir)["coverage"]["selected"] == 1
     assert "1 of 34 collectors ran" in _render(run_dir, "md", profile="local")
+
+
+def _with_manifest(run_dir: Path, target: Path, **fields: Any) -> Path:
+    shutil.copytree(run_dir, target)
+    manifest = {**load(target, "run-manifest.json"), **fields}
+    (target / "run-manifest.json").write_text(json.dumps({key: value for key, value in manifest.items() if value is not None}), encoding="utf-8")
+    return target
+
+
+def test_an_older_google_run_is_measured_against_the_google_collectors(narrow: Path, tmp_path: Path) -> None:
+    """Its manifest names no platform; the record of data handling does."""
+    run_dir = _with_manifest(narrow, tmp_path / "run", platform=None, selected_collectors=["google_directory"], collectors=["google_directory"])
+    handling = load(run_dir, "data-handling.json")
+    (run_dir / "data-handling.json").write_text(
+        json.dumps({**handling, "platform": "google_workspace", "collectors": ["google_directory"]}), encoding="utf-8")
+    (run_dir / "summary.json").write_text(json.dumps({**load(run_dir, "summary.json"), "collectors": [{"name": "google_directory"}]}), encoding="utf-8")
+    listed = json.loads(_render(run_dir, "json", profile="local"))["unselected_collectors"]
+    assert listed and all(name.startswith("google_") for name in listed) and "google_directory" not in listed
+
+
+def test_a_retired_collector_is_no_part_of_the_count(narrow: Path, tmp_path: Path) -> None:
+    from auditex.explorer import build_explorer_data
+    from auditex.report_handoff import enterprise_handoff
+
+    names = ["domains_hybrid", "exchange"]
+    run_dir = _with_manifest(narrow, tmp_path / "run", selected_collectors=names, collectors=names)
+    quality = enterprise_handoff(run_dir)["quality"]
+    assert (quality["selected_collector_count"], quality["selectable_collector_count"]) == (1, 34)
+    assert "1 of 34 collectors ran" in _render(run_dir, "md", profile="local")
+    coverage = build_explorer_data(run_dir)["coverage"]
+    assert (coverage["selected"], coverage["all"]) == (1, 34)
+
+
+@pytest.mark.parametrize("damage", ["missing", "malformed", "link"])
+def test_a_damaged_preflight_plan_stops_no_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str) -> None:
+    from auditex.explorer import build_explorer_data
+    from auditex.report_handoff import enterprise_handoff
+
+    refused_reads = {key: (403, "Forbidden") for key in (
+        "/identity/conditionalAccess/policies", "/identity/conditionalAccess/namedLocations", "/identity/conditionalAccess/authenticationStrength/policies")}
+    _, run_dir = run_collectors(
+        monkeypatch, tmp_path, FakeGraph({"/domains": DOMAINS}, errors=refused_reads), "domains_hybrid,conditional_access", "--probe-first")
+    plan = run_dir / load(run_dir, "run-manifest.json")["preflight_path"]
+    plan.unlink()
+    if damage == "malformed":
+        plan.write_text("[", encoding="utf-8")
+    elif damage == "link":
+        plan.symlink_to(run_dir / "summary.json")
+    text = _render(run_dir, "md", profile="local")
+    assert "fails its integrity check" in text
+    # The refused collector is still known from the coverage gaps of the manifest.
+    assert "conditional_access" not in next(row for row in text.splitlines() if row.startswith("- Not selected"))
+    assert build_explorer_data(run_dir)["coverage"]["selected"] == enterprise_handoff(run_dir)["quality"]["selected_collector_count"] == 2

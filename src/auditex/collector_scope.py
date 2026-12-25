@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from azure_tenant_audit.collectors._retired_cli import RETIRED_COLLECTORS
+from azure_tenant_audit.guarded_io import UnsafeRunFileError
 from azure_tenant_audit.resources import load_json_resource
 
 if TYPE_CHECKING:
@@ -47,8 +48,13 @@ class RunScope:
     probe: bool = False
 
     @property
+    def ran(self) -> int:
+        """How many of the collectors that can be selected the run selected. A retired one in an older run does not count."""
+        return sum(1 for name in self.selected if name not in RETIRED_COLLECTORS)
+
+    @property
     def total(self) -> int:
-        return len(self.selected) + len(self.left_out)
+        return self.ran + len(self.left_out)
 
     @property
     def names_left_out(self) -> str:
@@ -63,7 +69,7 @@ class RunScope:
         if self.probe:
             return PROBE_RESULT[0].upper() + PROBE_RESULT[1:]
         if self.left_out:
-            return f"{len(self.selected)} of {self.total} collectors were selected. Not selected: {self.names_left_out}."
+            return f"{self.ran} of {self.total} collectors were selected. Not selected: {self.names_left_out}."
         return "" if self.selected else "The run does not record which collectors it selected."
 
 
@@ -74,17 +80,36 @@ def collector_names(value: Any) -> list[str]:
     return [name for name in named if isinstance(name, str) and name]
 
 
+def _preflight_skipped(bundle: RunBundle) -> Any:
+    """What the preflight left out. A plan that is gone or no plain file is a matter for the integrity warning of the
+    report, never a reason to write none: the coverage gaps of the manifest name the same collectors."""
+    try:
+        _, plan = bundle.preflight_plan()
+    except UnsafeRunFileError:
+        return None
+    return plan.get("skipped_collectors") if isinstance(plan, Mapping) else None
+
+
+def run_platform(bundle: RunBundle) -> str:
+    """The platform of a run; an older one records it only beside its data handling."""
+    _, handling = bundle.data_handling()
+    recorded = bundle.manifest().get("platform") or (handling.get("platform") if isinstance(handling, Mapping) else None)
+    return str(recorded or "m365")
+
+
 def selected_collectors(bundle: RunBundle) -> list[str]:
     """Every collector the run set out to read. ``selected_collectors`` of the manifest leaves out one that a preflight
-    found blocked, and after a resume it holds only those of the last session; both are in the summary or the plan."""
+    found blocked, and after a resume it holds only those of the last session; the summary, the coverage gaps and the
+    preflight plan name the others."""
     manifest = bundle.manifest()
     _, handling = bundle.data_handling()
-    _, preflight = bundle.preflight_plan()
     recorded: Iterable[Any] = (manifest.get("selected_collectors"), manifest.get("collectors"),
                                handling.get("collectors") if isinstance(handling, Mapping) else None)
     names = [name for source in recorded for name in collector_names(source)]
-    known = {*selectable_collectors(str(manifest.get("platform") or "m365")), *RETIRED_COLLECTORS}
-    carried = (bundle.summary().get("collectors"), preflight.get("skipped_collectors") if isinstance(preflight, Mapping) else None)
+    known = {*selectable_collectors(run_platform(bundle)), *RETIRED_COLLECTORS}
+    gaps = manifest.get("coverage_gaps")
+    unread = [gap.get("unread_collectors") for gap in gaps if isinstance(gap, Mapping)] if isinstance(gaps, list) else []
+    carried = (bundle.summary().get("collectors"), _preflight_skipped(bundle), *unread)
     names.extend(name for source in carried for name in collector_names(source) if name in known)
     return list(dict.fromkeys(names))
 
@@ -94,6 +119,6 @@ def run_scope(bundle: RunBundle) -> RunScope:
     selected = selected_collectors(bundle)
     if manifest.get("probe_mode"):
         return RunScope(selected=tuple(selected), probe=True)
-    catalogue = selectable_collectors(str(manifest.get("platform") or "m365")) if selected else {}
+    catalogue = selectable_collectors(run_platform(bundle)) if selected else {}
     left_out = tuple(name for name in catalogue if name not in selected)
     return RunScope(tuple(selected), left_out, tuple(name for name in left_out if catalogue[name].get("enabled") is False))

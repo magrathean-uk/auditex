@@ -355,7 +355,7 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     elif complete and covers is not None and (covers.left_out or not covers.selected):
         if covers.selected:
             state = "complete for the selected collectors"
-            read = f"{len(covers.selected)} of {covers.total} collectors ran, and every surface they cover was read in full"
+            read = f"{covers.ran} of {covers.total} collectors ran, and every surface they cover was read in full"
         else:
             state = "complete for what was read"
             read = "This bundle does not record which collectors the run selected; every surface it names was read in full"

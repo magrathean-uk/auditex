@@ -32,6 +32,7 @@ from azure_tenant_audit.baselines import (
     rule_evidence_collectors,
 )
 from azure_tenant_audit.collection_gaps import SECTION_GAP_REASON_TEXT, is_expected_skip
+from azure_tenant_audit.collectors._retired_cli import RETIRED_COLLECTORS
 from azure_tenant_audit.detection_coverage import describe_signal_counts
 from azure_tenant_audit.evidence_gates import collectors_with_successful_reads
 from azure_tenant_audit.findings import _active_coverage_gaps
@@ -1387,11 +1388,11 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     detection = _detection(detection_raw, run_dir)
     baselines = _baselines(report_pack.get("baseline_alignment") if isinstance(report_pack.get("baseline_alignment"), dict) else {})
     collectors = _collector_rows(run_dir, manifest, data_handling)
+    # A retired collector of an older run keeps its row; the counts are those of the collectors that can be selected.
+    counted = [row for row in collectors if row["collector"] not in RETIRED_COLLECTORS]
     coverage = {
-        "verified": sum(1 for row in collectors if row["status"] == "verified"),
-        "not_verified": sum(1 for row in collectors if row["status"] == "not_verified"),
-        "not_selected": sum(1 for row in collectors if row["status"] == "not_selected"),
-        "all": len(collectors),
+        **{status: sum(1 for row in counted if row["status"] == status) for status in ("verified", "not_verified", "not_selected")},
+        "all": len(counted),
     }
     coverage["selected"] = coverage["all"] - coverage["not_selected"]
     nv_areas = _nv_areas(manifest, collectors)

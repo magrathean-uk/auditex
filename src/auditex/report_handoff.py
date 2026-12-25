@@ -483,7 +483,7 @@ def enterprise_handoff(run_dir: str | Path) -> dict[str, Any]:
         "quality": {
             "audit_plan_status": _mapping(audit_plan.get("quality_gate")).get("status"),
             **({"access_check_only": True} if scope.probe else {}),
-            **({"selected_collector_count": len(scope.selected), "selectable_collector_count": scope.total} if scope.left_out else {}),
+            **({"selected_collector_count": scope.ran, "selectable_collector_count": scope.total} if scope.left_out else {}),
             "live_readiness": live_readiness.get("trust_level") or _offline_live_readiness(manifest, summary, metadata),
             "coverage_gap_count": len(limitations),
             "blocker_count": len(blockers),

@@ -2807,9 +2807,7 @@ notreassessedfindings
 notreported
 notrulegated
 notrun
-notselected
 notshown
-notverified
 noun
 nounitviolates
 nousableitems

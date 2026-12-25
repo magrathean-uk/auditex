@@ -767,7 +767,7 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   says that the run was a probe. The CSV of a probe has a closing `row_source` row that says so.
 - The handoff gains `unselected_collectors`, and its `quality` gains `selected_collector_count` and
   `selectable_collector_count`, only when the run left collectors out, and `access_check_only` for a probe. The counts
-  include a collector that the preflight found blocked; the existing list `selected_collectors` holds only those that made
+  include a collector that the preflight found blocked and leave out a retired one that an older run still names; the existing list `selected_collectors` holds only those that made
   calls. Its status,
   its limitations and their count do not change.
 - The receipt of `auditex report render` gains `evidence_missing`. A missing `blockers/blockers.json` is not named there
