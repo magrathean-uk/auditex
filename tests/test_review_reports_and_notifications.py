@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from auditex import notify
+from auditex.collector_scope import selectable_collectors
 from auditex.report_reader import _first_reader_lines, _first_reader_unavailable
 from auditex.reporting import (
     FindingsUnavailableError,
@@ -222,7 +223,10 @@ def test_sarif_and_oscal_name_their_run_whichever_sections_are_selected(tmp_path
 
 
 def test_sarif_and_oscal_say_that_a_run_was_partial(tmp_path: Path) -> None:
-    whole = json.loads(_content(_run(tmp_path / "whole", findings=[FINDING]), "sarif"))["runs"][0]
+    every = _run(tmp_path / "whole", findings=[FINDING])
+    manifest = json.loads((every / "run-manifest.json").read_text(encoding="utf-8"))
+    _json(every / "run-manifest.json", {**manifest, "selected_collectors": sorted(selectable_collectors(manifest.get("platform") or "m365"))})
+    whole = json.loads(_content(every, "sarif"))["runs"][0]
     assert whole["invocations"] == [{"executionSuccessful": True}]
     assert whole["properties"]["auditex.coverage_complete"] is True
 

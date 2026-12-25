@@ -46,6 +46,7 @@ from azure_tenant_audit.output import (
 from azure_tenant_audit.private_io import make_private_dirs
 from azure_tenant_audit.provider_runtime import (
     ProviderFinalizePlan,
+    run_outcome,
     write_provider_bundle,
 )
 from azure_tenant_audit.rule_parameters import google_rule_parameters
@@ -859,7 +860,7 @@ def _write_google_bundle(
         LOG.error("The run bundle failed its contract validation (%s); see validation.json.", ", ".join(codes) or "unknown")
         print(f"Not valid. Output in {writer.run_dir}", file=sys.stderr)
         return 1
-    outcome = f"Partial: {len(diagnostics)} coverage gap(s)" if overall_status == "partial" else "Complete"
+    outcome = run_outcome(writer, overall_status)
     print(
         f"{outcome}. Output in {writer.run_dir}\n"
         f"Read the report: auditex report render {shlex.quote(str(writer.run_dir))} --format md",

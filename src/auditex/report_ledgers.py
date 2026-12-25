@@ -436,7 +436,8 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
         "run_dir": str(run_path),
         "report_pack_path": str(path) if path is not None else str(bundle.path("reports/report-pack.json")),
         "present": path is not None,
-        "evidence_missing": path is None or not rows,
+        # A pack that holds an empty register needs no proof rows: nothing is missing.
+        "evidence_missing": path is None or (not rows and bundle.finding_source_state() != "empty"),
         "findings_source": bundle.finding_source_state(),
         "summary": bundle.report_summary(),
         "counts": counts,

@@ -8,6 +8,7 @@ from azure_tenant_audit.breach import report as breach_report
 from azure_tenant_audit.output_redaction import PROFILE_CUSTOMER_PACK
 from azure_tenant_audit.waivers import is_accepted_status
 
+from .collector_scope import RunScope
 from .report_ledgers import (
     _ledger_summary_lines,
     _observed_ledger_markdown,
@@ -359,7 +360,8 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
                      findings_available: bool = True, profile: str | None = None,
                      temporary_key: bool = False, sampled: Iterable[str] = (), unjudged: str = "",
                      states: Iterable[dict[str, Any]] = (), dispositions: list[str] | None = None,
-                     integrity_warning: str = "", citations: Iterable[Mapping[str, Any]] = ()) -> str:
+                     integrity_warning: str = "", citations: Iterable[Mapping[str, Any]] = (),
+                     scope: RunScope | None = None) -> str:
     summary = _mapping(selected_sections.get("summary"))
     findings = _dict_rows(selected_sections.get("findings"))
     proof_rows = _dict_rows(selected_sections.get("proof_table"))
@@ -377,7 +379,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         "## Read this first",
         "",
         *([f"- Integrity: {_markdown_cell(integrity_warning)}"] if integrity_warning else []),
-        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available, profile, temporary_key, sampled, unjudged, states)),
+        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available, profile, temporary_key, sampled, unjudged, states, scope)),
         "",
     ]
     lines.pop()

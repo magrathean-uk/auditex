@@ -25,6 +25,7 @@ acceptedriskcount
 acceptedrisks
 acceptedrisksummary
 acceptencoding
+accesscheckonly
 accessdenied
 accessmode
 accesspackages
@@ -2806,9 +2807,7 @@ notreassessedfindings
 notreported
 notrulegated
 notrun
-notselected
 notshown
-notverified
 noun
 nounitviolates
 nousableitems
@@ -3819,6 +3818,7 @@ scope
 scopecount
 scopedgap
 scopenarrowed
+scopenote
 scopepostcheck
 scoperisk
 scopes
@@ -3883,7 +3883,9 @@ securitytwostepverification
 securityupdatemanagement
 seen
 select
+selectablecollectorcount
 selected
+selectedcollectorcount
 selectedcollectors
 selection
 selectobject
@@ -4554,6 +4556,7 @@ unsanctionedexclusioncount
 unsanctionedexclusions
 unseenenumvalue
 unseenshape
+unselectedcollectors
 unsuccessful
 unsuccessfulcount
 unsupported

@@ -293,7 +293,7 @@ sample:
 auditex run --offline --tenant-name demo
 ```
 
-It ends with `INFO: Offline sample written to audit-output/demo-run_<date>_<time>`.
+It ends with `INFO: Complete. Offline sample written to audit-output/demo-run_<date>_<time>`.
 
 To see the results, list the folders and open the HTML explorer in a browser:
 

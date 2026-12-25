@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -629,4 +630,6 @@ def finalize_probe_run(
         "Live capability probe completed",
         {"probe_mode": cfg.mode, "surface": cfg.surface, "blockers": len(blockers)},
     )
+    outcome = f"Probe finished with {len(blockers)} blocker(s)" if blockers else "Probe finished"
+    print(f"{outcome}. Output in {writer.run_dir}", file=sys.stderr)
     return 1 if blockers else 0

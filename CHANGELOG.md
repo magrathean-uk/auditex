@@ -406,6 +406,22 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - In a Google Workspace run, `truncated_sections` in `ai_context.json`, `run-manifest.json` and
   `normalized/snapshot.json` named the group or user whose list was cut (`google_directory.groupMembers:<address>`). It
   names the kind of list, once. `normalized/collection_gaps.json` still says whose list it was.
+- A report on a run that did not select every collector said "complete, no findings. Every surface was read in full",
+  even for one collector out of 34. It now says that the run is complete for the selected collectors, how many ran, which
+  ones were not selected and that this is no clear result for the rest of the tenant. The count includes the eight
+  collectors that are off by default, such as Power Platform and Power BI, in the explorer too. The customer pack's
+  README and handoff say the same; the JSON report, SARIF and OSCAL name the collectors. A CSV holds findings only and
+  does not say it.
+- A report on `auditex probe live` or `auditex google probe` said "complete, no findings" as well. A probe reads a few
+  rows and judges no rule, and the report, the exports and the explorer now say so.
+- The explorer called a collector that the preflight found blocked "not selected". It now shows it as not verified.
+- The explorer said "No critical issues remain" when the users, roles or policies could not be read. It says that no
+  critical finding is open in what was read, and that some areas were not checked. Its advice to use a fuller preset,
+  which does not exist, now names `--collectors` or the refused reads, and it no longer asks for Microsoft 365
+  collectors on a Google Workspace run.
+- A run without blockers writes no `blockers/blockers.json`. The report receipt, `auditex blockers`, the MCP tool and the
+  guided run called that missing or not recorded; for a run with status `ok` they now say that there are none. The proof
+  table of a run without findings no longer sets `evidence_missing`.
 - Reports name only the collectors that were not read in full, also when the summary section is left out.
 - A run that read Power Platform or Power BI says that their 16 SCuBA policies were not judged until `auditex assess`
   has run; it no longer reads as complete.
@@ -504,6 +520,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   `gate-drift` do not call an earlier finding resolved.
 - `--since` and `--until` that are not ISO 8601 dates, or whose start is not before the end, are refused with exit
   status 2.
+- The last line of `auditex run` said "Completed" for a partial run too. It now says `Partial` with the number of
+  coverage gaps, `Finished with N coverage gap(s)` when reads were skipped on purpose and the status is still `ok`, and
+  `Complete` only without any gap. `summary.md` and the guided run follow the same rule. The number is that of the manifest and the report, also for an offline replay and a
+  Google Workspace run. `auditex probe live` printed nothing; it prints that it finished, its blockers and the run folder.
 - A resumed run keeps the date of its first session, so old evidence no longer reads as fresh. The manifest records
   `resumed_utc`, and the summary says when each carried collector was read.
 - A run cannot be resumed with another tenant ID: the checkpoint records the tenant before the first read, and a

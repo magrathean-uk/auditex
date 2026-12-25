@@ -884,7 +884,7 @@ def test_the_status_line_keeps_the_words_that_limit_each_fact(single: dict[str, 
 
     # A declaration is not an observation, and verified collectors are not all collectors: neither may be shortened away.
     assert "No writes (declared)" in out["line"] and "No content read (declared)" in out["line"]
-    assert "Collectors 25/25, 2 not selected" in out["line"]
+    assert "Collectors 24/24, 10 not selected" in out["line"]
     assert "Read-only not confirmed" in out["doubt"] and "No writes" not in out["doubt"]
 
 
@@ -938,7 +938,7 @@ def test_the_overview_leads_with_the_conclusion_and_keeps_the_scope_with_the_evi
 
     scope = run["verdict"][len(out["lead"]):].strip()
     assert out["lead"] and run["verdict"].startswith(out["lead"]) and "collectors" not in out["lead"]
-    assert scope.startswith("25 of 27 collectors were selected") and "directory_relationships" in scope
+    assert scope.startswith("24 of 34 collectors were selected") and "directory_relationships" in scope
     assert scope in out["basis"], "the page script and the wording of _scope_line agree on where the scope starts"
     assert "before treating this as tenant-wide" in out["action"], "the limit on the conclusion stays beside it"
 

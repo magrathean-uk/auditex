@@ -41,6 +41,7 @@ from azure_tenant_audit.output_redaction import (
 from azure_tenant_audit.private_io import write_private_text
 from azure_tenant_audit.run_files import UnsafeRunFileError, read_run_file
 
+from .collector_scope import RunScope, run_scope
 from .google_workspace.customer_id import legacy_google_customer_ids
 from .report_exports import (
     _CSV_COLUMNS,
@@ -225,7 +226,7 @@ def _preview_section_citations(
     if "blockers" in selected_sections:
         if blockers_path is not None:
             citations.append(_citation(_relative_source(blockers_path, run_path), reason="Blocker rows used in this preview."))
-        else:
+        elif not bundle.has_no_blockers():
             missing.append("blockers/blockers.json")
 
     if "normalized" in selected_sections:
@@ -441,13 +442,17 @@ def _offline_live_readiness(*sources: Mapping[str, Any]) -> str | None:
 
 
 def _report_limits(findings_available: bool, sampled: list[dict[str, Any]], unjudged: list[dict[str, Any]],
-                   heading: Any, integrity: Mapping[str, Any]) -> dict[str, Any]:
+                   heading: Any, integrity: Mapping[str, Any],
+                   scope: RunScope) -> dict[str, Any]:
     """The top-level fields of a JSON report beside ``sections``: whether the findings could be read, the hash check of
     the run and, only when there are any, the lists cut at a row limit, the policies nobody judged, the assessed ones
-    without an explanation and an assessment that could not be used."""
+    without an explanation, the collectors the run did not select, whether the
+    run was a probe, which judges nothing, and an assessment that could not be used."""
     lists = {"sampled_lists": sampled, "unjudged_policies": unjudged,
-             "policies_without_explanation": _unexplained_policies(heading)[0]}
+             "policies_without_explanation": _unexplained_policies(heading)[0],
+             "unselected_collectors": list(scope.left_out)}
     return {"findings_available": findings_available, "integrity": dict(integrity),
+            **({"access_check_only": True} if scope.probe else {}),
             **({"policy_assessment_unusable": True} if _assessment_unusable(heading) else {}),
             **{key: rows for key, rows in lists.items() if rows}}
 
@@ -563,8 +568,9 @@ def preview_report(
     sampled = _sampled_lists(sampled_rows)
     unjudged = _unjudged_text(bundle["unjudged_policies"])
     states = _collector_states(_mapping(all_sections.get("summary")))
+    scope = run_scope(RunBundle(run_dir))
     notes = _export_notes(bundle, sampled, unjudged)
-    run_facts = _run_facts(bundle, sampled)
+    run_facts = _run_facts(bundle, sampled, scope)
     run_path = Path(run_dir)
     citations, evidence_missing = _preview_section_citations(
         run_path=run_path,
@@ -598,14 +604,15 @@ def preview_report(
     ids = legacy_google_customer_ids(manifest)
     renderers = {
         "json": functools.partial(_render_json, limits=_report_limits(
-            findings_available, sampled_rows, bundle["unjudged_policies"], heading, integrity)),
+            findings_available, sampled_rows, bundle["unjudged_policies"], heading, integrity, scope)),
         "md": functools.partial(_render_markdown, policy_heading=heading, findings_available=findings_available,
                                 profile=profile, sampled=sampled, unjudged=unjudged, states=states,
-                                dispositions=dispositions, integrity_warning=integrity_warning),
-        "csv": functools.partial(_render_csv, notes=notes, dispositions=dispositions),
+                                dispositions=dispositions, integrity_warning=integrity_warning, scope=scope),
+        "csv": functools.partial(_render_csv, notes=[*notes, *([scope.note] if scope.probe else [])], dispositions=dispositions),
         "html": functools.partial(_render_html, policy_heading=heading, findings_available=findings_available,
                                   links=links, profile=profile, sampled=sampled, unjudged=unjudged, states=states,
-                                  dispositions=dispositions, integrity_warning=integrity_warning),
+                                  dispositions=dispositions, integrity_warning=integrity_warning,
+                                  scope=scope),
         "sarif": functools.partial(_render_sarif, notes=notes, run=ids.scrub_legacy_output(run_facts)),
         "oscal": functools.partial(_render_oscal, notes=notes, run=ids.scrub_legacy_output(run_facts),
                                    tenant_scope=export_tenant_scope(manifest)),
