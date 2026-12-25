@@ -31,7 +31,7 @@ from azure_tenant_audit.baselines import (
     _not_applicable_collectors,
     rule_evidence_collectors,
 )
-from azure_tenant_audit.collection_gaps import SECTION_GAP_REASON_TEXT
+from azure_tenant_audit.collection_gaps import SECTION_GAP_REASON_TEXT, is_expected_skip
 from azure_tenant_audit.detection_coverage import describe_signal_counts
 from azure_tenant_audit.evidence_gates import collectors_with_successful_reads
 from azure_tenant_audit.findings import _active_coverage_gaps
@@ -1224,7 +1224,7 @@ def _banners(
     *,
     incomplete_sections: int = 0,
 ) -> list[dict[str, str]]:
-    """``incomplete_sections`` counts the selected collectors with a section read that was refused or cut."""
+    """``incomplete_sections`` counts the selected collectors with a section read that was refused, cut or never made."""
     banners = []
     if revalidation and revalidation.get("valid") is False:
         legacy = bool(revalidation.get("only_legacy_unresolved_refs"))
@@ -1381,7 +1381,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     incomplete_sections = sum(
         1
         for name, gaps in _section_gaps(manifest).items()
-        if name in selected_names and any(gap.get("status") != "skipped" for gap in gaps)
+        if name in selected_names and any(not is_expected_skip(gap) for gap in gaps)
     )
     routes = [path for path in paths if path["kind"] == "route"]
 

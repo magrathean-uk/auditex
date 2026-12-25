@@ -241,6 +241,8 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - A finding whose severity became unknown is shown as not comparable in the explorer's comparison, not as lowered.
 - Changing the run in the explorer drops the 'Back to' button and the filters of the other run, and an empty findings
   page states how many collectors were verified.
+- The explorer says "Partial run" also when a selected collector has reads that Auditex no longer makes. The five eDiscovery
+  listings of the CLI for Microsoft 365 were named on the Access page only, while the collector counted as read in full.
 - The explorer's private print keeps its bars and score marker with default print settings, and switches to the light
   theme without a colour transition.
 
