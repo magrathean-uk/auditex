@@ -2470,6 +2470,7 @@ mailboxsettingsskippedsuspended
 mailboxusagedetail
 mailexfiltration
 mailflow
+mailfolderpermissionnotgranted
 mailnickname
 mailservice
 mailservicenotenabled

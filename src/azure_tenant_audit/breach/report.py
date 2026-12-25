@@ -212,7 +212,9 @@ def _rule_gaps(
     limits: list[str],
 ) -> None:
     """The rule modules' own per-rule gaps and partials. A signal whose every rule could not be judged is a hard gap;
-    one with some rules judged and some not is a soft gap, and each rule's reason is kept in ``limits``."""
+    one with some rules judged and some not is a soft gap, and each rule's reason is kept in ``limits``. Where an open
+    finding of a mapped hygiene rule answers the signal, that rule and the ones mapped beside it are part of the answer: one
+    that could not be judged leaves the signal partial."""
     # A signal with no breach rule of its own is judged by the hygiene rules it maps, so their gaps are its gaps.
     rule_ids = list(signal.get("rule_ids") or signal.get("supporting_rule_ids") or [])
     snap = dict(snapshot)
@@ -230,6 +232,14 @@ def _rule_gaps(
         hard.extend(reason for reason in dict.fromkeys(gapped.values()) if reason not in hard)
     else:
         soft.extend(reason for reason in dict.fromkeys([*gapped.values(), *soft_by_rule.values()]) if reason not in soft)
+    if not hard and signal.get("rule_ids") and (signal.get("parameters") or {}).get("found"):
+        from ..baselines import rule_inputs_gap
+
+        for rule_id in signal.get("supporting_rule_ids") or []:
+            reason = rule_inputs_gap(rule_id, snap)
+            if reason:
+                limits.append(f"{rule_id}:{reason}")
+                soft.extend([reason] if reason not in soft else [])
 
 
 def _gws_events(

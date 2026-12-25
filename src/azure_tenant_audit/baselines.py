@@ -1429,6 +1429,30 @@ def _admin_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     return None if read else "admin_consent_setting_not_read"
 
 
+# The field of an inbox rule each check reads.
+_INBOX_RULE_FIELDS = {
+    "mailbox_forwarding.external_inbox_rule": "forwards_externally",
+    "mailbox_forwarding.hide_from_user": "hide_from_user",
+}
+
+
+def _inbox_rule_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
+    """An inbox rule that may forward or hide mail, for all that was read. An empty section is left out of the snapshot,
+    so the collector ledger says whether the rules were read at all."""
+    if snapshot is None:
+        return "inputs_not_available"
+    field = _INBOX_RULE_FIELDS[rule_id]
+    open_rules = [row for row in _records(snapshot, "inbox_rule_objects")
+                  if row.get("is_enabled") is not False and (row.get(field) or row.get(f"{field}_state") == "unknown")]
+    unread = sum(1 for row in open_rules if type(row.get("is_enabled")) is not bool)
+    if unread:
+        return f"inbox_rule_state_not_read:{unread}"
+    unknown = sum(1 for row in open_rules if not row.get(field))
+    if not unknown:
+        return None
+    return f"{'inbox_rule_folder_not_read' if field == 'hide_from_user' else 'inbox_rule_recipient_not_read'}:{unknown}"
+
+
 def _lifetime_cap_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     if snapshot is None:
         return "inputs_not_available"
@@ -1600,6 +1624,8 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return _guest_invite_inputs_gap(snapshot)
     if rule_id == _ADMIN_CONSENT_RULE:
         return _admin_consent_inputs_gap(snapshot)
+    if rule_id in _INBOX_RULE_FIELDS:
+        return _inbox_rule_inputs_gap(rule_id, snapshot)
     if rule_id == _LIFETIME_CAP_RULE:
         return _lifetime_cap_inputs_gap(snapshot)
     if rule_id == _STANDING_PRIVILEGE_RULE:

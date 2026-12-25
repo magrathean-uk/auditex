@@ -85,12 +85,18 @@ REASON_TEAMS_POWERSHELL_NOT_SUPPORTED = "teams_powershell_not_supported"
 REASON_M365_CLI_NOT_USED = "m365_cli_not_used"
 # A mail-enabled user that has no Exchange Online mailbox.
 REASON_NO_MAILBOX = "no_mailbox"
+# An inbox rule names the folder it moves mail to by an ID, and reading the folder needs a permission that is optional.
+REASON_MAIL_FOLDER_PERMISSION = "mail_folder_permission_not_granted"
 SECTION_GAP_REASON_TEXT = {
     REASON_IPPS_SESSION_NOT_OPENED: IPPS_SKIP_TEXT,
     REASON_DLP_LICENCE_NOT_DETECTED: DLP_LICENCE_SKIP_TEXT,
     REASON_TEAMS_TOKEN_UNAVAILABLE: "not collected: certificate token for the Teams admin API not available",
     REASON_TEAMS_POWERSHELL_NOT_SUPPORTED: "not collected: Teams PowerShell sessions are not supported",
     REASON_M365_CLI_NOT_USED: "not collected: the CLI for Microsoft 365 is no longer used, so this read was not made",
+    REASON_MAIL_FOLDER_PERMISSION: (
+        "the optional permission Mail.ReadBasic.All is not granted, so whether an inbox rule that moves mail to a folder hides it "
+        "is not judged"
+    ),
 }
 
 
@@ -347,8 +353,10 @@ def list_truncations(coverage_rows: Iterable[Any], *, require_reason: bool = Fal
     return sorted(records, key=lambda item: (item["collector"], item["list"], item.get("endpoint", "")))
 
 
-def _section_name(name: str) -> str:
-    """The section a coverage row belongs to: a derived ``<section>Fanout`` row restates its section."""
+def section_name(name: str) -> str:
+    """The section a coverage row belongs to: a derived ``<section>Fanout`` row restates its section, and a read of one
+    object (``mailFolders:<user>``) is part of the section it is named for."""
+    name = name.partition(":")[0]
     return name[: -len("Fanout")] if name.endswith("Fanout") and len(name) > len("Fanout") else name
 
 
@@ -367,7 +375,7 @@ def section_gap_records(coverage_rows: Iterable[Any]) -> list[dict[str, Any]]:
         if row.get(SECTION_SCOPED) is not True or row.get("status") == "ok":
             continue
         collector = str(row.get("collector") or "")
-        section = _section_name(str(row.get("name") or ""))
+        section = section_name(str(row.get("name") or ""))
         if collector and section:
             groups.setdefault((collector, section), []).append(row)
     records: list[dict[str, Any]] = []

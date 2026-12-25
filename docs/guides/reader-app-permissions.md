@@ -256,12 +256,11 @@ These coverage gaps are expected and are not permission problems: `sharepoint_ac
 not have that service (for example `defender` without the Defender alerts service) is also not a permission
 problem.
 
-A `mailbox_forwarding` gap named `mailFolders:<user>` with `insufficient_permissions` appears as soon as one inbox rule
-moves mail to a folder, because Graph names the folder by an ID and reading its name needs the optional
-`Mail.ReadBasic.All` ([below](#optional-collectors-and-federation-settings)). `mailbox_forwarding` and the run are then
-partial, and the inbox rule checks read not assessed. Many tenants have such a rule. `summary.md` does not show the name:
-open `blockers/blockers.json` in the run folder. An `item` that begins with `messageRules` or `mailboxSettings` is not this
-gap but a missing `MailboxSettings.Read`.
+A `mailbox_forwarding.mailFolders` gap (`mail_folder_permission_not_granted`) appears as soon as one inbox rule moves mail
+to a folder, because Graph names the folder by an ID and reading its name needs the optional `Mail.ReadBasic.All`
+([below](#optional-collectors-and-federation-settings)). Many tenants have such a rule. The run stays complete; only the
+checks that ask whether a rule hides mail read not assessed. `insufficient_permissions` on `mailbox_forwarding` without
+this gap means that `MailboxSettings.Read` is missing.
 
 If something is missing:
 
@@ -269,7 +268,7 @@ If something is missing:
 | --- | --- |
 | A certificate message before any collection (key file refused, key unreadable, thumbprint mismatch, certificate not valid, token not acquired) | Step 4: the key file mode, the thumbprint, the expiry, that the certificate was uploaded to this app |
 | `insufficient_permissions` on a Microsoft Graph read | Step 2: the permission, and that admin consent shows **Granted** |
-| `insufficient_permissions` on `mailbox_forwarding`, with an `item` in `blockers/blockers.json` that begins with `messageRules` or `mailboxSettings` | Step 2: `MailboxSettings.Read`, which a reader app set up before December 2026 does not have |
+| `mailbox_forwarding` is partial with `insufficient_permissions` | Step 2: `MailboxSettings.Read`, which a reader app set up before December 2026 does not have |
 | `session_not_connected` or `command_not_authenticated` on `exchange_policy` | Step 2 (Office 365 Exchange Online, and `Directory.Read.All` if a gap names `initialDomain`), step 3, and the module version |
 | `ipps_session_not_opened` | Step 2 (Microsoft Exchange Online Protection), step 3, and module 3.8.0 or later |
 | `command_not_authenticated` on `teams_policy` | Step 3 |
@@ -340,7 +339,7 @@ below. Without it the `ediscovery` collector fails on the missing permission and
 
 | Collector | Adds | API | Type | Admin consent | Why |
 | --- | --- | --- | --- | --- | --- |
-| mailbox_forwarding (inbox-rule move targets) | `Mail.ReadBasic.All` | Microsoft Graph | Application | Yes | The least-privileged grant Microsoft documents for `/users/{id}/mailFolders`. By its nature it allows basic message properties (subject, sender, recipients, dates, never a body or attachment) in every mailbox; Auditex calls only the folder routes and reads folder metadata (folder IDs and names, never a message) to tell whether an inbox rule moves mail to a folder that hides it (Junk Email, Deleted Items, Archive, Conversation History, RSS Feeds). Without it those rules are reported as not assessed, never as clean, and the collector and the run are partial. |
+| mailbox_forwarding (inbox-rule move targets) | `Mail.ReadBasic.All` | Microsoft Graph | Application | Yes | The least-privileged grant Microsoft documents for `/users/{id}/mailFolders`. By its nature it allows basic message properties (subject, sender, recipients, dates, never a body or attachment) in every mailbox; Auditex calls only the folder routes and reads folder metadata (folder IDs and names, never a message) to tell whether an inbox rule moves mail to a folder that hides it (Junk Email, Deleted Items, Archive, Conversation History, RSS Feeds). Without it those rules are reported as not assessed, never as clean, and the run names the gap. |
 | domains_hybrid (federation settings) | `Domain-InternalFederation.Read.All` | Microsoft Graph | Application | Yes | The least-privileged application grant Microsoft documents for the [federation configuration list call](https://learn.microsoft.com/en-us/graph/api/domain-list-federationconfiguration?view=graph-rest-1.0). It gives read-only access to every domain’s federation settings. Auditex retains the scheme, host and path of the URLs, MFA behaviour, the signed-request flag, and each certificate’s thumbprint, validity dates and subject hash. The Golden SAML breach check reads not assessed without the grant. |
 | identity_protection | `IdentityRiskyUser.Read.All` | Microsoft Graph | Application | Yes | Counts risky users (Microsoft Entra ID P2). |
 | defender_cloud_apps | `ConsentRequest.Read.All` | Microsoft Graph | Application | Yes | Reads app consent requests. |

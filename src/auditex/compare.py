@@ -10,13 +10,14 @@ from typing import Any
 
 from azure_tenant_audit.baselines import (
     _SIGNIN_ACTIVITY_RULES,
+    _breach_domain_inputs_gap,
     _findings_unevaluated_rules,
     _licence_limited_collectors,
     rule_inputs_gap,
     rule_judged_on_inputs,
     unmet_rule_collectors,
 )
-from azure_tenant_audit.breach import coverage_checks, is_breach_rule, window_days
+from azure_tenant_audit.breach import coverage_checks, is_breach_rule, mail, window_days
 from azure_tenant_audit.breach._build import AUDIT_SPAN_TOLERANCE, records
 from azure_tenant_audit.breach.conditional_access import _policies, _relevant
 from azure_tenant_audit.bundle_integrity import (
@@ -25,6 +26,7 @@ from azure_tenant_audit.bundle_integrity import (
     normalize_digest,
 )
 from azure_tenant_audit.citations import build_citation_summary, dedupe_citations
+from azure_tenant_audit.collection_gaps import section_name
 from azure_tenant_audit.diffing import (
     MalformedRunEvidence,
     diff_run_directories,
@@ -693,6 +695,12 @@ def _breach_object_gone(rule_id: str, finding: Mapping[str, Any], sections: Mapp
     return False
 
 
+def _event_time(rule_id: str, finding: Mapping[str, Any]) -> datetime | None:
+    """When the event that a breach finding is about happened, as the finding records it."""
+    holders = [(finding.get(part), name) for part, name in _BREACH_EVENT_TIMES.get(rule_id) or ()]
+    return next((_parse_utc(holder[name]) for holder, name in holders if isinstance(holder, Mapping) and holder.get(name)), None)
+
+
 def _breach_window_gap(
     finding: Mapping[str, Any], manifest: Mapping[str, Any], sections: Mapping[str, Any]
 ) -> str | None:
@@ -705,9 +713,7 @@ def _breach_window_gap(
     rule_id = str(finding.get("rule_id") or "")
     if rule_id not in _BREACH_EVENT_TIMES or _breach_object_gone(rule_id, finding, sections):
         return None
-    holders = [(finding.get(part), name) for part, name in _BREACH_EVENT_TIMES[rule_id] or ()]
-    moment = next((_parse_utc(holder[name]) for holder, name in holders if isinstance(holder, Mapping) and holder.get(name)), None)
-    now = _evaluated_at(manifest)
+    moment, now = _event_time(rule_id, finding), _evaluated_at(manifest)
     if moment and now:
         start = now - timedelta(days=window_days(recorded_rule_parameters(manifest)))
         if start + AUDIT_SPAN_TOLERANCE <= moment <= now + AUDIT_SPAN_TOLERANCE:
@@ -732,6 +738,33 @@ def _own_domain_only(finding: Mapping[str, Any], snapshot: Mapping[str, Any] | N
     rows = payload.get("records") if isinstance(payload, Mapping) else None
     own = [row for row in rows if isinstance(row, dict) and str(row.get("domain") or "").casefold() == domain] if isinstance(rows, list) else []
     return ChainMap({section: {**payload, "records": own}}, snapshot) if own else snapshot  # type: ignore[arg-type, dict-item]
+
+
+_INBOX_RULE_CHECKS = frozenset({
+    "mailbox_forwarding.external_inbox_rule", "mailbox_forwarding.hide_from_user",
+    mail.FORWARD_AND_HIDE, mail.OBSCURE_NAME, mail.DELETES_SECURITY_SENDER,
+})
+
+
+def _own_inbox_rule_only(finding: Mapping[str, Any], snapshot: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """The run's sections with only the inbox rule that a finding is about, or with none when the run does not hold it.
+
+    What is unknown about a rule in another mailbox says nothing about this one: neither that the finding is resolved nor
+    that it was there before. Whether the mailbox itself was read is a question of its own (``_MailboxReads``).
+    """
+    if snapshot is None or str(finding.get("rule_id") or "") not in _INBOX_RULE_CHECKS:
+        return snapshot
+    payload, user, _, rest = snapshot.get(mail.SECTION), *str(finding.get("id") or "").partition(":")[2].partition(":")
+    wanted = (user.casefold(), rest.rpartition(":")[0])
+    rows = payload.get("records") if isinstance(payload, Mapping) else None
+    own = [row for row in rows if isinstance(row, dict) and (str(row.get("user_id")).casefold(), str(row.get("rule_id"))) == wanted] if isinstance(rows, list) else []
+    return ChainMap({mail.SECTION: {**(payload if isinstance(payload, Mapping) else {}), "records": own}}, snapshot)  # type: ignore[arg-type, dict-item]
+
+
+def _inbox_rule_breach_gap(rule_id: str, own: Mapping[str, Any]) -> str | None:
+    """Why a breach check could not judge the one inbox rule that ``own`` holds."""
+    now = datetime.now(UTC)  # neither check looks at a time
+    return {**mail.coverage(own, now=now, window_days=1)[0], **mail.security_sender_coverage(own, now=now, window_days=1)[0]}.get(rule_id)
 
 
 # What a rule needs before it can pass, but not before it can raise its finding: a baseline without it could have raised a
@@ -787,8 +820,10 @@ def reassessment_gap(
     if unmet:
         status = coverage[unmet[0]]["status"] if unmet[0] in coverage else "not_run"
         return f"rule_collector_{status}:{unmet[0]}"
-    own = _own_domain_only(finding, snapshot)
+    own = _own_inbox_rule_only(finding, _own_domain_only(finding, snapshot))
     inputs = rule_inputs_gap(rule_id, own)
+    if not inputs and own is not None and own is not snapshot and is_breach_rule(rule_id):
+        inputs = _inbox_rule_breach_gap(rule_id, own)
     if inputs:
         return f"rule_inputs:{inputs}"
     if "identity" in limited and rule_id in _SIGNIN_ACTIVITY_RULES:
@@ -797,11 +832,76 @@ def reassessment_gap(
         google_gap = google_reassessment_gap(rule_id, coverage, snapshot)
         if google_gap:
             return google_gap
-    # What a rule could not evaluate somewhere in the tenant says nothing about a domain that was asked on its own record.
+    # What a rule could not evaluate somewhere in the tenant says nothing about a domain, or an inbox rule, that was asked
+    # on its own record.
     if unevaluated and rule_id in unevaluated and own is snapshot:
         return f"rule_inputs:{unevaluated[rule_id]}"
     if parameters is not None:
         return rule_parameter_gap(rule_id, parameters[0], parameters[1])
+    return None
+
+
+class _MailboxReads:
+    """Whose inbox rules a run read, looked up once for all findings.
+
+    A finding on an inbox rule says nothing about a run that did not read the mailbox, though its collector completed: the
+    user had no mailbox (no licence, say) or no mail address. A user the directory no longer lists is gone, and the rule too.
+    """
+
+    def __init__(self, bundle: RunBundle | None, sections: Mapping[str, Any] | None) -> None:
+        self._bundle, self._sections = bundle, sections
+        self._reads: dict[str, Any] | None = None
+        self._listed: set[str] = set()
+
+    def _load(self) -> dict[str, Any]:
+        rows: Any = None
+        if self._bundle is not None:
+            try:
+                rows = json.loads(read_run_file(self._bundle.run_dir, "coverage.json").decode("utf-8"))
+            except (OSError, ValueError, RecursionError):
+                rows = None
+        users = (self._sections or {}).get("users")
+        listed = users.get("records") if isinstance(users, Mapping) else None
+        self._listed = {str(row.get("id") or "").casefold() for row in listed if isinstance(row, dict)} if isinstance(listed, list) else set()
+        return {str(row.get("name")).partition(":")[2].casefold(): row.get("status") for row in rows
+                if isinstance(row, dict) and str(row.get("name")).startswith("messageRules:")} if isinstance(rows, list) else {}
+
+    def gap(self, finding: Mapping[str, Any]) -> str | None:
+        if str(finding.get("rule_id") or "") not in _INBOX_RULE_CHECKS:
+            return None
+        if self._reads is None:
+            self._reads = self._load()
+        user = str(finding.get("id") or "").partition(":")[2].partition(":")[0].casefold()
+        unread = self._reads.get(user) == "skipped" or (bool(self._reads) and user not in self._reads and user in self._listed)
+        return "rule_inputs:mailbox_not_read" if unread else None
+
+
+def _unread_audit_gap(finding: Mapping[str, Any], manifest: Mapping[str, Any], sections: Mapping[str, Any] | None) -> str | None:
+    """Why a baseline could not have raised a finding on an event from before its end: it read nothing of the audit log. A
+    log that was read for a part of the time stops no finding, and an event from after the baseline is new in any case."""
+    rule_id, ended = str(finding.get("rule_id") or ""), _evaluated_at(manifest)
+    moment = _event_time(rule_id, finding)
+    if sections is None or moment is None or ended is None or moment > ended:
+        return None
+    if _breach_domain_inputs_gap(sections) != "breach_audit_not_assessed":
+        return None
+    reason = _breach_coverage_gaps(manifest, sections).get(rule_id)
+    return f"rule_inputs:{reason}" if reason else None
+
+
+def _section_gap(finding: Mapping[str, Any], manifest: Mapping[str, Any]) -> str | None:
+    """A finding on a read that did not finish is not resolved while the other run names the same section as a gap: a
+    collector that is complete apart from that section raises no finding for it."""
+    collector = str(finding.get("collector") or "")
+    if not str(finding.get("rule_id") or "").startswith("collector.issue."):
+        return None
+    section = section_name(str(finding.get("id") or "").removeprefix(f"{collector}:"))
+    surfaces = manifest.get("coverage_gaps")
+    for surface in surfaces if isinstance(surfaces, list) else []:
+        gaps = surface.get("section_gaps") if isinstance(surface, Mapping) else None
+        for gap in gaps if isinstance(gaps, list) else []:
+            if isinstance(gap, Mapping) and (gap.get("collector"), gap.get("section")) == (collector, section):
+                return f"section_gap:{gap.get('reason')}"
     return None
 
 
@@ -819,6 +919,7 @@ class LaterRun:
         self._parameters = (recorded_rule_parameters(baseline), recorded_rule_parameters(self._manifest))
         self._unevaluated = unevaluated_rules(rows)
         self._breach_checked = False
+        self._mailboxes = _MailboxReads(bundle, self._sections)
         self._overlaps = _evidence_overlaps(baseline, self._manifest)
 
     def gap(self, finding: dict[str, Any]) -> str | None:
@@ -835,7 +936,7 @@ class LaterRun:
         )
         if gap is None and self._sections is not None:
             gap = _breach_window_gap(finding, self._manifest, self._sections)
-        return gap
+        return gap or self._mailboxes.gap(finding) or _section_gap(finding, self._manifest)
 
 
 # Findings whose id a release changed -> the ids they have now. Each is one finding for the whole tenant.
@@ -982,6 +1083,7 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
 
     new: list[dict[str, Any]] = []
     newly_assessed: list[dict[str, Any]] = []
+    baseline_mailboxes = _MailboxReads(left_bundle, left_sections)
     for key in sorted(set(right) - set(left)):
         # R133: a finding the baseline could not have raised (its collector or its rule's inputs were missing there)
         # is newly assessed, not a regression. A baseline that recorded no coverage at all assessed nothing, as a later
@@ -991,7 +1093,11 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
         if rule_only_in(str(right[key].get("rule_id") or ""), right_manifest, left_manifest):
             gap: str | None = "rule_not_in_baseline"
         else:
-            gap = reassessment_gap(right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]))
+            gap = reassessment_gap(
+                right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]),
+            )
+            gap = (gap or baseline_mailboxes.gap(right[key])
+                   or _unread_audit_gap(right[key], left_manifest, left_sections) or _section_gap(right[key], left_manifest))
             if gap in _GAPS_OF_THE_PASS_ONLY:
                 gap = None
         # A finding that names no collector gives no evidence either way about the baseline; it stays new.
@@ -1071,6 +1177,8 @@ def reason_text(code: Any, *, side: str = "later") -> str:
         status = head.removeprefix("rule_collector_")
         verb = "did not run" if status == "not_run" else f"did not complete ({status})"
         cause = f"Collector {detail}, which the rule reads, {verb} in the {run}"
+    elif head == "section_gap":
+        cause = f"The same read did not finish in the {run} either ({detail})"
     elif head == "rule_inputs":
         cause = f"An input the rule needs was not known in the {run}"
     elif head.startswith("rule_parameters_"):

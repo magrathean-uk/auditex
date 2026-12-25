@@ -25,7 +25,7 @@ Each signal has a `status`:
 |---|---|
 | `found` | A breach rule of the signal raised a finding, listed in `finding_ids`. A waived finding does not count. |
 | `clear` | Everything the signal reads was collected completely and nothing is open. When a finding was raised and waived, the row says so: `accepted_finding_count` and the limit `waived_findings:<n>`. |
-| `partial` | The signal was judged on less than was asked: a window longer than the log keeps, a missing or failed audit stream, a read cut at its cap, a collector that finished partially. `reason` says what. This is never "clear". |
+| `partial` | The signal was judged on less than was asked: a window longer than the log keeps, a missing or failed audit stream, a read cut at its cap, a collector that finished partially, or a mapped check of the mail signal that could not be judged. `reason` says what. This is never "clear". |
 | `not_assessed` | The signal could not be judged: the collector did not run, was blocked or failed, the evidence or audit window is absent, or a required audit read was too short. `reason` says what. |
 
 Each status comes from what the run recorded: the coverage ledger, the per-rule gaps and partials of the breach rules,
@@ -38,7 +38,7 @@ Reasons: `collector_not_run`, `collector_blocked:<collector>`, `collector_failed
 counted, not used), `audit_read_partial`, `malformed_value` and `malformed_section` (the saved audit section could
 not be read), `retention_limited:<days>` (the log keeps fewer days than the window, or saved Google bounds reach back
 further than Reports keeps), `audit_span_short:<days>` (the read did not cover the whole window up to the run's as-of
-instant: short, stale or disjoint; the number is the days of the window it did cover), `collection_truncated`, `invalid_window`, `hide_state_unknown`, `modified_time_unavailable`,
+instant: short, stale or disjoint; the number is the days of the window it did cover), `collection_truncated`, `invalid_window`, `hide_state_unknown`, `inbox_rule_state_not_read`, `inbox_rule_recipient_not_read`, `modified_time_unavailable`,
 `own_tenant_unknown`, `client_state_unknown`, `app_role_unresolved` (an unverified third-party app holds an application
 permission that the shipped classification does not know), `credential_start_unusable` (a credential whose start date is
 missing, unreadable or in the future), `events_read_incomplete` and `window_unreadable` (Google Workspace), `oauth_grants_unreadable`,
@@ -49,6 +49,13 @@ stream the signal is decided by failed, or that the token read returned nothing 
 failed, `audit_span` is null, because nothing was read. On Google Workspace `malformed_section` means the saved breach-event read is not exactly what the collector
 writes (a missing, extra or repeated stream, a status that is not one of `ok`, `partial` or `failed`, a truncation flag
 that is not a real boolean); such a read is `not_assessed`, never partial evidence or clear.
+
+The mail signal also stands for checks of the main report, such as forwarding to outside addresses. When one of them could not be
+judged, `limits` names it with its own reason, for example `mailbox_forwarding.hide_from_user:inbox_rule_folder_not_read:1`. The
+last number counts the inbox rules concerned: `inbox_rule_folder_not_read:<n>` (the name of the folder a rule moves mail to was
+not read, which needs the optional `Mail.ReadBasic.All`), `inbox_rule_recipient_not_read:<n>` (whom a rule forwards to cannot
+be judged) and `inbox_rule_state_not_read:<n>` (it is not known whether a rule is on). The Exchange checks have reasons of
+their own, such as `transport_rule_recipients_not_returned`. The [output contract](../reference/output-contract.md) lists them.
 
 | Google Workspace code | Meaning |
 |---|---|

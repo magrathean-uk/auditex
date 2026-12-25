@@ -968,6 +968,24 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   so such a run is partial; before, `--top` had no effect on this collector.
 - Coverage rows of reads that were not sent because of an announced wait are `failed` with the existing error class
   `graph_http_429` and an error that begins with `Not sent:`.
+- The `mailFolders:<user>` coverage rows of `mailbox_forwarding` are `section_scoped`: a mail folder that was not read no longer
+  makes the collector `partial`. The gap is listed as `mailFolders` with the reason `mail_folder_permission_not_granted`, or
+  `read_failed`. The section gap of a read that is made once per object is named without the object.
+- Breach signal `m365.mail_forwarding_rule`: `partial` instead of `clear` when one of the rules it maps
+  (`mailbox_forwarding.external_inbox_rule`, `mailbox_forwarding.hide_from_user`, `exchange.mailbox_forwarding_configured`,
+  `exchange.transport_external_redirect`) could not be judged; `limits` names the rule and its reason.
+- `auditex compare` and `gate-drift`: new reason `section_gap:<reason>` for a finding on a refused or cut read when the other run
+  names the same section as a gap.
+- When `mailbox_forwarding` completed in the other run, `auditex compare` and `gate-drift` judge a finding on an inbox rule
+  (`mailbox_forwarding.external_inbox_rule`, `mailbox_forwarding.hide_from_user`, `breach.inbox_rule_*`) on the record of that
+  rule there; otherwise the reason stays `collector_<status>`. It is `resolved` when the rule is gone or off, and
+  `not_reassessed` when that rule could not be judged, or with `rule_inputs:mailbox_not_read` when the mailbox was skipped or its
+  user is listed without a read. `auditex compare` calls it `new` when the baseline read the mailbox and does not hold the rule,
+  and `newly_assessed` when the baseline could not judge it; `gate-drift` counts both as new.
+- `auditex compare`: a breach finding whose event is older than the baseline is `newly_assessed` when the baseline's audit read
+  has the state `not_assessed`. `gate-drift` counts it as new.
+- `breach.inbox_rule_forward_and_hide` has the reason `inbox_rule_recipient_not_read` for a rule that hides mail and whose
+  recipient cannot be judged.
 - `blockers/blockers.json`, `diagnostics.json` and the collector findings of a Microsoft 365 run: a read that is made once per
   object, was refused with the same class for at least ten objects and succeeded for none is one row and one finding. The
   row's `item` is `<read>:*`, such as `messageRules:*`, its `endpoint` has `{id}` in place of the object, and its new field
@@ -2137,6 +2155,7 @@ A rule reads `not_assessed` with a reason, never `pass`, when an input it judges
 - `guest_invite_setting_not_read` (`external_identity.broad_guest_invite_policy`): `allowInvitesFrom` is missing or not a known value.
 - `admin_consent_setting_not_read` (`consent_policy.admin_consent_workflow_disabled`): `isEnabled` of the admin consent request policy is missing or not a boolean.
 - `app_management_policy_not_read`, `app_password_lifetime_unknown:<reason>` (`consent_policy.app_password_lifetime_not_capped`): the default or a custom app management policy, or the applications a custom one applies to, was not read in full, or it cannot be said whether a cap applies. `<reason>` is `limit_of_181_days`, `password_addition_not_readable` (no lifetime is set, and whether new passwords are blocked could not be read), or the cell of `MS.AAD.5.6v1` that `auditex assess` gives for the same policies, such as `moot_addition_blocked` when no new password can be added at all.
+- `inbox_rule_folder_not_read:<n>` (`mailbox_forwarding.hide_from_user`): `<n>` enabled inbox rules move mail to a folder whose name was not read. `inbox_rule_state_not_read:<n>` (`mailbox_forwarding.external_inbox_rule`, `mailbox_forwarding.hide_from_user`): `<n>` rules forward or hide mail and came back without a readable `isEnabled`; `breach.inbox_rule_forward_and_hide` and `breach.inbox_rule_obscure_name` then have the reason `inbox_rule_state_not_read`. `inbox_rule_recipient_not_read:<n>` (`mailbox_forwarding.external_inbox_rule`): the recipients of `<n>` enabled rules cannot be judged.
 - `secure_score_not_returned` (`secure_score.low_overall`): Microsoft returned no score with a maximum.
 - `role_schedules_not_read_in_full`, `role_assignment_schedules_not_returned`, `role_assignment_schedule_incomplete`, `role_assignment_end_date_not_read`, `role_group_members_not_known` (`identity_governance.standing_privilege_only`): a schedule list was not read in full, the list of active role assignments is empty, or a privileged role has an assignment without a readable end date or a group with no standing member.
 - `remoteDomains_not_read_in_full`, `remote_domains_not_returned`, `remote_domain_auto_forward_not_returned` (`exchange.remote_domain_auto_forward_enabled`), and `transportRules_not_read_in_full`, `transport_rule_recipients_not_returned`, `transport_rule_recipient_without_address`, `transport_rule_state_not_recognised`, `acceptedDomains_not_read_in_full`, `accepted_domain_names_not_returned` (`exchange.transport_external_redirect`): a value the rule judges was not returned. A bundle recorded before `AddToRecipients` was read has `transport_rule_recipients_not_returned`.
@@ -2424,7 +2443,8 @@ coverage gap, never a silent pass:
   `ok`. `collection_gaps.section_gap_records` groups each read's rows with their derived
   `<section>Fanout` row into one record: `collector`, `section`, `status` (`failed` when the
   read itself failed, `skipped` when every row of the section was skipped, else `partial`),
-  `reason` (the truncation reason, the explicit skip reason, or `read_failed`),
+  `reason` (the truncation reason, a reason that the read itself names, such as an explicit skip or
+  `mail_folder_permission_not_granted`, or `read_failed`),
   `rows_collected`, `error_classes` and `fanout_total` where known. The run states them in
   four places without making the collector or the run `partial` (exit status 0):
   `run-manifest.json` and `summary.json` carry `coverage_gaps[].section_gaps`, with

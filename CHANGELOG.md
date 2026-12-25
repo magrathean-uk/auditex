@@ -48,9 +48,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   granted, a run with this preset is partial and exits 1, and `auditex gate` blocks it. To keep the earlier scope, add
   `--exclude directory_relationships,cross_tenant_access,app_credentials,intune_depth,mailbox_forwarding`. The profiles,
   and runs without the preset, do not change.
-- With all three granted, a run with the `full` preset is still partial when an inbox rule moves mail to a folder and the
-  optional `Mail.ReadBasic.All` is not granted, or when the tenant has more than 100 security groups or applications. In a
-  large tenant it also takes longer; the product manual gives figures.
+- With all three granted, a run with the `full` preset is still partial when the tenant has more than 100 security groups or
+  applications. In a large tenant it also takes longer; the product manual gives figures.
 - `auditex gate` and `gate-drift` block a run in which a collector read nothing at all, for example when no Teams token
   was available. `--allow-partial` still accepts such a run.
 - `gate-drift` blocks when the current run is not newer than the baseline.
@@ -228,6 +227,19 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Without `MailboxSettings.Read`, `mailbox_forwarding` raised two high findings and two blockers for every mailbox. A read
   that is refused for at least ten mailboxes, with none read, is now one of each, with the number of mailboxes. Every
   mailbox is still asked, because an app can be limited to some of them, and keeps its own coverage row.
+- An inbox rule that moves mail to a folder left every mailbox check not assessed, and the run partial, when the optional
+  `Mail.ReadBasic.All` was not granted. The run is complete now and names the gap. Only the checks that ask whether a rule
+  hides mail stay not assessed; forwarding to outside addresses is judged.
+- An inbox rule that forwards or hides mail, and whose on or off state could not be read, leaves its checks not assessed, those
+  of the breach sweep included. They passed.
+- The breach signal on forwarding and hiding inbox rules reads partial, not clear, when one of the checks it stands for could
+  not be judged, for example because the recipients of a transport rule were not read.
+- `auditex compare` and `gate-drift` no longer call a refused or cut read resolved while the later run has the same gap. A
+  finding on an inbox rule is compared on that rule alone: a folder, a switch or a sender condition that was not read in
+  another mailbox no longer keeps it from being resolved or, in `auditex compare`, from being new. When the mailbox itself was
+  not read, for example because its user has no licence any more, the finding is not called resolved.
+- `auditex compare` lists a breach finding on an event from before the baseline as newly assessed, not new, when the baseline
+  could not read the audit log at all.
 - A user without an Exchange Online mailbox no longer raises a finding when the sweep is partial for another reason.
 - SharePoint and OneDrive findings and baselines use the settings the `sharepoint_admin` collector reads: OneDrive's
   own sharing level, the default link type, and how long Anyone links last and what they allow.

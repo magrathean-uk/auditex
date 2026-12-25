@@ -460,8 +460,8 @@ def test_a_malformed_top_level_folder_answer_leaves_the_move_rule_unknown() -> N
         assert rule["hide_from_user"] is None, body
         assert rule["hide_from_user_state"] == "unknown", body
         folders = [row for row in result.coverage if row["name"] == "mailFolders:u1"]
-        assert folders and folders[0]["status"] == "failed", body
-        assert result.status == "partial", body
+        assert folders and folders[0]["status"] == "failed" and folders[0]["section_scoped"] is True, body
+        assert result.status == "ok", body
 
 
 def test_an_empty_top_level_folder_list_still_resolves_the_move_rule() -> None:

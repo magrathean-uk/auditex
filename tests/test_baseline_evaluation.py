@@ -392,7 +392,7 @@ def test_an_open_finding_without_a_rule_id_is_visible_next_to_a_passing_control(
     rule = "mailbox_forwarding.external_inbox_rule"
     findings = [{"id": "mailbox_forwarding:smtp", "status": "open", "severity": "high", "collector": "mailbox_forwarding"}]
 
-    alignment = _alignment(rule, findings=findings, ledger=_ledger("mailbox_forwarding"))
+    alignment = _alignment(rule, findings=findings, ledger=_ledger("mailbox_forwarding"), snapshot={})
 
     assert _control_status(alignment) == "pass"
     assert alignment["unmapped_findings"]["open_count"] == 1

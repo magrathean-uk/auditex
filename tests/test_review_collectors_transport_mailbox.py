@@ -93,9 +93,11 @@ def test_unresolved_folder_ids_leave_the_hide_state_unknown_and_record_a_gap() -
     row = _by_id(result)["r-rss"]
     assert row["hide_from_user"] is None
     assert row["hide_from_user_state"] == "unknown"
-    assert result.status == "partial"
+    # The gap belongs to the folders: the checks that need them name it, and the others are judged.
+    assert result.status == "ok"
     gap = [r for r in result.coverage if r["name"] == "mailFolders:u1"]
     assert gap and gap[0]["status"] == "failed" and gap[0]["error_class"] == "insufficient_permissions"
+    assert gap[0]["section_scoped"] is True and gap[0]["reason"] == "mail_folder_permission_not_granted"
 
 
 def test_users_without_move_rules_need_no_folder_read() -> None:
