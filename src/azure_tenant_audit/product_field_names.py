@@ -258,6 +258,8 @@ appconsent
 appcredentials
 appdisplayname
 appid
+appledevice
+appledevicetypeunknown
 applicability
 applicabilitynotes
 application
@@ -1420,6 +1422,7 @@ endofsupport
 endofsupportat
 endofsupportdate
 endofsupporthomepro
+endofsupportiphone
 endpoint
 endpointdevices
 endpointdlpadaptivescopesexception
@@ -2217,7 +2220,9 @@ investigationsuspended
 invocations
 ioscompliancepolicy
 iosmanagedappprotections
+ipad
 ipallowlist
+iphone
 ippssessionnotopened
 isadmin
 isadvancedrule

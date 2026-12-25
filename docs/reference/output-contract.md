@@ -932,6 +932,9 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 - `os_lifecycle_unknown_reasons` in `device_posture_summary`: macOS 14 devices now count under `release_not_in_table` (they were
   past end of life), and so do iOS and iPadOS 15 and 16 devices (they were supported).
+- An iPhone on iOS 17 now raises `intune.device_os_end_of_life` (medium). It read as supported, because iPads still get updates. New
+  optional field `apple_device` (`iphone`, `ipad` or null) on the normalized device, from `operatingSystem` and `model`, and new
+  reason `apple_device_type_unknown` in `os_lifecycle_unknown_reasons`.
 - `os_lifecycle_table_verified_on` is `2026-12-25`. The end dates of Android 7, 8, 9, 10 and 13 changed; the state did not.
 - `intune.device_os_end_of_life`: medium instead of high for Windows build 14393, whose `extended_support_until` is `2029-10-09`.
 - `framework_mappings.mitre_attack`: `T1685` replaces `T1562` (`intune.defender_av_off`, `intune.defender_realtime_protection_off`,
@@ -2732,7 +2735,7 @@ Cyber Essentials rows for these requirements are `partial`, so none reads `pass`
 **`normalized/devices.json`** records gain `is_encrypted`, `jail_broken` (`true`/`false`; Intune's
 `Unknown` is left out), `owner_type` (`company`, `personal`, `unknown`; read from the v1.0 field
 `managedDeviceOwnerType`, with the beta `ownerType` as a fallback), `enrolled_at`, `enrollment_type` and
-`os_family` (`windows`, `macos`, `ios`, `android`). A field the payload does not carry is absent.
+`os_family` (`windows`, `macos`, `ios`, `android`), `apple_device` (`iphone`, `ipad`). A field the payload does not carry is absent.
 
 **`normalized/device_posture.json`** holds one `device_posture_summary` record (`device_posture_summary:tenant`):
 `read_state` (`collected`, `truncated`, `blocked`), `device_count`, `platform_counts`, and for each check how many
@@ -2806,8 +2809,9 @@ and between the general date and `ltsc_end_of_support` on a build an LTSC editio
 does not show the edition, so the state is unknown (`os_edition_dependent_for_<n>_devices`). A release without an end date
 (current macOS, iOS, iPadOS and Android versions) is supported only while the table is fresh: more than 180 days after
 `verified_on` it is unknown (`lifecycle_table_out_of_date`) until a newer Auditex brings a newer table. Windows Server shares some builds and is not a
-Windows client here (`platform_not_covered`). iOS and iPadOS 17 are not called end of life: Apple still issued an iPadOS 17 security update
-on 2026-12-21. macOS 14 and iOS and iPadOS 15 and 16 are left out of the table on purpose, so they are unknown (`release_not_in_table`): Apple
+Windows client here (`platform_not_covered`). Apple still patches iOS and iPadOS 17 for iPads only (last on 2026-12-21): an iPad is supported,
+an iPhone is past end of life after `end_of_support_iphone` (2025-05-13), and a device whose `operatingSystem` and `model` show neither is unknown
+(`apple_device_type_unknown`). macOS 14 and iOS and iPadOS 15 and 16 are left out of the table on purpose, so they are unknown (`release_not_in_table`): Apple
 skipped macOS 14 in five rounds of security updates and then patched it on 2026-12-21, and last patched iOS 15 and 16 on 2026-05-11. Tests check the schema, that no release past its last day is labelled supported, and that every release cites a source.
 
 **Detection coverage.** The `defender_alert_api` signal (title "Defender alert source present") is `on` only when an

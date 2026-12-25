@@ -144,6 +144,7 @@ def device_fields(item: Mapping[str, Any]) -> dict[str, Any]:
         "enrolled_at": item.get("enrolledDateTime"),
         "enrollment_type": item.get("deviceEnrollmentType"),
         "os_family": os_lifecycle.os_family(item.get("operatingSystem")),
+        "apple_device": os_lifecycle.apple_device(item.get("operatingSystem"), item.get("model")),
     }
 
 
@@ -195,7 +196,7 @@ def sync_state(device: Mapping[str, Any], days: int, now: datetime) -> str:
 
 
 def lifecycle(device: Mapping[str, Any], today: date) -> os_lifecycle.Lifecycle:
-    return os_lifecycle.classify(device.get("platform"), device.get("os_version"), today)
+    return os_lifecycle.classify(device.get("platform"), device.get("os_version"), today, apple_device=device.get("apple_device"))
 
 
 def today_utc() -> date:

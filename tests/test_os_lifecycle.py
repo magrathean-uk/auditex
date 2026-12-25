@@ -91,7 +91,7 @@ def test_releases_are_keyed_uniquely_on_the_build_or_the_major_version() -> None
 
 def test_dates_are_iso_and_ordered() -> None:
     for _family, row in _releases():
-        for name in ("end_of_support", "end_of_support_home_pro", "ltsc_end_of_support", "extended_support_until"):
+        for name in ("end_of_support", "end_of_support_home_pro", "ltsc_end_of_support", "extended_support_until", "end_of_support_iphone"):
             assert row.get(name) is None or _ISO.fullmatch(row[name]), (row["id"], name)
         end, earliest, ltsc, extended = (
             _date(row.get(name)) for name in ("end_of_support", "end_of_support_home_pro", "ltsc_end_of_support", "extended_support_until")
@@ -225,9 +225,16 @@ def test_apple_and_android_releases_are_matched_on_the_major_version() -> None:
         assert (skipped.state, skipped.reason) == (STATE_UNKNOWN, REASON_NOT_IN_TABLE), (system, version)
     # Releases older than the oldest listed major ended no later than the floor entry's date.
     assert classify("macOS", "10.15.7", _TODAY).state == STATE_PAST_END_OF_LIFE
-    # Apple still patched iPadOS 17 (17.7.12) on 2026-12-21, so it is not called end of life.
-    for system, version in (("iOS", "17.7.7"), ("iPadOS", "17.7.12")):
-        assert classify(system, version, _TODAY).state == STATE_SUPPORTED, (system, version)
+    # Apple still patched iPadOS 17 (17.7.12) on 2026-12-21, but no iPhone since iOS 17.7.7. Intune reports an iPad as either.
+    for system, device in (("iPadOS", None), ("iPadOS", "ipad"), ("iOS", "ipad")):
+        assert classify(system, "17.7.12", _TODAY, apple_device=device).state == STATE_SUPPORTED, (system, device)
+    iphone = classify("iOS", "17.7.7", _TODAY, apple_device="iphone")
+    assert (iphone.state, iphone.end_of_support, iphone.confidence) == (STATE_PAST_END_OF_LIFE, "2025-05-13", "derived")
+    assert classify("iOS", "17.7.7", date(2025, 5, 13), apple_device="iphone").state == STATE_SUPPORTED
+    neither = classify("iOS", "17.7.7", _TODAY)
+    assert (neither.state, neither.reason) == (STATE_UNKNOWN, "apple_device_type_unknown")
+    # The other releases are patched for both.
+    assert classify("iOS", "18.7.13", _TODAY).state == STATE_SUPPORTED
     ios_17 = classify("iPadOS", "17.1", _TODAY)
     assert ios_17.release_id == "ios-17" and ios_17.end_of_support is None and "17.7.12" in str(ios_17.note)
     assert classify("iOS", "14.8.1", _TODAY).state == STATE_PAST_END_OF_LIFE

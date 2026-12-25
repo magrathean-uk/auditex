@@ -49,6 +49,10 @@ REASON_VERSION_UNPARSABLE = "os_version_unparsable"
 REASON_PLATFORM_NOT_COVERED = "platform_not_covered"
 REASON_NOT_IN_TABLE = "release_not_in_table"
 REASON_TABLE_OUT_OF_DATE = "lifecycle_table_out_of_date"
+REASON_APPLE_DEVICE_UNKNOWN = "apple_device_type_unknown"
+
+APPLE_IPHONE = "iphone"
+APPLE_IPAD = "ipad"
 
 # Apple and Google publish no end dates, so "still patched" holds only for a while after the table was checked. Each of
 # them ends support for a major release about once a year.
@@ -134,6 +138,18 @@ def os_family(operating_system: Any) -> str | None:
     return None
 
 
+def apple_device(operating_system: Any, model: Any) -> str | None:
+    """``iphone`` or ``ipad`` when Intune says which; it can report an iPad as iOS, and then only the model tells."""
+    if os_family(operating_system) != FAMILY_IOS:
+        return None
+    for value in (operating_system, model):
+        text = str(value or "").strip().lower()
+        for name in (APPLE_IPAD, APPLE_IPHONE):
+            if text.startswith(name):
+                return name
+    return None
+
+
 def _iso_date(value: Any) -> date | None:
     if not value:
         return None
@@ -196,15 +212,24 @@ def lookup(operating_system: Any, os_version: Any, table: dict[str, Any] | None 
     return family, None, REASON_NOT_IN_TABLE
 
 
-def classify(operating_system: Any, os_version: Any, today: date, table: dict[str, Any] | None = None) -> Lifecycle:
-    """Lifecycle state of one device on ``today``."""
+def classify(
+    operating_system: Any, os_version: Any, today: date, table: dict[str, Any] | None = None, *, apple_device: str | None = None
+) -> Lifecycle:
+    """Lifecycle state of one device on ``today``. ``apple_device`` decides a release that Apple patches for iPads only."""
     family, release, reason = lookup(operating_system, os_version, table)
     if release is None:
         return Lifecycle(state=STATE_UNKNOWN, family=family, reason=reason)
     end = _iso_date(release.get("end_of_support"))
     earliest = _iso_date(release.get("end_of_support_home_pro"))
     ltsc = _iso_date(release.get("ltsc_end_of_support"))
-    if (end is None and release.get("end_of_support")) or (ltsc is None and release.get("ltsc_end_of_support")):
+    iphone_end = release.get("end_of_support_iphone")
+    device = APPLE_IPAD if str(operating_system or "").strip().lower().startswith(APPLE_IPAD) else apple_device
+    if iphone_end and device == APPLE_IPHONE:
+        release = {**release, "end_of_support": iphone_end}
+        end = _iso_date(iphone_end)
+    if iphone_end and device not in {APPLE_IPHONE, APPLE_IPAD}:
+        state, reason = STATE_UNKNOWN, REASON_APPLE_DEVICE_UNKNOWN
+    elif (end is None and release.get("end_of_support")) or (ltsc is None and release.get("ltsc_end_of_support")):
         # A date that does not parse is not a date; never read it as "still supported".
         state, reason = STATE_UNKNOWN, REASON_NOT_IN_TABLE
     elif end is None and table_out_of_date(today, table):

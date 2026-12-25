@@ -624,6 +624,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   neither supported nor ended.
 - iOS and iPadOS 15 and 16 are no longer called supported. Apple last patched them in May 2026 and has patched iOS 18 four times
   since, so they read unknown too.
+- An iPhone on iOS 17 is past end of life and gets a medium finding. It counted as supported, because Apple still patches the
+  release for three iPad models. An iPad stays supported, and a device whose model Intune does not report reads unknown.
 - Every other release in the end-of-life table was checked again on 25 December 2026. Five Android end dates changed; the
   releases were past end of life before.
 - Windows 10 build 14393 stays past end of life, but the finding is medium instead of high and names the paid updates that
