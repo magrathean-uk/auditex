@@ -1247,9 +1247,11 @@ def _banners(
     revalidation: dict[str, Any] | None = None,
     *,
     incomplete_sections: int = 0,
+    retired_unread: Sequence[str] = (),
     probe: bool = False,
 ) -> list[dict[str, str]]:
-    """``incomplete_sections`` counts the selected collectors with a section read that was refused, cut or never made. A
+    """``incomplete_sections`` counts the selected collectors with a section read that was refused, cut or never made;
+    ``retired_unread`` names the retired ones an older run did not read, which no count includes. A
     ``probe`` is no run that was limited or cut short, so it has one banner that says what it is."""
     banners = []
     if revalidation and revalidation.get("valid") is False:
@@ -1316,7 +1318,7 @@ def _banners(
                 "text": f"{coverage['selected']} of {coverage['all']} collectors were selected. Sections with no data say so rather than showing a pass.",
             }
         )
-    if coverage["not_verified"] or incomplete_sections:
+    if coverage["not_verified"] or incomplete_sections or retired_unread:
         text = "Areas Auditex could not check are shown as Not verified. They are never counted as passed or failed."
         sections = f"{_plural(incomplete_sections, 'collector')} did not read every section in full; the Access page names each one."
         banners.append(
@@ -1326,9 +1328,11 @@ def _banners(
                     f"Partial run · {coverage['not_verified']} of {coverage['selected']} selected collectors not verified"
                     if coverage["not_verified"]
                     else f"Partial run · {incomplete_sections} of {coverage['selected']} selected collectors not read in full"
+                    if incomplete_sections
+                    else f"Partial run · retired collector {', '.join(retired_unread)} not verified"
                 ),
                 "text": " ".join(
-                    part for part, present in ((text, coverage["not_verified"]), (sections, incomplete_sections)) if present
+                    part for part, present in ((text, coverage["not_verified"] or retired_unread), (sections, incomplete_sections)) if present
                 ),
             }
         )
@@ -1517,6 +1521,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         "nv_areas": nv_areas,
         "banners": _banners(
             synthetic, provenance, mode, coverage, preset, integrity, revalidation, incomplete_sections=incomplete_sections,
+            retired_unread=[row["collector"] for row in collectors if row["collector"] in RETIRED_COLLECTORS and row["status"] == "not_verified"],
             probe=bool(manifest.get("probe_mode")),
         ),
         "public_footprint": report_pack.get("public_footprint"),

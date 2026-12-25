@@ -386,3 +386,20 @@ def test_a_damaged_preflight_plan_stops_no_report(tmp_path: Path, monkeypatch: p
     # The refused collector is still known from the coverage gaps of the manifest.
     assert "conditional_access" not in next(row for row in text.splitlines() if row.startswith("- Not selected"))
     assert build_explorer_data(run_dir)["coverage"]["selected"] == enterprise_handoff(run_dir)["quality"]["selected_collector_count"] == 2
+
+
+@pytest.mark.parametrize("read", [True, False])
+def test_an_unread_retired_collector_still_makes_an_older_run_partial(narrow: Path, tmp_path: Path, read: bool) -> None:
+    """It is no part of the counts, but a gap it left is still a gap."""
+    from auditex.explorer import build_explorer_data
+
+    names = ["domains_hybrid", "exchange"]
+    run_dir = _with_manifest(narrow, tmp_path / "run", selected_collectors=names, collectors=names)
+    ledger = load(run_dir, "normalized/coverage_ledger.json")
+    ledger["records"] = [row for row in ledger["records"] if row["collector"] != "exchange"] + [
+        {"collector": "exchange", "coverage_status": "complete" if read else "blocked_permission", "item_count": 1}]
+    (run_dir / "normalized" / "coverage_ledger.json").write_text(json.dumps(ledger), encoding="utf-8")
+    data = build_explorer_data(run_dir)
+    assert {row["collector"]: row["status"] for row in data["collectors"]}["exchange"] == ("verified" if read else "not_verified")
+    assert [banner["title"] for banner in data["banners"] if banner["title"].startswith("Partial run")] == (
+        [] if read else ["Partial run \u00b7 retired collector exchange not verified"])

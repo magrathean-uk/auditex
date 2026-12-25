@@ -193,8 +193,10 @@ def test_run_payload_maps_views(halcyon_runs: tuple[Path, Path]) -> None:
     assert run["detection"]["signals"] and all(signal["detail"] for signal in run["detection"]["signals"])
     assert {row["status"] for row in run["detection"]["signals"]} <= {"on", "off", "unknown"}
     assert run["baselines"]["frameworks"] and run["baselines"]["secure"]["rows"]
-    # The demo replays a subset of the collectors; the rest are listed as not selected.
-    assert run["coverage"]["verified"] == run["coverage"]["selected"] < run["coverage"]["all"] == len(run["collectors"])
+    # The demo replays a subset of the collectors; the rest are listed as not selected. Its retired one keeps a row and is not counted.
+    counted = [row for row in run["collectors"] if row["collector"] != "exchange"]
+    assert len(counted) == len(run["collectors"]) - 1
+    assert run["coverage"]["verified"] == run["coverage"]["selected"] < run["coverage"]["all"] == len(counted)
     # An offline replay used no token and observed no call: its answers are declarations, never passes.
     assert {assertion["pill"] for assertion in run["assertions"]} == {"Declared", "Not recorded"}
     assert not any(assertion["status"] in {"pass", "fail"} for assertion in run["assertions"])
