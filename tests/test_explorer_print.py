@@ -86,7 +86,8 @@ def test_cover_is_a_private_run_print_with_handling_scope_and_limits_and_no_blan
 
 
 def test_button_is_labelled_as_a_private_print_not_a_handoff() -> None:
-    assert ">Print this run (private)<" in HTML.read_text(encoding="utf-8")
+    assert ">Print (private)<" in HTML.read_text(encoding="utf-8")
+    assert "Prints the whole selected run for you, unmasked and not for sharing." in SCRIPT.read_text(encoding="utf-8")
     assert "Handoff PDF" not in SCRIPT.read_text(encoding="utf-8")
 
 
