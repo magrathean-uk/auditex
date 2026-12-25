@@ -200,7 +200,7 @@ def test_completed_auditex_baselines_compared_without_mutating_bundle(tmp_path: 
     assert result["summary"]["agreement_pair_count"] == 1
     assert result["summary"]["disagreement_pair_count"] == 0
     assert result["assessments"][1]["source_version"] is None
-    assert result["assessments"][1]["schema_contract_version"] == "2026-12-05"
+    assert result["assessments"][1]["schema_contract_version"] == "2026-12-25"
     identity_ref = result["assessments"][1]["provenance"]["identity_ref"]
     assert identity_ref["json_pointer"] == "/tenant_id"
     assert identity_ref["input_sha256"] == sha256((run_dir / "run-manifest.json").read_bytes()).hexdigest()
@@ -209,6 +209,22 @@ def test_completed_auditex_baselines_compared_without_mutating_bundle(tmp_path: 
     assert accepted["checks"][0]["reported_status"] == "accepted_risk"
     assert accepted["checks"][0]["evidence_refs"][0]["json_pointer"] == "/baseline_alignment/frameworks/cisa_scuba/controls/1"
     assert {str(path.relative_to(run_dir)): path.read_bytes() for path in run_dir.rglob("*") if path.is_file()} == before
+
+
+def test_a_bundle_of_the_previous_contract_is_still_reviewed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its manifest and its recorded validation carry the version it was finalized under, and nothing relabels them."""
+    from azure_tenant_audit import contracts, finalize
+
+    with monkeypatch.context() as patch:
+        patch.setattr(contracts, "CONTRACT_VERSION", "2026-12-05")
+        patch.setattr(finalize, "CONTRACT_VERSION", "2026-12-05")
+        run_dir = _auditex_bundle(tmp_path / "bundle")
+    assessment = _assessment(tmp_path, "scubagear", [_check("SC.1")])
+
+    result = compare_external_assessments([assessment], run_dir=run_dir)
+
+    assert contracts.CONTRACT_VERSION > "2026-12-05"
+    assert result["assessments"][1]["schema_contract_version"] == "2026-12-05"
 
 
 def test_rejects_invalid_or_cross_tenant_auditex_bundle(tmp_path: Path) -> None:
