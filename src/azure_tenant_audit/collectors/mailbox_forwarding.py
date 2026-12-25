@@ -18,7 +18,12 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..collection_gaps import REASON_NO_MAILBOX, sampling
+from ..collection_gaps import (
+    REASON_MAIL_FOLDER_PERMISSION,
+    REASON_NO_MAILBOX,
+    SECTION_SCOPED,
+    sampling,
+)
 from ..data_minimisation import (
     SECURITY_SENDER_SUPPRESSED,
     graph_security_sender_suppressed,
@@ -126,6 +131,7 @@ class MailboxForwardingCollector(Collector):
                     coverage.append(folders_status)
                     if folders_status.get("error_class") in _FOLDER_REFUSAL_CLASSES:
                         folder_refusal = folders_status
+                        folders_status["reason"] = REASON_MAIL_FOLDER_PERMISSION
             for rule in user_rules:
                 classified = _classify_message_rule(
                     rule, user, accepted_domains, hide_folder_ids,
@@ -170,7 +176,8 @@ class MailboxForwardingCollector(Collector):
                 section.update({"collection_truncated": True, "truncation_reason": coverage[0]["truncation_reason"]})
 
         # A user without a mailbox is a skipped row, not a failed read, so it does not make the collection partial.
-        partial = any(row.get("status") not in {"ok", "skipped"} for row in coverage)
+        # Neither does a mail folder that was not read (``section_scoped``).
+        partial = any(row.get("status") not in {"ok", "skipped"} and not row.get(SECTION_SCOPED) for row in coverage)
         return CollectorResult(
             name=self.name,
             status="partial" if partial else "ok",
@@ -472,6 +479,8 @@ class MailboxForwardingCollector(Collector):
             "collector": self.name,
             "type": "graph",
             "name": f"mailFolders:{user_id}",
+            # Only the checks that ask whether a rule hides mail need the folder; they name the gap themselves.
+            SECTION_SCOPED: True,
             "endpoint": path,
             "status": "ok" if ids is not None else "failed",
             "item_count": len(ids or ()),

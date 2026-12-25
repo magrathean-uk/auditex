@@ -273,7 +273,7 @@ optional `Mail.ReadBasic.All` permission. It is never part of the default reader
 Blast radius: by the permission's nature the app could read basic message properties (subject, sender, recipients,
 dates) of every mailbox, never a body, preview or attachment; Auditex calls only these folder routes. Without the
 permission the folder lookup is refused, the rule's hide-from-user state is recorded as unknown (never false) and the
-collector is partial with one `mailFolders` gap row. RSS Feeds has no well-known name, so it is matched by its English
+run names one `mailFolders` gap; the collector stays complete. RSS Feeds has no well-known name, so it is matched by its English
 display name only; in a mailbox in another language a move to RSS Feeds is not recognised.
 
 ## Domain Federation Reads (optional permission)
