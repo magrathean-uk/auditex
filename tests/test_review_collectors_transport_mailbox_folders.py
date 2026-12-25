@@ -62,4 +62,6 @@ def test_a_refused_folder_lookup_leaves_the_users_other_reads_alone(monkeypatch,
     assert gaps[0]["unresolved_user_count"] == 3
     rules = result.payload["messageRules"]["value"]
     assert {row["hide_from_user_state"] for row in rules} == {"unknown"}
-    assert result.status == "partial"
+    # The gap belongs to the folders: the checks that need them name it, and the others are judged.
+    assert gaps[0]["section_scoped"] is True and gaps[0]["reason"] == "mail_folder_permission_not_granted"
+    assert result.status == "ok"
