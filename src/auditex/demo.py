@@ -663,7 +663,7 @@ def run_demo(options: DemoOptions) -> int:
     console.line(console.style("Run it on your own tenant:", "1"))
     console.wrapped("Examples only: replace each <placeholder> with your own value.", code="2")
     console.wrapped("auditex setup-guide m365 --collector-preset full --format md", hang=6)
-    console.wrapped("auditex probe live --tenant-name CONTOSO --tenant-id <tenant> --client-id <app-id> "
+    console.wrapped("auditex probe live --tenant-name CONTOSO --tenant-id <tenant> --collector-preset full --client-id <app-id> "
                     "--certificate-path <private-key-file> --certificate-thumbprint <sha1-thumbprint>", hang=6)
     console.wrapped("(the reader app's grant: docs/guides/reader-app-permissions.md)")
     return 0 if remediated and handed_over else 1

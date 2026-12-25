@@ -35,7 +35,7 @@ reader app with a certificate. The tenant administrator grants it once from
    ```sh
    auditex probe live --tenant-name <label> --tenant-id <tenant> \
      --client-id <app-id> --certificate-path <private-key-file> \
-     --certificate-thumbprint <sha1-thumbprint>
+     --certificate-thumbprint <sha1-thumbprint> --collector-preset full
    ```
 
 3. Run collection only after the probe and report blocked collectors as
@@ -50,8 +50,8 @@ reader app with a certificate. The tenant administrator grants it once from
 
    The guided form asks for the same values: `auditex guided-run` (one flow,
    also `auditex guided-run --flow app-audit`). It reads the selection of the
-   `global-reader` profile, not the five more collectors of the `full` preset;
-   name those with `--collectors` to read all that the plan above grants.
+   `global-reader` profile; add `--collector-preset full` to read all that the
+   plan above grants.
 4. Record the reader app's client ID and its Global Reader role in the run
    evidence.
 5. Review `summary.json`, `run-manifest.json`, `data-handling.json`,

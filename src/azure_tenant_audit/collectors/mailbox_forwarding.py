@@ -197,7 +197,8 @@ class MailboxForwardingCollector(Collector):
         limit: int | None,
         page_size: int | None,
     ) -> list[dict[str, Any]]:
-        """The users to sweep. ``limit`` counts those that can have a mailbox, because each of them costs two reads."""
+        """The users to sweep. ``limit`` counts those that can have a mailbox, because each of them costs two reads. An access
+        check looks at one page of users and no more: with few mailboxes in the tenant it would page through all of them."""
         start = time.perf_counter()
         users: list[dict[str, Any]] = []
         mailboxes = 0
@@ -208,7 +209,8 @@ class MailboxForwardingCollector(Collector):
         try:
             if client is None or not hasattr(client, "get_all"):
                 raise GraphError("graph client unavailable", request="/users")
-            params = {"$select": _USER_SELECT, "$top": str(min(page_size or USER_PAGE_SIZE, USER_PAGE_SIZE))}
+            sample = USER_PAGE_SIZE if sampling() else None
+            params = {"$select": _USER_SELECT, "$top": str(sample or min(page_size or USER_PAGE_SIZE, USER_PAGE_SIZE))}
             if limit is not None and hasattr(client, "iter_items"):
                 raw = client.iter_items("/users", params=params)
             else:
@@ -216,6 +218,9 @@ class MailboxForwardingCollector(Collector):
             for user in raw:
                 if not isinstance(user, dict) or not user.get("id"):
                     raise TypeError("a row without a user id")
+                if sample is not None and len(users) == sample:
+                    cut = True
+                    break
                 if _can_have_mailbox(user):
                     if mailboxes == limit:
                         cut = True

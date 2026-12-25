@@ -33,7 +33,7 @@ auditex run --offline \
 
 auditex setup-guide m365 --auditor-profile global-reader --collector-preset full --format json
 auditex setup-guide google --collector-preset everything --format json
-auditex probe live --tenant-name demo --tenant-id <tenant> --mode app \
+auditex probe live --tenant-name demo --tenant-id <tenant> --mode app --collector-preset full \
   --client-id <app-id> --certificate-path <key file> --certificate-thumbprint <sha1>
 auditex google probe --auth domain-delegation --service-account-key <key file> \
   --subject <admin> --domain <domain> --collector-preset everything --top 1 --page-size 1

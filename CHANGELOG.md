@@ -735,6 +735,14 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Set-up and guides
 
+- `auditex guided-run` and `auditex probe live` take `--collector-preset`. The guided run can read what the permission plan of
+  a preset grants, and the probe tries every collector of the preset instead of its fixed list, so that a missing permission
+  shows before the run. The guides probe with `--collector-preset full` now; the probe they printed left out most of the
+  permissions of that plan. `--surface` and `--collector-preset` cannot be combined.
+  The MCP tools `auditex_run_certificate_audit` and `auditex_probe_live` have the argument `collector_preset`.
+- A probe, and the check before a run (`--probe-first`), stay small in a large tenant. The mailbox check paged through every user
+  when few of them had a mailbox, and the breach audit read took up to 5,000 events for each activity, five to a page. The first
+  looks at one page of users now, the second at `--top` events for each activity. A run reads as much as before.
 - `auditex setup` and `make bootstrap` build an incomplete or broken `.venv` again instead of failing on it each time,
   and `auditex doctor` no longer calls such an environment ready.
 - `auditex guided-run` checks the local tools before it asks for the tenant and certificate. In an installed package
