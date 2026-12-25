@@ -46,13 +46,13 @@ _DIAGNOSTIC_RULES = {
 # removing one) is a deliberate mapping change: update
 # docs/reference/framework-mappings.md and configs/framework-catalog.json too.
 _EXPECTED_CIS_V7 = {
-    "app_credentials.secret_long_validity",
     "ca.admin_mfa_not_enforced",
     "ca.admin_mfa_role_set_incomplete",
     "ca.legacy_auth_not_blocked",
     "ca.mfa_not_enforced",
     "ca.mfa_split_across_policies",
     "consent_policy.admin_consent_workflow_disabled",
+    "consent_policy.app_password_lifetime_not_capped",
     "consent_policy.user_consent_limited",
     "consent_policy.user_consent_unrestricted",
     "dns_posture.dkim_missing",

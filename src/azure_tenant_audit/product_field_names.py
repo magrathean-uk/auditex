@@ -284,6 +284,7 @@ appliestotruncated
 applytop
 appmanagementpolicies
 appmanagementpolicyappliesto
+appmanagementpolicynotread
 appmissingreplyurl
 appowneredges
 appownerorganizationid
@@ -2382,6 +2383,8 @@ licensetiers
 licensing
 licensingreadattempted
 lifecycletableoutofdate
+lifetimecap
+lifetimecapreason
 limit
 limitationids
 limitations
@@ -4538,6 +4541,7 @@ unreadablerule
 unreadableschedule
 unreadcollectors
 unreadconditions
+unreadmailboxcount
 unrecognised
 unrecognisedfield
 unrecognisedpolicies

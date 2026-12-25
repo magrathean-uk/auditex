@@ -1562,9 +1562,6 @@
     ]
   },
   "app_credentials.secret_long_validity": {
-    "cis_m365_v7": [
-      "5.1.5.4"
-    ],
     "ms_zero_trust": [
       "apps"
     ],
@@ -1910,6 +1907,32 @@
     "mitre_attack": [
       "T1078.004",
       "T1199"
+    ]
+  },
+  "consent_policy.app_password_lifetime_not_capped": {
+    "cis_m365_v7": [
+      "5.1.5.4"
+    ],
+    "nist_800_53": [
+      "IA-5(1)",
+      "SC-12"
+    ],
+    "iso_27001": [
+      "A.5.17",
+      "A.8.5"
+    ],
+    "soc2": [
+      "CC6.1"
+    ],
+    "nis2": [
+      "Article 21(2)(d)",
+      "Article 21(2)(h)"
+    ],
+    "dora": [
+      "Article 9(4)(a)"
+    ],
+    "mitre_attack": [
+      "T1098.001"
     ]
   },
   "consent_policy.admin_consent_workflow_disabled": {
