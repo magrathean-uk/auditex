@@ -11,3 +11,18 @@ def test_every_provenance_row_has_five_fields_and_a_known_action() -> None:
         header, *rows = csv.reader(stream)
     assert header[-1] == "action"
     assert [row for row in rows if len(row) != len(header) or row[-1] not in {"rewrite", "remove", "keep"}] == []
+
+
+def test_every_modified_vendored_file_is_marked_and_named_in_the_notices() -> None:
+    """The notices said that one file was modified when it was two."""
+    root = Path(__file__).resolve().parents[1]
+    vendor = root / "tenant-bootstrap" / "vendor" / "microsoft-skills"
+    marked = {
+        path.relative_to(vendor).as_posix() for path in vendor.rglob("*")
+        if path.is_file() and "Modified by MAGRATHEAN UK LTD" in path.read_text(encoding="utf-8")
+    }
+    assert marked == {"skills/mcp-builder/scripts/evaluation.py", "skills/mcp-builder/scripts/requirements.txt"}
+    for notice in (root / "NOTICE", root / "docs" / "legal" / "third-party-notices.md", vendor / "MANIFEST.md"):
+        text = notice.read_text(encoding="utf-8")
+        assert all(name.rpartition("mcp-builder/")[2] in text for name in marked), notice.name
+        assert "anthropics/skills" in text and "mcp-builder/LICENSE.txt" in text, notice.name

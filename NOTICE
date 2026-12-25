@@ -6,9 +6,13 @@ Licensed under the Apache License, Version 2.0. See LICENSE.
 This product includes third-party material:
 tenant-bootstrap/vendor/microsoft-skills/ — MIT — Microsoft Corporation, from
 microsoft/skills. The upstream licence text is copied at
-tenant-bootstrap/vendor/microsoft-skills/LICENSE. Magrathean modified
-skills/mcp-builder/scripts/requirements.txt in that subset to raise its declared
-dependency versions.
+tenant-bootstrap/vendor/microsoft-skills/LICENSE. In that subset,
+skills/mcp-builder/ comes from anthropics/skills — Apache-2.0 — Anthropic, PBC,
+and was extended by Microsoft; its licence text is copied at
+tenant-bootstrap/vendor/microsoft-skills/skills/mcp-builder/LICENSE.txt.
+Magrathean modified two files there: scripts/requirements.txt, to raise its
+declared dependency versions, and scripts/evaluation.py, for two lint findings
+that do not change what it does.
 
 src/auditex/explorer_assets/ (run explorer) bundles:
 - Lucide icon path data — ISC — Copyright (c) 2026 Lucide Icons and Contributors;
