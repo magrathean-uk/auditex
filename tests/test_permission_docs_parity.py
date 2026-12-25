@@ -290,9 +290,11 @@ def test_a_collector_asks_for_exactly_the_permissions_its_reads_need(name: str) 
 
 
 def test_a_page_that_plans_the_full_preset_also_runs_it() -> None:
-    """The plan names the permissions to grant. A run without the preset would leave some of them unused."""
-    pages = [*sorted((ROOT / "docs").rglob("*.md")), ROOT / "agent" / "agent-prompt.md", ROOT / "README.md"]
-    checked = set()
+    """The plan names the permissions to grant. A run without the preset would leave some of them unused, and a probe without
+    it would not try them."""
+    pages = [*sorted((ROOT / "docs").rglob("*.md")), ROOT / "agent" / "agent-prompt.md", ROOT / "README.md",
+             ROOT / "skills" / "auditex-operator" / "SKILL.md"]
+    checked, probed = set(), set()
     for page in pages:
         text = page.read_text(encoding="utf-8").replace("\\\n", " ")
         commands = [line.strip() for line in text.splitlines() if line.strip().startswith("auditex ")]
@@ -302,4 +304,8 @@ def test_a_page_that_plans_the_full_preset_also_runs_it() -> None:
             if line.startswith("auditex run ") and "--auditor-profile global-reader" in line and "--collectors" not in line:
                 assert "--collector-preset full" in line, f"{page.name}: {line[:120]}"
                 checked.add(page.name)
+            if line.startswith("auditex probe live ") and "--surface" not in line:
+                assert "--collector-preset full" in line, f"{page.name}: {line[:120]}"
+                probed.add(page.name)
     assert {"product-manual.md", "admin-permission-guide.md", "agent-prompt.md"} <= checked
+    assert {"product-manual.md", "admin-permission-guide.md", "agent-prompt.md", "runbook.md", "SKILL.md"} <= probed

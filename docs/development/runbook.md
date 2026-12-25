@@ -28,7 +28,7 @@ Review the generated plan with the tenant administrator. Scope names may carry b
 Microsoft 365 is audited as the reader app with a certificate; its setup is in [Reader app permissions](../guides/reader-app-permissions.md). Probe it first:
 
 ```bash
-auditex probe live --tenant-name CONTOSO --tenant-id contoso.onmicrosoft.com --mode app \
+auditex probe live --tenant-name CONTOSO --tenant-id contoso.onmicrosoft.com --mode app --collector-preset full \
   --client-id <app-id> --certificate-path ~/audit-keys/auditex-reader.pem --certificate-thumbprint <sha1-thumbprint>
 ```
 
@@ -41,7 +41,7 @@ auditex run --tenant-name CONTOSO --tenant-id contoso.onmicrosoft.com --auditor-
   --plane full --client-id <app-id> --certificate-path ~/audit-keys/auditex-reader.pem --certificate-thumbprint <sha1-thumbprint> --out outputs/live
 ```
 
-`auditex guided-run` provides the interactive route: `--flow app-audit` (the default for `--flow auto`) audits as the reader app with its certificate. It creates nothing in the tenant; the app is set up by the tenant administrator. It reads the selection of the `global-reader` profile, not the five more collectors of the `full` preset; use `auditex run` with the preset, or name them with `--collectors`, to read all that the plan for `full` grants.
+`auditex guided-run` provides the interactive route: `--flow app-audit` (the default for `--flow auto`) audits as the reader app with its certificate. It creates nothing in the tenant; the app is set up by the tenant administrator. It reads the selection of the `global-reader` profile; add `--collector-preset full` to read all that the plan for `full` grants.
 
 Google Workspace commands and credential choices are in the [product manual](../guides/product-manual.md#google-workspace-audit-flow). Rerun a probe after changing roles or scopes.
 

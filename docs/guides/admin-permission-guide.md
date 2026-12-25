@@ -128,7 +128,7 @@ Probe the reader app before a full collection (the values are those of the reade
 local, see [Certificate credential](#certificate-credential)):
 
 ```bash
-auditex probe live --tenant-name CLIENT --tenant-id <tenant-id-or-domain> --mode app \
+auditex probe live --tenant-name CLIENT --tenant-id <tenant-id-or-domain> --mode app --collector-preset full \
   --client-id <app-id> --certificate-path <key file> --certificate-thumbprint <sha1-thumbprint>
 auditex run --tenant-name CLIENT --tenant-id <tenant-id-or-domain> --auditor-profile global-reader --collector-preset full \
   --plane full --client-id <app-id> --certificate-path <key file> --certificate-thumbprint <sha1-thumbprint>

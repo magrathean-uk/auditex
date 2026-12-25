@@ -30,6 +30,7 @@ from azure_tenant_audit.output_redaction import (
     snapshot_run,
     temporary_key_note,
 )
+from azure_tenant_audit.presets import load_collector_presets, preset_collectors
 from azure_tenant_audit.private_io import make_private_dirs, write_private_text
 from azure_tenant_audit.probe import ProbeConfig, probe_mode_choices, run_live_probe
 from azure_tenant_audit.profiles import profile_choices
@@ -348,8 +349,12 @@ def _build_probe_parser() -> argparse.ArgumentParser:
     live.add_argument("--auditor-profile", default="global-reader", help="Audit profile for escalation guidance.", choices=profile_choices())
     live.add_argument("--mode", default="app", choices=_probe_mode_choices(),
                       help="app probes the tenant as the reader app with its certificate; response is lab only.")
-    live.add_argument("--surface", default="all", help=(
-        "Surface to probe, or comma-separated list; 'all' leaves out windows365, which needs CloudPC.Read.All."))
+    selection = live.add_mutually_exclusive_group()
+    selection.add_argument("--surface", default="all", help=(
+        "Surface to probe, or comma-separated list; 'all' is a fixed list of common surfaces and leaves out windows365, "
+        "which needs CloudPC.Read.All."))
+    selection.add_argument("--collector-preset", default=None, choices=sorted(load_collector_presets()), help=(
+        "Probe every collector of this preset, so that the probe tries what a run with the preset reads."))
     live.add_argument("--out", default="outputs/probes", help="Base output directory.")
     live.add_argument("--run-name", default=None, help="Optional probe run name.")
     live.add_argument("--since", default=None, help="Optional ISO8601 lower bound for time-windowed surfaces.")
@@ -1766,7 +1771,7 @@ def main(argv: list[str] | None = None) -> int:
             tenant_id=args.tenant_id,
             auditor_profile=args.auditor_profile,
             mode=args.mode,
-            surface=args.surface,
+            surface=",".join(preset_collectors(args.collector_preset)) if args.collector_preset else args.surface,
             run_name=args.run_name,
             since=args.since,
             until=args.until,

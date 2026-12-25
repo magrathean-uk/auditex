@@ -83,8 +83,9 @@ failures retain their non-zero exit behaviour. Missing tooling, consent and real
 Exchange session failures retain the tooling or app-consent remediation.
 The CLI writes a collector-only notice to stderr and records it as `partial_workload_notice` in the summary.
 
-`auditex probe live --surface all` includes Exchange policy and DNS posture and leaves out `windows365`
-(`--surface all,windows365` adds it).
+`auditex probe live --surface all`, the default, tries a fixed list of common surfaces: it includes Exchange policy and DNS
+posture and leaves out `windows365` (`--surface all,windows365` adds it). `--collector-preset full` tries every collector of the
+preset instead, so that each permission of its plan is checked before the run.
 The standalone probe prints the Exchange session and DNS resolver notices
 before its reads (it takes the resolver from `AUDITEX_DOH_ENDPOINT`); use `--surface` to limit probe surfaces.
 `--probe-first` defers these two collectors to the collection phase, so it does not

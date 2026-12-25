@@ -28,6 +28,14 @@ def load_collector_presets(path: Path | None = None) -> dict[str, dict[str, Any]
     return normalized
 
 
+def preset_collectors(name: str) -> list[str]:
+    """The collectors that a shipped preset selects, in its order."""
+    preset = load_collector_presets().get(name)
+    if preset is None:
+        raise ValueError(f"Unknown collector preset '{name}'.")
+    return [collector for collector in preset["include"] if collector not in set(preset["exclude"])]
+
+
 def resolve_collector_selection(
     *,
     available: list[str],

@@ -92,6 +92,7 @@ auditex probe live \
   --tenant-name CLIENT \
   --tenant-id <tenant-id-or-domain> \
   --mode app \
+  --collector-preset full \
   --client-id <app-id> \
   --certificate-path ~/audit-keys/auditex-reader.pem \
   --certificate-thumbprint <sha1-thumbprint> \
@@ -115,7 +116,7 @@ auditex run \
 
 If the run is stopped, repeat the command with `--resume-from <run-folder>`. A resume works per collector: finished collectors are kept, and one that was still running starts again. The mailbox sweep (`mailbox_forwarding`) is the exception: it continues with the mailboxes it had not read in full.
 
-`auditex guided-run --flow app-audit` asks for the same values step by step. It reads the selection of the `global-reader` profile, not the five more collectors of the `full` preset; use `auditex run` with the preset, or name them with `--collectors`, to read all that the plan for `full` grants. Before it asks, it checks the local tools the run
+`auditex guided-run --flow app-audit` asks for the same values step by step. It reads the selection of the `global-reader` profile; add `--collector-preset full` to read all that the plan for `full` grants. Before it asks, it checks the local tools the run
 needs (PowerShell 7 and `ExchangeOnlineManagement` only when `exchange_policy` or `targeted_users_coverage` is
 selected) and installs missing ones
 only on request: at its prompt, or without that prompt with `--install-tools`, which may use `sudo` with the system package

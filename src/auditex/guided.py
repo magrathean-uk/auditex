@@ -12,6 +12,7 @@ from typing import Any
 
 from azure_tenant_audit import cli as tenant_cli
 from azure_tenant_audit.output_redaction import PROFILE_LOCAL
+from azure_tenant_audit.presets import load_collector_presets, preset_collectors
 from azure_tenant_audit.profiles import get_profile, profile_choices
 from azure_tenant_audit.secret_hygiene import build_argument_parser, redact_output
 
@@ -278,7 +279,9 @@ def _certificate_argv(args: argparse.Namespace) -> list[str]:
 
 
 def _selected_collectors(args: argparse.Namespace) -> set[str]:
-    # The same order the engine uses: --collectors, else AUDIT_COLLECTORS, else the profile's defaults.
+    # The same order the engine uses: --collectors, else the preset, else AUDIT_COLLECTORS, else the profile's defaults.
+    if args.collector_preset and not args.collectors:
+        return set(preset_collectors(args.collector_preset))
     chosen = args.collectors or (os.environ.get("AUDIT_COLLECTORS") or "").strip()
     if chosen:
         return {name.strip() for name in str(chosen).split(",") if name.strip()}
@@ -385,7 +388,10 @@ def build_guided_parser() -> argparse.ArgumentParser:
         "or a larger --top)."
     ))
     parser.add_argument("--page-size", type=int, default=None)
-    parser.add_argument("--collectors", default=None)
+    parser.add_argument("--collectors", default=None,
+                        help="Comma-separated collectors to run (else --collector-preset, else AUDIT_COLLECTORS, else the profile).")
+    parser.add_argument("--collector-preset", default=None, choices=sorted(load_collector_presets()),
+                        help="Named collector preset, such as full, whose permissions auditex setup-guide lists.")
     parser.add_argument("--doh-endpoint", default=None, metavar="URL",
                         help="DNS-over-HTTPS resolver for dns_posture (else AUDITEX_DOH_ENDPOINT, else Cloudflare).")
     parser.add_argument("--throttle-mode", choices=("fast", "safe", "ultra-safe"), default="safe")
@@ -479,6 +485,8 @@ def run_guided(args: argparse.Namespace) -> int:
         argv.extend(["--run-name", args.run_name])
     if args.collectors:
         argv.extend(["--collectors", args.collectors])
+    if args.collector_preset:
+        argv.extend(["--collector-preset", args.collector_preset])
     if args.doh_endpoint:
         argv.extend(["--doh-endpoint", args.doh_endpoint])
     argv.append("--probe-first" if args.probe_first else "--no-probe-first")
