@@ -53,7 +53,7 @@ CHECKS = {
         "setting_value_unusable": "Check the setting, list or rule state in the Admin console for an unknown or malformed value, then collect again.",
         "unit_violates": "In the Admin console, remove the forbidden value from each organisational unit or group that holds it.",
     }.items()},
-    ("manual_only", "manual_check"): "Check the setting by hand in the Admin console against the baseline; no read-only API exposes it.",
+    ("manual_only", "manual_check"): "Check the setting by hand in the Admin console against the baseline.",
     **{("setting", cell): line for cell, line in _SETTING.items()},
     ("setting_event", "event_read_incomplete"): _RERUN.format("admin log") + ", then check the last change logged for each unit.",
     ("setting_event", "event_value_unusable"): "Check the admin log for a setting-change event with a missing or unknown value, time or unit, or two that conflict, then collect again.",

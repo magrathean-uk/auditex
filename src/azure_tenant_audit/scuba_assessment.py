@@ -339,6 +339,10 @@ _EARLIER_TEXTS = {
 _SETTING_EVENT_EARLIER_TEXT = (
     "Requirement met: the top-level unit has a logged setting change for every setting this policy reads, and the last "
     "change for every unit is compliant.")
+# Up to 2026.12.1: every Google Workspace policy that is left to a manual check.
+_MANUAL_CHECK_EARLIER_TEXT = (
+    "Data unavailable: no read-only Google Workspace API exposes this setting; check it by hand in the Admin console "
+    "against the baseline text.")
 
 
 def cell_with_earlier_answers(version: str, policy_id: str, detail: dict[str, Any], value_row: dict[str, Any] | None,
@@ -352,6 +356,8 @@ def cell_with_earlier_answers(version: str, policy_id: str, detail: dict[str, An
         texts = _SHARING_GATE_EARLIER_TEXTS
     elif value_row.get("kind") == "setting_event" and detail["cell"] == "no_unit_violates":
         texts = [_SETTING_EVENT_EARLIER_TEXT]
+    elif policy_id.startswith("GWS.") and value_row.get("kind") == "manual_only":
+        texts = [_MANUAL_CHECK_EARLIER_TEXT]
     elif (policy_id, detail["cell"]) in _EARLIER_TEXTS:
         written_in, text = _EARLIER_TEXTS[policy_id, detail["cell"]]
         texts = [text] if version == written_in else []

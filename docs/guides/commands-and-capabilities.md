@@ -138,7 +138,7 @@ Each finalized run contains a manifest, summary, report pack, evidence index, AI
 For an optional rule-only SCuBA assessment, `auditex assess <run-dir>` has
 value rules for all 102 catalogue policies across Entra ID, Exchange Online, Power BI, Power Platform, Defender,
 SharePoint and Teams. On a Google Workspace run it answers the 138 ScubaGoggles v1.1.0 policies with value rules;
-17 of them have no read-only API and always read not assessed. Rule availability does not guarantee a verdict: available evidence, the adapter and
+ScubaGoggles leaves 17 of them to a manual check, and they always read not assessed. Rule availability does not guarantee a verdict: available evidence, the adapter and
 permissions determine whether a policy can be assessed. A policy without a rule reports not assessed
 (`rule_not_implemented`): "Not assessed: Auditex has no rule for this policy yet."
 Assessment runs locally from the run bundle; no endpoint or model name is involved.

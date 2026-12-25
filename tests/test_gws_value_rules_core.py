@@ -28,8 +28,8 @@ MANUAL_IDS = {
     "GWS.COMMONCONTROLS.16.4v1", "GWS.COMMONCONTROLS.18.1v1", "GWS.COMMONCONTROLS.18.2v1", "GWS.DRIVEDOCS.1.10v1",
     "GWS.DRIVEDOCS.1.11v1", "GWS.DRIVEDOCS.5.2v1", "GWS.GEMINI.3.1v1", "GWS.GEMINI.3.2v1", "GWS.GEMINI.4.1v1",
     "GWS.MEET.6.3v1"}
-MANUAL_TEXT = ("Data unavailable: no read-only Google Workspace API exposes this setting; check it by hand in the "
-               "Admin console against the baseline text.")
+MANUAL_TEXT = ("Data unavailable: ScubaGoggles v1.1.0 marks this policy for a manual check and Auditex has no rule for it; "
+               "check it by hand in the Admin console against the baseline text.")
 
 
 FRAGMENTS = [f"configs/scuba-gws-rules-{name}.json" for name in (

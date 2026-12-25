@@ -91,6 +91,22 @@ def test_a_log_based_answer_as_2026_12_1_wrote_it_still_validates(tmp_path: Path
         validate_assessment(result)
 
 
+def test_a_manual_check_as_2026_12_1_wrote_it_still_validates(tmp_path: Path) -> None:
+    """The text said that no API exposes the setting. Google's Policy API returns some of them, the Gemini ones included."""
+    write(tmp_path, "run-manifest.json", {"run_id": "google", "platform": "google_workspace"})
+    result = assess_run(tmp_path, policies=["GWS.GEMINI.3.1v1"])
+    [row] = result["policies"]
+    assert "no read-only" not in json.dumps(result) and "ScubaGoggles v1.1.0 marks this policy" in row["rule_precheck"]["reason_text"]
+    row.pop("explainer", None)
+    row["rule_precheck"]["reason_text"] = (
+        "Data unavailable: no read-only Google Workspace API exposes this setting; check it by hand in the Admin console "
+        "against the baseline text.")
+    validate_assessment(result)
+    row["rule_precheck"]["reason_text"] = "Data unavailable: no API exposes this setting."
+    with pytest.raises(ValueError, match="cell or reason"):
+        validate_assessment(result)
+
+
 @pytest.mark.parametrize("bounds,reason,verdict", [
     pytest.param([], None, "met", id="google-defaults"),
     pytest.param(["--projection-max-items", "40"], "oversize", "not_assessed", id="explicit-items"),

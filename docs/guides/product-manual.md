@@ -199,7 +199,7 @@ Auditex does not recognise. A policy is `not_met` only when a violating value wa
 the run's `model_assessment.json`; `auditex report render` shows them under "CISA SCuBA Google Workspace (ScubaGoggles
 v1.1.0)", and `auditex explain` answers them in plain sentences.
 
-Seventeen policies have no read-only API and always read `not_assessed` with "check it by hand in the Admin console":
+ScubaGoggles v1.1.0 leaves seventeen policies to a manual check. Auditex has no rule for them, so they always read `not_assessed` with "check it by hand in the Admin console":
 CALENDAR 3.2; COMMONCONTROLS 8.3, 9.1, 9.2, 14.1, 14.2, 16.3, 16.4, 18.1 and 18.2; DRIVEDOCS 1.10, 1.11 and 5.2;
 GEMINI 3.1, 3.2 and 4.1; and MEET 6.3. Where Auditex reads the setting differently from ScubaGoggles (unknown never passes), the output contract
 lists each difference under "SCuBA answers for Google Workspace".

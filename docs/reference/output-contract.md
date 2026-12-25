@@ -628,6 +628,8 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 #### Google Workspace
 
+- New reason text for `data_unavailable_manual_check`. Saved assessments with the text that releases up to 2026.12.1 wrote still
+  validate.
 - Changed values in `truncated_sections` (`normalized/snapshot.json`, `ai_context.json`, `run-manifest.json`): the list
   of one group or user is `google_directory.groupMembers`, no longer `google_directory.groupMembers:<address>`, and each
   name is listed once.
@@ -1310,8 +1312,8 @@ validates, including one on the since-retired `no_rules_configured` cell. A `202
 rejects both: it must cite what the current rule reads and use its current cells. A `2026-11-05`
 answer of MS.EXO.3.1 or MS.EXO.4.1 to 4.4 for an empty DNS answer also validates with the
 reason text that 1.3.0 to 1.5.0 wrote. In a file of any version, the reason texts that releases
-up to 2026.12.1 wrote for a met Google Workspace answer from the admin log, and for
-MS.SHAREPOINT.1.3 at a restricted sharing level, still validate. Nothing else differs. The known older versions `2026-10-27`,
+up to 2026.12.1 wrote for a met Google Workspace answer from the admin log, for a Google Workspace policy
+left to a manual check, and for MS.SHAREPOINT.1.3 at a restricted sharing level, still validate. Nothing else differs. The known older versions `2026-10-27`,
 `2026-10-27.1`, `2026-10-28`, `2026-10-29` and `2026-11-05` use their byte-preserved,
 date-named schema files; `2026-11-05` is the most recent of these and never carries `rule_view`.
 The five oldest files keep their published `$id`, `.../schemas/model_assessment.schema.json`,

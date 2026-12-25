@@ -306,6 +306,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Google Workspace
 
+- The 17 policies that ScubaGoggles leaves to a manual check no longer say that no API exposes the setting. Google's Policy API
+  returns some of them, the Gemini settings included; Auditex has no rule for them. They stay not assessed. A saved assessment
+  with the old text stays valid, and a new report lists these policies with that reason instead of an explanation.
 - A Google OAuth token cache is now used only for the `--domain` it was signed in for. A run for another domain opens
   a new sign-in and leaves the cache as it is, and a cache written by an earlier version signs in once more. The
   set-up guide names one cache file for each customer (`.secrets/google-token-<domain>.json`).
