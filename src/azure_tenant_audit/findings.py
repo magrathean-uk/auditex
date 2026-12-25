@@ -47,11 +47,6 @@ from .baselines import (
     standing_privileged_assignments,
 )
 from .break_glass import SECTION as _BREAK_GLASS_SECTION
-from .conditional_access_plans import (
-    NOT_COLLECTED_LIMITATION,
-    STATE_NOT_COLLECTED,
-    policy_plans_sentence,
-)
 from .distinct_records import rows_by_id
 from .dns_lookup import (
     DNS_RECORD_SECTIONS,
@@ -2089,35 +2084,6 @@ def _undecided_cause(reasons: Collection[str], conditions: Collection[str]) -> s
     return "; ".join(causes) or "could not be evaluated in full"
 
 
-_POLICY_PLAN_REASON = "policy_plans_"
-
-
-def _policy_plans_note(verdict: dict[str, Any], reasons: Collection[str]) -> str:
-    """Says what the run knows of the policy plans, and names them, when they are why a reading is unknown."""
-    if not any(reason.startswith(_POLICY_PLAN_REASON) for reason in reasons):
-        return ""
-    view = verdict.get("policy_plans") or {}
-    plans = view.get("affected_plans") or []
-    names = [str(plan.get("display_name") or plan.get("id")) for plan in plans[:5]]
-    listed = f" Policy plans: {', '.join(names)}{' and others' if len(plans) > len(names) else ''}." if names else ""
-    return f" {policy_plans_sentence(view.get('state'))}{listed}"
-
-
-def _plans_not_collected_note(verdict: dict[str, Any]) -> str:
-    """For a gap that a run from before the policy plans were read reports: what it could not see."""
-    state = (verdict.get("policy_plans") or {}).get("state", STATE_NOT_COLLECTED)
-    return f" {NOT_COLLECTED_LIMITATION}" if state == STATE_NOT_COLLECTED else ""
-
-
-def _policy_plans_returned(verdict: dict[str, Any], reasons: Collection[str]) -> dict[str, Any]:
-    if not any(reason.startswith(_POLICY_PLAN_REASON) for reason in reasons):
-        return {}
-    return {
-        **({"policies_only_verdict": verdict["policies_only_verdict"]} if verdict.get("policies_only_verdict") else {}),
-        "policy_plans": verdict.get("policy_plans") or {},
-    }
-
-
 def _append_note(metadata: dict[str, Any], note: str) -> None:
     if note:
         metadata["description"] = f"{metadata.get('description') or ''}{note}".strip()
@@ -2155,7 +2121,7 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                 "which is not an emergency access account listed with --break-glass-accounts. Excluded roles, guest "
                 "types and groups are not required to use MFA, so the control is not met for them."
             )
-        _append_note(metadata, _unresolved_note(mfa) + _plans_not_collected_note(mfa))
+        _append_note(metadata, _unresolved_note(mfa))
         findings.append(
             _finalize_finding(
                 {
@@ -2233,7 +2199,6 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                 "policy that excludes nobody but documented emergency access accounts, so they are not met. Cyber "
                 "Essentials reads the combined result."
             )
-        _append_note(metadata, _plans_not_collected_note(mfa))
         findings.append(
             _finalize_finding(
                 {
@@ -2282,7 +2247,7 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                 f"administrator ({_exclusion_text(gap, len(admin_mfa.get('administrator_exclusions') or gap))}), so those "
                 "administrators are not required to use MFA, and security defaults are off."
             )
-        _append_note(metadata, _unresolved_note(admin_mfa) + _plans_not_collected_note(admin_mfa))
+        _append_note(metadata, _unresolved_note(admin_mfa))
         findings.append(
             _finalize_finding(
                 {
@@ -2332,7 +2297,6 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
             f"administrator role the CIS v7.0.0 5.2.2.1 list names, or exclude one ({_role_gap_text(uncovered)}). Whoever is "
             "given one of those roles next is not required to use MFA by Conditional Access."
         )
-        _append_note(metadata, _plans_not_collected_note(admin_mfa))
         findings.append(
             _finalize_finding(
                 {
@@ -2371,7 +2335,6 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                 f"roles (MS.AAD.3.6v1), or exclude one ({_role_gap_text(uncovered)}). Whoever is given one of those roles "
                 "next is not required to use a phishing-resistant method."
             )
-        _append_note(metadata, _plans_not_collected_note(admin_mfa))
         findings.append(
             _finalize_finding(
                 {
@@ -2423,14 +2386,11 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
         if not unknown_fields:
             continue
         details = [reason for field in unknown_fields for reason in (admin_mfa.get("undecided_reasons") or {}).get(field) or []]
-        policy_causes = [reason for reason in details if not reason.startswith(_POLICY_PLAN_REASON)]
         metadata = _metadata_for("ca.enforcement_unverified")
-        metadata["description"] = f"MFA is required of administrators, but Auditex could not establish whether {claim}" + (
-            f": a policy the answer depends on {_undecided_cause(policy_causes, admin_mfa.get('undecided_conditions') or [])}."
-            if policy_causes or not details or admin_mfa.get("undecided_conditions")
-            else "."
+        metadata["description"] = (
+            f"MFA is required of administrators, but Auditex could not establish whether {claim}: a policy the answer "
+            f"depends on {_undecided_cause(details, admin_mfa.get('undecided_conditions') or [])}."
         )
-        _append_note(metadata, _policy_plans_note(admin_mfa, details))
         findings.append(
             _finalize_finding(
                 {
@@ -2446,7 +2406,6 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                     "returned_value": {
                         "verdict": "unknown",
                         "reasons": [*(f"{field}_unknown" for field in unknown_fields), *sorted(set(details))],
-                        **_policy_plans_returned(admin_mfa, details),
                     },
                     "evidence_refs": _verdict_ref("administrator_mfa", "conditional_access"),
                     **metadata,
@@ -2475,7 +2434,7 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                 "which is not an emergency access account listed with --break-glass-accounts. Legacy protocols cannot "
                 "perform MFA, so the excluded principals can still sign in with a password alone."
             )
-        _append_note(metadata, _unresolved_note(legacy) + _plans_not_collected_note(legacy))
+        _append_note(metadata, _unresolved_note(legacy))
         findings.append(
             _finalize_finding(
                 {
@@ -2586,9 +2545,6 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
         verdict = verdicts.get(control)
         if not verdict or verdict.get("verdict") != "unknown":
             continue
-        reasons = verdict.get("reasons") or []
-        metadata = _metadata_for(spec["rule_id"])
-        _append_note(metadata, _policy_plans_note(verdict, reasons))
         findings.append(
             _finalize_finding(
                 {
@@ -2601,9 +2557,9 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
                     "collector": spec["collector"],
                     "affected_objects": [spec["affected"]],
                     "evidence": verdict,
-                    "returned_value": {"verdict": "unknown", "reasons": reasons, **_policy_plans_returned(verdict, reasons)},
+                    "returned_value": {"verdict": "unknown", "reasons": verdict.get("reasons") or []},
                     "evidence_refs": _verdict_ref(control, spec["collector"]),
-                    **metadata,
+                    **_metadata_for(spec["rule_id"]),
                 }
             )
         )

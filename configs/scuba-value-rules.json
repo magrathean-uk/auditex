@@ -198,8 +198,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -274,8 +273,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -284,9 +282,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [
@@ -447,8 +442,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -537,8 +531,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -547,9 +540,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [
@@ -712,8 +702,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -802,8 +791,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -812,9 +800,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [
@@ -954,8 +939,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -1030,8 +1014,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -1040,9 +1023,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [
@@ -1194,8 +1174,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -1270,8 +1249,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -1280,9 +1258,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [
@@ -1987,8 +1962,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -2077,8 +2051,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -2087,9 +2060,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [
@@ -2225,8 +2195,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -2301,8 +2270,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -2311,9 +2279,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [
@@ -2455,8 +2420,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -2531,8 +2495,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -2541,9 +2504,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [
@@ -2676,8 +2636,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -2752,8 +2711,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -2762,9 +2720,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [
@@ -5739,8 +5694,7 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed.",
-            "Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled plan rule may hold what the policies lack; the policy was not assessed."
+            "Data unusable: a Conditional Access policy lacks a usable value for a field the policy reads, or its exclusions cannot be read; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -5829,8 +5783,7 @@
           ],
           "reason_code": "data_unusable_policy_set",
           "reason_texts": [
-            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed.",
-            "Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; the policy was not assessed."
+            "Data unusable: no single Conditional Access policy carries every condition, but more than one policy carries the control, so the evidence does not show whether they cover the requirement together; the policy was not assessed."
           ],
           "recommendations": [
             "review_policy_against_baseline_text"
@@ -5839,9 +5792,6 @@
         }
       },
       "kind": "ca_exists",
-      "optional_sections": [
-        "conditional_access_plans"
-      ],
       "params": {
         "ca": {
           "conj": [

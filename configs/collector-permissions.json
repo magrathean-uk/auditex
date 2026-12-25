@@ -37,7 +37,7 @@
         "Global Reader",
         "Security Reader"
       ],
-      "notes": "Conditional Access policy graph endpoints are policy-scoped and may require policy admin or equivalent directory read roles. GET /policies/identitySecurityDefaultsEnforcementPolicy (security defaults) needs only Policy.Read.All. The same permission reads the Conditional Access policy plans (GET /beta/identity/conditionalAccess/plans and the rules of each plan, preview); a refused plan read leaves the collector complete and withholds only the answers an enabled plan rule could change."
+      "notes": "Conditional Access policy graph endpoints are policy-scoped and may require policy admin or equivalent directory read roles. GET /policies/identitySecurityDefaultsEnforcementPolicy (security defaults) needs only Policy.Read.All."
     },
     "defender": {
       "graph_scopes": [

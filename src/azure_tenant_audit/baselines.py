@@ -29,7 +29,6 @@ from .app_password_lifetime import NOT_READ as APP_POLICY_NOT_READ
 from .attack_graph import GRAPH_APP_ROLE_IDS, TIER0_ROLE_TEMPLATES, analyze_attack_graph
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
 from .collection_gaps import bounded_sample_gap
-from .conditional_access_plans import clear_reason
 from .cyber_essentials import CE_FRAMEWORK_KEY, build_cyber_essentials_section
 from .dns_lookup import (
     DNS_RECORD_SECTIONS,
@@ -215,7 +214,6 @@ _RULE_VERDICT_CONTROLS = {
 }
 # The narrower verdicts of a control's record that a rule judges beside the main one.
 _RULE_VERDICT_FIELDS = {
-    "ca.mfa_split_across_policies": ("single_policy_verdict",),
     "ca.admin_phishing_resistant_mfa_not_enforced": (
         "phishing_resistant_verdict",
         "phishing_resistant_role_catalog_verdict",
@@ -828,17 +826,12 @@ def _verdict_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str
         if record is None:
             return f"verdict_not_collected:{control}"
         if str(record.get("verdict") or "unknown") == "unknown":
-            # The policies alone answer the question, and only the policy plans keep it open: the reason names them.
-            plans_reason = clear_reason(record.get("policy_plans")) if "policies_only_verdict" in record else None
-            return plans_reason or f"verdict_unknown:{control}"
-        if rule_id in _RULE_VERDICT_FIELDS and control == CONTROL_ADMIN_MFA and record.get("verdict") == "not_enforced":
+            return f"verdict_unknown:{control}"
+        if rule_id in _RULE_VERDICT_FIELDS and record.get("verdict") == "not_enforced":
             # The narrower question is moot, not met, while administrators need no MFA at all.
             return "superseded_by:ca.admin_mfa_not_enforced"
-        open_fields = [field for field in _RULE_VERDICT_FIELDS.get(rule_id, ()) if record.get(field) == "unknown"]
-        if open_fields:
-            plans_reason = clear_reason(record.get("policy_plans"))
-            causes = {cause for field in open_fields for cause in (record.get("undecided_reasons") or {}).get(field) or []}
-            return plans_reason if plans_reason and causes == {plans_reason} else f"verdict_unknown:{control}"
+        if any(record.get(field) == "unknown" for field in _RULE_VERDICT_FIELDS.get(rule_id, ())):
+            return f"verdict_unknown:{control}"
     return None
 
 
@@ -1422,13 +1415,11 @@ def _break_glass_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str = _
     """The emergency-access check needs accounts to look for: the operator's list or an inference.
 
     A policy that excludes the accounts only through a group whose members were not read leaves the missing-exclusion
-    rule without evidence either way, so it is not a pass (the unverified rule names the policies). Nor is it a pass while
-    an enabled rule of a Conditional Access policy plan may apply to the accounts: plan rules are not judged, so only a run
-    that read that none is enabled is clear. A run from before the plans were read shows nothing about them.
+    rule without evidence either way, so it is not a pass (the unverified rule names the policies).
     """
     if snapshot is None:
         return "inputs_not_available"
-    # No assessment record means the run holds no Conditional Access policy; a plan rule can apply all the same.
+    # No assessment record means no Conditional Access policy was collected; the collector status says so.
     for record in _records(snapshot, break_glass.SECTION):
         if record.get("state") == break_glass.STATE_NO_ACCOUNTS:
             return "break_glass_accounts_not_identified"
@@ -1436,9 +1427,7 @@ def _break_glass_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str = _
             return "break_glass_accounts_unresolved"
         if rule_id == _BREAK_GLASS_RULE and int(record.get("policies_exclusion_unverified") or 0) > 0:
             return "break_glass_exclusion_unverified"
-    # Every verdict on the policies carries the same reading of the plans.
-    verdicts = {record.get("control"): record for record in _records(snapshot, _IDENTITY_CONTROL_SECTION)}
-    return clear_reason((verdicts.get(CONTROL_EFFECTIVE_MFA) or {}).get("policy_plans"))
+    return None
 
 
 _SERVICE_ISSUE_RULE = "service_health.active_service_issue"

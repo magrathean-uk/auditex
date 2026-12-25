@@ -21,7 +21,7 @@ def _snapshot(exclude: dict) -> dict:
             "conditions": {"users": {"includeUsers": ["All"], **exclude}, "applications": {"includeApplications": ["All"]},
                            "clientAppTypes": ["all"]},
             "grantControls": {"operator": "OR", "builtInControls": ["mfa"]},
-        }]}, "conditionalAccessPlans": {"value": []}},
+        }]}},
     }
     return build_normalized_snapshot(
         tenant_name="acme", run_id="r", collector_payloads=payloads, break_glass_accounts=["bg1@example.com"]

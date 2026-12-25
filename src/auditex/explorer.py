@@ -184,10 +184,6 @@ _DETECTION_DETAILS = {
     "property_missing": "the setting was missing from the response",
     "policy_sample_truncated": "the policy sample was truncated",
     "policy_risk_levels_unreadable": "a policy's risk levels could not be read",
-    "policy_plans_enabled_rule": "a Conditional Access policy plan has an enabled rule, which Auditex does not judge",
-    "policy_plans_not_read": "the Conditional Access policy plans could not be read",
-    "policy_plans_rule_state_unknown": "the state of a Conditional Access policy plan rule could not be read",
-    "policy_plans_truncated": "the Conditional Access policy plans were not read to the last row",
 }
 # What the privilege graph reads: the collectors the attack-path rules need before they can pass, the app credentials and
 # the registration report.

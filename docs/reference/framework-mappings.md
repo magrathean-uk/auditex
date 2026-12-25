@@ -215,10 +215,6 @@ was not evaluated also has a `reason`:
   control verdict (`ca.*`, `consent_policy.user_consent_*`) needs that verdict record to exist and
   not be `unknown`. `ca.enforcement_unverified` needs the `effective_mfa`, `administrator_mfa` and
   `legacy_authentication_block` verdicts.
-- `policy_plans_enabled_rule`, `policy_plans_rule_state_unknown`, `policy_plans_truncated`, `policy_plans_not_read`: the
-  Conditional Access policies alone fail the rule, and an enabled rule of a policy plan (preview) may hold what they lack.
-  Auditex does not judge plan rules. The break-glass rules have these reasons when no policy fails them, and also
-  `policy_plans_not_collected` for a run from before the plans were read.
 - `superseded_by:ca.admin_mfa_not_enforced`: `ca.admin_phishing_resistant_mfa_not_enforced` and
   `ca.admin_mfa_role_set_incomplete` ask how well administrator MFA is enforced, which has no answer while it is not
   enforced at all.
@@ -497,8 +493,7 @@ type or the anonymous-link settings, which the opt-in `sharepoint_admin` collect
 `ca.break_glass_exclusion_missing` and `ca.policy_report_only` keep their mappings. The break-glass rule
 reads `not_assessed` when no emergency-access account could be identified
 (`break_glass_accounts_not_identified`) or the accounts the operator listed were not found
-(`break_glass_accounts_unresolved`), and when the run did not read that every rule of the Conditional Access policy plans is
-off (`policy_plans_<state>`).
+(`break_glass_accounts_unresolved`).
 
 `ca.strength_sms_voice_only` (an enabled policy that only SMS or voice can satisfy) and `identity.mfa_phone_only`
 (accounts whose only MFA methods are phone methods) tell what depends on Microsoft-provided SMS and voice authentication,
@@ -693,8 +688,8 @@ each CE+ assessor test and what the assessor must witness. It adds no verdict. S
     not assessed, and `2.1.10` with it unless another rule fails.
 - `consent_policy.user_consent_unrestricted` fires only when users can consent to any app; `consent_policy.user_consent_limited` fires when they can consent under the Microsoft-managed or low-risk policy. CIS v7 `5.1.5.1` and SCuBA `MS.AAD.5.2v1` read both rules, so they pass only when no self-service consent policy is assigned. A tenant-defined permission grant policy is not evaluated and reads `unknown`, unless a limited or unrestricted policy beside it already shows that users can consent.
 - `consent_policy.app_password_lifetime_not_capped` (CIS v7 `5.1.5.4`) uses the value rule of SCuBA `MS.AAD.5.6v1`, with three differences. When Microsoft Graph returned both lists of restrictions and one holds no lifetime, there is no cap: the control fails, while `MS.AAD.5.6v1` reads `not_assessed`. A cap of 181 days, the value in CISA's instructions, meets `MS.AAD.5.6v1`, while the control reads `not_assessed`, because CIS states 180 days. An exemption from a certificate restriction does not touch the control, which reads the password restrictions only, while `MS.AAD.5.6v1` withholds the whole policy and reads `not_assessed`.
+- Conditional Access policy plans (preview) are not read, although Microsoft Entra applies their enabled rules beside the policies. A tenant that moved its policies into a plan can read `not_enforced`, and the emergency access check does not see a plan rule.
 - Microsoft 365 MFA enforcement is read from security defaults and Conditional Access. Per-user (legacy) MFA states are not read: a tenant that enforces MFA only per user, with security defaults off and no Conditional Access, reads `not_enforced` (CIS `5.2.2.2` and `5.2.2.1` require Conditional Access, so that is right for them, but `ce.uac.mfa_cloud_services` and `ce.uac.mfa_admin_accounts` carry the caveat in `evidence_limits` and fail with `partial` confidence). Security defaults enforce MFA for the tenant verdict, but CIS `5.2.2.x` and the SCuBA Conditional Access controls read `not_assessed` on that basis alone. Exclusions are compared by person across the qualifying policies, but who is in a group is known only for the role-assignable groups the run expanded (nested groups included) and who holds a role only for administrator roles, so an excluded group or role outside that may still overlap another policy without the verdict knowing. The effective MFA verdict credits a role-targeted MFA policy toward an excluded administrator role or administrator (the Cyber Essentials reading); the legacy verdict does not credit one block policy toward another's exclusions. A group whose members were not read is treated as possibly containing a principal another policy excludes by id.
-- Conditional Access policy plans (preview) are read but not judged. Microsoft Entra applies their rules beside the policies, and Auditex learns only whether a rule is enabled. A rule only adds requirements, so a pass that rests on the policies stands. With an enabled rule, or with plans that could not be read in full, a Conditional Access rule that the policies alone would fail reads `not_assessed` in every framework (CIS `5.2.2.1` to `5.2.2.3`, the SCuBA Conditional Access controls, Cyber Essentials, Zero Trust and Secure Score), and so do a break-glass check without a finding and `detection.no_risk_based_policies`. What an enabled rule requires, and whom it reaches, has to be reviewed by hand. A tenant that Graph does not offer the plans is judged on its policies alone. A run from before the plans were read keeps its failures, with a note in the finding, and its break-glass check reads `not_assessed`.
 - Cyber Essentials coverage is partial by design. Ten of 30 requirements have tenant evidence behind
   them and none is `automated`, so no Cyber Essentials row can read `pass`. The update and malware
   evidence covers devices Intune manages (Defender antivirus on Windows only, operating systems in the

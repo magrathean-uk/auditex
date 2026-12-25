@@ -240,8 +240,7 @@ def test_residual_differences_are_only_the_documented_classes():
                     assert (diff["v391"], diff["product"]) == ([D29_V391_TEXT], [D29_PRODUCT_TEXT]), (pid, cell)
                 elif key == "reason_texts":
                     # Closed lists naming any subset hold every text seen. 26 more cells gain a text for a setting that does
-                    # not cover everyone, or that a run could not read, beside every text of the pin. Two cells of each of
-                    # the ten Conditional Access policies gain one for a policy plan that may hold what the policies lack.
+                    # not cover everyone, or that a run could not read, beside every text of the pin.
                     assert set(diff["v391"]) < set(diff["product"])
                 elif key == "cited_variants":  # A2 and the three SS 7.x reference orders
                     assert diff["product_present"]
@@ -249,7 +248,7 @@ def test_residual_differences_are_only_the_documented_classes():
                 else:
                     assert key in {"reason_texts_by_code"}, key
     assert {k: len(v) for k, v in kinds.items()} == {
-        "cited": 102, "reason_texts": 18 + 5 + 26 + 20, "cited_variants": 6, "reason_texts_by_code": 1}
+        "cited": 102, "reason_texts": 18 + 5 + 26, "cited_variants": 6, "reason_texts_by_code": 1}
     assert {pid for pid, _ in kinds["cited_variants"]} == {
         "MS.SECURITYSUITE.1.3v1", "MS.SECURITYSUITE.6.1v1", "MS.SECURITYSUITE.6.2v1",
         "MS.SECURITYSUITE.7.1v1", "MS.SECURITYSUITE.7.2v1", "MS.SECURITYSUITE.7.3v1"}

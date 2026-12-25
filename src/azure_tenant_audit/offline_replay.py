@@ -42,7 +42,6 @@ from .collection_gaps import (
 )
 from .collectors.cross_tenant_access import SYNC_READ
 from .collectors.exchange_policy import DLP_READS, IPPS_OPERATIONS
-from .conditional_access_plans import PLAN_RULES, PLANS
 from .dns_lookup import (
     DNS_POSTURE_COLLECTORS,
     doh_resolver_display,
@@ -57,9 +56,6 @@ from .federation_evidence import (
 from .resources import resolve_resource_path
 
 OFFLINE_ROW_TYPE = "offline_sample"
-# Reads whose gap belongs to their own section alone, as in the live run that wrote them: the policy plans say themselves
-# which answers they leave open.
-_SCOPED_READS = frozenset({("cross_tenant_access", SYNC_READ), ("conditional_access", PLANS), ("conditional_access", PLAN_RULES)})
 SECTION_ABSENT_ERROR_CLASS = "section_absent"
 DNS_RESOLVER_ERROR_CLASS = "dns_resolver_error"
 _COLLECTOR_DEFINITIONS_PATH = Path("configs/collector-definitions.json")
@@ -331,7 +327,7 @@ def replay_coverage_rows(collector: str, payload: Mapping[str, Any]) -> list[dic
             "error": str(error or error_class) if failed else None,
             "message": "Replayed from an offline sample that recorded this read as failed or cut short.",
         }
-        if (collector, name) in _SCOPED_READS:
+        if sync_read:
             row[SECTION_SCOPED] = True
         if error_class == DNS_RESOLVER_ERROR_CLASS and origin:
             row["doh_endpoint"] = origin

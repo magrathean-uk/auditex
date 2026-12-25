@@ -6,8 +6,6 @@ Conditions restrictions are checked independently of projection (N1/F2).
 """
 from __future__ import annotations
 
-from azure_tenant_audit.conditional_access_plans import CLEAR_STATES, STATE_ENABLED_RULE
-
 from .aad_roles import _p2_gate
 from .helpers import _lst
 from .record import _A, BAD_SECTION_LIST, EMPTY_SECTION, ITEM_VALUE, _rec
@@ -664,36 +662,12 @@ def _v2_key(sections):
     return isinstance(a, dict) and "MS.AAD.3.2v2" in a
 
 
-# What a run knows of the policy plans (``auditex.scuba_adapters_aad.policy_plans``). Only a run that read them has the
-# section: a ScubaGear export has none, so there, as in the frozen vectors, the policies alone decide.
-POLICY_PLANS = "conditional_access_plans"
-PLAN_RULE_ENABLED = ("Data unusable: the tenant has an enabled rule in a Conditional Access policy plan, which Entra applies beside the "
-                     "policies, and plan rules are not judged, so one may hold what the policies lack and has to be reviewed by hand; "
-                     "the policy was not assessed.")
-PLANS_UNREAD = ("Data unusable: the Conditional Access policy plans or the state of their rules were not read in full, so an enabled "
-                "plan rule may hold what the policies lack; the policy was not assessed.")
-
-
-def _open_to_plan_rules(policy_id, record, row, sections):
-    """A not met answer stands only when no enabled plan rule can hold the requirement. A plan rule adds requirements and lifts
-    none, so every other answer stays as the policies give it."""
-    if record["verdict"] != "not_met" or POLICY_PLANS not in sections:
-        return record
-    state = sections[POLICY_PLANS]
-    if type(state) is str and state in CLEAR_STATES:
-        return record
-    if state == STATE_ENABLED_RULE:
-        return _A(policy_id, "data_unusable_policy_set", PLAN_RULE_ENABLED, "union_possible", [CA_ID])
-    return _A(policy_id, ITEM_VALUE, PLANS_UNREAD, "policy_field_unusable", [s for s in row["sections"] if s != "service_plans"])
-
-
 def conditional_access(policy_id, row, sections):
     if policy_id == AAD_91:
         environment = _env_cell91(policy_id, sections)
         if environment:
             return environment
-    record = _ca_exists(policy_id, {**row["params"], "sections": row["sections"]}, sections)
-    return _open_to_plan_rules(policy_id, record, row, sections)
+    return _ca_exists(policy_id, {**row["params"], "sections": row["sections"]}, sections)
 
 
 KINDS = {"ca_exists": conditional_access}

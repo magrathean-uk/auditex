@@ -463,5 +463,5 @@ def test_all_source_self_test_planted_controls_on_every_applicable_case():
     # rule text (item 59) and the preset and combined partial_tier_may_cover texts and citations (item 50).
     # The typed manual row adds 13 applicable controls, with no cited section to drop. SHAREPOINT.1.3v1 answers not
     # applicable for one setting instead of two, which takes 12 away. The texts for settings that a run knows to be
-    # switched off, narrowed or unread add 456. The two texts for a Conditional Access policy plan, on ten policies, add 280.
-    assert sum(applied.values()) == 37226 + 13 - 12 + 456 + 280
+    # switched off, narrowed or unread add 456.
+    assert sum(applied.values()) == 37226 + 13 - 12 + 456

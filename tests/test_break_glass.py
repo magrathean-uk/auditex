@@ -49,8 +49,7 @@ def _payloads(policies: list[dict[str, Any]], *, groups: list[dict[str, Any]] | 
             "roleDefinitions": {"value": [{"id": GLOBAL_ADMIN_ROLE, "displayName": "Global Administrator"}]},
             "roleAssignments": {"value": [{"id": f"ra-{p}", "roleDefinitionId": GLOBAL_ADMIN_ROLE, "principalId": p} for p in (admins or [])]},
         },
-        # The run also read that the tenant has no Conditional Access policy plan, whose rules could reach the accounts.
-        "conditional_access": {"conditionalAccessPolicies": {"value": policies}, "conditionalAccessPlans": {"value": []}},
+        "conditional_access": {"conditionalAccessPolicies": {"value": policies}},
     }
 
 

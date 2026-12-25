@@ -36,12 +36,13 @@ Nothing after `2026.12.1` is released.
 
 - [x] MS.TEAMS.5.1 to 5.3 no longer pass or fail on app permission policies after a certificate sign-in
 - [x] CIS 2.1.10 asks for a DMARC failure report address, as version 7.0.0 does, and excuses a domain that sends no mail
-- [x] Conditional Access policy plans are read, and no answer ignores a rule that is enabled there
 - [x] Warnings for what depends on Microsoft's own SMS and voice MFA before it ends on 1 February 2027
 - [x] The Dependabot rule that keeps `atheris` 3.1 out works (#302), and #299 is closed
 
 ## Open, each with an issue
 
+- [ ] Read Conditional Access policy plans, a preview that Entra applies beside the policies (#309). A first version was built and taken
+  out again: a refused read could make a failing `auditex gate` pass. The issue lists what the review found.
 - [ ] Map CIS Microsoft 365 Foundations 8.0.0 beside 7.0.0 (#303). Needs a full list of its numbers first: the CIS PDF, or published
   audit files. Several 7.0.0 numbers mean something else in 8.0.0, so nothing can be carried over unchecked.
 - [ ] Rules for the three Google Gemini policies (#304). The untrue text is corrected; ScubaGoggles gives no answer to compare with.

@@ -766,12 +766,7 @@ _CLEAN_RUN_SNAPSHOTS = {
             "role_definition_id": "62e90394-69f5-4237-9190-012177145e10", "expiration_type": "afterDateTime",
         }]}
     },
-    # No policy leaves the accounts in, and the run read that no rule of a policy plan is enabled.
-    "ca.break_glass_exclusion_missing": {
-        "break_glass_assessment": {"records": [{"state": "assessed"}]},
-        "identity_control_verdicts": {"records": [
-            {"control": "effective_mfa", "verdict": "enforced", "policy_plans": {"state": "no_enabled_rule"}}]},
-    },
+    "ca.break_glass_exclusion_missing": {"break_glass_assessment": {"records": [{"state": "assessed"}]}},
     # A bundle from a version that read site permissions.
     **dict.fromkeys(
         ("sharepoint.site_orphaned", "sharepoint.site_weak_ownership"),

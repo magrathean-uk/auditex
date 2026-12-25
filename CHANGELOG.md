@@ -34,16 +34,6 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   without an enforced cap of 180 days or less fails it, with a new medium finding.
 - **Breach sweep.** Excluding a Global Administrator who is not an emergency access account, or guests, from a policy is
   reported. A cut audit log keeps the changes that were read, and old evidence no longer reads as clear.
-- **Conditional Access policy plans.** Microsoft Entra applies the enabled rules of a policy plan (preview) beside the
-  Conditional Access policies, and Auditex did not read them. It now reads whether a rule is enabled, and does not judge
-  what the rule requires. A pass that rests on the policies stays. Where a rule is enabled, or the plans could not be read
-  in full, a failed MFA, administrator MFA, legacy authentication or risk-policy check becomes `not_assessed`, and so does
-  a not met answer of the ten SCuBA Conditional Access policies in `auditex assess`. The finding names the plans. The
-  emergency access check no longer passes unless the run read that no plan rule is enabled. A tenant that Microsoft Graph
-  does not offer the plans to is judged on its policies alone. The read needs no new permission, and a refused plan read
-  does not make a run partial.
-- A run from before the plans were read keeps its failed Conditional Access checks, with a note in the finding. Its
-  emergency access check reads `not_assessed` when it is reassessed, because the run shows nothing about the plans.
 - **Framework tables.** A rule whose input is missing is `not_assessed`, not a pass, also when the finding that says so
   was waived.
 - **Attack routes.** A role limited to one unit or one application is no longer tenant-wide control.

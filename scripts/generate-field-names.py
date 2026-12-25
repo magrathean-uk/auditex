@@ -55,7 +55,7 @@ KEPT = frozenset("""
     allowuserstomanageupdate allowuserstouseexternalsmtpservers allowusertouploadcertificates anonymouslinkcount
     applicationprincipalcount appmissingreplyurl assigneetype authcontexts authenticated
     authenticationmethodconfigurations authority authscope azureclientid azureclientsecret azuretenantid
-    billingdisabled bimilogohttps bimipresent blockedaddresslist blockedsenders caexclusiondiffs
+    badrequest billingdisabled bimilogohttps bimipresent blockedaddresslist blockedsenders caexclusiondiffs
     checkpointresume cisaruapresent commandnotavailable commandoptionalfailure connections consentgrants
     contexts creategroupsaccesslevel createtime defaultwindowdays dkimselectorsmissing dkimselectorspresent
     dkimselectorsunresolved dmarcinherited dmarcmultiplerecords dmarcpct dmarcpctpartial dmarcpolicyabsent

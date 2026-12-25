@@ -17,11 +17,6 @@ collected can hide the one policy that changes the answer, so those states give 
 A positive verdict needs positive evidence of its own: security defaults reported on, or at
 least one qualifying enabled Conditional Access policy.
 
-Microsoft Entra applies the enabled rules of Conditional Access policy plans (preview) beside the policies, and
-Auditex does not judge what a rule requires. A rule only adds requirements, so a positive verdict stands. A negative
-one (``not_*`` and ``*_with_exclusions``, the narrower readings included) becomes ``unknown`` unless the run read that
-no rule is enabled; ``policies_only_verdict`` keeps what the policies alone show (``conditional_access_plans.py``).
-
 A policy that targets everyone but excludes principals does not enforce for them. ``enforced`` and
 ``blocked`` therefore need every principal excluded from all of the qualifying policies to be an
 emergency-access account the operator listed (``--break-glass-accounts``, ``break_glass.py``); an
@@ -39,13 +34,6 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
-
-from .conditional_access_plans import (
-    NOT_COLLECTED_LIMITATION,
-    PLANS_NOT_COLLECTED,
-    STATE_NOT_COLLECTED,
-    PolicyPlans,
-)
 
 KIND = "identity_control_verdict"
 SECTION = "identity_control_verdicts"
@@ -936,53 +924,6 @@ def _security_defaults_view(evidence: Evidence) -> tuple[dict[str, Any], bool | 
     return view, enabled
 
 
-# The verdicts that another enabled policy, or an enabled plan rule, could turn positive.
-_NEGATIVE_VERDICTS = frozenset(
-    {VERDICT_NOT_ENFORCED, VERDICT_ENFORCED_WITH_EXCLUSIONS, VERDICT_NOT_BLOCKED, VERDICT_BLOCKED_WITH_EXCLUSIONS}
-)
-# The narrower readings a record carries beside its verdict, each with the field that lists what is missing.
-_NARROWER_READINGS: Mapping[str, str | None] = {
-    "single_policy_verdict": None,
-    "phishing_resistant_verdict": None,
-    "phishing_resistant_role_catalog_verdict": "phishing_resistant_role_catalog_uncovered_roles",
-    "role_catalog_verdict": "role_catalog_uncovered_roles",
-}
-
-
-def _with_policy_plans(record: dict[str, Any], plans: PolicyPlans) -> dict[str, Any]:
-    """The verdict record with what the run knows of the policy plans, its negative readings withheld where they rest on it."""
-    record["policy_plans"] = plans.view()
-    readings = [name for name in _NARROWER_READINGS if name in record]
-    negative = [name for name in readings if record[name] in _NEGATIVE_VERDICTS]
-    main_negative = record["verdict"] in _NEGATIVE_VERDICTS
-    if not main_negative and not negative:
-        return record
-    if not plans.withholds_negative:
-        if plans.state == STATE_NOT_COLLECTED:
-            record["limitations"] = [*record["limitations"], NOT_COLLECTED_LIMITATION]
-        return record
-    if main_negative:
-        record.update(
-            policies_only_verdict=record["verdict"],
-            verdict=VERDICT_UNKNOWN,
-            basis=[],
-            basis_summary=f"{plans.sentence} From the policies alone: {record['basis_summary']}",
-            reasons=[plans.reason],
-        )
-        # An unknown verdict has no narrower reading, whatever the policies alone show.
-        negative = readings
-        if "undecided_reasons" in record:
-            record.update(undecided_reasons={}, undecided_conditions=[])
-    else:
-        record["undecided_reasons"] = {**record.get("undecided_reasons", {}), **{name: [plans.reason] for name in negative}}
-    for name in negative:
-        record[name] = VERDICT_UNKNOWN
-        details = _NARROWER_READINGS[name]
-        if details:
-            record[details] = []
-    return record
-
-
 def _policy_view(evidence: Evidence, policies: list[Mapping[str, Any]]) -> dict[str, Any]:
     view = evidence.summary()
     if evidence.usable:
@@ -1045,7 +986,6 @@ def evaluate_effective_mfa(
     sanctioned: Collection[str] = frozenset(),
     admin_scope: AdminScope | None = None,
     unresolved_accounts: Sequence[str] = (),
-    policy_plans: PolicyPlans = PLANS_NOT_COLLECTED,
 ) -> dict[str, Any]:
     """``enforced`` when security defaults or an all-users, all-apps MFA policy with only sanctioned exclusions applies.
 
@@ -1180,7 +1120,7 @@ def evaluate_effective_mfa(
             "mfa_not_registered": registration.get("mfa_not_registered"),
             "note": "Registration shows who can use MFA, not whether it is required. It never establishes enforcement.",
         }
-    return _with_policy_plans(record, policy_plans)
+    return record
 
 
 _LEGACY_BASIS_SUMMARY = {
@@ -1202,7 +1142,6 @@ def evaluate_legacy_authentication_block(
     sanctioned: Collection[str] = frozenset(),
     admin_scope: AdminScope | None = None,
     unresolved_accounts: Sequence[str] = (),
-    policy_plans: PolicyPlans = PLANS_NOT_COLLECTED,
 ) -> dict[str, Any]:
     """``blocked`` when security defaults or an all-users, all-apps block policy with only sanctioned exclusions covers legacy clients.
 
@@ -1299,7 +1238,7 @@ def evaluate_legacy_authentication_block(
             split = [summary for summary, _types in split_candidates]
             reasons.append("legacy_block_split_across_policies")
 
-    record = {
+    return {
         "control": CONTROL_LEGACY_AUTH,
         "title": "Legacy authentication block",
         "verdict": verdict,
@@ -1317,7 +1256,6 @@ def evaluate_legacy_authentication_block(
         "non_qualifying_block_policies": near_miss,
         "report_only_block_policies": report_only,
     }
-    return _with_policy_plans(record, policy_plans)
 
 
 _MFA_UNVERIFIED_REASONS = frozenset({"authentication_strength_unverified", _CONDITIONS_UNREAD})
@@ -1741,7 +1679,6 @@ def evaluate_administrator_mfa(
     admin_scope: AdminScope | None = None,
     sanctioned: Collection[str] = frozenset(),
     unresolved_accounts: Sequence[str] = (),
-    policy_plans: PolicyPlans = PLANS_NOT_COLLECTED,
 ) -> dict[str, Any]:
     """Whether MFA is required of the administrators: security defaults, or policies that reach every administrator.
 
@@ -1899,7 +1836,7 @@ def evaluate_administrator_mfa(
         }
 
     excluded = _common_exclusions(qualifying, directory, sanctioned=sanctioned, lookups=lookups)
-    record = {
+    return {
         "control": CONTROL_ADMIN_MFA,
         "title": "Administrator MFA enforcement",
         "verdict": verdict,
@@ -1939,7 +1876,6 @@ def evaluate_administrator_mfa(
         "report_only_mfa_policies": report_only,
         "unverified_policies": unverified,
     }
-    return _with_policy_plans(record, policy_plans)
 
 
 def evaluate_user_consent(*, authorization_policy: Evidence, permission_grant_policies: Evidence) -> dict[str, Any]:

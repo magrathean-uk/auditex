@@ -16,8 +16,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from .conditional_access_plans import PLAN_RULES, PLANS, read_policy_plans
-
 _LICENSE_CLASSES = {"license_required"}
 SECTION = "detection_signal_objects"
 
@@ -201,11 +199,6 @@ def _risk_based_ca(payloads: dict[str, Any], diagnostics: list[dict[str, Any]]) 
         return "unknown", "policy_risk_levels_unreadable", None
     if section.get("sample_truncated"):
         return "unknown", "policy_sample_truncated", None
-    # An enabled rule of a policy plan may act on risk, and plan rules are not judged: with none in the policies the signal
-    # is off only when the run read that no rule is enabled (or predates the read).
-    plans = read_policy_plans(payloads.get("conditional_access"))
-    if plans.withholds_negative:
-        return "unknown", plans.reason, None
     return "off", "no_enabled_risk_policies", {"policy_count": 0}
 
 
@@ -318,14 +311,12 @@ _SIGNAL_BUILDERS = {
 }
 
 
-# Every section a signal reads: its own, the two more that the Defender signal looks at and the policy plans.
+# Every section a signal reads: its own, and the two more that the Defender signal looks at.
 SIGNAL_SECTIONS = frozenset(
     {
         *((collector, key) for collector, key, _builder in _SIGNAL_BUILDERS.values() if collector),
         ("sentinel_xdr", "xdrAlerts"),
         ("licensing", "subscribedSkus"),
-        ("conditional_access", PLANS),
-        ("conditional_access", PLAN_RULES),
     }
 )
 
