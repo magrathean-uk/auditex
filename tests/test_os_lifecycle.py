@@ -199,7 +199,9 @@ def test_a_windows_build_a_long_term_servicing_edition_shares_is_edition_depende
     assert classify("Windows", "10.0.26100.6584", date(2027, 10, 13)).state == STATE_EDITION_DEPENDENT
     # LTSB 2016 ended 2026-10-13, so build 14393 is past end of life for every edition from 2026-10-14.
     assert classify("Windows", "10.0.14393.7000", date(2026, 10, 13)).state == STATE_EDITION_DEPENDENT
-    assert classify("Windows", "10.0.14393.7000", _TODAY).state == STATE_PAST_END_OF_LIFE
+    ltsb = classify("Windows", "10.0.14393.7000", _TODAY)
+    # Paid updates for LTSB 2016 run on, so the finding is not rated as if none existed.
+    assert ltsb.state == STATE_PAST_END_OF_LIFE and ltsb.extended_support_until == "2029-10-09"
     # Builds with no Long-Term Servicing edition are unaffected: Windows 10 22H2 is past end of life for everyone.
     assert classify("Windows", "10.0.19045.5371", _TODAY).state == STATE_PAST_END_OF_LIFE
 
@@ -217,15 +219,17 @@ def test_apple_and_android_releases_are_matched_on_the_major_version() -> None:
     assert classify("macOS", "15.1", _TODAY).state == STATE_SUPPORTED
     assert classify("macOS", "13.7", _TODAY).confidence == "derived"
     # Apple left macOS 14 out of five rounds of fixes and then patched it on 2026-12-21: neither supported nor ended.
-    sonoma = classify("macOS", "14.8.9", _TODAY)
-    assert (sonoma.state, sonoma.reason) == (STATE_UNKNOWN, REASON_NOT_IN_TABLE)
+    # iOS 15 and 16 were last patched on 2026-05-11, and iOS 18 four times since.
+    for system, version in (("macOS", "14.8.9"), ("iOS", "16.7.16"), ("iOS", "15.8.8")):
+        skipped = classify(system, version, _TODAY)
+        assert (skipped.state, skipped.reason) == (STATE_UNKNOWN, REASON_NOT_IN_TABLE), (system, version)
     # Releases older than the oldest listed major ended no later than the floor entry's date.
     assert classify("macOS", "10.15.7", _TODAY).state == STATE_PAST_END_OF_LIFE
-    # Apple still patched iPadOS 17 (17.7.11) and iOS 16 and 15 in May 2026, so none is called end of life.
-    for system, version in (("iOS", "17.7.7"), ("iPadOS", "17.7.11"), ("iOS", "16.7.16"), ("iOS", "15.8.8")):
+    # Apple still patched iPadOS 17 (17.7.12) on 2026-12-21, so it is not called end of life.
+    for system, version in (("iOS", "17.7.7"), ("iPadOS", "17.7.12")):
         assert classify(system, version, _TODAY).state == STATE_SUPPORTED, (system, version)
     ios_17 = classify("iPadOS", "17.1", _TODAY)
-    assert ios_17.release_id == "ios-17" and ios_17.end_of_support is None and "17.7.11" in str(ios_17.note)
+    assert ios_17.release_id == "ios-17" and ios_17.end_of_support is None and "17.7.12" in str(ios_17.note)
     assert classify("iOS", "14.8.1", _TODAY).state == STATE_PAST_END_OF_LIFE
     assert classify("iOS", "18.5", _TODAY).state == STATE_SUPPORTED
     assert classify("Android", "13", _TODAY).state == STATE_PAST_END_OF_LIFE
@@ -313,3 +317,9 @@ def test_r111_a_windows_kernel_row_classifies_windows_8_1() -> None:
     assert classify("Windows", "6.1.7601", date(2026, 11, 21), table=table).reason == REASON_NOT_IN_TABLE
     # A 10.0 build never matches a kernel row.
     assert classify("Windows", "10.0.19045.1", date(2026, 11, 21), table=table).release_id == "windows-10-22h2"
+
+
+def test_android_dates_are_those_of_the_last_bulletin_that_lists_the_release() -> None:
+    """Three rows held another date: one with day and month swapped, two of the first bulletin without the release."""
+    dates = {row["major"]: row["end_of_support"] for row in _TABLE["platforms"]["android"]["releases"] if row.get("end_of_support") and row.get("major", 0) >= 7}
+    assert dates == {7: "2019-10-07", 8: "2021-10-04", 9: "2022-01-04", 10: "2023-02-06", 11: "2024-02-05", 12: "2025-03-03", 13: "2025-12-01"}

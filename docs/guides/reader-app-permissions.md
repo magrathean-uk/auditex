@@ -229,7 +229,7 @@ Auditex sends only reads to these APIs. Collector: power_platform. SCuBA: MS.POW
 
 ## Step 7: Check it worked
 
-The audit machine needs PowerShell 7 (`pwsh`) and the `ExchangeOnlineManagement` module 3.8.0 or later for the
+The audit machine needs PowerShell 7 (`pwsh`; 7.6 or later for module 3.10.0 and newer) and the `ExchangeOnlineManagement` module 3.8.0 or later for the
 Exchange and Security & Compliance reads; these are not tenant permissions. Then run one command with the IDs
 from step 1 and the key and thumbprint from step 4. Replace every `<...>` placeholder, angle brackets included,
 with your own value before you run it:

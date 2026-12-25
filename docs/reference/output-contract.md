@@ -930,8 +930,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 #### Devices, detection and scores
 
-- `os_lifecycle_unknown_reasons` in `device_posture_summary`: macOS 14 devices now count under `release_not_in_table`. They were
-  past end of life.
+- `os_lifecycle_unknown_reasons` in `device_posture_summary`: macOS 14 devices now count under `release_not_in_table` (they were
+  past end of life), and so do iOS and iPadOS 15 and 16 devices (they were supported).
+- `os_lifecycle_table_verified_on` is `2026-12-25`. The end dates of Android 7, 8, 9, 10 and 13 changed; the state did not.
+- `intune.device_os_end_of_life`: medium instead of high for Windows build 14393, whose `extended_support_until` is `2029-10-09`.
 - `framework_mappings.mitre_attack`: `T1685` replaces `T1562` (`intune.defender_av_off`, `intune.defender_realtime_protection_off`,
   `detection.no_alert_policies`), and `T1685.002` replaces `T1562.008` (`detection.unified_audit_log_disabled`,
   `detection.mailbox_audit_disabled`, `detection.mailbox_audit_bypass`). MITRE revoked the old identifiers.
@@ -2804,9 +2806,9 @@ and between the general date and `ltsc_end_of_support` on a build an LTSC editio
 does not show the edition, so the state is unknown (`os_edition_dependent_for_<n>_devices`). A release without an end date
 (current macOS, iOS, iPadOS and Android versions) is supported only while the table is fresh: more than 180 days after
 `verified_on` it is unknown (`lifecycle_table_out_of_date`) until a newer Auditex brings a newer table. Windows Server shares some builds and is not a
-Windows client here (`platform_not_covered`). iOS and iPadOS 17 are not called end of life: Apple still issued iPadOS 17 security updates
-on 2026-05-11. macOS 14 is left out of the table on purpose, so it is unknown (`release_not_in_table`): Apple skipped it in five rounds
-of security updates and then patched it on 2026-12-21. Tests check the schema, that no release past its last day is labelled supported, and that every release cites a source.
+Windows client here (`platform_not_covered`). iOS and iPadOS 17 are not called end of life: Apple still issued an iPadOS 17 security update
+on 2026-12-21. macOS 14 and iOS and iPadOS 15 and 16 are left out of the table on purpose, so they are unknown (`release_not_in_table`): Apple
+skipped macOS 14 in five rounds of security updates and then patched it on 2026-12-21, and last patched iOS 15 and 16 on 2026-05-11. Tests check the schema, that no release past its last day is labelled supported, and that every release cites a source.
 
 **Detection coverage.** The `defender_alert_api` signal (title "Defender alert source present") is `on` only when an
 alert from a Defender service (`serviceSource`) was seen, or a Defender service plan is licensed, and the alerts API

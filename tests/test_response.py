@@ -299,3 +299,20 @@ def test_user_audit_history_needs_its_time_window(tmp_path: Path, monkeypatch, w
     assert adapter.run_calls == []
     blockers = json.loads((tmp_path / "contoso-no-window" / "blockers" / "blockers.json").read_text(encoding="utf-8"))
     assert missing in json.dumps([row for row in blockers if row["item"] == "response.arguments"])
+
+
+def test_an_allowed_override_of_the_audit_history_brings_its_own_dates(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
+    adapter = _FakeAdapter()
+    monkeypatch.setattr("azure_tenant_audit.response.get_adapter", lambda _name: adapter)
+    monkeypatch.setattr("azure_tenant_audit.response._lab_tenant_ids", lambda: {"lab-tenant"})
+    command = 'Search-UnifiedAuditLog -UserIds "user@example.com" -StartDate "2026-12-01" -EndDate "2026-12-05" -ResultSize 100'
+    assert run_response(
+        ResponseConfig(
+            tenant_name="contoso", out_dir=tmp_path, tenant_id="lab-tenant", action="user_audit_history", target="user@example.com",
+            intent="review smoke", auditor_profile="exchange-reader", execute=True, allow_lab_response=True, allow_write=True,
+            command_override=command, allow_command_override=True, run_name="override",
+            exchange_session={"kind": "exchange_online", "access_token": _lab_token("lab-tenant"), "organization": "lab.onmicrosoft.com"},
+        )
+    ) == 0
+    assert adapter.run_calls == [command]

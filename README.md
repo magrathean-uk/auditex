@@ -13,7 +13,7 @@
   <a href="https://magrathean.uk/solutions/auditex/privacy/">Privacy</a>
 </p>
 
-- A **Python** command-line tool and local MCP server for Microsoft 365 and Google Workspace tenant audits. It needs Python 3.11, 3.12, 3.13, 3.14 or 3.15, on Linux, macOS or Windows through WSL2. The Exchange Online, Defender and data loss prevention checks of a Microsoft 365 audit also need PowerShell 7 and the ExchangeOnlineManagement module 3.8.0 or later on the audit machine; see the [setup guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/setup-guide.md).
+- A **Python** command-line tool and local MCP server for Microsoft 365 and Google Workspace tenant audits. It needs Python 3.11, 3.12, 3.13, 3.14 or 3.15, on Linux, macOS or Windows through WSL2. The Exchange Online, Defender and data loss prevention checks of a Microsoft 365 audit also need PowerShell 7 (7.6 or later for module 3.10.0 and newer) and the ExchangeOnlineManagement module 3.8.0 or later on the audit machine; see the [setup guide](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/setup-guide.md).
 - Audit runs write nothing to a production tenant and read no message bodies or file contents.
 - Evidence stays in a run folder on your own computer, and Auditex sends no telemetry.
 - A report is evidence from an automated run, not a certificate, assurance opinion or penetration test. Run it only against a tenant you own or have the owner's written authorisation to audit.

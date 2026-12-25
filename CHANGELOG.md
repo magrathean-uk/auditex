@@ -622,6 +622,12 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - macOS 14 is no longer called end of life. Apple left it out of five rounds of security updates and then patched it on
   21 December 2026 (14.8.10), so the end-of-life finding for these devices is replaced by an unknown state: they read
   neither supported nor ended.
+- iOS and iPadOS 15 and 16 are no longer called supported. Apple last patched them in May 2026 and has patched iOS 18 four times
+  since, so they read unknown too.
+- Every other release in the end-of-life table was checked again on 25 December 2026. Five Android end dates changed; the
+  releases were past end of life before.
+- Windows 10 build 14393 stays past end of life, but the finding is medium instead of high and names the paid updates that
+  Microsoft sells for LTSB 2016 until 9 October 2029. The build does not show the edition.
 - Findings and mappings name the current MITRE ATT&CK techniques: T1685 and T1685.002 instead of T1562 and T1562.008, which
   MITRE revoked in April 2026. Earlier runs keep the old identifiers.
 - Enterprise applications. Secrets and certificates held by a service principal itself, SAML signing certificates

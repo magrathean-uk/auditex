@@ -268,7 +268,7 @@ def exchange_version_advice(module_version: object, powershell_version: object, 
     if ps is None:
         return "unknown", "PowerShell version is unknown; check compatibility with ExchangeOnlineManagement."
     if module[0] >= (3, 10, 0, 0) and ps[0][0] == 7 and (ps[0] < (7, 6, 0, 0) or (ps[0] == (7, 6, 0, 0) and ps[1])):
-        return "powershell_upgrade", "ExchangeOnlineManagement 3.10.x needs PowerShell 7.6 or later on PowerShell 7."
+        return "powershell_upgrade", "ExchangeOnlineManagement 3.10.0 or later needs PowerShell 7.6 or later on PowerShell 7."
     return "current", "ExchangeOnlineManagement and PowerShell versions meet the current readiness advice."
 
 

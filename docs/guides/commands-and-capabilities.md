@@ -26,7 +26,7 @@ Auditex's final planned feature series is complete. It stays on PyPI and in this
 - `auditex demo`, a guided walkthrough on a fictional company, and `auditex report explorer`, a self-contained interactive HTML view of any run.
 - `auditex verify`, which checks downloaded release files against `SHA256SUMS`, the CycloneDX SBOM, the signed release tag and PyPI provenance. From 2.7.0, releases are reproducible byte for byte from their tag and are published through PyPI Trusted Publishing with attestations; earlier releases have no attestations. See [release integrity](../reference/security-privacy.md#release-integrity).
 
-The package needs Python 3.11, 3.12, 3.13, 3.14 or 3.15. Its required runtime dependencies are `requests`, `msal` and `cryptography`. The Exchange Online, Defender and data loss prevention checks of a Microsoft 365 audit also need PowerShell 7 and the ExchangeOnlineManagement module 3.8.0 or later on the audit machine (`auditex doctor` shows `Exchange ready: yes`); the [setup guide](setup-guide.md) has the steps. Google Workspace, MCP support and the local answer are optional extras.
+The package needs Python 3.11, 3.12, 3.13, 3.14 or 3.15. Its required runtime dependencies are `requests`, `msal` and `cryptography`. The Exchange Online, Defender and data loss prevention checks of a Microsoft 365 audit also need PowerShell 7 (7.6 or later for module 3.10.0 and newer) and the ExchangeOnlineManagement module 3.8.0 or later on the audit machine (`auditex doctor` shows `Exchange ready: yes`); the [setup guide](setup-guide.md) has the steps. Google Workspace, MCP support and the local answer are optional extras.
 
 ## Evidence, not a certificate
 

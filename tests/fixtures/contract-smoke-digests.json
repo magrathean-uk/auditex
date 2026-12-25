@@ -1,5 +1,5 @@
 {
-  "commit": "f4009488141e04d124cfc19f9e988700855336ac",
+  "commit": "4e5875e8cb7daa99dd32fc06c32b99091c9371b2",
   "runs": {
     "ci-admin-set": {
       "findings/findings.json": "11bafcd1aaaaef717df8948c51bcc5327d31ce1562e6925930de518ec3c7a47c",
@@ -16,9 +16,9 @@
       "summary.md": "1139009fd0db9ccc7bb8e160042ea396137fc8e3692e43276b39974f2efe080a"
     },
     "ci-endpoint-posture": {
-      "findings/findings.json": "37be83bbbd9b4cad43845540eccf040f48e783bdfb5ed615f80c68b897528236",
+      "findings/findings.json": "ed97245dcd79d4a8d6647ec61a8116886eb3b0bc9ecc4fd0d6adbbf6d63bffc6",
       "reports/action-plan.json": "03d9bbfae24119a39800eaead5815080866881d947ff88908a7ab70c8f200863",
-      "reports/report-pack.json": "b134ae70377ec3b18ebe18775aa808c336495eb8b1a8fb5b9bef0239185d7c73",
+      "reports/report-pack.json": "d73573cb04272b5bbf5868b1ff677b67839f8704aef2f1117f96fd7cd306bbc5",
       "summary.json": "309db63e216f911afd2863432c2838faa2f1c22c9c5532c9c31be466b69597a5",
       "summary.md": "7d16a8003d76a01025414c480413862690e401a2b74f3dbddd92a8b71a0116b3"
     },
@@ -45,11 +45,11 @@
     },
     "ci-projection-demo": {
       "explainer:policy_explanations": "9cc8ea81a927b726c57934034b63341279dc337d4e18b1e81ea41503f214406e",
-      "findings/findings.json": "6fec4747e4cdfc2fa2a0e4f6377b65642fb9a54051d92766944843d053b0d18b",
+      "findings/findings.json": "4b9280285f4bdbcbb801830761ddcc82a08579dd23f723bb731141d6a4ac0a81",
       "model_assessment.json": "27acda387a054adfff9379577b895d9f3714450e787d44e9e2fc70a4b5882fa3",
       "projection:project_run.report": "5dc39767e056ed51be0cb3e856945214562ea8b366aedb80f75864a5b07ceb79",
       "reports/action-plan.json": "f66532fe668c3b623a82968153a8637962eb44d4203753c33527451bb93745c7",
-      "reports/report-pack.json": "6e057bbe40280482259e8e98b28752935deeaddf709c5592778cb9d8da192d5b",
+      "reports/report-pack.json": "ea0276f96ec3d18cc94e98c3bb96d6f0341c1e002b29600637300efd5a7f2465",
       "summary.json": "d1810eb7d3258d84de895d8b9c59ce4a894debd4e9169a427c26d054aea04616",
       "summary.md": "eb220f8e4a5006bfa4a82911fdfc187bf904f2c5b067b0211e6507ab6ab83518"
     },

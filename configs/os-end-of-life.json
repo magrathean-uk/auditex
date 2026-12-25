@@ -1,7 +1,7 @@
 {
-  "_documentation": "Dated operating-system end-of-life table used by the intune.device_os_end_of_life rule. Auditex reads it from configs/ and never from the network. verified_on is the date every entry was last checked against its sources; refresh the table (and verified_on) when a release is added or a date changes, and keep tests/test_os_lifecycle.py green. end_of_support is the last day the vendor serves security updates for every General Availability edition of the release; a device is past end of life only after that date. end_of_support_home_pro is the earlier date for Home and Pro editions when it differs: between the two dates the edition decides, and Intune's osVersion does not show it, so the rule reports unknown (edition_dependent) rather than guess. ltsc_end_of_support is the last day of the latest Long-Term Servicing release that shares the build (LTSC, LTSB or IoT Enterprise LTSC): osVersion does not show the edition, so between end_of_support and ltsc_end_of_support the state is unknown (edition_dependent), and only after ltsc_end_of_support is the build past end of life. Windows Server shares some builds and is not covered. extended_support_until is a paid extension (Windows 10 ESU) whose enrolment Auditex cannot see. end_of_support is null while the vendor still patches the release; more than 180 days after verified_on such a release is unknown, because the vendor may have stopped since. A release that is not in the table, or a version that cannot be parsed, is unknown, never supported. macOS 14 is left out on purpose: Apple's security releases page lists no macOS 14 update in the five rounds between 2026-09-14 and 2026-12-14 that macOS 15 received, and then 14.8.10 on 2026-12-21, so it is neither ended nor shown to be supported. confidence is vendor_published for dates the vendor publishes and derived for Apple and Android, which publish none.",
+  "_documentation": "Dated operating-system end-of-life table used by the intune.device_os_end_of_life rule. Auditex reads it from configs/ and never from the network. verified_on is the date every entry was last checked against its sources; refresh the table (and verified_on) when a release is added or a date changes, and keep tests/test_os_lifecycle.py green. end_of_support is the last day the vendor serves security updates for every General Availability edition of the release; a device is past end of life only after that date. end_of_support_home_pro is the earlier date for Home and Pro editions when it differs: between the two dates the edition decides, and Intune's osVersion does not show it, so the rule reports unknown (edition_dependent) rather than guess. ltsc_end_of_support is the last day of the latest Long-Term Servicing release that shares the build (LTSC, LTSB or IoT Enterprise LTSC): osVersion does not show the edition, so between end_of_support and ltsc_end_of_support the state is unknown (edition_dependent), and only after ltsc_end_of_support is the build past end of life. Windows Server shares some builds and is not covered. extended_support_until is a paid extension (Windows 10 ESU) whose enrolment Auditex cannot see. end_of_support is null while the vendor still patches the release; more than 180 days after verified_on such a release is unknown, because the vendor may have stopped since. A release that is not in the table, or a version that cannot be parsed, is unknown, never supported. Three Apple releases are left out on purpose, because they are neither ended nor shown to be supported. Apple's security releases page lists no macOS 14 update in the five rounds between 2026-09-14 and 2026-12-14 that macOS 15 received, and then 14.8.10 on 2026-12-21. It lists iOS and iPadOS 15 and 16 last on 2026-05-11, and iOS 18 four times since. confidence is vendor_published for dates the vendor publishes and derived for Apple and Android, which publish none.",
   "schema_version": "2026-10-22",
-  "verified_on": "2026-11-22",
+  "verified_on": "2026-12-25",
   "scope": "Windows 10 and 11 releases (matched on the build number in osVersion; Long-Term Servicing editions that share a build are recorded as ltsc_end_of_support), Windows 8.1 (matched on its 6.3 kernel version), macOS, iOS and iPadOS (matched on the major version) and Android (matched on the major version). Windows Server and Windows IoT editions other than IoT Enterprise LTSC are not covered.",
   "platforms": {
     "windows": {
@@ -281,14 +281,17 @@
           "end_of_support": "2019-04-09",
           "end_of_support_home_pro": "2018-04-10",
           "ltsc_end_of_support": "2026-10-13",
+          "extended_support_until": "2029-10-09",
           "basis": "vendor_lifecycle",
           "confidence": "vendor_published",
           "sources": [
             "https://learn.microsoft.com/en-us/lifecycle/products/windows-10-enterprise-and-education",
             "https://learn.microsoft.com/en-us/lifecycle/products/windows-10-home-and-pro",
-            "https://learn.microsoft.com/en-us/windows/release-health/release-information"
+            "https://learn.microsoft.com/en-us/windows/release-health/release-information",
+            "https://learn.microsoft.com/en-us/lifecycle/products/windows-10-2016-ltsb",
+            "https://learn.microsoft.com/en-us/lifecycle/faq/extended-security-updates"
           ],
-          "note": "Windows 10 Enterprise LTSB 2016 shares build 14393 and reached end of updates on 2026-10-13. Windows Server 2016 shares the build too and is not covered by this table.",
+          "note": "Windows 10 Enterprise LTSB 2016 shares build 14393 and reached end of support on 2026-10-13. LTSB 2016 devices enrolled in the paid Extended Security Updates programme can receive security updates to 2029-10-09; enrolment is not visible to Auditex. Other 1607 editions are not in that programme. Windows Server 2016 shares the build too and is not covered by this table.",
           "status": "end_of_life"
         },
         {
@@ -391,7 +394,7 @@
             "https://support.apple.com/en-gb/100100",
             "https://endoflife.date/macos"
           ],
-          "note": "Still receiving security updates (15.8.1, 2026-09-28).",
+          "note": "Still receiving security updates (15.8.5, 2026-12-21).",
           "status": "supported"
         },
         {
@@ -469,32 +472,6 @@
           "status": "end_of_life"
         },
         {
-          "id": "ios-15",
-          "name": "iOS and iPadOS 15",
-          "major": 15,
-          "basis": "apple_last_security_release",
-          "confidence": "derived",
-          "sources": [
-            "https://support.apple.com/en-gb/100100",
-            "https://endoflife.date/ios"
-          ],
-          "note": "Apple still issued security updates for iOS 15 on 2026-05-11 (15.8.8) for devices that cannot run a newer release.",
-          "status": "supported"
-        },
-        {
-          "id": "ios-16",
-          "name": "iOS and iPadOS 16",
-          "major": 16,
-          "basis": "apple_last_security_release",
-          "confidence": "derived",
-          "sources": [
-            "https://support.apple.com/en-gb/100100",
-            "https://endoflife.date/ios"
-          ],
-          "note": "Apple still issued security updates for iOS 16 on 2026-05-11 (16.7.16) for devices that cannot run a newer release.",
-          "status": "supported"
-        },
-        {
           "id": "ios-17",
           "name": "iOS and iPadOS 17",
           "major": 17,
@@ -504,7 +481,7 @@
             "https://support.apple.com/en-gb/100100",
             "https://endoflife.date/ios"
           ],
-          "note": "Apple still issued iPadOS 17 security updates on 2026-05-11 (17.7.11) for iPads that cannot run iPadOS 18, as it did for iOS 16 and 15. The last iPhone release is iOS 17.7.7 (2025-05-13), but iOS and iPadOS share this entry and Intune reports an iPad as iOS or iPadOS depending on the enrolment, so the release is not called end of life.",
+          "note": "Apple still issued a security update for iPadOS 17 on 2026-12-21 (17.7.12), for iPads that cannot run iPadOS 18. It lists none for iPhones, but iOS and iPadOS share this entry and Intune reports an iPad as iOS or iPadOS depending on the enrolment, so the release is not called end of life.",
           "status": "supported"
         },
         {
@@ -517,7 +494,7 @@
             "https://support.apple.com/en-gb/100100",
             "https://endoflife.date/ios"
           ],
-          "note": "Still receiving security updates (18.7.10, 2026-08-17).",
+          "note": "Still receiving security updates (18.7.13, 2026-12-21).",
           "status": "supported"
         },
         {
@@ -570,56 +547,56 @@
           "id": "android-7",
           "name": "Android 7",
           "major": 7,
-          "end_of_support": "2019-10-01",
+          "end_of_support": "2019-10-07",
           "basis": "aosp_last_security_bulletin",
           "confidence": "derived",
           "sources": [
             "https://source.android.com/docs/security/bulletin",
             "https://endoflife.date/android"
           ],
-          "note": "Date of the last Android Open Source Project security patch for the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
+          "note": "Publication date of the last Android security bulletin that lists the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
           "status": "end_of_life"
         },
         {
           "id": "android-8",
           "name": "Android 8",
           "major": 8,
-          "end_of_support": "2021-01-10",
+          "end_of_support": "2021-10-04",
           "basis": "aosp_last_security_bulletin",
           "confidence": "derived",
           "sources": [
             "https://source.android.com/docs/security/bulletin",
             "https://endoflife.date/android"
           ],
-          "note": "Date of the last Android Open Source Project security patch for the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
+          "note": "Publication date of the last Android security bulletin that lists the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
           "status": "end_of_life"
         },
         {
           "id": "android-9",
           "name": "Android 9",
           "major": 9,
-          "end_of_support": "2022-01-01",
+          "end_of_support": "2022-01-04",
           "basis": "aosp_last_security_bulletin",
           "confidence": "derived",
           "sources": [
             "https://source.android.com/docs/security/bulletin",
             "https://endoflife.date/android"
           ],
-          "note": "Date of the last Android Open Source Project security patch for the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
+          "note": "Publication date of the last Android security bulletin that lists the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
           "status": "end_of_life"
         },
         {
           "id": "android-10",
           "name": "Android 10",
           "major": 10,
-          "end_of_support": "2023-03-06",
+          "end_of_support": "2023-02-06",
           "basis": "aosp_last_security_bulletin",
           "confidence": "derived",
           "sources": [
             "https://source.android.com/docs/security/bulletin",
             "https://endoflife.date/android"
           ],
-          "note": "Date of the last Android Open Source Project security patch for the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
+          "note": "Publication date of the last Android security bulletin that lists the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
           "status": "end_of_life"
         },
         {
@@ -633,7 +610,7 @@
             "https://source.android.com/docs/security/bulletin",
             "https://endoflife.date/android"
           ],
-          "note": "Date of the last Android Open Source Project security patch for the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
+          "note": "Publication date of the last Android security bulletin that lists the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
           "status": "end_of_life"
         },
         {
@@ -647,21 +624,21 @@
             "https://source.android.com/docs/security/bulletin",
             "https://endoflife.date/android"
           ],
-          "note": "Date of the last Android Open Source Project security patch for the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
+          "note": "Publication date of the last Android security bulletin that lists the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
           "status": "end_of_life"
         },
         {
           "id": "android-13",
           "name": "Android 13",
           "major": 13,
-          "end_of_support": "2026-03-02",
+          "end_of_support": "2025-12-01",
           "basis": "aosp_last_security_bulletin",
           "confidence": "derived",
           "sources": [
             "https://source.android.com/docs/security/bulletin",
             "https://endoflife.date/android"
           ],
-          "note": "Date of the last Android Open Source Project security patch for the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
+          "note": "Publication date of the last Android security bulletin that lists the release. Some manufacturers patch their own builds for longer, so check the device maker's support policy before treating the device as unpatched.",
           "status": "end_of_life"
         },
         {

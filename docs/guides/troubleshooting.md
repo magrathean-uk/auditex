@@ -79,7 +79,7 @@ auditex setup --exchange
 ```
 
 In an installed package (pipx or pip) `auditex setup` installs nothing and only prints the manual steps. Install
-PowerShell 7 with your package manager, then in PowerShell (`pwsh`):
+PowerShell 7.6 or later with your package manager, then in PowerShell (`pwsh`):
 
 ```powershell
 Install-Module ExchangeOnlineManagement -Scope CurrentUser -Repository PSGallery -RequiredVersion 3.10.1

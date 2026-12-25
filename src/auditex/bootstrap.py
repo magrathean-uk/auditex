@@ -287,7 +287,7 @@ def run_setup(*, with_exchange: bool = False, with_pwsh: bool = False, with_mcp:
             "auditex setup prepares a source checkout; this Auditex is an installed package, so its Python is ready.\n"
             "Optional packs are installed by hand:\n"
             f"  MCP server:      {extra_install_command('mcp')}\n"
-            f"  Exchange checks: install PowerShell 7, then ExchangeOnlineManagement {EXCHANGE_MODULE_VERSION} from PSGallery\n"
+            f"  Exchange checks: install PowerShell 7.6 or later, then ExchangeOnlineManagement {EXCHANGE_MODULE_VERSION} from PSGallery\n"
             "                   for the current user (that exact version, without trusting the gallery)\n"
             "Run auditex doctor to check."
         )
