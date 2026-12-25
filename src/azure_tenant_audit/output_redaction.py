@@ -12,8 +12,10 @@ import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from itertools import chain
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from .citations import build_citation_summary, dedupe_citations
 from .dns_shareable import dns_ref_text, shareable_dns_record
@@ -331,6 +333,9 @@ class RedactionContext:
     run_paths: tuple[str, ...] = ()
     protected_names: frozenset[str] = frozenset()
     protected_ids: frozenset[str] = frozenset()
+    # Ids that belong to one person, each with the account name of a OneDrive or "": matched as whole tokens, not by one
+    # pattern over all of them (``_person_ids``).
+    person_ids: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False, repr=False)
     vocabulary: frozenset[str] = frozenset()
     incomplete: bool = False
     # What made the context incomplete, as safe ``(label, reason class)`` pairs (see ``ContextIncompleteError``) and
@@ -570,6 +575,11 @@ def _person(keys: Mapping[str, Any]) -> _Person | None:
     )
 
 
+def _is_address(value: str) -> bool:
+    """Whether a value is nothing but an address; a name can hold one too (``Robin Ashdown (robin@example.test)``)."""
+    return re.fullmatch(r"[^\s<>()@]+@[^\s<>()@]+", value.strip()) is not None
+
+
 def _referenced_people(keys: Mapping[str, Any]) -> Iterator[tuple[str, _Person]]:
     """The people a record names in prefixed fields (the owner of an application, the member of a group, the user who
     consented, the user a permission is granted to), each with the field that holds the name. The field names stay out
@@ -579,11 +589,12 @@ def _referenced_people(keys: Mapping[str, Any]) -> Iterator[tuple[str, _Person]]
         ("membertype", "memberdisplayname", "memberprincipalname", "memberid"),
         ("principaltype", "principaldisplayname", "principalname", "principalid"),
         ("targettype", "targetname", "targetuserprincipalname", "targetid"),
+        ("objecttype", "objectdisplayname", "objectprincipalname", "objectid"),
     ):
         name = keys.get(shown)
-        if str(keys.get(kind, "")).lower() not in ("user", "siteuser") or not _usable(name):
+        if str(keys.get(kind, "")).lower() not in ("user", "siteuser", _D5_PERSON_ODATA) or not _usable(name):
             continue
-        if "@" in name or _GUID_RE.fullmatch(name):  # an address or id in place of a name has its own mask
+        if _is_address(name) or _GUID_RE.fullmatch(name):  # an address or id in place of a name has its own mask
             continue
         person = _person({"displayname": name, "userprincipalname": keys.get(address), "id": keys.get(object_id)})
         if person is not None:
@@ -594,6 +605,7 @@ def _referenced_people(keys: Mapping[str, Any]) -> Iterator[tuple[str, _Person]]
 class _Found:
     names: set[str] = field(default_factory=set)
     ids: set[str] = field(default_factory=set)
+    person_ids: dict[str, str] = field(default_factory=dict)
     vocabulary: set[str] = field(default_factory=set)
     keys: set[str] = field(default_factory=set)
     persons: set[_Person] = field(default_factory=set)
@@ -603,6 +615,7 @@ class _Found:
         self.names |= other.names
         self.persons |= other.persons
         self.ids |= other.ids
+        self.person_ids |= other.person_ids
         self.vocabulary |= other.vocabulary
         self.keys |= other.keys
         self.limit_hits += other.limit_hits
@@ -762,6 +775,96 @@ _DRIVE_URL_PART_RE = re.compile(r"%[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|(?P<id>[A-Za
 _DRIVE_LINK_NORM = "webviewlink"
 
 
+# OneDrive addresses of every Microsoft cloud. The path holds the account name of the owner.
+_SITE_OWNER = r"(?:%(?!2f)[0-9a-f]{2}|[\w.~-])+"
+_SITE_PATH = r"(?:/|%2f)personal(?:/|%2f)"
+# The address of a whole OneDrive, not of a folder or a site below it.
+_PERSONAL_SITE_RE = re.compile(
+    rf"https?://[a-z0-9-]+-my\.sharepoint(?:-[a-z]+)?\.[a-z.]+/personal/(?P<owner>{_SITE_OWNER})/?", re.IGNORECASE)
+# The account name in a text: behind the OneDrive host of the same address, or at the start of a server-relative path
+# (``?id=%2Fpersonal%2F...`` too). ``/personal/`` anywhere else is part of another address or name.
+_HOSTED_OWNER_RE = re.compile(
+    rf"(?P<path>-my\.sharepoint[^\s\"'<>|]{{0,2048}}?{_SITE_PATH})(?P<owner>{_SITE_OWNER})", re.IGNORECASE)
+_RELATIVE_OWNER_RE = re.compile(rf"(?<![^\s\"'<>()\[\]=,;:|])(?P<path>{_SITE_PATH})(?P<owner>{_SITE_OWNER})", re.IGNORECASE)
+_SITE_OWNER_PSEUDONYM_RE = re.compile(rf"user-{_HEX16}")
+# How SharePoint titles a OneDrive that nobody renamed.
+_ONEDRIVE_TITLE_RE = re.compile(r"^\s*OneDrive\s*[-\u2013\u2014:]\s*(?=\S)", re.IGNORECASE)
+
+
+def _site_owner(normed: Mapping[str, Any]) -> str | None:
+    """The account name in the address of a OneDrive, ``None`` for any other record."""
+    url = normed.get("weburl", normed.get("siteurl"))
+    match = _PERSONAL_SITE_RE.fullmatch(url) if isinstance(url, str) else None
+    return unquote(match["owner"]) if match else None
+
+
+# Kinds of catalogue rows (the last part of ``object_kind``) that name a person.
+_CATALOGUE_PEOPLE = frozenset({
+    "user", "googleuser", "usersigninactivity", "userregistrationdetail", "authmethodregistration",
+})
+
+
+def _names_a_person(normed: Mapping[str, Any], belongs_to_a_person: Callable[[str], bool]) -> tuple[str, ...]:
+    """The fields of a record that hold a person's name although the record is no directory person: the title of a
+    OneDrive, the sender name of a send-as address, and a row of the run's name catalogue, which copies the names of
+    every section under an object id. Such a row names a person when its kind says so or when its id is that of a
+    person or a OneDrive (``belongs_to_a_person``); its name alone never decides, because a group can have it too."""
+    if _site_owner(normed) is not None:
+        return ("displayname", "sitename", "name", "title")
+    if "@" in str(normed.get("sendasemail", "")):
+        return ("displayname",)
+    if "objectkind" in normed and "sourcesection" in normed:
+        object_id = normed.get("objectid")
+        if _norm(str(normed["objectkind"]).rpartition(".")[2]) in _CATALOGUE_PEOPLE or (
+            isinstance(object_id, str) and belongs_to_a_person(object_id)
+        ):
+            return ("displayname",)
+    return ()
+
+
+# The id of a Google account (21 digits today) and the id that Microsoft Graph gives a role assignment or a consent:
+# base64url of the object GUIDs it joins, among them that of the person.
+_GOOGLE_ACCOUNT_ID_RE = re.compile(r"[0-9]{15,}")
+_ENCODED_GUIDS_RE = re.compile(r"(?:[A-Za-z0-9_-]{43}|[A-Za-z0-9_-]{64})(?:-[A-Za-z0-9]{1,3})*")
+_PERSON_ID_TOKEN_RE = re.compile(_PSEUDONYM_KEEP + r"|(?<![A-Za-z0-9_])(?P<hit>[0-9]{15,}|[A-Za-z0-9_-]{43,80})(?![A-Za-z0-9_-])")
+
+
+def _person_ids(normed: Mapping[str, Any]) -> dict[str, str]:
+    """The permanent ids a record names that belong to one person, for whole-token matching in every text of the output.
+    A tenant can have tens of thousands, so they never become one pattern. The id of a OneDrive is no token; with the
+    account of its owner it says whose name a row of the name catalogue holds."""
+    kind, value = normed.get("kind"), normed.get("id")
+    owner = _site_owner(normed)
+    if isinstance(value, str) and owner is not None:
+        return {value: owner}
+    if kind == "google_role_assignment":
+        value = normed.get("assignedto")
+    if not isinstance(value, str) or not isinstance(kind, str):
+        return {}
+    if kind == "google_group_member":
+        value = value.rpartition(":")[2]
+    if kind in ("google_user", "google_group_member", "google_role_assignment"):
+        return {value: ""} if _GOOGLE_ACCOUNT_ID_RE.fullmatch(value) else {}
+    if kind in ("role_assignment", "role_assignment_schedule", "role_eligibility_schedule", "application_consent"):
+        return {value: ""} if _ENCODED_GUIDS_RE.fullmatch(value) else {}
+    return {}
+
+
+# In place of the identity of a person record (``_Person``): the owner of a OneDrive, who may have left the directory,
+# and a further name for a person whom the directory holds (never counted as one more person).
+_SITE_OWNER_IDENTITY = ("", "", "site")
+_ALIAS_IDENTITY = ("", "", "alias")
+
+
+def _site_owners(owner: str, titles: Iterable[Any]) -> Iterator[_Person]:
+    """The owner of a OneDrive as a person, from its title. The site list gives the account name as the title, which is
+    no name, and one ordinary word (``Projects``) is none to look for in text."""
+    for title in dict.fromkeys(_ONEDRIVE_TITLE_RE.sub("", title) for title in titles if _usable(title)):
+        phrase = _phrase(title)
+        if phrase != _phrase(owner) and not _structural(title) and (" " in phrase or not phrase.isascii()):
+            yield (title, (title,), "", "", (owner,), _SITE_OWNER_IDENTITY)
+
+
 def _drive_ids(normed: Mapping[str, Any]) -> set[str]:
     """The Drive IDs a record names. The ID of a file or folder opens it when its link is shared, so it is masked
     wherever it is quoted: a finding id, an affected object, a record key or a link."""
@@ -833,11 +936,15 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
                 normed = {_norm(k): v for k, v in item.items()}
                 privileged = _privileged_keys(normed)
                 found.ids.update(_drive_ids(normed))
+                found.person_ids.update(_person_ids(normed))
                 if _is_directory_person(normed):
                     person = _person(normed)
                     if person is not None:
                         found.persons.add(person)
                 found.persons.update(person for _, person in _referenced_people(normed))
+                owner = _site_owner(normed)
+                if owner is not None:
+                    found.persons.update(_site_owners(owner, [normed.get(k) for k in ("displayname", "sitename", "name")]))
                 for key, member in item.items():
                     norm = _norm(key)
                     if isinstance(key, str) and len(key) <= 64 and "@" not in key:
@@ -1278,6 +1385,7 @@ class _Discovery:
     snapshot: Snapshot = ()
     persons: frozenset[_Person] = frozenset()
     directory_partial: bool = False
+    person_ids: Mapping[str, str] = field(default_factory=dict)
 
 
 @guarded_operation
@@ -1342,7 +1450,7 @@ def _scan_run_identities(run_path: Path, *, read: bool = True) -> _Discovery:
     found = scan.found
     return _Discovery(
         frozenset(found.names), frozenset(found.ids), frozenset(found.vocabulary), tuple(labelled), tuple(sorted(scan.fingerprints)),
-        frozenset(found.persons), scan.users_cut or not scan.users_read,
+        frozenset(found.persons), scan.users_cut or not scan.users_read, found.person_ids,
     )
 
 
@@ -1418,6 +1526,7 @@ def _run_context(run_dir: str | Path) -> tuple[RedactionContext, frozenset[_Pers
         "run_paths": run_path_roots(run_path),
         "protected_names": names,
         "protected_ids": ids,
+        "person_ids": discovery.person_ids,
         "vocabulary": vocabulary,
     }
     return RedactionContext(**values, directory_partial=discovery.directory_partial), discovery.persons
@@ -1433,6 +1542,7 @@ def context_for_runs(run_dirs: Iterable[str | Path], paths: Iterable[str | Path]
     roots: set[str] = set()
     names: set[str] = set()
     ids: set[str] = set()
+    person_ids: dict[str, str] = {}
     vocabulary: set[str] = set()
     files: list[tuple[str, str]] = []
     omitted = 0
@@ -1457,6 +1567,7 @@ def context_for_runs(run_dirs: Iterable[str | Path], paths: Iterable[str | Path]
         roots.update(context.run_paths)
         names.update(context.protected_names)
         ids.update(context.protected_ids)
+        person_ids.update(context.person_ids)
         vocabulary.update(context.vocabulary)
     for path in paths:
         roots.update(run_path_roots(path))
@@ -1471,6 +1582,7 @@ def context_for_runs(run_dirs: Iterable[str | Path], paths: Iterable[str | Path]
         run_paths=tuple(sorted(roots, key=lambda r: (-len(r), r))),
         protected_names=frozenset(names),
         protected_ids=frozenset(ids),
+        person_ids=person_ids,
         vocabulary=frozenset(vocabulary),
         incomplete=incomplete,
         incomplete_reasons=_reason_strings(kept, omitted),
@@ -1758,6 +1870,34 @@ def _combine(current: str | None, new: str) -> str:
     return min(current, new)
 
 
+_D5_MAX_SPELLING_CHARS = 256
+
+
+@dataclass
+class _Spellings:
+    """The recorded names that start with the same word and the same two characters after it, folded, each with its
+    canonical name; and their lengths as written, so that a place in a text costs one look-up for each length, not one
+    for each name."""
+
+    names: dict[str, str] = field(default_factory=dict)
+    lengths: tuple[int, ...] = ()  # longest first
+
+    def add(self, written: str, canonical: str) -> None:
+        folded = _fold(written)
+        self.names[folded] = min(canonical, self.names.get(folded, canonical))
+        if len(written) not in self.lengths:
+            self.lengths = tuple(sorted((*self.lengths, len(written)), reverse=True))
+
+
+def _only_as_written(raw: str, vocabulary: frozenset[str]) -> bool:
+    """Whether a recorded name the word walk cannot follow may be matched as it is written."""
+    phrase = _phrase(raw)
+    dropped = _drop_reason(phrase, vocabulary, raw)
+    if dropped == "too_short":  # two letters of another script are a full name; two Latin letters are any word
+        return not phrase.isascii() and sum(c.isalpha() for c in phrase) >= 2 and phrase not in vocabulary
+    return dropped is None and len(raw) <= _D5_MAX_SPELLING_CHARS and not _written_joinable(raw)
+
+
 @dataclass
 class _NameIndex:
     """``table`` maps every key phrase to its person's canonical name and every proper prefix of a key to ``""``."""
@@ -1769,6 +1909,16 @@ class _NameIndex:
     # Coverage, never published: every person with at least one spelling that cannot be masked, as identity group
     # (``oid:``, ``upn:`` or ``name:`` and the value) to the earliest reason in ``D5_REASONS``.
     unmatched: dict[str, str] = field(default_factory=dict)
+    # Recorded names that are safe to match but whose separators the word walk does not follow (``Kim Farrow / HR``),
+    # and short ones in another script (``李伟``): matched only as written. First word -> what follows it -> spellings.
+    spelled: dict[str, dict[str, _Spellings]] = field(default_factory=dict)
+
+    def add_spelling(self, raw: str, canonical: str) -> None:
+        first = _D5_WORD_RE.search(raw)
+        if first is not None:
+            written = raw[first.start():].rstrip()
+            head = _fold(written[len(first[0]):len(first[0]) + 2])
+            self.spelled.setdefault(_fold(first[0]), {}).setdefault(head, _Spellings()).add(written, canonical)
 
     def add(self, phrase: str, canonical: str) -> None:
         table = self.table
@@ -1823,12 +1973,18 @@ def _unmatched_people(
     return people
 
 
-def _build_index(persons: Collection[_Person], vocabulary: frozenset[str]) -> _NameIndex:
-    """The index over every person record of a context, identities resolved once over all of them."""
+def _build_index(
+    persons: Collection[_Person], vocabulary: frozenset[str], base: _NameIndex | None = None,
+) -> _NameIndex:
+    """The index over every person record of a context, identities resolved once over all of them. ``base`` is the index
+    of the context when ``persons`` were found in a value: a site owner whom either knows is no further person."""
     index = _NameIndex()
     pending: list[tuple[str, str, str, str]] = []
     later: list[tuple[str, str]] = []
-    for person in persons:
+    owners = sorted((person for person in persons if person[5] == _SITE_OWNER_IDENTITY), key=lambda person: (person[0], person[4]))
+    if owners:
+        persons = [person for person in persons if person[5] != _SITE_OWNER_IDENTITY]
+    for person in chain(persons, _unknown_owners(owners, index, base, later)):
         canonical = person[0]
         derived: set[str] = set()
         keys, reason = _person_keys(person, vocabulary, derived)
@@ -1838,7 +1994,14 @@ def _build_index(persons: Collection[_Person], vocabulary: frozenset[str]) -> _N
             else:
                 index.add(key, canonical)
         if reason is not None:
-            pending.append((*_identity(person), canonical, reason))
+            if person[5] != _ALIAS_IDENTITY:
+                pending.append((*_identity(person), canonical, reason))
+            for raw in person[1]:
+                if _only_as_written(raw, vocabulary):
+                    index.add_spelling(raw, canonical)
+                    masked = OUTPUT_EMAIL_RE.sub(_Redactor._mask_email, raw)
+                    if masked != raw:  # an address in the name is masked before names are looked for
+                        index.add_spelling(masked, canonical)
     # A form without titles or middle initials (``john smith`` of ``John A. Smith``) is added only where no recorded
     # spelling holds the phrase, so it never takes another person's name; between derived forms the smallest wins.
     table = index.table
@@ -1849,6 +2012,27 @@ def _build_index(persons: Collection[_Person], vocabulary: frozenset[str]) -> _N
     if pending:
         index.unmatched = _unmatched_people(pending, persons)
     return index
+
+
+def _unknown_owners(
+    owners: Iterable[_Person], index: _NameIndex, base: _NameIndex | None, later: Iterable[tuple[str, str]],
+) -> Iterator[_Person]:
+    """What the titles of OneDrive sites add, read one by one after every person record is in ``index``: the owner as a
+    person when no record has that account or name, and the title as a further name of the person who has the account
+    when it is not one of their names already (a former name, a qualifier)."""
+    derived: set[str] | None = None
+
+    def known(phrase: str) -> str | None:
+        return next((name for table in (index, base) if table is not None and (name := table.table.get(phrase))), None)
+
+    for owner in owners:
+        if derived is None:
+            derived = {key for key, _canonical in later}
+        title = _phrase(owner[0])
+        if known(title) or title in derived:
+            continue
+        account = known(_phrase(owner[4][0]))
+        yield (account, owner[1], "", "", (), _ALIAS_IDENTITY) if account else owner
 
 
 def _names_as_persons(names: Iterable[str]) -> list[_Person]:
@@ -1888,10 +2072,12 @@ class _NameMatcher:
     """The bounded D5 pass over one string (see the section comment). ``probes`` counts dictionary probes and
     ``widest`` the largest token window held, for the scan-budget tests."""
 
-    __slots__ = ("table", "overlay", "skip", "key", "probes", "widest")
+    __slots__ = ("table", "overlay", "skip", "key", "probes", "widest", "spelled")
 
     def __init__(self, table: dict[str, str], key: bytes, overlay: dict[str, str] | None = None,
-                 skip: frozenset[str] = frozenset()) -> None:
+                 skip: frozenset[str] = frozenset(),
+                 spelled: Iterable[dict[str, dict[str, _Spellings]]] = ()) -> None:
+        self.spelled = tuple(spellings for spellings in spelled if spellings)
         self.table = table
         self.overlay = overlay or {}
         self.skip = skip
@@ -1903,6 +2089,43 @@ class _NameMatcher:
         self.probes += 1
         found = self.overlay.get(phrase)
         return self.table.get(phrase) if found is None else found
+
+    def _as_written(self, text: str, match: re.Match[str], first: str) -> tuple[int, str] | None:
+        """The longest recorded spelling that starts at ``match``, the word ``first``: where it ends, and its person."""
+        start, best = match.start(), None
+        following = text[match.end():match.end() + 2]
+        for index in self.spelled:
+            heads = index.get(first)
+            if heads is None:
+                continue
+            # A spelling of one word (``李伟``) has nothing after it; any other shares the next two characters.
+            for spellings in filter(None, (heads.get(head) for head in dict.fromkeys((_fold(following), _fold(following[:1]), "")))):
+                window = text[start:start + spellings.lengths[0]]
+                folded = _fold(window)
+                aligned = len(folded) == len(window)
+                for length in spellings.lengths:
+                    stop = start + length
+                    if best is not None and stop <= best[0]:
+                        break
+                    if stop > len(text):
+                        continue
+                    written = folded[:length] if aligned else _fold(text[start:stop])
+                    canonical = spellings.names.get(written)
+                    if (canonical and not (text[stop - 1].isalnum() and text[stop:stop + 1].isalnum())
+                            and _phrase(written) not in self.skip):
+                        best = (stop, canonical)
+                        break
+        return best
+
+    def person(self, value: str) -> str | None:
+        """The canonical name of the person whom ``value``, as a whole, names."""
+        phrase = _phrase(value)
+        canonical = self._probe(phrase) if phrase and phrase not in self.skip else None
+        if canonical:
+            return canonical
+        first = _D5_WORD_RE.search(value)
+        written = self._as_written(value, first, _fold(first[0])) if first is not None else None
+        return written[1] if written is not None and written[0] == len(value.rstrip()) else None
 
     def mask(self, text: str, markup: bool = False) -> str:
         if not text:
@@ -1916,12 +2139,15 @@ class _NameMatcher:
             match = ahead.popleft() if ahead else next(tokens, None)
             if match is None:
                 break
+            if match.start() < last:
+                continue  # inside the spelling that was just replaced
             if match.lastgroup != "tok" or len(match[0]) > _D5_MAX_TOKEN_CHARS:
                 lead = -1
                 continue
             if lead >= 0 and (text[lead_end:lead_end + 1] == "," or not _joins(text[lead_end:match.start()])):
                 lead = -1  # a comma never joins a title to what follows (``Dear Sir, Jane Doe``)
             first = _fold(match[0])
+            as_written = self._as_written(text, match, first) if self.spelled else None
             phrase = first
             value = self._probe(phrase)
             best: tuple[int, str, str] | None = None  # (tokens beyond the first, phrase, canonical)
@@ -2002,7 +2228,19 @@ class _NameMatcher:
                     # No extra probe or larger window: an unresolved name must never survive a budget refusal.
                     # An earlier shorter hit does not resolve the initial-bearing extension at the window limit.
                     return TEXT_PLACEHOLDER
-            if best is None or best[1] in self.skip:
+            if best is not None and best[1] in self.skip:
+                best = None
+            if as_written is not None and (
+                best is None or as_written[0] >= (ahead[best[0] - 1] if best[0] else match).end()
+            ):
+                # The longest name wins: ``Zoë Ashdown`` over a person called ``Zoë``.
+                start = lead if lead >= last else match.start()
+                pieces += (text[last:start], _USER_PREFIX + pseudonym(self.key, as_written[1]))
+                last, lead = as_written[0], -1
+                while ahead and ahead[0].start() < last:
+                    ahead.popleft()
+                continue
+            if best is None:
                 if first in _D5_TITLES and match[0][:1].isupper():
                     if lead < 0:
                         lead = match.start()
@@ -2229,6 +2467,7 @@ class _Redactor:
         if found.limit_hits:
             raise ContextIncompleteError((("<output value>", REASON_LIMIT),))
         ids |= found.ids
+        self.person_ids = {**context.person_ids, **found.person_ids}
         # D5: the context's index (built once per context) plus an overlay for people found only in this value. A
         # role or group name found only in the value protects the same words at lookup time.
         base = _context_index(context)
@@ -2237,9 +2476,13 @@ class _Redactor:
         persons = found.persons
         persons.update(_names_as_persons(found.names - context.protected_names))
         overlay: dict[str, str] = {}
+        unmatched = [base.unmatched]
+        spelled = [base.spelled]
         if persons:
             table = base.table
-            found_index = _build_index(persons, context_vocabulary | value_vocabulary)
+            found_index = _build_index(persons, context_vocabulary | value_vocabulary, base)
+            unmatched.append(found_index.unmatched)
+            spelled.append(found_index.spelled)
             for phrase, canonical in found_index.table.items():
                 current = table.get(phrase)
                 if current and canonical and (phrase in found_index.derived) != (phrase in base.derived):
@@ -2250,7 +2493,8 @@ class _Redactor:
                     overlay[phrase] = combined
             del found_index
         del found, persons  # this frame's last references to the value's discovery sets
-        self.matcher = _NameMatcher(base.table, self.key, overlay, value_vocabulary)
+        self.unmatched = tuple(unmatched)  # by identity: the people whose names the text pass cannot follow
+        self.matcher = _NameMatcher(base.table, self.key, overlay, value_vocabulary, spelled)
         # Immutable ids are protected by value, whatever their shape and case (``planted_immutable_id`` is as much an id
         # as a base64 one); the pseudonym is that of the id as discovered, so every spelling gets the same one. The only
         # boundary is a word character (so ``key=ID``, ``/users/ID/`` and ``a-ID`` are all caught); the only floor is
@@ -2290,6 +2534,9 @@ class _Redactor:
         value = OUTPUT_EMAIL_RE.sub(self._mask_email, value)
         value = _ENCODED_EMAIL_RE.sub(self._mask_encoded_email, value)
         value = _GUID_RE.sub(self._mask_guid, value)
+        if "personal" in value.lower():
+            value = _HOSTED_OWNER_RE.sub(self._address_owner, value)
+            value = _RELATIVE_OWNER_RE.sub(self._relative_owner, value)
         # D5 applies to every string, controlled values and group or role names included (DEC-003); a mapping key
         # shaped as a product identifier is masked only when it is, as a whole, a person's name.
         # The path of a product file is no person's name: ``normalized/incidents.json`` stays the file it names.
@@ -2299,6 +2546,8 @@ class _Redactor:
             value = self.matcher.mask(value, self.markup)
         if not key and self.id_re is not None:
             value = self.id_re.sub(self._identifier, value)
+        if not key and self.person_ids:
+            value = _PERSON_ID_TOKEN_RE.sub(self._account_id, value)
         return value
 
     @staticmethod
@@ -2349,8 +2598,6 @@ class _Redactor:
 
     @staticmethod
     def _mask_encoded_email(match: re.Match[str]) -> str:
-        from urllib.parse import unquote
-
         local, domain = match["local"], match["domain"]
         if f"{unquote(local)}@{domain}".lower() in PUBLIC_ADDRESSES or domain.replace(".", "").isdigit():
             return match[0]
@@ -2363,6 +2610,50 @@ class _Redactor:
 
     def _identifier(self, match: re.Match[str]) -> str:
         return match["keep"] or _IMMUTABLE_PREFIX + pseudonym(self.key, self.id_canonical.get(match["hit"].lower(), match["hit"]))
+
+    def _relative_owner(self, match: re.Match[str]) -> str:
+        """A server-relative path, where only an owner with a domain counts (``name_contoso_com``)."""
+        return self._address_owner(match) if unquote(match["owner"]).count("_") >= 2 else match[0]
+
+    def _address_owner(self, match: re.Match[str]) -> str:
+        """A OneDrive address with its whole owner part replaced, so nothing of the account name stays beside the
+        pseudonym."""
+        written = match["owner"]
+        kept = written.rstrip(".-~")  # the full stop of a sentence is no part of the address
+        owner, trail = unquote(kept), written[len(kept):]
+        if not owner or _SITE_OWNER_PSEUDONYM_RE.fullmatch(owner):
+            return match[0]
+        return f"{match['path']}{_D5_ID_PREFIX}{pseudonym(self.key, self._owner_name(owner))}{trail}"
+
+    def _owner_name(self, owner: str) -> str:
+        """What the pseudonym of a OneDrive owner is made from: the name of the person who has this account, or whose
+        full name starts it (an address from before a domain change), else the account name. No key has more words than
+        ``_D5_MAX_KEY_TOKENS``, so a longer part of the account name is never looked up."""
+        parts = owner.split("_", _D5_MAX_KEY_TOKENS)
+        whole = len(parts) if len(parts) <= _D5_MAX_KEY_TOKENS else 0
+        for count in range(min(len(parts), _D5_MAX_KEY_TOKENS), 0, -1):
+            phrase = _phrase(" ".join(parts[:count]))
+            if count == whole or " " in phrase:
+                person = self.matcher.person(phrase)
+                if person:
+                    return person
+        return owner.lower()
+
+    def _named(self, value: str, owner: str | None) -> str:
+        """A field that holds nothing but a person's name, as that person's pseudonym. The account of a OneDrive says
+        who its owner is, whatever the site is called."""
+        if _PSEUDONYM_RE.match(value):
+            return value
+        return _USER_PREFIX + pseudonym(self.key, self._owner_name(owner) if owner else self.matcher.person(value) or value)
+
+    def _belongs_to_a_person(self, object_id: str) -> bool:
+        """Whether an id is that of a OneDrive or of a person whom the text pass cannot follow (it masks the others)."""
+        group = "oid:" + object_id.lower()
+        return object_id in self.person_ids or any(group in people for people in self.unmatched)
+
+    def _account_id(self, match: re.Match[str]) -> str:
+        hit = match["hit"]
+        return _IMMUTABLE_PREFIX + pseudonym(self.key, hit) if hit in self.person_ids else match[0]
 
     def _drive_url(self, match: re.Match[str]) -> str:
         """A Drive address without the IDs in it, whether or not the run's evidence names them. An ID always holds a
@@ -2423,6 +2714,8 @@ class _Redactor:
         normed = {_norm(k): v for k, v in record.items()}
         person = _person(normed) if _is_directory_person(normed) else None
         referenced = dict(_referenced_people(normed))
+        named = _names_a_person(normed, self._belongs_to_a_person)
+        owner = (_site_owner(normed) or self.person_ids.get(str(normed.get("objectid")))) if named else None
         group = str(normed.get("principaltype", "")).lower() == "group"
         rows: list[tuple[Any, Any, Any]] = []
         for key, item in record.items():
@@ -2448,6 +2741,8 @@ class _Redactor:
                     item = item if _PSEUDONYM_RE.match(item) else _IMMUTABLE_PREFIX + pseudonym(self.key, item.strip().lower())
                 elif norm in referenced:
                     item = _USER_PREFIX + pseudonym(self.key, referenced[norm][0])
+                elif norm in named and not _is_address(item):  # an address in place of a name has its own mask
+                    item = self._named(item, owner)
                 elif norm == _DRIVE_LINK_NORM:
                     item = TEXT_PLACEHOLDER
                 elif norm in _CUSTOMER_ID_KEYS and _GOOGLE_CUSTOMER_ID_RE.fullmatch(item):

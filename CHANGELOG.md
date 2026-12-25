@@ -176,6 +176,16 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   from the read: next actions, the list of API calls, blockers, collection gaps, resolver and MTA-STS fetch errors, the
   public footprint table and the finding on a federated domain. They showed its name, in some rows beside the pseudonym.
   A pack that was made earlier keeps the names, so make it again before you share it.
+- The same goes for people. The shareable exports, the customer pack and the MCP comparison showed the owner's name of a
+  OneDrive site, and the name of anyone whose name ends in a qualifier such as "(External)", has a separator or is very
+  short, in the name catalogue and the directory relationships of the export. The name of such a mailbox was also readable
+  in every finding on it, because Exchange uses it as the id. The account name of someone who has left stayed readable in
+  the OneDrive address. All of these are pseudonyms now.
+- Google account ids, and the ids of role assignments and consents, which hold the object id of the person in encoded form,
+  are pseudonyms in shareable output too. A Google finding id there reads `<rule>:Id <digest>`.
+- `AUDITEX_BREAK_GLASS_ACCOUNTS` reads `@file` as `--break-glass-accounts` does. It kept the path itself as an account and
+  the customer pack showed it. A path without the `@`, or beside other entries, now stops the
+  run with exit status 2, for the option as well.
 - An MTA-STS policy host with a certificate for another name is reported as a certificate error with urllib3 1.26 too. There
   it read as a host that gave no answer.
 - An offline replay of a raw file from an earlier version keeps the earlier reading of its SPF and DMARC records.

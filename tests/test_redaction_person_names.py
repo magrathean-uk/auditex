@@ -258,7 +258,9 @@ def test_a_separator_spelling_in_another_record_is_reported() -> None:
     context = _context(_user(id="u1"), reference)
     assert context.unmatched_names == (("separator", 1),)
     out = redact_output("Updated by Kovalenko (Priya); Priya Kovalenko agreed", context=context)
-    assert out.startswith("Updated by Kovalenko (Priya); User ")  # readable, and never with an empty count
+    assert out.startswith("Updated by User ") and out.count("User ") == 2 and "Kovalenko" not in out  # masked as recorded
+    other = redact_output("Updated by Priya (Kovalenko)", context=context)
+    assert other == "Updated by Priya (Kovalenko)"  # another spelling stays readable, and never with an empty count
 
 
 def test_the_note_is_true_for_every_reason() -> None:

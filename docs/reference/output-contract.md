@@ -383,7 +383,7 @@ place, and `verify-pack` reports it as `unexpected_file`. The practice run itsel
 
 Version `2026-12-25` (the release after 2026.12.1) covers the paragraph "Added in `2026-12-25`" and everything under "Added or changed after 2026.12.1, by area" below. A run that was finalized under an earlier version keeps that version in its manifest, still loads and validates, and can be compared with a new one. A tool that reads runs or shared output should look at these changes first:
 
-- Values that changed their form: the domain of a DNS read in the shareable exports and the customer pack is a pseudonym everywhere; Google `truncated_sections` name the kind of list without an address; the count keys of `ai_safe/run_summary.json` name the kind of read without its object.
+- Values that changed their form: the domain of a DNS read in the shareable exports and the customer pack is a pseudonym everywhere; Google `truncated_sections` name the kind of list without an address; the count keys of `ai_safe/run_summary.json` name the kind of read without its object; Google account ids and the ids of role assignments and consents in shareable output are `Id <digest>`, also inside finding ids and record keys.
 - Values that are new in a known field: `not_assessed` reasons such as `dmarc_record_unreadable` and `attack_routes_without_finding:<n>`, the returned value `invalid_record`, and new `error_class` values on Google coverage rows.
 - Rows and fields that are no longer written: per-site `sitePermissions` rows, the Google `aliases:<user>` coverage rows, and the descriptions of Google groups and calendars in the normalised records.
 - Verdicts: controls that read `pass` or `met` on missing or unusable evidence no longer do. The changelog lists them under "Verdicts that change".
@@ -817,6 +817,11 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   `additionalDetails`. The property names stay.
 - Shareable output: `ip_address`, `ipAddress`, `serial_number` and `serialNumber` hold a pseudonym, and the name
   fields of owners, members, principals and targets of type user hold one as well.
+- Shareable output: the name fields of OneDrive sites, of `translation_catalog` rows about people, of
+  `directory_relationship_objects` of type user and of Gmail send-as addresses hold a pseudonym, and so does the account
+  name in a OneDrive address. Google account ids and the ids of role assignments, role schedules and consents are
+  `Id <digest>` wherever they are quoted, for example `google.admin_2sv_not_enrolled:Id <digest>`. The run folder keeps all of
+  them as read.
 - `auditex` with an unknown first word exits with status 2 and prints `auditex: unknown command; run auditex --help
   for the list`.
 
@@ -2628,7 +2633,7 @@ record per run that collected Conditional Access policies (`break_glass_assessme
 `policies_missing_exclusion`, and `operator_account_ids` (the object IDs of the accounts the operator listed, with the members read of a listed group). An entry is looked up in the full user and group lists the run read (the chunk files, never the 20-row inline sample) by object ID, user principal name, mail and display name; an entry that matches nothing is recorded in `unresolved_accounts` and named in the findings, never dropped. The same resolution is used by the break-glass check and by every identity control verdict. Conditional Access policy records gain `missing_break_glass_exclusion`,
 `break_glass_in_scope`, `break_glass_enforces` (`mfa` or `block`) and the accounts the policy does and
 does not exclude. The same list is the allow-list for the MFA and legacy-authentication verdicts: an exclusion of one of its users or groups does not count against them (see the identity control verdicts above). The accounts come from `--break-glass-accounts` (comma-separated object IDs, user
-principal names, mail addresses, display names or group names, or `@file`, one per line) or `AUDITEX_BREAK_GLASS_ACCOUNTS`; the option
+principal names, mail addresses, display names or group names, or `@file`, one per line) or `AUDITEX_BREAK_GLASS_ACCOUNTS`, in the same forms; a file path among the entries, with or without the `@`, ends the command with exit status 2; the option
 wins. Entries are separated by commas or semicolons (or lines in a file); spaces are part of an entry, so a group
 is listed by its display name; a `#` that starts a line or follows whitespace begins a comment, and one inside an
 entry (a guest user principal name contains `#EXT#`) does not; there is no limit on the number of entries. List the group your policies exclude when the accounts are excluded through it: a group counts as excluded when

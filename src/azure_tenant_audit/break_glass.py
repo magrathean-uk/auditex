@@ -99,16 +99,51 @@ def parse_accounts(value: str | Iterable[str] | None) -> list[str]:
     return entries
 
 
+class PathGivenError(OSError):
+    """The list holds the path of a file. The text is fixed and never holds the path."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "an entry is the path of a file, not an account. To read the accounts from a file, give @ and its path and "
+            "nothing else; a group whose name looks like a path can be given by its object ID or in such a file")
+
+
+# A path of any system, also behind a variable. A group name can hold these characters (``Ops/IT``, ``CORP\\bg.admin``,
+# ``~Emergency Access``), so one alone is no path; a slash with the extension of a list is.
+_PATH = re.compile(
+    r"@|.*@(?:[/\\~.]|[A-Za-z]:[/\\])|file:/|~[/\\]|\.{1,2}[/\\]|[A-Za-z]:[/\\]|\\\\|\$\{?\w+\}?[/\\]|%\w+%[/\\]"
+    r"|.*[/\\].*\.(?:txt|text|csv|tsv|lst|list|json|ya?ml|conf|cfg|ini|md|xlsx?)$", re.IGNORECASE)
+_QUOTES = "'\"`\u2018\u2019\u201c\u201d"
+
+
+def _is_path(entry: str) -> bool:
+    if _PATH.match(entry) or ("@" not in entry and os.path.isfile(entry)):
+        return True
+    first = re.match(r"/[^/]+(?=/)", entry)  # ``/usr/share/bg`` and not ``/Tier 0/Break Glass``
+    return first is not None and os.path.isdir(first[0])
+
+
+def _accounts_in_text(value: str) -> list[str]:
+    """The entries of a list given as text. The list is recorded in the run and shared with the customer, so a path of
+    the operator's machine stops the run instead of being kept as an account that matches nobody."""
+    entries = parse_accounts(value)
+    for entry in entries:
+        if _is_path(entry):
+            raise PathGivenError
+    return entries
+
+
 def load_accounts_argument(value: str | Sequence[str] | None) -> list[str]:
     """The ``--break-glass-accounts`` value: a list, or ``@path`` for a file with one entry per line.
 
-    Raises ``OSError`` for a file that cannot be admitted or read. Invalid UTF-8 is a fixed,
-    path-free ``UnsafeRunFileError``, so a run stops before any tenant call.
+    Raises ``OSError`` for a file that cannot be admitted or read and for a path without the ``@``. Invalid
+    UTF-8 is a fixed, path-free ``UnsafeRunFileError``, so a run stops before any tenant call.
     """
     if value is None:
         return []
     if not isinstance(value, str):
         return parse_accounts(list(value))
+    value = value.strip().strip(_QUOTES).strip()
     if value.startswith("@"):
         from .guarded_io import UnsafeRunFileError, read_guarded_bytes
         invalid = False
@@ -119,14 +154,19 @@ def load_accounts_argument(value: str | Sequence[str] | None) -> list[str]:
         if invalid:
             raise UnsafeRunFileError("break-glass-accounts") from None
         return parse_accounts(text)
-    return parse_accounts(value.strip())
+    return _accounts_in_text(value)
+
+
+def load_operator_accounts(value: str | Sequence[str] | None) -> list[str]:
+    """The list a run starts with: the flag, else ``AUDITEX_BREAK_GLASS_ACCOUNTS``, which takes the same forms."""
+    return load_accounts_argument(value) or load_accounts_argument(os.environ.get(ENV_VAR))
 
 
 def configured_accounts(explicit: Sequence[str] | None = None) -> list[str]:
     """The operator's break-glass list: the explicit argument, else ``AUDITEX_BREAK_GLASS_ACCOUNTS``."""
     if explicit:
         return parse_accounts(list(explicit))
-    return parse_accounts(os.environ.get(ENV_VAR))
+    return load_accounts_argument(os.environ.get(ENV_VAR))
 
 
 # The reads that say which roles an account holds now. PIM eligibility is not among them: a role-targeted policy applies
