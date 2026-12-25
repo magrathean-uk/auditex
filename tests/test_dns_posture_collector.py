@@ -538,11 +538,11 @@ def test_a_failed_dkim_selector_is_unknown_only_when_no_other_selector_has_a_key
 
 
 @pytest.mark.parametrize(("parent", "rules"), [
-    ("v=DMARC1; p=reject; rua=mailto:d@contoso.com", set()),
-    ("v=DMARC1; p=none; sp=reject; rua=mailto:d@contoso.com", set()),
-    ("v=DMARC1; p=reject; sp=none; rua=mailto:d@contoso.com", {"dmarc_monitor_only"}),
-    ("v=DMARC1; p=reject; sp=quarantine; rua=mailto:d@contoso.com", {"dmarc_not_reject"}),
-    ("v=DMARC1; p=reject; sp=rejct; rua=mailto:d@contoso.com", {"dmarc_monitor_only"}),
+    ("v=DMARC1; p=reject; rua=mailto:d@contoso.com; ruf=mailto:d@contoso.com", set()),
+    ("v=DMARC1; p=none; sp=reject; rua=mailto:d@contoso.com; ruf=mailto:d@contoso.com", set()),
+    ("v=DMARC1; p=reject; sp=none; rua=mailto:d@contoso.com; ruf=mailto:d@contoso.com", {"dmarc_monitor_only"}),
+    ("v=DMARC1; p=reject; sp=quarantine; rua=mailto:d@contoso.com; ruf=mailto:d@contoso.com", {"dmarc_not_reject"}),
+    ("v=DMARC1; p=reject; sp=rejct; rua=mailto:d@contoso.com; ruf=mailto:d@contoso.com", {"dmarc_monitor_only"}),
     (None, {"dmarc_missing"}),
 ])
 def test_a_subdomain_is_judged_by_the_dmarc_policy_it_inherits(parent: str | None, rules: set[str]) -> None:

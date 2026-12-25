@@ -149,7 +149,8 @@ def test_findings_flag_missing_dkim_selectors_for_custom_domain() -> None:
     assert finding["severity"] == "medium"
 
 
-def test_findings_skip_microsoft_managed_domains() -> None:
+def test_only_the_records_an_administrator_answers_for_are_judged_on_the_initial_domain() -> None:
+    """Microsoft runs the DKIM keys, MTA-STS, TLS-RPT and BIMI of ``*.onmicrosoft.com``; SPF and DMARC are judged."""
     snapshot = _snapshot_with_dns(
         [
             {
@@ -165,8 +166,8 @@ def test_findings_skip_microsoft_managed_domains() -> None:
     )
 
     findings = build_findings([], normalized_snapshot=snapshot)
-    domain_findings = [f for f in findings if "dns_posture:contoso.onmicrosoft.com" in f["id"]]
-    assert domain_findings == []
+    rules = {f["rule_id"] for f in findings if "dns_posture:contoso.onmicrosoft.com" in f["id"]}
+    assert rules == {"dns_posture.spf_missing", "dns_posture.dmarc_missing"}
 
 
 def test_findings_flag_multiple_spf_records_as_high() -> None:

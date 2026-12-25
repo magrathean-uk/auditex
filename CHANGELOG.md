@@ -25,7 +25,9 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
   finding. An account whose state is unknown does not make up the minimum. Accounts without a creation date are judged
   on their last sign-in.
 - **Google Workspace.** A unit inherits a setting from the nearest unit above it, not only from the top one.
-- **Mail records.** Several SPF records, or a revoked DKIM key, no longer pass.
+- **Mail records.** Several SPF records, or a revoked DKIM key, no longer pass. The report now judges
+  SPF and DMARC on the `*.onmicrosoft.com` domain, as `auditex assess` does, so a tenant that never published a DMARC
+  record for it gets a high finding and fails CIS 2.1.10 and MS.EXO.4.1v1, 4.2v1 and 4.4v1.
 - **Breach sweep.** Excluding a Global Administrator who is not an emergency access account, or guests, from a policy is
   reported. A cut audit log keeps the changes that were read, and old evidence no longer reads as clear.
 - **Framework tables.** A rule whose input is missing is `not_assessed`, not a pass, also when the finding that says so
@@ -39,6 +41,8 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - `auditex gate` and `gate-drift` block a run in which a collector read nothing at all, for example when no Teams token
   was available. `--allow-partial` still accepts such a run.
 - `gate-drift` blocks when the current run is not newer than the baseline.
+- The first `gate-drift` against a baseline of an earlier version can fail on a tenant that did not change, for example
+  on the DMARC record of its `*.onmicrosoft.com` domain, which was not judged before. Take a new baseline once.
 - `auditex notify send --execute` exits 1 when the message did not reach everyone.
 - A Microsoft 365 live run refuses an unknown name in `--collectors` or `--exclude`, a `--since` or `--until` that is no
   usable time window, a missing `--env` or `--config` file, a run name that is already used, a run folder that another
@@ -86,7 +90,10 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - The mail-forwarding controls read not assessed when Exchange did not return the values behind them.
 - The guest invitation controls fail when every member may invite guests, and read not assessed when the setting was
   not returned.
-- The Secure Score rule reads not assessed when Microsoft returns no usable score.
+- The rule on open Teams external access reads not assessed when it was not read whether user-level policies may replace
+  the organisation-wide domain list, as MS.TEAMS.2.1 already did. It passed when the switch was missing.
+- The Secure Score rule reads not assessed when the newest score that Microsoft returns is not usable, a score above the
+  maximum included. An older score no longer stands in for it.
 - The standing privilege rule names each permanent holder of a privileged role; one eligible assignment no longer
   clears it. Accounts listed with --break-glass-accounts are left out.
 - A disabled Global Administrator no longer gets a critical finding for missing MFA registration.
@@ -132,6 +139,26 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 - A domain without one effective DMARC record no longer passes MS.EXO.4.2v1 and MS.EXO.4.4v1. New low findings
   `dns_posture.dmarc_not_reject` (the policy is quarantine) and `dns_posture.dmarc_rua_missing` (no address for
   aggregate reports) decide those controls for a published record.
+- SPF and DMARC are judged on `*.onmicrosoft.com` domains too. The report left them out and still passed their controls.
+  An administrator can publish the DMARC record in the Microsoft 365 admin center. The records that Microsoft runs
+  there (DKIM, MTA-STS, TLS-RPT, BIMI), DMARC on a `*.mail.onmicrosoft.com` domain and a Microsoft domain that takes no
+  mail are not judged, and a rule that judged no domain at all reads not assessed instead of pass.
+- A TXT record that only begins like SPF, such as `v=spf1include:...` or `v=spf10`, or one with a space in front, is not
+  an SPF record. It passed MS.EXO.2.2v3; the domain now has `dns_posture.spf_missing`.
+- A DMARC record that does not begin with exactly `v=DMARC1`, such as `v=dmarc1` or one with a space in front, is ignored
+  by receivers. It passed; the Microsoft 365 report now counts it as no record, and does not let the record of a parent
+  domain pass instead.
+- New low finding `dns_posture.dmarc_ruf_missing`: the DMARC record names no address at which the organisation can get
+  failure reports, which MS.EXO.4.4v1 asks for beside the aggregate reports. CISA's address alone is no such contact, and
+  neither is a web address: receivers send reports by mail. `dns_posture.dmarc_rua_missing` follows the same rule.
+- A DMARC record that gives a tag twice, such as `p=none; p=reject`, leaves the rules that read this tag not assessed. The
+  report used the last value, so the record could pass. A Google Workspace run says so in a `google.evidence_unknown`
+  finding, also for a subdomain whose own record it could not read: it judged such a subdomain by its parent's policy.
+- `auditex compare` and `gate-drift` judge a DNS finding on the record of its own domain. A finding is no longer called
+  resolved because the later run did not judge that domain, and one unclear domain no longer hides what changed on another.
+- The next actions of the shareable exports and of the customer pack show the domain of a DNS finding as a pseudonym, as
+  the finding itself does. They showed its name.
+- An offline replay of a raw file from an earlier version keeps the earlier reading of its SPF and DMARC records.
 - An SPF record with neither an `all` term nor a `redirect=` raises `dns_posture.spf_passthrough` and fails
   MS.EXO.2.2v3, because receivers treat it as `?all`.
 - One failed DNS lookup no longer discards the other records of a domain: each record type is read on its own with one
@@ -339,6 +366,11 @@ run-bundle contract stays `2026-12-05`; new fields are listed under "Contract hi
 
 #### Reports and exports
 
+- `ai_safe/run_summary.json` says that it holds no personal data, but its counts were named after the mailbox user or
+  the domain that was read, and the customer pack copied them. They are now counted by kind of read, for example
+  `message_rules`, and its lists of cut reads no longer name an eDiscovery case. A pack made from an older run folder
+  keeps the old names. The lists that called `ai_context.json` AI-safe now say that it can hold personal data, as the
+  file does.
 - Reports name only the collectors that were not read in full, also when the summary section is left out.
 - A run that read Power Platform or Power BI says that their 16 SCuBA policies were not judged until `auditex assess`
   has run; it no longer reads as complete.

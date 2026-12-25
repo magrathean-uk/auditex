@@ -42,6 +42,7 @@ DKIM = "v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADzqsynthkey"
 GOOGLE_DOMAIN = "zq-posture-google.test"
 GOOGLE_ALIAS = "zq-alias-google.test"
 GOOGLE_DERIVED = "zq-derived-google.test"
+GOOGLE_DUPLICATE = "zq-posture-duplicate.test"
 DERIVED_QUERY = "_dmarc.zq-derived-receiver.test"
 M365_DOMAIN = "zq-posture-m365.test"
 M365_PCT_DOMAIN = "zq-pct-m365.test"
@@ -114,6 +115,9 @@ def test_google_dns_posture_reaches_shareable_exports_and_the_pack_only_as_pseud
         # Monitor-only DMARC on every domain shape, so each yields a finding whose id derives from the domain.
         *({"domain": shape.format("google"), "alias": True, "resolver_error": False,
            "dmarc": {"present": True, "policy": "none", "raw": "v=DMARC1; p=none"}} for shape in SHAPES),
+        # A record that gives a tag twice: its finding is not named after a DNS rule.
+        {"domain": GOOGLE_DUPLICATE, "alias": True, "resolver_error": False,
+         "dmarc": {"present": True, "policy": "reject", "duplicate_tags": ["p"], "raw": "v=DMARC1; p=none; p=reject"}},
     ]
     path = tmp_path / "sample.json"
     path.write_text(json.dumps(sample), encoding="utf-8")
@@ -128,7 +132,10 @@ def test_google_dns_posture_reaches_shareable_exports_and_the_pack_only_as_pseud
     assert _hits(exports) == {}
     assert _hits(pack) == {}
     shared = json.loads((exports / "export.json").read_text(encoding="utf-8"))
-    valid, alias, derived, *shaped = shared["sections"]["normalized"]["google_dns_posture"]["records"]
+    valid, alias, derived, *shaped, duplicate = shared["sections"]["normalized"]["google_dns_posture"]["records"]
+    (unknown,) = [row for row in shared["sections"]["findings"] if row["id"] == "google.evidence_unknown:dns_dmarc_policy"]
+    assert unknown["affected_objects"] == unknown["returned_value"]["examples"] == [duplicate["domain"]]
+    assert unknown["returned_value"]["rules_not_evaluated"] == ["google.dns_dmarc_monitor_only", "google.dns_dmarc_pct_partial"]
     assert PSEUDONYM.fullmatch(valid["domain"]) and valid["id"] == valid["domain"]
     assert valid["key"] == f"google_domain_posture:{valid['domain']}"
     assert valid["dmarc"]["record_text"] == "withheld"
@@ -162,6 +169,8 @@ def test_m365_dns_posture_reaches_shareable_exports_and_the_pack_only_as_pseudon
     sample = json.loads(M365_SAMPLE.read_text(encoding="utf-8"))
     rows = sample["dns_posture"]["domainPosture"]["value"]
     posture = rows[0]
+    # The advice for a domain without DMARC quotes an example record, which would hide a record that leaked.
+    del rows[1:]
     posture["domain"] = M365_DOMAIN
     posture["spf"]["mechanisms"] = [f"include:{SPF_INCLUDE}", f"ip4:{SPF_IP}", "~all"]
     posture["spf"]["record"] = SPF
@@ -522,7 +531,7 @@ def test_every_m365_dns_rule_suffix_is_split_from_the_domain_part() -> None:
     assert _M365_DNS_RULES == {
         "spf_missing", "spf_passthrough", "spf_multiple_records", "dmarc_missing", "dmarc_monitor_only",
         "dmarc_multiple_records", "dmarc_pct_partial", "dmarc_rua_invalid", "dkim_missing", "bimi_logo_insecure",
-        "dmarc_policy_invalid", "dmarc_not_reject", "dmarc_rua_missing",
+        "dmarc_policy_invalid", "dmarc_not_reject", "dmarc_rua_missing", "dmarc_ruf_missing",
         "mta_sts_missing", "mta_sts_policy_invalid", "mta_sts_testing_mode", "tls_rpt_missing"}
 
 
@@ -772,3 +781,211 @@ def test_a_google_domain_with_partial_dmarc_enforcement_gets_a_finding(record: s
     assert [row["returned_value"] for row in findings] == ([] if expected is None else [expected])
     for row in findings:
         assert shareable_dns_record(row, lambda name: "domain")["returned_value"] == expected
+
+
+def test_the_new_dmarc_fields_survive_sharing_without_the_text_of_the_record() -> None:
+    from azure_tenant_audit.dns_lookup import _summarize_dmarc
+
+    dmarc = _summarize_dmarc(["v=DMARC1; p=none; p=reject; secret-tag=a; secret-tag=b; ruf=mailto:ann@private.test"])
+    assert dmarc["duplicate_tags"] == ["p"], "only the tags that a rule reads are named; any other tag is the domain's own text"
+    raw = redact_output({"domain": "private.test", "managed_by_microsoft": False, "resolver_error": None, "dmarc": dmarc})
+    flat = redact_output({"kind": "dns_posture", "domain": "private.test", "dmarc_present": True, "dmarc_duplicate_tags": ["p"],
+                          "dmarc_ruf_count": 1})
+
+    assert raw["dmarc"]["duplicate_tags"] == ["p"] and raw["dmarc"]["ruf_count"] == 1
+    assert flat["dmarc_duplicate_tags"] == ["p"] and flat["dmarc_ruf_count"] == 1
+    hostile = redact_output({"kind": "dns_posture", "domain": "private.test", "dmarc_present": True,
+                             "dmarc_duplicate_tags": ["p", "ann@private.test"], "dmarc_ruf_count": "ann@private.test"})
+    assert "ann" not in str(raw) + str(hostile) and "secret" not in str(raw)
+
+
+def test_a_shared_record_claims_no_more_than_the_run_read() -> None:
+    from azure_tenant_audit.dns_lookup import _summarize_dmarc
+    from azure_tenant_audit.normalize import build_normalized_snapshot
+
+    dmarc = _summarize_dmarc(["v=DMARC1; p=reject; rua=mailto:a@x.test; rua=mailto:reports@dmarc.cyber.dhs.gov; ruf=mailto:a@x.test; ruf=mailto:b@x.test"])
+    snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"dns_posture": {"domainPosture": {"value": [
+        {"domain": "x.test", "managed_by_microsoft": False, "dmarc": dmarc}]}}})
+    (local,) = snapshot["dns_posture_objects"]["records"]
+    shared = redact_output(local)
+    nested = redact_output({"domain": "x.test", "managed_by_microsoft": False, "dmarc": dmarc})["dmarc"]
+
+    assert local["dmarc_duplicate_tags"] == ["rua", "ruf"]
+    for key in ("dmarc_rua_count", "dmarc_ruf_count", "dmarc_rua_invalid_count", "dmarc_cisa_rua_present"):
+        assert not shared.get(key), key
+    for key in ("rua_count", "ruf_count", "rua_invalid_count", "ruf_invalid_count", "cisa_rua_present"):
+        assert not nested.get(key), key
+
+
+# ---- Google Workspace: a rule that could not judge a domain says so, and its finding is not called resolved ------
+
+
+def _google_run(tmp_path: Path, name: str, record: str) -> Path:
+    from auditex.google_workspace.run import run_google_offline
+
+    sample = json.loads((ROOT / "examples" / "google_workspace_sample.json").read_text(encoding="utf-8"))
+    from azure_tenant_audit.dns_lookup import _summarize_dmarc
+
+    for row in sample["google_dns_posture"]["domainPosture"]["value"]:
+        row["dmarc"] = _summarize_dmarc([record])
+    path = tmp_path / f"{name}.json"
+    path.write_text(json.dumps(sample), encoding="utf-8")
+    assert run_google_offline(sample_path=path, out=tmp_path / "out", tenant_name="acme", run_name=name, domain="example.com", customer_id="C123") in (0, 1)
+    (run_dir,) = [entry for entry in (tmp_path / "out").iterdir() if entry.name.endswith(name)]
+    return run_dir
+
+
+@pytest.mark.parametrize(("record", "raised", "unread"), [
+    ("v=DMARC1; p=none; p=reject", set(), {"google.dns_dmarc_monitor_only", "google.dns_dmarc_pct_partial"}),
+    ("v=DMARC1; p=reject; p=none", set(), {"google.dns_dmarc_monitor_only", "google.dns_dmarc_pct_partial"}),
+    ("v=DMARC1; p=none; pct=50; pct=100", {"google.dns_dmarc_monitor_only"}, set()),
+    ("v=DMARC1; p=reject; pct=50; pct=100", set(), {"google.dns_dmarc_pct_partial"}),
+])
+def test_a_google_dmarc_rule_that_could_not_judge_says_so(tmp_path: Path, record: str, raised: set[str], unread: set[str]) -> None:
+    from auditex.compare import compare_runs
+    from azure_tenant_audit.baselines import rule_inputs_gap
+
+    before, after = _google_run(tmp_path, "before", "v=DMARC1; p=none"), _google_run(tmp_path, "after", record)
+    findings = json.loads((after / "findings" / "findings.json").read_text(encoding="utf-8"))
+    rules = {row["rule_id"] for row in findings if row["rule_id"].startswith("google.dns_dmarc")}
+    said = {rule for row in findings if row["rule_id"] == "google.evidence_unknown" for rule in row["returned_value"]["rules_not_evaluated"]}
+    posture = json.loads((after / "normalized" / "google_dns_posture.json").read_text(encoding="utf-8"))
+
+    assert rules == raised
+    assert {rule for rule in said if rule.startswith("google.dns_dmarc")} == unread
+    for rule in ("google.dns_dmarc_monitor_only", "google.dns_dmarc_pct_partial"):
+        gap = rule_inputs_gap(rule, {"snapshot": {}, "google_dns_posture": posture})
+        assert gap == ("dmarc_record_unreadable" if rule in unread else None), rule
+    for row in findings:
+        if str(row["id"]).startswith("google.evidence_unknown:dns_"):
+            # No scope and no second run changes the record; only the domain's owner can.
+            assert "once" in row["remediation"] and "scope" not in row["remediation"]
+    delta = _delta(compare_runs([str(before), str(after)]))
+    gone = {name: {row["rule_id"] for row in delta[name]} & {"google.dns_dmarc_monitor_only"} for name in ("resolved", "not_reassessed")}
+    expected = "" if raised else "not_reassessed" if "google.dns_dmarc_monitor_only" in unread else "resolved"
+    assert {name for name, rules in gone.items() if rules} == ({expected} - {""})
+
+
+def _delta(result: object) -> dict:
+    """The finding delta, wherever the comparison keeps it."""
+    if isinstance(result, dict):
+        if "resolved" in result and "not_reassessed" in result and isinstance(result["resolved"], list):
+            return result
+        for value in result.values():
+            found = _delta(value)
+            if found:
+                return found
+    if isinstance(result, list):
+        for value in result:
+            found = _delta(value)
+            if found:
+                return found
+    return {}
+
+
+class _Zone:
+    endpoint = "https://dns.example.net/dns-query"
+
+    def __init__(self, records: dict[str, list[str]]) -> None:
+        self.records = records
+
+    def query(self, name: str, record_type: str) -> list[str]:
+        return self.records.get(name, []) if record_type == "TXT" else []
+
+
+@pytest.mark.parametrize(("own", "judged"), [
+    (["v=DMARC1; p=none; p=reject"], False),
+    (["v=DMARC1; p=none; p=none"], False),
+    (["v=DMARC1; p=none; fo=1; fo=1"], False),
+    (["v=DMARC1; p=none; junk"], False),
+    (["v=DMARC1; p=none", "v=DMARC1; p=reject"], False),
+    # Receivers discard this one and take the parent's policy, as ScubaGoggles does.
+    (["v=dmarc1; p=none"], True),
+    (["google-site-verification=x"], True),
+    ([], True),
+])
+def test_a_google_subdomain_is_not_judged_by_its_parent_when_its_own_record_is_unclear(own: list[str], judged: bool) -> None:
+    """ScubaGoggles passes over a record that it cannot read and takes the parent's. The rows for assess keep that choice,
+    but the domain is not protected by it, so the findings leave it open."""
+    from auditex.google_workspace.findings import build_google_findings
+    from azure_tenant_audit.baselines import rule_inputs_gap
+    from azure_tenant_audit.dns_lookup import dmarc_with_tree_walk
+
+    zone = _Zone({"_dmarc.contoso.example": ["v=DMARC1; p=reject"], "_dmarc.eu.contoso.example": own})
+    section = dmarc_with_tree_walk("eu.contoso.example", zone)
+    posture = {"domain": "eu.contoso.example", "alias": True, "resolver_error": False, "dmarc": section}
+    snapshot = {"snapshot": {}, "google_dns_posture": {"records": [posture]}}
+    raised = {row["id"] for row in build_google_findings(snapshot) if "dmarc" in row["id"]}
+
+    assert (section["query_name"], section["records"]) == ("_dmarc.contoso.example", ["v=DMARC1; p=reject"])
+    assert raised == (set() if judged else {"google.evidence_unknown:dns_dmarc_policy"})
+    for rule in ("google.dns_dmarc_monitor_only", "google.dns_dmarc_pct_partial"):
+        assert rule_inputs_gap(rule, snapshot) == (None if judged else "dmarc_record_unreadable")
+
+
+def test_a_shared_finding_on_a_failed_dns_read_names_no_domain() -> None:
+    row = {
+        "id": "google.collector_issue:google_dns_posture:posture", "rule_id": "google.collector_issue",
+        "affected_objects": ["google_dns_posture:posture:x.test"], "blast_radius": {"affected_objects": ["google_dns_posture:posture:x.test"]},
+        "returned_value": {"surface": "posture", "object_count": 1, "objects": ["x.test"]},
+    }
+    shared = redact_output(row)
+
+    assert "x.test" not in json.dumps(shared)
+    (name,) = shared["returned_value"]["objects"]
+    assert PSEUDONYM.fullmatch(name) and shared["id"] == row["id"]
+    assert shared["affected_objects"] == shared["blast_radius"]["affected_objects"] == [f"google_dns_posture:posture:{name}"]
+    # A failure of the whole read has no domain, and another collector's finding is not a DNS finding.
+    assert redact_output({**row, "affected_objects": ["google_dns_posture:domains"]})["affected_objects"] == ["google_dns_posture:domains"]
+    other = {"id": "google.evidence_unknown:mobile_encryption", "rule_id": "google.evidence_unknown", "collector": "google_devices",
+             "returned_value": {"check": "mobile_encryption", "examples": ["device-1"]}}
+    assert redact_output(other)["returned_value"]["examples"] == ["device-1"]
+
+
+@pytest.mark.parametrize("finding_id", [
+    "dns_posture:x.test:dmarc_missing", "google.dns_dmarc_monitor_only:x.test", "google.evidence_unknown:dns_dmarc_policy",
+    "google.collector_issue:google_dns_posture:posture",
+])
+def test_a_shared_next_action_names_no_domain(finding_id: str) -> None:
+    """These rows name their finding by its id alone, without the rule."""
+    objects = ["google_dns_posture:posture:x.test" if "collector_issue" in finding_id else "x.test"]
+    shared = redact_output({"next_actions": [{"id": finding_id, "title": "t", "severity": "high", "affected_objects": objects}]})
+
+    assert "x.test" not in json.dumps(shared)
+    assert PSEUDONYM.search(shared["next_actions"][0]["affected_objects"][0])
+    assert redact_output(shared) == shared
+    other = {"id": "google.stale_user:u-1", "affected_objects": ["OU Sales"]}
+    assert redact_output({"next_actions": [other]})["next_actions"][0]["affected_objects"] == ["OU Sales"]
+
+
+def test_a_google_run_with_dns_findings_first_shares_no_domain(tmp_path: Path) -> None:
+    from auditex import cli as auditex_cli
+
+    sample = {"google_dns_posture": json.loads(GOOGLE_SAMPLE.read_text(encoding="utf-8"))["google_dns_posture"]}
+    sample["google_dns_posture"]["domainPosture"]["value"] = [
+        _google_posture(GOOGLE_DOMAIN),
+        {"domain": GOOGLE_DUPLICATE, "alias": True, "resolver_error": False,
+         "dmarc": {"present": True, "policy": "reject", "duplicate_tags": ["p"], "raw": "v=DMARC1; p=none; p=reject"}},
+        {"domain": GOOGLE_ALIAS, "alias": True, "resolver_error": False, "dmarc": {"present": True, "policy": "none"}},
+    ]
+    path = tmp_path / "sample.json"
+    path.write_text(json.dumps(sample), encoding="utf-8")
+    auditex_cli.main([
+        "google", "run", "--offline", "--sample", str(path), "--domain", "example.com", "--customer-id", "my_customer",
+        "--tenant-name", "Example", "--run-name", "dns", "--out", str(tmp_path / "out"),
+    ])
+    run_dir = tmp_path / "out" / "Example-dns"
+    actions = json.loads((run_dir / "reports" / "report-pack.json").read_text(encoding="utf-8"))["next_actions"]
+    assert {GOOGLE_DUPLICATE, GOOGLE_ALIAS} <= {name for row in actions for name in row["affected_objects"]}
+
+    exports, pack = _exports(run_dir, tmp_path)
+
+    assert _hits(exports) == {}
+    assert _hits(pack) == {}
+
+
+def test_the_shared_finding_for_an_ignored_dmarc_record_keeps_its_reason() -> None:
+    row = {"id": "dns_posture:x.test:dmarc_missing", "rule_id": "dns_posture.dmarc_missing", "returned_value": "invalid_record"}
+
+    assert redact_output(row)["returned_value"] == "invalid_record"
+    assert redact_output({**row, "returned_value": "v=dmarc1; rua=mailto:a@x.test"})["returned_value"] == "unusable"

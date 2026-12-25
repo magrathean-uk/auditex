@@ -86,7 +86,7 @@ _SUMMARY_ARTIFACT_REASONS = {
     "data-handling.json": "Read-only and content-boundary assertions for this run.",
     "auth-context.json": "Saved auth context metadata used for this run.",
     "coverage.json": "Collector coverage ledger for this run.",
-    "ai_context.json": "AI-safe context and redaction guidance.",
+    "ai_context.json": "Context and artifact index for AI tools. It can hold tenant identifiers and personal data.",
     "validation.json": "Contract validation result for this run.",
     "blockers/blockers.json": "Recorded collector and runtime blockers for this run.",
     "findings/findings.json": "Normalized findings generated from bundle evidence.",

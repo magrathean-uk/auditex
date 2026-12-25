@@ -71,3 +71,49 @@ def test_fixture_provenance_for_bundle_drops_rejected_names_and_values_at_any_de
         {"fixture_id": "f", "rows": [{"secret": 1, "id": "a"}, "eyJhbGciOi.eyJzdWIi.sig"], "seed_kind": "known_bad"}
     ) == {"fixture_id": "f", "rows": [{"id": "a"}], "seed_kind": "known_bad"}
     assert fixture_provenance_for_bundle(None) is None
+
+
+def test_a_read_of_one_object_is_counted_by_its_kind_and_never_named(tmp_path: Path) -> None:
+    """F-447: a coverage row of one mailbox, group or domain carries its identifier in its name. The AI-safe summary says
+    that it holds no personal data, and the customer pack copies the same counts, so only the kind of read is a key."""
+    from azure_tenant_audit.normalize import (
+        build_ai_safe_summary,
+        build_normalized_snapshot,
+    )
+
+    users = ["0d3e1a7f-0000-4000-8000-000100000001", "ann.smith@contoso.example"]
+    rows = [{"collector": "mailbox_forwarding", "name": f"{kind}:{user}", "item_count": 2, "status": "ok"}
+            for kind in ("messageRules", "mailboxSettings") for user in users]
+    rows += [{"collector": "dns_posture", "name": f"posture:{domain}", "item_count": 1, "status": "ok"}
+             for domain in ("contoso.example", "smith-family.example")]
+    rows += [{"collector": "identity", "name": "users", "item_count": 7, "status": "ok"}]
+
+    snapshot = build_normalized_snapshot(tenant_name="acme", run_id="r", collector_payloads={}, coverage_rows=rows)
+    counts = build_ai_safe_summary(snapshot, findings=[])["full_counts"]
+
+    assert counts == {"message_rules": 4, "mailbox_settings": 4, "posture": 2, "users": 7}
+
+
+def test_the_lists_of_cut_reads_name_no_case(tmp_path: Path) -> None:
+    from azure_tenant_audit.normalize import build_ai_safe_summary
+
+    case = "5b9ec0de-7777-4000-8000-00000000c0de"
+    snapshot = {"snapshot": {"collection_limited_sections": [f"ediscovery.case_{case}.searches", "ediscovery.case_other.searches", "identity.users"],
+                             "normalization_incomplete_sections": [f"ediscovery.case_{case}.operations"],
+                             "truncated_sections": ["messageRules:ann@contoso.example", "users"]}}
+    summary = build_ai_safe_summary(snapshot, findings=[])
+
+    assert summary["collection_limited_sections"] == ["ediscovery.case.searches", "identity.users"]
+    assert summary["normalization_incomplete_sections"] == ["ediscovery.case.operations"]
+    assert summary["truncated_sections"] == ["messageRules", "users"]
+
+
+def test_the_ai_context_is_not_offered_as_free_of_personal_data() -> None:
+    """It says of itself that it can hold personal data; the lists that name it must not say otherwise."""
+    from auditex import mcp_server, report_handoff, report_pack
+
+    for module in (mcp_server, report_handoff, report_pack):
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        assert "ai_context.json" in source and "AI-safe" not in source, module.__name__
+    root = Path(__file__).resolve().parents[1]
+    assert "AI-safe context" not in (root / "docs" / "guides" / "product-manual.md").read_text(encoding="utf-8")

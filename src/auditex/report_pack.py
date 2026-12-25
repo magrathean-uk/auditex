@@ -118,7 +118,7 @@ _CUSTOMER_SAFE_SOURCE_ARTIFACTS: tuple[tuple[str, str], ...] = (
     ("live-readiness.json", "Trusted and untrusted collector surfaces with blocker summary."),
     ("reports/report-pack.json", "Executive report pack, findings, proof table, limitations, and QA."),
     ("validation.json", "Bundle contract validation result."),
-    ("ai_context.json", "AI-safe bundle context and artifact index."),
+    ("ai_context.json", "Bundle context and artifact index for AI tools. It can hold tenant identifiers and personal data."),
     ("bundle-hashes.json", "SHA-256 of every run artifact as it was when the run was finalized."),
 )
 

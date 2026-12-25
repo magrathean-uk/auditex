@@ -581,7 +581,7 @@
   },
   "dns_posture.dmarc_rua_missing": {
     "risk_rating": "low",
-    "description": "The DMARC record that applies to the domain has no 'rua=' address for aggregate reports.",
+    "description": "The DMARC record that applies to the domain has no 'rua=' address of the organisation for aggregate reports. Neither CISA's address nor an address that is not a mailto: address counts.",
     "impact": "Nobody receives the reports that show who sends mail in the domain's name, so spoofing and failing legitimate senders go unnoticed.",
     "remediation": "Add a 'rua=' tag with a mailto: address to the DMARC record and monitor the reports.",
     "references": [
@@ -591,6 +591,20 @@
       "AUDITEX-DNS-DMARC-RUA-MISSING"
     ],
     "expected_value": "At least one rua= address for aggregate reports."
+  },
+  "dns_posture.dmarc_ruf_missing": {
+    "risk_rating": "low",
+    "description": "The DMARC record that applies to the domain has no 'ruf=' address at which the organisation can get failure reports.",
+    "impact": "Nobody receives the reports on single messages that fail DMARC, so an abuse of the domain is harder to trace. Not every receiver sends them. The CISA SCuBA baseline (MS.EXO.4.4v1) asks for a contact for aggregate and for failure reports.",
+    "remediation": "Add a 'ruf=' tag with a mailto: address to the DMARC record. Failure reports can hold parts of messages, so choose a mailbox with limited access.",
+    "references": [
+      "RFC 7489 §6.3",
+      "RFC 6591"
+    ],
+    "control_ids": [
+      "AUDITEX-DNS-DMARC-RUF-MISSING"
+    ],
+    "expected_value": "At least one usable ruf= address for failure reports."
   },
   "dns_posture.dkim_missing": {
     "risk_rating": "medium",

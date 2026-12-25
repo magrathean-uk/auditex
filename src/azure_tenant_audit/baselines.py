@@ -16,6 +16,7 @@ Everything here is derived from local bundle data. Nothing calls a tenant.
 from __future__ import annotations
 
 import json
+import math
 from collections import defaultdict
 from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
@@ -28,7 +29,14 @@ from .attack_graph import GRAPH_APP_ROLE_IDS, TIER0_ROLE_TEMPLATES, analyze_atta
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
 from .collection_gaps import bounded_sample_gap
 from .cyber_essentials import CE_FRAMEWORK_KEY, build_cyber_essentials_section
-from .dns_lookup import DNS_RECORD_SECTIONS, dmarc_policy_valid, unresolved_sections
+from .dns_lookup import (
+    DNS_RECORD_SECTIONS,
+    applied_dmarc_policy,
+    dmarc_policy_valid,
+    dmarc_undecided_rules,
+    judged_record_sections,
+    unresolved_sections,
+)
 from .effective_admins import (
     SECTION as _ADMIN_SET_SECTION,
 )
@@ -436,17 +444,18 @@ def _number(value: Any) -> float | None:
 
 
 def latest_secure_score(normalized_snapshot: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """Return the newest usable ``security_scores`` record with its percentage."""
-    candidates = []
-    for record in _records(normalized_snapshot, "security_scores"):
-        current = _number(record.get("current_score"))
-        maximum = _number(record.get("max_score"))
-        if current is None or maximum is None or maximum <= 0:
-            continue
-        candidates.append((str(record.get("created") or ""), str(record.get("id") or ""), record, current, maximum))
-    if not candidates:
+    """Return the newest ``security_scores`` record with its percentage, or ``None`` when it holds no usable score.
+
+    An older score never stands in for a newest one that cannot be read: it would be judged as today's.
+    """
+    records = _records(normalized_snapshot, "security_scores")
+    if not records:
         return None
-    _, _, record, current, maximum = max(candidates, key=lambda item: (item[0], item[1]))
+    record = max(records, key=lambda item: (str(item.get("created") or ""), str(item.get("id") or "")))
+    current, maximum = _number(record.get("current_score")), _number(record.get("max_score"))
+    # A score outside 0 to the maximum, or one that is no finite number, is no reading of the score.
+    if current is None or maximum is None or not 0 < maximum < math.inf or not 0 <= current <= maximum:
+        return None
     return {
         "record": record,
         "id": record.get("id"),
@@ -689,44 +698,45 @@ def _dmarc_pct_unreadable(record: Mapping[str, Any]) -> bool:
     section 6.3) and a readable policy, since only ``quarantine`` and ``reject`` are evaluated for partial enforcement;
     DMARC data beside a ``False`` flag is unreadable too. The companion ``dmarc_pct_partial`` flag is never read: the
     finding comes from the percentage alone."""
-    if record.get("managed_by_microsoft") is True:
-        return False  # the rule never evaluates a Microsoft-managed domain
     present = record.get("dmarc_present")
     if present is not True and present is not False:
         return True
     pct = record.get("dmarc_pct")
     if present is True:
-        policy = record.get("dmarc_policy")
-        policy_readable = isinstance(policy, str) and policy.strip().lower() in {"none", "quarantine", "reject"}
-        return not (type(pct) is int and 0 <= pct <= 100) or not policy_readable
+        return not (type(pct) is int and 0 <= pct <= 100) or applied_dmarc_policy(record) is None
     return pct is not None
 
 
 _DMARC_POLICY_RULES = frozenset(
     {"dns_posture.dmarc_monitor_only", "dns_posture.dmarc_policy_invalid", "dns_posture.dmarc_not_reject"}
 )
-_DMARC_REPORT_RULES = frozenset({"dns_posture.dmarc_rua_missing", "dns_posture.dmarc_rua_invalid"})
+_DMARC_REPORT_COUNTS = {
+    "dns_posture.dmarc_rua_missing": "dmarc_rua_count", "dns_posture.dmarc_rua_invalid": "dmarc_rua_count",
+    "dns_posture.dmarc_ruf_missing": "dmarc_ruf_count",
+}
 
 
 def _dmarc_record_unreadable(record: Mapping[str, Any], rule_id: str) -> bool:
     """Whether a domain's DMARC record leaves ``rule_id`` undecided: the publication flag is not a real ``True`` or
-    ``False``, or the record is published and the part the rule reads, its policy or its report addresses, was not read.
+    ``False``, or the record is published and the part the rule reads, its policy or its report addresses, was not read
+    or is given more than once.
     """
-    if record.get("managed_by_microsoft") is True:
-        return False
     present = record.get("dmarc_present")
     if present is not True:
         return present is not False
     if rule_id in _DMARC_POLICY_RULES:
-        return dmarc_policy_valid(record) is None
-    if rule_id in _DMARC_REPORT_RULES:
-        return type(record.get("dmarc_rua_count")) is not int
+        valid = dmarc_policy_valid(record)
+        # The policy that applies is unknown for an inherited record with two ``sp=`` tags, although its ``p=`` is valid.
+        undecided = valid is True and applied_dmarc_policy(record) is None
+        return valid is None or (undecided and rule_id != "dns_posture.dmarc_policy_invalid")
+    if rule_id in _DMARC_REPORT_COUNTS:
+        return type(record.get(_DMARC_REPORT_COUNTS[rule_id])) is not int
     return False
 
 
 def _spf_all_unreadable(record: Mapping[str, Any]) -> bool:
     """Whether a published SPF record shows neither its ``all`` qualifier, nor that it has none, nor a ``redirect=``."""
-    if record.get("managed_by_microsoft") is True or record.get("spf_present") is not True:
+    if record.get("spf_present") is not True:
         return False
     if record.get("spf_all_qualifier") is not None or record.get("spf_all_missing") is True:
         return False
@@ -743,6 +753,10 @@ def _dns_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | N
     section = next((name for name in DNS_RECORD_SECTIONS if rule_id.startswith(f"dns_posture.{name}_")), None)
     if any(unresolved_sections(record) if section is None else section in unresolved_sections(record) for record in records):
         return "resolver_error"
+    # A rule that judges none of the domains has no answer: a tenant with only its initial domain has no DKIM verdict.
+    records = [record for record in records if section is None or section in judged_record_sections(record)]
+    if not records:
+        return "no_domain_records"
     if rule_id == "dns_posture.spf_passthrough" and any(_spf_all_unreadable(record) for record in records):
         return "spf_all_unreadable"
     if rule_id == "dns_posture.tls_rpt_missing" and any(record.get("tls_rpt_present") is None for record in records):
@@ -1066,6 +1080,19 @@ def _google_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str 
     return bounded_sample_gap(rule_id, snapshot)
 
 
+_GOOGLE_DMARC_RULE_PARTS = {"google.dns_dmarc_monitor_only": "policy", "google.dns_dmarc_pct_partial": "pct"}
+
+
+def _google_dmarc_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
+    """A domain whose DMARC record gives a tag of the rule twice was not judged by it (the run says so in a
+    ``google.evidence_unknown`` finding), so a finding that is gone is not resolved."""
+    if snapshot is None:
+        return "inputs_not_available"
+    part = _GOOGLE_DMARC_RULE_PARTS[rule_id]
+    undecided = any(part in dmarc_undecided_rules(record.get("dmarc")) for record in _records(snapshot, "google_dns_posture"))
+    return "dmarc_record_unreadable" if undecided else None
+
+
 def _google_admin_view_only(snapshot: Mapping[str, Any] | None, rule_id: str) -> bool:
     """Whether the rule's evidence is what one administrator can see (Drive, Calendar), not the tenant's.
 
@@ -1295,8 +1322,9 @@ def _teams_federation_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | No
             return "federation_setting_not_read"
         if federated is True and row.get("allowed_domains_state") in (None, FEDERATION_UNKNOWN):
             return "federation_allow_list_not_read"
-        # User-level external access policies may then replace the organisation-wide list, and they are not read.
-        if row.get("customize_federation") is True:
+        # User-level external access policies may replace the organisation-wide list, and they are not read. Only a switch
+        # that was read as off rules that out, as the value rule for MS.TEAMS.2.1 has it.
+        if row.get("customize_federation") is not False:
             return "federation_user_policies_not_read"
     return None
 
@@ -1569,6 +1597,12 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return _sharepoint_external_inputs_gap(snapshot)
     if rule_id == _RISKY_SIGNIN_RULE:
         return _risky_signin_inputs_gap(snapshot) or bounded_sample_gap(rule_id, snapshot)
+    if rule_id in _GOOGLE_DMARC_RULE_PARTS:
+        return _google_dmarc_inputs_gap(snapshot, rule_id)
+    if rule_id.startswith(("google.dns_spf_", "google.dns_dkim_")):
+        # Of an alias domain only the DMARC record is read.
+        domains = _records(snapshot, "google_dns_posture")
+        return "no_domain_records" if domains and all(record.get("alias") is True for record in domains) else None
     if rule_id in _GOOGLE_RULE_COLLECTORS:
         return _google_inputs_gap(snapshot, rule_id)
     if rule_id in _DETECTION_RULE_SIGNALS:

@@ -26,10 +26,10 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from .dns_lookup import CISA_RUA, DMARC_RULE_TAGS
+
 WITHHELD = "withheld"
 UNUSABLE = "unusable"
-# CISA's DMARC aggregate report address (BOD 18-01; SCuBA MS.EXO.4.3v1 and GWS.GMAIL.4.3v1).
-CISA_RUA = "reports@dmarc.cyber.dhs.gov"
 
 _DMARC_POLICIES = frozenset({"none", "quarantine", "reject"})
 _SPF_QUALIFIERS = frozenset({"+", "-", "~", "?"})
@@ -49,7 +49,7 @@ _RECORD_FIELDS = ("spf", "dmarc", "dkim", "mta_sts", "tls_rpt", "bimi")
 # is pseudonymised. A rule missing here still leaks nothing: its id becomes one pseudonym of ``<domain>:<rule>``.
 _M365_DNS_RULES = frozenset(
     "spf_missing spf_passthrough spf_multiple_records dmarc_missing dmarc_monitor_only dmarc_multiple_records "
-    "dmarc_policy_invalid dmarc_not_reject dmarc_rua_missing "
+    "dmarc_policy_invalid dmarc_not_reject dmarc_rua_missing dmarc_ruf_missing "
     "dmarc_pct_partial dmarc_rua_invalid dkim_missing bimi_logo_insecure mta_sts_missing mta_sts_policy_invalid "
     "mta_sts_testing_mode tls_rpt_missing".split()
 )
@@ -74,7 +74,7 @@ _DNS_REF_FIELDS = ("id", "finding_id", "record_key", "key")
 _FLAT_MARKERS = frozenset(
     {"spf_mechanisms", "dmarc_aggregate_addresses", "dmarc_aggregate_invalid", "tls_rpt_rua", "mta_sts_id",
      "spf_all_qualifier", "dmarc_policy", "dmarc_subdomain_policy", "mta_sts_policy_mode", "spf_mechanism_count",
-     "dmarc_rua_count", "dmarc_rua_invalid_count", "tls_rpt_rua_count", "mta_sts_id_present"}
+     "dmarc_rua_count", "dmarc_rua_invalid_count", "dmarc_ruf_count", "dmarc_duplicate_tags", "tls_rpt_rua_count", "mta_sts_id_present"}
 )
 
 Pseudonymise = Callable[[str], str]
@@ -306,6 +306,11 @@ def _dmarc_pct_partial(record: Mapping[Any, Any], pct_key: str, partial_key: str
     return UNUSABLE if partial_key in record else _MISSING
 
 
+def _rule_tags(value: Any) -> Any:
+    """Names of DMARC tags that a rule reads; any other entry is text from the domain and is not kept."""
+    return [_vocab(item, frozenset(DMARC_RULE_TAGS)) for item in value] if isinstance(value, list) else UNUSABLE
+
+
 def _dmarc(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[str, Any]:
     out: dict[str, Any] = {"record_text": WITHHELD}
     if "present" in record:
@@ -330,8 +335,14 @@ def _dmarc(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[str, A
     _put(out, "cisa_rua_present", _cisa(record, "aggregate_addresses", "cisa_rua_present"))
     _put(out, "ruf_count", _count(record, "forensic_addresses", "ruf_count"))
     _put(out, "ruf_invalid_count", _count(record, "forensic_addresses_invalid", "ruf_invalid_count"))
+    if "duplicate_tags" in record:
+        out["duplicate_tags"] = _rule_tags(record["duplicate_tags"])
     if "inherited" in record:
         out["inherited"] = _bool(record["inherited"])
+    if "own_record_skipped" in record:
+        out["own_record_skipped"] = _bool(record["own_record_skipped"])
+    if "record_invalid" in record:
+        out["record_invalid"] = _bool(record["record_invalid"])
     if "multiple_records" in record:
         out["multiple_records"] = _bool(record["multiple_records"])
     _put(out, "record_count", _count(record, "records", "record_count"))
@@ -446,7 +457,7 @@ def _common(key: Any, value: Any, pseudonymise: Pseudonymise) -> Any:
         return _resolver_error(value)
     if key == "unresolved_records":
         return [_vocab(item, frozenset(_RECORD_FIELDS)) for item in value] if isinstance(value, list) else UNUSABLE
-    if key in ("alias", "is_primary", "isPrimary", "is_default", "isDefault", "managed_by_microsoft"):
+    if key in ("alias", "is_primary", "isPrimary", "is_default", "isDefault", "managed_by_microsoft", "email_service"):
         return _bool(value)
     if key in ("authentication_type", "authenticationType"):
         return _vocab(value, _AUTHENTICATION_TYPES)
@@ -466,7 +477,7 @@ def _nested(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[Any, 
 def _flat_field(record: Mapping[Any, Any], key: Any, value: Any, out: dict[Any, Any]) -> None:
     if key in ("spf_present", "spf_multiple_records", "dmarc_present", "dmarc_multiple_records", "mta_sts_dns_present",
                "tls_rpt_present", "bimi_present", "bimi_logo_https", "dmarc_cisa_rua_present", "mta_sts_id_present",
-               "spf_all_missing", "dmarc_inherited", "dmarc_policy_absent", "mta_sts_record_invalid",
+               "spf_all_missing", "dmarc_inherited", "dmarc_policy_absent", "dmarc_record_invalid", "mta_sts_record_invalid",
                "tls_rpt_record_invalid"):
         out[key] = _bool(value)
     elif key == "spf_all_qualifier":
@@ -478,8 +489,10 @@ def _flat_field(record: Mapping[Any, Any], key: Any, value: Any, out: dict[Any, 
     elif key == "mta_sts_policy_fetch_status":
         out[key] = _vocab(value, _MTA_STS_FETCH)
     elif key in ("dmarc_record_count", "mta_sts_policy_http_status", "spf_mechanism_count", "dmarc_rua_count",
-                 "dmarc_rua_invalid_count", "tls_rpt_rua_count"):
+                 "dmarc_rua_invalid_count", "dmarc_rua_own_count", "dmarc_ruf_count", "tls_rpt_rua_count"):
         out[key] = _count_value(value)
+    elif key == "dmarc_duplicate_tags":
+        out[key] = _rule_tags(value)
     elif key == "dmarc_pct":
         out[key] = _pct(value)
     elif key == "dmarc_pct_partial":
@@ -542,7 +555,7 @@ def _returned(rule: str, value: Any, pseudonymise: Pseudonymise) -> Any:
         return _vocab(value, frozenset({"absent"}))
     if rule == "dns_posture.dmarc_not_reject":
         return _vocab(value, _DMARC_POLICIES)
-    if rule in ("dns_posture.mta_sts_missing", "dns_posture.tls_rpt_missing"):
+    if rule in ("dns_posture.dmarc_missing", "dns_posture.mta_sts_missing", "dns_posture.tls_rpt_missing"):
         return _vocab(value, frozenset({"invalid_record"}))
     if rule in ("dns_posture.spf_passthrough", "google.dns_spf_passthrough"):
         return _vocab(value, _SPF_QUALIFIERS | {"absent"})
@@ -568,10 +581,9 @@ def _returned(rule: str, value: Any, pseudonymise: Pseudonymise) -> Any:
     return None if value is None else UNUSABLE
 
 
-def _finding(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[Any, Any]:
+def _finding(record: Mapping[Any, Any], rule: str, pseudonymise: Pseudonymise) -> dict[Any, Any]:
     """A DNS finding, or a row built from one (proof table, reviewer index): its DNS-derived ids, affected domains and
     returned value rewritten; its ``evidence`` (a flat posture record) is rewritten when the walk reaches it."""
-    rule = record["rule_id"]
     out: dict[Any, Any] = {}
     for key, value in record.items():
         if key in _DNS_REF_FIELDS and isinstance(value, str):
@@ -584,6 +596,52 @@ def _finding(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[Any,
             out[key] = _returned(rule, value, pseudonymise)
         else:
             out[key] = value
+    return out
+
+
+_DIAGNOSTIC_RULES = ("google.evidence_unknown", "google.collector_issue")
+
+
+def _rule_of(record: Mapping[Any, Any]) -> Any:
+    """The rule of a finding or of a row built from one. A row of ``next_actions`` names its finding by the id alone."""
+    if record.get("rule_id") is not None or not isinstance(record.get("affected_objects"), list):
+        return record.get("rule_id")
+    name = str(record.get("id") or "")
+    match = _REF_RE.match(name)
+    if match is None:
+        return next((rule for rule in _DIAGNOSTIC_RULES if name.startswith(f"{rule}:")), None)
+    if match["prefix"] == "dns_posture":
+        return "dns_posture." + _split_rule("dns_posture", match["rest"])[1].lstrip(":")
+    return match["prefix"]
+
+
+def _dns_diagnostic(record: Mapping[Any, Any], rule: Any) -> bool:
+    """A Google finding about what the DNS read could not tell (a proof-table row names no collector): it is not named
+    after a DNS rule, but its objects are domains."""
+    if rule not in _DIAGNOSTIC_RULES:
+        return False
+    ids = [str(record.get(key) or "") for key in ("id", "finding_id")]
+    return record.get("collector") == "google_dns_posture" or any(
+        name.startswith(("google.evidence_unknown:dns_", "google.collector_issue:google_dns_posture:")) for name in ids
+    )
+
+
+def _diagnostic(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[Any, Any]:
+    """Such a finding with its domains pseudonymised, a bare one or the last part of ``<collector>:<surface>:<domain>``."""
+    def name(value: Any) -> Any:
+        prefix, separator, domain = value.rpartition(":") if isinstance(value, str) else ("", "", value)
+        if separator and prefix.startswith("google_dns_posture"):
+            return value if prefix == "google_dns_posture" else f"{prefix}:{_name(domain, pseudonymise)}"
+        return _name(value, pseudonymise)
+
+    def names(holder: Mapping[Any, Any], *keys: str) -> dict[Any, Any]:
+        return {key: [name(item) for item in value] if key in keys and isinstance(value, list) else value for key, value in holder.items()}
+
+    out = names(record, "affected_objects")
+    if isinstance(out.get("blast_radius"), Mapping):
+        out["blast_radius"] = names(out["blast_radius"], "affected_objects")
+    if isinstance(out.get("returned_value"), Mapping):
+        out["returned_value"] = names(out["returned_value"], "examples", "objects")
     return out
 
 
@@ -615,6 +673,9 @@ def shareable_dns_record(record: Mapping[Any, Any], pseudonymise: Pseudonymise) 
         return _flat(record, pseudonymise)
     if ("rdata" in record and "domain" in record) or "query_answers" in record:
         return _scuba_row(record, pseudonymise)
-    if _dns_rule(record.get("rule_id")):
-        return _finding(record, pseudonymise)
+    rule = _rule_of(record)
+    if _dns_rule(rule):
+        return _finding(record, rule, pseudonymise)
+    if _dns_diagnostic(record, rule):
+        return _diagnostic(record, pseudonymise)
     return record

@@ -809,12 +809,15 @@ def test_federation_to_an_allow_list_is_not_reported() -> None:
 
 
 def test_an_allow_list_that_user_policies_may_replace_is_not_a_pass() -> None:
-    for customize, gap in ((True, "federation_user_policies_not_read"), (False, None)):
+    # A switch that was not read says nothing about those policies: absent, null and a value that is no boolean are not "off".
+    unread = "federation_user_policies_not_read"
+    for switch, gap in (({"CustomizeFederation": True}, unread), ({"CustomizeFederation": False}, None), ({}, unread),
+                        ({"CustomizeFederation": None}, unread), ({"CustomizeFederation": "False"}, unread)):
         snapshot = _snapshot(teams_policy={"tenantFederationConfiguration": {"value": [{
             "Identity": "Global", "AllowFederatedUsers": True, "AllowedDomains": {"AllowedDomain": [{"Domain": "partner.example"}]},
-            "CustomizeFederation": customize}]}})
+            **switch}]}})
         assert not _rules(build_findings([], normalized_snapshot=snapshot), "teams.external_federation_open")
-        assert rule_inputs_gap("teams.external_federation_open", snapshot) == gap
+        assert rule_inputs_gap("teams.external_federation_open", snapshot) == gap, switch
 
 
 def test_federation_that_is_off_is_not_reported_whatever_the_consumer_flags_say() -> None:
@@ -826,7 +829,8 @@ def test_federation_whose_allow_list_was_not_collected_is_not_guessed_and_is_not
 
     assert not _rules(build_findings([], normalized_snapshot=snapshot), "teams.external_federation_open")
     assert rule_inputs_gap("teams.external_federation_open", snapshot) == "federation_allow_list_not_read"
-    off = _snapshot(teams_policy={"tenantFederationConfiguration": {"value": [{"Identity": "Global", "AllowFederatedUsers": False}]}})
+    off = _snapshot(teams_policy={"tenantFederationConfiguration": {"value": [
+        {"Identity": "Global", "AllowFederatedUsers": False, "CustomizeFederation": False}]}})
     assert rule_inputs_gap("teams.external_federation_open", off) is None
     silent = _snapshot(teams_policy={"tenantFederationConfiguration": {"value": [{"Identity": "Global"}]}})
     assert rule_inputs_gap("teams.external_federation_open", silent) == "federation_setting_not_read"

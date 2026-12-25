@@ -50,6 +50,7 @@ from .dns_lookup import (
     DNS_RECORD_SECTIONS,
     applied_dmarc_policy,
     dmarc_policy_valid,
+    judged_record_sections,
     unresolved_sections,
 )
 from .effective_admins import (
@@ -487,6 +488,17 @@ def _normalized_evidence_refs(section: str, record: dict[str, Any], collector: s
             source_name=str(record.get("source_name") or section),
         )
     ]
+
+
+# ``dns_posture.dmarc_missing`` for a domain that publishes something: to publish ``p=none`` as for no record at all could
+# weaken a policy that the domain inherits, and nobody looked whether it inherits one.
+_DMARC_IGNORED = {
+    "returned_value": "invalid_record",
+    "description": "The domain publishes a DMARC record that does not begin with exactly 'v=DMARC1' and a semicolon, so receivers ignore "
+    "it. Whether a parent domain has a policy that applies instead was not checked.",
+    "remediation": "Correct the start of the record to 'v=DMARC1;' with nothing in front of it, or remove the record if the policy of the "
+    "parent domain is meant to apply.",
+}
 
 
 def _finalize_finding(finding: dict[str, Any]) -> dict[str, Any]:
@@ -4060,7 +4072,7 @@ def _normalized_findings(
     for item in external_identity_records:
         if item.get("source_name") != "authorizationPolicy":
             continue
-        if str(item.get("allow_invites_from") or "").lower() not in BROAD_GUEST_INVITE_SETTINGS:
+        if str(item.get("allow_invites_from") or "").strip().lower() not in BROAD_GUEST_INVITE_SETTINGS:
             continue
         findings.append(
             _finalize_finding(
@@ -4119,18 +4131,19 @@ def _normalized_findings(
     dns_posture_records = ((normalized_snapshot.get("dns_posture_objects") or {}).get("records") or [])
     weak_spf_qualifiers = {"+", "?"}
     for item in dns_posture_records:
-        if item.get("managed_by_microsoft"):
-            continue
         domain = str(item.get("domain") or item.get("id") or "")
         if not domain:
             continue
+        # Of the domains that Microsoft runs only the records an administrator answers for are judged.
+        judged = judged_record_sections(item)
+        dmarc = item if "dmarc" in judged else {}
         # A section the resolver did not answer for (SERVFAIL, REFUSED, timeout) is unknown: no record in it is called
         # missing, and baseline alignment reads its rules not_assessed with reason resolver_error.
         unresolved = unresolved_sections(item)
         if len(unresolved) == len(DNS_RECORD_SECTIONS):
             continue
         evidence_refs = _normalized_evidence_refs("dns_posture_objects", item, "dns_posture")
-        if "spf" not in unresolved and not item.get("spf_present"):
+        if "spf" in judged and "spf" not in unresolved and not item.get("spf_present"):
             findings.append(
                 _finalize_finding(
                     {
@@ -4148,7 +4161,7 @@ def _normalized_findings(
                     }
                 )
             )
-        elif item.get("spf_all_qualifier") in weak_spf_qualifiers or item.get("spf_all_missing") is True:
+        elif "spf" in judged and (item.get("spf_all_qualifier") in weak_spf_qualifiers or item.get("spf_all_missing") is True):
             findings.append(
                 _finalize_finding(
                     {
@@ -4167,8 +4180,8 @@ def _normalized_findings(
                     }
                 )
             )
-        applied_policy = applied_dmarc_policy(item)
-        if item.get("dmarc_multiple_records"):
+        applied_policy = applied_dmarc_policy(dmarc)
+        if dmarc.get("dmarc_multiple_records"):
             # RFC 7489 6.6.3: more than one DMARC record means no policy applies. The fix is to remove the
             # duplicates, not to publish a record, so this is its own rule rather than dmarc_missing.
             findings.append(
@@ -4184,12 +4197,12 @@ def _normalized_findings(
                         "affected_objects": [domain],
                         "evidence": item,
                         "evidence_refs": evidence_refs,
-                        "returned_value": item.get("dmarc_record_count"),
+                        "returned_value": dmarc.get("dmarc_record_count"),
                         **_metadata_for("dns_posture.dmarc_multiple_records"),
                     }
                 )
             )
-        elif item.get("dmarc_present") is False:
+        elif dmarc.get("dmarc_present") is False:
             findings.append(
                 _finalize_finding(
                     {
@@ -4204,10 +4217,11 @@ def _normalized_findings(
                         "evidence": item,
                         "evidence_refs": evidence_refs,
                         **_metadata_for("dns_posture.dmarc_missing"),
+                        **(_DMARC_IGNORED if dmarc.get("dmarc_record_invalid") is True else {}),
                     }
                 )
             )
-        elif item.get("dmarc_present") is True and dmarc_policy_valid(item) is False:
+        elif dmarc.get("dmarc_present") is True and dmarc_policy_valid(dmarc) is False:
             # RFC 7489 6.6.3: receivers enforce nothing for a record without a valid p=, a misspelt one included.
             findings.append(
                 _finalize_finding(
@@ -4222,7 +4236,7 @@ def _normalized_findings(
                         "affected_objects": [domain],
                         "evidence": item,
                         "evidence_refs": evidence_refs,
-                        "returned_value": item.get("dmarc_policy") or "absent",
+                        "returned_value": dmarc.get("dmarc_policy") or "absent",
                         **_metadata_for("dns_posture.dmarc_policy_invalid"),
                     }
                 )
@@ -4265,7 +4279,7 @@ def _normalized_findings(
                     }
                 )
             )
-        if "dkim" not in unresolved and not item.get("dkim_selectors_present"):
+        if "dkim" in judged and "dkim" not in unresolved and not item.get("dkim_selectors_present"):
             findings.append(
                 _finalize_finding(
                     {
@@ -4284,7 +4298,7 @@ def _normalized_findings(
                     }
                 )
             )
-        if item.get("spf_multiple_records"):
+        if "spf" in judged and item.get("spf_multiple_records"):
             findings.append(
                 _finalize_finding(
                     {
@@ -4302,10 +4316,10 @@ def _normalized_findings(
                     }
                 )
             )
-        pct = item.get("dmarc_pct")
+        pct = dmarc.get("dmarc_pct")
         # Partial enforcement from a readable percentage below 100, whatever the companion flag says: the flag alone
         # neither proves nor disproves it.
-        if item.get("dmarc_present") is True and type(pct) is int and 0 <= pct < 100:
+        if dmarc.get("dmarc_present") is True and type(pct) is int and 0 <= pct < 100:
             # ``p=none`` already captured by dmarc_monitor_only — only flag partial
             # enforcement when the policy is meant to enforce.
             if applied_policy in {"quarantine", "reject"}:
@@ -4322,12 +4336,12 @@ def _normalized_findings(
                             "affected_objects": [domain],
                             "evidence": item,
                             "evidence_refs": evidence_refs,
-                            "returned_value": item.get("dmarc_pct"),
+                            "returned_value": dmarc.get("dmarc_pct"),
                             **_metadata_for("dns_posture.dmarc_pct_partial"),
                         }
                     )
                 )
-        if item.get("dmarc_aggregate_invalid"):
+        if dmarc.get("dmarc_aggregate_invalid"):
             findings.append(
                 _finalize_finding(
                     {
@@ -4341,12 +4355,14 @@ def _normalized_findings(
                         "affected_objects": [domain],
                         "evidence": item,
                         "evidence_refs": evidence_refs,
-                        "returned_value": item.get("dmarc_aggregate_invalid"),
+                        "returned_value": dmarc.get("dmarc_aggregate_invalid"),
                         **_metadata_for("dns_posture.dmarc_rua_invalid"),
                     }
                 )
             )
-        if item.get("dmarc_present") is True and item.get("dmarc_rua_count") == 0:
+        # An unusable address has a finding of its own above.
+        no_contact = dmarc.get("dmarc_rua_own_count") == 0 and not dmarc.get("dmarc_aggregate_invalid")
+        if dmarc.get("dmarc_present") is True and (dmarc.get("dmarc_rua_count") == 0 or no_contact):
             findings.append(
                 _finalize_finding(
                     {
@@ -4354,7 +4370,7 @@ def _normalized_findings(
                         "rule_id": "dns_posture.dmarc_rua_missing",
                         "severity": "low",
                         "category": "mail_flow",
-                        "title": "DMARC record names no aggregate report address",
+                        "title": "DMARC record names no aggregate report address of the organisation",
                         "status": "open",
                         "collector": "dns_posture",
                         "affected_objects": [domain],
@@ -4364,7 +4380,25 @@ def _normalized_findings(
                     }
                 )
             )
-        if item.get("bimi_present") and item.get("bimi_logo_https") is False:
+        if dmarc.get("dmarc_present") is True and dmarc.get("dmarc_ruf_count") == 0:
+            findings.append(
+                _finalize_finding(
+                    {
+                        "id": f"dns_posture:{domain}:dmarc_ruf_missing",
+                        "rule_id": "dns_posture.dmarc_ruf_missing",
+                        "severity": "low",
+                        "category": "mail_flow",
+                        "title": "DMARC record names no failure report address of the organisation",
+                        "status": "open",
+                        "collector": "dns_posture",
+                        "affected_objects": [domain],
+                        "evidence": item,
+                        "evidence_refs": evidence_refs,
+                        **_metadata_for("dns_posture.dmarc_ruf_missing"),
+                    }
+                )
+            )
+        if "bimi" in judged and item.get("bimi_present") and item.get("bimi_logo_https") is False:
             findings.append(
                 _finalize_finding(
                     {
@@ -4382,7 +4416,8 @@ def _normalized_findings(
                     }
                 )
             )
-        findings.extend(_build_transport_security_findings(item, domain, evidence_refs))
+        if "mta_sts" in judged:
+            findings.extend(_build_transport_security_findings(item, domain, evidence_refs))
 
     for item in ((normalized_snapshot.get("public_footprint_objects") or {}).get("records") or []):
         if str(item.get("authentication_type") or "").lower() != "federated":

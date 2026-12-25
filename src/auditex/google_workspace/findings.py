@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from azure_tenant_audit import breach
-from azure_tenant_audit.dns_lookup import spf_without_all
+from azure_tenant_audit.dns_lookup import dmarc_undecided_rules, spf_without_all
 from azure_tenant_audit.findings import _unique_finding_ids
 from azure_tenant_audit.google_policy_schema import policy_enforced_at
 
@@ -1230,6 +1230,8 @@ def _evidence_unknown_finding(
     missing: list[dict[str, Any]],
     total: int,
     observed_values: Iterable[Any] = (),
+    description: str = "",
+    remediation: str = "",  # empty: the registry text, for a field that Google did not return
 ) -> dict[str, Any]:
     first = missing[0]
     # The texts Google did return that this tool does not recognise (empty for an absent field).
@@ -1242,8 +1244,8 @@ def _evidence_unknown_finding(
         collector=collector,
         section=section,
         record=first,
-        description=f"Google returned no usable {field} for {len(missing)} of {total} objects, so {', '.join(rule_ids)} could not be evaluated for them.",
-        remediation="",  # the registry text applies to every check
+        description=description or f"Google returned no usable {field} for {len(missing)} of {total} objects, so {', '.join(rule_ids)} could not be evaluated for them.",
+        remediation=remediation,
         returned_value={
             "check": check,
             "rules_not_evaluated": rule_ids,
@@ -2526,6 +2528,7 @@ def build_google_findings(
                 )
             )
 
+    undecided_dmarc: dict[frozenset[str], list[dict[str, Any]]] = {}
     for posture in _records(normalized_snapshot, "google_dns_posture"):
         if posture.get("resolver_error"):
             # The resolver did not answer for this domain, so no record is known to be missing.
@@ -2541,6 +2544,11 @@ def build_google_findings(
         if not isinstance(raw_dmarc, dict) or not isinstance(raw_dmarc.get("present"), bool) or (
             raw_dmarc["present"] and "policy" not in raw_dmarc
         ):
+            unreadable.add("dmarc")
+        undecided = dmarc_undecided_rules(raw_dmarc)
+        if undecided:
+            undecided_dmarc.setdefault(undecided, []).append(posture)
+        if "policy" in undecided:
             unreadable.add("dmarc")
         spf = posture.get("spf") if isinstance(posture.get("spf"), dict) else {}
         dmarc = posture.get("dmarc") if isinstance(posture.get("dmarc"), dict) else {}
@@ -2614,7 +2622,7 @@ def build_google_findings(
         # Partial enforcement from a readable percentage alone, as the Microsoft 365 rule reads it.
         pct = dmarc.get("pct")
         if (
-            dmarc.get("present") is True and str(policy or "").lower() in {"quarantine", "reject"}
+            "dmarc" not in unreadable and dmarc.get("present") is True and str(policy or "").lower() in {"quarantine", "reject"}
             and type(pct) is int and 0 <= pct < 100
         ):
             findings.append(
@@ -2646,6 +2654,24 @@ def build_google_findings(
                     returned_value=posture.get("domain"),
                 )
             )
+
+    domains_read = [row for row in _records(normalized_snapshot, "google_dns_posture") if not row.get("resolver_error")]
+    for parts, postures in undecided_dmarc.items():
+        rules = [rule for rule, part in (("google.dns_dmarc_monitor_only", "policy"), ("google.dns_dmarc_pct_partial", "pct")) if part in parts]
+        findings.append(
+            _evidence_unknown_finding(
+                check="dns_dmarc_policy" if "policy" in parts else "dns_dmarc_pct",
+                rule_ids=rules,
+                field="dmarc",
+                section="google_dns_posture",
+                collector="google_dns_posture",
+                missing=postures,
+                total=len(domains_read),
+                description=f"{len(postures)} of {len(domains_read)} domains publish a DMARC record that receivers need not read alike (a "
+                f"tag given more than once, a malformed tag or a second record), so {', '.join(rules)} could not be evaluated for them.",
+                remediation="Publish one DMARC record on each of these domains, with each tag once and in the form tag=value, then run again.",
+            )
+        )
 
     # The external-principal rules need the set of internal domains. When it is missing or limited to the
     # --domain label that is reported, never a silent clean result.

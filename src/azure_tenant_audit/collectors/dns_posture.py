@@ -158,6 +158,8 @@ class DnsPostureCollector(Collector):
             entry for entry in domains_payload if isinstance(entry, dict) and entry.get("isVerified")
         ]
 
+        accepted = self._accepted_record_domains(context.get("exchange_accepted_domains"))
+        mail_domains = {name.casefold() for name in (self._graph_mail_domains(verified_domains) if accepted is None else accepted)}
         assessments: list[dict[str, Any]] = []
         for entry in verified_domains:
             domain_name = str(entry.get("id") or "").strip()
@@ -207,6 +209,8 @@ class DnsPostureCollector(Collector):
                     status = "failed"
                     error_class = "public_lookup_error"
                     error = str(policy.get("error") or f"mta-sts policy fetch {policy.get('fetch_status')}")
+            if domain_name.casefold() not in mail_domains:
+                posture["email_service"] = False
             posture.setdefault("isDefault", entry.get("isDefault"))
             posture.setdefault("authentication_type", entry.get("authenticationType"))
             assessments.append(posture)
@@ -255,6 +259,17 @@ class DnsPostureCollector(Collector):
             coverage=coverage,
         )
 
+    @staticmethod
+    def _graph_mail_domains(verified_domains: list[dict[str, Any]]) -> list[str]:
+        """The verified domains that Graph lists with the Email service, in its spelling and order. One without a readable
+        list of services counts as a mail domain."""
+        domains = [
+            str(entry.get("id") or "").strip() for entry in verified_domains
+            if not isinstance(entry.get("supportedServices"), list)
+            or any(isinstance(service, str) and service.casefold() == "email" for service in entry["supportedServices"])
+        ]
+        return [domain for domain in domains if domain]
+
     def _scuba_records(
         self,
         verified_domains: list[dict[str, Any]],
@@ -275,15 +290,7 @@ class DnsPostureCollector(Collector):
         universe = "accepted_domains"
         if domains is None:
             universe = "graph_email_service"
-            # Preserve the original Graph-only filter, including absent/malformed
-            # supportedServices, domain spelling and ordering.
-            domains = [
-                str(entry.get("id") or "").strip() for entry in verified_domains
-                if not isinstance(entry.get("supportedServices"), list)
-                or any(isinstance(service, str) and service.casefold() == "email"
-                       for service in entry["supportedServices"])
-            ]
-            domains = [domain for domain in domains if domain]
+            domains = self._graph_mail_domains(verified_domains)
         cut = len(domains) > MAX_RECORD_DOMAINS
         payload = {}
         for operation, kind, lookup in (

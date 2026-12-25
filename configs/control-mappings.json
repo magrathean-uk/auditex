@@ -905,6 +905,19 @@
       "T1566"
     ]
   },
+  "dns_posture.dmarc_ruf_missing": {
+    "cisa_scuba": [
+      "MS.EXO.4.4v1"
+    ],
+    "nist_800_53": [
+      "AU-6",
+      "SI-4"
+    ],
+    "iso_27001": [
+      "A.5.14",
+      "A.8.16"
+    ]
+  },
   "dns_posture.dkim_missing": {
     "cis_m365_v7": [
       "2.1.9"

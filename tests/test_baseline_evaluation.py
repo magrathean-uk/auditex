@@ -757,7 +757,7 @@ _CLEAN_RUN_SNAPSHOTS = {
     },
     "teams.external_federation_open": {
         "teams_policy_objects": {
-            "records": [{"source_name": "tenantFederationConfiguration", "allow_federated_users": False}]
+            "records": [{"source_name": "tenantFederationConfiguration", "allow_federated_users": False, "customize_federation": False}]
         }
     },
     "identity_governance.standing_privilege_only": {
@@ -955,11 +955,13 @@ def _email_controls(dmarc: dict[str, Any], spf: dict[str, Any] | None = None) ->
 @pytest.mark.parametrize(("records", "expected"), [
     ([], ("fail", "fail", "fail")),
     (["v=DMARC1; p=reject; rua=mailto:d@contoso.example", "v=DMARC1; p=none"], ("fail", "fail", "fail")),
-    (["v=DMARC1; p=rejected; rua=mailto:d@contoso.example"], ("fail", "fail", "pass")),
-    (["v=DMARC1; rua=mailto:d@contoso.example"], ("fail", "fail", "pass")),
-    (["v=DMARC1; p=quarantine; rua=mailto:d@contoso.example"], ("pass", "fail", "pass")),
+    (["v=DMARC1; p=rejected; rua=mailto:d@contoso.example; ruf=mailto:d@contoso.example"], ("fail", "fail", "pass")),
+    (["v=DMARC1; rua=mailto:d@contoso.example; ruf=mailto:d@contoso.example"], ("fail", "fail", "pass")),
+    (["v=DMARC1; p=quarantine; rua=mailto:d@contoso.example; ruf=mailto:d@contoso.example"], ("pass", "fail", "pass")),
     (["v=DMARC1; p=reject"], ("pass", "pass", "fail")),
-    (["v=DMARC1; p=reject; rua=mailto:d@contoso.example"], ("pass", "pass", "pass")),
+    (["v=DMARC1; p=reject; rua=mailto:d@contoso.example"], ("pass", "pass", "fail")),
+    (["v=DMARC1; p=reject; rua=mailto:d@contoso.example; ruf=d@contoso.example"], ("pass", "pass", "fail")),
+    (["v=DMARC1; p=reject; rua=mailto:d@contoso.example; ruf=mailto:d@contoso.example"], ("pass", "pass", "pass")),
 ])
 def test_dmarc_controls_pass_only_on_what_the_record_enforces(records: list[str], expected: tuple[str, ...]) -> None:
     from azure_tenant_audit.dns_lookup import _summarize_dmarc
