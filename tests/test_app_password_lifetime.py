@@ -72,6 +72,15 @@ def _assess(run_dir: Path) -> str:
 
 BLOCKED, OPEN = _entry("passwordAddition"), _entry("passwordAddition", state="disabled")
 EXEMPT = _entry(state="disabled")
+ACTORS = {"customSecurityAttributes": [{"id": "x", "operator": "equals", "value": True}]}
+
+
+def _keys(*rows: dict[str, Any]) -> dict[str, Any]:
+    policy = _policy([_entry()])
+    policy["applicationRestrictions"]["keyCredentials"] = list(rows)
+    return policy
+
+
 # name: (default policy, custom policy, its apps) -> status of the control, verdict of assess
 CASES: dict[str, tuple[Any, Any, Any, str, str]] = {
     "cap of 90 days": (_policy([_entry(days="P90D")]), None, (), "pass", "met"),
@@ -88,6 +97,11 @@ CASES: dict[str, tuple[Any, Any, Any, str, str]] = {
     "a custom policy allows an app 365 days": (_policy([_entry()]), _custom(_entry(days="P365D")), ("app-1",), "fail", "not_met"),
     "a custom exemption without an app": (_policy([_entry()]), _custom(EXEMPT), (), "pass", "met"),
     "a custom exemption that is off": (_policy([_entry()]), _custom(EXEMPT, enabled=False), ("app-1",), "pass", "met"),
+    # A limit that binds nobody is no limit to judge, whatever its length.
+    "a longer custom limit that is off": (_policy([_entry()]), _custom(_entry(days="P365D"), enabled=False), ("app-1",), "pass", "met"),
+    "a longer custom limit without an app": (_policy([_entry()]), _custom(_entry(days="P365D")), (), "pass", "met"),
+    "a custom limit of 181 days without an app": (_policy([_entry()]), _custom(_entry(days="P181D")), (), "pass", "met"),
+    "a longer limit where new passwords are blocked": (_policy([BLOCKED, _entry(days="P365D")], [OPEN, _entry()]), None, (), "pass", "met"),
     "a custom policy without a lifetime": (_policy([_entry()]), _custom(BLOCKED), ("app-1",), "pass", "met"),
     "new passwords blocked for applications only": (_policy([BLOCKED], [OPEN, _entry()]), None, (), "pass", "met"),
     # Graph returned both lists and no lifetime is in them: the report says so, assess leaves the entry open.
@@ -97,8 +111,22 @@ CASES: dict[str, tuple[Any, Any, Any, str, str]] = {
     # CISA accepts 181 days; whether CIS does is not settled.
     "cap of 181 days": (_policy([_entry(days="P181D")]), None, (), "not_assessed", "met"),
     "cap of 181 days with a leading zero": (_policy([_entry(days="P0181D")]), None, (), "not_assessed", "met"),
+    "a custom limit of 181 days for an app": (_policy([_entry()]), _custom(_entry(days="P181D")), ("app-1",), "not_assessed", "met"),
     "new passwords blocked everywhere": (_policy([BLOCKED]), None, (), "not_assessed", "not_applicable"),
     "new passwords blocked, principals unknown": (_policy([BLOCKED], []), None, (), "not_assessed", "not_assessed"),
+    # Without a lifetime it matters whether a password can be added at all, and that could not be read.
+    "no lifetime, block without a date": (_policy([_entry("passwordAddition", after=None)]), None, (), "not_assessed", "not_assessed"),
+    "no lifetime, block in an unknown state": (_policy([_entry("passwordAddition", state="unknownFutureValue")]), None, (), "not_assessed", "not_assessed"),
+    "no lifetime, custom block without a date": (
+        _policy([BLOCKED]), _custom(_entry("passwordAddition", after=None)), ("app-1",), "not_assessed", "not_assessed"),
+    "no lifetime, custom block without a switch": (_policy([BLOCKED]), _custom(BLOCKED, enabled=None), ("app-1",), "not_assessed", "not_assessed"),
+    "no lifetime, block that is off": (_policy([OPEN]), None, (), "fail", "not_assessed"),
+    "no lifetime for principals, whose block has no date": (
+        _policy([OPEN, _entry()], [_entry("passwordAddition", after=None)]), None, (), "not_assessed", "not_assessed"),
+    "no lifetime, a custom policy opens the block": (_policy([BLOCKED]), _custom(OPEN), ("app-1",), "fail", "not_assessed"),
+    # An exemption from a certificate restriction weakens no password cap; assess withholds the whole policy for it.
+    "some actors exempt from a key restriction": (_keys({"restrictionType": "asymmetricKeyLifetime", "state": "enabled", "excludeActors": ACTORS}),
+                                                  None, (), "pass", "not_assessed"),
     "policy refused": ("refused", None, (), "not_assessed", "not_assessed"),
     "custom policies refused": (_policy([_entry()]), "refused", (), "not_assessed", "not_assessed"),
     "targets refused": (_policy([_entry()]), _custom(EXEMPT), "refused", "not_assessed", "not_assessed"),
@@ -109,8 +137,7 @@ CASES: dict[str, tuple[Any, Any, Any, str, str]] = {
     "no date": (_policy([_entry(after=None)]), None, (), "not_assessed", "not_assessed"),
     "no lifetime value": (_policy([_entry(days=None)]), None, (), "not_assessed", "not_assessed"),
     "lifetime in months": (_policy([_entry(days="P6M")]), None, (), "not_assessed", "not_assessed"),
-    "some actors exempt": (_policy([_entry(excludeActors={"customSecurityAttributes": [{"id": "x", "operator": "equals", "value": True}]})]),
-                           None, (), "not_assessed", "not_assessed"),
+    "some actors exempt": (_policy([_entry(excludeActors=ACTORS)]), None, (), "not_assessed", "not_assessed"),
 }
 
 
@@ -125,8 +152,9 @@ def test_the_control_follows_the_policy_and_never_contradicts_assess(tmp_path: P
     assert len(raised) == (status == "fail")
     if status == "not_assessed":
         assert control["rule_statuses"][0]["reason"]
-    # Whatever the case: no pass beside an open question, and no fail beside a met requirement.
-    assert (status, verdict) not in {("pass", "not_met"), ("pass", "not_assessed"), ("fail", "met")}
+    # Whatever the case: neither says yes where the other says no.
+    assert (status, verdict) not in {("pass", "not_met"), ("fail", "met")}
+    assert (status, verdict) != ("pass", "not_assessed") or case == "some actors exempt from a key restriction"
 
 
 def test_an_old_secret_keeps_its_finding_and_leaves_the_control_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,7 +181,21 @@ def _payload(**sections: Any) -> dict[str, Any]:
     {"defaultAppManagementPolicy": _policy(["passwordLifetime"])},
     {"appManagementPolicies": None},
     {"appManagementPolicies": {"value": [], "status": "partial"}},
-    {"appManagementPolicies": {"value": [], "collection_truncated": True}},
+    *({"appManagementPolicies": {"value": [], "status": "ok", marker: value}} for marker, value in (
+        ("collection_truncated", True), ("bounded_sample", True), ("incomplete", True), ("partial", True), ("error_class", "x"),
+        ("complete", False), ("collection_status", "not_collected"), ("read_state", "failed"), ("sample_truncated", True),
+        ("truncation_reason", "x"), ("@odata.nextLink", "https://graph.microsoft.com/v1.0/x"), ("chunk_files", ["x"]),
+    )),
+    *({"defaultAppManagementPolicy": {**_policy([_entry()]), marker: True}} for marker in ("incomplete", "partial")),
+    {"appManagementPolicies": {"value": [{**_custom(), "partial": True}]}, "appManagementPolicyAppliesTo": {
+        "value": [{"policyId": "custom-1", "appliesTo": [], "appliesToTruncated": False}]}},
+    {"appManagementPolicies": {"value": [{**_custom(EXEMPT), "id": None}]}, "appManagementPolicyAppliesTo": {
+        "value": [{"policyId": None, "appliesTo": [], "appliesToTruncated": False}]}},
+    {"appManagementPolicies": {"value": [_custom(EXEMPT)]}, "appManagementPolicyAppliesTo": {
+        "value": [{"policyId": "custom-1", "appliesTo": [{"id": ""}], "appliesToTruncated": False}]}},
+    # Listed twice: the second row must not hide the application of the first.
+    {"appManagementPolicies": {"value": [_custom(EXEMPT)]}, "appManagementPolicyAppliesTo": {
+        "value": [{"policyId": "custom-1", "appliesTo": ids, "appliesToTruncated": False} for ids in ([{"id": "app-1"}], [])]}},
     {"appManagementPolicies": {"value": [_custom(EXEMPT)]}},
     {"appManagementPolicies": {"value": [_custom(EXEMPT)]}, "appManagementPolicyAppliesTo": {"value": []}},
     {"appManagementPolicies": {"value": [_custom(EXEMPT)]}, "appManagementPolicyAppliesTo": {

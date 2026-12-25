@@ -83,6 +83,8 @@ REASON_TEAMS_TOKEN_UNAVAILABLE = "teams_token_unavailable"
 REASON_TEAMS_POWERSHELL_NOT_SUPPORTED = "teams_powershell_not_supported"
 # The operations of the retired CLI for Microsoft 365 are never run, so nothing is known about what they would read.
 REASON_M365_CLI_NOT_USED = "m365_cli_not_used"
+# A mail-enabled user that has no Exchange Online mailbox.
+REASON_NO_MAILBOX = "no_mailbox"
 SECTION_GAP_REASON_TEXT = {
     REASON_IPPS_SESSION_NOT_OPENED: IPPS_SKIP_TEXT,
     REASON_DLP_LICENCE_NOT_DETECTED: DLP_LICENCE_SKIP_TEXT,

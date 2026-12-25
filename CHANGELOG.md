@@ -43,7 +43,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 ### Things that now stop or fail
 
 - The `full` preset reads five more areas: `directory_relationships`, `cross_tenant_access`, `app_credentials`,
-  `intune_depth` and `mailbox_forwarding`, which are on by default but were missing from it. It needs three more read
+  `intune_depth` and `mailbox_forwarding`. They are not opt-in, but the preset left them out. It needs three more read
   permissions: `MailboxSettings.Read`, `DeviceManagementApps.Read.All` and `DeviceManagementScripts.Read.All`. Until they are
   granted, a run with this preset is partial and exits 1, and `auditex gate` blocks it. To keep the earlier scope, add
   `--exclude directory_relationships,cross_tenant_access,app_credentials,intune_depth,mailbox_forwarding`. The profiles,
@@ -225,9 +225,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### SharePoint, mailboxes and Conditional Access
 
-- Without `MailboxSettings.Read`, `mailbox_forwarding` raised two high findings for every mailbox. When a read is refused for
-  all of at least ten mailboxes, it is now one gap and one finding, with the number of mailboxes. Every mailbox is still
-  asked, because an app can be limited to some of them.
+- Without `MailboxSettings.Read`, `mailbox_forwarding` raised two high findings and two blockers for every mailbox. A read
+  that is refused for at least ten mailboxes, with none read, is now one of each, with the number of mailboxes. Every
+  mailbox is still asked, because an app can be limited to some of them, and keeps its own coverage row.
+- A user without an Exchange Online mailbox no longer raises a finding when the sweep is partial for another reason.
 - SharePoint and OneDrive findings and baselines use the settings the `sharepoint_admin` collector reads: OneDrive's
   own sharing level, the default link type, and how long Anyone links last and what they allow.
 - `MS.SHAREPOINT.1.3v1` is judged when sharing is set to Existing guests; it used to read not applicable there.

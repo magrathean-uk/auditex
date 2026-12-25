@@ -7,7 +7,7 @@ The audit machine runs Linux, macOS or WSL2 (Windows Subsystem for Linux 2). On 
 ## Default Exchange and public DNS collection
 
 Runs with the `auto` or `global-reader` profile select `exchange_policy`
-and `dns_posture` by default, as does the `full` preset. That preset holds every collector that is on by default: beside
+and `dns_posture` by default, as does the `full` preset. That preset holds every collector that is not opt-in: beside
 the selection of `global-reader` it runs `directory_relationships`, `cross_tenant_access`, `app_credentials`,
 `intune_depth` and `mailbox_forwarding`, which need `DeviceManagementApps.Read.All`,
 `DeviceManagementScripts.Read.All` and `MailboxSettings.Read` as well. Without these three the run is partial.

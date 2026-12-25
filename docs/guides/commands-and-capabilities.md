@@ -91,7 +91,7 @@ auditex guided-run
 auditex guided-run --flow app-audit
 ```
 
-The guided flow audits as the reader app and creates nothing in the tenant. The tenant administrator sets the app up once; every permission and setting is in [Reader app permissions](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/reader-app-permissions.md).
+The guided flow audits as the reader app and creates nothing in the tenant. It reads the selection of the `global-reader` profile, not the five more collectors of the `full` preset; name them with `--collectors` to read all that the plan for `full` grants. The tenant administrator sets the app up once; every permission and setting is in [Reader app permissions](https://github.com/magrathean-uk/auditex/blob/main/docs/guides/reader-app-permissions.md).
 
 Offline runs contact no tenant and need no credentials:
 

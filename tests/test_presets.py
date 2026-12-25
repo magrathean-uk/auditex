@@ -247,7 +247,7 @@ def test_default_workload_selection_and_unchanged_presets(tmp_path):
         "teams_policy", "exchange_policy", "dns_posture",
         "directory_relationships", "cross_tenant_access", "app_credentials", "intune_depth", "mailbox_forwarding",
     ]
-    # The preset is called full: it left out five collectors that are on by default.
+    # The preset is called full: it left out five collectors that are not opt-in.
     assert set(presets["full"]["include"]) == {name for name, item in config.collectors.items() if item.enabled}
     assert list(PROFILES["app-readonly-full"].default_collectors) == "identity app_consent security conditional_access defender service_health auth_methods reports_usage external_identity consent_policy domains_hybrid licensing identity_governance intune intune_depth sharepoint sharepoint_access onedrive_posture teams teams_policy purview ediscovery exchange_policy dns_posture".split()
     assert presets["config-only"]["include"] == "identity app_consent conditional_access auth_methods external_identity consent_policy domains_hybrid licensing identity_governance sharepoint teams".split()

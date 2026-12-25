@@ -3064,6 +3064,7 @@ passivesigninuri
 passphrase
 passwd
 password
+passwordadditionnotreadable
 passwordcredentials
 passwordexpiryset
 passwordsneverexpire
@@ -3467,6 +3468,7 @@ refusalreason
 refused
 refusedcalls
 refusedcount
+refusedreadcount
 refusedrecipientcount
 registrationcontext
 registrationreportincomplete
@@ -4541,7 +4543,6 @@ unreadablerule
 unreadableschedule
 unreadcollectors
 unreadconditions
-unreadmailboxcount
 unrecognised
 unrecognisedfield
 unrecognisedpolicies

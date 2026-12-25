@@ -19,7 +19,7 @@
       "plane": "inventory"
     },
     "full": {
-      "description": "Every collector that is on by default: the broad set for a first reader-app assessment.",
+      "description": "Every collector that is not opt-in: the broad set for a first reader-app assessment.",
       "include": [
         "identity",
         "app_consent",

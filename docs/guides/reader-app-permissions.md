@@ -259,7 +259,9 @@ problem.
 A `mailbox_forwarding` gap named `mailFolders:<user>` with `insufficient_permissions` appears as soon as one inbox rule
 moves mail to a folder, because Graph names the folder by an ID and reading its name needs the optional
 `Mail.ReadBasic.All` ([below](#optional-collectors-and-federation-settings)). `mailbox_forwarding` and the run are then
-partial, and the inbox rule checks read not assessed. Many tenants have such a rule.
+partial, and the inbox rule checks read not assessed. Many tenants have such a rule. `summary.md` does not show the name:
+open `blockers/blockers.json` in the run folder. An `item` that begins with `messageRules` or `mailboxSettings` is not this
+gap but a missing `MailboxSettings.Read`.
 
 If something is missing:
 
@@ -267,6 +269,7 @@ If something is missing:
 | --- | --- |
 | A certificate message before any collection (key file refused, key unreadable, thumbprint mismatch, certificate not valid, token not acquired) | Step 4: the key file mode, the thumbprint, the expiry, that the certificate was uploaded to this app |
 | `insufficient_permissions` on a Microsoft Graph read | Step 2: the permission, and that admin consent shows **Granted** |
+| `insufficient_permissions` on `mailbox_forwarding`, with an `item` in `blockers/blockers.json` that begins with `messageRules` or `mailboxSettings` | Step 2: `MailboxSettings.Read`, which a reader app set up before December 2026 does not have |
 | `session_not_connected` or `command_not_authenticated` on `exchange_policy` | Step 2 (Office 365 Exchange Online, and `Directory.Read.All` if a gap names `initialDomain`), step 3, and the module version |
 | `ipps_session_not_opened` | Step 2 (Microsoft Exchange Online Protection), step 3, and module 3.8.0 or later |
 | `command_not_authenticated` on `teams_policy` | Step 3 |

@@ -41,7 +41,7 @@ auditex run --tenant-name CONTOSO --tenant-id contoso.onmicrosoft.com --auditor-
   --plane full --client-id <app-id> --certificate-path ~/audit-keys/auditex-reader.pem --certificate-thumbprint <sha1-thumbprint> --out outputs/live
 ```
 
-`auditex guided-run` provides the interactive route: `--flow app-audit` (the default for `--flow auto`) audits as the reader app with its certificate. It creates nothing in the tenant; the app is set up by the tenant administrator.
+`auditex guided-run` provides the interactive route: `--flow app-audit` (the default for `--flow auto`) audits as the reader app with its certificate. It creates nothing in the tenant; the app is set up by the tenant administrator. It reads the selection of the `global-reader` profile, not the five more collectors of the `full` preset; use `auditex run` with the preset, or name them with `--collectors`, to read all that the plan for `full` grants.
 
 Google Workspace commands and credential choices are in the [product manual](../guides/product-manual.md#google-workspace-audit-flow). Rerun a probe after changing roles or scopes.
 
@@ -218,7 +218,7 @@ Add `--execute` with a fresh output directory to swap the fixture application's
 owner and one member of the inner nested group. Capture a baseline first, then
 the changed state, using `auditex run --collectors identity,licensing,directory_relationships`
 and the same tenant, profile and collection limits. `directory_relationships`
-is opt-in and records explicit link coverage. The scenario verifies all fixture
+is selected by the `full` preset and by no auditor profile; it records explicit link coverage. The scenario verifies all fixture
 identities, disabled account state, empty app permissions/credentials, and
 unlicensed assigned groups before reference-only mutations. Each operation is
 journaled privately; uncertain writes are not retried.
