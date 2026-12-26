@@ -709,6 +709,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   licence problem or a tenant policy.
 - An Office 365 plan with Basic Mobility and Security, or Defender for Endpoint alone, no longer counts as an Intune
   licence, and a licence list cut by `--top` no longer proves that Intune is missing.
+- Offline replay no longer crashes on a Purview audit job, audit export or eDiscovery review set from an older
+  sample. The normalised record names the collector operation as its source.
 - A replay of a sample whose Intune assignment reads all failed no longer reports that no profile is assigned.
 - Security incidents are read in pages of at most 50.
 - `app_credentials` honours `--top`, and reads owners and federated credentials in batches. The preflight and the

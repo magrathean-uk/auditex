@@ -3068,7 +3068,6 @@ def build_normalized_snapshot(
             created_date_time=item.get("createdDateTime") or item.get("createdDateTimeUTC"),
             operation=item.get("operation"),
             error_code=item.get("errorCode"),
-            source=item.get("source"),
         )
         for item in _values(collector_payloads.get("purview", {}), "auditLogJobs")
         if item.get("id") or item.get("name")
@@ -3082,7 +3081,6 @@ def build_normalized_snapshot(
             export_id=item.get("exportId"),
             download_url=item.get("downloadUrl") or item.get("download_url"),
             created_date_time=item.get("createdDateTime") or item.get("createdDateTimeUTC"),
-            source=item.get("source"),
         )
         for item in _values(collector_payloads.get("purview", {}), "auditLogExports")
         if item.get("id") or item.get("name")
@@ -3479,7 +3477,6 @@ def build_normalized_snapshot(
             "ediscovery.reviewSets",
             str(item.get("id") or item.get("name")),
             status=item.get("status"),
-            source=item.get("source"),
         )
         for item in _values(collector_payloads.get("ediscovery", {}), "reviewSets")
         if item.get("id") or item.get("name")
