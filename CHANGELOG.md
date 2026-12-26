@@ -90,6 +90,19 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 identity, consent and policy rules
 
+- **Retirement of Microsoft-provided SMS and voice.** Microsoft-provided SMS and voice authentication retires from 1
+  February 2027 (1 July 2027 for Global Administrators and external users; internal guests follow the February date). Two
+  new low findings show what depends on it. `ca.strength_sms_voice_only` names each enabled Conditional Access policy
+  whose authentication strength allows only SMS or voice: after the retirement it blocks the users it covers.
+  `identity.mfa_phone_only` counts the accounts whose only MFA methods are phone methods and lists up to 25 of them with
+  the date that applies. A supported telephony provider keeps SMS and voice working. Auditex does not read whether one is
+  configured, and the findings say so. No MFA verdict and no benchmark control changes. When the run cannot tell,
+  `ca.strength_sms_voice_only_unverified` or `identity.mfa_phone_only_unverified` says so with the reason. A replay of a
+  bundle from an earlier version, which has no method names, gets the second one.
+- The registration report is read with one more field, `methodsRegistered`: the names of the method types an account
+  registered, without a phone number, address or key. No new permission is needed.
+- The advice to register an MFA method, in the user finding and in the Cyber Essentials Plus practice actions, now asks
+  for a method other than SMS or voice, preferably a passkey.
 - Applications that hold high-privilege application permissions, such as Mail.Read or Directory.ReadWrite.All without
   a user, now raise a high finding, one per application. Expect new findings in tenants with such applications.
 - The delegated consent rule reports every permission that the shipped classification rates High or Critical, for
@@ -158,8 +171,12 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   longer passes, Hangul fillers and the blank Braille pattern included. ScubaGear still passes it.
 - MS.TEAMS.2.1 reads not assessed when user-level external access policies may replace the organisation-wide domain
   list.
-- A met answer for MS.TEAMS.5.1 to 5.3 from a certificate sign-in says that the org-wide app setting was not read and
-  carries a limitation.
+- MS.TEAMS.5.1 to 5.3 read not assessed after a sign-in with a certificate, in Auditex runs and in imported ScubaGear
+  exports. They read met or not met from the app permission policies. A certificate cannot read the org-wide app settings,
+  and Microsoft says that the app permission policies no longer apply in a tenant that has moved to app centric management.
+  Nothing in the run says whether the tenant has. ScubaGear still answers from the policies. An imported export without any
+  app settings is answered from them only when its list of commands shows that the settings were read. Reports and packs of a
+  run that an earlier version assessed keep the old answer until `auditex assess` runs again.
 
 #### DNS and mail records
 
@@ -181,8 +198,13 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   by receivers. It passed; the Microsoft 365 report now counts it as no record, and does not let the record of a parent
   domain pass instead.
 - New low finding `dns_posture.dmarc_ruf_missing`: the DMARC record names no address at which the organisation can get
-  failure reports, which MS.EXO.4.4v1 asks for beside the aggregate reports. CISA's address alone is no such contact, and
-  neither is a web address: receivers send reports by mail. `dns_posture.dmarc_rua_missing` follows the same rule.
+  failure reports. MS.EXO.4.4v1 and CIS 2.1.10 (v7.0.0) ask for one beside the address for aggregate reports, so a record
+  with `rua` and without `ruf` no longer passes either control. CISA's address alone is no such contact, and neither is a
+  web address: receivers send reports by mail. `dns_posture.dmarc_rua_missing` follows the same rule.
+- A domain that says it sends no mail does not fail CIS 2.1.10 for missing report addresses, because CIS asks such a domain
+  for `p=reject` only. Its whole SPF record is `v=spf1 -all`, no DKIM key was found and its DMARC policy is reject. When a
+  failed SPF or DKIM lookup leaves this open, CIS 2.1.10 reads not assessed. MS.EXO.4.4v1 makes no such exception, so the
+  findings stay open.
 - A DMARC record that gives a tag twice, such as `p=none; p=reject`, leaves the rules that read this tag not assessed. The
   report used the last value, so the record could pass. A Google Workspace run says so in a `google.evidence_unknown`
   finding, also for a subdomain whose own record it could not read: it judged such a subdomain by its parent's policy.

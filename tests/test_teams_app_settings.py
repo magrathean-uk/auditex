@@ -239,18 +239,23 @@ def test_adapter_is_registered():
     assert "tenant_app_settings" in ADAPTERS
 
 
-def test_certificate_run_closes_the_three_rows_from_app_permission_policies(monkeypatch, tmp_path):
+# Why the app permission policies do not answer for a certificate sign-in, as customers read it.
+UNREAD = ("Data unavailable: required evidence section(s) not collected: tenant_app_settings; a sign-in with a certificate "
+          "cannot read the org-wide app settings, and the app permission policies do not answer instead, because they no "
+          "longer apply if the tenant has moved to app centric management.")
+
+
+def test_certificate_run_does_not_answer_the_three_rows_from_app_permission_policies(monkeypatch, tmp_path):
+    """The policies of this run allow by list for 5.1 and 5.2 and block by list for 5.3: neither a pass nor a fail."""
     result, _, _ = certificate_run(monkeypatch)
     projection = bundle_of(tmp_path, result)
     sections = projection.rule_sections
     assert sections["tenant_app_settings"] == [CERTIFICATE_AUTH_MARKER]
     assert sections["app_policies"] == [APP_POLICY]
-    verdicts = {policy: assess(policy, sections) for policy in POLICY_IDS}
-    assert {policy: (row["verdict"], row["reason_code"]) for policy, row in verdicts.items()} == {
-        "MS.TEAMS.5.1v2": ("met", "legacy_policies_allowed_list"),
-        "MS.TEAMS.5.2v2": ("met", "legacy_policies_allowed_list"),
-        "MS.TEAMS.5.3v2": ("not_met", "legacy_policy_blocked_list"),
-    }
+    for policy in POLICY_IDS:
+        record = assess(policy, sections)
+        assert (record["verdict"], record["cell"], record["reason_code"], record["reason_text"], record["cited_sections"]) == (
+            "not_assessed", "section_not_collected", "required_evidence_section_not_collected", UNREAD, ["tenant_app_settings"])
 
 
 SKIP_GAP = {"kind": "collection_gap", "source": "teams_policy.tenantAppSettings", "collector": "teams_policy",
@@ -260,7 +265,7 @@ LEDGER_OK = {"collector": "teams_policy", "actual_status": "ok", "coverage_statu
              "diagnostics": []}
 
 
-def test_certificate_run_with_its_ledger_and_skip_gap_still_closes_the_rows(monkeypatch, tmp_path):
+def test_certificate_run_with_its_ledger_and_skip_gap_still_gives_the_certificate_input(monkeypatch, tmp_path):
     result, _, _ = certificate_run(monkeypatch)
     projection = bundle_of(tmp_path, result, ledger=[LEDGER_OK], gaps=[SKIP_GAP])
     assert projection.rule_sections["tenant_app_settings"] == [CERTIFICATE_AUTH_MARKER]
@@ -341,7 +346,7 @@ SURFACE_GAP = {"surface": "teams", "status": "partial", "severity": "medium", "c
                "section_gaps": [SKIP_SECTION_GAP]}
 
 
-def test_certificate_run_with_its_manifest_section_gap_still_closes_the_rows(monkeypatch, tmp_path):
+def test_certificate_run_with_its_manifest_section_gap_still_gives_the_certificate_input(monkeypatch, tmp_path):
     result, _, _ = certificate_run(monkeypatch)
     projection = bundle_of(tmp_path, result, manifest_gaps=[SURFACE_GAP])
     assert projection.rule_sections["tenant_app_settings"] == [CERTIFICATE_AUTH_MARKER]
@@ -422,13 +427,84 @@ def test_an_unnamed_setting_withholds_the_section(tmp_path, row):
     assert write_envelope(tmp_path, {"value": [row], "status": "ok"}) == NOT_COLLECTED
 
 
-def test_a_met_row_of_a_certificate_run_says_that_the_org_wide_setting_was_not_read(monkeypatch, tmp_path):
+def _written_rows(assessment):
+    """The rows as a file holds them, each with the claim that the requirement is met or not."""
+    rows = {row["policy_id"]: row for row in assessment["policies"]}
+    for row in rows.values():
+        row["claims"] = {claim["id"]: (claim["status"], claim["value"]) for claim in row["claims"]}
+    return rows
+
+
+def test_the_assessment_of_a_certificate_run_says_why_the_three_rows_are_not_assessed(monkeypatch, tmp_path):
     from auditex.rule_assessment import assess_run
 
     result, _, _ = certificate_run(monkeypatch)
     bundle_of(tmp_path, result)
-    rows = {row["policy_id"]: row for row in assess_run(tmp_path, policies=list(POLICY_IDS))["policies"]}
-    for policy in ("MS.TEAMS.5.1v2", "MS.TEAMS.5.2v2"):
-        assert "org-wide app setting, which takes priority over these policies, was not read" in rows[policy]["rule_precheck"]["reason_text"]
-        assert rows[policy]["limitations"] == ["required_evidence_section_not_collected:tenant_app_settings"]
-    assert rows["MS.TEAMS.5.3v2"]["limitations"] == []
+    rows = _written_rows(assess_run(tmp_path, policies=list(POLICY_IDS)))
+    for policy in POLICY_IDS:
+        assert rows[policy]["claims"]["requirement_met"] == ("unknown", None)
+        assert rows[policy]["rule_precheck"]["reason_text"] == UNREAD
+        assert rows[policy]["limitations"] == ["required_evidence_section_not_collected",
+                                               "required_evidence_section_not_collected:tenant_app_settings"]
+        assert "app centric management" in rows[policy]["explainer"]["explanation"]
+
+
+def app_export(settings, app_type):
+    commands = ["Get-CsTeamsAppPermissionPolicy", *([] if settings else ["Get-M365UnifiedTenantSettings"])]
+    return {"tenant_app_settings": settings, "teams_successful_commands": commands, "teams_unsuccessful_commands": [],
+            "app_policies": [{"Identity": "Global", "DefaultCatalogAppsType": app_type,
+                              "GlobalCatalogAppsType": app_type, "PrivateCatalogAppsType": app_type}]}
+
+
+@pytest.mark.parametrize("app_type", ["AllowedAppList", "BlockedAppList"])
+def test_a_certificate_export_of_scubagear_is_not_answered_from_app_permission_policies(tmp_path, app_type):
+    from auditex.rule_assessment import assess_scubagear_export
+
+    source = tmp_path / "ProviderSettingsExport.json"
+    source.write_text(json.dumps(app_export([{"CertificateBasedAuth": True}], app_type)))
+    rows = _written_rows(assess_scubagear_export(source, tmp_path / "out", policies=list(POLICY_IDS)))
+    for policy in POLICY_IDS:
+        assert rows[policy]["claims"]["requirement_met"] == ("unknown", None)
+        assert rows[policy]["rule_precheck"]["reason_text"] == UNREAD
+
+
+@pytest.mark.parametrize("settings", [None, []])
+def test_an_export_without_settings_answers_from_the_policies_only_when_it_shows_the_read(tmp_path, settings):
+    """Empty settings beside a ledger that never ran the command prove nothing: the policies may no longer apply."""
+    from auditex.rule_assessment import assess_scubagear_export
+
+    export = app_export(settings, "AllowedAppList")
+    rows = {}
+    for name, commands in (("read", export["teams_successful_commands"]), ("unread", ["Get-CsTeamsAppPermissionPolicy"])):
+        source = tmp_path / f"{name}.json"
+        source.write_text(json.dumps({**export, "teams_successful_commands": commands}))
+        rows[name] = _written_rows(assess_scubagear_export(source, tmp_path / name, policies=list(POLICY_IDS)))
+    for policy in POLICY_IDS:
+        assert rows["read"][policy]["claims"]["requirement_met"] == ("confirmed", True)
+        assert rows["unread"][policy]["claims"]["requirement_met"] == ("unknown", None)
+
+
+@pytest.mark.parametrize("cisa", ["pass", "fail"])
+@pytest.mark.parametrize("app_type", ["AllowedAppList", "BlockedAppList"])
+def test_the_certificate_answer_is_a_documented_difference_from_scubagear(app_type, cisa):
+    from pathlib import Path
+
+    from auditex.scubagear_export import assess_export_in_memory
+    from scripts.scuba_parity.compare import classify
+
+    path = Path(__file__).resolve().parents[1] / "scripts/scuba-parity-divergences.json"
+    entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
+    answers = assess_export_in_memory(app_export([{"CertificateBasedAuth": True}], app_type), policies=list(POLICY_IDS))
+    for policy, answer in answers.items():
+        category, ids = classify(policy, cisa, answer["verdict"], answer["reason_code"], entries)
+        assert category == "documented_divergence" and "D3700" in ids
+
+
+@pytest.mark.parametrize("settings", [None, []])
+@pytest.mark.parametrize("app_type,verdict", [("AllowedAppList", "met"), ("BlockedAppList", "not_met")])
+def test_an_export_that_read_no_org_wide_setting_still_uses_app_permission_policies(settings, app_type, verdict):
+    """A user sign-in read the settings and got none: the only case in which the app permission policies answer."""
+    from auditex.scubagear_export import assess_export_in_memory
+
+    answers = assess_export_in_memory(app_export(settings, app_type), policies=list(POLICY_IDS))
+    assert {answer["verdict"] for answer in answers.values()} == {verdict}

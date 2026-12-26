@@ -444,7 +444,7 @@
     {
       "id": "ce.act.uac.resolve_mfa_registration_m365",
       "title": "Register an MFA method for every listed account",
-      "proof_to_gather": "Have each user and administrator the audit lists register an MFA method, then re-run the audit to show the registration.",
+      "proof_to_gather": "Have each user and administrator the audit lists register an MFA method other than SMS or voice, preferably a passkey, then re-run the audit to show the registration. Microsoft-provided SMS and voice authentication retires from 1 February 2027 (1 July 2027 for Global Administrators and external users).",
       "kind": "resolve_gap",
       "effort": "moderate",
       "platforms": [

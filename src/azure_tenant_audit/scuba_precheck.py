@@ -271,7 +271,6 @@ def precheck_response(detail: dict[str, Any], policy_item: dict[str, Any], secti
             as_pack_response,
             evidence_kind,
             is_shared_reason,
-            met_limitations,
         )
         # A1.2: a shared reason (failed rule, no rule) has no cell and is dispatched before any cell lookup.
         shared = detail["cell"] is None
@@ -293,8 +292,6 @@ def precheck_response(detail: dict[str, Any], policy_item: dict[str, Any], secti
             response["limitations"] += [(f"evidence_unusable:{name}:{kind}" if kind else
                                          "required_evidence_section_not_collected:" + name)
                                         for name in detail["section"]]
-        elif verdict == "met" and named_limitations:
-            response["limitations"] += met_limitations(detail["reason_text"])
         return response
     if detail["class"] == "empty_required_list":
         return {"claims": [

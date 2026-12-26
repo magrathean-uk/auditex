@@ -442,6 +442,21 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 #### Microsoft 365 identity, consent and policy rules
 
+- New rules `ca.strength_sms_voice_only`, `ca.strength_sms_voice_only_unverified`, `identity.mfa_phone_only` and
+  `identity.mfa_phone_only_unverified`, all low, with the finding ids `conditional_access:strength_sms_voice_only:<policy
+  id>`, `conditional_access:strength_sms_voice_only:unverified`, `identity:mfa_phone_only` and
+  `identity:mfa_phone_only:unverified`. They claim no benchmark control. The two `_unverified` rules record missing
+  evidence and join the list under "SARIF and OSCAL exports". See "Retirement of Microsoft-provided SMS and voice".
+- `normalized/conditional_access_graph.json`: the record of an enabled policy that asks for an authentication strength
+  gains `sms_voice_requirement` with `state` (`yes`, `no` or `not_determined`), `reason`, `authentication_strength` and
+  `allowed_combinations`.
+- `normalized/auth_method_registration_objects.json`: new `methods_registered`, `mfa_phone_only` (`yes`, `no` or
+  `not_determined`) and `mfa_phone_only_reason`. The findings that quote a registration record carry the new fields too.
+  The raw `auth_methods.userRegistrationDetails` rows gain `methodsRegistered`.
+- New comparison reasons `sms_voice_requirement_not_determined:<n>`, `conditional_access_policies_not_read_in_full`,
+  `mfa_phone_only_not_determined:<n>` and `mfa_method_names_not_collected`. `registration_report_incomplete:<n>` also
+  applies to the two `identity.mfa_phone_only` rules.
+- No field, status or exit code was removed or changed.
 - `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json`, and the raw
   `cross_tenant_access` sections: each `b2b_*_access` value can now also be scoped or unknown; new
   `b2b_*_access_scope` with `access_type` and targets for `users_and_groups` and applications.
@@ -508,9 +523,13 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   answer is `not_met` (`no_qualifying_rule`) where it was `met`.
 - Raw Exchange evidence: transport rules gain ConditionCount and ExceptionCount, DLP policies gain
   <location>LimitCount, Safe Attachments policies gain Enable. Raw Teams federation gains CustomizeFederation.
-- `model_assessment.json`: met rows of MS.TEAMS.5.1v2 to 5.3v2 can carry the limitation
-  `required_evidence_section_not_collected:tenant_app_settings` and a longer reason text. This is the first met row
-  with a limitation; its value already matches the schema pattern.
+- `model_assessment.json`: MS.TEAMS.5.1v2 to 5.3v2 read `not_assessed` with `required_evidence_section_not_collected` and
+  the limitation `required_evidence_section_not_collected:tenant_app_settings` when the sign-in used a certificate. They
+  read `met` or `not_met` from `app_policies`. The cell is `section_not_collected`, and its reason text goes on after the
+  section name to say why the app permission policies do not answer instead. This applies to runs, to earlier runs that
+  are assessed again and to imported ScubaGear exports. Saved assessments with the earlier answers still validate.
+- An imported export whose `tenant_app_settings` is null or empty reads `not_assessed` for the same policies unless
+  `teams_successful_commands` names the command that reads them.
 - Projection report: `privileged_users` and `privileged_roles` can be `not_collected` with detail roleDefinitions or
   RoleTemplateId and `missing_field` when one of the eight role definitions is missing; Rules.NotificationLevel can
   appear in `ignored_fields`. A populated NotificationLevel of All, Critical or None no longer withholds the section.
@@ -522,10 +541,15 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - New rule ids: `dns_posture.dmarc_policy_invalid` (high), `dns_posture.dmarc_not_reject` (low),
   `dns_posture.dmarc_rua_missing` (low). `dns_posture.dmarc_missing` and `dns_posture.dmarc_multiple_records` now also
   map to MS.EXO.4.2v1 and MS.EXO.4.4v1.
-- New rule id `dns_posture.dmarc_ruf_missing` (low), mapped to MS.EXO.4.4v1, NIST AU-6 and SI-4 and ISO A.5.14 and
-  A.8.16. The `spf_*` and `dmarc_*` rules also judge `*.onmicrosoft.com` domains (`dmarc_*` not on
+- New rule id `dns_posture.dmarc_ruf_missing` (low), mapped to `cis_m365_v7` `2.1.10`, MS.EXO.4.4v1, NIST AU-6 and SI-4 and
+  ISO A.5.14 and A.8.16. `2.1.10` can now read `fail` where it was `pass`, and `not_assessed` when the raw records have no
+  `forensic_addresses`. The `spf_*` and `dmarc_*` rules also judge `*.onmicrosoft.com` domains (`dmarc_*` not on
   `*.mail.onmicrosoft.com`, neither rule on a Microsoft domain with `email_service` false). A `dns_posture` rule that
   judges none of the tenant's domains reads `not_assessed` with `no_domain_records`; it read `pass`.
+- `dns_posture.dmarc_rua_missing` and `dns_posture.dmarc_ruf_missing` can carry `framework_thresholds` with one row for
+  `cis_m365_v7`. `breached` is false for a domain that says it sends no mail (`v=spf1 -all`, no DKIM key found, policy
+  reject): `2.1.10` asks it for no report address. `breached` and `observed` are null when an SPF or DKIM answer that decides
+  this was not read; `2.1.10` then reads `not_assessed` with the new reason `mail_sending_not_established`.
 - `auditex compare` and `gate-drift` ask about a `dns_posture.*` or `google.dns_*` finding on the record of its own domain
   when the other run has one. The reason `rule_inputs:no_domain_records` then means that this domain was not judged there,
   for example because its `email_service` is false.
@@ -1386,7 +1410,7 @@ is `pass`, `fail` or null. The value-rule inventory (`configs/scuba-value-rules.
 
 | Customer term | `requirement_met` claim | `comparison.model_status` | Other fields |
 | --- | --- | --- | --- |
-| met | `confirmed`, `true` | `pass` | no limitation, except `required_evidence_section_not_collected:tenant_app_settings` on MS.TEAMS.5.1v2 to 5.3v2 when the answer rests on the app permission policies because the org-wide app setting, which takes priority, could not be read; the reason text says so too |
+| met | `confirmed`, `true` | `pass` | no limitation |
 | not met | `confirmed`, `false` | `fail` | recommendation `review_policy_against_baseline_text` |
 | not assessed | `unknown`, null | null | missing sections: `required_evidence_section_not_collected`, `collect_missing_evidence_section`; collected but unusable evidence: `evidence_unusable` and the reason-specific recommendation below |
 | not assessed | `unknown`, null | null | `rule_not_implemented`, constant `reason_text`, empty limitations and recommendations |
@@ -1800,7 +1824,7 @@ Graph camelCase is converted recursively for the selected fields.
 | `dlp_compliance_policies` | Raw `exchange_policy.dlpCompliancePolicies`, rule view only: `Name`, `Enabled`, `Mode`, `Workload` the five location lists (entries other than `All` stored as `location`) and one `<location>LimitCount` per location: how many exceptions, sender groups, adaptive-scope exceptions or administrative units narrow it, a count without names (null when the run did not read it). MS.SECURITYSUITE.3.2v1 reads a location that holds `All` as covered only when its count is 0. When the collector skipped the read because the session offers no DLP cmdlet (`license_required`, reason `dlp_licence_not_detected`) and `defender_dlp_license` reads false, the section is a known-empty list, so SS 3.1-3.4 read "licence not detected"; any other failure withholds it with the collector's error class. |
 | `dlp_compliance_rules` | Raw `exchange_policy.dlpComplianceRules`, rule view only: `Name`, `ParentPolicyName`, `Disabled`, `IsAdvancedRule`, `AdvancedRule`, `ContentContainsSensitiveInformation` (always a list), `BlockAccess`, `BlockAccessScope`, `NotifyUser` (same-length `recipient` placeholders), `NotifyUserType`; empty on the same licence condition as `dlp_compliance_policies`. |
 | `defender_dlp_license` | Raw `exchange_policy.dlpLicense`, rule view only: one `{Count}` row from `Get-Command Get-DlpCompliancePolicy`; true when the count is above 0, false at 0. A non-integer, negative or missing count, or a failed read, withholds it. |
-| `tenant_app_settings` | Teams raw `teams_policy.tenantAppSettings`, rule view only. A read answer gives `{SettingName, SettingValue}` per setting (`SettingValue` passed as read, so the rules judge a missing or non-string value; `Users` and `Groups` are never kept); a setting without a `SettingName` withholds the section. The unified app settings answer only a user sign-in, so an app-only certificate run records `tenantAppSettings` as a section-scoped coverage row with `status: skipped` and reason `teams_powershell_not_supported` and sends no request; from that skip alone the adapter gives the rules `[{"CertificateBasedAuth": true, "OrgSettingsRead": false}]`, ScubaGear's certificate-authentication input plus the fact that the org-wide setting was not read, and MS.TEAMS 5.1v2-5.3v2 are decided from `app_policies`; a met answer then says that the setting which takes priority was not read and carries the limitation `required_evidence_section_not_collected:tenant_app_settings`. Every other gap (`teams_token_unavailable`, `unsupported_environment`, a failed read) leaves the section not collected. |
+| `tenant_app_settings` | Teams raw `teams_policy.tenantAppSettings`, rule view only. A read answer gives `{SettingName, SettingValue}` per setting (`SettingValue` passed as read, so the rules judge a missing or non-string value; `Users` and `Groups` are never kept); a setting without a `SettingName` withholds the section. The unified app settings answer only a user sign-in, so an app-only certificate run records `tenantAppSettings` as a section-scoped coverage row with `status: skipped` and reason `teams_powershell_not_supported` and sends no request; from that skip alone the adapter gives the rules `[{"CertificateBasedAuth": true, "OrgSettingsRead": false}]`, ScubaGear's certificate-authentication input plus the fact that the org-wide setting was not read. MS.TEAMS.5.1v2 to 5.3v2 then read not assessed with reason `required_evidence_section_not_collected` for `tenant_app_settings`, also when `app_policies` was read: the app permission policies no longer apply if the tenant has moved to app centric management, and nothing that was read says whether it has. The reason text says this after the section name. An imported ScubaGear export that holds the certificate entry gets the same answer, where ScubaGear itself passes or fails on the policies (D3700 in `scripts/scuba-parity-divergences.json`). `app_policies` answers only when the app settings were read and do not hold the setting that the policy asks for; an imported export without any setting has to name the command among its successful ones. Every other gap (`teams_token_unavailable`, `unsupported_environment`, a failed read) leaves the section not collected. |
 
 PowerShell sections can also use existing `normalized/exchange_policy_objects.json`
 or `normalized/teams_policy_objects.json` records only when the matching `source_name`
@@ -2164,6 +2188,7 @@ A rule reads `not_assessed` with a reason, never `pass`, when an input it judges
 
 - `registration_report_incomplete:<n>` (`identity.user_mfa_not_registered`, `identity.privileged_mfa_not_registered`, `identity.global_admin_mfa_not_registered`, `attack_path.no_mfa_to_tier0`): the registration rules read only the rows the registration report returned, so an enabled member user or a counted administrator with no row (or a row without an `isMfaRegistered` answer) was never judged. `<n>` counts them from `normalized/users.json` and `normalized/effective_admin_set.json`: every enabled member user and counted administrator for the user rule and the attack path, the counted administrators who are not Global Administrators for the privileged rule, the Global Administrators for the Global Administrator rule. An empty report, in a live run or an offline replay (`auth_methods` as `{}`, `null` or `[]` also makes the collector `partial` with `section_absent` rows), no longer passes CIS `5.2.3.4`, the Cyber Essentials MFA requirements, MCSB IM-6 and PA-1 or Zero Trust identities.
 - `collector_not_complete:<collectors>` for the attack-path rules `attack_path.app_owner_to_tier0` and `attack_path.privilege_escalation`: the graph is built from `identity`, `app_consent` (ownership and grants), `directory_relationships` (group and application owners) and `identity_governance` (PIM-eligible assignments; a skipped, `not_applicable` one is tolerated). `app_consent` is partial in a tenant with more than 1,000 service principals, so these rules read `not_assessed` there unless a path was found.
+- `sms_voice_requirement_not_determined:<n>`, `conditional_access_policies_not_read_in_full` (`ca.strength_sms_voice_only`), and `mfa_phone_only_not_determined:<n>`, `mfa_method_names_not_collected`, `registration_report_incomplete:<n>` (`identity.mfa_phone_only`): see [Retirement of Microsoft-provided SMS and voice](#retirement-of-microsoft-provided-sms-and-voice). The rules claim no benchmark control, so no control reads these reasons. `auditex compare` and `gate-drift` do: they do not call a vanished finding resolved.
 - `attack_routes_without_finding:<n>` (`attack_path.app_owner_to_tier0`, `attack_path.no_mfa_to_tier0`, `attack_path.privilege_escalation`): the graph holds a route of this rule from `<n>` accounts or apps for which the rule raised no finding (see [Attack paths](#attack-paths)). `auditex compare` and `gate-drift` do not call a vanished finding of the rule resolved while such a route exists.
 - `site_principal_address_not_read` (`sharepoint.external_principal`): a person a site is shared with has no sign-in name or email address in the bundle, so nobody can say which organisation they belong to. `normalized/sharepoint_permission_edges.json` records them as `target_user_principal_name` and `target_email`; a sign-in name with `#EXT#` is a guest.
 - `service_issue_status_not_returned` (`service_health.active_service_issue`): an issue came back without a status that says whether it is closed. Every status that does not close an issue counts as active.
@@ -2235,7 +2260,7 @@ SARIF keeps its shape. Each result's `properties` gains `auditex.confidence` and
 
 Both exports take the platform, tenant name, run ID, dates and coverage from the run itself, under the active redaction profile, whichever sections are selected.
 
-**Missing evidence is not a failed control.** A finding that only records what the run could not read or establish (`collector.issue.*`, `coverage.gap`, `ca.break_glass_exclusion_unverified`, `ca.enforcement_unverified`, `consent_policy.user_consent_unverified`, `identity.admin_set_unverified`, `google.collector_issue`, `google.evidence_unknown` and `google.internal_domains_unknown`) is a SARIF result with `kind` `open` and `level` `none`. OSCAL has no third state: such a finding keeps `not-satisfied`, with the reason `other`, a remark and the property `auditex.assessment` with the value `not_assessed`. Read that property before you count a control as failed.
+**Missing evidence is not a failed control.** A finding that only records what the run could not read or establish (`collector.issue.*`, `coverage.gap`, `ca.break_glass_exclusion_unverified`, `ca.enforcement_unverified`, `ca.strength_sms_voice_only_unverified`, `consent_policy.user_consent_unverified`, `identity.admin_set_unverified`, `identity.mfa_phone_only_unverified`, `google.collector_issue`, `google.evidence_unknown` and `google.internal_domains_unknown`) is a SARIF result with `kind` `open` and `level` `none`. OSCAL has no third state: such a finding keeps `not-satisfied`, with the reason `other`, a remark and the property `auditex.assessment` with the value `not_assessed`. Read that property before you count a control as failed.
 
 **A run that was not complete says so.** `auditex.coverage_complete` speaks about the collectors the run selected; when it did not select every one, a notification of level `note` (SARIF) or the result's `remarks` (OSCAL) say how many it selected and name the others. The same place says that a run was a probe. The SARIF run has `auditex.run_status`, `auditex.coverage_complete` and, where a surface was not read in full, `auditex.incomplete_surfaces` (`surface`, `status`, `collectors`); its one `invocations` entry has `executionSuccessful` `true` only for the run status `ok`, and a notification names what was not read. The OSCAL result has the properties `auditex.run_status`, `auditex.coverage_complete` and one `auditex.incomplete_surface` for each such surface (its status is the `class`), a remark, and a sentence in the control selection. Coverage is not complete either when a list was read only up to a row limit. Findings that rest on unread evidence are missing from such a file, so do not upload the SARIF file of a partial run over that of a complete one: Code Scanning would close the alerts of the missing results as fixed.
 
@@ -2686,6 +2711,12 @@ most, and carry `framework_thresholds` rows (`framework`, `control_ids`, `metric
 breaches: a low finding for new and existing guests or a block list fails the SCuBA controls and leaves the CIS
 ones passing.
 
+`dns_posture.dmarc_rua_missing` and `dns_posture.dmarc_ruf_missing` carry one such row, for `cis_m365_v7` with `breached`
+false, when the domain says that it sends no mail: `v=spf1 -all` is its whole SPF record, no DKIM key was found and the
+policy is reject. CIS `2.1.10` asks such a domain for no report address; `MS.EXO.4.4v1` fails all the same. `breached` is null
+when an SPF or DKIM answer that decides this was not read, and `2.1.10` is `not_assessed`. Without the row the
+finding counts for every control it maps to.
+
 The OneDrive finding used to be one `high` finding per personal site (`onedrive_posture:<site>:external_sharing_enabled`)
 repeating the tenant's setting. Its id is now `onedrive_posture:tenant:external_sharing_enabled`. A site
 cannot be more permissive than the tenant, and the collector copies the tenant value onto every site, so
@@ -2720,6 +2751,70 @@ legacy-protocol only, over all users or the Global Administrator role and all ap
 requirement is judged but never broad, so it is `medium`, and an inferred list never rates above `medium`. This replaces one `high` finding per policy
 (`conditional_access:ca_break_glass_exclusion:<policy id>`) raised for every enabled policy that excluded none
 of every holder of seven roles.
+
+### Retirement of Microsoft-provided SMS and voice
+
+Microsoft-provided SMS and voice authentication retires from 1 February 2027, and from 1 July 2027 for Global
+Administrators and external users. Internal guests follow the February date. Microsoft's timeline covers the public cloud,
+including GCC. A customer that has moved to a supported telephony provider keeps SMS and voice. **Auditex does not read
+whether a telephony provider is configured**, and the texts say so.
+
+Two rules report what depends on that delivery. Both findings are information about a later change: no MFA verdict and no
+MFA registration rule changes, and the rules map to no benchmark control.
+
+| Rule | Condition | Severity | Finding ids |
+| --- | --- | --- | --- |
+| `ca.strength_sms_voice_only` | An enabled policy requires an authentication strength in which every allowed combination contains `sms` or `voice`, and the strength is the only control or the operator is `AND`. After the retirement the policy blocks the users it covers. One finding for each policy | low | `conditional_access:strength_sms_voice_only:<policy id>` |
+| `ca.strength_sms_voice_only_unverified` | The run could not tell that for one or more enabled policies. One finding for the tenant, with the reasons of at most 25 policies; `evidence.policies_not_listed` counts the rest | low | `conditional_access:strength_sms_voice_only:unverified` |
+| `identity.mfa_phone_only` | The only MFA methods an account has registered are phone methods. One finding for the tenant | low | `identity:mfa_phone_only` |
+| `identity.mfa_phone_only_unverified` | The registration report does not settle that for one or more accounts. One finding for the tenant | low | `identity:mfa_phone_only:unverified` |
+
+The two `_unverified` rules record missing evidence, not a weakness (see [SARIF and OSCAL exports](#sarif-and-oscal-exports)).
+
+**Policies.** A `conditional_access_graph` record of an enabled policy that asks for an authentication strength gains
+`sms_voice_requirement`: `state` (`yes`, `no` or `not_determined`), `reason` (only for `not_determined`),
+`authentication_strength` (`id` and `display_name`) and `allowed_combinations`. The combinations come from the policy, or
+from the list of authentication strengths by id. A built-in strength without combinations is `no`, because each of them
+accepts other methods. With the operator `OR` and another control the strength is not the only way in, so the state is `no`.
+A policy that is off or in report-only mode has no field. The reasons are:
+
+- `authentication_strength_not_readable`: the policy holds a strength without an id, or in another shape than Microsoft Graph returns.
+- `authentication_strength_not_found`: no strength with that id was read. The list may have been refused.
+- `allowed_combinations_not_returned`: the strength came back without a list of combinations.
+- `authentication_strength_conflict`: two rows of the same strength allow different combinations.
+- `authentication_method_not_recognised`: a combination without SMS or voice names a method that Auditex does not know.
+- `grant_operator_not_read`: the policy has other controls and no readable operator.
+- `policy_state_not_read`: the state is missing, or none that Auditex knows, so the policy may be enabled.
+
+**Accounts.** An `auth_method_registration_objects` record gains `methods_registered` (the names of the method types, as
+Microsoft Graph returns them, without a phone number, address or key), `mfa_phone_only` (`yes`, `no` or `not_determined`)
+and `mfa_phone_only_reason` (only for `not_determined`). Phone methods are `mobilePhone`, `alternateMobilePhone` and
+`officePhone`. `email` and `securityQuestion` serve password reset and are left out. The state is `no` when the account has
+another MFA method that Auditex knows, or when the report says that it is not registered for MFA and names no phone method; the
+registration rules report such an account. Microsoft documents the method names by example only, so a name that Auditex does not classify never decides
+the answer. The reasons are:
+
+- `method_names_not_returned`: no readable list of method names. A bundle from an earlier version has none.
+- `method_not_classified`: beside phone methods, or alone, the account has a method that Auditex does not classify. A
+  Temporary Access Pass is one of them, because it expires.
+- `mfa_registration_not_returned`: the report does not say whether the account is registered for MFA.
+- `no_mfa_method_listed`: the report says that the account is registered for MFA and names no MFA method.
+- `registration_contradicts_itself`: the report says that the account is not registered for MFA and names a phone method.
+- `conflicting_rows`: in the finding only, when two rows of one account disagree.
+- `no_registration_row`: in the finding only, when the report has rows and none for an enabled user.
+
+Disabled accounts are left out of the findings. `returned_value` has the full `account_count`. The finding lists at most 25
+accounts by name (`affected_objects`, `evidence.accounts` and their records in `evidence_refs`), and
+`evidence.accounts_not_listed` counts the rest; `normalized/auth_method_registration_objects.json` has them all.
+The `returned_value` of `identity.mfa_phone_only_unverified` has the `reasons` and at most 10 `unclassified_methods`. That of
+`identity.mfa_phone_only` has `accounts_by_retirement_date` and `not_determined_count`, and each account it lists has
+`retirement_dates`:
+
+- `2027-07-01` for an account that holds Global Administrator.
+- `2027-02-01` for another member, when the effective administrator set is complete.
+- Both dates when the run cannot tell: for a guest, because the registration report does not separate internal guests from
+  external ones; for a member with `#EXT#` in the sign-in name; for an account that is only eligible for Global
+  Administrator; and for a member while the administrator set is not complete.
 
 ### Microsoft 365 device, update and malware evidence
 

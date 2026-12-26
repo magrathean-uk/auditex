@@ -114,7 +114,7 @@ Corrections compared with the old `cis_m365_v3` values:
 | --- | --- | --- |
 | `dns_posture.spf_*` | `4.4` | `2.1.8` |
 | `dns_posture.dkim_missing` | `4.5` | `2.1.9` |
-| `dns_posture.dmarc_*` | `4.6` | `2.1.10` (none for `dmarc_not_reject`: the CIS control accepts quarantine; none for `dmarc_ruf_missing`: only SCuBA asks for failure reports) |
+| `dns_posture.dmarc_*` | `4.6` | `2.1.10` (none for `dmarc_not_reject`: the CIS control accepts quarantine). `dmarc_ruf_missing` maps to it because v7.0.0 lists both `rua` and `ruf` among its audit criteria; see Limitations for domains that send no mail |
 | `dns_posture.bimi_logo_insecure` | `4.5` | none (BIMI has no CIS control) |
 | `collector.issue.*`, `coverage.gap`, `service_health.active_service_issue` | `1.1.1` | none (diagnostic) |
 | `sharepoint.broad_link` | `7.2.5`, `7.2.7` | none (a per-link finding; the sharing settings are read by the setting rules) |
@@ -495,6 +495,13 @@ reads `not_assessed` when no emergency-access account could be identified
 (`break_glass_accounts_not_identified`) or the accounts the operator listed were not found
 (`break_glass_accounts_unresolved`).
 
+`ca.strength_sms_voice_only` (an enabled policy that only SMS or voice can satisfy) and `identity.mfa_phone_only`
+(accounts whose only MFA methods are phone methods) tell what depends on Microsoft-provided SMS and voice authentication,
+which retires from 1 February 2027. They map to ISO 27001 `A.8.5` (secure authentication) only. They claim no CIS, SCuBA,
+Secure Score, MCSB, Zero Trust or Cyber Essentials control: MFA is still required and still registered today, so the controls
+about that keep their answer. `ca.strength_sms_voice_only_unverified` and `identity.mfa_phone_only_unverified` are diagnostic
+rules. See the [output contract](output-contract.md#retirement-of-microsoft-provided-sms-and-voice).
+
 ## Device, update and mail protection rules
 
 These rules read Intune and Exchange Online for the Cyber Essentials update and malware requirements. Only
@@ -665,8 +672,23 @@ each CE+ assessor test and what the assessor must witness. It adds no verdict. S
   its evidence tests the condition directly. A `pass` status means every mapped rule was evaluated (its
   collectors completed and its inputs were present) and raised no finding, not a full CIS audit
   result.
+- CIS v7 `2.1.10` and the DMARC report addresses. Version 7.0.0 asks for an address for aggregate reports (`rua`) and one
+  for failure reports (`ruf`). The criteria come from copies of the CIS text by Tenable and Prowler, because the CIS document
+  itself is behind a form. A secondary source says that version 8.0.0 no longer asks for `ruf`; Auditex maps no v8 control.
+  - For a domain that is not used for sending mail, version 7.0.0 asks only for `v=DMARC1; p=reject;`. Auditex takes a
+    domain for one when `v=spf1 -all` is its whole SPF record and no DKIM key was found under the selectors that it tries.
+    With `p=reject` the missing addresses then do not fail `2.1.10`. The findings stay open, because `MS.EXO.4.4v1` makes no such
+    exception, and say so in `framework_thresholds`. This is the domain's own word: a domain that sends mail signed under
+    another selector is not seen. A domain that sends no mail but has no such SPF record still fails `2.1.10`. When an SPF or
+    DKIM lookup failed and nothing that was read rules the exception out, `2.1.10` is not assessed. An address that is present but
+    unusable, or a tag that is given twice, is judged as for any other domain.
+  - Only the organisation's own `mailto:` addresses count. A record that names CISA's address alone fails `2.1.10`,
+    although the CIS text asks only for an address.
+  - A bundle from an earlier version whose raw records lack `forensic_addresses` leaves `dns_posture.dmarc_ruf_missing`
+    not assessed, and `2.1.10` with it unless another rule fails.
 - `consent_policy.user_consent_unrestricted` fires only when users can consent to any app; `consent_policy.user_consent_limited` fires when they can consent under the Microsoft-managed or low-risk policy. CIS v7 `5.1.5.1` and SCuBA `MS.AAD.5.2v1` read both rules, so they pass only when no self-service consent policy is assigned. A tenant-defined permission grant policy is not evaluated and reads `unknown`, unless a limited or unrestricted policy beside it already shows that users can consent.
 - `consent_policy.app_password_lifetime_not_capped` (CIS v7 `5.1.5.4`) uses the value rule of SCuBA `MS.AAD.5.6v1`, with three differences. When Microsoft Graph returned both lists of restrictions and one holds no lifetime, there is no cap: the control fails, while `MS.AAD.5.6v1` reads `not_assessed`. A cap of 181 days, the value in CISA's instructions, meets `MS.AAD.5.6v1`, while the control reads `not_assessed`, because CIS states 180 days. An exemption from a certificate restriction does not touch the control, which reads the password restrictions only, while `MS.AAD.5.6v1` withholds the whole policy and reads `not_assessed`.
+- Conditional Access policy plans (preview) are not read, although Microsoft Entra applies their enabled rules beside the policies. A tenant that moved its policies into a plan can read `not_enforced`, and the emergency access check does not see a plan rule.
 - Microsoft 365 MFA enforcement is read from security defaults and Conditional Access. Per-user (legacy) MFA states are not read: a tenant that enforces MFA only per user, with security defaults off and no Conditional Access, reads `not_enforced` (CIS `5.2.2.2` and `5.2.2.1` require Conditional Access, so that is right for them, but `ce.uac.mfa_cloud_services` and `ce.uac.mfa_admin_accounts` carry the caveat in `evidence_limits` and fail with `partial` confidence). Security defaults enforce MFA for the tenant verdict, but CIS `5.2.2.x` and the SCuBA Conditional Access controls read `not_assessed` on that basis alone. Exclusions are compared by person across the qualifying policies, but who is in a group is known only for the role-assignable groups the run expanded (nested groups included) and who holds a role only for administrator roles, so an excluded group or role outside that may still overlap another policy without the verdict knowing. The effective MFA verdict credits a role-targeted MFA policy toward an excluded administrator role or administrator (the Cyber Essentials reading); the legacy verdict does not credit one block policy toward another's exclusions. A group whose members were not read is treated as possibly containing a principal another policy excludes by id.
 - Cyber Essentials coverage is partial by design. Ten of 30 requirements have tenant evidence behind
   them and none is `automated`, so no Cyber Essentials row can read `pass`. The update and malware

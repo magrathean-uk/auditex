@@ -92,6 +92,11 @@ so the rule judges the same list as ScubaGear. The projected view never holds it
 The sidecar says `configured` or `default` under `configuration.forwarding_allow_list`,
 without the domains.
 
+An export made with a certificate holds `CertificateBasedAuth: true` in place of the org-wide Teams app settings.
+ScubaGear then passes or fails MS.TEAMS.5.1v2 to 5.3v2 on the app permission policies. Auditex leaves them not
+assessed, because these policies no longer apply if the tenant has moved to app centric management, and the export
+does not say whether it has. A results file that holds ScubaGear's own answer still shows it as the baseline.
+
 ## Results file
 
 With `--results`, a tenant id or report UUID that both files carry must match;

@@ -389,6 +389,7 @@ def _value_rule_row_holds(record: dict[str, Any], version: str) -> bool:
         RULE_FAILURE_CODE,
         RULE_NOT_IMPLEMENTED_CODE,
         is_shared_reason,
+        names_missing_sections,
     )
     try:
         detail, policy_id = record["rule_precheck"], record["policy_id"]
@@ -419,8 +420,7 @@ def _value_rule_row_holds(record: dict[str, Any], version: str) -> bool:
                     and section not in citation_variants(cell))):
             return False
         if cell["verdict"] == "not_assessed" and name == "section_not_collected":
-            if detail["reason_text"] != ("Data unavailable: required evidence section(s) not collected: "
-                                         + ", ".join(section) + "."):
+            if not names_missing_sections(detail["reason_text"], section):
                 return False
         elif section not in citation_variants(cell):
             return False

@@ -7,7 +7,13 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from . import break_glass, endpoint_posture, exchange_protection, external_sharing
+from . import (
+    break_glass,
+    endpoint_posture,
+    exchange_protection,
+    external_sharing,
+    sms_voice_retirement,
+)
 from . import privileged_roles as privileged_roles_artifact
 from .app_password_lifetime import app_lifetime_cap
 from .application_audit import application_audit_activity
@@ -1409,6 +1415,7 @@ def _build_conditional_access_graph(
                 break_glass_unverified_groups=unverified_groups or None,
                 targeting=compact_targeting(targeting),
                 mfa_enforcement=mfa_enforcement,
+                sms_voice_requirement=sms_voice_retirement.policy_requirement(policy, auth_strengths),
                 relationships=list(relationships.values()),
             )
         )
@@ -2402,6 +2409,7 @@ def build_normalized_snapshot(
             is_mfa_capable=item.get("isMfaCapable"),
             is_passwordless_capable=item.get("isPasswordlessCapable"),
             is_sspr_enabled=item.get("isSsprEnabled"),
+            **sms_voice_retirement.registration_fields(item),
         )
         for item in _values(collector_payloads.get("auth_methods", {}), "userRegistrationDetails")
         if item.get("id") or item.get("userPrincipalName")

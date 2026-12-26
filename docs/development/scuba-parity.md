@@ -132,6 +132,10 @@ row: a failed prerequisite is not a documented rule difference.
 - `parity-visible-warning Dn`: a value that meets the letter of the pinned ScubaGear rule and not the text of the
   baseline. D3600: a rule that prepends only a space to the subject of external mail warns nobody, so Auditex answers
   not met. ScubaGear counts the characters and passes.
+- `parity-app-centric Dn`: evidence that ScubaGear judges although it may no longer apply. D3700: after a sign-in with a
+  certificate the org-wide app settings of Teams are not read, and ScubaGear answers MS.TEAMS.5.1v2 to 5.3v2 from the app
+  permission policies. They no longer apply if the tenant has moved to app centric management, so Auditex answers not
+  assessed.
 - D19 (no top-level event before a child-unit violation) matches `no_events` only, never `Error`.
 
 An entry may name a `condition`: the tenant state the difference comes from, described under `conditions` in the file.

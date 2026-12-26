@@ -20,6 +20,7 @@ from . import (
     exchange_protection,
     external_sharing,
     os_lifecycle,
+    sms_voice_retirement,
 )
 from .attack_graph import (
     _FIRST_PARTY_TENANTS as _MICROSOFT_TENANTS,
@@ -52,6 +53,7 @@ from .dns_lookup import (
     applied_dmarc_policy,
     dmarc_policy_valid,
     judged_record_sections,
+    sends_no_mail,
     unresolved_sections,
 )
 from .effective_admins import (
@@ -185,7 +187,7 @@ _FALLBACK_FINDING_TEMPLATES = {
         "risk_rating": "medium",
         "description": "A non-admin member user has not registered an MFA method in the authentication method registration report. This reports registration only, not whether MFA is required at sign-in.",
         "impact": "A user with no MFA method cannot satisfy an MFA requirement, so a password alone may be enough to sign in wherever MFA is not enforced.",
-        "remediation": "Have the user register an MFA method, and confirm separately that MFA is enforced through Conditional Access or security defaults.",
+        "remediation": "Have the user register an MFA method other than SMS or voice, preferably a passkey. Microsoft-provided SMS and voice authentication retires from 1 February 2027. Confirm separately that MFA is enforced through Conditional Access or security defaults.",
         "references": ["Microsoft Entra authentication method registration report"],
         "control_ids": ["AUDITEX-USER-MFA-NOT-REGISTERED"],
         "expected_value": "Active member users are registered for MFA.",
@@ -1180,6 +1182,31 @@ def _framework_thresholds(bounds: list[dict[str, Any]], observed: int, breached:
     ]
 
 
+def _report_address_thresholds(rule_id: str, record: dict[str, Any]) -> dict[str, Any]:
+    """The bound of a missing DMARC report address that CIS does not hold against the domain, or nothing.
+
+    CIS 2.1.10 (v7.0.0) asks a domain that is not used for sending mail for ``p=reject`` only. SCuBA has no such exception.
+    ``breached`` is null when a lost SPF or DKIM answer leaves open whether the domain sends mail: the control is then
+    not assessed (``_no_mail_undecided`` in ``baselines``).
+    """
+    controls = _framework_mappings_for(rule_id).get("cis_m365_v7") or []
+    no_mail = sends_no_mail(record)
+    if not controls or applied_dmarc_policy(record) != "reject" or no_mail is False:
+        return {}
+    return {
+        "framework_thresholds": [
+            {
+                "framework": "cis_m365_v7",
+                "control_ids": list(controls),
+                "metric": "spf_mechanisms",
+                "observed": "-all" if no_mail else None,
+                "requirement": "p=reject, without report addresses, for a domain that sends no mail",
+                "breached": False if no_mail else None,
+            }
+        ]
+    }
+
+
 def _bounds_text(bounds: list[dict[str, Any]]) -> str:
     return "; ".join(
         f"{bound.get('minimum')} to {bound.get('maximum')} ({bound.get('label') or bound['framework']})" for bound in bounds
@@ -1587,6 +1614,15 @@ def _method_not_allowed(subject: str, registration: dict[str, Any]) -> dict[str,
     }
 
 
+def _registrations_by_subject(normalized_snapshot: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """The registration rows of each account: conflicting rows of one member are one member, whatever their order."""
+    registrations_of: dict[str, list[dict[str, Any]]] = {}
+    for position, row in enumerate(_section_records(normalized_snapshot, "auth_method_registration_objects")):
+        subject = str(row.get("id") or "").lower() or str(row.get("user_principal_name") or "").lower() or f"#{position}"
+        registrations_of.setdefault(subject, []).append(row)
+    return list(registrations_of.values())
+
+
 def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     """MFA registration findings.
 
@@ -1606,13 +1642,8 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
     privileged_roles = _privileged_roles_for_mfa(normalized_snapshot)
     admin_rows = {str(row["principal_id"]).lower(): row for row in _counted_admin_rows(normalized_snapshot)}
     findings: list[dict[str, Any]] = []
-    # One finding per subject: conflicting registration rows of one member are one member, whatever their order, so
-    # the subject is raised once when any of its rows shows MFA unregistered (M365-SUBJECT-DEDUPE).
-    registrations_of: dict[str, list[dict[str, Any]]] = {}
-    for position, row in enumerate((normalized_snapshot.get("auth_method_registration_objects") or {}).get("records") or []):
-        subject = str(row.get("id") or "").lower() or str(row.get("user_principal_name") or "").lower() or f"#{position}"
-        registrations_of.setdefault(subject, []).append(row)
-    for subject_rows in registrations_of.values():
+    # One finding per subject, raised when any of its rows shows MFA unregistered (M365-SUBJECT-DEDUPE).
+    for subject_rows in _registrations_by_subject(normalized_snapshot):
         unregistered = _by_record_key(row for row in subject_rows if mfa_missing(row))
         if not unregistered:
             continue
@@ -1696,6 +1727,251 @@ def _build_user_mfa_findings(normalized_snapshot: dict[str, Any]) -> list[dict[s
                     "evidence_refs": registration_refs,
                     **_metadata_for("identity.user_mfa_not_registered"),
                     **_method_not_allowed("User", registration),
+                }
+            )
+        )
+    return findings
+
+
+def _build_sms_voice_policy_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """The enabled policies that only SMS or voice can satisfy, one finding each: they block when Microsoft's delivery ends.
+
+    The policies for which the run could not tell are one finding of their own, so that silence never reads as clear.
+    """
+    findings: list[dict[str, Any]] = []
+    undecided: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for policy in _section_records(normalized_snapshot, "conditional_access_graph"):
+        requirement = policy.get("sms_voice_requirement") or {}
+        if requirement.get("state") == sms_voice_retirement.NOT_DETERMINED:
+            undecided.append((policy, requirement))
+        if requirement.get("state") != sms_voice_retirement.YES:
+            continue
+        name = policy.get("display_name") or policy["id"]
+        strength = requirement["authentication_strength"]
+        metadata = _metadata_for("ca.strength_sms_voice_only")
+        strength_name = strength.get("display_name") or strength.get("id") or "not named"
+        metadata["description"] = f"Policy: {name}. Authentication strength: {strength_name}. {metadata['description']}"
+        findings.append(
+            _finalize_finding(
+                {
+                    "id": f"conditional_access:strength_sms_voice_only:{policy['id']}",
+                    "rule_id": "ca.strength_sms_voice_only",
+                    "severity": "low",
+                    "category": "identity",
+                    "title": "Only SMS or voice can satisfy a Conditional Access policy",
+                    "status": "open",
+                    "collector": "conditional_access",
+                    "affected_objects": [name],
+                    "evidence": {
+                        "policy_id": policy["id"],
+                        "grant_controls": policy.get("grant_controls") or {},
+                        "sms_voice_requirement": requirement,
+                    },
+                    "returned_value": {
+                        "authentication_strength": strength,
+                        "allowed_combinations": requirement["allowed_combinations"],
+                        "retirement_dates": [sms_voice_retirement.RETIREMENT_DATE, sms_voice_retirement.LATER_RETIREMENT_DATE],
+                    },
+                    "evidence_refs": _normalized_evidence_refs("conditional_access_graph", policy, "conditional_access"),
+                    **metadata,
+                }
+            )
+        )
+    if undecided:
+        findings.append(
+            _finalize_finding(
+                {
+                    "id": "conditional_access:strength_sms_voice_only:unverified",
+                    "rule_id": "ca.strength_sms_voice_only_unverified",
+                    "severity": "low",
+                    "category": "identity",
+                    "title": "Whether only SMS or voice can satisfy a Conditional Access policy was not determined",
+                    "status": "open",
+                    "collector": "conditional_access",
+                    "affected_objects": [policy.get("display_name") or policy["id"] for policy, _ in undecided],
+                    "evidence": {
+                        "policies": [
+                            {
+                                "policy_id": policy["id"],
+                                "display_name": policy.get("display_name"),
+                                "reason": requirement.get("reason"),
+                                "authentication_strength": requirement.get("authentication_strength") or {},
+                            }
+                            for policy, requirement in undecided[:_AGGREGATE_REF_LIMIT]
+                        ],
+                        "policies_not_listed": max(0, len(undecided) - _AGGREGATE_REF_LIMIT),
+                    },
+                    "returned_value": {
+                        "policy_count": len(undecided),
+                        "reasons": sorted({str(requirement.get("reason")) for _, requirement in undecided}),
+                    },
+                    "evidence_refs": [
+                        ref
+                        for policy, _ in undecided[:_AGGREGATE_REF_LIMIT]
+                        for ref in _normalized_evidence_refs("conditional_access_graph", policy, "conditional_access")
+                    ],
+                    **_metadata_for("ca.strength_sms_voice_only_unverified"),
+                }
+            )
+        )
+    return findings
+
+
+_UNCLASSIFIED_METHOD_LIMIT = 10
+
+
+def _build_phone_only_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """The accounts whose only registered MFA methods are phone methods, as one finding for the tenant.
+
+    This is information about a later change. Whether an account is registered for MFA stays with the registration rules.
+    An account for which the report gives no answer is in a finding of its own, so that silence never reads as clear.
+    """
+    user_records = _section_records(normalized_snapshot, "users")
+    users_by_id = rows_by_id(user_records)
+    users_by_upn = rows_by_id(user_records, "principal_name")
+    admin_set, _rows = _effective_admins(normalized_snapshot)
+    admins_known = admin_set is not None and admin_set.get("state") == _ADMIN_SET_COMPLETE
+    global_admin_roles = {
+        str(row["principal_id"]).lower(): [role for role in row.get("roles") or [] if role.get("global_administrator")]
+        for row in _counted_admin_rows(normalized_snapshot)
+        if row.get("global_administrator")
+    }
+    both = [sms_voice_retirement.RETIREMENT_DATE, sms_voice_retirement.LATER_RETIREMENT_DATE]
+    phone_only: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    undecided: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for rows in _registrations_by_subject(normalized_snapshot):
+        states = {row.get("mfa_phone_only") for row in rows} - {None}
+        if states <= {sms_voice_retirement.NO}:
+            continue
+        registration = _by_record_key(rows)[0]
+        reg_id = str(registration.get("id") or "").lower()
+        upn = str(registration.get("user_principal_name") or "").lower()
+        user_rows = users_by_id.get(reg_id) or users_by_upn.get(upn) or []
+        # A user is skipped as disabled only when every row of it says so (M365-REPLAY-REPAIR2).
+        if user_rows and all(row.get("enabled") is False for row in user_rows):
+            continue
+        account = {
+            "account": (user_rows[0] if user_rows else {}).get("principal_name")
+            or registration.get("user_principal_name")
+            or registration.get("id"),
+        }
+        if states != {sms_voice_retirement.YES}:
+            reason = registration.get("mfa_phone_only_reason") if len(states) == 1 else "conflicting_rows"
+            methods = sorted({name for row in rows for name in row.get("methods_registered") or []})
+            undecided.append(({**account, "methods_registered": methods, "reason": reason}, registration))
+            continue
+        user_types = {str(row.get("user_type") or "").lower() for row in (*rows, *user_rows)} - {""}
+        roles = global_admin_roles.get(str((user_rows[0] if user_rows else {}).get("id") or reg_id).lower())
+        if roles is not None:
+            # Microsoft names Global Administrators. Whether an account that is only eligible is one of them is not said.
+            active = any(
+                role.get("route") != _ADMIN_ROUTE_ELIGIBLE and role.get("group_assignment") != "eligible" for role in roles
+            )
+            dates = both[1:] if active else both
+        elif user_types == {"member"} and "#ext#" not in upn and admins_known:
+            dates = both[:1]
+        else:
+            # A guest is internal or external, and the report does not say which.
+            dates = both
+        phone_only.append(
+            (
+                {
+                    **account,
+                    # Rows that disagree read as the guest one: "guest" sorts first.
+                    "user_type": min(user_types, default="unknown"),
+                    "methods_registered": registration.get("methods_registered") or [],
+                    "retirement_dates": dates,
+                },
+                registration,
+            )
+        )
+
+    registered = {
+        key
+        for row in _section_records(normalized_snapshot, "auth_method_registration_objects")
+        for key in (str(row.get("id") or "").lower(), str(row.get("user_principal_name") or "").lower())
+        if key
+    }
+    # Without any row the report was not read, which the coverage says. With some, a user it leaves out is not settled.
+    for user_rows in users_by_id.values() if registered else ():
+        keys = {str(row.get(name) or "").lower() for row in user_rows for name in ("id", "principal_name")} - {""}
+        if keys & registered or all(row.get("enabled") is False for row in user_rows):
+            continue
+        name = user_rows[0].get("principal_name") or user_rows[0].get("id")
+        undecided.append(({"account": name, "methods_registered": [], "reason": "no_registration_row"}, user_rows[0]))
+
+    def refs(account: dict[str, Any], record: dict[str, Any]) -> list[dict[str, Any]]:
+        if account.get("reason") == "no_registration_row":
+            return _normalized_evidence_refs("users", record, "identity")
+        return _normalized_evidence_refs("auth_method_registration_objects", record, "auth_methods")
+
+    def listed(entries: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any]:
+        """Affected objects, evidence and references: at most ``_AGGREGATE_REF_LIMIT`` accounts, by name."""
+        shown = sorted(entries, key=lambda entry: (str(entry[0]["account"]).lower(), str(entry[1].get("key"))))[:_AGGREGATE_REF_LIMIT]
+        return {
+            "affected_objects": [account["account"] for account, _ in shown],
+            "evidence": {
+                "accounts": [account for account, _ in shown],
+                "accounts_not_listed": len(entries) - len(shown),
+            },
+            "evidence_refs": [ref for account, record in shown for ref in refs(account, record)],
+        }
+
+    findings: list[dict[str, Any]] = []
+    if phone_only:
+        listing = listed(phone_only)
+        if admin_set is not None:
+            # The date of an account depends on whether it holds Global Administrator.
+            listing["evidence_refs"] += _normalized_evidence_refs(_ADMIN_SET_SECTION, admin_set, "identity")
+        by_date = Counter(tuple(account["retirement_dates"]) for account, _ in phone_only)
+        metadata = _metadata_for("identity.mfa_phone_only")
+        count, bounded = len(phone_only), len(phone_only) > _AGGREGATE_REF_LIMIT
+        # Reports print the impact and the listed accounts, not the counts in the returned value.
+        affected = f"{count} account{'s are' if count != 1 else ' is'} affected{f'; the first {_AGGREGATE_REF_LIMIT} are listed' if bounded else ''}."
+        metadata["impact"] = f"{affected} {metadata['impact']}"
+        findings.append(
+            _finalize_finding(
+                {
+                    "id": "identity:mfa_phone_only",
+                    "rule_id": "identity.mfa_phone_only",
+                    "severity": "low",
+                    "category": "identity",
+                    "title": "Accounts have only phone methods registered for MFA",
+                    "status": "open",
+                    "collector": "auth_methods",
+                    "returned_value": {
+                        "account_count": len(phone_only),
+                        "accounts_by_retirement_date": [
+                            {"retirement_dates": list(dates), "account_count": count} for dates, count in sorted(by_date.items())
+                        ],
+                        "not_determined_count": len(undecided),
+                    },
+                    **listing,
+                    **metadata,
+                }
+            )
+        )
+    if undecided:
+        unclassified = {
+            name for account, _ in undecided for name in sms_voice_retirement.unclassified_methods(account["methods_registered"])
+        }
+        findings.append(
+            _finalize_finding(
+                {
+                    "id": "identity:mfa_phone_only:unverified",
+                    "rule_id": "identity.mfa_phone_only_unverified",
+                    "severity": "low",
+                    "category": "identity",
+                    "title": "Whether accounts have only phone methods registered for MFA was not determined",
+                    "status": "open",
+                    "collector": "auth_methods",
+                    "returned_value": {
+                        "account_count": len(undecided),
+                        "reasons": sorted({str(account["reason"]) for account, _ in undecided}),
+                        "unclassified_methods": sorted(unclassified)[:_UNCLASSIFIED_METHOD_LIMIT],
+                    },
+                    **listed(undecided),
+                    **_metadata_for("identity.mfa_phone_only_unverified"),
                 }
             )
         )
@@ -3860,6 +4136,8 @@ def _normalized_findings(
     findings.extend(_build_secure_score_findings(normalized_snapshot))
     findings.extend(_build_user_mfa_findings(normalized_snapshot))
     findings.extend(_build_identity_control_findings(normalized_snapshot))
+    findings.extend(_build_sms_voice_policy_findings(normalized_snapshot))
+    findings.extend(_build_phone_only_findings(normalized_snapshot))
     findings.extend(_build_stale_account_findings(normalized_snapshot))
     findings.extend(_build_guest_findings(normalized_snapshot, stale_days=stale_guest_days(stale_days)))
     findings.extend(_build_admin_licence_findings(normalized_snapshot))
@@ -4402,6 +4680,7 @@ def _normalized_findings(
                         "affected_objects": [domain],
                         "evidence": item,
                         "evidence_refs": evidence_refs,
+                        **_report_address_thresholds("dns_posture.dmarc_rua_missing", dmarc),
                         **_metadata_for("dns_posture.dmarc_rua_missing"),
                     }
                 )
@@ -4420,6 +4699,7 @@ def _normalized_findings(
                         "affected_objects": [domain],
                         "evidence": item,
                         "evidence_refs": evidence_refs,
+                        **_report_address_thresholds("dns_posture.dmarc_ruf_missing", dmarc),
                         **_metadata_for("dns_posture.dmarc_ruf_missing"),
                     }
                 )

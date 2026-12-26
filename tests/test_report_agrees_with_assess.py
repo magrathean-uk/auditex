@@ -13,7 +13,7 @@ import pytest
 
 from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
 from azure_tenant_audit.collectors.dns_posture import DnsPostureCollector
-from azure_tenant_audit.dns_lookup import DnsAnswer, parse_dmarc, parse_spf
+from azure_tenant_audit.dns_lookup import DnsAnswer, DohError, parse_dmarc, parse_spf
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.normalize import build_normalized_snapshot
 from azure_tenant_audit.value_rules import assess
@@ -55,12 +55,12 @@ def _payload(domains: tuple[str, ...], records: dict[str, list[str]], *, no_mail
     return DnsPostureCollector().run(context).payload
 
 
-def _report(payload: dict[str, Any]) -> tuple[dict[str, str], list[dict[str, Any]]]:
+def _report(payload: dict[str, Any], framework: str = "cisa_scuba") -> tuple[dict[str, str], list[dict[str, Any]]]:
     snapshot = build_normalized_snapshot(tenant_name="acme", run_id="r", collector_payloads={"dns_posture": payload})
     findings = build_findings([], normalized_snapshot=snapshot)
     ledger = [{"collector": "dns_posture", "coverage_status": "complete"}]
     alignment = build_baseline_alignment(findings, normalized_snapshot=snapshot, coverage_ledger=ledger)
-    return {row["control_id"]: row["status"] for row in alignment["frameworks"]["cisa_scuba"]["controls"]}, findings
+    return {row["control_id"]: row["status"] for row in alignment["frameworks"][framework]["controls"]}, findings
 
 
 def _assessed(payload: dict[str, Any]) -> dict[str, str]:
@@ -213,6 +213,93 @@ def test_the_finding_for_a_missing_failure_report_address_names_the_domain(addre
     (row,) = [row for row in findings if row["rule_id"].startswith("dns_posture.dmarc")]
     assert (row["rule_id"], row["severity"], row["affected_objects"]) == ("dns_posture.dmarc_ruf_missing", "low", [OWN])
     assert row["remediation"] and row["impact"] and row["expected_value"]
+
+
+@pytest.mark.parametrize(("tags", "status"), [
+    (f"{RUA}; {RUF}", "pass"),
+    (RUA, "fail"),
+    (RUF, "fail"),
+    (f"{RUA}; ruf=https://reports.contoso.example/ruf", "fail"),
+    (f"{RUA}; {RUF}; {RUF}", "not_assessed"),
+])
+def test_cis_2_1_10_asks_for_an_address_for_aggregate_and_for_failure_reports(tags: str, status: str) -> None:
+    """CIS v7.0.0 lists both tags among the audit criteria, beside the policy and the percentage."""
+    controls, _ = _report(_payload((OWN,), _zone(OWN, dmarc=f"v=DMARC1; p=reject; {tags}")), "cis_m365_v7")
+
+    assert controls["2.1.10"] == status
+
+
+PARKED = _zone(OWN, spf="v=spf1 -all", dmarc="v=DMARC1; p=reject;")
+
+
+def test_cis_2_1_10_asks_a_domain_that_sends_no_mail_for_no_report_address() -> None:
+    """CIS v7.0.0 gives a parked domain the record ``v=DMARC1; p=reject;``. SCuBA makes no such exception."""
+    payload = _payload((OWN,), PARKED)
+    controls, findings = _report(payload, "cis_m365_v7")
+
+    assert controls["2.1.10"] == "pass" and _report(payload)[0]["MS.EXO.4.4v1"] == "fail"
+    rows = [row for row in findings if row["rule_id"].startswith("dns_posture.dmarc")]
+    assert [row["rule_id"] for row in rows] == ["dns_posture.dmarc_rua_missing", "dns_posture.dmarc_ruf_missing"]
+    for row in rows:
+        (bound,) = row["framework_thresholds"]
+        assert (bound["framework"], bound["control_ids"], bound["breached"]) == ("cis_m365_v7", ["2.1.10"], False)
+
+
+@pytest.mark.parametrize("records", [
+    _zone(OWN, spf=None, dmarc="v=DMARC1; p=reject;"),
+    _zone(OWN, spf="v=spf1 ~all", dmarc="v=DMARC1; p=reject;"),
+    _zone(OWN, spf="v=spf1 ip4:192.0.2.1 -all", dmarc="v=DMARC1; p=reject;"),
+    _zone(OWN, spf="v=spf1 -all exp=why.contoso.example", dmarc="v=DMARC1; p=reject;"),
+    {**PARKED, OWN: ["v=spf1 -all", "v=spf1 mx -all"]},
+    # A key shows that somebody signs mail in the domain's name, and DMARC accepts such mail without SPF.
+    {**PARKED, "s1._domainkey.contoso.example": ["v=DKIM1; k=rsa; p=TUlHZk1BMEdDU3FHU0liM0RRRUJBUVVBQTRHTkFEQ0JpUUtCZ1FD"]},
+    # CIS asks a parked domain for reject, and its exception is about the report addresses only.
+    _zone(OWN, spf="v=spf1 -all", dmarc="v=DMARC1; p=quarantine;"),
+    _zone(OWN, spf="v=spf1 -all", dmarc="v=DMARC1; p=reject; pct=50;"),
+])
+def test_cis_2_1_10_fails_without_report_addresses_unless_the_domain_says_that_it_sends_no_mail(records: dict[str, list[str]]) -> None:
+    assert _report(_payload((OWN,), records), "cis_m365_v7")[0]["2.1.10"] == "fail"
+
+
+def test_a_domain_that_sends_no_mail_excuses_only_itself() -> None:
+    other = "fabrikam.example"
+    records = {**PARKED, **_zone(other, dmarc=f"v=DMARC1; p=reject; {RUA}")}
+
+    assert _report(_payload((OWN, other), records), "cis_m365_v7")[0]["2.1.10"] == "fail"
+
+
+def test_an_unread_dkim_answer_does_not_show_that_a_domain_sends_no_mail() -> None:
+    from azure_tenant_audit.dns_lookup import sends_no_mail
+
+    record = {"domain": OWN, "spf_present": True, "spf_mechanisms": ["-ALL"], "dkim_selectors_present": []}
+    assert sends_no_mail(record) is True
+    assert sends_no_mail({**record, "dkim_selectors_unresolved": ["selector1"]}) is None
+    assert sends_no_mail({**record, "resolver_error": "HTTP 503", "unresolved_records": ["dkim"]}) is None
+    assert sends_no_mail({**record, "resolver_error": "HTTP 503"}) is None
+    # What was read can rule it out whatever the rest would say.
+    assert sends_no_mail({**record, "dkim_selectors_present": ["s1"], "dkim_selectors_unresolved": ["selector1"]}) is False
+    assert sends_no_mail({**record, "spf_mechanisms": ["mx", "-all"], "dkim_selectors_unresolved": ["selector1"]}) is False
+
+
+@pytest.mark.parametrize(("lost", "dmarc", "status"), [
+    ("selector1._domainkey.contoso.example", "v=DMARC1; p=reject;", "not_assessed"),
+    ("selector1._domainkey.contoso.example", f"v=DMARC1; p=reject; {RUA}", "not_assessed"),
+    (OWN, "v=DMARC1; p=reject;", "not_assessed"),
+    # Not excused in any case: CIS asks a parked domain for reject.
+    ("selector1._domainkey.contoso.example", "v=DMARC1; p=quarantine;", "fail"),
+])
+def test_cis_2_1_10_is_not_assessed_when_the_answer_that_excuses_the_domain_was_lost(lost: str, dmarc: str, status: str) -> None:
+    class Flaky(_Resolver):
+        def query_detailed(self, name: str, kind: str) -> DnsAnswer:
+            if name == lost:
+                raise DohError("HTTP 503")
+            return super().query_detailed(name, kind)
+
+    records = _zone(OWN, spf="v=spf1 -all", dmarc=dmarc)
+    context = {"client": _Graph((OWN,)), "top": 500, "dns_resolver": Flaky(records), "exchange_accepted_domains": None}
+    payload = DnsPostureCollector().run(context).payload
+    assert _report(payload, "cis_m365_v7")[0]["2.1.10"] == status
+    assert _report(payload)[0]["MS.EXO.4.4v1"] == "fail"
 
 
 def test_a_duplicated_tag_raises_no_finding_about_its_value() -> None:

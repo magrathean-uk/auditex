@@ -113,8 +113,8 @@ def _federation_configuration(bundle: Bundle) -> list:
 
 
 # ScubaGear's tenant_app_settings input for certificate authentication: the org-wide unified app settings
-# cannot be read app-only, so MS.TEAMS 5.1-5.3 are judged from the legacy app permission policies.
-# ``OrgSettingsRead`` makes a met answer say that the deciding setting was not read.
+# cannot be read app-only. ``OrgSettingsRead`` keeps MS.TEAMS 5.1-5.3 not assessed: ScubaGear judges them from the
+# app permission policies, which no longer apply if the tenant has moved to app centric management.
 CERTIFICATE_AUTH_MARKER = {"CertificateBasedAuth": True, "OrgSettingsRead": False}
 
 

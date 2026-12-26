@@ -107,9 +107,9 @@ def test_admin_guide_teams_section_matches_the_collector_and_adapter():
     skipped_counts = re.findall(r"all (\w+) operations are `skipped`", section)
     assert skipped_counts == [_NUMBER_WORDS[operations]], f"collector skips {operations} operations: {skipped_counts}"
     assert APP_SETTINGS_OPERATION in section
-    # The adapter supplies ScubaGear's certificate marker on the certificate skip and decides TEAMS 5.1-5.3.
+    # The adapter supplies ScubaGear's certificate marker on the certificate skip, and TEAMS 5.1-5.3 stay not assessed.
     assert "no certificate marker is synthesised" not in section
-    assert "TEAMS 5.1-5.3 remain not assessed" not in section
+    assert "MS.TEAMS.5.1v2 to 5.3v2 read not assessed" in section
     assert "CertificateBasedAuth" in CERTIFICATE_AUTH_MARKER and "CertificateBasedAuth" in section
 
 

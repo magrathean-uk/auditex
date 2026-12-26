@@ -24,7 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import break_glass, endpoint_posture, exchange_protection
+from . import break_glass, endpoint_posture, exchange_protection, sms_voice_retirement
 from .app_password_lifetime import NOT_READ as APP_POLICY_NOT_READ
 from .attack_graph import GRAPH_APP_ROLE_IDS, TIER0_ROLE_TEMPLATES, analyze_attack_graph
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
@@ -36,6 +36,7 @@ from .dns_lookup import (
     dmarc_policy_valid,
     dmarc_undecided_rules,
     judged_record_sections,
+    sends_no_mail,
     unresolved_sections,
 )
 from .effective_admins import (
@@ -106,6 +107,8 @@ _RULE_COLLECTORS = {
     "identity.global_admin_mfa_not_registered": ("auth_methods", "identity"),
     "identity.privileged_mfa_not_registered": ("auth_methods", "identity"),
     "identity.user_mfa_not_registered": ("auth_methods",),
+    "identity.mfa_phone_only": ("auth_methods",),
+    "identity.mfa_phone_only_unverified": ("auth_methods",),
     "attack_path.no_mfa_to_tier0": ("identity", "auth_methods"),
     # The graph these paths walk is built from more than the role assignments: application and service principal
     # ownership and grants (app_consent), group membership and application owners (directory_relationships) and
@@ -487,7 +490,7 @@ def _threshold_exemptions(findings: list[dict[str, Any]]) -> dict[str, set[str]]
     A count rule states, per framework, the bound it tested (``framework_thresholds``). A finding
     raised for CIS's two-to-four Global Administrators while SCuBA allows up to eight must fail only
     the CIS controls. A framework the finding does not list has no bound of its own and takes the
-    finding as it is.
+    finding as it is. A null ``breached`` was not established: the rule's input check withholds the control then.
     """
     exempt: dict[str, set[str]] = defaultdict(set)
     for finding in findings:
@@ -495,7 +498,7 @@ def _threshold_exemptions(findings: list[dict[str, Any]]) -> dict[str, set[str]]
         if not isinstance(thresholds, list):
             continue
         for entry in thresholds:
-            if isinstance(entry, Mapping) and entry.get("framework") and entry.get("breached") is False:
+            if isinstance(entry, Mapping) and entry.get("framework") and entry.get("breached", True) in (False, None):
                 exempt[str(entry["framework"])].add(str(finding.get("id") or ""))
     return exempt
 
@@ -717,6 +720,16 @@ _DMARC_REPORT_COUNTS = {
 }
 
 
+# CIS 2.1.10 excuses a missing report address of a domain that sends no mail.
+_DMARC_NO_MAIL_RULES = frozenset({"dns_posture.dmarc_rua_missing", "dns_posture.dmarc_ruf_missing"})
+
+
+def _no_mail_undecided(record: Mapping[str, Any], rule_id: str) -> bool:
+    """Whether the address is missing and a lost SPF or DKIM answer leaves open if the domain is excused from it."""
+    return (record.get("dmarc_present") is True and record.get(_DMARC_REPORT_COUNTS[rule_id]) == 0
+            and applied_dmarc_policy(record) == "reject" and sends_no_mail(record) is None)
+
+
 def _dmarc_record_unreadable(record: Mapping[str, Any], rule_id: str) -> bool:
     """Whether a domain's DMARC record leaves ``rule_id`` undecided: the publication flag is not a real ``True`` or
     ``False``, or the record is published and the part the rule reads, its policy or its report addresses, was not read
@@ -763,6 +776,8 @@ def _dns_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | N
     if rule_id == "dns_posture.tls_rpt_missing" and any(record.get("tls_rpt_present") is None for record in records):
         # None means the bundle predates TLS-RPT collection, so absence was never checked.
         return "tls_rpt_not_collected"
+    if rule_id in _DMARC_NO_MAIL_RULES and any(_no_mail_undecided(record, rule_id) for record in records):
+        return "mail_sending_not_established"
     if rule_id == "dns_posture.dmarc_pct_partial" and any(_dmarc_pct_unreadable(record) for record in records):
         return "dmarc_pct_unreadable"
     if section == "dmarc" and any(_dmarc_record_unreadable(record, rule_id) for record in records):
@@ -929,21 +944,23 @@ def _signin_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str 
 # Rules that read the authentication method registration report -> the people whose registration they judge:
 # ``everyone`` every enabled member user and every counted administrator (a report that misses a user says nothing
 # about the user rule, and the attack graph may start from any of them), ``privileged`` the counted administrators who
-# are not Global Administrators, ``global_admin`` the Global Administrators.
-_MFA_REGISTRATION_RULE_SCOPES = {
+# are not Global Administrators, ``global_admin`` the Global Administrators, ``accounts`` everyone and every enabled guest.
+_REGISTRATION_REPORT_RULE_SCOPES = {
     "identity.user_mfa_not_registered": "everyone",
     "identity.privileged_mfa_not_registered": "privileged",
     "identity.global_admin_mfa_not_registered": "global_admin",
     "attack_path.no_mfa_to_tier0": "everyone",
+    "identity.mfa_phone_only": "accounts",
+    "identity.mfa_phone_only_unverified": "accounts",
 }
-MFA_REGISTRATION_GAP_PREFIX = "registration_report_incomplete"
+REGISTRATION_REPORT_GAP_PREFIX = "registration_report_incomplete"
 
 
 def _lower(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
-def _mfa_registration_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
+def _registration_report_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
     """``registration_report_incomplete:<n>`` when the registration report does not cover the people this rule judges.
 
     The rules read the report's rows only, so an enabled user or a counted administrator the report has no row for (or a
@@ -952,7 +969,7 @@ def _mfa_registration_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: st
     """
     if snapshot is None:
         return "inputs_not_available"
-    scope = _MFA_REGISTRATION_RULE_SCOPES[rule_id]
+    scope = _REGISTRATION_REPORT_RULE_SCOPES[rule_id]
     answered: set[str] = set()
     report = _records(snapshot, "auth_method_registration_objects")
     # Whether the policy allows a registered method is part of the answer. Only a report that never had the field, in a
@@ -975,9 +992,9 @@ def _mfa_registration_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: st
         if keys and not keys & answered:
             uncovered.add(_lower(principal_id) or _lower(principal_name))
 
-    if scope == "everyone":
+    if scope in {"everyone", "accounts"}:
         for user in _records(snapshot, "users"):
-            if user.get("enabled") is not False and _lower(user.get("user_type")) in {"", "member"}:
+            if user.get("enabled") is not False and (scope == "accounts" or _lower(user.get("user_type")) in {"", "member"}):
                 consider(user.get("id"), user.get("principal_name"))
     for row in admins:
         if scope == "privileged" and row.get("global_administrator"):
@@ -985,7 +1002,54 @@ def _mfa_registration_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: st
         if scope == "global_admin" and not row.get("global_administrator"):
             continue
         consider(row.get("principal_id"), row.get("principal_name"))
-    return f"{MFA_REGISTRATION_GAP_PREFIX}:{len(uncovered)}" if uncovered else None
+    return f"{REGISTRATION_REPORT_GAP_PREFIX}:{len(uncovered)}" if uncovered else None
+
+
+def _phone_only_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
+    """Whether the registration report settles, for every account, that its MFA methods are not phone methods alone."""
+    if gap := _registration_report_inputs_gap(snapshot, rule_id):
+        return gap
+    enabled: dict[str, bool] = {}
+    for user in _records(snapshot, "users"):
+        for key in {_lower(user.get("id")), _lower(user.get("principal_name"))} - {""}:
+            enabled[key] = enabled.get(key, False) or user.get("enabled") is not False
+    # A disabled account is left out of the finding, so it leaves nothing open either.
+    states = [
+        row.get("mfa_phone_only") for row in _records(snapshot, "auth_method_registration_objects")
+        if enabled.get(_lower(row.get("id")), enabled.get(_lower(row.get("user_principal_name")), True))
+    ]
+    if None in states:
+        # A bundle from before the method names were read.
+        return "mfa_method_names_not_collected"
+    undecided = states.count(sms_voice_retirement.NOT_DETERMINED)
+    return f"mfa_phone_only_not_determined:{undecided}" if undecided and rule_id == "identity.mfa_phone_only" else None
+
+
+_STRENGTH_SMS_VOICE_RULES = frozenset({"ca.strength_sms_voice_only", "ca.strength_sms_voice_only_unverified"})
+
+
+def _strength_sms_voice_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str | None:
+    """Every policy has to be read, and the combinations its authentication strength allows."""
+    if snapshot is None:
+        return "inputs_not_available"
+    if any(
+        record.get("source") == "conditional_access.conditionalAccessPolicies"
+        and (record.get("complete") is not True or record.get("collection_limited"))
+        for record in _records(snapshot, "normalization_coverage")
+    ):
+        return "conditional_access_policies_not_read_in_full"
+    undecided = 0
+    for record in _records(snapshot, "conditional_access_graph"):
+        requirement = record.get("sms_voice_requirement")
+        if requirement is None:
+            # A bundle from before the check has no answer for a policy that asks for a strength.
+            asks = (record.get("grant_controls") or {}).get("authentication_strength")
+            undecided += bool(asks) and _lower(record.get("state")) == "enabled"
+        else:
+            undecided += requirement.get("state") == sms_voice_retirement.NOT_DETERMINED
+    if undecided and rule_id == "ca.strength_sms_voice_only":
+        return f"sms_voice_requirement_not_determined:{undecided}"
+    return None
 
 
 def _risky_signin_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
@@ -1658,9 +1722,13 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return _verdict_inputs_gap(snapshot, rule_id)
     if rule_id in _SIGNIN_ACTIVITY_RULES:
         return _signin_inputs_gap(snapshot, rule_id)
-    if rule_id in _MFA_REGISTRATION_RULE_SCOPES:
+    if rule_id in _STRENGTH_SMS_VOICE_RULES:
+        return _strength_sms_voice_inputs_gap(snapshot, rule_id)
+    if rule_id.startswith("identity.mfa_phone_only"):
+        return _phone_only_inputs_gap(snapshot, rule_id)
+    if rule_id in _REGISTRATION_REPORT_RULE_SCOPES:
         gap = _admin_set_inputs_gap(snapshot, rule_id) if rule_id in _ADMIN_SET_RULES else None
-        return gap or _mfa_registration_inputs_gap(snapshot, rule_id)
+        return gap or _registration_report_inputs_gap(snapshot, rule_id)
     if rule_id in _ADMIN_SET_RULES:
         return _admin_set_inputs_gap(snapshot, rule_id)
     if rule_id in _SITE_PERMISSION_RULES and (gap := _site_permission_inputs_gap(snapshot)):

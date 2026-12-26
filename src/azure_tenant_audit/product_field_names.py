@@ -33,11 +33,14 @@ accessreviews
 accesstoken
 accesstype
 account
+accountcount
 accountdisabledhijacked
 accountdisabledpasswordleak
 accountenabled
 accounting
 accounts
+accountsbyretirementdate
+accountsnotlisted
 accountsource
 action
 actionplan
@@ -1827,6 +1830,7 @@ gethostedcontentfilterrule
 getitem
 getitemproperty
 getitempropertyvalue
+getm365unifiedtenantsettings
 getmalwarefilterrule
 getmessage
 getmg
@@ -1888,6 +1892,7 @@ getsafelinkspolicy
 getsafelinksrule
 getsecret
 getsharingpolicy
+getteamsm365unifiedtenantsettingsrest
 getvariable
 getwinevent
 github
@@ -2560,6 +2565,7 @@ method
 methodenabled
 methodentrymissing
 methods
+methodsregistered
 methodsseen
 methodstateunusable
 metlownorisk
@@ -2571,12 +2577,15 @@ mfacombinations
 mfaenrollmentratio
 mfageneral
 mfanotregistered
+mfaphoneonly
+mfaphoneonlyreason
 mfaregistered
 mfaregistration
 mfaregistrationv2
 microsoft365
 microsoft365dsc
 microsoftadminportals
+microsoftauthenticatorpush
 microsoftgraphfound
 microsoftmanaged
 microsoftmaxscore
@@ -2786,6 +2795,8 @@ notcollected
 notcollectedarmdiagnosticsettings
 notcompared
 notcompromised
+notdetermined
+notdeterminedcount
 note
 notenabled
 notenforced
@@ -3153,6 +3164,7 @@ pointersha256
 policies
 policiesexclusionunverified
 policiesmissingbreakglassexclusion
+policiesnotlisted
 policiesread
 policieswithoutexclusion
 policieswithoutexplanation
@@ -3630,6 +3642,7 @@ resumefrom
 retentionbasis
 retentiondays
 retentionlimited
+retirementdates
 retryaftersec
 retryexhausted
 returncode
@@ -4112,6 +4125,7 @@ small
 smbbusiness
 smbbusinessessentials
 smbbusinesspremium
+smsvoicerequirement
 smtp
 smtpauthenabledmailboxcount
 smtpclientauthdisabled
@@ -4503,6 +4517,7 @@ unbackedstatuscount
 unblockallthirdpartyapiaccess
 uncataloguedrequirementids
 unclassified
+unclassifiedmethods
 uncompromised
 unconsentedchildgroup
 uncoveredroles

@@ -27,9 +27,11 @@ class AuthMethodsCollector(Collector):
             "userRegistrationDetails": {
                 "endpoint": "/reports/authenticationMethods/userRegistrationDetails",
                 "params": {
+                    # methodsRegistered holds the names of the method types, no phone number or address: it shows which
+                    # accounts depend on SMS and voice, which Microsoft retires.
                     "$select": (
                         "id,userPrincipalName,userType,isAdmin,isMfaCapable,isMfaRegistered,"
-                        "isPasswordlessCapable,isSsprEnabled"
+                        "isPasswordlessCapable,isSsprEnabled,methodsRegistered"
                     ),
                 },
             },

@@ -173,10 +173,13 @@ def test_catalogue_texts_are_closed_and_free_of_evidence():
     from itertools import combinations
 
     from azure_tenant_audit.value_rules.lookups import REQUIRED_ALERTS, alert_text
+    from azure_tenant_audit.value_rules.record import ORG_APP_SETTING_UNREAD
     for policy, row in catalogue()["policies"].items():
         names = row["sections"]
         expected = {"Data unavailable: required evidence section(s) not collected: " + ", ".join(subset) + "."
                     for size in range(1, len(names) + 1) for subset in combinations(names, size)}
+        if "tenant_app_settings" in names:
+            expected.add(ORG_APP_SETTING_UNREAD)
         if policy in STAGE3_POLICIES:
             assert set(row["cells"]["section_not_collected"]["reason_texts"]) == expected
         for cell, entry in row["cells"].items():

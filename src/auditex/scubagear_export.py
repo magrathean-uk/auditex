@@ -691,6 +691,8 @@ _SHARING_ACTIONS = frozenset(("CalendarSharingFreeBusySimple", "CalendarSharingF
 _SHARING_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _SHARING_DOMAIN = re.compile(rf"\*|Anonymous|(?:\*\.)?{_SHARING_LABEL}(?:\.{_SHARING_LABEL})+")
 _SHARING_COMMAND = "Get-SharingPolicy"
+# The names this command has in ScubaGear's provider and in its API catalogue.
+_APP_SETTINGS_COMMANDS = frozenset({"Get-M365UnifiedTenantSettings", "Get-TeamsM365UnifiedTenantSettingsRest"})
 
 
 def _sharing_entry(entry: str) -> bool:
@@ -792,6 +794,11 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                                    for prefix in SECTION_LEDGERS[section]):
                             raise Unavailable(field="exo_successful_commands", kind="missing_field")
                         value = _sharing_policy(value)
+                    if section == "tenant_app_settings" and value in (None, []) and not any(
+                            _APP_SETTINGS_COMMANDS & set(raw[prefix + "_successful_commands"]) for prefix in SECTION_LEDGERS[section]):
+                        # Without settings MS.TEAMS 5.1-5.3 are answered from the app permission policies, which may no
+                        # longer apply. That needs a ledger that shows the settings were read and there were none.
+                        raise Unavailable(field="teams_successful_commands", kind="missing_field")
                     if section == "tenant_id":
                         value = canonical_tenant_uuid(value)
                         other = raw.get("tenant_details")
@@ -831,7 +838,7 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                     if users_ok:
                         projection.rule_sections[section] = deepcopy(value) if section == "privileged_users" else value
                     if section == "tenant_app_settings" and isinstance(value, list):
-                        # A certificate export has not read the org-wide app settings; the rule says so.
+                        # A certificate export has not read the org-wide app settings, so MS.TEAMS 5.1-5.3 stay not assessed.
                         projection.rule_sections[section] = [
                             {**row, "OrgSettingsRead": False}
                             if isinstance(row, dict) and row.get("CertificateBasedAuth") is True else row for row in value]

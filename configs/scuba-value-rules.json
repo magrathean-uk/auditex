@@ -21392,8 +21392,7 @@
           ],
           "reason_code": "legacy_policies_allowed_list",
           "reason_texts": [
-            "Requirement met: every app permission policy uses DefaultCatalogAppsType AllowedAppList.",
-            "Requirement met: every app permission policy uses DefaultCatalogAppsType AllowedAppList; the org-wide app setting, which takes priority over these policies, was not read."
+            "Requirement met: every app permission policy uses DefaultCatalogAppsType AllowedAppList."
           ],
           "verdict": "met"
         },
@@ -21534,7 +21533,8 @@
           "reason_texts": [
             "Data unavailable: required evidence section(s) not collected: app_policies, tenant_app_settings.",
             "Data unavailable: required evidence section(s) not collected: app_policies.",
-            "Data unavailable: required evidence section(s) not collected: tenant_app_settings."
+            "Data unavailable: required evidence section(s) not collected: tenant_app_settings.",
+            "Data unavailable: required evidence section(s) not collected: tenant_app_settings; a sign-in with a certificate cannot read the org-wide app settings, and the app permission policies do not answer instead, because they no longer apply if the tenant has moved to app centric management."
           ],
           "recommendations": [
             "collect_missing_evidence_section"
@@ -21618,8 +21618,7 @@
           ],
           "reason_code": "legacy_policies_allowed_list",
           "reason_texts": [
-            "Requirement met: every app permission policy uses GlobalCatalogAppsType AllowedAppList.",
-            "Requirement met: every app permission policy uses GlobalCatalogAppsType AllowedAppList; the org-wide app setting, which takes priority over these policies, was not read."
+            "Requirement met: every app permission policy uses GlobalCatalogAppsType AllowedAppList."
           ],
           "verdict": "met"
         },
@@ -21760,7 +21759,8 @@
           "reason_texts": [
             "Data unavailable: required evidence section(s) not collected: app_policies, tenant_app_settings.",
             "Data unavailable: required evidence section(s) not collected: app_policies.",
-            "Data unavailable: required evidence section(s) not collected: tenant_app_settings."
+            "Data unavailable: required evidence section(s) not collected: tenant_app_settings.",
+            "Data unavailable: required evidence section(s) not collected: tenant_app_settings; a sign-in with a certificate cannot read the org-wide app settings, and the app permission policies do not answer instead, because they no longer apply if the tenant has moved to app centric management."
           ],
           "recommendations": [
             "collect_missing_evidence_section"
@@ -21844,8 +21844,7 @@
           ],
           "reason_code": "legacy_policies_allowed_list",
           "reason_texts": [
-            "Requirement met: every app permission policy uses PrivateCatalogAppsType AllowedAppList.",
-            "Requirement met: every app permission policy uses PrivateCatalogAppsType AllowedAppList; the org-wide app setting, which takes priority over these policies, was not read."
+            "Requirement met: every app permission policy uses PrivateCatalogAppsType AllowedAppList."
           ],
           "verdict": "met"
         },
@@ -21986,7 +21985,8 @@
           "reason_texts": [
             "Data unavailable: required evidence section(s) not collected: app_policies, tenant_app_settings.",
             "Data unavailable: required evidence section(s) not collected: app_policies.",
-            "Data unavailable: required evidence section(s) not collected: tenant_app_settings."
+            "Data unavailable: required evidence section(s) not collected: tenant_app_settings.",
+            "Data unavailable: required evidence section(s) not collected: tenant_app_settings; a sign-in with a certificate cannot read the org-wide app settings, and the app permission policies do not answer instead, because they no longer apply if the tenant has moved to app centric management."
           ],
           "recommendations": [
             "collect_missing_evidence_section"
