@@ -75,6 +75,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.
 - A login in `.netrc` never replaces a token or reaches a service, on any client that Auditex uses.
 - Reports name the policies without an explanation, the lists read only up to a limit and the reads that did not finish.

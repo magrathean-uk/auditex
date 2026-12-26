@@ -452,6 +452,22 @@ def test_root_help_keeps_the_response_command_gated(monkeypatch, capsys) -> None
     assert "Run lab-only response actions" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+@pytest.mark.parametrize(("command", "arguments"), [
+    ("summarize", "<run-dir>"),
+    ("blockers", "<run-dir>"),
+    ("diff", "<run-a> <run-b>"),
+])
+def test_review_command_help_needs_no_run(command, arguments, flag, capsys) -> None:  # noqa: ANN001
+    with pytest.raises(SystemExit) as exit_info:
+        auditex_cli.main([command, flag])
+
+    captured = capsys.readouterr()
+    assert exit_info.value.code == 0
+    assert f"usage: auditex {command} {arguments}" in captured.out
+    assert captured.err == ""
+
+
 def test_review_commands_still_dispatch_with_their_usage_errors(capsys) -> None:  # noqa: ANN001
     assert auditex_cli.main(["summarize"]) == 2
     assert auditex_cli.main(["blockers"]) == 2
