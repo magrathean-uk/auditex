@@ -294,6 +294,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   still opens every critical and high finding. Pressing a severity figure lists those findings. Explanations are
   folded and print opened. What limits a result stays on the page: declared, not selected, partial and every state of
   proof other than full. An integrity notice is never folded.
+- On tablets the explorer opens a finding below its row so the list keeps its full width. Long titles, attack path
+  references and comparison notes wrap within their columns.
 - The explorer's overview shows Microsoft's Secure Score beside the risk score and says which way each one runs: 97 of
   100 is a very bad risk score.
 - The explorer's status line says that read-only is not confirmed when a call was refused or the audit log could not be

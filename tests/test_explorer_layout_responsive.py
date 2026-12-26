@@ -283,6 +283,8 @@ def test_a_narrow_screen_and_paper_open_a_finding_under_its_row(single: dict[str
         const at = () => [title() !== null, root.querySelectorAll('.ax-card-panel').length];
         a.click(rows()[0]);
         const rec = { wide: at() };
+        width = 768; a.fireResize(); rec.tablet = at();
+        rec.columnHeadings = !a.get('ax-root').classList.contains('ax-narrow');
         width = 500; a.fireResize(); rec.narrow = at();
         width = 1200; a.fireResize(); rec.again = at();
         width = 500; a.fireResize();
@@ -297,6 +299,7 @@ def test_a_narrow_screen_and_paper_open_a_finding_under_its_row(single: dict[str
 
     detailed = sum(1 for row in _inflate(single, 30)["runs"][0]["findings"] if row["severity"] in ("critical", "high"))
     assert out["wide"] == [True, 0] and out["narrow"] == [False, 1] and out["again"] == [True, 0]
+    assert out["tablet"] == [False, 1] and out["columnHeadings"], "keep the list full width and sortable on tablets"
     assert out["paper"] == detailed and out["pane"] is True
     # The width of the window says nothing about the paper: the narrow rules would hide the reference of every finding.
     assert (out["before"], out["narrowPaper"]) == (True, False)
@@ -518,6 +521,12 @@ def test_compare_movements_stay_labelled_when_the_table_stacks(pair: dict[str, A
     assert out["need"] <= 900, "the eight-movement table fits a 900px panel"
     assert out["perRow"] and all(labels == out["heads"] and len(labels) == out["n"] for labels in out["perRow"]), "every movement has its label"
     assert all(len(row) == out["n"] + 2 for row in out["values"]), "every value is present in every row"
+
+
+def test_long_finding_titles_record_keys_and_comparison_reasons_wrap_inside_their_columns() -> None:
+    rules = _rules()
+    for selector in (".ax-card-title", ".ax-path-sum", ".ax-breakit", "#view-compare li"):
+        assert "overflow-wrap: anywhere" in rules[selector], selector
 
 
 def test_the_stylesheet_hides_labels_beside_a_heading_row_and_stacks_compare_rows() -> None:
