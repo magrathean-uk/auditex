@@ -22,6 +22,11 @@ from auditex.scuba_projection import (
     spo_admin_settings,
     spo_with_admin,
 )
+from azure_tenant_audit.conditional_access_plans import (
+    STATE_NOT_COLLECTED,
+    STATE_NOT_READ,
+    read_policy_plans,
+)
 from azure_tenant_audit.external_sharing import ENUM_NAME_KEYS
 from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
 from azure_tenant_audit.resources import load_json_resource
@@ -374,6 +379,21 @@ def privileged_role_groups(bundle: Bundle) -> Any:
     _require(len(summaries) == 1 and summaries[0].get("state") == "complete", "state")
     return sorted({name for row in rows if row.get("principal_type") == "group"
                    for name in map(_scuba_role, row.get("roles") or []) if name})
+
+
+def policy_plans(bundle: Bundle) -> str | None:
+    """What the run knows of the Conditional Access policy plans, for the rules only: a state of ``conditional_access_plans``.
+
+    The policies section holds what the run read of the policies, which an enabled plan rule adds to. The state lets a rule
+    withhold a not met answer that a plan rule may undo. ``None`` for a run from before the plans were read: it gets no
+    marker, so its answers stay the ones it had.
+    """
+    try:
+        payload, _ = bundle._collector_payload("conditional_access")
+    except Unavailable:
+        return STATE_NOT_READ
+    state = read_policy_plans(payload).state
+    return None if state == STATE_NOT_COLLECTED else state
 
 
 _SPO_RULE_OPTIONAL = ("RequireAnonymousLinksExpireInDays", "EmailAttestationRequired", "EmailAttestationReAuthDays")

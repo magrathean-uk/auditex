@@ -6,6 +6,7 @@ string through the report's output redaction before display or serialisation.
 from functools import lru_cache
 
 from ..resources import open_text_resource
+from ..value_rules.conditional_access import PLAN_STEPS
 from .adapter import adapt_record
 from .baselines import load_baselines
 from .collection import load_collection
@@ -49,7 +50,9 @@ def explain(record, redacted_sections, section_order):
         refs = ["e0"] + [by_section[s] for s in adapted["cited_sections"] if s in by_section]
         if result["evidence_refs"] != refs:
             raise ValueError("invalid evidence reference order or membership")
-        return result
+        # The plan rules decide these answers, not the policy evidence that the cell's step asks for.
+        steps = PLAN_STEPS.get(adapted["reason_text"])
+        return {**result, "remediation_steps": list(steps)} if steps else result
     except Exception:
         # Do not include exception messages or evidence in customer-visible errors.
         raise ExplainerError("Explanation unavailable.") from None

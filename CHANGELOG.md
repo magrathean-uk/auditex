@@ -22,6 +22,16 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   cover an administrator who is only eligible for the role in Privileged Identity Management. Both raise high findings.
   A condition that Auditex does not read makes the verdict unknown. Listed emergency access accounts no longer make
   administrator MFA read as not enforced.
+- **Conditional Access policy plans.** Microsoft Entra applies the enabled rules of a policy plan (preview) beside the
+  Conditional Access policies, and Auditex did not read them. It now reads whether a rule is enabled, and does not judge
+  what the rule requires. A pass that rests on the policies stays. Where a rule is enabled, or the plans could not be read
+  in full, a failed MFA, administrator MFA, legacy authentication or risk policy check becomes `not_assessed`, and so does
+  a not met answer of the ten SCuBA Conditional Access policies. `auditex gate` and `gate-drift` do not pass a run on such
+  an answer. The emergency access check passes only when the run read that no plan rule is enabled. A tenant that
+  Microsoft Graph does not offer the plans to is judged on its policies alone. The read needs no new permission, and a
+  refused plan read does not make a run partial (#309).
+- A run from before the plans were read keeps its failed Conditional Access checks, with a note in the finding. Its
+  emergency access check reads `not_assessed` when it is assessed again.
 - **Administrators and accounts.** Disabled Global Administrators do not count towards the minimum, and having none is a
   finding. An account whose state is unknown does not make up the minimum. Accounts without a creation date are judged
   on their last sign-in.

@@ -25,7 +25,7 @@ from .certificate_auth import (
     load_certificate_credential,
     refuse_sources_in_output,
 )
-from .collection_gaps import sample_only
+from .collection_gaps import REASON_POLICY_PLANS_NOT_OFFERED, sample_only
 from .collector_runner import (
     AuditWriterCollectorAdapter,
     CollectorRunContext,
@@ -145,6 +145,9 @@ def _toolchain_for_row(row: dict[str, Any]) -> str:
 def _capability_row_from_coverage(surface: str, probe_mode: str, row: dict[str, Any]) -> dict[str, Any]:
     status = row.get("status")
     capability_status = "supported_exact_scope" if status == "ok" else "blocked" if status == "failed" else "partial"
+    if status == "skipped" and row.get("reason") == REASON_POLICY_PLANS_NOT_OFFERED:
+        # The tenant is not offered the surface: there is nothing to read, so nothing was read in part.
+        capability_status = "not_applicable"
     return {
         "surface": surface,
         "probe_mode": probe_mode,

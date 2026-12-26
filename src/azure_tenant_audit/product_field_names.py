@@ -104,6 +104,7 @@ advicemessage
 affected
 affectedcount
 affectedobjects
+affectedplans
 after
 afterdatetime
 afterduration
@@ -892,6 +893,8 @@ compromised
 concealednames
 conditionalaccess
 conditionalaccessgraph
+conditionalaccessplanrules
+conditionalaccessplans
 conditionalaccesspolicies
 conditionalaccesspolicy
 conditions
@@ -1397,6 +1400,8 @@ enabledmissing
 enablednotboolean
 enabledpolicies
 enabledpolicycount
+enabledrule
+enabledrulecount
 enabledsecuritygroups
 enablefilefilter
 enablefirstcontactsafetytips
@@ -2738,6 +2743,7 @@ nodomains
 nodomainviolates
 noenabledalertpolicies
 noenabledriskpolicies
+noenabledrule
 noevidence
 noexpiration
 nofullprotectionrule
@@ -2820,6 +2826,7 @@ notlookedup
 notlookedupcount
 notmet
 notneeded
+notoffered
 notread
 notreassessed
 notreassessedcount
@@ -3148,6 +3155,7 @@ pinnedrevision
 pinvalid
 placeholders
 plane
+planid
 plannedcommands
 platform
 platformcounts
@@ -3165,6 +3173,7 @@ policies
 policiesexclusionunverified
 policiesmissingbreakglassexclusion
 policiesnotlisted
+policiesonlyverdict
 policiesread
 policieswithoutexclusion
 policieswithoutexplanation
@@ -3193,6 +3202,12 @@ policynames
 policynotincatalogue
 policynotinexport
 policyobjectabsent
+policyplans
+policyplansenabledrule
+policyplansnotoffered
+policyplansnotread
+policyplansrulestateunknown
+policyplanstruncated
 policyquery
 policyreadincomplete
 policyrisklevelsunreadable
@@ -3765,6 +3780,7 @@ rulesourcetype
 rulespassed
 rulesspec
 rulessupporting
+rulestateunknown
 rulestateunusable
 rulestatuses
 ruleswithproofrows

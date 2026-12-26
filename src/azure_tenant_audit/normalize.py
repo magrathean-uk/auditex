@@ -43,6 +43,7 @@ from .collection_gaps import (
 )
 from .collectors.cross_tenant_access import SYNC_READ, sanitise_partner_sync
 from .conditional_access_audit import ALL_GUESTS, is_ca_update
+from .conditional_access_plans import read_policy_plans
 from .contracts import ai_safe_key_is_sensitive
 from .data_minimisation import (
     SECURITY_SENDER_SUPPRESSED,
@@ -1706,6 +1707,7 @@ def _build_identity_control_verdicts(
             access_payload, "identitySecurityDefaultsEnforcementPolicy", singleton=True
         )
         strengths = sources.endpoint_evidence(access_payload, "authenticationStrengthPolicies")
+        policy_plans = read_policy_plans(access_payload)
         auth_payload = collector_payloads.get("auth_methods", {})
         registration = _normalize_mfa_registration(sources.values(auth_payload, "userRegistrationDetails"))
         verdicts.append(
@@ -1718,6 +1720,7 @@ def _build_identity_control_verdicts(
                 sanctioned=sanctioned,
                 admin_scope=admin_scope,
                 unresolved_accounts=unresolved,
+                policy_plans=policy_plans,
             )
         )
         verdicts.append(
@@ -1729,6 +1732,7 @@ def _build_identity_control_verdicts(
                 admin_scope=admin_scope,
                 sanctioned=sanctioned,
                 unresolved_accounts=unresolved,
+                policy_plans=policy_plans,
             )
         )
         verdicts.append(
@@ -1739,6 +1743,7 @@ def _build_identity_control_verdicts(
                 sanctioned=sanctioned,
                 admin_scope=admin_scope,
                 unresolved_accounts=unresolved,
+                policy_plans=policy_plans,
             )
         )
     consent_payload = collector_payloads.get("consent_policy")
