@@ -1,10 +1,10 @@
 {
-  "commit": "aeac9aa47ef6ea82edb450d15e36f0270ad18612",
-  "peak_rss_bytes": 626393088,
+  "commit": "18275e0868466b8d37debca882f833263de670cb",
+  "peak_rss_bytes": 517373952,
   "person_names": 45000,
   "profile": "shareable",
   "python": "3.14.7",
   "records": 90000,
   "unmasked_name_hits": 0,
-  "workload_sha256": "39bd9abe1344ba8a3bcc09f040f7293d4cf1d4c94cfd81c0b512de60246a196c"
+  "workload_sha256": "863984e137e2398003aeb7155318e80e06d7436fd8a6451d1ac64812c56eb2cc"
 }
