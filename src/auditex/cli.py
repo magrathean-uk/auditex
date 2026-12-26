@@ -105,13 +105,13 @@ def _build_root_parser() -> argparse.ArgumentParser:
     if response_enabled():
         subparsers.add_parser("response", allow_abbrev=False, help="Run lab-only response actions.")
     subparsers.add_parser("compare", allow_abbrev=False, help="Compare completed runs.")
-    # Review commands for a finished run. main() dispatches them before parsing, so these entries only list them.
+    # main() handles the run paths directly. These parsers supply the command list and per-command help.
     subparsers.add_parser("summarize", allow_abbrev=False, usage="auditex summarize <run-dir>",
-                          help="Summarize a finished run.")
+                          help="Summarize a finished run.", description="Print a JSON summary of a finished run.")
     subparsers.add_parser("blockers", allow_abbrev=False, usage="auditex blockers <run-dir>",
-                          help="List a finished run's blockers.")
+                          help="List a finished run's blockers.", description="Print the blockers recorded in a finished run as JSON.")
     subparsers.add_parser("diff", allow_abbrev=False, usage="auditex diff <run-a> <run-b>",
-                          help="Diff two finished runs.")
+                          help="Diff two finished runs.", description="Print the changes from run A to run B as JSON. A blocked comparison exits 1.")
     subparsers.add_parser("report", allow_abbrev=False, help="Preview or render reports from a run.")
     subparsers.add_parser("export", allow_abbrev=False, help="List and run exporters.")
     subparsers.add_parser("assessment", allow_abbrev=False, help="Import and compare local Microsoft assessment reports.")
@@ -1714,6 +1714,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     if argv[0] == "run":
         return _run_with_explain(argv[1:])
+    if argv[0] in {"summarize", "blockers", "diff"} and len(argv) == 2 and argv[1] in {"-h", "--help"}:
+        parse_guarded(_build_root_parser(), argv)
+        return 0
     if argv[0] == "summarize":
         if len(argv) != 2:
             print("usage: auditex summarize <run-dir>", file=sys.stderr)

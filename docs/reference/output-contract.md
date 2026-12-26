@@ -867,6 +867,9 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   name in a OneDrive address. Google account ids and the ids of role assignments, role schedules and consents are
   `Id <digest>` wherever they are quoted, for example `google.admin_2sv_not_enrolled:Id <digest>`. The run folder keeps all of
   them as read.
+- With just `-h` or `--help`, `auditex summarize`, `auditex blockers` and `auditex diff` print help to stdout and
+  exit 0. They used to exit 2. Missing run arguments still exit 2. To name a run directory called `-h` or
+  `--help`, use `./-h` or `./--help`.
 - `auditex` with an unknown first word exits with status 2 and prints `auditex: unknown command; run auditex --help
   for the list`.
 
