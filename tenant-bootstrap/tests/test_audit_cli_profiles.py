@@ -122,13 +122,26 @@ LAB_CERTIFICATE = [
 # The fake Python boundary: blocks every socket, records what the script really executes, then runs the engine.
 BOUNDARY = """
 import atexit, json, os, runpy, socket, sys
+from urllib.parse import urlsplit
+
 attempts = []
 def refuse(*args, **kwargs):
     attempts.append(repr(args[:2]))
     raise OSError("network blocked in test")
 socket.socket.connect = socket.create_connection = socket.getaddrinfo = refuse
+
+# A proxy changes the socket peer. Check the prepared request before it reaches a socket.
+import requests
+destinations = []
+def refuse_http(self, request, **kwargs):
+    url = urlsplit(request.url)
+    destinations.append([url.scheme, url.hostname])
+    raise requests.ConnectionError("network blocked in test")
+requests.adapters.HTTPAdapter.send = refuse_http
+
 record = {"argv": sys.argv[1:], "cwd": os.getcwd(), "pythonpath": os.environ.get("PYTHONPATH", "")}
 def write():
+    record["destinations"] = destinations
     record["attempts"] = attempts
     with open(os.environ["LAB_BOUNDARY_LOG"], "w", encoding="utf-8") as handle:
         json.dump(record, handle)
@@ -222,18 +235,24 @@ def test_collector_script_dry_run_redacts_every_certificate_option(tmp_path: Pat
     assert "constructed-app" in printed
 
 
-def test_collector_script_loads_its_configs_and_reaches_the_sign_in_boundary(tmp_path: Path):
+@pytest.mark.parametrize("proxy", [False, True], ids=["direct", "proxy"])
+def test_collector_script_loads_its_configs_and_reaches_the_sign_in_boundary(tmp_path: Path, proxy: bool):
+    env = _boundary(tmp_path, run=True)
+    env["NO_PROXY"] = env["no_proxy"] = "" if proxy else "*"
+    env["HTTPS_PROXY"] = env["https_proxy"] = "http://proxy.invalid:8080" if proxy else ""
     key_path, thumbprint = _throwaway_certificate(tmp_path)
     result = _collector(
         tmp_path, "--tenant-id", "constructed.onmicrosoft.com", "--client-id", "constructed-app",
         "--certificate-path", key_path.name, "--certificate-thumbprint", thumbprint, "--collectors", "identity",
-        dry_run=False, extra_env=_boundary(tmp_path, run=True),
+        dry_run=False, extra_env=env,
     )
     output = result.stdout + result.stderr
     assert "FileNotFoundError" not in output and "Traceback" not in output
     record = json.loads((tmp_path / "boundary.json").read_text(encoding="utf-8"))
-    # Every connection attempt was a blocked sign-in request: the collection never reached the network.
-    assert record["attempts"] and all("login.microsoftonline.com" in attempt for attempt in record["attempts"])
+    assert record["destinations"] and all(
+        destination == ["https", "login.microsoftonline.com"] for destination in record["destinations"]
+    )
+    assert not record["attempts"]
     # A certificate Entra refuses stops the run before collection with the fixed message (R089), so no manifest
     # is written and the throwaway thumbprint and key path never reach the output.
     assert result.returncode == 2, output
