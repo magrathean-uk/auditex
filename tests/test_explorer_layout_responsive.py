@@ -222,6 +222,30 @@ _PANE = """
 """
 
 
+def test_the_run_checks_are_in_a_named_region() -> None:
+    page = _asset("explorer.html")
+    _, start, rest = page.partition('<section class="ax-status" aria-label="Run status">')
+    checks, end, _ = rest.partition("</section>")
+    assert start and end and 'id="ax-banners"' in checks and 'id="ax-guarantees"' in checks
+
+
+@needs_node
+def test_finding_subheadings_follow_the_title_in_each_layout(single: dict[str, Any], tmp_path: Path) -> None:
+    out = _run_js(tmp_path, single, """
+        let width = 1440;
+        const a = boot({ bundle, script, view: 'findings', widths: () => width });
+        """ + _PANE + """
+        a.click(rows()[0]);
+        const levels = (el) => Array.from(new Set(el.querySelectorAll('.ax-h4').map(n => n.tagName)));
+        const wide = [pane().tagName, pane().attributes['aria-label'], pane().querySelector('.ax-pane-title').tagName, levels(pane())];
+        width = 375; a.fireResize();
+        const card = root.querySelector('.ax-card-panel').parentNode;
+        return { wide, inline: [card.querySelector('h3').tagName, levels(card)] };
+    """)
+    assert out["wide"] == ["section", "Finding details", "h2", ["h3"]]
+    assert out["inline"] == ["h3", ["h4"]]
+
+
 @needs_node
 def test_a_finding_opens_beside_the_list_and_the_keys_move_through_it(single: dict[str, Any], tmp_path: Path) -> None:
     big = _inflate(single, 100)

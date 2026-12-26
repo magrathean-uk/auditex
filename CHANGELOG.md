@@ -304,6 +304,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - The explorer's status line says that read-only is not confirmed when a call was refused or the audit log could not be
   read. Before, it said in green that nothing was written while the header beside it said that this was not confirmed.
 - The finding ID is with the opened finding, in the tooltip of the short number and on paper, no longer on every row.
+- Screen reader users can jump to run status and finding details in the explorer. The headings inside an open
+  finding follow its title level. HTML reports keep the name masking and temporary key notices in the main content.
 - One user's own consent to an app was reported as a route to tenant control. A delegated grant counts as a tier-0
   target only when it was given for everyone or by a user who holds a tier-0 role. Any other user's grant stays in the
   graph and names the user, but raises no attack path or finding.

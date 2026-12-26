@@ -1243,7 +1243,9 @@ def test_amendment_6_cli_report_outputs_carry_the_notice(
             if fmt == "json":
                 assert (json.loads(written).get("pseudonym_notice") == TEMPORARY_KEY_NOTICE) is expected
             elif fmt == "html":
-                assert (f'<p class="pseudonym-key-note">{notice}</p>\n</body>' in written) is expected
+                main = written.partition("<main>")[2].partition("</main>")[0]
+                assert (f'<p class="pseudonym-key-note">{notice}</p>' in main) is expected
+                assert written.count(notice) == int(expected)
             else:
                 assert written.rstrip("\n").endswith(TEMPORARY_KEY_NOTICE) is expected
     assert not (keyless / "operator-inputs").exists()
