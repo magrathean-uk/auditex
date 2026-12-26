@@ -728,6 +728,25 @@ def test_html_report_reads_whole_without_script_and_prints_the_first_reader_summ
     assert "@media print" in style.split("Auditex HTML report", 1)[1]
 
 
+@pytest.mark.parametrize("value", [[], [{"title": "Action"}]])
+def test_report_shortcuts_reach_each_included_section_once(value: list[dict[str, str]]) -> None:
+    page = _render_html({"next_actions": value, "action_plan": value,
+                         "executive_summary": {"headline": "Summary"} if value else {}})
+    header = page.split("</header>")[0]
+    for anchor, title in (("next-actions", "Next Actions"), ("action-plan", "Action Plan"),
+                          ("executive-summary", "Executive Summary")):
+        assert header.count(f'<a href="#{anchor}">{title}</a>') == 1
+        assert page.count(f'id="{anchor}"') == 1
+        assert f'<section id="{anchor}"><h2>{title}</h2>' in page
+
+
+def test_report_shortcuts_leave_out_unselected_sections() -> None:
+    page = _render_html({"action_plan": [{"title": "Review access"}]})
+    header = page.split("</header>")[0]
+    assert re.findall(r'href="#([^"]+)"', header) == ["action-plan"]
+    assert header.index('class="first-reader"') < header.index('href="#action-plan"')
+
+
 def test_html_nested_mappings_read_as_fact_registers_and_mixed_lists_stay_whole() -> None:
     page = _render_html({"summary": {"assurance": {"score": 100, "grade": "complete"}, "mixed": [1, [2, 3]]}})
 
