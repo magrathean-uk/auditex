@@ -65,6 +65,7 @@ def test_stream_matches_manifest():
     assert dict(sorted(Counter(r["group"] for r in rows).items())) == manifest["by_group"]
     assert len({r["mutant"] for r in rows}) == manifest["types"]
     assert len({r["id"] for r in rows}) == len(rows)
+    assert set(manifest["known_misses"]) <= {r["id"] for r in rows if not r["benign"]}
     assert corpus.stream_sha256(rows) == manifest["stream_sha256"]
 
 

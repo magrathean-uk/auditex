@@ -1,9 +1,9 @@
 {
  "inputs_sha256": {
   "configs/explainer-baselines.json": "4a9000213454d7a5b8234f52ded5d2abf14ae78d45a6742e0096957b541362fc",
-  "configs/explainer-template.json": "8a5ac189c28fb668e217407f4b187c4b05bb5281ca54ac1d90299dbfe6edeadc",
+  "configs/explainer-template.json": "1c72677f1660602e134bf727cfae2be03389ee22a2468ea16f47a8846d805839",
   "configs/explainer-what-to-collect.json": "01a593c2d4c21bfd89af2fd93511b5280799b24c96be200593740368b2c3838e",
-  "configs/scuba-value-rules.json": "ad7319d82b43e6526fe9a7bdcab8f3bcf5fb63d01fa49e4aeae33646c47cdb6b",
+  "configs/scuba-value-rules.json": "b89b8523318a278a7e1a8f882d3ee9ed523a2deb1ee97f0aeb36c81ae1b310d4",
   "tests/fixtures/explainer/checks/english-words.txt": "b619cca2de479ba35eb5a2c4fd7f3012089b503dd2bca29ccdcf6ff647d70ee9",
   "tests/fixtures/explainer/checks/train-identifiers.json": "47380fc645a8be404c5649c06a1788667f9b8d65b628a09f8eaf003fb285ac60"
  },
@@ -21,10 +21,8 @@
    "e3": 607
   },
   "harmful": 19356,
-  "known_miss_note": "19,350 of 19,354 harmful mutants are flagged by an expected check (99.979%); the four misses are documented checker gaps (a/c on the qualifier_shadowed cell once its no-conclusion sentence is removed or replaced; e on a paraphrase that flips a state word). No benign control fails.",
+  "known_miss_note": "The remaining misses are paraphrases that change a state word. The serial replay prints the missed IDs for each chunk.",
   "known_misses": [
-   "X0684/a31_not_assessed_drops_no_conclusion_sentence",
-   "X0684/c06_unknown_replaces_no_conclusion",
    "X0447/e06_paraphrase_fail_state_flip",
    "X1209/e06_paraphrase_fail_state_flip"
   ],
