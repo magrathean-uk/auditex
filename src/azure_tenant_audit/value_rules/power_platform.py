@@ -6,6 +6,8 @@ only catalogue text and section names, never environment or tenant values.
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 from .helpers import _list_state, _scan_bad_wins
 from .record import _rec
 
@@ -58,64 +60,83 @@ def pp_isolation(policy_id: str, row: dict, sections: dict) -> dict:
     return _answer(policy_id, row, "all_clear")
 
 
-def _dlp_policies(policy_id: str, sections: dict) -> tuple[dict | None, list[tuple[str, set[str]]], bool]:
-    """Read wrappers, keeping unreadable policies separate from an empty value list.
+def _dlp_scope(policy: object) -> tuple[str, set[str]] | None:
+    """AllEnvironments may omit its list. When supplied, every environment must have a string name."""
+    if not isinstance(policy, dict):
+        return None
+    kind = policy.get("environmentType")
+    if (kind not in ("AllEnvironments", "OnlyEnvironments", "ExceptEnvironments")
+            or "displayName" not in policy or (kind == "AllEnvironments" and "name" not in policy)):
+        return None
+    environments = policy.get("environments")
+    if kind == "AllEnvironments" and environments is None:
+        return kind, set()
+    if not isinstance(environments, list):
+        return None
+    names = set()
+    for item in environments:
+        if not isinstance(item, dict) or type(item.get("name")) is not str:
+            return None
+        names.add(item["name"])
+    return kind, names
 
-    All policies need displayName; AllEnvironments also needs name. Only and
-    Except need environments as objects with string names. All may omit it or
-    use null. A readable covering policy can decide despite unreadable peers.
-    """
-    record, wrappers = _list_state(policy_id, sections, "dlp_policies")
-    if record:
-        return record, [], False
-    policies, unreadable = [], False
+
+def _dlp_policies(wrappers: list[dict]) -> Iterator[tuple[str, set[str]] | None]:
+    """Yield one scope at a time. None marks an unreadable policy or page, distinct from an empty page."""
     for wrapper in wrappers:
         value = wrapper.get("value")
         if not isinstance(value, list):
-            unreadable = True
+            yield None
             continue
         for policy in value:
-            if not isinstance(policy, dict):
-                unreadable = True
-                continue
-            kind, environments = policy.get("environmentType"), policy.get("environments")
-            if (kind not in ("AllEnvironments", "OnlyEnvironments", "ExceptEnvironments")
-                    or "displayName" not in policy or (kind == "AllEnvironments" and "name" not in policy)):
-                unreadable = True
-                continue
-            names = set()
-            if kind != "AllEnvironments" or environments is not None:
-                if (not isinstance(environments, list)
-                        or any(not isinstance(item, dict) or type(item.get("name")) is not str
-                               for item in environments)):
-                    unreadable = True
-                    continue
-                names = {item["name"] for item in environments}
-            policies.append((kind, names))
-    return None, policies, unreadable
+            yield _dlp_scope(policy)
+
+
+def _default_dlp(policy_id: str, row: dict, tenant_id: object, wrappers: list[dict]) -> dict:
+    # A readable AllEnvironments policy proves coverage even without a usable tenant id.
+    default = "Default-" + tenant_id if type(tenant_id) is str and tenant_id else None
+    seen = unreadable = False
+    for scope in _dlp_policies(wrappers):
+        if scope is None:
+            unreadable = True
+            continue
+        seen = True
+        kind, names = scope
+        if kind == "AllEnvironments":
+            return _answer(policy_id, row, "default_environment_covered")
+        if default is None:
+            continue
+        if ((kind == "OnlyEnvironments" and default in names)
+                or (kind == "ExceptEnvironments" and default not in names)):
+            return _answer(policy_id, row, "default_environment_covered")
+    if default is None:
+        return _answer(policy_id, row, "tenant_id_unusable", ["tenant_id"])
+    if unreadable:
+        return _answer(policy_id, row, "dlp_structure_unusable", ["dlp_policies"])
+    return _answer(policy_id, row, "default_environment_not_covered" if seen else "no_dlp_policies")
 
 
 def pp_dlp(policy_id: str, row: dict, sections: dict) -> dict:
-    record, policies, unreadable = _dlp_policies(policy_id, sections)
+    record, wrappers = _list_state(policy_id, sections, "dlp_policies")
     if record:
         return record
-    has_all = any(kind == "AllEnvironments" for kind, _ in policies)
     if row["params"]["variant"] == "default":
-        if has_all:
-            return _answer(policy_id, row, "default_environment_covered")
-        tenant_id = sections["tenant_id"]
-        if type(tenant_id) is not str or not tenant_id:
-            return _answer(policy_id, row, "tenant_id_unusable", ["tenant_id"])
-        # The rule view owns canonicalisation; environment-name matching is exact.
-        default = "Default-" + tenant_id
-        if any((kind == "OnlyEnvironments" and default in names)
-               or (kind == "ExceptEnvironments" and default not in names) for kind, names in policies):
-            return _answer(policy_id, row, "default_environment_covered")
-        if unreadable:
-            return _answer(policy_id, row, "dlp_structure_unusable", ["dlp_policies"])
-        return _answer(policy_id, row, "default_environment_not_covered" if policies else "no_dlp_policies")
-    if has_all:
-        return _answer(policy_id, row, "all_environments_policy")
+        return _default_dlp(policy_id, row, sections.get("tenant_id"), wrappers)
+
+    unreadable = False
+    only: set[str] = set()
+    excepted: set[str] | None = None
+    for scope in _dlp_policies(wrappers):
+        if scope is None:
+            unreadable = True
+            continue
+        kind, names = scope
+        if kind == "AllEnvironments":
+            return _answer(policy_id, row, "all_environments_policy")
+        if kind == "OnlyEnvironments":
+            only |= names
+        else:
+            excepted = names if excepted is None else excepted & names
     record, environments = _list_state(policy_id, sections, "environment_list")
     if record:
         return record
@@ -126,13 +147,6 @@ def pp_dlp(policy_id: str, row: dict, sections: dict) -> dict:
     # An environment is covered by an Only policy that lists it, or by an Except policy that does not. Uncovered ones are
     # those no Only policy lists and every Except policy lists: ``nondefault - names`` once per Except policy was
     # quadratic, so intersect the Except sets (each step is bounded by the smaller set) and subtract the Only union.
-    only: set[str] = set()
-    excepted: set[str] | None = None
-    for kind, names in policies:
-        if kind == "OnlyEnvironments":
-            only |= names
-        else:
-            excepted = set(names) if excepted is None else excepted & names
     uncovered = (nondefault if excepted is None else nondefault & excepted) - only
     if not uncovered:
         return _answer(policy_id, row, "all_environments_covered" if nondefault else "no_nondefault_environments")

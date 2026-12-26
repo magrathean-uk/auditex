@@ -303,6 +303,21 @@ def test_power_platform_coverage_many_environments_and_except_policies():
     assert _timed(lambda: assess(pid, sections))["cell"] == "environment_without_policy"
 
 
+@pytest.mark.parametrize("policy, expected", [
+    ("MS.POWERPLATFORM.2.1v1", "default_environment_covered"),
+    ("MS.POWERPLATFORM.2.2v1", "all_environments_policy"),
+])
+def test_power_platform_stops_at_a_valid_all_environments_policy(policy, expected):
+    class LaterPage(list):
+        def __iter__(self):
+            raise AssertionError("The first page already proves coverage")
+
+    first = {"environmentType": "AllEnvironments", "displayName": "all", "name": "all"}
+    sections = {"dlp_policies": [{"value": [None, first]}, {"value": LaterPage([first])}],
+                "tenant_id": None, "environment_list": []}
+    assert assess(policy, sections)["cell"] == expected
+
+
 def test_power_platform_default_and_wrapper_shapes():
     pid = "MS.POWERPLATFORM.2.1v1"
     policies = [{"environmentType": "ExceptEnvironments", "displayName": "d", "name": f"n{i}",
@@ -551,9 +566,12 @@ def test_safelinks_policy_index_matches_the_scan_on_random_inputs():
 
 
 def _old_dlp_coverage(policy_id, row, sections):
-    record, policies, unreadable = power_platform._dlp_policies(policy_id, sections)
+    record, wrappers = power_platform._list_state(policy_id, sections, "dlp_policies")
     if record:
         return record
+    parsed = list(power_platform._dlp_policies(wrappers))
+    unreadable = None in parsed
+    policies = [scope for scope in parsed if scope is not None]
     if any(kind == "AllEnvironments" for kind, _ in policies):
         return power_platform._answer(policy_id, row, "all_environments_policy")
     record, environments = power_platform._list_state(policy_id, sections, "environment_list")
