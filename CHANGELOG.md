@@ -431,6 +431,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Comparison and the drift gate
 
+- `auditex gate-drift --help` now explains why the gate can fail when there are no new findings. The gate itself
+  is unchanged.
 - `compare` and `gate-drift` called a breach finding resolved when its event had only left the window or the audit
   read had failed. Such a finding is now `not_reassessed` (`breach_window_moved`, or `rule_inputs:<reason>` for the
   read). It is resolved only when the later run's window still holds the event, or when the later run shows that the

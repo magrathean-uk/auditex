@@ -121,7 +121,7 @@ def _build_root_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("rules", allow_abbrev=False, help="Inspect built-in rule packs.")
     subparsers.add_parser("google", allow_abbrev=False, help="Run Google Workspace audit flows.")
     subparsers.add_parser("gate", allow_abbrev=False, help="Severity-threshold gate for CI integration.")
-    subparsers.add_parser("gate-drift", allow_abbrev=False, help="Drift gate: fail when new findings appear above a severity threshold.")
+    subparsers.add_parser("gate-drift", allow_abbrev=False, help="Check for new, worsened or reopened findings and expired waivers.")
     subparsers.add_parser("verify", allow_abbrev=False, help="Check downloaded Auditex release files: hashes, SBOM, signed tag, PyPI provenance.")
     return parser
 
@@ -1210,7 +1210,10 @@ def _build_gate_drift_parser() -> argparse.ArgumentParser:
     parser = build_argument_parser(
         allow_abbrev=False,
         prog="auditex gate-drift",
-        description="Compare two completed run directories and fail when new findings appear above a severity threshold.",
+        description=(
+            "Compare two finished runs. For a finding at or above the threshold, the gate fails if it is new and open, "
+            "its severity rises while open, it reopens or its waiver expires."
+        ),
     )
     parser.add_argument("--baseline", required=True, help="Baseline run directory.")
     parser.add_argument("--current", required=True, help="Current run directory.")
@@ -1218,7 +1221,7 @@ def _build_gate_drift_parser() -> argparse.ArgumentParser:
         "--fail-on",
         required=True,
         choices=("low", "medium", "high", "critical"),
-        help="Minimum severity for a NEW finding that triggers a non-zero exit code.",
+        help="Minimum severity that counts towards drift, including the selected level.",
     )
     parser.add_argument("--allow-partial", action="store_true", help=_ALLOW_PARTIAL_HELP)
     parser.add_argument(
