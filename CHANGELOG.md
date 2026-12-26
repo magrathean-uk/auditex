@@ -854,6 +854,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Lab kit
 
+- The Windows 365 lab script no longer stops with a Python error when it finds a Cloud PC. The discovery event
+  records the device status separately from the result of the lookup.
 - Lab kit: security defaults. The seeders switch the security defaults off only after the report-only Conditional
   Access policies could be created, and switch them on again when no enforced policy is in place. A run that could not
   create a policy ends as failed, and the verifier fails a lab without defaults and without the enforced policies.

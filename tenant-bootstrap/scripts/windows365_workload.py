@@ -427,7 +427,7 @@ def _poll_windows365_cloud_pc(
                 "windows365.cloudpc.discovered",
                 "success",
                 userPrincipalName=user_principal_name,
-                status=status,
+                cloudPcStatus=status,
                 id=cloud_pc.get("id"),
             )
             return {"cloudPc": cloud_pc, "pollState": "found", "attempts": attempts}

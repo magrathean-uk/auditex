@@ -1250,7 +1250,7 @@ def _poll_windows365_cloud_pc(
         cloud_pc = _find_windows365_cloud_pc(client, user_principal_name)
         if cloud_pc:
             status = str(cloud_pc.get("status") or "unknown")
-            logger.event("windows365.cloudpc.discovered", "success", userPrincipalName=user_principal_name, status=status, id=cloud_pc.get("id"))
+            logger.event("windows365.cloudpc.discovered", "success", userPrincipalName=user_principal_name, cloudPcStatus=status, id=cloud_pc.get("id"))
             return {"cloudPc": cloud_pc, "pollState": "found", "attempts": attempts}
         if time.monotonic() >= deadline:
             logger.event("windows365.cloudpc.pending", "warn", userPrincipalName=user_principal_name, attempts=attempts)

@@ -172,6 +172,28 @@ def test_windows365_policy_payload_targets_azure_ad_join_region():
     assert payload["domainJoinConfigurations"] == [{"domainJoinType": "azureADJoin", "regionName": "eastus"}]
 
 
+def test_windows365_poll_logs_the_cloud_pc_status_separately_from_the_event_result(tmp_path):
+    workload = load_module(ROOT / "scripts" / "seed-workload-az.py")
+    pc = {"id": "cloudpc-1", "status": "provisioning"}
+
+    class Client:
+        def request(self, method, path):
+            assert method == "GET" and path.startswith("/deviceManagement/virtualEndpoint/cloudPCs?")
+            return {"value": [pc]}
+
+    log = tmp_path / "events.jsonl"
+
+    result = workload._poll_windows365_cloud_pc(
+        Client(), workload.JsonlLogger(log), user_principal_name="pilot@example.com",
+        timeout_seconds=0, interval_seconds=0, dry_run=False,
+    )
+
+    assert result == {"cloudPc": pc, "pollState": "found", "attempts": 1}
+    event = json.loads(log.read_text(encoding="utf-8"))
+    assert event["message"] == "windows365.cloudpc.discovered"
+    assert event["status"] == "success" and event["details"]["cloudPcStatus"] == "provisioning"
+
+
 def test_windows365_assignment_payload_targets_single_group():
     workload = load_module(ROOT / "scripts" / "seed-workload-az.py")
 
