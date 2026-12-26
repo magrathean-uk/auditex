@@ -146,7 +146,7 @@ def _register_table(rows: Iterable[Mapping[str, Any]], css_class: str = "registe
         "<tr>" + "".join(f'<td data-label="{_html(column)}">{_value_html(column, row.get(column))}</td>' for column in columns) + "</tr>"
         for row in rows
     )
-    return f'<table class="{css_class}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+    return f'<table class="{css_class}" tabindex="0"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
 
 
 def _render_register_section(title: str, payload: Any) -> str:
@@ -293,7 +293,7 @@ def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor
         return f'{opening}<h2>{_html(title)}</h2><p class="empty">No {_html(title.lower())} recorded in this bundle.</p></section>'
     scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
     return (
-        f'{opening}<h2>{_html(title)}</h2><table class="register register-findings{scroll}"><thead><tr>'
+        f'{opening}<h2>{_html(title)}</h2><table class="register register-findings{scroll}" tabindex="0"><thead><tr>'
         '<th scope="col">Finding</th><th scope="col">Severity</th><th scope="col">Disposition</th>'
         '<th scope="col">Proof</th></tr></thead>'
         f"{''.join(body)}</table></section>"
@@ -359,7 +359,7 @@ def _render_actions_table(title: str, rows: Iterable[Mapping[str, Any]], anchor:
     head = "".join(f'<th scope="col">{_html(label)}</th>' for label, _ in columns)
     body = "".join("<tr>" + "".join(f"<td>{render(item)}</td>" for _, render in columns) + "</tr>" for item in rows)
     scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
-    return (f'{opening}<h2>{_html(title)}</h2><table class="register register-actions{scroll}"><thead><tr>{head}'
+    return (f'{opening}<h2>{_html(title)}</h2><table class="register register-actions{scroll}" tabindex="0"><thead><tr>{head}'
             f"</tr></thead><tbody>{body}</tbody></table></section>")
 
 
@@ -403,7 +403,7 @@ def _render_proof_table(rows: Iterable[Mapping[str, Any]], links: Mapping[str, A
         return '<section><h2>Proof Table</h2><p class="empty">No proof rows recorded in this bundle.</p></section>'
     scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
     return (
-        f'<section><h2>Proof Table</h2><table class="register register-proof{scroll}"><thead><tr>'
+        f'<section><h2>Proof Table</h2><table class="register register-proof{scroll}" tabindex="0"><thead><tr>'
         '<th scope="col">Finding</th><th scope="col">Proof</th><th scope="col">Source</th>'
         '<th scope="col">Key</th><th scope="col">Observed or reason</th></tr></thead>'
         f"<tbody>{''.join(body)}</tbody></table></section>"

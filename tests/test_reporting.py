@@ -663,7 +663,7 @@ def test_html_findings_register_keeps_whole_ids_status_words_evidence_and_source
     page = _render_html(_REGISTER_SECTIONS)
 
     assert (
-        '<section id="findings"><h2>Findings</h2><table class="register register-findings"><thead><tr>'
+        '<section id="findings"><h2>Findings</h2><table class="register register-findings" tabindex="0"><thead><tr>'
         '<th scope="col">Finding</th><th scope="col">Severity</th><th scope="col">Disposition</th>'
         '<th scope="col">Proof</th></tr></thead>'
         '<tbody class="finding"><tr class="finding-row" id="finding-1"><th scope="row">'
@@ -696,7 +696,7 @@ def test_html_reader_sections_are_registers_not_raw_json() -> None:
     page = _render_html(_REGISTER_SECTIONS)
 
     assert (
-        '<section><h2>Limitations</h2><table class="register"><thead><tr>'
+        '<section><h2>Limitations</h2><table class="register" tabindex="0"><thead><tr>'
         '<th scope="col">surface</th><th scope="col">status</th><th scope="col">message</th></tr></thead><tbody>'
         '<tr><td data-label="surface">mail</td><td data-label="status"><span class="status status-warning">partial</span></td>'
         '<td data-label="message">Gmail settings unreadable.</td></tr></tbody></table></section>'
@@ -1225,6 +1225,15 @@ def test_long_paths_pointers_and_unresolved_reasons_stay_complete_and_quantities
     assert ".register-proof td, .register-proof th" in css and "overflow-wrap: anywhere" in css
 
 
+def test_scrollable_registers_accept_keyboard_focus_and_fixed_facts_do_not() -> None:
+    rows = [{"id": f"f{i}", "title": "Action", "artifact_path": f"a{i}.json"} for i in range(13)]
+    page = _render_html({**_REGISTER_SECTIONS, "proof_table": rows, "next_actions": rows})
+    for kind in ("actions", "proof"):
+        assert f'<table class="register register-{kind} register-scroll" tabindex="0">' in page
+    assert '<table class="register register-facts"><tbody>' in page
+    assert '.register-facts > tbody > tr > td > time { white-space: normal; }' in page
+
+
 def test_long_registers_keep_headings_with_their_rows() -> None:
     rows = [{"id": f"f{i}", "proof_status": "supported", "artifact_path": f"a{i}.json"} for i in range(13)]
     proof = _render_proof_table(rows)
@@ -1250,6 +1259,27 @@ def test_heterogeneous_records_group_by_shape_and_nested_markdown_values_read_as
     assert _markdown_value({"x": [1, 2], "y": {"k": "v"}}) == "x: 1, 2<br>y: k: v"
     assert _markdown_value([]) == "\\[\\]" or _markdown_value([]) == "[]" or "[" in _markdown_value([])
     assert "<br>" not in _markdown_value("plain") and "|" not in _markdown_value({"a": "x|y"}).replace("\\|", "")
+
+
+def test_empty_ce_plus_tables_do_not_add_tab_stops() -> None:
+    from auditex.reporting import render_ce_plus_html
+
+    page = render_ce_plus_html({})
+    tables = re.findall(r"<table [^>]+>", page)
+    assert len(tables) == 2
+    assert page.count("No rows") == 2
+    assert all("tabindex" not in table for table in tables)
+
+
+@pytest.mark.parametrize("count", [1, 13])
+def test_ce_plus_tables_accept_keyboard_focus_even_when_only_the_width_overflows(count: int) -> None:
+    from auditex.reporting import render_ce_plus_html
+
+    rows = [{"title": f"Item {i}"} for i in range(count)]
+    page = render_ce_plus_html({"requirements": rows, "next_actions": rows, "assessor_tests": rows})
+    tables = re.findall(r"<table [^>]+>", page)
+    assert len(tables) == 3
+    assert all('tabindex="0"' in table for table in tables)
 
 
 def test_ce_plus_page_uses_the_report_shell_and_keeps_requirement_outcome_and_proof_together() -> None:

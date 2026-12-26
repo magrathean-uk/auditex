@@ -83,7 +83,7 @@ def test_html_preserves_formatter_and_multiline_text_newlines() -> None:
                 "limitations": [{"message": "A\u202eB"}],
                 "local_answer": {"text": "first\nsecond\u202e"}}
     output = _render_html(sections)
-    assert '<h2>Limitations</h2><table class="register">' in output
+    assert '<h2>Limitations</h2><table class="register" tabindex="0">' in output
     assert ('<th scope="row">nested</th><td><table class="register register-facts"><tbody>'
             '<tr><th scope="row">value</th><td>A&lt;U+202E&gt;B</td></tr></tbody></table></td>') in output
     assert '<h2>Local answer</h2><pre>first\nsecond&lt;U+202E&gt;</pre>' in output

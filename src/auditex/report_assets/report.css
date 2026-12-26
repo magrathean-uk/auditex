@@ -73,6 +73,7 @@ main > section > h2 { margin: 0; padding: var(--s3) 0; }
 .refs { list-style: none; margin: 0; padding: 0; }
 .refs li + li { margin-top: var(--s1); }
 time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.register-facts > tbody > tr > td > time { white-space: normal; }
 .status { font-weight: var(--fw-semibold); white-space: nowrap; }
 .status-success { color: var(--success); }
 .status-danger { color: var(--danger); }
