@@ -743,6 +743,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   and three more ways to name message content in a Graph property list.
 - Power Platform DLP policy records count the connector groups that the service calls Confidential and General; they
   always showed zero. A policy whose groups cannot be counted shows no count.
+- The two Power Platform DLP checks use less memory on large exports. They read one policy at a time and stop
+  once a policy proves coverage.
 - A Power Platform list with a damaged entry is a failed read, so MS.POWERPLATFORM.2.2v1 no longer passes without the
   environment that was dropped.
 - Power Platform tenant settings without the Power Apps, Power Automate and Dataverse switches are a named gap instead

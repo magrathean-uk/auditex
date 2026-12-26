@@ -121,6 +121,19 @@ def test_missing_collector_environment_names_are_unusable(kind, policy):
     assert assess(policy, sections)["cell"] == "dlp_structure_unusable"
 
 
+@pytest.mark.parametrize("policy", [DEFAULT_POLICY, COVERAGE_POLICY])
+def test_all_environments_with_a_malformed_target_cannot_prove_coverage(policy):
+    invalid = {"environmentType": "AllEnvironments", "displayName": "all", "name": "all",
+               "environments": [{"name": "e"}, {}]}
+    valid = {"environmentType": "OnlyEnvironments", "displayName": "one", "environments": [{"name": "other"}]}
+    pages = [{"value": [invalid]}, {"value": [valid]}]
+    sections = {"dlp_policies": pages, "tenant_id": "t",
+                "environment_list": [{"EnvironmentName": "e", "IsDefault": False}]}
+    assert assess(policy, sections)["cell"] == "dlp_structure_unusable"
+    pages.reverse()
+    assert assess(policy, sections)["cell"] == "dlp_structure_unusable"
+
+
 def test_tenant_id_and_environment_names_are_case_sensitive():
     sections = {"tenant_id": "ABC", "dlp_policies": [{"value": [{"environmentType": "OnlyEnvironments",
                 "displayName": "synthetic", "environments": [{"name": "Default-ABC"}]}]}]}
