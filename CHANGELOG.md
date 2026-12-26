@@ -71,7 +71,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   before sign-in on an unknown collector name or a run name already used. An OAuth run that cannot
   check the domain warns and records it as `workspace_identity` in `auth-context.json`.
 - Setting up with `--install-tools` and no terminal stops when the Exchange module is missing. When there is a terminal,
-  set-up installs version 3.10.1 and PowerShell asks before it uses the gallery.
+  set-up installs version 3.11.1 and PowerShell asks before it uses the gallery.
 
 ### Fixed
 

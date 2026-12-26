@@ -82,7 +82,7 @@ In an installed package (pipx or pip) `auditex setup` installs nothing and only 
 PowerShell 7.6 or later with your package manager, then in PowerShell (`pwsh`):
 
 ```powershell
-Install-Module ExchangeOnlineManagement -Scope CurrentUser -Repository PSGallery -RequiredVersion 3.10.1
+Install-Module ExchangeOnlineManagement -Scope CurrentUser -Repository PSGallery -RequiredVersion 3.11.1
 ```
 
 On macOS 13 install 3.9.2 instead (`-RequiredVersion 3.9.2`), with PowerShell 7.4 or 7.5: Microsoft lists it as the latest module

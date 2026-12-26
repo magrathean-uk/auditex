@@ -21,7 +21,9 @@ def test_every_modified_vendored_file_is_marked_and_named_in_the_notices() -> No
         path.relative_to(vendor).as_posix() for path in vendor.rglob("*")
         if path.is_file() and "Modified by MAGRATHEAN UK LTD" in path.read_text(encoding="utf-8")
     }
-    assert marked == {"skills/mcp-builder/scripts/evaluation.py", "skills/mcp-builder/scripts/requirements.txt"}
+    assert marked == {
+        f"skills/mcp-builder/scripts/{name}" for name in ("connections.py", "evaluation.py", "requirements.txt")
+    }
     for notice in (root / "NOTICE", root / "docs" / "legal" / "third-party-notices.md", vendor / "MANIFEST.md"):
         text = notice.read_text(encoding="utf-8")
         assert all(name.rpartition("mcp-builder/")[2] in text for name in marked), notice.name

@@ -24,7 +24,7 @@ BOOTSTRAP_SCRIPT = REPO_ROOT / "scripts" / "bootstrap-local-tools.sh"
 SELECT_PYTHON_SCRIPT = REPO_ROOT / "scripts" / "select-python.sh"
 DEFAULT_VENV_DIR = REPO_ROOT / ".venv"
 # The version scripts/bootstrap-local-tools.sh installs; a test checks that both say the same.
-EXCHANGE_MODULE_VERSION = "3.10.1"
+EXCHANGE_MODULE_VERSION = "3.11.1"
 
 
 def is_source_checkout() -> bool:

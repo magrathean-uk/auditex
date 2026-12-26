@@ -120,7 +120,7 @@ If the run is stopped, repeat the command with `--resume-from <run-folder>`. A r
 needs (PowerShell 7 and `ExchangeOnlineManagement` only when `exchange_policy` or `targeted_users_coverage` is
 selected) and installs missing ones
 only on request: at its prompt, or without that prompt with `--install-tools`, which may use `sudo` with the system package
-manager and installs `ExchangeOnlineManagement` 3.10.1 from PSGallery when no version from 3.8.0 is present. PowerShell
+manager and installs `ExchangeOnlineManagement` 3.11.1 from PSGallery when no version from 3.8.0 is present. PowerShell
 asks before it installs from that gallery, so this step needs a terminal. In an installed package it installs nothing, also not
 with `--install-tools`: it prints the manual steps and asks whether to run without the Exchange checks, which are then
 recorded as coverage gaps. `--non-interactive` never prompts; missing tools then stop the run with exit status 2
