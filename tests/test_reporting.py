@@ -1261,6 +1261,16 @@ def test_heterogeneous_records_group_by_shape_and_nested_markdown_values_read_as
     assert "<br>" not in _markdown_value("plain") and "|" not in _markdown_value({"a": "x|y"}).replace("\\|", "")
 
 
+def test_empty_ce_plus_tables_do_not_add_tab_stops() -> None:
+    from auditex.reporting import render_ce_plus_html
+
+    page = render_ce_plus_html({})
+    tables = re.findall(r"<table [^>]+>", page)
+    assert len(tables) == 2
+    assert page.count("No rows") == 2
+    assert all("tabindex" not in table for table in tables)
+
+
 @pytest.mark.parametrize("count", [1, 13])
 def test_ce_plus_tables_accept_keyboard_focus_even_when_only_the_width_overflows(count: int) -> None:
     from auditex.reporting import render_ce_plus_html
