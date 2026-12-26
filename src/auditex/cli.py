@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import html
 import json
 import os
 import stat
@@ -791,17 +790,14 @@ def _redacted_report_payload(
     safe = redact_output(payload, profile=PROFILE_SHAREABLE, context=context)
     if settle is not None:
         safe = settle(payload, safe)
-    note = temporary_key_note(context) if context else ""
     if format_name in ("md", "html") and renderer is not None:
+        from .report_render import _with_temporary_key_notice
+
         content = redact_output(renderer(safe), profile=PROFILE_SHAREABLE, context=context, markup=True)
-        if note and format_name == "md":
-            content = content.rstrip("\n") + "\n\n" + note + "\n"
-        elif note:
-            # As reporting._with_temporary_key_notice places it for HTML: a paragraph before </body>.
-            paragraph = f'<p class="pseudonym-key-note">{html.escape(note)}</p>\n'
-            cut = content.rfind("</body>")
-            content = content[:cut] + paragraph + content[cut:] if cut != -1 else content + paragraph
+        if context is not None:
+            content = _with_temporary_key_notice(content, format_name, context)
     else:
+        note = temporary_key_note(context) if context else ""
         if note and isinstance(safe, dict):
             safe = {**safe, "pseudonym_notice": note}
         content = json.dumps(safe, indent=2) + "\n"
