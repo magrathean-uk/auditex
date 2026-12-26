@@ -121,7 +121,7 @@ def _build_root_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("rules", allow_abbrev=False, help="Inspect built-in rule packs.")
     subparsers.add_parser("google", allow_abbrev=False, help="Run Google Workspace audit flows.")
     subparsers.add_parser("gate", allow_abbrev=False, help="Severity-threshold gate for CI integration.")
-    subparsers.add_parser("gate-drift", allow_abbrev=False, help="Check for new, worsened or reopened findings and expired waivers.")
+    subparsers.add_parser("gate-drift", allow_abbrev=False, help="Check for new or worsened findings, changes to accepted risk and expired waivers.")
     subparsers.add_parser("verify", allow_abbrev=False, help="Check downloaded Auditex release files: hashes, SBOM, signed tag, PyPI provenance.")
     return parser
 
@@ -1211,8 +1211,9 @@ def _build_gate_drift_parser() -> argparse.ArgumentParser:
         allow_abbrev=False,
         prog="auditex gate-drift",
         description=(
-            "Compare two finished runs. For a finding at or above the threshold, the gate fails if it is new and open, "
-            "its severity rises while open, it reopens or its waiver expires."
+            "Compare two finished runs. At or above the threshold the gate fails for a new open finding, an open finding "
+            "whose severity rises, a risk accepted in the baseline that is no longer accepted, or an accepted or closed "
+            "finding with an expired waiver. Findings from rules the baseline lacked count as newly assessed."
         ),
     )
     parser.add_argument("--baseline", required=True, help="Baseline run directory.")

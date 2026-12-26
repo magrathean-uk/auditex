@@ -52,7 +52,7 @@ def test_gate_drift_help_covers_existing_findings_and_the_threshold(capsys: pyte
         main(["gate-drift", "--help"])
     assert info.value.code == 0
     help_text = " ".join(capsys.readouterr().out.lower().split())
-    for phrase in ("at or above", "new", "severity rises", "reopens", "waiver expires"):
+    for phrase in ("at or above", "new open", "severity rises", "no longer accepted", "expired waiver", "newly assessed"):
         assert phrase in help_text
 
 
