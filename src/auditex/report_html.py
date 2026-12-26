@@ -166,11 +166,12 @@ def _facts_table(values: Mapping[str, Any]) -> str:
     return f'<table class="register register-facts"><tbody>{rows}</tbody></table>'
 
 
-def _render_key_values(title: str, values: Mapping[str, Any]) -> str:
+def _render_key_values(title: str, values: Mapping[str, Any], anchor: str = "") -> str:
+    opening = f'<section id="{_html(anchor)}">' if anchor else "<section>"
     if not values:
-        return f'<section><h2>{_html(title)}</h2><p class="empty">Nothing recorded in this bundle.</p></section>'
+        return f'{opening}<h2>{_html(title)}</h2><p class="empty">Nothing recorded in this bundle.</p></section>'
     note = f"<p>{_html(_SCORE_NOTES[title])}</p>" if title in _SCORE_NOTES else ""
-    return f"<section><h2>{_html(title)}</h2>{note}{_facts_table(values)}</section>"
+    return f"{opening}<h2>{_html(title)}</h2>{note}{_facts_table(values)}</section>"
 
 
 def _cell_or_missing(value: Any, render: Callable[[Any], str]) -> str:
@@ -509,6 +510,9 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         f"<span><strong>Tenant:</strong> {_html(summary.get('tenant_name') or 'unknown')}</span> ",
         f"<span><strong>Status:</strong> {_status_word(status) if status else _unavailable('unknown')}</span>",
         ' <a href="#findings">Findings register</a>' if "findings" in selected_sections else "",
+        ' <a href="#next-actions">Next Actions</a>' if "next_actions" in selected_sections else "",
+        ' <a href="#action-plan">Action Plan</a>' if "action_plan" in selected_sections else "",
+        ' <a href="#executive-summary">Executive Summary</a>' if "executive_summary" in selected_sections else "",
         "</p></header><main>",
     ]
 
@@ -527,9 +531,9 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
     if "proof_table" in selected_sections:
         sections.append(_render_proof_table(_dict_rows(selected_sections.get("proof_table")), links))
     if "next_actions" in selected_sections:
-        sections.append(_render_actions_table("Next Actions", _dict_rows(selected_sections.get("next_actions"))))
+        sections.append(_render_actions_table("Next Actions", _dict_rows(selected_sections.get("next_actions")), "next-actions"))
     if "action_plan" in selected_sections:
-        sections.append(_render_actions_table("Action Plan", _dict_rows(selected_sections.get("action_plan"))))
+        sections.append(_render_actions_table("Action Plan", _dict_rows(selected_sections.get("action_plan")), "action-plan"))
     for key, title in (("limitations", "Limitations"), ("blockers", "Blockers")):
         if key in selected_sections:
             sections.append(_render_register_section(title, selected_sections.get(key)))
@@ -547,7 +551,8 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         ("report_qa", "Report QA"),
     ):
         if key in selected_sections:
-            sections.append(_render_key_values(title, _mapping(selected_sections.get(key))))
+            anchor = "executive-summary" if key == "executive_summary" else ""
+            sections.append(_render_key_values(title, _mapping(selected_sections.get(key)), anchor))
     if "reviewer_index" in selected_sections:
         sections.append(_render_register_section("Reviewer Index", selected_sections.get("reviewer_index")))
     if "baseline_alignment" in selected_sections:

@@ -480,6 +480,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - A run without blockers writes no `blockers/blockers.json`. The report receipt, `auditex blockers`, the MCP tool and the
   guided run called that missing or not recorded; for a run with status `ok` they now say that there are none. The proof
   table of a run without findings no longer sets `evidence_missing`.
+- The HTML report links straight to Next Actions, Action Plan and Executive Summary from the header when the
+  report includes those sections.
 - Reports name only the collectors that were not read in full, also when the summary section is left out.
 - A run that read Power Platform or Power BI says that their 16 SCuBA policies were not judged until `auditex assess`
   has run; it no longer reads as complete.
