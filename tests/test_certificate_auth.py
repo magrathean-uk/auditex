@@ -204,6 +204,7 @@ def test_refuses_a_mode_600_key_with_a_macos_allow_entry(certificate_material, t
     assert credential(certificate_material, path).thumbprint == certificate_material.thumbprint
     subprocess.run(["chmod", "+a", "everyone allow read", str(path)], check=True)
     _refused("certificate_file_refused", lambda: credential(certificate_material, path))
+    subprocess.run(["chmod", "-N", str(path)], check=True)  # The deny entry would keep the temporary folder from being removed.
 
 
 def test_refuses_directory_fifo_symlink_missing_and_oversized_key(certificate_material, tmp_path):
