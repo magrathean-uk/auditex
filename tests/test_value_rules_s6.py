@@ -253,8 +253,9 @@ def test_stratified_stage6_cells_against_pinned_rego(rows_s6, tmp_path):
     assert len(groups) == 104
     for _key, rows in sorted(groups.items()):
         row = min(rows, key=lambda r: r["vector_id"])
-        package, config = (("sharepoint", "SharePointConfig.rego") if row["policy"].startswith("MS.SHAREPOINT.")
+        package, config = (("sharepoint", "SharepointConfig.rego") if row["policy"].startswith("MS.SHAREPOINT.")
                            else ("aad", "AADConfig.rego"))
+        assert config in REGO_SHA256  # match the pinned filename even on a case-insensitive filesystem
         path = tmp_path / "input.json"
         path.write_text(json.dumps(row["sections"]))
         proc = subprocess.run([str(OPA), "eval", "-f", "json", "-d", str(rego / config),
