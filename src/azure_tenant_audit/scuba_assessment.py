@@ -584,6 +584,9 @@ def validate_assessment(payload: Any) -> None:
                     from .value_rules.gws import catalogue as gws_catalogue
                     row_for, shared_reason = gws_catalogue.row_for, gws_catalogue.shared_reason
                 value_row = row_for(row["policy_id"])
+                if google:
+                    from .value_rules.gws.manual import released_manual_row
+                    value_row = released_manual_row(row["policy_id"], detail["rule_id"]) or value_row
                 if not {"cell", "reason_code", "reason_text"} <= detail.keys():
                     raise ValueError("Missing value-rule cell or reason")
                 if detail["cell"] in {RULE_FAILURE_CODE, RULE_NOT_IMPLEMENTED_CODE}:

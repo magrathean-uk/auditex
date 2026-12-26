@@ -101,7 +101,7 @@ _KIND_IDS = {
         "CALENDAR.4.1 CHAT.1.1 CHAT.1.2 CHAT.2.1 CHAT.3.1 MEET.1.1 MEET.2.1 MEET.3.1 MEET.4.1 MEET.5.1 "
         "MEET.5.2 GROUPS.1.1 GROUPS.1.2 GROUPS.1.3 GROUPS.2.1 GROUPS.3.1 SITES.1.1 CLASSROOM.1.1 "
         "CLASSROOM.1.2 CLASSROOM.2.1 CLASSROOM.3.1 CLASSROOM.4.1 CLASSROOM.5.1 ASSUREDCONTROLS.1.1 "
-        "ASSUREDCONTROLS.1.2 "
+        "ASSUREDCONTROLS.1.2 GEMINI.3.1 GEMINI.3.2 GEMINI.4.1 "
     ).split(),
     "settings_multi": (
         "GMAIL.5.5 GMAIL.7.6 GMAIL.9.1 COMMONCONTROLS.11.1 COMMONCONTROLS.12.1 DRIVEDOCS.1.2 "
@@ -131,10 +131,13 @@ _KIND_IDS = {
     "manual_only": (
         "COMMONCONTROLS.8.3 COMMONCONTROLS.9.1 COMMONCONTROLS.9.2 COMMONCONTROLS.14.1 COMMONCONTROLS.14.2 "
         "COMMONCONTROLS.16.3 COMMONCONTROLS.16.4 COMMONCONTROLS.18.1 COMMONCONTROLS.18.2 DRIVEDOCS.1.10 "
-        "DRIVEDOCS.1.11 DRIVEDOCS.5.2 CALENDAR.3.2 MEET.6.3 GEMINI.3.1 GEMINI.3.2 GEMINI.4.1 "
+        "DRIVEDOCS.1.11 DRIVEDOCS.5.2 CALENDAR.3.2 MEET.6.3 "
     ).split(),
 }
 KIND_OF = {f"GWS.{short}v1": kind for kind, shorts in _KIND_IDS.items() for short in shorts}
+
+# Marked Manual by ScubaGoggles, but Google's Policy API returns the setting and Auditex has a rule for it (issue 304).
+RULED_MANUAL = frozenset(f"GWS.GEMINI.{number}v1" for number in ("3.1", "3.2", "4.1"))
 
 
 class CatalogueError(Exception):
@@ -239,7 +242,7 @@ def build(source: Path, names: tuple[str, ...] = tuple(FILES)) -> dict:
                 raise CatalogueError(f"{policy_id}: duplicate policy")
             if policy_id not in KIND_OF:
                 raise CatalogueError(f"{policy_id}: no kind assignment")
-            if item["manual"] != (KIND_OF[policy_id] == "manual_only"):
+            if item["manual"] != (KIND_OF[policy_id] == "manual_only" or policy_id in RULED_MANUAL):
                 raise CatalogueError(f"{policy_id}: Manual badge disagrees with the kind assignment")
             item["sections"] = sections_for(policy_id)
             policies[policy_id] = item

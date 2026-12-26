@@ -340,8 +340,11 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 #### Google Workspace
 
 - The 17 policies that ScubaGoggles leaves to a manual check no longer say that no API exposes the setting. Google's Policy API
-  returns some of them, the Gemini settings included; Auditex has no rule for them. They stay not assessed. A saved assessment
-  with the old text stays valid, and a new report lists these policies with that reason instead of an explanation.
+  returns some of them. A saved assessment with the old text stays valid, and a new report lists these policies with that
+  reason instead of an explanation.
+- Three of those policies now get an answer: Gemini conversation history, retention and sharing (GWS.GEMINI.3.1, 3.2 and
+  4.1), from the Policy API settings that Auditex already collects. A history that is turned off fails the retention policy
+  too. The other 14 stay not assessed (#304).
 - A Google OAuth token cache is now used only for the `--domain` it was signed in for. A run for another domain opens
   a new sign-in and leaves the cache as it is, and a cache written by an earlier version signs in once more. The
   set-up guide names one cache file for each customer (`.secrets/google-token-<domain>.json`).

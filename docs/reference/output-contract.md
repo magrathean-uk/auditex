@@ -440,6 +440,10 @@ Auditex treats completed run directories as product contracts, not incidental im
 
 These changes make up version `2026-12-25`. A line says so where a field was removed or a value changed its meaning.
 
+#### Google Workspace Gemini conversation settings
+
+- `GWS.GEMINI.3.1v1`, `3.2v1` and `4.1v1` have a `setting` rule instead of `manual_only` (issue 304). A value changed: their `rule_precheck.rule_id` ends in `.setting`, their `section` cites `gws_tenant` and `gws_policies`, and they can read `met`, `not_met` or `not_applicable` as well as `not_assessed`. No field, status or reason code is new. An assessment saved with their manual answer still validates, with either text the manual rule wrote. See D28 to D30 under "SCuBA answers for Google Workspace".
+
 #### Microsoft 365 identity, consent and policy rules
 
 - New rules `ca.strength_sms_voice_only`, `ca.strength_sms_voice_only_unverified`, `identity.mfa_phone_only` and
@@ -2992,7 +2996,7 @@ The delegated-admin flag also moves `google.admin_2sv_not_enforced`, `google.adm
 
 `auditex assess <run>` on a run whose manifest `platform` is `google_workspace` writes `model_assessment.json` schema
 `2026-11-27` with `baseline: "cisa-scubagoggles-v1.1.0"`. It answers the 138 policies of the CISA ScubaGoggles v1.1.0
-baselines (tag `v1.1.0`, commit `08a08ce1`; 11 baselines, 121 automated and 17 manual) from the value rules alone:
+baselines (tag `v1.1.0`, commit `08a08ce1`; 11 baselines, 121 automated and 17 manual; Auditex has a rule for three of the manual ones, GEMINI.3.1, 3.2 and 4.1) from the value rules alone:
 `src/azure_tenant_audit/value_rules/gws/`, with rows in `configs/scuba-gws-value-rules.json` and its seven
 `configs/scuba-gws-rules-*.json` fragments. The policy catalogue `configs/scuba-gws-policy-sections.json` is
 generated from the pinned baseline Markdown by `scripts/generate-gws-scuba-catalogue.py`, which checks each file's
@@ -3007,8 +3011,8 @@ finding baseline to compare with, so `baseline_match` is `none` and `result` is 
 
 | kind | policies | decided from |
 | --- | --- | --- |
-| `setting` | 74 | one Policy API field per unit against a pinned operator and value |
-| `manual_only` | 17 | nothing: always `not_assessed`, `data_unavailable_manual_check` |
+| `setting` | 77 | one Policy API field per unit against a pinned operator and value (GEMINI.3.2 also reads the field it depends on) |
+| `manual_only` | 14 | nothing: always `not_assessed`, `data_unavailable_manual_check` |
 | `settings_multi` | 14 | several Policy API fields combined per unit (Drive sharing modes, Gmail consequence lists, IMAP or POP, Groups, Chat, Marketplace, Takeout) |
 | `setting_event` | 12 | the last Admin Reports setting-change event per setting and unit |
 | `gws_list_settings` | 8 | Gmail address lists and rule states, API access controls, system alert rules |
@@ -3018,7 +3022,7 @@ finding baseline to compare with, so `baseline_match` is `none` and `result` is 
 | `admin_sso` | 1 | inbound SSO assignments of the privileged users' groups and organisational units |
 
 Per product: Assured Controls 3, Calendar 6 (1 manual), Chat 7, Classroom 6, Common Controls 42 (9 manual), Drive and
-Docs 17 (3 manual), Gemini 5 (3 manual), Gmail 36, Groups 6, Meet 9 (1 manual) and Sites 1.
+Docs 17 (3 manual), Gemini 5, Gmail 36, Groups 6, Meet 9 (1 manual) and Sites 1.
 
 **Projection.** `auditex.google_workspace.scuba_projection.project_gws_run` reads the bundle through the guarded
 run-file reader with the same scan bounds as the Microsoft 365 projection, writes nothing and uses no network. It
@@ -3113,6 +3117,11 @@ The reason codes are `required_evidence_section_not_collected`, `data_unavailabl
 | D25 | A unit without its own value inherits the top unit's | it inherits the value of the nearest unit above it that has one | Google applies the nearest parent's setting |
 | D26 | A log-based policy never looks at an organisational unit without a setting event | `not_assessed`, `data_unavailable_unit_without_event`, when no unit violates | an override older than the log leaves no event, and a later change at the top level does not remove it |
 | D27 | CC.10.1 pools the restricted Google services of every unit and group | the top unit's list, and each list an organisational unit or group holds of its own, must cover every service; without the top unit's list the policy (and CC.10.2) is `not_assessed` unless a unit violates | a restriction for one unit or group protects only its members |
+| D28 | GEMINI.3.1 is a manual check | decided from `conversationHistoryState` of `gemini_app.conversation_history`: met only by `ENABLED` | the Policy API returns the setting and the baseline text leaves no judgement |
+| D29 | GEMINI.3.2 is a manual check | met only by `EIGHTEEN_MONTHS` or `THIRTY_SIX_MONTHS` with the history read as `ENABLED`; `not_met` by `THREE_MONTHS`, and by a history that is `DISABLED` whatever the retention setting holds; a history that is absent or unreadable is never met | a history that is off keeps no conversation for 18 months, so the minimum is not met |
+| D30 | GEMINI.4.1 is a manual check | decided from `conversationSharingOption` of `gemini_app.conversation_sharing`: met only by `DISABLED` | the Policy API returns the setting and the baseline text leaves no judgement |
+
+The three Gemini rules of D28 to D30 judge every organisational unit and group as the other `setting` rules do, behind the Gemini app's service status (`gemini_app.service_status`, as GEMINI.1.1 reads it): off everywhere is `not_applicable`. No default is applied, because no source gives one, so a setting the API does not return is `data_unavailable_setting_absent`, and an `*_UNSPECIFIED` or unknown value is never met. The values are those of Google's Policy API field list, read on 26 December 2026.
 
 The DRIVEDOCS.1.8 default is copied, not diverged: ScubaGoggles' pinned default is Google's documented default, and a
 tenant on it fails the baseline.

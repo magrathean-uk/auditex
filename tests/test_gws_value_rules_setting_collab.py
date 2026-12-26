@@ -15,7 +15,8 @@ from azure_tenant_audit.value_rules.gws.catalogue import catalogue
 
 VECTORS = [json.loads(line) for line in (Path(__file__).parent / 'fixtures/gws-value-rules/setting-collab.jsonl')
            .read_text().splitlines()]
-GOOD = [v for v in VECTORS if v['verdict'] == 'met']
+# The Gemini vectors have their own table and tests below (``GEMINI``).
+GOOD = [v for v in VECTORS if v['verdict'] == 'met' and not v['policy'].startswith('GWS.GEMINI.')]
 
 ALL, EXPLICIT = 'all_units', 'explicit_only'
 DRIVE, CAL, CHAT, MEET, GROUPS, CLASS = 'drive_and_docs', 'calendar', 'chat', 'meet', 'groups_for_business', 'classroom'
@@ -222,8 +223,8 @@ def test_the_setting_rows_are_exactly_the_core_and_collaboration_rows():
     rows = {pid for pid, row in catalogue()['policies'].items() if row['kind'] == 'setting'}
     core = {pid for pid in rows if pid.startswith(('GWS.GMAIL.', 'GWS.COMMONCONTROLS.'))}
     assert len(core) == 38
-    assert rows == core | set(IDS)
-    assert len(rows) == 74
+    assert rows == core | set(IDS) | set(GEMINI)
+    assert len(rows) == 77
 
 
 def test_explicit_only_rows_are_exactly_cc_16_1_cc_16_2_and_sites():
@@ -314,3 +315,158 @@ def test_sites_folds_the_explicit_state_like_the_pinned_helper():
 def _answer(pid, sections):
     record = gws.assess(pid, sections)
     return record['verdict'], record['cell']
+
+
+# --- Gemini conversation settings (issue 304) --------------------------------------------------------------------------
+# ScubaGoggles v1.1.0 leaves these three to a manual check. The values are Google's Policy API field list, read on
+# 26 December 2026. No source gives a default.
+
+HISTORY, SHARING = 'gemini_app_conversation_history', 'gemini_app_conversation_sharing'
+H_STATE, RETENTION, SHARE = 'conversationHistoryState', 'conversationRetention', 'conversationSharingOption'
+# policy -> (section, field, complying values, violating values, the field's UNSPECIFIED word)
+GEMINI = {
+    'GWS.GEMINI.3.1v1': (HISTORY, H_STATE, ['ENABLED'], ['DISABLED'], 'CONVERSATION_HISTORY_STATE_UNSPECIFIED'),
+    'GWS.GEMINI.3.2v1': (HISTORY, RETENTION, ['EIGHTEEN_MONTHS', 'THIRTY_SIX_MONTHS'], ['THREE_MONTHS'],
+                         'CONVERSATION_RETENTION_UNSPECIFIED'),
+    'GWS.GEMINI.4.1v1': (SHARING, SHARE, ['DISABLED'], ['ALLOW_SHARING_VIA_LINK', 'ALLOW_SHARING_VIA_DRIVE'],
+                         'CONVERSATION_SHARING_OPTION_UNSPECIFIED'),
+}
+ABSENT = ('not_assessed', 'setting_absent')
+UNUSABLE = ('not_assessed', 'setting_value_unusable')
+MET = ('met', 'no_unit_violates')
+NOT_MET = ('not_met', 'unit_violates')
+
+
+def _gemini_record(pid, value=None, unit='ou:root', kind='org_unit', history='ENABLED', **extra):
+    """The record of the policy's section; ``value=None`` leaves the judged field out."""
+    section, field = GEMINI[pid][0], GEMINI[pid][1]
+    held = {} if value is None else {field: value}
+    if pid == 'GWS.GEMINI.3.2v1' and history is not None:
+        held[H_STATE] = history
+    return _p(unit, section, {**held, **extra}, kind)
+
+
+def _status(state='ENABLED', unit='ou:root', kind='org_unit'):
+    return _p(unit, 'gemini_app_service_status', {'serviceState': state}, kind)
+
+
+def _ask(pid, *records, **read):
+    sections = _sections([_status(), *records])
+    sections['gws_policies'].update(read)
+    record = gws.assess(pid, sections)
+    return record['verdict'], record['cell']
+
+
+def test_the_gemini_rows_are_pinned():
+    for pid, (section, field, good, bad, unspecified) in GEMINI.items():
+        row = catalogue()['policies'][pid]
+        assert (row['kind'], row['rule_id'], row['sections']) == ('setting', f'{pid}.setting',
+                                                                 ['gws_tenant', 'gws_policies'])
+        params = row['params']
+        assert (params['section'], params['field'], params['service'], params['scope']) == (
+            section, field, 'gemini_app', 'all_units')
+        assert sorted(params['known']) == sorted(good + bad) and unspecified not in params['known']
+        assert 'default' not in catalogue()['section_semantics'][section]
+    assert catalogue()['policies']['GWS.GEMINI.3.2v1']['params']['requires'] == {
+        'field': H_STATE, 'value': 'ENABLED', 'known': ['DISABLED', 'ENABLED']}
+
+
+GOOD_CASES = [(pid, value) for pid, row in GEMINI.items() for value in row[2]]
+BAD_CASES = [(pid, value) for pid, row in GEMINI.items() for value in row[3]]
+
+
+@pytest.mark.parametrize('pid, value', GOOD_CASES)
+def test_gemini_is_met_only_by_the_complying_values(pid, value):
+    assert _ask(pid, _gemini_record(pid, value)) == MET
+
+
+@pytest.mark.parametrize('pid, value', BAD_CASES)
+def test_gemini_bad_value_is_not_met_in_any_judged_unit(pid, value):
+    good = _gemini_record(pid, GEMINI[pid][2][0])
+    assert _ask(pid, _gemini_record(pid, value)) == NOT_MET
+    assert _ask(pid, good, _gemini_record(pid, value, 'ou:a')) == NOT_MET
+    assert _ask(pid, good, _gemini_record(pid, value, 'ou:a/group:g1', 'group')) == NOT_MET
+    # A known bad value wins over an unreadable one elsewhere.
+    assert _ask(pid, _gemini_record(pid, 'NEW_VALUE'), _gemini_record(pid, value, 'ou:a')) == NOT_MET
+    # A sub-unit that turns the app on under a top unit with the app off inherits the top value.
+    assert _ask_gated(pid, [_status('DISABLED'), _status('ENABLED', 'ou:a'), _gemini_record(pid, value)]) == NOT_MET
+
+
+def _ask_gated(pid, records):
+    record = gws.assess(pid, _sections(records))
+    return record['verdict'], record['cell']
+
+
+@pytest.mark.parametrize('pid', GEMINI)
+def test_gemini_never_meets_a_value_it_cannot_read(pid):
+    good = GEMINI[pid][2][0]
+    top = _gemini_record(pid, good)
+    for value in (GEMINI[pid][4], 'SOMETHING_NEW', good.lower(), True, 18, ''):
+        assert _ask(pid, _gemini_record(pid, value)) == UNUSABLE, value
+        assert _ask(pid, top, _gemini_record(pid, value, 'ou:a')) == UNUSABLE, value
+    assert _ask(pid, top, {**top, 'sort_order': 1, 'value': {GEMINI[pid][1]: GEMINI[pid][3][0]}}) == UNUSABLE
+    # Missing field, empty record, missing section; a compliant sub-unit never stands for the top unit.
+    assert _ask(pid, _gemini_record(pid)) == ABSENT
+    assert _ask(pid, _p('ou:root', GEMINI[pid][0], {})) == ABSENT
+    assert _ask(pid) == ABSENT
+    assert _ask(pid, _gemini_record(pid, good, 'ou:a')) == ABSENT
+    assert _ask(pid, top, unit_extra := _p('ou:zz', GEMINI[pid][0], {GEMINI[pid][1]: good})) == (
+        'not_assessed', 'section_shape_unusable'), unit_extra
+
+
+@pytest.mark.parametrize('pid', GEMINI)
+def test_gemini_read_and_service_gates(pid):
+    good, bad = GEMINI[pid][2][0], GEMINI[pid][3][0]
+    top = _gemini_record(pid, good)
+    assert _ask(pid, top, complete=False) == ('not_assessed', 'policy_read_incomplete')
+    assert _ask_gated(pid, [top]) == ('not_assessed', 'service_status_absent')
+    assert _ask_gated(pid, [_status('SUSPENDED'), top]) == ('not_assessed', 'service_status_absent')
+    assert _ask(pid, top, _status('SUSPENDED', 'ou:a')) == ('not_assessed', 'service_status_absent')
+    assert _ask_gated(pid, [_status('DISABLED'), _gemini_record(pid, bad)]) == (
+        'not_applicable', 'service_off_everywhere')
+    assert _ask(pid, top, _status('DISABLED', 'ou:a'), _gemini_record(pid, bad, 'ou:a')) == MET
+    assert gws.assess(pid, {})['cell'] == 'section_not_collected'
+    sections = _sections([])
+    sections['gws_policies'] = {'collection_status': 'not_collected'}
+    assert gws.assess(pid, sections)['cell'] == 'section_not_collected'
+
+
+# 3.2 and a history that is off: nothing is kept, so no retention setting meets "at least 18 months".
+
+@pytest.mark.parametrize('retention', [None, 'THREE_MONTHS', 'EIGHTEEN_MONTHS', 'THIRTY_SIX_MONTHS',
+                                       'CONVERSATION_RETENTION_UNSPECIFIED', 'NEW_VALUE'])
+def test_gemini_3_2_is_not_met_when_history_is_off(retention):
+    pid = 'GWS.GEMINI.3.2v1'
+    assert _ask(pid, _gemini_record(pid, retention, history='DISABLED')) == NOT_MET
+    top = _gemini_record(pid, 'EIGHTEEN_MONTHS')
+    assert _ask(pid, top, _gemini_record(pid, retention, 'ou:a', history='DISABLED')) == NOT_MET
+    assert _ask(pid, top, _p('ou:a', HISTORY, {H_STATE: 'DISABLED'})) == NOT_MET
+
+
+@pytest.mark.parametrize('history, cell', [(None, ABSENT), ('CONVERSATION_HISTORY_STATE_UNSPECIFIED', UNUSABLE),
+                                           ('NEW_VALUE', UNUSABLE), (True, UNUSABLE)])
+def test_gemini_3_2_needs_history_read_as_on(history, cell):
+    pid = 'GWS.GEMINI.3.2v1'
+    assert _ask(pid, _gemini_record(pid, 'THIRTY_SIX_MONTHS', history=history)) == cell
+    assert _ask(pid, _gemini_record(pid, 'THREE_MONTHS', history=history)) == NOT_MET
+    top = _gemini_record(pid, 'EIGHTEEN_MONTHS')
+    if history is not None:
+        assert _ask(pid, top, _gemini_record(pid, 'EIGHTEEN_MONTHS', 'ou:a', history=history)) == UNUSABLE
+    else:  # a sub-unit that restates only the retention inherits the history above it
+        assert _ask(pid, top, _gemini_record(pid, 'EIGHTEEN_MONTHS', 'ou:a', history=None)) == MET
+
+
+def test_gemini_3_1_does_not_read_retention():
+    assert _ask('GWS.GEMINI.3.1v1', _gemini_record('GWS.GEMINI.3.1v1', 'ENABLED',
+                                                   **{RETENTION: 'THREE_MONTHS'})) == MET
+
+
+def test_gemini_3_2_history_absent_everywhere_is_never_met_through_a_sub_unit():
+    pid = 'GWS.GEMINI.3.2v1'
+    records = [_status('DISABLED'), _status('ENABLED', 'ou:a'), _gemini_record(pid, 'EIGHTEEN_MONTHS', history=None)]
+    assert _ask_gated(pid, records) == ABSENT
+    # A history that is off only where the app is off decides nothing; the sub-unit's own history does.
+    records = [_status('DISABLED'), _status('ENABLED', 'ou:a'),
+               _gemini_record(pid, 'EIGHTEEN_MONTHS', history='DISABLED'),
+               _gemini_record(pid, 'EIGHTEEN_MONTHS', 'ou:a')]
+    assert _ask_gated(pid, records) == MET

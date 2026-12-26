@@ -24,6 +24,8 @@ Nothing after `2026.12.1` is released.
 - [x] An unread mail folder holds open only what it touches (#298)
 - [x] An iPhone on iOS 17 is past end of life; iOS 15, iOS 16 and macOS 14 are unknown (#302, closes #306)
 
+- [x] Rules for the three Google Gemini policies, documented as differences from ScubaGoggles (closes #304)
+
 ### Permissions, presets and guides
 
 - [x] Run-bundle contract `2026-12-25` (#293)
@@ -46,7 +48,6 @@ Nothing after `2026.12.1` is released.
   out again: a refused read could make a failing `auditex gate` pass. The issue lists what the review found.
 - [ ] Map CIS Microsoft 365 Foundations 8.0.0 beside 7.0.0 (#303). Needs a full list of its numbers first: the CIS PDF, or published
   audit files. Several 7.0.0 numbers mean something else in 8.0.0, so nothing can be carried over unchecked.
-- [ ] Rules for the three Google Gemini policies (#304). The untrue text is corrected; ScubaGoggles gives no answer to compare with.
 - [ ] SharePoint default sharing link from the newer per-service settings (#305). Needs a published or donated `SPO.Tenant` answer.
 
 ## For the owner

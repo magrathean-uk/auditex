@@ -26,8 +26,8 @@ MANUAL_IDS = {
     "GWS.CALENDAR.3.2v1", "GWS.COMMONCONTROLS.8.3v1", "GWS.COMMONCONTROLS.9.1v1", "GWS.COMMONCONTROLS.9.2v1",
     "GWS.COMMONCONTROLS.14.1v1", "GWS.COMMONCONTROLS.14.2v1", "GWS.COMMONCONTROLS.16.3v1",
     "GWS.COMMONCONTROLS.16.4v1", "GWS.COMMONCONTROLS.18.1v1", "GWS.COMMONCONTROLS.18.2v1", "GWS.DRIVEDOCS.1.10v1",
-    "GWS.DRIVEDOCS.1.11v1", "GWS.DRIVEDOCS.5.2v1", "GWS.GEMINI.3.1v1", "GWS.GEMINI.3.2v1", "GWS.GEMINI.4.1v1",
-    "GWS.MEET.6.3v1"}
+    "GWS.DRIVEDOCS.1.11v1", "GWS.DRIVEDOCS.5.2v1", "GWS.MEET.6.3v1"}
+GEMINI_SETTING_IDS = {"GWS.GEMINI.3.1v1", "GWS.GEMINI.3.2v1", "GWS.GEMINI.4.1v1"}
 MANUAL_TEXT = ("Data unavailable: ScubaGoggles v1.1.0 marks this policy for a manual check and Auditex has no rule for it; "
                "check it by hand in the Admin console against the baseline text.")
 
@@ -41,6 +41,9 @@ def _files() -> dict[str, dict]:
     """The controlled catalogue: the shipped main file and an empty stub for every fragment."""
     files = {path: {"kinds": {}, "policies": {}} for path in FRAGMENTS}
     files[MAIN] = json.loads((ROOT / MAIN).read_text(encoding="utf-8"))
+    # The main file's Gemini rows use the ``setting`` kind, which a fragment (stubbed here) defines.
+    for policy_id in GEMINI_SETTING_IDS:
+        del files[MAIN]["policies"][policy_id]
     return files
 
 
@@ -303,13 +306,15 @@ def test_undecodable_resource_is_named_without_its_path():
 
 def test_section_semantics_cover_the_pinned_tables():
     semantics = gws_catalogue.catalogue()["section_semantics"]
-    assert len(semantics) == 104
+    assert len(semantics) == 106
     outside = {key for key, entry in semantics.items() if entry.get("outside_expected_table")}
     assert outside == {"api_controls_google_services", "api_controls_internal_apps",
                        "api_controls_unconfigured_third_party_apps", "early_access_apps_service_status",
+                       "gemini_app_conversation_history", "gemini_app_conversation_sharing",
                        "gemini_app_service_status", "gmail_per_user_outbound_gateway"}
     assert sum("default" in entry for entry in semantics.values()) == 27
-    assert all(entry["src"].startswith("SG:scubagoggles/") for entry in semantics.values())
+    assert {key for key, entry in semantics.items() if not entry["src"].startswith("SG:scubagoggles/")} == {
+        "gemini_app_conversation_history", "gemini_app_conversation_sharing"}
     assert {key: entry["reducer"] for key, entry in semantics.items() if entry["reducer"] != "max"} == {
         "calendar_interoperability": "merge", "calendar_primary_calendar_max_allowed_external_sharing": "merge",
         "calendar_secondary_calendar_max_allowed_external_sharing": "merge", "chat_chat_history": "merge",
@@ -935,8 +940,8 @@ def test_a_sections_argument_that_is_not_a_mapping_is_no_evidence(policy_id, sec
 
 @pytest.mark.parametrize("sections", [None, [], "gws_tenant", 0])
 def test_an_evidence_free_policy_answers_the_manual_reason_for_a_non_mapping(sections):
-    record = gws.assess("GWS.GEMINI.3.1v1", sections)
-    assert record == {"policy_id": "GWS.GEMINI.3.1v1", "verdict": "not_assessed",
+    record = gws.assess("GWS.MEET.6.3v1", sections)
+    assert record == {"policy_id": "GWS.MEET.6.3v1", "verdict": "not_assessed",
                       "reason_code": "data_unavailable_manual_check", "reason_text": MANUAL_TEXT,
                       "cell": "manual_check", "cited_sections": ["gws_tenant"], "detail": {}}
 

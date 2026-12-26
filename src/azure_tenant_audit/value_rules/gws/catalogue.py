@@ -38,6 +38,8 @@ POLICY_ID = re.compile(r"GWS\.[A-Z]+\.\d+\.\d+v\d+")
 # SHA-256 of the sorted 138 ids of ScubaGoggles v1.1.0 (design section 14), compact JSON.
 _POLICY_IDS_SHA256 = "aeb10c99ce16c80ebeee9ac326b55c10185820e2863e2f152602fc33c5bce5dc"
 _SRC = re.compile(r"SG:scubagoggles/(policy_api\.py|rego/[A-Z][a-z]+\.rego):\d+")
+# A section ScubaGoggles does not read at all is cited to Google's own field list; it is outside the expected table.
+_GOOGLE_SRC = "GOOGLE:policy-api-settings"
 _SECTION_KEY = re.compile(r"[a-z][a-z0-9_]{0,95}")
 _MAIN_KEYS = {"schema_version", "scubagoggles_version", "scubagoggles_commit", "source", "shared_reasons",
               "policy_ids", "fragment_files", "section_semantics", "kinds", "policies"}
@@ -76,7 +78,9 @@ def _section_semantics(entries: Any) -> dict[str, dict[str, Any]]:
         if (not isinstance(entry, dict) or set(entry) - _ENTRY_KEYS or not isinstance(entry.get("section"), str)
                 or not _SECTION_KEY.fullmatch(entry["section"]) or entry["section"] in semantics
                 or entry.get("reducer") not in _reducers() or not isinstance(entry.get("src"), str)
-                or not _SRC.fullmatch(entry["src"]) or not isinstance(entry.get("fields"), list) or not entry["fields"]
+                or not (_SRC.fullmatch(entry["src"])
+                        or entry["src"] == _GOOGLE_SRC and entry.get("outside_expected_table") is True)
+                or not isinstance(entry.get("fields"), list) or not entry["fields"]
                 or ("key" in entry) != (entry["reducer"] == "max_map")
                 or not isinstance(entry.get("outside_expected_table", False), bool)):
             _fail("Invalid GWS section semantics")

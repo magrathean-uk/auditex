@@ -754,15 +754,15 @@
     },
     "GWS.GEMINI.3.1v1": {
       "baseline_text": "Gemini conversation history SHALL be enabled.",
-      "kind": "manual_only"
+      "kind": "setting"
     },
     "GWS.GEMINI.3.2v1": {
       "baseline_text": "Gemini conversation retention SHALL be set to minimum of 18 months.",
-      "kind": "manual_only"
+      "kind": "setting"
     },
     "GWS.GEMINI.4.1v1": {
       "baseline_text": "Conversation sharing SHALL be set to OFF.",
-      "kind": "manual_only"
+      "kind": "setting"
     },
     "GWS.GMAIL.1.1v1": {
       "baseline_text": "Mail delegation SHOULD be disabled.",

@@ -6,6 +6,11 @@ whose ``<service>_service_status`` gates the unit, or null) and ``scope`` (``all
 holds the field plus the top unit with its pinned default; or ``explicit_only``: only units that hold the field, no
 default, as ScubaGoggles' ``AppExplicitStatus`` rules do, SG:scubagoggles/rego/Utils.rego:634-637).
 
+``requires`` (GEMINI.3.2 only) is ``{field, value, known}``: a second field of the same section that must read
+``value`` for the first one to have any effect. A unit, with the service on, that reads another known value violates,
+whatever the first field holds (a conversation history that is off keeps nothing for any length of time). One that
+does not read it at all never answers met: the answer is that of an unusable or, at the top unit, an absent value.
+
 ``op`` is the *violation* predicate: a unit violates when its value ``<op>`` the pinned value. ``eq``, ``ne``,
 ``in`` and ``not_in`` compare a boolean exactly and a string exactly, as the pinned Rego does (``!=``, ``in``); only
 rows whose Rego folds case (CC.5.1, SG:scubagoggles/rego/Commoncontrols.rego:735, and the explicit service states,
@@ -55,7 +60,7 @@ from .reduce import (
 )
 
 _DURATION = re.compile(r"([0-9]+)([smhdSMHD])")
-_NAMES = {"section", "field", "fields", "op", "value", "service", "scope", "known", "source", "case"}
+_NAMES = {"section", "field", "fields", "op", "value", "service", "scope", "known", "source", "case", "requires"}
 
 
 class Params(NamedTuple):
@@ -67,6 +72,7 @@ class Params(NamedTuple):
     scope: str
     known: frozenset[str] | None = None
     fold: bool = False
+    requires: tuple[str, str, frozenset[str]] | None = None
 
 
 def _seconds(value: Any) -> int | None:
@@ -126,13 +132,27 @@ def _params(params: Any) -> Params:
         # would call it a violation instead of unusable (review M1).
         if strings is not None:
             raise ValueError("Invalid GWS setting parameters")
-        return Params(section, fields, op, pinned, service, scope)
+        return Params(section, fields, op, pinned, service, scope, requires=_requires(params, fields))
     if (strings is None or not isinstance(cite, str) or not cite or not isinstance(known, list) or not known
             or any(not isinstance(item, str) or not item or not item.isascii() for item in known)
             or len(set(known)) != len(known) or not set(strings) <= set(known)
             or fold and any(item != item.upper() for item in known)):
         raise ValueError("Invalid GWS setting parameters")
-    return Params(section, fields, op, pinned, service, scope, frozenset(known), fold)
+    return Params(section, fields, op, pinned, service, scope, frozenset(known), fold, _requires(params, fields))
+
+
+def _requires(params: dict, fields: tuple[str, ...]) -> tuple[str, str, frozenset[str]] | None:
+    if "requires" not in params:
+        return None
+    raw = params["requires"]
+    if (not isinstance(raw, dict) or set(raw) != {"field", "value", "known"}
+            or not isinstance(raw["field"], str) or not raw["field"] or raw["field"] in fields
+            or not isinstance(raw["known"], list)
+            or any(not isinstance(item, str) or not item or not item.isascii() for item in raw["known"])
+            or len(set(raw["known"])) != len(raw["known"]) or raw["value"] not in raw["known"]
+            or params.get("scope", "all_units") != "all_units"):
+        raise ValueError("Invalid GWS setting parameters")
+    return raw["field"], raw["value"], frozenset(raw["known"])
 
 
 def _violates(op: str, actual: Any, pinned: Any, known: frozenset[str] | None = None,
@@ -215,7 +235,7 @@ def _answer(policy_id: str, row: dict, cell: str) -> dict:
 
 
 def setting(policy_id: str, row: dict, sections: dict) -> dict:
-    section, fields, op, pinned, service, scope, known, fold = _params(row["params"])
+    section, fields, op, pinned, service, scope, known, fold, requires = _params(row["params"])
     keys = [section] if service is None else [section, f"{service}_service_status"]
     try:
         units = effective_units(sections, keys)
@@ -233,15 +253,30 @@ def setting(policy_id: str, row: dict, sections: dict) -> dict:
     # A service-state field holds ENABLED or DISABLED; any other text is an unknown state, not a value to compare (D12).
     state_field = any(section_semantics(section)["fields"].get(name) == "state" for name in fields)
     explicit_only = scope == "explicit_only"
-    violates = unusable = False
+    violates = unusable = gate_absent = False
     for unit in sorted(units.values):
         value = _read(units, unit, section, fields, explicit_only, state_field)
         if value is MISSING and not explicit_only and unit != units.top and states[unit] != OFF:
             value = _inherited(units, unit, section, fields, state_field)
-        if value is MISSING:
+        gate = MISSING
+        if requires is not None:
+            gate = _read(units, unit, section, (requires[0],), False)
+            if gate is MISSING and unit != units.top and states[unit] != OFF:
+                gate = _inherited(units, unit, section, (requires[0],))
+        gate_known = isinstance(gate, str) and gate in requires[2] if requires is not None else False
+        gate_off = gate_known and gate != requires[1]
+        if value is MISSING and not gate_off:
             continue
-        verdict = None if value is UNUSABLE else _violates(op, value, pinned, known, fold)
+        verdict = None if value is UNUSABLE or value is MISSING else _violates(op, value, pinned, known, fold)
         if state_field and _text(value, True) not in ("ENABLED", "DISABLED"):
+            verdict = None
+        if gate_off:
+            verdict = True
+        elif requires is not None and verdict is not True and not (gate_known and gate == requires[1]):
+            # The field it depends on is not read as on: never met, and never a violation on that account.
+            if gate is MISSING:
+                gate_absent = gate_absent or states[unit] == ON
+                continue
             verdict = None
         if states[unit] != ON or verdict is False:
             continue
@@ -257,7 +292,7 @@ def setting(policy_id: str, row: dict, sections: dict) -> dict:
     if unusable:
         return _answer(policy_id, row, "setting_value_unusable")
     top_absent = _read(units, units.top, section, fields, explicit_only, state_field) is MISSING
-    if top_absent:  # a compliant sub-unit never stands for the tenant, whatever the scope
+    if top_absent or gate_absent:  # a compliant sub-unit never stands for the tenant, whatever the scope
         return _answer(policy_id, row, "setting_absent")
     return _answer(policy_id, row, "no_unit_violates")
 
