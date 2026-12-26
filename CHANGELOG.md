@@ -469,6 +469,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - In a Google Workspace run, `truncated_sections` in `ai_context.json`, `run-manifest.json` and
   `normalized/snapshot.json` named the group or user whose list was cut (`google_directory.groupMembers:<address>`). It
   names the kind of list, once. `normalized/collection_gaps.json` still says whose list it was.
+- Printed HTML reports keep the column names on tables nested inside other tables. A long list of records can
+  continue on the next page without leaving the rest of a sheet blank.
 - A report on a run that did not select every collector said "complete, no findings. Every surface was read in full",
   even for one collector out of 34. It now says that the run is complete for the selected collectors, how many ran, which
   ones were not selected and that this is no clear result for the rest of the tenant. The count includes the eight
