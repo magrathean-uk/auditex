@@ -22567,7 +22567,7 @@
       "recommendations": [
         "collect_missing_evidence_section"
       ],
-      "text": "Check Teams apps > Manage apps > Actions > Org-wide app settings in the Teams admin center.",
+      "text": "Collect the missing evidence in the Teams admin center under Teams apps > Manage apps > Actions > Org-wide app settings.",
       "rerun_text": "Run ScubaGear again with a user sign-in if its export lacks {sections}.",
       "placeholders": {
         "sections": "record.cited_sections"
@@ -22831,7 +22831,7 @@
       "recommendations": [
         "collect_missing_evidence_section"
       ],
-      "text": "Check Teams apps > Manage apps > Actions > Org-wide app settings in the Teams admin center.",
+      "text": "Collect the missing evidence in the Teams admin center under Teams apps > Manage apps > Actions > Org-wide app settings.",
       "rerun_text": "Run ScubaGear again with a user sign-in if its export lacks {sections}.",
       "placeholders": {
         "sections": "record.cited_sections"
@@ -23095,7 +23095,7 @@
       "recommendations": [
         "collect_missing_evidence_section"
       ],
-      "text": "Check Teams apps > Manage apps > Actions > Org-wide app settings in the Teams admin center.",
+      "text": "Collect the missing evidence in the Teams admin center under Teams apps > Manage apps > Actions > Org-wide app settings.",
       "rerun_text": "Run ScubaGear again with a user sign-in if its export lacks {sections}.",
       "placeholders": {
         "sections": "record.cited_sections"

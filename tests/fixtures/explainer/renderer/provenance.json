@@ -2,7 +2,7 @@
   "fixture_sha256": {
     "catalogue-v391-fixture.json.gz": "a34fdf51b09a3b5bef2708c4aba669462d9470a07c3ed03d4126c51c867f5d7e",
     "fault-vectors.jsonl": "eccdac84d8ae19acd594bf44b03bccfe49115f9c18c9992e338202d5b1c4a56a",
-    "source-step-pins.json.gz": "f30df7f4f13c09830bc149dc5e769a7ca0d79cce4d4596f88d11a0c53d465f99"
+    "source-step-pins.json.gz": "d47e5782cba6ae0a51fb9f7cec96b4d8b7f56cf327da5188ecbaad0b89b44fc4"
   },
   "fixture_sha256_note": "sha256 of the logical (decompressed) bytes of each stored fixture.",
   "historical_counts": {
