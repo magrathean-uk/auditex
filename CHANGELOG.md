@@ -456,6 +456,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Reports and exports
 
+- In the HTML report, Tab reaches scrollable tables so keyboard users can read the last row and the rightmost
+  column. Long timestamps in the fixed tables wrap on narrow screens.
 - `ai_safe/run_summary.json` says that it holds no personal data, but its counts were named after the mailbox user or
   the domain that was read, and the customer pack copied them. They are now counted by kind of read, for example
   `message_rules`, and its lists of cut reads no longer name an eDiscovery case. A pack made from an older run folder
