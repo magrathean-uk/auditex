@@ -1,5 +1,5 @@
 {
-  "commit": "03639aea9388eabb5d1fa2a2e9c02070750dd452",
+  "commit": "80bb460525e4b145c23b643fed0da30cd0ee579c",
   "runs": {
     "ci-admin-set": {
       "findings/findings.json": "fab1ff6d9f3bbe90440854ce303ab504af965d8108ac1eee29563813bfbd9c82",
@@ -44,9 +44,9 @@
       "summary.md": "0072edeed0dc033a7f87203137aa2ef433a35ed301b21880ad3aeb786d9424b7"
     },
     "ci-projection-demo": {
-      "explainer:policy_explanations": "9cc8ea81a927b726c57934034b63341279dc337d4e18b1e81ea41503f214406e",
+      "explainer:policy_explanations": "2f5cc6eb5b00822fbdb4d99abd3b33e9b5f7492d39f79cb996f61f4155fd96d4",
       "findings/findings.json": "ca08108d4d589cc15fac1de0866de7b5c8c9ef8c7bfaa10eadb0de7162f6c9d4",
-      "model_assessment.json": "27acda387a054adfff9379577b895d9f3714450e787d44e9e2fc70a4b5882fa3",
+      "model_assessment.json": "37ed2d7785bbb15ea7d26b316961affa7cbd396d6c69f3c9d308b8f546929629",
       "projection:project_run.report": "5dc39767e056ed51be0cb3e856945214562ea8b366aedb80f75864a5b07ceb79",
       "reports/action-plan.json": "ec0698adcfaa52ea6f166af6be101ce9e9502d3177f0e728430899bfd8f3d6d8",
       "reports/report-pack.json": "370ea6ee7286e5a1fea38c3e2b232e13273d794e5e614f8f6be8323e48069c98",
