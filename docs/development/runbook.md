@@ -138,6 +138,8 @@ The verifier checks the supplied manifest and every payload against `tests/fixtu
   --opa /path/to/opa --scubagear /path/to/scubagear
 ```
 
+The v1 archive predates the entry for `Get-M365UnifiedTenantSettings` in the Teams command list. Only `freeze-oracle` rebuilds that older list before running OPA. New synthetic exports keep the command when the settings were read.
+
 An archived v3.9.1 replay kit can still be selected by setting `AUDITEX_TEST_VALUE_RULE_VECTORS_V391` to its `vectors.jsonl` path. The archived replay reads its two companions from the same directory and checks all three against their original SHA-256 pins.
 
 | File | sha256 |

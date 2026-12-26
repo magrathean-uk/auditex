@@ -30,6 +30,7 @@ from scripts.value_rule_replay_kit import (
     ORACLE_SPEC,
     STAGED_VECTORS,
     build,
+    v1_oracle_exports,
     verify,
 )
 
@@ -117,6 +118,15 @@ def test_all_retained_a2_overrides(kit):
         actual = as_pack_response(record, vector["criticality"], entry["evidence_section_order"], legacy=True)
         assert actual == override_gold(vector, entry), entry["vector_id"]
     print(f"A2 citation replay: {len(overrides)} original label overrides")
+
+
+def test_regenerated_inputs_match_the_v1_archive(kit, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    from synth_tenants.spec import parse_parity_spec
+
+    exports = v1_oracle_exports(parse_parity_spec(ORACLE_SPEC))
+    for view, stored in zip(exports, _rows(kit, ORACLE_CASES), strict=True):
+        assert view.export == stored["input"], stored["index"]
 
 
 def test_fresh_synthetic_exports_against_scubagear(kit):

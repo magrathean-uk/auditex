@@ -102,6 +102,11 @@ def test_views_render_what_each_side_can_hold() -> None:
     assert "powerplatform_successful_commands" in export and "SharePoint_successful_commands" in export
 
 
+def test_new_exports_still_record_the_teams_app_settings_read() -> None:
+    export = collab.export_view({"tenant_app_settings": []})
+    assert "Get-M365UnifiedTenantSettings" in export["teams_successful_commands"]
+
+
 def test_clean_tenants_replay_pass_the_shape_gates_and_agree_on_both_paths(tmp_path: Path, m365_pools) -> None:
     from auditex.rule_assessment import assess_run, assess_scubagear_export
     from auditex.scubagear_export import load_export

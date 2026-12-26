@@ -9,8 +9,13 @@ import lzma
 import shutil
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from azure_tenant_audit.argument_parser import build_argument_parser
+
+if TYPE_CHECKING:
+    from scuba_parity.sweep import Views
+    from synth_tenants.spec import ParitySpec
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/value-rules"
@@ -67,13 +72,31 @@ def build(directory: Path) -> None:
         raise
 
 
+def v1_oracle_exports(spec: ParitySpec) -> list[Views]:
+    """Build the synthetic inputs used by the v1 ScubaGear reference archive."""
+    from scuba_parity import sweep
+    from synth_tenants.parity import model
+    from synth_tenants.parity.pools import Pools, load_m365_sample
+
+    pools = Pools()
+    load_m365_sample(pools)
+    render = sweep.module_renderer("m365")
+    exports = [render(model.build_model(spec, index, pools)) for index in range(spec.count)]
+    # V1 predates the command recorded for a Teams app settings read. Recreate that input before OPA
+    # evaluates it. Leave any other generator change visible to the archive comparison.
+    for view in exports:
+        if not view.export:
+            raise ValueError("synthetic replay input has no Microsoft 365 export")
+        if view.export.get("teams_successful_commands") == ["Get-Mock", "Get-M365UnifiedTenantSettings"]:
+            view.export["teams_successful_commands"] = ["Get-Mock"]
+    return exports
+
+
 def freeze_oracle(opa: Path, scubagear: Path) -> bytes:
     """Generate fresh synthetic inputs and label them exclusively with pinned ScubaGear Rego."""
     from scuba_parity import sweep
     from scuba_parity.opa_batch import as_of_ns, require_pinned_opa
     from scuba_parity.pins import SCUBAGEAR_COMMIT
-    from synth_tenants.parity import model
-    from synth_tenants.parity.pools import Pools, load_m365_sample
     from synth_tenants.spec import parse_parity_spec
 
     require_pinned_opa(opa)
@@ -88,12 +111,7 @@ def freeze_oracle(opa: Path, scubagear: Path) -> bytes:
         raise ValueError("replay kit requires the unmodified pinned Rego source tree")
 
     spec = parse_parity_spec(ORACLE_SPEC)
-    pools = Pools()
-    load_m365_sample(pools)
-    render = sweep.module_renderer("m365")
-    exports = [render(model.build_model(spec, index, pools)) for index in range(spec.count)]
-    if any(not view.export for view in exports):
-        raise ValueError("synthetic replay input has no Microsoft 365 export")
+    exports = v1_oracle_exports(spec)
     oracle = sweep.m365_upstream(opa, scubagear, as_of_ns(spec.as_of))
     rows = []
     for index, (view, gold) in enumerate(zip(exports, oracle(exports), strict=True)):
