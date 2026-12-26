@@ -404,6 +404,7 @@ def _make_builder(section: str):
 # app settings read returns one row per setting name. Rows drawn field by field from the pools can repeat a key with
 # another value, which no tenant has (ScubaGear's keyed rules then stop on an OPA conflict: PowerBIConfig.rego:50,
 # TeamsConfig.rego:501, 668, 835).
+APP_SETTINGS_COMMAND = "Get-M365UnifiedTenantSettings"
 KEYED = {"powerbi_tenant_settings": "settingName", "tenant_app_settings": "SettingName"}
 
 
@@ -582,6 +583,9 @@ def export_view(sections: dict[str, Any]) -> dict[str, Any]:
     for prefix in sorted(present):
         out[f"{prefix}_successful_commands"] = ["Get-Mock"]
         out[f"{prefix}_unsuccessful_commands"] = []
+    if isinstance(out.get("tenant_app_settings"), list) and CERTIFICATE_AUTH_MARKER not in out["tenant_app_settings"]:
+        # These settings were read, also when there are none; the importer takes that from the ledger alone.
+        out["teams_successful_commands"].append(APP_SETTINGS_COMMAND)
     if "teams" in present:
         out["scuba_config"] = scuba_config(sections)
     return out
