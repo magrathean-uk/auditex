@@ -431,6 +431,8 @@ class Bundle:
         self.null_lists: set[str] = set()
         # A rule variant's recognised settings it dropped as unusable (names from its fixed list, never values).
         self.rule_omitted_fields: set[str] = set()
+        # The newer SharePoint default link settings the adapter read, for the rule view only.
+        self.newer_link_settings: dict[str, Any] = {}
 
     def known_fields(self, row: Any, allowed: set[str], path: str = "") -> None:
         """Require an object; record its fields the training shape does not know, which are never projected.
@@ -856,6 +858,11 @@ SPO_ADMIN_COLLECTOR = "sharepoint_admin"
 SPO_ADMIN_OPERATION = "tenantSettings"
 SPO_ADMIN_FIELDS = ("ODBSharingCapability", "DefaultSharingLinkType", "DefaultLinkPermission", "FileAnonymousLinkType",
                     "FolderAnonymousLinkType", *SPO_SCALARS)
+# Microsoft's per-service replacements for DefaultSharingLinkType and DefaultLinkPermission. The value rules read them as
+# collected; the model evidence keeps its pinned shape and does not carry them.
+SPO_NEWER_LINK_FIELDS = ("CoreDefaultShareLinkScope", "OneDriveDefaultShareLinkScope",
+                         "CoreDefaultShareLinkRole", "OneDriveDefaultShareLinkRole")
+SPO_ADMIN_FIELDS += SPO_NEWER_LINK_FIELDS
 
 
 def spo_admin_settings(bundle: Bundle) -> dict[str, Any]:
@@ -889,7 +896,9 @@ def _spo(bundle: Bundle) -> Any:
     admin = spo_admin_settings(bundle)
     raw, result = spo_with_admin(rows[0], admin), {}
     read = [*ENUM_NAME_KEYS, *SPO_SCALARS]
-    bundle.known_fields(raw, {*read, *(k[0].lower() + k[1:] for k in read), "oneDriveSharingCapability", "odbSharingCapability"})
+    bundle.newer_link_settings = {key: admin[key] for key in SPO_NEWER_LINK_FIELDS if key in admin}
+    bundle.known_fields(raw, {*read, *(k[0].lower() + k[1:] for k in read), "oneDriveSharingCapability", "odbSharingCapability",
+                              *SPO_NEWER_LINK_FIELDS})
     canonical = {"SharingCapability": "sharing_capability", "ODBSharingCapability": "onedrive_sharing_capability"}
     for key, names in ENUM_NAME_KEYS.items():
         value = raw.get(key, raw.get(key[0].lower() + key[1:]))

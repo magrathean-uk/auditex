@@ -1061,6 +1061,58 @@ def test_sp_admin_fields_replace_any_graph_spelling_of_them():
     assert projection.spo_with_admin(raw, {}) == raw
 
 
+NEWER_UNSET = {"CoreDefaultShareLinkScope": -1, "OneDriveDefaultShareLinkScope": -1,
+               "CoreDefaultShareLinkRole": 0, "OneDriveDefaultShareLinkRole": 0}
+LINK_POLICIES = ("MS.SHAREPOINT.2.1v1", "MS.SHAREPOINT.2.2v1")
+
+
+@pytest.mark.parametrize("newer,withheld", [
+    ({}, ()),
+    (NEWER_UNSET, ()),
+    ({**NEWER_UNSET, "CoreDefaultShareLinkScope": 0}, ("MS.SHAREPOINT.2.1v1",)),
+    ({**NEWER_UNSET, "OneDriveDefaultShareLinkScope": 1}, ("MS.SHAREPOINT.2.1v1",)),
+    ({**NEWER_UNSET, "CoreDefaultShareLinkRole": 2}, ("MS.SHAREPOINT.2.2v1",)),
+    ({**NEWER_UNSET, "OneDriveDefaultShareLinkRole": 4}, ("MS.SHAREPOINT.2.2v1",)),
+    ({**NEWER_UNSET, "CoreDefaultShareLinkScope": None, "OneDriveDefaultShareLinkRole": "View"}, LINK_POLICIES),
+], ids=["absent", "not_set", "core_anyone", "onedrive_organisation", "core_edit", "onedrive_restricted_view", "unusable"])
+def test_sp_admin_read_carries_newer_link_settings_to_the_rules_only(run, newer, withheld):
+    graph_settings_only(run)
+    operation(run, "sharepoint_admin", "tenantSettings", [{**ADMIN_SPO, **newer}], item_count=1)
+    result = projection.project_run(run)
+    # The model evidence keeps its pinned shape; only the rule view holds the newer settings.
+    assert result["SPO_tenant"] != NOT_COLLECTED and not set(result["SPO_tenant"][0]) & set(NEWER_UNSET)
+    assert result.report["sections"]["SPO_tenant"]["status"] == "projected"
+    assert "ignored_fields" not in result.report["sections"]["SPO_tenant"]
+    assert result.rule_sections["SPO_tenant"] == [{**SPO, **newer}]
+    assert aad._spo_rule(bundle(run)) == [{**SPO, **newer}]
+    verdicts = spo_verdicts(run)
+    for policy in LINK_POLICIES:
+        assert verdicts[policy] == ("not_assessed" if policy in withheld else "met"), (policy, verdicts)
+
+
+def test_sp_rule_variant_keeps_newer_link_settings(run):
+    graph_settings_only(run)
+    admin = {**ADMIN_SPO, "DefaultSharingLinkType": 3, "CoreDefaultShareLinkRole": 2}
+    operation(run, "sharepoint_admin", "tenantSettings", [admin], item_count=1)
+    result = projection.project_run(run)
+    assert result.report["sections"]["SPO_tenant"]["rule_view"] == "variant"
+    assert result.rule_sections["SPO_tenant"][0]["CoreDefaultShareLinkRole"] == 2
+    verdicts = spo_verdicts(run)
+    assert verdicts["MS.SHAREPOINT.2.1v1"] == "not_met" and verdicts["MS.SHAREPOINT.2.2v1"] == "not_assessed"
+
+
+@pytest.mark.parametrize("newer,expected", [
+    ({}, "met"), ({"CoreDefaultShareLinkScope": 0, "CoreDefaultShareLinkRole": 2}, "not_assessed")])
+def test_sp_scubagear_export_judges_the_newer_link_settings_it_holds(tmp_path, newer, expected):
+    from auditex.rule_assessment import assess_scubagear_export
+
+    export = json.loads((ROOT / "tests/fixtures/scubagear-export/mocktenant-provider-export.json").read_text())
+    export["SPO_tenant"][0].update(DefaultSharingLinkType=1, DefaultLinkPermission=1, **newer)
+    write(tmp_path, "export.json", export)
+    result = assess_scubagear_export(tmp_path / "export.json", tmp_path / "out", policies=list(LINK_POLICIES))
+    assert [value_rule_verdict(row) for row in result["policies"]] == [expected, expected]
+
+
 def app_default(exclude_actors="absent"):
     def entry(rtype, maxd=None):
         e = {"restrictionType": rtype, "state": "enabled", "restrictForAppsCreatedAfterDateTime": "0001-01-01T00:00:00Z",

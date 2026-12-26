@@ -68,6 +68,34 @@ def _sp_done(policy_id: str, met: bool, text_met: str, text_bad: str) -> dict:
     return _rec(policy_id, "not_met", "setting_noncompliant", f"Requirement not met: {text_bad}.", "value_noncompliant")
 
 
+def _newer_settings(policy_id: str, item: dict, old: str, newer: dict) -> dict | None:
+    """The settings that replace ``old`` withhold a pass: one set to something else, or one that cannot be read.
+
+    Never a pass or a failure of their own: an absent field or the ``unset_value`` leaves the older setting's answer.
+    A known disagreement is reported ahead of an unreadable value.
+    """
+    unusable = None
+    for field in newer["fields"]:
+        if field not in item:
+            continue
+        value = item[field]
+        if type(value) is not int:
+            unusable = unusable or _A(
+                policy_id, ITEM_VALUE,
+                f"Data unusable: {field} in {SPO} is null or not a number; the policy was not assessed.",
+                "field_unusable", [SPO])
+        elif value not in newer["enum"]:
+            unusable = unusable or _A(
+                policy_id, ITEM_VALUE,
+                f"Data unusable: {field} in {SPO} holds a value outside the known settings; the policy was not assessed.",
+                "value_outside_set", [SPO])
+        elif value not in (newer["unset_value"], newer["agrees"]):
+            return _A(policy_id, ITEM_VALUE,
+                      f"Data unusable: {old} reads {newer['label']}, but {field} in {SPO} is set to another value; "
+                      "the two settings disagree, so the policy was not assessed.", "value_outside_set", [SPO])
+    return unusable
+
+
 def sharepoint(policy_id: str, row: dict, sections: dict) -> dict:
     record, item = _spo_shape(policy_id, sections)
     if record:
@@ -77,6 +105,10 @@ def sharepoint(policy_id: str, row: dict, sections: dict) -> dict:
         state, value = _sp_field(policy_id, item, params["field"], params["enum"])
         if state == "A":
             return value
+        if value in params["good"] and "newer_settings" in params:
+            withheld = _newer_settings(policy_id, item, params["field"], params["newer_settings"])
+            if withheld:
+                return withheld
         return _sp_done(policy_id, value in params["good"], f"{params['field']} holds a compliant setting", params["what"])
     slider = _int(item.get("SharingCapability"))
     if slider not in SLIDER_NAMES:

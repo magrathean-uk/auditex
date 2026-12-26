@@ -976,6 +976,8 @@ copilotusageobjects
 copilotusagereports
 copyto
 core
+coredefaultsharelinkrole
+coredefaultsharelinkscope
 coremissing
 coreready
 coresecurity
@@ -2708,6 +2710,7 @@ newatorabovethreshold
 newcount
 newcountatorabovethreshold
 newcredentials
+newersettings
 newest
 newexcludedids
 newfindings
@@ -2834,6 +2837,7 @@ notreassessedfindings
 notreported
 notrulegated
 notrun
+notset
 notshown
 noun
 nounitviolates
@@ -2921,6 +2925,8 @@ omittedsections
 oneadmin
 onedrive
 onedriveadaptivescopesexception
+onedrivedefaultsharelinkrole
+onedrivedefaultsharelinkscope
 onedrivefilecontentreads
 onedriveforbusiness
 onedrivelocation
@@ -4599,6 +4605,7 @@ unsanctionedexclusions
 unseenenumvalue
 unseenshape
 unselectedcollectors
+unsetvalue
 unsuccessful
 unsuccessfulcount
 unsupported

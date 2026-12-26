@@ -55,7 +55,8 @@ SHARING_CAPABILITY = {0: "disabled", 1: "externalUserSharingOnly", 2: "externalU
 DOMAIN_MODE = {0: "none", 1: "allowList", 2: "blockList"}
 SPO_ADMIN_FIELDS = ("ODBSharingCapability", "DefaultSharingLinkType", "DefaultLinkPermission", "FileAnonymousLinkType",
                     "FolderAnonymousLinkType", "RequireAnonymousLinksExpireInDays", "EmailAttestationRequired",
-                    "EmailAttestationReAuthDays")
+                    "EmailAttestationReAuthDays", "CoreDefaultShareLinkScope", "OneDriveDefaultShareLinkScope",
+                    "CoreDefaultShareLinkRole", "OneDriveDefaultShareLinkRole")
 # The enum domains the pack shape gate knows (``scuba_projection.PACK_ENUM_DOMAINS``); a clean tenant stays inside them.
 SPO_ENUMS = {
     "DefaultLinkPermission": (1, 2), "DefaultSharingLinkType": (1, 2), "FileAnonymousLinkType": (1, 2),

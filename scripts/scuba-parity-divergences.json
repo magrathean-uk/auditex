@@ -31,7 +31,8 @@
     "parity-run-limits": "Microsoft 365 runs read more than the pinned ScubaGear rule does about whether a setting covers everyone, and answer not assessed where it may not; the rows text gives the reason",
     "parity-visible-warning": "Microsoft 365: a value that meets the letter of the pinned ScubaGear rule and not the text of the baseline; the rows text gives the reason",
     "parity-app-centric": "Microsoft 365: app permission policies of Teams that ScubaGear judges after a sign-in with a certificate, although they may no longer apply; the rows text gives the reason and the evidence",
-    "parity-i304": "Issue 304 (26 Dec 2026): Auditex rules for three Gemini policies that ScubaGoggles v1.1.0 marks for a manual check (output contract D28 to D30)"
+    "parity-i304": "Issue 304 (26 Dec 2026): Auditex rules for three Gemini policies that ScubaGoggles v1.1.0 marks for a manual check (output contract D28 to D30)",
+    "parity-replaced-settings": "Issue 305: Microsoft replaced a setting that the pinned ScubaGear rule still reads; one entry per policy, and the rows text gives the reason"
   },
   "rows": {
     "gws-design": {
@@ -277,6 +278,9 @@
       "D3800": "GEMINI.3.1 is a manual check in ScubaGoggles; Auditex decides it from conversationHistoryState (output contract D28)",
       "D3801": "GEMINI.3.2 is a manual check in ScubaGoggles; Auditex decides it from conversationRetention, and not_met when the history is off (output contract D29)",
       "D3802": "GEMINI.4.1 is a manual check in ScubaGoggles; Auditex decides it from conversationSharingOption (output contract D30)"
+    },
+    "parity-replaced-settings": {
+      "D3803": "MS.SHAREPOINT.2.1v1 and 2.2v1 where a newer per-service default link setting disagrees with the older one or cannot be read: ScubaGear passes on the older setting; Auditex does not assess"
     }
   },
   "entries": [
@@ -26808,6 +26812,36 @@
       "id": "D3802",
       "kind": "intended",
       "policy_id": "GWS.GEMINI.4.1v1"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-replaced-settings D3803",
+      "id": "D3803",
+      "policy_id": "MS.SHAREPOINT.2.1v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ],
+      "kind": "intended"
+    },
+    {
+      "auditex": [
+        "not_assessed"
+      ],
+      "cisa": [
+        "pass"
+      ],
+      "cite": "parity-replaced-settings D3803",
+      "id": "D3803",
+      "policy_id": "MS.SHAREPOINT.2.2v1",
+      "reason_codes": [
+        "data_unusable_item_value"
+      ],
+      "kind": "intended"
     }
   ]
 }

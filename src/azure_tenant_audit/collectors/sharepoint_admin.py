@@ -68,6 +68,11 @@ SHAREPOINT_ADMIN_FIELDS = (
     "FolderAnonymousLinkType",
     "EmailAttestationRequired",
     "EmailAttestationReAuthDays",
+    # The per-service settings that replace DefaultSharingLinkType and DefaultLinkPermission, in the same answer.
+    "CoreDefaultShareLinkScope",
+    "OneDriveDefaultShareLinkScope",
+    "CoreDefaultShareLinkRole",
+    "OneDriveDefaultShareLinkRole",
 )
 
 MAX_RESPONSE_BYTES = 1024 * 1024
@@ -221,7 +226,7 @@ def _body(response: Any, deadline: float, monotonic: Callable[[], float]) -> tup
 
 
 def parse_tenant_settings(body: bytes, content_type: Any, token: str) -> dict[str, Any]:
-    """The eight settings from an ``odata=verbose`` SPO.Tenant answer (``{"d": {...}}``); ValueError otherwise."""
+    """The kept settings from an ``odata=verbose`` SPO.Tenant answer (``{"d": {...}}``); ValueError otherwise."""
     if str(content_type or "").split(";", 1)[0].strip().lower() != "application/json":
         raise ValueError("unexpected_shape")
     text = body.decode("utf-8-sig")

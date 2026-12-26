@@ -496,8 +496,13 @@ What it sends, and nothing else:
 2. `GET https://<prefix>-admin.sharepoint.com/_api/SPO.Tenant` with `Accept: application/json;odata=verbose`, no body
    and no query. The route and the `-admin` host form are pinned from ScubaGear's API catalogue (`Get-SharePointAdminApiEndpoint`
    and `Get-SPOTenantRest`). Only `ODBSharingCapability`, `DefaultSharingLinkType`, `DefaultLinkPermission`,
-   `RequireAnonymousLinksExpireInDays`, `FileAnonymousLinkType`, `FolderAnonymousLinkType`, `EmailAttestationRequired`
-   and `EmailAttestationReAuthDays` are kept. One retry follows a 429 or 503 (after its Retry-After; a wait of more than 120 seconds is not made and the read is recorded as throttled); a
+   `RequireAnonymousLinksExpireInDays`, `FileAnonymousLinkType`, `FolderAnonymousLinkType`, `EmailAttestationRequired`,
+   `EmailAttestationReAuthDays`, `CoreDefaultShareLinkScope`, `OneDriveDefaultShareLinkScope`, `CoreDefaultShareLinkRole` and `OneDriveDefaultShareLinkRole` are kept.
+   Microsoft documents the last four as replacing `DefaultSharingLinkType` and `DefaultLinkPermission` for SharePoint
+   (`Core`) and OneDrive separately. Where the older setting is compliant and a newer one is set to anything but
+   Specific people or View, or cannot be read, `MS.SHAREPOINT.2.1v1` or `2.2v1` is `not_assessed`. A newer scope of -1
+   means not set. Auditex reads a newer role of 0 (None) the same way; that is an inference, which Microsoft's
+   reference does not state. One retry follows a 429 or 503 (after its Retry-After; a wait of more than 120 seconds is not made and the read is recorded as throttled); a
    redirect is not followed; the answer is capped at 1 MiB.
 
 Permission (Microsoft Learn, "SharePoint admin APIs authentication and authorization"), on **Office 365

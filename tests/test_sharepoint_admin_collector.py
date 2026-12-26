@@ -23,6 +23,8 @@ SETTINGS = {
     "ODBSharingCapability": 3, "DefaultSharingLinkType": 1, "DefaultLinkPermission": 1,
     "RequireAnonymousLinksExpireInDays": 30, "FileAnonymousLinkType": 1, "FolderAnonymousLinkType": 1,
     "EmailAttestationRequired": True, "EmailAttestationReAuthDays": 30,
+    "CoreDefaultShareLinkScope": -1, "OneDriveDefaultShareLinkScope": 2,
+    "CoreDefaultShareLinkRole": 0, "OneDriveDefaultShareLinkRole": 1,
 }
 ROOT_SITE = {"id": "constructed", "siteCollection": {"hostname": "Contoso.sharepoint.com"}}
 
@@ -141,7 +143,7 @@ def test_only_an_explicit_selection_runs_it() -> None:
 
 # App mode ---------------------------------------------------------------------------------------------
 
-def test_certificate_run_reads_the_eight_settings_with_one_guarded_get() -> None:
+def test_certificate_run_reads_the_twelve_settings_with_one_guarded_get() -> None:
     client = FakeClient()
     result, session, events = collect(client)
     assert result.status == "ok" and result.item_count == 1

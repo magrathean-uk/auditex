@@ -10,6 +10,7 @@ from copy import deepcopy
 from typing import Any
 
 from auditex.scuba_projection import (
+    SPO_NEWER_LINK_FIELDS,
     Bundle,
     Unavailable,
     _annotation,
@@ -364,9 +365,15 @@ def _privileged_roles_rule(bundle: Bundle, value: Any) -> Any:
     return result
 
 
-# What the rules read of a section where the model view holds more roles than the baseline covers. A view that cannot be
-# built withholds the section from both.
+def _spo_link_rule(bundle: Bundle, value: Any) -> Any:
+    """The model's SharePoint row with the newer default link settings the admin read carried."""
+    return [{**row, **bundle.newer_link_settings} for row in value]
+
+
+# What the rules read of a section where the model view holds more roles than the baseline covers, or leaves out the newer
+# SharePoint link settings. A view that cannot be built withholds the section from both.
 RULE_VIEWS: dict[str, Callable[[Bundle, Any], Any]] = {
+    "SPO_tenant": _spo_link_rule,
     "privileged_users": _privileged_users_rule,
     "privileged_roles": _privileged_roles_rule,
 }
@@ -405,7 +412,10 @@ def _spo_rule(bundle: Bundle) -> Any:
     rows = bundle.alternatives([("sharepoint_access", "sharePointSettings"), ("onedrive_posture", "sharePointSettings")])
     _require(len(rows) == 1)
     # The opt-in SharePoint admin read supplies the fields Graph lacks; without it the Graph-only answers stand.
-    raw, result = spo_with_admin(rows[0], spo_admin_settings(bundle)), {}
+    admin = spo_admin_settings(bundle)
+    raw, result = spo_with_admin(rows[0], admin), {}
+    # As read: the rules judge an unusable value, which must withhold a pass rather than be dropped.
+    result.update({key: admin[key] for key in SPO_NEWER_LINK_FIELDS if key in admin})
     for key, names in ENUM_NAME_KEYS.items():
         aliases = [key, key[0].lower() + key[1:]]
         if key == "ODBSharingCapability":

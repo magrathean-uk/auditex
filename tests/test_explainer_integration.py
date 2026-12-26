@@ -249,7 +249,7 @@ def test_residual_differences_are_only_the_documented_classes():
                 else:
                     assert key in {"reason_texts_by_code"}, key
     assert {k: len(v) for k, v in kinds.items()} == {
-        "cited": 102, "reason_texts": 18 + 5 + 26 + 20, "cited_variants": 6, "reason_texts_by_code": 1}
+        "cited": 102, "reason_texts": 18 + 5 + 26 + 20 + 4, "cited_variants": 6, "reason_texts_by_code": 1}
     assert {pid for pid, _ in kinds["cited_variants"]} == {
         "MS.SECURITYSUITE.1.3v1", "MS.SECURITYSUITE.6.1v1", "MS.SECURITYSUITE.6.2v1",
         "MS.SECURITYSUITE.7.1v1", "MS.SECURITYSUITE.7.2v1", "MS.SECURITYSUITE.7.3v1"}

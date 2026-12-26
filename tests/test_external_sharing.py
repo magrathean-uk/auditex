@@ -766,6 +766,23 @@ def test_baseline_alignment_reads_an_unread_default_link_type_as_not_assessed_no
     assert controls["7.2.7"]["rule_statuses"][0]["reason"] == "sharing_setting_not_read:default_sharing_link_type"
 
 
+@pytest.mark.parametrize("newer,gap", [
+    ({}, None),
+    ({"CoreDefaultShareLinkScope": -1, "OneDriveDefaultShareLinkScope": 2}, None),
+    ({"CoreDefaultShareLinkScope": 0}, "sharing_settings_disagree:default_sharing_link_type"),
+    ({"OneDriveDefaultShareLinkScope": 1}, "sharing_settings_disagree:default_sharing_link_type"),
+    ({"CoreDefaultShareLinkScope": None}, "sharing_setting_unusable:default_sharing_link_type"),
+    ({"OneDriveDefaultShareLinkScope": True}, "sharing_setting_unusable:default_sharing_link_type"),
+    ({"OneDriveDefaultShareLinkScope": 7}, "sharing_setting_unusable:default_sharing_link_type"),
+])
+def test_baseline_alignment_withholds_the_link_type_pass_when_a_newer_scope_is_set(newer, gap) -> None:
+    fields = sharing.tenant_settings_fields({"DefaultSharingLinkType": 1, **newer})
+    snapshot = _snapshot()
+    snapshot["sharepoint_tenant_settings"] = {"records": [
+        {"read_state": "collected", "collector": "sharepoint_admin", **fields}]}
+    assert rule_inputs_gap("sharepoint.default_link_type_broad", snapshot) == gap
+
+
 # ---- the Teams rule ----------------------------------------------------------------------------------
 
 

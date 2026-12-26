@@ -18924,7 +18924,9 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: DefaultSharingLinkType in SPO_tenant is null or not a number; the policy was not assessed."
+            "Data unusable: CoreDefaultShareLinkScope in SPO_tenant is null or not a number; the policy was not assessed.",
+            "Data unusable: DefaultSharingLinkType in SPO_tenant is null or not a number; the policy was not assessed.",
+            "Data unusable: OneDriveDefaultShareLinkScope in SPO_tenant is null or not a number; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -19034,7 +19036,11 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: DefaultSharingLinkType in SPO_tenant holds a value outside the known settings; the policy was not assessed."
+            "Data unusable: CoreDefaultShareLinkScope in SPO_tenant holds a value outside the known settings; the policy was not assessed.",
+            "Data unusable: DefaultSharingLinkType in SPO_tenant holds a value outside the known settings; the policy was not assessed.",
+            "Data unusable: DefaultSharingLinkType reads Specific people, but CoreDefaultShareLinkScope in SPO_tenant is set to another value; the two settings disagree, so the policy was not assessed.",
+            "Data unusable: DefaultSharingLinkType reads Specific people, but OneDriveDefaultShareLinkScope in SPO_tenant is set to another value; the two settings disagree, so the policy was not assessed.",
+            "Data unusable: OneDriveDefaultShareLinkScope in SPO_tenant holds a value outside the known settings; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -19059,7 +19065,22 @@
         "good": [
           1
         ],
-        "what": "the default sharing link type is not Specific people"
+        "what": "the default sharing link type is not Specific people",
+        "newer_settings": {
+          "agrees": 2,
+          "enum": [
+            -1,
+            0,
+            1,
+            2
+          ],
+          "fields": [
+            "CoreDefaultShareLinkScope",
+            "OneDriveDefaultShareLinkScope"
+          ],
+          "label": "Specific people",
+          "unset_value": -1
+        }
       },
       "rule_id": "MS.SHAREPOINT.2.1v1.sp_scalar",
       "sections": [
@@ -19097,7 +19118,9 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: DefaultLinkPermission in SPO_tenant is null or not a number; the policy was not assessed."
+            "Data unusable: CoreDefaultShareLinkRole in SPO_tenant is null or not a number; the policy was not assessed.",
+            "Data unusable: DefaultLinkPermission in SPO_tenant is null or not a number; the policy was not assessed.",
+            "Data unusable: OneDriveDefaultShareLinkRole in SPO_tenant is null or not a number; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -19207,7 +19230,11 @@
           ],
           "reason_code": "data_unusable_item_value",
           "reason_texts": [
-            "Data unusable: DefaultLinkPermission in SPO_tenant holds a value outside the known settings; the policy was not assessed."
+            "Data unusable: CoreDefaultShareLinkRole in SPO_tenant holds a value outside the known settings; the policy was not assessed.",
+            "Data unusable: DefaultLinkPermission in SPO_tenant holds a value outside the known settings; the policy was not assessed.",
+            "Data unusable: DefaultLinkPermission reads View, but CoreDefaultShareLinkRole in SPO_tenant is set to another value; the two settings disagree, so the policy was not assessed.",
+            "Data unusable: DefaultLinkPermission reads View, but OneDriveDefaultShareLinkRole in SPO_tenant is set to another value; the two settings disagree, so the policy was not assessed.",
+            "Data unusable: OneDriveDefaultShareLinkRole in SPO_tenant holds a value outside the known settings; the policy was not assessed."
           ],
           "recommendations": [
             "recollect_unusable_evidence"
@@ -19230,7 +19257,23 @@
         "good": [
           1
         ],
-        "what": "the default sharing link permission is not View"
+        "what": "the default sharing link permission is not View",
+        "newer_settings": {
+          "agrees": 1,
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "fields": [
+            "CoreDefaultShareLinkRole",
+            "OneDriveDefaultShareLinkRole"
+          ],
+          "label": "View",
+          "unset_value": 0
+        }
       },
       "rule_id": "MS.SHAREPOINT.2.2v1.sp_scalar",
       "sections": [

@@ -477,7 +477,9 @@ SCuBA conditions follow the ScubaGear v1.8.0 `SharepointConfig.rego`:
 
 So new and existing guests are a low finding that fails `MS.SHAREPOINT.1.1v1` and leaves CIS `7.2.3`
 passing; a block list is a low finding that fails `MS.SHAREPOINT.1.3v1` and leaves CIS `7.2.6` passing; a
-default link of `None`, organisation-wide or anyone fails both `7.2.7` and `MS.SHAREPOINT.2.1v1`.
+default link of `None`, organisation-wide or anyone fails both `7.2.7` and `MS.SHAREPOINT.2.1v1`. A link type
+of Specific people is not a pass when `CoreDefaultShareLinkScope` or `OneDriveDefaultShareLinkScope`, which replace it,
+is set to another scope or cannot be read: `7.2.7` and `MS.SHAREPOINT.2.1v1` then read `not_assessed`.
 
 The per-item rules `sharepoint.broad_link` (one broad sharing link), `sharepoint.external_principal` (one
 external grantee on a site) and `mailbox_forwarding.external_inbox_rule` (one forwarding inbox rule) claim

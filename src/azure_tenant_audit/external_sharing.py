@@ -93,6 +93,12 @@ _SETTING_NAMES = {
     "file_anonymous_link_type": ("fileAnonymousLinkType",),
     "folder_anonymous_link_type": ("folderAnonymousLinkType",),
 }
+# Microsoft's per-service replacements for DefaultSharingLinkType (``SharingScope``: -1 is not explicitly set).
+_NEWER_LINK_SCOPES = {
+    "core_default_share_link_scope": "coredefaultsharelinkscope",
+    "onedrive_default_share_link_scope": "onedrivedefaultsharelinkscope",
+}
+_SHARING_SCOPE_BY_NUMBER = {-1: "not_set", 0: "anyone", 1: "organization", 2: "specific_people"}
 
 
 def _key(name: Any) -> str:
@@ -235,6 +241,15 @@ def tenant_settings_fields(settings: Mapping[str, Any]) -> dict[str, Any]:
             unrecognised[setting] = str(raw)[:80]
         else:
             fields[setting] = parsed
+    for name, value in settings.items():
+        for setting, wanted in _NEWER_LINK_SCOPES.items():
+            if _key(name) != wanted:
+                continue
+            # A null or empty value is unusable, not absent: it must not let the older setting pass alone.
+            if type(value) is int and value in _SHARING_SCOPE_BY_NUMBER:
+                fields[setting] = _SHARING_SCOPE_BY_NUMBER[value]
+            else:
+                unrecognised[setting] = str(value)[:80]
     for setting, count_name in (("allowed_domains", "allowed_domain_count"), ("blocked_domains", "blocked_domain_count")):
         present, raw = _lookup(settings, setting)
         count = _domain_count(raw) if present else None
@@ -323,6 +338,17 @@ def setting_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str 
     for alternatives in needed:
         if all(settings.get(setting) is None for setting in alternatives):
             return f"sharing_setting_not_read:{alternatives[-1]}"
+    if rule_id == "sharepoint.default_link_type_broad" and settings.get("default_sharing_link_type") == "direct":
+        return _newer_link_scope_gap(settings)
+    return None
+
+
+def _newer_link_scope_gap(settings: Mapping[str, Any]) -> str | None:
+    """Why a compliant older default link type is no pass: a newer scope disagrees with it or cannot be read."""
+    if any(settings.get(setting) not in (None, "not_set", "specific_people") for setting in _NEWER_LINK_SCOPES):
+        return "sharing_settings_disagree:default_sharing_link_type"
+    if any(setting in settings.get("unrecognised", {}) for setting in _NEWER_LINK_SCOPES):
+        return "sharing_setting_unusable:default_sharing_link_type"
     return None
 
 

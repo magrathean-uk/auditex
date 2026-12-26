@@ -32,6 +32,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   refused plan read does not make a run partial (#309).
 - A run from before the plans were read keeps its failed Conditional Access checks, with a note in the finding. Its
   emergency access check reads `not_assessed` when it is assessed again.
+- **SharePoint default sharing link.** Microsoft replaced the default link type and permission with settings for SharePoint
+  and for OneDrive. The opt-in SharePoint admin read now keeps them. Where the older setting is compliant and a newer one
+  disagrees or cannot be read, MS.SHAREPOINT.2.1v1 and 2.2v1 are `not_assessed` in place of met, and so is CIS 7.2.7 for
+  the link type. A newer setting never makes a pass by itself, and a failed older setting still fails (#305).
 - **Administrators and accounts.** Disabled Global Administrators do not count towards the minimum, and having none is a
   finding. An account whose state is unknown does not make up the minimum. Accounts without a creation date are judged
   on their last sign-in.

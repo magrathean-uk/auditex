@@ -142,6 +142,9 @@ row: a failed prerequisite is not a documented rule difference.
   certificate the org-wide app settings of Teams are not read, and ScubaGear answers MS.TEAMS.5.1v2 to 5.3v2 from the app
   permission policies. They no longer apply if the tenant has moved to app centric management, so Auditex answers not
   assessed.
+- `parity-replaced-settings Dn`: a setting that Microsoft replaced and the pinned ScubaGear rule still reads. D3803:
+  MS.SHAREPOINT.2.1v1 and 2.2v1 when a newer per-service default link setting disagrees with, or cannot be read beside,
+  the older one. ScubaGear reads the older one only and passes.
 - D19 (no top-level event before a child-unit violation) matches `no_events` only, never `Error`.
 
 An entry may name a `condition`: the tenant state the difference comes from, described under `conditions` in the file.
