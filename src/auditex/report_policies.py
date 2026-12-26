@@ -57,11 +57,6 @@ def _assessment_unusable(heading: Any) -> bool:
     return isinstance(heading, Mapping) and heading.get("unusable") is True
 
 
-def _load_policy_explanations(run_path: Path, manifest: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Read the optional assessment through the existing run-file guard and fail closed on damage."""
-    return _load_policy_section(run_path, manifest)[0]
-
-
 def _unexplained_policy(row: dict[str, Any], context: RedactionContext) -> dict[str, str]:
     """An assessed policy the report has no explanation for: its id, its verdict and the rule's fixed reason text."""
     from azure_tenant_audit.scuba_assessment import value_rule_verdict

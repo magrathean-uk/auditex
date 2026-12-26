@@ -6,12 +6,17 @@ import pytest
 
 from auditex.guided import build_guided_parser
 from auditex.operator_flow import (
-    documented_operator_commands,
+    _GUIDED_COMMAND,
     flow_choices,
     flow_plan,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def documented_operator_commands() -> tuple[str, ...]:
+    plans = (flow_plan(name) for name in flow_choices() if name != "auto")
+    return (" ".join(_GUIDED_COMMAND), *(" ".join(plan.documented_command) for plan in plans))
 
 
 def test_operator_flow_module_owns_the_one_guided_flow() -> None:

@@ -155,7 +155,6 @@ def _toolchain_runtime() -> ToolchainRuntime:
     return ToolchainRuntime(
         ToolchainRuntimeAdapters(
             which=shutil.which,
-            detect_package_manager=detect_package_manager,
         ),
         repo_root=REPO_ROOT,
         bootstrap_script=BOOTSTRAP_SCRIPT,

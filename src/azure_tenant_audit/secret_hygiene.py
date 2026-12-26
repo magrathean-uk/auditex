@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import errno
 import functools
-import json
 import os
 import re
 import secrets
@@ -126,23 +125,6 @@ _ALLOWED_TOKEN_CLAIMS = (
     "not_before_utc",
     "expires_at_utc",
 )
-
-
-def ensure_private_dir(path: str | Path, *, mode: int = 0o700) -> Path:
-    """Create a local secret directory and restrict it on POSIX platforms.
-
-    This intentionally degrades gracefully on filesystems or platforms where chmod is not
-    meaningful. The caller still gets a usable directory, but POSIX systems get 0700.
-    """
-
-    directory = Path(path).expanduser()
-    directory.mkdir(parents=True, exist_ok=True)
-    if os.name == "posix":
-        try:
-            os.chmod(directory, mode)
-        except OSError:
-            pass
-    return directory
 
 
 def _create_private_parents(directory: Path, *, mode: int = 0o700) -> None:
@@ -704,17 +686,6 @@ def secret_file_lock(path: str | Path, *, wait: float | None = None) -> Iterator
             release(descriptor)
     finally:
         os.close(descriptor)
-
-
-def secure_write_json(path: str | Path, payload: Any, *, mode: int = 0o600) -> Path:
-    return secure_write_text(path, json.dumps(payload, indent=2), mode=mode)
-
-
-def file_mode(path: str | Path) -> int | None:
-    try:
-        return stat.S_IMODE(Path(path).stat().st_mode)
-    except OSError:
-        return None
 
 
 def collect_sensitive_argv_values(

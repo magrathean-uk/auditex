@@ -1476,7 +1476,7 @@ def _private_list_for_rules(root: Path, kind: str) -> tuple[str, ...]:
     return values
 
 
-def _partner_domains_for_rules(root: Path, manifest: dict[str, Any]) -> tuple[str, ...]:
+def _partner_domains_for_rules(root: Path) -> tuple[str, ...]:
     return _private_list_for_rules(root, "partner_domains")
 
 
@@ -1540,7 +1540,7 @@ def _scuba_config(bundle: Bundle, manifest: dict[str, Any], catalogue: dict[str,
     else:
         outcomes["MS.SECURITYSUITE.2.1v1"] = snapshot.reason or "operator_input_required"
     try:
-        loaded["partner_domains"] = _partner_domains_for_rules(bundle.root, manifest)
+        loaded["partner_domains"] = _partner_domains_for_rules(bundle.root)
     except Unavailable as exc:
         outcomes["MS.SECURITYSUITE.2.3v1"] = exc.reason
     private = _operator_config_views(**loaded, sensitive_users_binding=snapshot.binding)

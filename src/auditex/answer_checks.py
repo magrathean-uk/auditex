@@ -58,10 +58,6 @@ LABELS = {"check": "Check", "severity": "Severity", "requirement": "Requirement"
 REF_ID = re.compile(r"v[1-9][0-9]*")
 
 
-class AnswerCheckError(ValueError):
-    """An answer that did not pass the checks was given to the renderer."""
-
-
 def _parse(answer: Any, keys: tuple[str, str]) -> tuple[Mapping[str, Any] | None, str | None]:
     from azure_tenant_audit.strict_json import reject_json_constant, strict_pairs
 
@@ -197,15 +193,6 @@ def _render(item: Mapping[str, Any], use: list[str], show: list[str]) -> str:
     return "\n".join(lines)
 
 
-def render_answer(answer: Any, item: Mapping[str, Any], digest: Mapping[str, Any] | None = None) -> str:
-    """The item as Auditex shows it with the model's answer; AnswerCheckError when the answer does not pass."""
-    result = check_answer(answer, item, digest)
-    if not result["pass"]:
-        raise AnswerCheckError("; ".join(f"{f['check']}: {f['detail']}" for f in result["failures"]))
-    parsed, _ = _parse(answer, ITEM_KEYS)
-    return _render(item, parsed["use"], parsed["show"])
-
-
 def fallback_text(item: Mapping[str, Any]) -> str:
     """The fixed text an item shows when the model's answer fails the checks: the check and verdict frames, then the
     severity and the reason only when the digest marks them as shipped catalogue text, so tenant data never changes
@@ -279,15 +266,6 @@ def _render_summary(digest: Mapping[str, Any], summary: list[str], highlight: li
 def fallback_summary(digest: Mapping[str, Any]) -> str:
     """The fixed run summary: every ``always`` run frame whose counts hold, in the frames file's order."""
     return _render_summary(digest, [], [])
-
-
-def render_summary(answer: Any, digest: Mapping[str, Any]) -> str:
-    """The run summary as Auditex shows it with the model's answer; AnswerCheckError when it does not pass."""
-    result = check_summary(answer, digest)
-    if not result["pass"]:
-        raise AnswerCheckError("; ".join(f"{f['check']}: {f['detail']}" for f in result["failures"]))
-    parsed, _ = _parse(answer, SUMMARY_KEYS)
-    return _render_summary(digest, parsed["summary"], parsed["highlight"])
 
 
 def answer_summary(answer: Any, digest: Mapping[str, Any]) -> dict[str, Any]:

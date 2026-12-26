@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from . import auth_context
 from .secret_hygiene import (
     CERTIFICATE_ARG_FLAGS,
     redact_argv,
@@ -59,10 +58,6 @@ def local_path_argument(value: str) -> str:
         flag, _, path = value.partition("=")
         return f"{flag}={local_path_label(path)}"
     return local_path_label(value)
-
-
-def inspect_access_token(token: str) -> dict[str, Any]:
-    return auth_context.inspect_token_claims(token)
 
 
 def build_auth_context_payload(

@@ -173,4 +173,3 @@ ADAPTERS = {section: _listing_adapter(*SECTION_KEYS[section]) for section in SEC
     "dlp_compliance_policies": _dlp_listing("dlp_compliance_policies"),
     "dlp_compliance_rules": _dlp_listing("dlp_compliance_rules"),
 }
-DEFENDER_ADAPTERS = ADAPTERS

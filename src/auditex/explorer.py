@@ -1134,7 +1134,6 @@ def _graded_verdict(
     counts: dict[str, int],
     findings: list[dict[str, Any]],
     paths: list[dict[str, Any]],
-    coverage: dict[str, Any],
     detection: dict[str, Any] | None,
     nv_areas: list[dict[str, str]],
     *,
@@ -1225,7 +1224,7 @@ def _verdict(
     ``coverage_gaps`` are the surfaces that counted towards the grade because their evidence could not be read.
     """
     verdict, action = _graded_verdict(
-        grade, counts, findings, paths, coverage, detection, nv_areas,
+        grade, counts, findings, paths, detection, nv_areas,
         route_state=route_state, route_count=route_count, coverage_gaps=coverage_gaps,
     )
     if not coverage["not_selected"]:

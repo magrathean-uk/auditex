@@ -49,7 +49,6 @@ EVIDENCE_STATES = (
     "outside_tenant_evidence",
 )
 EVIDENCE_FLAGS = ("missing", "truncated", "stale", "conflicting")
-PLATFORMS = ("m365", "google_workspace", "unknown")
 REQUIREMENT_STATUSES = ("automated", "partial", "manual", "ce_plus_assessor_test", "provider_responsibility")
 OUTSIDE_TENANT_STATUSES = frozenset({"manual", "ce_plus_assessor_test", "provider_responsibility"})
 TENANT_EVIDENCE_STATUSES = frozenset({"automated", "partial"})

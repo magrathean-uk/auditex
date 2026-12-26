@@ -1,13 +1,14 @@
+"""The shipped collector registry, definitions, permission hints, presets and profiles name the same collectors."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
 
-from .collectors import REGISTRY
-from .config import CollectorConfig, CollectorDefinition
-from .presets import load_collector_presets
-from .profiles import PROFILES, AuditProfile
-from .resources import load_json_resource
+from azure_tenant_audit.collectors import REGISTRY
+from azure_tenant_audit.config import CollectorConfig, CollectorDefinition
+from azure_tenant_audit.presets import load_collector_presets
+from azure_tenant_audit.profiles import PROFILES, AuditProfile
+from azure_tenant_audit.resources import load_json_resource
 
 
 @dataclass(frozen=True)

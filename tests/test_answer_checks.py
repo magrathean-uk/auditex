@@ -23,7 +23,6 @@ import jsonschema
 import pytest
 
 from auditex.answer_checks import (
-    AnswerCheckError,
     answer_form,
     answer_item,
     answer_summary,
@@ -31,8 +30,6 @@ from auditex.answer_checks import (
     check_summary,
     fallback_summary,
     fallback_text,
-    render_answer,
-    render_summary,
     showable,
     summary_form,
 )
@@ -43,7 +40,6 @@ from auditex.answer_digest import (
     frames,
     highlightable,
     item_bank,
-    item_values,
     parse_frames,
     ref_of,
     run_bank,
@@ -53,6 +49,25 @@ from azure_tenant_audit.value_rules.catalogue import catalogue
 CLAIMS = {"met": ("confirmed", True, []), "not_met": ("confirmed", False, []),
           "not_assessed": ("unknown", None, []), "not_applicable": ("inferred", True, ["policy_not_applicable"])}
 VERDICTS = tuple(CLAIMS)
+
+
+def item_values(item):
+    """Reference id to value text for one digest item."""
+    return {value["ref"]: value["text"] for value in item["values"]}
+
+
+def render_answer(answer, item, digest=None):
+    """The shown text of an answer that passes; a refused answer fails the test."""
+    result = answer_item(answer, item, digest)
+    assert result["fallback"] is False and result["failures"] == [], result["failures"]
+    return result["text"]
+
+
+def render_summary(answer, digest):
+    """The shown summary of an answer that passes; a refused answer fails the test."""
+    result = answer_summary(answer, digest)
+    assert result["fallback"] is False and result["failures"] == [], result["failures"]
+    return result["text"]
 
 
 def _reason(pid, verdict):
@@ -516,8 +531,9 @@ def test_wrong_roles_cannot_be_written():
 
 def test_render_refuses_a_failing_answer():
     item = _item("not_met")
-    with pytest.raises(AnswerCheckError, match="precondition"):
-        render_answer(_a(["is-met"]), item, DIGEST)
+    refused = answer_item(_a(["is-met"]), item, DIGEST)
+    assert refused["fallback"] is True and refused["text"] == fallback_text(item)
+    assert "precondition" in {f["check"] for f in refused["failures"]}
     assert answer_item(None, item)["fallback"] and answer_item(42, item)["text"] == fallback_text(item)
 
 
@@ -576,8 +592,8 @@ def test_summary_probes_fail_and_fall_back():
         assert check in {f["check"] for f in result["failures"]}, (name, result)
         assert answer_summary(answer, DIGEST) == {"text": fallback_summary(DIGEST), "fallback": True,
                                                   "failures": result["failures"]}, name
-    with pytest.raises(AnswerCheckError):
-        render_summary(SUMMARY_PROBES["highlight-met-item"][1], DIGEST)
+    refused = answer_summary(SUMMARY_PROBES["highlight-met-item"][1], DIGEST)
+    assert refused["fallback"] is True and refused["text"] == fallback_summary(DIGEST)
 
 
 def test_every_summary_the_schema_admits_passes():

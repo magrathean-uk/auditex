@@ -959,7 +959,6 @@ def _extract_conditional_access_reference(
     target_id: str,
     direction: str,
     relationship_type: str,
-    indices: dict[str, dict[str, dict[str, Any]]],
 ) -> dict[str, Any]:
     if resolved_target:
         # The first candidate that is a non-empty string: a name of any other shape cannot key the relationship.
@@ -1148,7 +1147,6 @@ def _build_conditional_access_graph(
                         target_id=user_id,
                         direction="include",
                         relationship_type="principal",
-                        indices=indices,
                     )
                 )
             else:
@@ -1177,7 +1175,6 @@ def _build_conditional_access_graph(
                         target_id=user_id,
                         direction="exclude",
                         relationship_type="principal",
-                        indices=indices,
                     )
                 )
             else:
@@ -1206,7 +1203,6 @@ def _build_conditional_access_graph(
                     target_id=group_id,
                     direction=direction,
                     relationship_type="membership",
-                    indices=indices,
                 )
                 if status == "resolved"
                 else {
@@ -1242,7 +1238,6 @@ def _build_conditional_access_graph(
                     target_id=app_id,
                     direction=direction,
                     relationship_type="application",
-                    indices=indices,
                 )
                 if status == "resolved"
                 else {
@@ -1269,7 +1264,6 @@ def _build_conditional_access_graph(
                     target_id=loc_id,
                     direction=direction,
                     relationship_type="location",
-                    indices=indices,
                 )
                 if status == "resolved"
                 else {
@@ -1295,7 +1289,6 @@ def _build_conditional_access_graph(
                     target_id=auth_strength_id,
                     direction="include",
                     relationship_type="auth_strength",
-                    indices=indices,
                 )
                 if status == "resolved"
                 else {

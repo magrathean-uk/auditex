@@ -8,7 +8,6 @@ tool reads an assessment as: ``{policy_id: {"verdict": ..., "reason_code": ...}}
 - :func:`assess_gws_sections` runs the Google Workspace value rules on the six rule-input sections, which is what the
   generator's tenant model holds; the projection from a raw sample reads a run bundle from disk and stays in the
   engine (:func:`gws_reference` is the on-disk path, used to prove the two agree).
-- :func:`assess_projection` is the Microsoft 365 value-rule step on a projection the caller already built.
 
 :func:`catalogue_cache` memoises the shipped precheck catalogue for the length of a sweep: the engine re-reads that
 JSON file for every policy, which is about three quarters of the in-memory cost. It is a scripts-side patch of
@@ -50,16 +49,6 @@ def catalogue_cache() -> Iterator[None]:
 def assess_export(document: dict[str, Any], *, policies: list[str] | None = None) -> Verdicts:
     """Microsoft 365: a ScubaGear provider export (or result) dict to a verdict per policy."""
     return assess_export_in_memory(document, policies=policies)
-
-
-def assess_projection(projection: Any, *, policies: list[str] | None = None) -> Verdicts:
-    """Microsoft 365: value rules on a projection (``Projection`` with ``rule_sections``) built elsewhere."""
-    from auditex.rule_assessment import _assess_policies, _selected_policies
-    from azure_tenant_audit.scuba_assessment import policy_catalogue
-    catalogue = policy_catalogue()
-    selected = _selected_policies(catalogue, policies)
-    records = _assess_policies(projection, selected, catalogue, "1970-01-01T00:00:00+00:00", baseline={})
-    return {record["policy_id"]: record_verdict(record) for record in records}
 
 
 def assess_gws_sections(sections: Mapping[str, Any], *, policies: list[str] | None = None) -> Verdicts:

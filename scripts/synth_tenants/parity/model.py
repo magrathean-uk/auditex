@@ -66,9 +66,6 @@ class Registry:
         """Add a section builder; lower ``order`` runs first and may put facts in ``ctx.shared`` for later ones."""
         self._entries.setdefault(provider, {})[section] = Entry(section, builder, order)
 
-    def unregister(self, provider: str, section: str) -> None:
-        self._entries.get(provider, {}).pop(section, None)
-
     def entries(self, provider: str) -> list[Entry]:
         return sorted(self._entries.get(provider, {}).values(), key=lambda e: (e.order, e.section))
 

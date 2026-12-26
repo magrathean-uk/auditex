@@ -36,7 +36,6 @@ class LiveRunPlan:
     selected_collectors: list[str]
     execution_plane: str
     permission_hints: dict[str, dict[str, Any]]
-    collector_config: CollectorConfig
     profile: AuditProfile
 
 
@@ -101,7 +100,6 @@ def build_live_run_plan(
         selected_collectors=selected,
         execution_plane=execution_plane,
         permission_hints=permission_hints,
-        collector_config=collector_config,
         profile=profile,
     )
 
@@ -542,7 +540,6 @@ def finalize_probe_run(
     cfg: Any,
     requested_surfaces: list[str],
     capability_matrix: list[dict[str, Any]],
-    toolchain_rows: list[dict[str, Any]],
     blockers: list[dict[str, Any]],
     findings: list[dict[str, Any]],
     normalized_snapshot: dict[str, dict[str, Any]],

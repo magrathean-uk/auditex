@@ -245,13 +245,7 @@ class Context:
         counts.add(len(ev) - 1)
         counts.add(len(self.approved_lines_prompt))
         self.W = Whitelist(texts, counts)
-        self.W_prompt = None                   # built lazily: prompt-only whitelist (tier 1) for reporting tier reliance
         self._texts = texts
         self.public_text = " \n ".join(t for t in texts[5:] if isinstance(t, str))
         self.prompt_text = json.dumps(self.data, ensure_ascii=False)
         self.prompt_idents = identifiers(" \n ".join(self.prompt_strings))
-
-    def prompt_whitelist(self):
-        if self.W_prompt is None:
-            self.W_prompt = Whitelist([self.prompt_text, self.reason_text, self.reason_code or "", self.cell or ""], set())
-        return self.W_prompt

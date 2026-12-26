@@ -148,7 +148,7 @@ assert [issue["code"] for issue in issues] == ["unknown_finding_collector"]
 # Token claims are read from a synthetic token only (no saved auth context exists since M09).
 payload = base64.urlsafe_b64encode(json.dumps({"tid": "fixture"}).encode()).decode().rstrip("=")
 token = ".".join(("e30", payload, "sig"))
-assert auth_runtime.inspect_access_token(token)["tenant_id"] == "fixture"
+assert auth_context.inspect_token_claims(token)["tenant_id"] == "fixture"
 client = GraphClient.__new__(GraphClient)
 client._token_claims = None
 client.ensure_token = lambda: token
@@ -240,7 +240,7 @@ def test_shipped_content_truth_matches_packaging_manifest() -> None:
 
 
 def test_catalog_validates_registry_config_profiles() -> None:
-    from azure_tenant_audit.catalog import load_catalog
+    from catalog_check import load_catalog
 
     catalog = load_catalog()
 

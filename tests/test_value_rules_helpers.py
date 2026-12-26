@@ -11,6 +11,7 @@ import json
 import pytest
 
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
+from azure_tenant_audit.scuba_precheck import gate_value
 from azure_tenant_audit.value_rules import assess, rule_failure
 from azure_tenant_audit.value_rules.catalogue import catalogue, shared_reason
 from azure_tenant_audit.value_rules.helpers import (
@@ -19,7 +20,6 @@ from azure_tenant_audit.value_rules.helpers import (
     _cover,
     _env_cell,
     _flag,
-    _gate_slider,
     _int,
     _licence_cell,
     _list_state,
@@ -166,13 +166,17 @@ def test_p2_gate(plans, cell):
         assert "licence not detected" in out["reason_text"]
 
 
+SLIDER_RULE = {"section": "SPO_tenant", "path": ["SharingCapability"], "value_type": "integer",
+               "allowed_values": [0, 1, 2, 3]}
+
+
 @pytest.mark.parametrize("value,expected", [
     ([{"SharingCapability": 2}], 2), ({"SharingCapability": 0}, 0), ([{"SharingCapability": 3.0}], 3),
     ([{"SharingCapability": True}], None), ([{"SharingCapability": 4}], None), ([{"SharingCapability": "2"}], None),
     ([{"SharingCapability": 1}, {"SharingCapability": 1}], None), ([], None), ([{}], None), (NOT_COLLECTED, None),
 ])
 def test_gate_slider_reads_like_the_shared_gate(value, expected):
-    assert _gate_slider({"SPO_tenant": value}) == expected
+    assert gate_value(SLIDER_RULE, {"SPO_tenant": value}) == expected
 
 
 @pytest.mark.parametrize("config,proceeds", [

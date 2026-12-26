@@ -103,10 +103,6 @@ def _resource_adapters() -> list[ResourceAdapter]:
     return adapters
 
 
-def _candidate_roots() -> list[Path]:
-    return [adapter.root for adapter in _resource_adapters()]
-
-
 def resolve_resource_path(path: str | Path) -> Path:
     target = Path(path).expanduser()
     if target.is_absolute():

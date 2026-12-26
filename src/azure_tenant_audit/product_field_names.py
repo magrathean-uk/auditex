@@ -2357,7 +2357,6 @@ leaftext
 leastprivilegefailed
 leastprivilegeok
 ledger
-ledgerunavailable
 leftassessment
 leftcheckids
 leftout

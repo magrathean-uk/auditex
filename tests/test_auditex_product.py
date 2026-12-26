@@ -12,6 +12,7 @@ import pytest
 from support import RunBundleBuilder, make_contract_valid, write_json
 
 from auditex import cli as auditex_cli
+from auditex.mcp_registry import iter_tool_specs
 from auditex.mcp_server import (
     analyze_report,
     api_inventory,
@@ -34,7 +35,6 @@ from auditex.mcp_server import (
     proof_table,
     rules_inventory,
     summarize_run,
-    tool_specs,
     verify_customer_pack,
 )
 from auditex.mcp_server import (
@@ -117,7 +117,7 @@ def test_offline_manifest_records_profile(tmp_path: Path) -> None:
 def test_mcp_tool_specs_present(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AUDITEX_ENABLE_RESPONSE", raising=False)
     monkeypatch.setenv("AUDITEX_MCP_ENABLE_ACTIVE_TOOLS", "1")
-    names = {item["name"] for item in tool_specs()}
+    names = {item["name"] for item in iter_tool_specs()}
     assert "auditex_run_certificate_audit" in names
     assert "auditex_run_delegated_audit" not in names
     assert "auditex_google_doctor" in names
@@ -149,7 +149,7 @@ def test_mcp_tool_specs_present(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_mcp_tool_specs_can_include_lab_response_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
-    names = {item["name"] for item in tool_specs()}
+    names = {item["name"] for item in iter_tool_specs()}
 
     assert "auditex_list_response_actions" in names
     assert "auditex_run_response_action" in names
@@ -216,7 +216,7 @@ def test_mcp_main_uses_the_sdk_tool_decorator(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(sys, "argv", ["auditex-mcp"])
     assert mcp_main() == 0
-    expected = [(item["name"], item["readOnlyHint"]) for item in tool_specs()]
+    expected = [(item["name"], item["readOnlyHint"]) for item in iter_tool_specs()]
     assert registered == expected
 
 

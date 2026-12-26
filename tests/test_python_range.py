@@ -23,7 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_the_tested_range_is_one_constant_pair():
     assert auth_runtime.PYTHON_MINIMUM == (3, 11)
     assert auth_runtime.PYTHON_NEWEST_TESTED == (3, 15)
-    assert auth_runtime.tested_python_range_text() == "3.11 to 3.15"
 
 
 @pytest.mark.parametrize("text,expected", [

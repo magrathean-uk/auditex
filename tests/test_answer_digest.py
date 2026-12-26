@@ -16,7 +16,6 @@ from auditex.answer_checks import (
     check_answer,
     fallback_summary,
     fallback_text,
-    render_answer,
 )
 from auditex.answer_digest import (
     DATA_NOTICE,
@@ -29,7 +28,6 @@ from auditex.answer_digest import (
     digest_text,
     highlightable,
     item_bank,
-    item_values,
     quoted,
     ref_of,
     run_bank,
@@ -37,6 +35,18 @@ from auditex.answer_digest import (
 
 CLAIMS = {"met": ("confirmed", True, []), "not_met": ("confirmed", False, []),
           "not_assessed": ("unknown", None, []), "not_applicable": ("inferred", True, ["policy_not_applicable"])}
+
+
+def item_values(item):
+    """Reference id to value text for one digest item."""
+    return {value["ref"]: value["text"] for value in item["values"]}
+
+
+def render_answer(answer, item, digest=None):
+    """The shown text of an answer that passes; a refused answer fails the test."""
+    result = answer_item(answer, item, digest)
+    assert result["fallback"] is False and result["failures"] == [], result["failures"]
+    return result["text"]
 
 
 def row(pid, verdict, severity="Shall", reason=None, *, field=None, value=None, cls="value_rule"):

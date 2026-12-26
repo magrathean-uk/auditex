@@ -58,7 +58,7 @@ from .command_builders import (
 from .command_runner import run_cli_command
 from .features import response_disabled_message, response_enabled
 from .mcp_paths import McpPathError, mcp_root
-from .mcp_registry import build_mcp_server, iter_tool_specs, register_mcp_tools
+from .mcp_registry import build_mcp_server, register_mcp_tools
 from .mcp_text import (
     RESULT_BUDGET_BYTES,
     SERVER_INSTRUCTIONS,
@@ -248,10 +248,6 @@ def list_response_actions() -> dict[str, Any]:
         },
         citations,
     )
-
-
-def tool_specs() -> list[dict[str, Any]]:
-    return list(iter_tool_specs())
 
 
 def setup_guide(

@@ -284,10 +284,6 @@ def cells_for(policy_id: str) -> tuple[str, ...]:
     return tuple(row["cells"]) if row else ()
 
 
-def kind_cells(kind: str) -> tuple[str, ...]:
-    return tuple(catalogue()["kinds"][kind]["cells"])
-
-
 def is_evidence_free(kind: str) -> bool:
     return catalogue()["kinds"][kind].get("evidence_free", False) is True
 

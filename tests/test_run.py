@@ -35,14 +35,12 @@ def test_run_module_plans_collectors_and_plane_without_graph(tmp_path: Path) -> 
     config = CollectorConfig(
         collectors={
             "identity": CollectorDefinition(
-                collector_id="identity",
                 description="Identity",
                 enabled=True,
                 required_permissions=["Directory.Read.All"],
                 query_plan=[],
             ),
             "security": CollectorDefinition(
-                collector_id="security",
                 description="Security",
                 enabled=True,
                 required_permissions=["SecurityEvents.Read.All"],

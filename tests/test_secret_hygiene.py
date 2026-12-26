@@ -12,12 +12,10 @@ from azure_tenant_audit.auth_runtime import SENSITIVE_CLI_ARGS, scrub_command_li
 from azure_tenant_audit.secret_hygiene import (
     SENSITIVE_ARG_FLAGS,
     collect_sensitive_argv_values,
-    file_mode,
     redact_argv,
     redact_command_string,
     redact_text,
     sanitize_token_claims,
-    secure_write_json,
     secure_write_text,
     token_freshness,
 )
@@ -124,11 +122,11 @@ def test_both_redactors_mask_an_authorization_header_whole(header: str, expected
     assert redact_shareable(header, profile=PROFILE_SHAREABLE) == expected
 
 
-def test_secure_write_json_sets_posix_private_file_mode(tmp_path) -> None:
-    target = secure_write_json(tmp_path / ".secrets" / "ctx.json", {"a": 1})
-    mode = file_mode(target)
+def test_secure_write_text_sets_posix_private_file_mode(tmp_path) -> None:
+    target = secure_write_text(tmp_path / ".secrets" / "ctx.json", '{"a": 1}')
+    mode = stat.S_IMODE(target.stat().st_mode)
     # Windows and some mounted filesystems can ignore chmod; POSIX CI should be strict.
-    if mode is not None:
+    if os.name == "posix":
         assert mode & 0o077 == 0
 
 

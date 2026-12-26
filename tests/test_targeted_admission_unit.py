@@ -34,7 +34,7 @@ def _env(extra=None, rows=None):
 
 def _code(response, **kwargs):
     result = adm.admit_response(response, **kwargs)
-    assert result in adm.CODES and result in (ADMITTED, FAILED, REFUSED)
+    assert result in (ADMITTED, FAILED, REFUSED)
     return result
 
 
@@ -115,13 +115,11 @@ REFUSE = [
 @pytest.mark.parametrize(("key", "value"), ACCEPT, ids=[f"{k}-{i}" for i, (k, _v) in enumerate(ACCEPT)])
 def test_supported_envelope_key_types_are_admitted(key, value):
     assert _code(_env({key: value})) is ADMITTED
-    assert adm.is_admitted(_env({key: value})) is True
 
 
 @pytest.mark.parametrize(("key", "value"), REFUSE, ids=[f"{k}-{i}" for i, (k, _v) in enumerate(REFUSE)])
 def test_unsupported_envelope_key_or_type_is_refused(key, value):
     assert _code(_env({key: value})) is REFUSED
-    assert adm.is_admitted(_env({key: value})) is False
 
 
 def test_success_keys_cover_the_boundary_vocabulary_plus_the_scan_flag():
@@ -170,7 +168,6 @@ def test_explicit_failure_envelopes_stay_failed_whatever_else_they_carry(marker,
     assert _code(_env({marker: value})) is FAILED
     assert _code(_env({marker: value, "chunk_files": [CHUNK], "sample_truncated": True, "unknown": 1},
                       rows=[{**ROW, "incomplete": True}])) is FAILED
-    assert adm.is_admitted(_env({marker: value})) is False
 
 
 # ---------------------------------------------------------------------------------------------------------------

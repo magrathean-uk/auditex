@@ -13,7 +13,6 @@ import pytest
 from auditex.rule_assessment import canonical
 from auditex.scuba_adapters_defender import (
     ADAPTERS,
-    DEFENDER_ADAPTERS,
     IPPS_SECTION_KEYS,
     SECTION_KEYS,
 )
@@ -182,7 +181,6 @@ def bundle(tmp_path, cases):
 def test_registration_and_exact_collector_field_contract(cases):
     module = importlib.import_module("auditex.scuba_adapters_defender")
     assert "defender_license" in module.ADAPTERS
-    assert DEFENDER_ADAPTERS is ADAPTERS
     assert SECTION_KEYS == CONTRACT
     assert IPPS_SECTION_KEYS == IPPS_CONTRACT
     assert set(ADAPTERS) == set(CONTRACT) | set(IPPS_CONTRACT) | {"defender_license", "defender_dlp_license"}

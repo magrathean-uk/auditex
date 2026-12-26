@@ -11,8 +11,6 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
 
-from azure_tenant_audit.scuba_precheck import gate_value
-
 from .record import (
     _A,
     BAD_SECTION_LIST,
@@ -24,7 +22,7 @@ from .record import (
 )
 
 __all__ = ["_marker", "_int", "_lst", "_list_state", "_flag", "_label", "_scan_bad_wins", "_scan_good_wins",
-           "_shape", "_licence_cell", "_p2_gate", "_role_groups", "_gate_slider", "_env_cell", "_accepted", "PRESET_RE", "BUILTIN",
+           "_shape", "_licence_cell", "_p2_gate", "_role_groups", "_env_cell", "_accepted", "PRESET_RE", "BUILTIN",
            "_empty3", "_cover", "_state", "_preset_pair", "_cite"]
 
 
@@ -233,16 +231,6 @@ def _role_groups(sections: dict[str, Any]) -> RoleGroups | None:
     if not isinstance(roles, list) or any(type(role) is not str for role in roles):
         return None
     return RoleGroups(GLOBAL_ADMINISTRATOR in roles, any(role != GLOBAL_ADMINISTRATOR for role in roles))
-
-
-SLIDER_RULE = {"section": "SPO_tenant", "path": ["SharingCapability"], "value_type": "integer",
-               "allowed_values": [0, 1, 2, 3]}
-
-
-def _gate_slider(sections: dict[str, Any]) -> int | None:
-    """The SharePoint sharing slider exactly as the shared precheck reads it (``scuba_precheck.gate_value``): one
-    source for the gate decision. A singleton list or an object of SPO_tenant; SharingCapability an integer 0 to 3."""
-    return gate_value(SLIDER_RULE, sections)
 
 
 ENVIRONMENT_TEXT = ("Data unusable: scuba_config does not state the M365 environment as commercial, gcc, gcchigh or dod; "

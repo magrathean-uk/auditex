@@ -39,7 +39,6 @@ import math
 ADMITTED = "admitted"
 FAILED = "failed"
 REFUSED = "refused"
-CODES = frozenset({ADMITTED, FAILED, REFUSED})
 
 TARGET_KEY = "TargetedUsersToProtect"
 # Container levels counted from the envelope (1): the ``value`` list is 2, a row 3. Matches the projection's bound.
@@ -53,7 +52,6 @@ _COLLECTED = "collected"
 _ROW_TRUTHY = ("error", "error_class", "resolver_error", "collection_truncated", "bounded_sample", "@odata.nextLink",
                "truncation_reason", "incomplete", "partial")
 _ROW_STATE = ("read_state", "collection_status")
-_CHUNK_KEYS = ("chunk_files", "chunk_count")
 # Diagnostic text slots adapters and older samples write beside a success. Plain text carries no health meaning to the
 # projection and the boundary never copies it, so text or null is admitted; any container (which could hide a marker)
 # is refused. Other diagnostic carriers (details, exception, traceback, warnings) are not admitted on a success.
@@ -271,11 +269,6 @@ def admit_response(response: object, *, target_key: str | None = TARGET_KEY, obs
         return _admit(response, target_key, observed)
     except Exception:  # noqa: BLE001 - unexpected input refuses; no text, value or reference leaves this module
         return REFUSED
-
-
-def is_admitted(response: object, *, target_key: str | None = TARGET_KEY, observed: bool = False) -> bool:
-    """Whether ``admit_response`` admits ``response`` as a supported inline success."""
-    return admit_response(response, target_key=target_key, observed=observed) is ADMITTED
 
 
 def subtree_healthy(value: object) -> bool:
