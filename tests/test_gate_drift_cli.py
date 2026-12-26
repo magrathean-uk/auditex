@@ -45,6 +45,17 @@ def _complete_except(**overrides: str) -> dict[str, str]:
     return {name: "complete_exact_scope" for name in SAMPLE_COLLECTORS} | overrides
 
 
+def test_gate_drift_help_covers_existing_findings_and_the_threshold(capsys: pytest.CaptureFixture[str]) -> None:
+    from auditex.cli import main
+
+    with pytest.raises(SystemExit) as info:
+        main(["gate-drift", "--help"])
+    assert info.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.lower().split())
+    for phrase in ("at or above", "new open", "severity rises", "no longer accepted", "expired waiver", "newly assessed"):
+        assert phrase in help_text
+
+
 def test_gate_drift_passes_when_no_new_findings(baseline_and_current: tuple[Path, Path]) -> None:
     baseline, current = baseline_and_current
     findings = [finding("f1", "high")]
