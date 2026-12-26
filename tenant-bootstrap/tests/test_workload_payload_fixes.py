@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import sys
@@ -156,6 +157,26 @@ def test_mdm_artifact_includes_managed_targets_and_windows365_plan():
     assert artifact["summary"]["managedTargets"]["phase2"] >= 10
     assert artifact["windows365"]["enabled"] is True
     assert artifact["windows365"]["pilotUserAlias"] == "daily.user"
+
+
+def test_windows365_entry_points_have_one_implementation():
+    script = ROOT / "scripts" / "seed-workload-az.py"
+    workload = load_module(script)
+    names = {
+        "build_windows365_plan", "_sku_availability_rows", "_select_windows365_sku",
+        "_build_windows365_policy_payload", "_build_windows365_assignment_payload", "_ensure_security_group",
+        "_resolve_windows365_pilot_user", "_select_windows365_gallery_image", "_ensure_windows365_provisioning_policy",
+        "_ensure_windows365_policy_assignment", "_find_windows365_cloud_pc", "_poll_windows365_cloud_pc",
+        "emit_windows365_diagnostic", "emit_windows365_blocker_artifact", "emit_windows365_provisioning_artifact",
+        "assign_direct_cloud_pc_license", "seed_windows365",
+    }
+    for name in names:
+        assert getattr(workload, name) is getattr(workload.windows365_workload, name)
+
+    # Loading alone cannot expose a stale copy hidden by a later assignment.
+    tree = ast.parse(script.read_text(encoding="utf-8"))
+    local = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    assert not names.intersection(local)
 
 
 def test_windows365_policy_payload_targets_azure_ad_join_region():
