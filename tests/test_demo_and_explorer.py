@@ -337,6 +337,22 @@ def test_html_report_registers_never_widen_the_page_or_the_printed_sheet() -> No
     assert "display: table" in printed_rules[".register, .register.register-facts"]
 
 
+def test_printed_registers_keep_labels_inside_nested_facts() -> None:
+    css = (ASSETS / "report_assets" / "report.css").read_text(encoding="utf-8")
+    rules = dict(_css_rules(css.partition("@media print {")[2]))
+    # The print layout hides the header, so the cells must still name their columns at every nesting depth.
+    nested = ".register .register:not(.register-facts)"
+    assert "display: none" in rules[f"{nested} > thead"]
+    assert "attr(data-label)" in rules[f"{nested} > tbody > tr > td::before"]
+    assert ".register .register-facts td::before" not in rules
+
+
+def test_printed_facts_can_break_between_nested_records() -> None:
+    css = (ASSETS / "report_assets" / "report.css").read_text(encoding="utf-8")
+    rules = dict(_css_rules(css.partition("@media print {")[2]))
+    assert "break-inside: auto" in rules[".register-facts > tbody > tr"]
+
+
 # #228: the transcript fits the terminal and reports the states the run actually returned.
 
 class _Tty(io.StringIO):

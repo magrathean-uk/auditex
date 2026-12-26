@@ -91,6 +91,8 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
   body { max-width: none; padding: 0; }
   main > section > h2 { break-after: avoid; }
   .register tr, .figure, .first-reader li { break-inside: avoid; }
+  /* A fact can contain a whole register. Let it span sheets while keeping individual records together. */
+  .register-facts > tbody > tr { break-inside: auto; }
   thead { display: table-header-group; }
   /* Paper cannot scroll: every register is a table again and wraps anywhere to fit the sheet. */
   .register, .register.register-facts { display: table; overflow-x: visible; }
@@ -102,7 +104,10 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .register .register:not(.register-facts) > tbody > tr,
   .register .register:not(.register-facts) > tbody > tr > td { display: block; width: auto; }
   .register .register:not(.register-facts) > thead { display: none; }
-  .register .register td::before { content: attr(data-label) ": "; font-weight: var(--fw-semibold); }
-  .register .register-facts td::before { content: none; }
+  /* Label only the cells of a register whose header is hidden, even inside another facts table. */
+  .register .register:not(.register-facts) > tbody > tr > td::before {
+    content: attr(data-label) ": ";
+    font-weight: var(--fw-semibold);
+  }
   .facts a { min-height: 0; }
 }
