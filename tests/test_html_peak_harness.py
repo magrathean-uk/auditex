@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -111,8 +112,12 @@ def test_require_masked_passes_on_shareable_report() -> None:
     assert json.loads(done.stdout)["unmasked_name_hits"] == 0
 
 
-def test_committed_baseline_carries_names() -> None:
+def test_committed_baseline_matches_generated_workload(tmp_path: Path) -> None:
     baseline = json.loads((ROOT / "benchmarks" / "html-peak-baseline.json").read_text(encoding="utf-8"))
     assert baseline["records"] == 90000
     assert baseline["profile"] == "shareable"
-    assert baseline["person_names"] > 0
+    # Build the input only. The memory measurement runs separately in the benchmark.
+    build_workload = runpy.run_path(str(HARNESS))["build_workload"]
+    digest, people, _ = build_workload(tmp_path, baseline["records"])
+    assert baseline["person_names"] == people > 0
+    assert baseline["workload_sha256"] == digest
