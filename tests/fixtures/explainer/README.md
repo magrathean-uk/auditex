@@ -18,7 +18,7 @@ controls, and checks that the generated test set uses only the allowlisted kinds
 
 | Path | What it is |
 | --- | --- |
-| `corpus-manifest.json` | Counts and sha256 of the generated pool, test set, base pairs and mutation stream; input pins; the four known mutation misses. Regenerate with `tests/explainer_checks/build_manifest.py --write` (a reviewed change, not a test repair). |
+| `corpus-manifest.json` | Counts, input pins, stream hashes and the IDs of known misses. Regenerate with `tests/explainer_checks/build_manifest.py --write` (a reviewed change, not a test repair). |
 | `baselines/` | The eight pinned CISA ScubaGear baseline files and licence (gzip, original bytes after decompression), a frozen independent extraction of them and its manifest. |
 | `checks/` | Ordinary-word list and notice, independent baseline expectations, the synthetic training-identifier tokens for check d, upstream pins. |
 | `collection/` | The reconciliation record of the 919 inherited collection-wording entries and notes. |
@@ -30,12 +30,10 @@ controls, and checks that the generated test set uses only the allowlisted kinds
 
 ## Generated test material
 
-* Pool: the allowed vector fixtures, deduplicated by vector id: 16,986 vectors (12,146 constructed, 4,313 pack-train,
-  527 pack-validation) covering all 102 policies and 1,084 cells.
-* Test set (`pool.build_testset`, seed in the manifest): core (one vector per policy and cell, preferring validation,
-  then train, then constructed rows), depth (300 more by verdict and area) and the nested stage lists (pilot 96, stage B
-  300, all). The plan's 1,335 was core 1,035 plus 300 depth, where 49 cells had only excluded rows; the allowed pool
-  reaches every cell, so the full set is 1,084 plus 300 = 1,384 and the stage lists keep 96 and 300.
+* The pool contains one entry per vector ID. The [manifest](corpus-manifest.json) records the counts by origin,
+  policy and cell under `pool` and `testset.counts`.
+* `pool.build_testset` selects one core vector per policy and cell, preferring validation, then training, then
+  constructed rows. It adds depth by verdict and area. The pilot and stage B lists are nested subsets of the full set.
 * Base pairs: for each selected vector the engine's rule record, the runtime `build_view` and `explain`; mutants are the
   operators of `tests/explainer_checks/mutants.py` applied to the stage-B pairs plus the two shared-reason pairs.
 

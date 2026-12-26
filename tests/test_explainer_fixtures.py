@@ -20,6 +20,12 @@ def stored_files():
     return sorted(p for p in FIX.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
 
 
+def test_manifest_input_pins_match_the_current_sources():
+    from explainer_checks.build_manifest import input_pins
+
+    assert corpus.load_manifest()["inputs_sha256"] == input_pins()
+
+
 def test_every_stored_fixture_obeys_the_rule():
     files = stored_files()
     assert files

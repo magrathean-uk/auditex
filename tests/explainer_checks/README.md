@@ -18,7 +18,10 @@ Default pytest excludes `explainer_acceptance` via pytest.ini. The default mutat
 harmful type and six per benign type in generated order (all 160 types). The generated base pairs replay by default,
 twice in fresh interpreters within one tmp_path; persistent output files are never test expectations.
 
-`make acceptance` runs these jobs after the v3.9.1 value-rule replay (it needs `AUDITEX_TEST_VALUE_RULE_VECTORS_V391`; see the runbook). To run only the explainer jobs, use the recipe below, serially from the repository root (no network), each under a 300 s cap:
+`make acceptance` builds the Microsoft 365 replay kit from this checkout and runs the rule checks before the explainer
+jobs. The [runbook](../../docs/development/runbook.md#acceptance-replays) explains how to select a saved kit or the
+archived v3.9.1 vectors. To run just the explainer jobs, run these commands in sequence from the repository root.
+Each runs offline with a 300-second limit.
 
 ```sh
 for chunk in 00 01 02 03; do
@@ -28,10 +31,12 @@ PYTHONPATH="$PWD/src" perl -e 'alarm 300; exec @ARGV' .venv/bin/python -B -I -m 
 PYTHONPATH="$PWD/src" perl -e 'alarm 300; exec @ARGV' .venv/bin/python -B -I -m pytest tests/test_explainer_integration.py -m explainer_acceptance -k byte_identical -p no:cacheprovider -q -s -o addopts=
 ```
 
-The four mutation chunks partition rows by index modulo four. A harmful mutant counts as detected only when an expected check
-fails; any benign failure or skip is a false positive. The manifest pins 19,354 harmful and 2,522 benign rows and lists the four
-known misses (19,350 detected, 99.979%); the acceptance run requires zero false positives and no miss outside that list. The twins
-job runs five twins per base pair with the real builder (a twin that cites a section outside the policy's read set must be rejected).
+The four chunks split the generated rows by index modulo four. A harmful change counts as detected only when
+an expected check fails. The job fails if a benign row fails or skips a check, or if a missed change is absent
+from `mutations.known_misses` in the [manifest](../fixtures/explainer/corpus-manifest.json). The manifest records
+the row counts. Each chunk prints its totals and the IDs it missed.
+
+The twins job runs five variants per base pair. The builder must reject a citation to a section outside the policy's read set.
 The byte-identical job replays every base pair through the runtime in two fresh processes. Expected red-team and product
 migration/redaction gaps keep their strict xfails.
 
