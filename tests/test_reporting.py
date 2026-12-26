@@ -748,6 +748,21 @@ def test_html_no_findings_state_is_a_named_empty_register_and_a_zero_count() -> 
             '<span class="figure-unit">recorded</span></dd>') in page
 
 
+def test_html_report_notices_stay_inside_the_main_landmark() -> None:
+    from auditex.report_render import (
+        _with_temporary_key_notice,
+        _with_unmatched_names_note,
+    )
+    from azure_tenant_audit.output_redaction import RedactionContext
+
+    context = RedactionContext(directory_partial=True, temporary_key=True)
+    page = _with_unmatched_names_note(_render_html({}), "html", context)
+    page = _with_temporary_key_notice(page, "html", context)
+    main = page.partition("<main>")[2].partition("</main>")[0]
+    for name in ("name-masking-note", "pseudonym-key-note"):
+        assert main.count(f'class="{name}"') == page.count(f'class="{name}"') == 1
+
+
 def test_html_reader_registers_come_before_the_reference_sections() -> None:
     sections = {**_REGISTER_SECTIONS, "proof_table": [], "next_actions": [], "executive_summary": {"headline": "x"},
                 "manifest": {"run_id": "run-1"}}

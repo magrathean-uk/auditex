@@ -474,6 +474,14 @@ def _final_pass(content: str, format_name: str, context: RedactionContext, profi
                           context)
 
 
+def _append_html_notice(content: str, paragraph: str) -> str:
+    """Keep report notices inside the main landmark, with a fallback for fragments."""
+    cut = content.rfind("</main>")
+    if cut == -1:
+        cut = content.rfind("</body>")
+    return content[:cut] + paragraph + content[cut:] if cut != -1 else content + paragraph
+
+
 def _with_unmatched_names_note(content: str, format_name: str, context: RedactionContext) -> str:
     """Shareable HTML and Markdown reports state, in one fixed line, how many directory people have a name spelling
     that cannot be masked safely in free text (``output_redaction.unmatched_names_note``); other formats are unchanged."""
@@ -483,8 +491,7 @@ def _with_unmatched_names_note(content: str, format_name: str, context: Redactio
     if format_name == "md":
         return content.rstrip("\n") + "\n\n" + note + "\n"
     paragraph = f'<p class="name-masking-note">{html.escape(note)}</p>\n'
-    cut = content.rfind("</body>")
-    return content[:cut] + paragraph + content[cut:] if cut != -1 else content + paragraph
+    return _append_html_notice(content, paragraph)
 
 
 def _with_temporary_key_notice(content: str, format_name: str, context: RedactionContext) -> str:
@@ -500,8 +507,7 @@ def _with_temporary_key_notice(content: str, format_name: str, context: Redactio
         return content.rstrip("\n") + "\n\n" + note + "\n"
     if format_name == "html":
         paragraph = f'<p class="pseudonym-key-note">{html.escape(note)}</p>\n'
-        cut = content.rfind("</body>")
-        return content[:cut] + paragraph + content[cut:] if cut != -1 else content + paragraph
+        return _append_html_notice(content, paragraph)
     if format_name == "csv":
         buffer = StringIO()
         csv.writer(buffer).writerow(["pseudonym_notice", csv_safe_cell(note), *([""] * (len(_CSV_COLUMNS) - 2))])

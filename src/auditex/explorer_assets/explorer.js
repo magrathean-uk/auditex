@@ -582,8 +582,8 @@
   // findingsHook(f) opens or closes a finding; findingsLayout() moves the open one when the screen becomes narrow or wide.
   var CARDS = {}, findingsHook = null, findingsLayout = null, pendingFind = null, SEARCH_PAUSE_MS = 120;
   // What an opened finding says: beside the list on a wide screen, under its row on a narrow one and on paper.
-  function findingBody(f) {
-    var para = function (title, text, strong) { return text ? h('section', null, h('h4', { 'class': 'ax-h4', text: title }), h('p', { 'class': strong ? 'ax-strong' : null, text: text })) : null; };
+  function findingBody(f, headingTag) {
+    var para = function (title, text, strong) { return text ? h('section', null, h(headingTag, { 'class': 'ax-h4', text: title }), h('p', { 'class': strong ? 'ax-strong' : null, text: text })) : null; };
     var objs = f.affected_objects || [];
     var objList = h('ul', { 'class': 'ax-objs' });
     objs.slice(0, 60).forEach(function (o) { objList.appendChild(h('li', { text: o })); });
@@ -596,7 +596,7 @@
       h('div', { 'class': 'ax-col ax-said' },
         acceptedNote ? para('Accepted risk', acceptedNote) : null,
         para('What was found', f.description), para('How to fix it', f.remediation, true), para('Impact', f.impact),
-        h('section', null, h('h4', { 'class': 'ax-h4', text: objs.length === 1 ? 'Affected object' : 'Affected objects (' + objs.length + ')' }), objs.length ? objList : h('p', { 'class': 'ax-muted', text: 'No object recorded; the finding applies to the tenant setting.' }))),
+        h('section', null, h(headingTag, { 'class': 'ax-h4', text: objs.length === 1 ? 'Affected object' : 'Affected objects (' + objs.length + ')' }), objs.length ? objList : h('p', { 'class': 'ax-muted', text: 'No object recorded; the finding applies to the tenant setting.' }))),
       h('div', { 'class': 'ax-col ax-said' },
         refs.length ? refs.slice(0, 3).map(function (ref) { return evidenceBlock(ref.artifact_path, ref.record_key, ref.collector || f.collector); }) : h('div', { 'class': 'ax-notice' }, pill('missing'), h('span', { text: 'No evidence record is linked to this finding.' })),
         refs.length > 3 ? h('p', { 'class': 'ax-muted', text: (refs.length - 3) + ' more evidence references in findings.json.' }) : null,
@@ -620,7 +620,7 @@
       h('span', { 'class': 'c-proof' }, proofMark(f)));
     btn.addEventListener('click', function () { if (findingsHook) findingsHook(f); });
     var card = h('article', { 'class': 'ax-card' + (open ? ' open' : ''), 'aria-labelledby': titleId, 'data-fid': f.id }, h('h3', null, btn));
-    if (under) card.appendChild(h('div', { id: panelId, role: 'region', 'aria-labelledby': titleId, 'class': 'ax-card-panel' }, findingBody(f)));
+    if (under) card.appendChild(h('div', { id: panelId, role: 'region', 'aria-labelledby': titleId, 'class': 'ax-card-panel' }, findingBody(f, 'h4')));
     CARDS[f.id] = card;
     return card;
   }
@@ -717,7 +717,7 @@
     var iconBtn = function (label, name, cls, run) { return h('button', { type: 'button', 'class': 'ax-tool' + (cls || ''), 'aria-label': label, title: label, onclick: run }, icon(name, 18)); };
     var prevBtn = iconBtn('Previous finding', 'chevron-down', ' up', function () { step(-1); }), nextBtn = iconBtn('Next finding', 'chevron-down', '', function () { step(1); });
     var paneSev = h('div', { 'class': 'ax-row', style: 'gap:var(--s3);flex:1;min-width:0' }), paneBody = h('div', { 'class': 'ax-pane-body' });
-    var pane = h('aside', { id: 'ax-detail', 'class': 'ax-detail', 'aria-label': 'Finding details', 'data-noprint': '' },
+    var pane = h('section', { id: 'ax-detail', 'class': 'ax-detail', 'aria-label': 'Finding details', 'data-noprint': '' },
       h('div', { 'class': 'ax-pane-head' }, paneSev, prevBtn, nextBtn, iconBtn('Close details', 'x', '', function () { close(); })), paneBody);
     var frame = h('div', { 'class': 'ax-md' }, h('div', { 'class': 'ax-col', style: 'min-width:0' }, headRow, list, tail), pane);
     pane.hidden = true;
@@ -738,7 +738,7 @@
       clear(paneSev); clear(paneBody);
       if (!f) return;
       add(paneSev, [sevBadge(f.severity), h('span', { 'class': 'ax-muted', text: f.area_label }), f.status === 'accepted' ? pill('accepted') : null, f.proof === 'supported' ? null : pill(f.proof || 'missing')]);
-      add(paneBody, [h('h2', { 'class': 'ax-pane-title', text: f.title }), f.id ? h('p', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:var(--fs-caption);user-select:all', text: f.id }) : null, findingBody(f)]);
+      add(paneBody, [h('h2', { 'class': 'ax-pane-title', text: f.title }), f.id ? h('p', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:var(--fs-caption);user-select:all', text: f.id }) : null, findingBody(f, 'h3')]);
       paneBody.scrollTop = 0; pane.scrollTop = 0;
       var at = drawn.items.indexOf(f);
       prevBtn.disabled = at === 0;
