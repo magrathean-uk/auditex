@@ -22567,8 +22567,8 @@
       "recommendations": [
         "collect_missing_evidence_section"
       ],
-      "text": "Collect the evidence section(s) missing from the export ({sections}).",
-      "rerun_text": "Run the assessment again once the {sections} evidence is complete.",
+      "text": "Collect the missing evidence ({sections}). If app_policies is missing, check the Get-CsTeamsAppPermissionPolicy result. A certificate sign-in can read these policies.",
+      "rerun_text": "Check the Teams admin center if tenant_app_settings evidence is missing. Open Teams apps > Manage apps > Actions > Org-wide app settings or rerun ScubaGear with a user sign-in.",
       "placeholders": {
         "sections": "record.cited_sections"
       },
@@ -22831,8 +22831,8 @@
       "recommendations": [
         "collect_missing_evidence_section"
       ],
-      "text": "Collect the evidence section(s) missing from the export ({sections}).",
-      "rerun_text": "Run the assessment again once the {sections} evidence is complete.",
+      "text": "Collect the missing evidence ({sections}). If app_policies is missing, check the Get-CsTeamsAppPermissionPolicy result. A certificate sign-in can read these policies.",
+      "rerun_text": "Check the Teams admin center if tenant_app_settings evidence is missing. Open Teams apps > Manage apps > Actions > Org-wide app settings or rerun ScubaGear with a user sign-in.",
       "placeholders": {
         "sections": "record.cited_sections"
       },
@@ -23095,8 +23095,8 @@
       "recommendations": [
         "collect_missing_evidence_section"
       ],
-      "text": "Collect the evidence section(s) missing from the export ({sections}).",
-      "rerun_text": "Run the assessment again once the {sections} evidence is complete.",
+      "text": "Collect the missing evidence ({sections}). If app_policies is missing, check the Get-CsTeamsAppPermissionPolicy result. A certificate sign-in can read these policies.",
+      "rerun_text": "Check the Teams admin center if tenant_app_settings evidence is missing. Open Teams apps > Manage apps > Actions > Org-wide app settings or rerun ScubaGear with a user sign-in.",
       "placeholders": {
         "sections": "record.cited_sections"
       },

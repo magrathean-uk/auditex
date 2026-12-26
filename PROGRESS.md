@@ -13,6 +13,7 @@ Nothing after `2026.12.1` is released.
 - [x] The report and `auditex assess` give the same answer on mail records (#290)
 - [x] The domain of a DNS read is masked in everything that is shared (#291)
 - [x] People that the shared output still named are masked (#295)
+- [x] MS.TEAMS.5.1 to 5.3 point to the org-wide app settings in the Teams admin center (#307)
 
 ### Answers that were not true
 
@@ -47,7 +48,6 @@ Nothing after `2026.12.1` is released.
   audit files. Several 7.0.0 numbers mean something else in 8.0.0, so nothing can be carried over unchecked.
 - [ ] Rules for the three Google Gemini policies (#304). The untrue text is corrected; ScubaGoggles gives no answer to compare with.
 - [ ] SharePoint default sharing link from the newer per-service settings (#305). Needs a published or donated `SPO.Tenant` answer.
-- [ ] The step after a certificate sign-in for MS.TEAMS.5.1 to 5.3 asks for evidence that a certificate cannot collect (#307).
 
 ## For the owner
 

@@ -4,7 +4,8 @@ tests read directly (there are no stored copies of the shipped baselines or coll
 - `catalogue-v391-fixture.json.gz`: the exact v3.9.1 cell catalogue from the spec (canonical JSON, gzip): inventory, closed
   text, the A1 two-code pairing, variable citations and three order exceptions.
 - `source-step-pins.json.gz`: SHA-256 of canonical shown/full text arrays for every frozen S cell. These pin inherited
-  remediation independently of generation.
+  remediation independently of generation. For MS.TEAMS.5.1v2 to 5.3v2, the pins for `section_not_collected`
+  include the two revised steps in #307. The catalogue and the verdicts have not changed.
 - `fault-vectors.jsonl`: the two constructed malformed-lifetime vectors from the fault note. Tests render their expected
   records without depending on an interpreter's digit limit or executing the reference implementation.
 - `provenance.json`: upstream hashes, fixture hashes (of the decompressed bytes), historical drop counts and the explicit
