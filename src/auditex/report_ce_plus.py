@@ -255,7 +255,7 @@ def _ce_plus_html_table(title: str, rows: list[dict[str, Any]], columns: tuple[t
         "<tr>" + "".join(f"<td>{_html(row.get(field))}</td>" for _, field in columns) + "</tr>" for row in rows
     ) or f"<tr><td colspan=\"{len(columns)}\">No rows</td></tr>"
     scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
-    return (f"<h{level}>{_html(title)}</h{level}><table class=\"register{scroll}\"><thead><tr>{head}</tr></thead>"
+    return (f"<h{level}>{_html(title)}</h{level}><table class=\"register{scroll}\" tabindex=\"0\"><thead><tr>{head}</tr></thead>"
             f"<tbody>{body}</tbody></table>")
 
 
@@ -277,7 +277,7 @@ def _ce_plus_requirements_html(title: str, rows: list[dict[str, Any]], level: in
             + "</tbody>"
         )
     scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
-    return (f"<h{level}>{_html(title)}</h{level}><table class=\"register register-findings{scroll}\"><thead><tr>"
+    return (f"<h{level}>{_html(title)}</h{level}><table class=\"register register-findings{scroll}\" tabindex=\"0\"><thead><tr>"
             '<th scope="col">Requirement</th><th scope="col">Outcome</th><th scope="col">Proof still needed</th>'
             f"</tr></thead>{''.join(blocks)}</table>")
 

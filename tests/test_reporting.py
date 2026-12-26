@@ -1261,6 +1261,17 @@ def test_heterogeneous_records_group_by_shape_and_nested_markdown_values_read_as
     assert "<br>" not in _markdown_value("plain") and "|" not in _markdown_value({"a": "x|y"}).replace("\\|", "")
 
 
+@pytest.mark.parametrize("count", [1, 13])
+def test_ce_plus_tables_accept_keyboard_focus_even_when_only_the_width_overflows(count: int) -> None:
+    from auditex.reporting import render_ce_plus_html
+
+    rows = [{"title": f"Item {i}"} for i in range(count)]
+    page = render_ce_plus_html({"requirements": rows, "next_actions": rows, "assessor_tests": rows})
+    tables = re.findall(r"<table [^>]+>", page)
+    assert len(tables) == 3
+    assert all('tabindex="0"' in table for table in tables)
+
+
 def test_ce_plus_page_uses_the_report_shell_and_keeps_requirement_outcome_and_proof_together() -> None:
     from auditex.reporting import render_ce_plus_html, render_ce_plus_markdown
 
