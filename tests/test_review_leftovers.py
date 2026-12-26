@@ -437,6 +437,7 @@ class _FakeHttps:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import io
 
+        import requests.sessions
         import urllib3.connection
         import urllib3.connectionpool
         from urllib3.response import HTTPResponse
@@ -456,6 +457,8 @@ class _FakeHttps:
                                 version_string="HTTP/1.1", preload_content=False, request_method="GET",
                                 headers={"content-type": "application/dns-json" if doh else "text/plain"})
 
+        # Keep the fake connection pointed at the resolver even when the test runner uses an HTTPS proxy.
+        monkeypatch.setattr(requests.sessions, "get_environ_proxies", lambda *_args, **_kwargs: {})
         monkeypatch.setattr(urllib3.connectionpool.HTTPSConnectionPool, "_validate_conn", lambda _self, _conn: None)
         monkeypatch.setattr(urllib3.connection.HTTPConnection, "connect", lambda _self: None)
         monkeypatch.setattr(urllib3.connection.HTTPConnection, "request", _request)
