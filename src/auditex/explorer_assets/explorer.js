@@ -117,7 +117,7 @@
     view: VIEWS.indexOf(param('view')) >= 0 ? param('view') : 'overview',
     theme: param('theme') === 'dark' || param('theme') === 'light' ? param('theme') : (media('(prefers-color-scheme: dark)') ? 'dark' : 'light'),
     q: '', sev: [], area: '', fw: '', status: '', limit: 20, open: null, sort: 'severity', dir: 1, openPaths: {}, hop: {}, foot: '', fwOpen: {},
-    printing: false, narrow: false, justOpened: null, back: null, focusFid: null
+    printing: false, narrow: false, inlineDetails: false, justOpened: null, back: null, focusFid: null
   };
 
   // ------------------------------------------------------------------ DOM helpers
@@ -606,12 +606,12 @@
   function findingCard(f) {
     // Evidence rule for a print: critical and high findings are expanded, the rest are listed collapsed, whatever was open on screen.
     var open = S.printing ? (f.severity === 'critical' || f.severity === 'high') : S.open === f.id;
-    var under = open && (S.printing || S.narrow);
+    var under = open && (S.printing || S.inlineDetails);
     var safe = f.n.replace(/[^A-Za-z0-9]/g, '-');
     var titleId = 'ft-' + safe, panelId = 'fp-' + safe;
     // The ID does not change between runs: it is with the opened finding, on paper and in the tooltip, not on every row.
     var idLine = f.id && (S.printing || under) ? h('span', { 'class': 'ax-mono ax-muted ax-break', style: 'font-size:var(--fs-caption)', text: f.id }) : null;
-    var btn = h('button', { type: 'button', 'class': 'ax-card-btn', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': S.printing || S.narrow ? panelId : 'ax-detail' },
+    var btn = h('button', { type: 'button', 'class': 'ax-card-btn', 'aria-expanded': open ? 'true' : 'false', 'aria-controls': under ? panelId : open ? 'ax-detail' : null },
       h('span', { 'class': 'c-sev' }, sevBadge(f.severity)),
       h('span', { 'class': 'c-title' }, h('span', { id: titleId, 'class': 'ax-card-title', text: f.title }), f.status === 'accepted' ? pill('accepted') : null, idLine),
       h('span', { 'class': 'c-obj', title: f.object || null, text: f.object || '' }),
@@ -732,7 +732,7 @@
       if (old && old.parentNode) old.parentNode.replaceChild(findingCard(f), old);
     }
     function drawPane() {
-      var f = S.printing || S.narrow ? null : byId(S.open);
+      var f = S.printing || S.inlineDetails ? null : byId(S.open);
       frame.classList.toggle('open', !!f);
       pane.hidden = !f;
       clear(paneSev); clear(paneBody);
@@ -761,14 +761,20 @@
       try { CARDS[next.id].scrollIntoView({ block: 'nearest' }); } catch (e) { /* ignore */ }
     }
     findingsHook = function (f) { if (S.open === f.id) close(); else { show(f.id); focusRow(f.id); } };
-    findingsLayout = function () { swapCard(byId(S.open)); drawPane(); };
+    findingsLayout = function () {
+      var card = CARDS[S.open], focus = document.activeElement;
+      var restore = focus && card && (card.contains(focus) || pane.contains(focus));
+      swapCard(byId(S.open));
+      drawPane();
+      if (restore) focusRow(S.open);
+    };
     list.addEventListener('keydown', function (e) {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       var at = drawn.items.map(function (f) { return rowButton(f.id); }).indexOf(e.target);
       var next = at < 0 ? null : drawn.items[at + (e.key === 'ArrowDown' ? 1 : -1)];
       if (!next) return;
       e.preventDefault();
-      if (S.open && !S.narrow) show(next.id);
+      if (S.open && !S.inlineDetails) show(next.id);
       focusRow(next.id);
     });
     frame.addEventListener('keydown', function (e) { if (e.key === 'Escape' && S.open) close(); });
@@ -1396,7 +1402,13 @@
       write: function (m) {
         // The width of the window says nothing about the paper, which has its own rules.
         var narrow = !S.printing && m.w > 0 && m.w < 760;
-        if (narrow !== S.narrow) { S.narrow = narrow; ROOT.classList.toggle('ax-narrow', narrow); if (S.view === 'findings' && !S.printing && findingsLayout) findingsLayout(); }
+        if (narrow !== S.narrow) { S.narrow = narrow; ROOT.classList.toggle('ax-narrow', narrow); }
+        // Leave room for the list as well as the 400px pane. A tablet can still show the sortable headings.
+        var inlineDetails = !S.printing && m.mw > 0 && m.mw < 980;
+        if (inlineDetails !== S.inlineDetails) {
+          S.inlineDetails = inlineDetails;
+          if (S.view === 'findings' && !S.printing && findingsLayout) findingsLayout();
+        }
         ROOT.classList.toggle('ax-compact', m.mw > 0 && m.mw < 600);
       }
     });
