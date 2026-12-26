@@ -2,7 +2,7 @@
   "fixture_sha256": {
     "catalogue-v391-fixture.json.gz": "a34fdf51b09a3b5bef2708c4aba669462d9470a07c3ed03d4126c51c867f5d7e",
     "fault-vectors.jsonl": "eccdac84d8ae19acd594bf44b03bccfe49115f9c18c9992e338202d5b1c4a56a",
-    "source-step-pins.json.gz": "d47e5782cba6ae0a51fb9f7cec96b4d8b7f56cf327da5188ecbaad0b89b44fc4"
+    "source-step-pins.json.gz": "aaed4085e4eb0fed760e5a659cd2501ff6dae31cf2c8465df6d7f36271278749"
   },
   "fixture_sha256_note": "sha256 of the logical (decompressed) bytes of each stored fixture.",
   "historical_counts": {
@@ -35,5 +35,5 @@
     "value-rules-v391/cell-catalogue.json": "a34fdf51b09a3b5bef2708c4aba669462d9470a07c3ed03d4126c51c867f5d7e",
     "value-rules-v391/rule-eval-failed/vectors.jsonl": "8df5597d6b88a75bf440dbda3962d4391cc46e13a42f423d76cbfdd4eb6ce889"
   },
-  "teams_collection_wording": "For MS.TEAMS.5.1v2 to 5.3v2, the section_not_collected steps direct readers to the Teams admin center or a ScubaGear export with a user sign-in (#307)."
+  "teams_collection_wording": "For MS.TEAMS.5.1v2 to 5.3v2, the section_not_collected steps separate app permission policies (certificate or user sign-in) from org-wide settings (user sign-in) in #307."
 }

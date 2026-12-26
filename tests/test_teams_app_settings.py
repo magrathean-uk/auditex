@@ -447,10 +447,34 @@ def test_the_assessment_of_a_certificate_run_says_why_the_three_rows_are_not_ass
         assert rows[policy]["limitations"] == ["required_evidence_section_not_collected",
                                                "required_evidence_section_not_collected:tenant_app_settings"]
         assert "app centric management" in rows[policy]["explainer"]["explanation"]
-        assert rows[policy]["explainer"]["remediation_steps"] == [
-            "Collect the missing evidence in the Teams admin center under Teams apps > Manage apps > Actions > Org-wide app settings.",
-            "Run ScubaGear again with a user sign-in if its export lacks tenant_app_settings.",
-        ]
+        _check_missing_steps(rows[policy]["explainer"]["remediation_steps"], "tenant_app_settings")
+
+
+def _check_missing_steps(steps, missing):
+    assert steps == [
+        f"Collect the missing evidence ({missing}). If app_policies is missing, check the Get-CsTeamsAppPermissionPolicy "
+        "result. A certificate sign-in can read these policies.",
+        "Check the Teams admin center if tenant_app_settings evidence is missing. Open Teams apps > Manage apps > Actions > "
+        "Org-wide app settings or rerun ScubaGear with a user sign-in.",
+    ]
+
+
+@pytest.mark.parametrize("missing", [
+    ["app_policies"],
+    ["tenant_app_settings"],
+    ["app_policies", "tenant_app_settings"],
+])
+def test_missing_app_sections_name_the_matching_read(missing):
+    from azure_tenant_audit.explainer import explain
+
+    sections = {"app_policies": [APP_POLICY], "tenant_app_settings": []}
+    sections.update(dict.fromkeys(missing, NOT_COLLECTED))
+    for policy in POLICY_IDS:
+        record = assess(policy, sections)
+        assert record["verdict"] == "not_assessed"
+        assert record["cited_sections"] == missing
+        steps = explain(record, sections, list(sections))["remediation_steps"]
+        _check_missing_steps(steps, ", ".join(missing))
 
 
 def app_export(settings, app_type):
