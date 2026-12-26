@@ -56,6 +56,23 @@ def test_an_export_an_older_run_completed_keeps_its_answer_on_resume(collector, 
         assert result.payload[name]["source"] == "checkpoint" and result.payload[name]["item_count"] == 2
 
 
+@pytest.mark.parametrize(("collector", "operation", "section"), [
+    ("purview", "auditLogJobs", "purview_audit_jobs"),
+    ("purview", "auditLogExports", "purview_audit_exports"),
+    ("ediscovery", "reviewSets", "ediscovery_review_sets"),
+])
+@pytest.mark.parametrize("row", [{"id": "job-1", "source": "legacy"}, {"name": "job-1"}])
+def test_replay_normalises_retired_export_rows_with_their_collector_source(collector, operation, section, row) -> None:
+    from azure_tenant_audit.normalize import build_normalized_snapshot
+
+    payload = {collector: {operation: {"value": [{**row, "status": "completed"}]}}}
+    snapshot = build_normalized_snapshot(tenant_name="acme", run_id="run-1", collector_payloads=payload)
+
+    (record,) = snapshot[section]["records"]
+    assert record["source"] == f"{collector}.{operation}"
+    assert record["id"] == "job-1" and record["status"] == "completed"
+
+
 def test_ediscovery_keeps_no_search_query_or_export_file_details(tmp_path) -> None:
     from azure_tenant_audit.data_minimisation import minimise_user_text
 
