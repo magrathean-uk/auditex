@@ -831,7 +831,8 @@ def test_printed_nested_registers_stack_each_named_column() -> None:
     assert '<td data-label="requires_write_access">false</td>' in page
     assert '<td data-label="execution">dry_run_only</td>' in page
     assert '<td data-label="json_pointer"><code class="id">/records/0</code></td>' in page
-    assert '.register .register td::before { content: attr(data-label)' in page
+    cells = ".register .register:not(.register-facts) > tbody > tr > td::before"
+    assert f"{cells} {{ content: attr(data-label)" in " ".join(page.split())
 
 
 def test_html_finding_evidence_keys_and_times_remain_attributed() -> None:
