@@ -769,8 +769,13 @@ def _inbox_rule_breach_gap(rule_id: str, own: Mapping[str, Any]) -> str | None:
 
 
 # What a rule needs before it can pass, but not before it can raise its finding: a baseline without it could have raised a
-# finding that only the later run has, so that finding is new. Open federation shows in the organisation-wide setting alone.
-_GAPS_OF_THE_PASS_ONLY = frozenset({"rule_inputs:federation_user_policies_not_read"})
+# finding that only the later run has, so that finding is new. Open federation shows in the organisation-wide setting alone,
+# and a broad default sharing link in the older setting alone.
+_GAPS_OF_THE_PASS_ONLY = frozenset({
+    "rule_inputs:federation_user_policies_not_read",
+    "rule_inputs:sharing_settings_disagree:default_sharing_link_type",
+    "rule_inputs:sharing_setting_unusable:default_sharing_link_type",
+})
 
 
 def reassessment_gap(

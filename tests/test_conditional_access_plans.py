@@ -17,6 +17,7 @@ from test_break_glass import BG1
 from test_break_glass import _payloads as _emergency_payloads
 from test_break_glass import _policy as _emergency_policy
 
+from auditex import gate
 from auditex.cli import main as product_main
 from auditex.compare import build_finding_delta, compare_runs, diff_two_runs
 from auditex.gate import gate_drift, gate_findings
@@ -953,6 +954,49 @@ def test_the_drift_gate_passes_a_gap_it_already_knew(tmp_path: Path) -> None:
     current = _sealed(tmp_path, "current", _failed("graph_http_429"))
 
     assert _drift(baseline, current)["pass"] is True
+
+
+@pytest.mark.parametrize("status", ["accepted_risk", "closed"])
+def test_a_gap_that_the_baseline_accepted_does_not_excuse_a_withheld_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str,
+) -> None:
+    """An acceptance that lapsed would fail the gate as reactivated, and a closed gap was not open: neither makes a pass."""
+    baseline = _sealed(tmp_path, "baseline", CLEAR)
+    current = _sealed(tmp_path, "current", _failed("graph_http_429"))
+    waiver = {"rule_id": "ca.mfa_not_enforced", "owner": "ciso", "reason": "temporary", "expires_on": "2999-01-01"}
+    verified = gate._verified_run
+
+    def accepted_in_baseline(run_dir: Any, label: str, **options: Any) -> Any:
+        bundle, contract, rows, coverage, warnings = verified(run_dir, label, **options)
+        if label == "baseline run":
+            rows = [{**row, "status": status, "waiver": waiver} if row["id"] == MFA_RULE_ID else row for row in rows]
+        return bundle, contract, rows, coverage, warnings
+
+    monkeypatch.setattr(gate, "_verified_run", accepted_in_baseline)
+    result = _drift(baseline, current)
+
+    assert (result["pass"], result["code"]) == (False, "incomplete_coverage")
+    assert [row["rule_id"] for row in result["withheld_answers"]] == ["ca.mfa_not_enforced"]
+
+
+def test_a_narrower_administrator_finding_withheld_beside_exclusions_keeps_its_severity() -> None:
+    """The policies alone raise it beside a verdict with exclusions, so the gates must see it."""
+    policy = _policy()
+    policy["conditions"]["users"].update(excludeGroups=["g1"], excludeRoles=["29232cdf-9323-42fd-ade2-1d097af3e4de"])
+    rules = {"ca.admin_mfa_role_set_incomplete": "medium", "ca.admin_phishing_resistant_mfa_not_enforced": "low"}
+    plain, withheld = (_snapshot(plans, policy) for plans in (CLEAR, ENABLED))
+
+    assert _verdicts(plain)["administrator_mfa"]["verdict"] == "enforced_with_exclusions" and set(rules) <= _rules_of(plain)
+    assert "policies_only_readings" not in _verdicts(plain)["administrator_mfa"]
+    record = _verdicts(withheld)["administrator_mfa"]
+    assert record["verdict"] == record["role_catalog_verdict"] == "unknown"
+    assert record["policies_only_readings"]["role_catalog_verdict"] == "not_enforced"
+    found = {item.rule_id: item.severity for item in withheld_rules(withheld)}
+    assert {rule: found[rule] for rule in rules} == rules
+    # A role list that the policies cover is no gap, and a missing control raises no narrower finding beside it.
+    policy["conditions"]["users"]["excludeRoles"] = []
+    for snapshot in (_snapshot(ENABLED, policy), _snapshot(ENABLED)):
+        assert {item.rule_id: item.severity for item in withheld_rules(snapshot)}["ca.admin_mfa_role_set_incomplete"] is None
 
 
 def _emergency_run(tmp_path: Path, name: str, *, excluded: bool, plans: bool) -> Path:

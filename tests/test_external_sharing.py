@@ -7,12 +7,15 @@ domain settings, and the Teams rule that fires only for federation with no allow
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 from test_teams_admin_rest import CONSTRUCTED_ROW, Response, command_reader, connect
 from test_teams_admin_rest import Client as TeamsClient
 
+from auditex.compare import build_finding_delta
 from azure_tenant_audit import external_sharing as sharing
 from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
 from azure_tenant_audit.collectors.onedrive_posture import OneDrivePostureCollector
@@ -781,6 +784,31 @@ def test_baseline_alignment_withholds_the_link_type_pass_when_a_newer_scope_is_s
     snapshot["sharepoint_tenant_settings"] = {"records": [
         {"read_state": "collected", "collector": "sharepoint_admin", **fields}]}
     assert rule_inputs_gap("sharepoint.default_link_type_broad", snapshot) == gap
+
+
+@pytest.mark.parametrize("newer", [{"CoreDefaultShareLinkScope": 0}, {"CoreDefaultShareLinkScope": None}], ids=["disagrees", "unusable"])
+def test_a_broad_default_link_after_a_withheld_pass_is_new(tmp_path: Path, newer: dict) -> None:
+    """The newer settings stand in the way of a pass only: the older run could have raised the finding."""
+    finding = {"id": "sharepoint_tenant:default_link_type_broad", "rule_id": "sharepoint.default_link_type_broad", "severity": "high",
+               "collector": "sharepoint_access"}
+    ledger = [{"collector": name, "coverage_status": "complete"} for name in ("sharepoint_access", "onedrive_posture", "sharepoint_admin")]
+    paths = []
+    for name, link_type, findings in (("before", 1, []), ("after", 3, [finding])):
+        run = tmp_path / name
+        row = {"read_state": "collected", "collector": "sharepoint_admin",
+               **sharing.tenant_settings_fields({"DefaultSharingLinkType": link_type, **newer})}
+        for path, document in (
+            ("run-manifest.json", {"tenant_name": "acme", "run_id": name, "created_utc": f"2026-12-0{len(paths) + 1}T00:00:00Z", "overall_status": "ok"}),
+            ("normalized/coverage_ledger.json", {"kind": "coverage_ledger", "records": ledger}),
+            ("normalized/sharepoint_tenant_settings.json", {"kind": "sharepoint_tenant_settings", "records": [row]}),
+            ("reports/report-pack.json", {"summary": {"tenant_name": "acme"}, "findings": findings}),
+        ):
+            (run / path).parent.mkdir(parents=True, exist_ok=True)
+            (run / path).write_text(json.dumps(document), encoding="utf-8")
+        paths.append({"path": str(run)})
+    delta = build_finding_delta(*paths)
+
+    assert [row["id"] for row in delta["new"]] == [finding["id"]] and not delta["newly_assessed"]
 
 
 # ---- the Teams rule ----------------------------------------------------------------------------------

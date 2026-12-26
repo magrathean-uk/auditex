@@ -914,12 +914,13 @@ def gate_drift(
     passed = not (
         new_above_threshold or reactivated_above_threshold or stale_accepted_above_threshold or worsened_above_threshold
     )
-    # An answer the current run withheld can hold a new finding, unless the baseline already had it at that severity.
+    # An answer the current run withheld can hold a new finding, unless the baseline already had it open at that severity.
+    # One that was accepted there could fail the gate as reactivated, and one that was closed was no open gap.
     withheld = [
         item for item in _withheld_at_threshold(current_bundle, threshold_rank)
         if not any(
             str(row.get("rule_id")) == item.rule_id and severity_rank(_severity(row)) >= severity_rank(item.severity)
-            for row in baseline_rows
+            for row in baseline_rows if _status_class(row) == "open" and not _is_expired_claim(row)
         )
     ] if passed else []
     if withheld:

@@ -969,6 +969,8 @@ def _with_policy_plans(record: dict[str, Any], plans: PolicyPlans) -> dict[str, 
             basis_summary=f"{plans.sentence} From the policies alone: {record['basis_summary']}",
             reasons=[plans.reason],
         )
+        if negative:
+            record["policies_only_readings"] = {name: record[name] for name in negative}
         # An unknown verdict has no narrower reading, whatever the policies alone show.
         negative = readings
         if "undecided_reasons" in record:

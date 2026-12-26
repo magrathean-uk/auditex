@@ -3179,6 +3179,7 @@ policies
 policiesexclusionunverified
 policiesmissingbreakglassexclusion
 policiesnotlisted
+policiesonlyreadings
 policiesonlyverdict
 policiesread
 policieswithoutexclusion

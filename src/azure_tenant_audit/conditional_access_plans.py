@@ -298,7 +298,7 @@ class Withheld:
     """A rule that a run could not raise because of the plans.
 
     ``severity`` is that of the finding the policies alone would have raised, or ``None`` for a narrower rule that the
-    withheld main verdict leaves open: the policies give it no finding of its own.
+    withheld main verdict leaves open and that the policies give no finding of its own.
     """
 
     rule_id: str
@@ -329,7 +329,12 @@ def withheld_rules(sections: Mapping[str, Any]) -> list[Withheld]:
             # Separate policies that each block one legacy client type are a medium finding, as exclusions are.
             partial = policies_only in _EXCLUSION_VERDICTS or bool(record.get("block_split_across_policies"))
             found.append(Withheld(rule_id, "medium" if partial else "high", state))
-            found.extend(Withheld(name, None, state) for name in narrower)
+            # The narrower administrator findings are raised beside a verdict with exclusions, not beside a missing control.
+            readings = record.get("policies_only_readings")
+            severities: dict[str, str] = {}
+            if control == "administrator_mfa" and policies_only == "enforced_with_exclusions" and isinstance(readings, Mapping):
+                severities = dict(_NARROWER_RULES[name] for name in readings if name in _NARROWER_RULES)
+            found.extend(Withheld(name, severities.get(name), state) for name in narrower)
             continue
         reasons = record.get("undecided_reasons")
         for name, causes in (reasons.items() if isinstance(reasons, Mapping) else ()):
