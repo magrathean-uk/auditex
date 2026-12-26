@@ -165,24 +165,34 @@ def test_the_budget_holds_for_the_whole_response_the_client_receives(mode: str) 
         assert "result_verdicts" in _payload(result)
 
 
-def test_an_oversized_base_response_fits_the_budget_on_every_page() -> None:
+def test_an_oversized_base_response_fits_the_budget_on_every_page(_root: Path) -> None:
+    # Use the real tool's path arguments so all pages read the layout made for the same two runs.
+    args = {"run_a": "before", "run_b": "after"}
+    for name in args.values():
+        (_root / name).mkdir()
     server = client.bare_server()
-    entry = McpToolEntry(name="auditex_diff_runs", description="d", read_only_hint=True)
+    entry = next(tool for tool in mcp_registry.TOOL_REGISTRY if tool.name == "auditex_diff_runs")
     base = {f"note_{index}": f"{index} " + "n" * 600 for index in range(160)}
     summary = {f"area_{index}": {"added": index, "label": "s" * 300} for index in range(200)}
+    builds = 0
 
-    def handler() -> dict:
+    def handler(run_a: str, run_b: str) -> dict:
+        nonlocal builds
+        builds += 1
         return {"status": "ok", "reason": None, "summary": summary, **base,
                 "changes": {"rows": [f"row {index} " + "r" * 300 for index in range(300)]}}
 
     _tool_decorator(server, entry)(serve_handler(entry, handler))
-    first = client.call(server, "auditex_diff_runs", {})
+    first = client.call(server, entry.name, args)
     shown = _payload(first)
-    assert shown["status"] == "ok" and "reason" in shown and shown["result_truncated"]["pages"] >= 1
+    assert shown["status"] == "ok" and "reason" in shown and shown["result_truncated"]["pages"] > 1
     for page in range(1, shown["result_truncated"]["pages"] + 1):
-        result = client.call(server, "auditex_diff_runs", {"result_page": page})
+        result = first if page == 1 else client.call(server, entry.name, {**args, "result_page": page})
+        assert builds == 1
+        payload = _payload(result)
+        assert payload["result_truncated"]["page"] == page
         assert len(client.wire(result).encode("utf-8")) + 128 <= mcp_text.RESULT_BUDGET_BYTES, page
-        assert _payload(result)["status"] == "ok"
+        assert payload["status"] == "ok"
 
 
 def _scuba(control_id: str, *, product: str = "AAD") -> str:
