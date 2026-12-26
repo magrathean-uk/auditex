@@ -2,7 +2,7 @@
   "fixture_sha256": {
     "catalogue-v391-fixture.json.gz": "a34fdf51b09a3b5bef2708c4aba669462d9470a07c3ed03d4126c51c867f5d7e",
     "fault-vectors.jsonl": "eccdac84d8ae19acd594bf44b03bccfe49115f9c18c9992e338202d5b1c4a56a",
-    "source-step-pins.json.gz": "9fc69df687bbf117e7911118c7b30dcbaed7b6ae012b082f34936099c8cea8b2"
+    "source-step-pins.json.gz": "f30df7f4f13c09830bc149dc5e769a7ca0d79cce4d4596f88d11a0c53d465f99"
   },
   "fixture_sha256_note": "sha256 of the logical (decompressed) bytes of each stored fixture.",
   "historical_counts": {
@@ -34,5 +34,6 @@
     "value-rules-v391/NOTE-rule_evaluation_failed.md": "82b871caba5bfef8540f233b6f11efca2f02bc2ea9482c612589105141706032",
     "value-rules-v391/cell-catalogue.json": "a34fdf51b09a3b5bef2708c4aba669462d9470a07c3ed03d4126c51c867f5d7e",
     "value-rules-v391/rule-eval-failed/vectors.jsonl": "8df5597d6b88a75bf440dbda3962d4391cc46e13a42f423d76cbfdd4eb6ce889"
-  }
+  },
+  "teams_collection_wording": "For MS.TEAMS.5.1v2 to 5.3v2, the section_not_collected steps direct readers to the Teams admin center or a ScubaGear export with a user sign-in (#307)."
 }

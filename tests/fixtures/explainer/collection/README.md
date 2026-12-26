@@ -21,8 +21,9 @@ updates: the ten AAD `union_possible` input conditions name the shared gaps a un
 Review R003 adds `built_in_protection_rules` to the SS 7.1 to 7.3 section lists (the `section_not_a_list` and
 `section_not_collected` entries collect it), retires their `no_rules_configured` entries and adds product entries for
 `builtin_rule_unusable`, `no_policy_covers_all` and `partial_tier_may_cover` (171 product-only entries). The input condition of `MS.SHAREPOINT.1.3v1/closed_gate` names
-only slider 0, because the baseline exempts no other setting. The review status
-is `pending_owner_review`: this data is not asserted to be product-approved.
+only slider 0, because the baseline exempts no other setting. For MS.TEAMS.5.1v2 to 5.3v2, the two steps for
+`section_not_collected` point to the Teams admin center and explain when to repeat a ScubaGear export with a user
+sign-in (#307). The review status remains `pending_owner_review`.
 
 Optional `cell_inventory` and `policy_sections` metadata supplement the shared CollectionData fields. They let the loader
 reject missing shipped entries and restrict substitution to a policy's fixed section names. Null citations use the full

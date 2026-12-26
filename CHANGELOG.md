@@ -177,6 +177,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   Nothing in the run says whether the tenant has. ScubaGear still answers from the policies. An imported export without any
   app settings is answered from them only when its list of commands shows that the settings were read. Reports and packs of a
   run that an earlier version assessed keep the old answer until `auditex assess` runs again.
+  When the settings are missing, the report now says where to check them in the Teams admin center and how to
+  repeat a ScubaGear export with a user sign-in.
 
 #### DNS and mail records
 

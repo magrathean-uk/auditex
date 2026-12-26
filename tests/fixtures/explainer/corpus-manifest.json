@@ -1,8 +1,8 @@
 {
  "inputs_sha256": {
   "configs/explainer-baselines.json": "4a9000213454d7a5b8234f52ded5d2abf14ae78d45a6742e0096957b541362fc",
-  "configs/explainer-template.json": "1c72677f1660602e134bf727cfae2be03389ee22a2468ea16f47a8846d805839",
-  "configs/explainer-what-to-collect.json": "01a593c2d4c21bfd89af2fd93511b5280799b24c96be200593740368b2c3838e",
+  "configs/explainer-template.json": "da3c7c624c93aec91fbee76410927c2519232079b0bd832494180453938db828",
+  "configs/explainer-what-to-collect.json": "daaa676fe9a990885aed651e9fe1fcc686d0be888317139b048e947b58ba1c8e",
   "configs/scuba-value-rules.json": "b89b8523318a278a7e1a8f882d3ee9ed523a2deb1ee97f0aeb36c81ae1b310d4",
   "tests/fixtures/explainer/checks/english-words.txt": "b619cca2de479ba35eb5a2c4fd7f3012089b503dd2bca29ccdcf6ff647d70ee9",
   "tests/fixtures/explainer/checks/train-identifiers.json": "47380fc645a8be404c5649c06a1788667f9b8d65b628a09f8eaf003fb285ac60"
@@ -40,7 +40,7 @@
    "not_met": 265
   },
   "shared": 2,
-  "stream_sha256": "dfff365261b4e490d36c716e10fa24c69c21f0ad9d76fdfa64210e86914dd50b",
+  "stream_sha256": "903e1f5d4573d5941bac15dbfda6f02abe6cae867abd113820a0f94a6b807d07",
   "twins_per_pair": 5
  },
  "pool": {

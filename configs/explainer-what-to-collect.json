@@ -22567,8 +22567,8 @@
       "recommendations": [
         "collect_missing_evidence_section"
       ],
-      "text": "Collect the evidence section(s) missing from the export ({sections}).",
-      "rerun_text": "Run the assessment again once the {sections} evidence is complete.",
+      "text": "Check Teams apps > Manage apps > Actions > Org-wide app settings in the Teams admin center.",
+      "rerun_text": "Run ScubaGear again with a user sign-in if its export lacks {sections}.",
       "placeholders": {
         "sections": "record.cited_sections"
       },
@@ -22831,8 +22831,8 @@
       "recommendations": [
         "collect_missing_evidence_section"
       ],
-      "text": "Collect the evidence section(s) missing from the export ({sections}).",
-      "rerun_text": "Run the assessment again once the {sections} evidence is complete.",
+      "text": "Check Teams apps > Manage apps > Actions > Org-wide app settings in the Teams admin center.",
+      "rerun_text": "Run ScubaGear again with a user sign-in if its export lacks {sections}.",
       "placeholders": {
         "sections": "record.cited_sections"
       },
@@ -23095,8 +23095,8 @@
       "recommendations": [
         "collect_missing_evidence_section"
       ],
-      "text": "Collect the evidence section(s) missing from the export ({sections}).",
-      "rerun_text": "Run the assessment again once the {sections} evidence is complete.",
+      "text": "Check Teams apps > Manage apps > Actions > Org-wide app settings in the Teams admin center.",
+      "rerun_text": "Run ScubaGear again with a user sign-in if its export lacks {sections}.",
       "placeholders": {
         "sections": "record.cited_sections"
       },

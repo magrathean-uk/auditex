@@ -447,6 +447,10 @@ def test_the_assessment_of_a_certificate_run_says_why_the_three_rows_are_not_ass
         assert rows[policy]["limitations"] == ["required_evidence_section_not_collected",
                                                "required_evidence_section_not_collected:tenant_app_settings"]
         assert "app centric management" in rows[policy]["explainer"]["explanation"]
+        assert rows[policy]["explainer"]["remediation_steps"] == [
+            "Check Teams apps > Manage apps > Actions > Org-wide app settings in the Teams admin center.",
+            "Run ScubaGear again with a user sign-in if its export lacks tenant_app_settings.",
+        ]
 
 
 def app_export(settings, app_type):
