@@ -465,15 +465,15 @@ def _run_windows365_probe(
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     endpoints = {
         "cloudPCs": {
-            "endpoint": "https://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/cloudPCs",
+            "endpoint": "/deviceManagement/virtualEndpoint/cloudPCs",
             "params": {},
         },
         "provisioningPolicies": {
-            "endpoint": "https://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/provisioningPolicies",
+            "endpoint": "/deviceManagement/virtualEndpoint/provisioningPolicies",
             "params": {},
         },
         "userSettings": {
-            "endpoint": "https://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/userSettings",
+            "endpoint": "/deviceManagement/virtualEndpoint/userSettings",
             "params": {},
         },
     }

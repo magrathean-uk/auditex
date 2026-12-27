@@ -818,6 +818,13 @@ def _send_jira(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _github_api_version(api_root: str) -> str:
+    """The REST API version to ask for. GitHub's own hosts take the newest one. GitHub Enterprise Server learnt it only
+    in release 3.21, so any other address gets the version that every supported release has (until 10 March 2028)."""
+    host = urlparse(api_root).hostname or ""
+    return "2026-03-10" if host == "api.github.com" or host.endswith(".ghe.com") else "2022-11-28"
+
+
 def _github_search_existing_issue(
     api_root: str, repo: str, fingerprint_token: str, token: str
 ) -> tuple[int | None, str | None, int | str | None]:
@@ -835,7 +842,7 @@ def _github_search_existing_issue(
             headers={
                 "Accept": "application/vnd.github+json",
                 "Authorization": f"Bearer {token}",
-                "X-GitHub-Api-Version": "2022-11-28",
+                "X-GitHub-Api-Version": _github_api_version(api_root),
             },
             timeout=15,
             allow_redirects=False,
@@ -892,7 +899,7 @@ def _send_github(payload: dict[str, Any]) -> dict[str, Any]:
     headers = {
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {token}",
-        "X-GitHub-Api-Version": "2022-11-28",
+        "X-GitHub-Api-Version": _github_api_version(api_root),
     }
 
     title = _ticket_title(payload, f" ({fingerprint_token})")

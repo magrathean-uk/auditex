@@ -4,9 +4,10 @@ Source:
 
 - Site: https://microsoft.github.io/skills/
 - Repository: https://github.com/microsoft/skills
-- Vendored commit recorded by the project: `33b598366fd91350f032be9b385389ff14876dcc`
+- Vendored commit recorded by the project: `a50fc3f32c922763fef923d8ce4623fd5badbf73`
 - License: MIT, copied to `tenant-bootstrap/vendor/microsoft-skills/LICENSE`
 - Vendored on: 2026-04-16
+- Last refreshed on: 2026-12-26
 - Remediated packaging pass: 2026-04-18
 
 ## Layout retained in this product tree
@@ -18,7 +19,7 @@ This repository keeps a curated subset only. It does not carry the full upstream
 - `plugins/azure-sdk-python/skills/`: retained Python agent/authentication skills.
 - `plugins/azure-skills/skills/`: retained Azure operations skills.
 
-Retained `SKILL.md` count: 11.
+Retained `SKILL.md` count: 10.
 
 ## Selected skills
 
@@ -37,10 +38,17 @@ Python / agent selected skills:
 Azure operations selected skills:
 
 - `plugins/azure-skills/skills/entra-app-registration`
-- `plugins/azure-skills/skills/azure-rbac`
 - `plugins/azure-skills/skills/azure-diagnostics`
 - `plugins/azure-skills/skills/azure-compliance`
 - `plugins/azure-skills/skills/microsoft-foundry`
+
+## Removed upstream
+
+The refresh of 26 December 2026 followed upstream and removed the skill `azure-rbac` and the two
+`references/acceptance-criteria.md` files of `entra-agent-id` and `mcp-builder`.
+
+A retained `SKILL.md` can name files that are not in this subset. `microsoft-foundry` asks for its dependency set-up
+script first; that script installs tools, and it is left out on purpose.
 
 ## Notice handling
 
@@ -50,7 +58,8 @@ The retained Microsoft material is MIT-licensed. The license text is copied in t
 
 ## Local modifications
 
-- `skills/mcp-builder/scripts/requirements.txt`: MAGRATHEAN UK LTD raised the declared versions to `anthropic>=1.8.0,<2` and `mcp>=1.30.0,<2` (upstream: `anthropic>=0.39.0`, `mcp>=1.1.0`), and added a comment line marking the change.
+- `skills/mcp-builder/scripts/requirements.txt`: MAGRATHEAN UK LTD raised the declared versions to `anthropic>=2.25.0,<3` and `mcp>=2.4.1,<3` (upstream: `anthropic>=0.39.0`, `mcp>=1.1.0`), and added a comment line marking the change.
+- `skills/mcp-builder/scripts/connections.py`: MAGRATHEAN UK LTD ported it to version 2 of the MCP SDK (`streamable_http_client` with its own HTTP client, `input_schema`), made it return tool results as plain data, which `evaluation.py` can write as JSON, and added a comment line marking the change.
 - `skills/mcp-builder/scripts/evaluation.py`: MAGRATHEAN UK LTD removed one blank line among the imports and passed `strict=False` to a `zip` call, which is what it does without it, and added a comment line marking the change.
 - `skills/mcp-builder/LICENSE.txt`: added; it is not in the upstream commit.
 

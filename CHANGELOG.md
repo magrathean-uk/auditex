@@ -71,7 +71,11 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   before sign-in on an unknown collector name or a run name already used. An OAuth run that cannot
   check the domain warns and records it as `workspace_identity` in `auth-context.json`.
 - Setting up with `--install-tools` and no terminal stops when the Exchange module is missing. When there is a terminal,
-  set-up installs version 3.10.1 and PowerShell asks before it uses the gallery.
+  set-up installs version 3.11.1 and PowerShell asks before it uses the gallery.
+- `auditex probe live --surface windows365` reads Cloud PCs, provisioning policies and user settings from Microsoft Graph
+  v1.0 instead of beta, so `raw/windows365.json` no longer holds the fields that only beta has.
+- The GitHub notification asks for REST API version 2026-03-10 on github.com and ghe.com. A GitHub Enterprise Server
+  address keeps 2022-11-28, because releases before 3.21 do not know the newer one.
 
 ### Fixed
 

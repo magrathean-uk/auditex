@@ -157,6 +157,27 @@ def test_windows365_probe_carries_successful_empty_read_into_trust(tmp_path: Pat
     assert plan["evidence_gates"] == readiness["evidence_gates"]
 
 
+def test_windows365_probe_reads_the_stable_graph_version(tmp_path: Path, monkeypatch) -> None:
+    requested: list[str] = []
+
+    class _Client(_FakeClient):
+        def get_all(self, path, params=None, **_kwargs):
+            requested.append(path)
+            return [{"id": "constructed"}]
+
+    use_fake_certificate(monkeypatch)
+    monkeypatch.setattr("azure_tenant_audit.probe.GraphClient", _Client)
+    monkeypatch.setattr("azure_tenant_audit.probe._probe_toolchain_statuses", lambda **_: [])
+    rc = run_live_probe(ProbeConfig(
+        tenant_name="contoso", output_dir=tmp_path, tenant_id="constructed", mode="app",
+        surface="windows365", run_name="windows", **CERTIFICATE,
+    ))
+
+    assert rc == 0
+    assert requested == [f"/deviceManagement/virtualEndpoint/{name}"
+                         for name in ("cloudPCs", "provisioningPolicies", "userSettings")]
+
+
 def test_repeated_probe_labels_and_per_object_endpoints_have_distinct_indexed_keys(tmp_path: Path, monkeypatch) -> None:
     class _RepeatedCollector:
         def __init__(self, name, endpoints):

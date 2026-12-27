@@ -122,10 +122,10 @@ esac
     if terminal:
         assert result.returncode == 0, result.stderr
         assert len(installs) == 1
-        assert "-Repository PSGallery -RequiredVersion 3.10.1" in installs[0] and "-Force" not in installs[0]
+        assert "-Repository PSGallery -RequiredVersion 3.11.1" in installs[0] and "-Force" not in installs[0]
     else:
         assert result.returncode == 1 and installs == []
-        assert "-RequiredVersion 3.10.1" in result.stderr
+        assert "-RequiredVersion 3.11.1" in result.stderr
 
 
 # ---- scripts/tenant-audit-full ------------------------------------------------------------------------------------

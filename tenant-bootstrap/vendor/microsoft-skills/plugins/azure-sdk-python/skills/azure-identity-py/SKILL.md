@@ -62,7 +62,20 @@ AZURE_CLIENT_ID=<managed-identity-client-id>
 AZURE_TOKEN_CREDENTIALS=dev|prod|<credential-name>  # Optional, restricts DAC chain
 ```
 
-## DefaultAzureCredential
+## Authentication & Lifecycle
+
+> **🔑 Two rules apply to every code sample below:**
+>
+> 1. **Prefer `DefaultAzureCredential`.** It works locally (Azure CLI / VS Code / Developer CLI) and in Azure (managed identity, workload identity) with no code change. Avoid connection strings, account/API keys — they bypass Entra audit and rotation.
+>    - Local dev: `DefaultAzureCredential` works as-is.
+>    - Production: set `AZURE_TOKEN_CREDENTIALS=prod` (or `AZURE_TOKEN_CREDENTIALS=<specific_credential>`) to constrain the credential chain to production-safe credentials.
+> 2. **Wrap credentials and clients in context managers** when they own token caches / transports:
+>    - Sync: `with DefaultAzureCredential() as credential:`
+>    - Async: `async with DefaultAzureCredential() as credential:` (from `azure.identity.aio`)
+>
+> Snippets may abbreviate this setup, but production code should always follow both rules.
+
+### DefaultAzureCredential
 
 The recommended credential for most scenarios. Tries multiple authentication methods in order:
 
@@ -73,10 +86,11 @@ from azure.storage.blob import BlobServiceClient
 # Works in local dev AND production without code changes
 credential = DefaultAzureCredential()
 
-client = BlobServiceClient(
+with BlobServiceClient(
     account_url="https://<account>.blob.core.windows.net",
     credential=credential
-)
+) as client:
+    containers = list(client.list_containers())
 ```
 
 ### Credential Chain Order
@@ -135,11 +149,13 @@ token_provider = get_bearer_token_provider(
 # Use with OpenAI SDK
 from openai import AzureOpenAI
 
-client = AzureOpenAI(
+with AzureOpenAI(
     azure_endpoint="https://<resource>.openai.azure.com/",
     azure_ad_token_provider=token_provider,
     api_version="2024-10-21",
-)
+) as client:
+    # response = client.chat.completions.create(...)
+    ...
 ```
 
 ## Credential Types
@@ -362,14 +378,13 @@ credential = AzurePipelinesCredential(
 ```python
 from azure.identity import DefaultAzureCredential
 
-credential = DefaultAzureCredential()
+with DefaultAzureCredential() as credential:
+    # Get token for a specific scope
+    token = credential.get_token("https://management.azure.com/.default")
+    print(f"Token expires: {token.expires_on}")
 
-# Get token for a specific scope
-token = credential.get_token("https://management.azure.com/.default")
-print(f"Token expires: {token.expires_on}")
-
-# For Azure Database for PostgreSQL
-token = credential.get_token("https://ossrdbms-aad.database.windows.net/.default")
+    # For Azure Database for PostgreSQL
+    token = credential.get_token("https://ossrdbms-aad.database.windows.net/.default")
 ```
 
 ## Async Credentials
@@ -453,16 +468,16 @@ credential = ClientSecretCredential(
 from azure.identity import DefaultAzureCredential, CredentialUnavailableError
 from azure.core.exceptions import ClientAuthenticationError
 
-credential = DefaultAzureCredential()
-try:
-    token = credential.get_token("https://management.azure.com/.default")
-except CredentialUnavailableError:
-    # No credential in the chain could attempt authentication
-    pass
-except ClientAuthenticationError as e:
-    # Authentication was attempted but failed
-    # e.message contains details from each credential in the chain
-    pass
+with DefaultAzureCredential() as credential:
+    try:
+        token = credential.get_token("https://management.azure.com/.default")
+    except CredentialUnavailableError:
+        # No credential in the chain could attempt authentication
+        pass
+    except ClientAuthenticationError as e:
+        # Authentication was attempted but failed
+        # e.message contains details from each credential in the chain
+        pass
 ```
 
 ## Logging
@@ -499,17 +514,18 @@ AZURE_LOG_LEVEL=debug
 
 ## Best Practices
 
-1. **Use `DefaultAzureCredential`** for code that runs locally and in Azure
-2. **Never hardcode credentials** — use environment variables or managed identity
-3. **Prefer managed identity** in production Azure deployments
-4. **Use `get_bearer_token_provider`** for non-Azure-SDK clients (OpenAI, REST APIs)
-5. **Use `ChainedTokenCredential`** when you need a custom credential order
-6. **Close async credentials** — use `async with credential:` context manager
-7. **Set `AZURE_CLIENT_ID`** for user-assigned managed identities (object ID and resource ID are also valid identifiers)
-8. **Exclude unused credentials** to speed up `DefaultAzureCredential` authentication
-9. **Use `CertificateCredential`** (not `ClientCertificateCredential` — that name doesn't exist)
-10. **Enable `cache_persistence_options`** for long-running services to reduce token requests
-11. **Reuse credential instances** — same credential can be shared across multiple clients
+1. **Pick sync OR async and stay consistent.** Do not mix `azure.xxx` sync clients with `azure.xxx.aio` async clients in the same call path. Choose one mode per module.
+2. **Use credentials as context managers** (`with DefaultAzureCredential() as credential:`) when they own token caches / HTTP transports you want cleaned up; for async, use `async with` on credentials from `azure.identity.aio`.
+3. **Use `DefaultAzureCredential`** for code that runs locally. Use a specific token credential for code that runs in Azure.
+4. **Never hardcode credentials** — use environment variables or managed identity
+5. **Prefer managed identity** in production Azure deployments
+6. **Use `get_bearer_token_provider`** for non-Azure-SDK clients (OpenAI, REST APIs)
+7. **Use `ChainedTokenCredential`** when you need a custom credential order
+8. **Set `AZURE_CLIENT_ID`** for user-assigned managed identities (object ID and resource ID are also valid identifiers)
+9. **Exclude unused credentials** to speed up `DefaultAzureCredential` authentication
+10. **Use `CertificateCredential`** (not `ClientCertificateCredential` — that name doesn't exist)
+11. **Enable `cache_persistence_options`** for long-running services to reduce token requests
+12. **Reuse credential instances** — same credential can be shared across multiple clients
 
 ## Reference Links
 
@@ -519,3 +535,10 @@ AZURE_LOG_LEVEL=debug
 | API Reference | https://learn.microsoft.com/python/api/azure-identity |
 | GitHub Source | https://github.com/Azure/azure-sdk-for-python/tree/main/sdk/identity/azure-identity |
 | Credential Chains | https://aka.ms/azsdk/python/identity/credential-chains |
+
+## Reference Files
+
+| File | Contents |
+|------|----------|
+| [references/capabilities.md](references/capabilities.md) | Additional non-hero capabilities, operation-group coverage, and production checklists. |
+| [references/non-hero-scenarios.md](references/non-hero-scenarios.md) | Dedicated non-hero examples for secondary/advanced scenarios. |

@@ -286,6 +286,46 @@ def test_send_notification_github_posts_issue(run_dir: Path, monkeypatch: pytest
     assert "fp:" in search_query
 
 
+@pytest.mark.parametrize("api_root,version", [
+    (None, "2026-03-10"),
+    ("https://api.example.ghe.com", "2026-03-10"),
+    ("https://github.example.com/api/v3", "2022-11-28"),
+    ("https://api.github.com.example.com", "2022-11-28"),
+])
+def test_github_requests_ask_for_an_api_version_that_the_server_knows(
+    run_dir: Path, monkeypatch: pytest.MonkeyPatch, api_root: str | None, version: str
+) -> None:
+    import auditex.notify as notify_module
+
+    _github_env(monkeypatch)
+    if api_root is None:
+        monkeypatch.delenv("AUDITEX_GITHUB_API_ROOT", raising=False)
+    else:
+        monkeypatch.setenv("AUDITEX_GITHUB_API_ROOT", api_root)
+    asked: list[str] = []
+
+    class _Created:
+        status_code = 201
+        text = '{"number": 42}'
+
+        def json(self) -> dict[str, Any]:
+            return {"number": 42}
+
+    def _get(_url: str, headers: dict[str, Any], **_kwargs: Any) -> Any:
+        asked.append(headers["X-GitHub-Api-Version"])
+        return _FakeGithubSearchResponse(items=[])
+
+    def _post(_url: str, headers: dict[str, Any], **_kwargs: Any) -> Any:
+        asked.append(headers["X-GitHub-Api-Version"])
+        return _Created()
+
+    monkeypatch.setattr(notify_module.requests, "get", _get)
+    monkeypatch.setattr(notify_module.requests, "post", _post)
+
+    assert notify_module.send_notification(run_dir=str(run_dir), sink="github", dry_run=False)["status"] == "sent"
+    assert asked == [version, version]
+
+
 def test_send_notification_github_comments_when_existing_issue_found(
     run_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${ROOT_DIR}/.venv"
 # The Security & Compliance reads need 3.8.0 or later; a missing or older module is replaced by this exact version.
 EXCHANGE_MODULE_MINIMUM="3.8.0"
-EXCHANGE_MODULE_VERSION="3.10.1"
+EXCHANGE_MODULE_VERSION="3.11.1"
 INSTALL_EXCHANGE=0
 INSTALL_PWSH=0
 INSTALL_MCP=0
