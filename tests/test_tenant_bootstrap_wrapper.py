@@ -203,9 +203,58 @@ def test_collector_wrapper_never_selects_an_engine_or_files_inside_the_kit(kit, 
         (checkout / missing).unlink()
     _plant_engine(kit.root / "azure_tenant_audit", kit.root / "configs")
     argv, pythonpath = _collector_dry_run(kit)
-    assert argv[1:3] == ["-m", "azure_tenant_audit"]
+    assert argv[1:4] == ["-P", "-m", "azure_tenant_audit"]
     assert "--config" not in argv and "--permission-hints" not in argv
     assert pythonpath == []
+
+
+# The stand-in for the installed package records how the wrapper called it.
+INSTALLED_MAIN = """
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+record = {"file": __file__, "argv": sys.argv[1:], "cwd": os.getcwd(), "getaddrinfo": socket.getaddrinfo.__name__}
+Path(os.environ["INSTALLED_RECORD"]).write_text(json.dumps(record), encoding="utf-8")
+"""
+
+
+def test_detached_kit_executes_the_installed_engine_not_the_kit_forwarder(kit):
+    """run-enterprise-audit.sh runs from the kit, so the current folder must not supply the engine."""
+    assert (kit.root / "azure_tenant_audit" / "__init__.py").is_file()
+    assert not (kit.root.parent / "src").exists()
+    site = kit.tmp / "installed packages"
+    package = site / "azure_tenant_audit"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "__main__.py").write_text(INSTALLED_MAIN, encoding="utf-8")
+    record_path = kit.tmp / "installed-record.json"
+    kit.env["INSTALLED_RECORD"] = str(record_path)
+    kit.env["PYTHONPATH"] = os.pathsep.join([str(kit.tmp / "no-network"), str(site)])
+    out = kit.tmp / "audit out"
+
+    proc = kit.run(
+        "scripts/run-enterprise-audit.sh", "--skip-bootstrap", "--run-name", "installed",
+        "--tenant-id", LAB_TENANT, "--out", str(out),
+        "--audit-client-id", "22222222-2222-2222-2222-222222222222",
+        "--audit-certificate-path", CERT_PATH,
+        "--audit-certificate-thumbprint", THUMBPRINT,
+    )
+
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert Path(record["file"]).samefile(package / "__main__.py")
+    assert Path(record["cwd"]).samefile(kit.root)
+    assert record["getaddrinfo"] == "_deny_getaddrinfo"
+    argv = record["argv"]
+    assert argv[argv.index("--certificate-path") + 1] == CERT_PATH
+    assert argv[argv.index("--certificate-thumbprint") + 1] == THUMBPRINT
+    assert argv[argv.index("--out") + 1] == str(out)
+    assert "--config" not in argv and "--permission-hints" not in argv
+    assert CERT_PATH not in output and THUMBPRINT not in output
 
 
 def test_enterprise_dry_run_with_token_env_exits_zero(kit):

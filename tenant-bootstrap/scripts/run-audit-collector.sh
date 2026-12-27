@@ -184,21 +184,22 @@ if [[ -n "$AUDITOR_PROFILE" ]]; then
   ARGS+=(--auditor-profile "$AUDITOR_PROFILE")
 fi
 
+if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then
+  echo "note: --include-exchange adds nothing to the audit; use --collectors exchange_policy to read Exchange Online." >&2
+fi
+
+MODULE_ARGS=(-m azure_tenant_audit)
 if [[ "$HAS_FULL_AUDIT" -eq 1 ]]; then
   ARGS+=(--config "${REPO_ROOT}/configs/collector-definitions.json")
   ARGS+=(--permission-hints "${REPO_ROOT}/configs/collector-permissions.json")
-  if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then
-    echo "note: --include-exchange adds nothing to the audit; use --collectors exchange_policy to read Exchange Online." >&2
-  fi
-
   PYTHONPATH_VALUE="${FULL_AUDIT_ROOT}"
   if [[ -n "${PYTHONPATH:-}" ]]; then
     PYTHONPATH_VALUE="${PYTHONPATH_VALUE}:${PYTHONPATH}"
   fi
 else
-  if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then
-    echo "warning: include-exchange requested; local fallback audit module does not support exchange collectors."
-  fi
+  # run-enterprise-audit.sh starts in the kit directory. Without -P Python finds
+  # the kit's forwarder there before it finds the installed package.
+  MODULE_ARGS=(-P "${MODULE_ARGS[@]}")
 fi
 
 # Certificate location, thumbprint and password source are sensitive (secret_hygiene.py); only the
@@ -221,7 +222,7 @@ done
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "Audit dry run command:"
-  printf "  %q " "$PYTHON_BIN" -m azure_tenant_audit "${DISPLAY_ARGS[@]}"
+  printf "  %q " "$PYTHON_BIN" "${MODULE_ARGS[@]}" "${DISPLAY_ARGS[@]}"
   echo
   if [[ "$HAS_FULL_AUDIT" -eq 1 ]]; then
     echo "  PYTHONPATH=$PYTHONPATH_VALUE"
@@ -234,9 +235,9 @@ if [[ "$HAS_FULL_AUDIT" -eq 1 ]]; then
   (
     export PYTHONPATH="${PYTHONPATH_VALUE}"
     cd "$FULL_AUDIT_ROOT"
-    "$PYTHON_BIN" -m azure_tenant_audit "${ARGS[@]}"
+    "$PYTHON_BIN" "${MODULE_ARGS[@]}" "${ARGS[@]}"
   )
 else
-  echo "Running fallback audit collector in tenant-bootstrap."
-  "$PYTHON_BIN" -m azure_tenant_audit "${ARGS[@]}"
+  echo "Running the installed azure_tenant_audit package."
+  "$PYTHON_BIN" "${MODULE_ARGS[@]}" "${ARGS[@]}"
 fi

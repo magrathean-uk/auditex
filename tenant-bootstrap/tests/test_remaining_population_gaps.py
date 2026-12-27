@@ -112,7 +112,7 @@ def test_selected_query_plan_covers_the_intune_objects_of_the_lab():
     # run-audit-collector.sh passes this file; tests/test_tenant_bootstrap_wrapper.py pins that choice.
     collectors = json.loads((ROOT.parent / "configs" / "collector-definitions.json").read_text(encoding="utf-8"))["collectors"]
 
-    assert "iosManagedAppProtections" in collectors["intune_depth"]["query_plan"]
+    assert {"iosManagedAppProtections", "androidManagedAppProtections"} <= set(collectors["intune_depth"]["query_plan"])
     # The windows365 probe reads cloudPCs and provisioningPolicies; tests/test_probe.py pins its requests.
     # The seeder can create these two, but no collector reads them. When one does, update the lab section of the runbook.
     planned = {name for collector in collectors.values() for name in collector["query_plan"]}
