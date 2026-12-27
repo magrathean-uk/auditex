@@ -1136,6 +1136,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   `eDiscovery Reader`.
 - Probe folders of the default surface no longer hold `windows365` rows or `raw/windows365.json`; they appear when the
   surface is named.
+- `raw/windows365.json` of a probe that names the surface comes from Microsoft Graph v1.0 (before: beta), so it no longer
+  holds the fields that only beta has. The three coverage rows name the path, such as
+  `/deviceManagement/virtualEndpoint/cloudPCs`, in `endpoint` (before: the full beta address). `api_version` was already
+  `v1.0`, which is now true.
 - Toolchain row `exchange_online_module`: an unreadable answer is `blocked` with `error_class` `toolchain_unavailable`
   (before: `supported`).
 - `auditex setup-guide m365 --format json`: new field `exchange_permission_grants` (list of `api`, `permission`,
