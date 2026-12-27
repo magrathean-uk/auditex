@@ -46,7 +46,6 @@ CERTIFICATE_PASSWORD_FILE=""
 AUDITOR_PROFILE="auto"
 DRY_RUN=0
 FULL_AUDIT_ROOT=""
-CONFIG_ROOT=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -159,11 +158,6 @@ if [[ -f "${REPO_ROOT}/src/azure_tenant_audit/cli.py" && -f "${REPO_ROOT}/config
   HAS_FULL_AUDIT=1
   # The engine package sits under src/; its collector configs sit at the repository root.
   FULL_AUDIT_ROOT="${REPO_ROOT}/src"
-  CONFIG_ROOT="${REPO_ROOT}"
-elif [[ -f "${TENANT_BOOTSTRAP_ROOT}/azure_tenant_audit/cli.py" && -f "${TENANT_BOOTSTRAP_ROOT}/configs/collector-definitions.json" && -f "${TENANT_BOOTSTRAP_ROOT}/configs/collector-permissions.json" ]]; then
-  HAS_FULL_AUDIT=1
-  FULL_AUDIT_ROOT="${TENANT_BOOTSTRAP_ROOT}"
-  CONFIG_ROOT="${TENANT_BOOTSTRAP_ROOT}"
 fi
 
 ARGS=(
@@ -191,8 +185,8 @@ if [[ -n "$AUDITOR_PROFILE" ]]; then
 fi
 
 if [[ "$HAS_FULL_AUDIT" -eq 1 ]]; then
-  ARGS+=(--config "${CONFIG_ROOT}/configs/collector-definitions.json")
-  ARGS+=(--permission-hints "${CONFIG_ROOT}/configs/collector-permissions.json")
+  ARGS+=(--config "${REPO_ROOT}/configs/collector-definitions.json")
+  ARGS+=(--permission-hints "${REPO_ROOT}/configs/collector-permissions.json")
   if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then
     echo "note: --include-exchange adds nothing to the audit; use --collectors exchange_policy to read Exchange Online." >&2
   fi

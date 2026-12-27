@@ -912,6 +912,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Lab kit: populator app. It asks for `Application.Read.All` instead of `Application.ReadWrite.All`, and its client
   secret lasts 14 days instead of a year. Remove the old permission and secrets from an existing app by hand.
 - Lab kit: logs. Run folders and logs can be read only by the account that made them.
+- Lab kit: collector files. The kit's own `collector-definitions.json` and `collector-permissions.json` are removed, and
+  `run-audit-collector.sh` no longer looks for an engine inside the kit. In a checkout it runs the engine and the
+  collector files of the repository, as before.
 
 #### Local answer and secrets
 
