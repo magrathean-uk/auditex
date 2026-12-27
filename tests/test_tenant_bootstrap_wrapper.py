@@ -217,12 +217,18 @@ import sys
 from pathlib import Path
 
 record = {"file": __file__, "argv": sys.argv[1:], "cwd": os.getcwd(), "getaddrinfo": socket.getaddrinfo.__name__}
+record["pythonpath"] = os.environ.get("PYTHONPATH")
 Path(os.environ["INSTALLED_RECORD"]).write_text(json.dumps(record), encoding="utf-8")
 """
 
 
-def test_detached_kit_executes_the_installed_engine_not_the_kit_forwarder(kit):
-    """run-enterprise-audit.sh runs from the kit, so the current folder must not supply the engine."""
+@pytest.mark.parametrize(
+    "kit_entry",
+    [None, "", ".", "{kit}", "{kit}/scripts/..", "{link}", "missing/..", "subdir-link/.."],
+    ids=["clean", "empty", "dot", "kit", "kit-respelled", "kit-symlink", "missing-parent", "link-parent"],
+)
+def test_detached_kit_executes_the_installed_engine_not_the_kit_forwarder(kit, kit_entry):
+    """run-enterprise-audit.sh runs from the kit, so the kit directory must not supply the engine."""
     assert (kit.root / "azure_tenant_audit" / "__init__.py").is_file()
     assert not (kit.root.parent / "src").exists()
     site = kit.tmp / "installed packages"
@@ -232,7 +238,16 @@ def test_detached_kit_executes_the_installed_engine_not_the_kit_forwarder(kit):
     (package / "__main__.py").write_text(INSTALLED_MAIN, encoding="utf-8")
     record_path = kit.tmp / "installed-record.json"
     kit.env["INSTALLED_RECORD"] = str(record_path)
-    kit.env["PYTHONPATH"] = os.pathsep.join([str(kit.tmp / "no-network"), str(site)])
+    wanted = [str(kit.tmp / "no-network"), str(site)]
+    kit_paths = []
+    if kit_entry is not None:
+        link = kit.tmp / "kit link"
+        link.symlink_to(kit.root, target_is_directory=True)
+        # Points outside the kit, yet Python reads "subdir-link/.." as the kit itself.
+        (kit.root / "subdir-link").symlink_to(site, target_is_directory=True)
+        kit_paths = [kit_entry.format(kit=kit.root, link=link)]
+    # Check both ends of the search path, including a trailing empty entry.
+    kit.env["PYTHONPATH"] = os.pathsep.join(kit_paths + wanted + kit_paths)
     out = kit.tmp / "audit out"
 
     proc = kit.run(
@@ -249,6 +264,7 @@ def test_detached_kit_executes_the_installed_engine_not_the_kit_forwarder(kit):
     assert Path(record["file"]).samefile(package / "__main__.py")
     assert Path(record["cwd"]).samefile(kit.root)
     assert record["getaddrinfo"] == "_deny_getaddrinfo"
+    assert record["pythonpath"].split(os.pathsep) == wanted
     argv = record["argv"]
     assert argv[argv.index("--certificate-path") + 1] == CERT_PATH
     assert argv[argv.index("--certificate-thumbprint") + 1] == THUMBPRINT

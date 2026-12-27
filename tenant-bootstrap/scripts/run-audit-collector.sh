@@ -130,6 +130,34 @@ if [[ -n "$CERTIFICATE_PASSWORD_ENV" && -n "$CERTIFICATE_PASSWORD_FILE" ]]; then
   exit 2
 fi
 
+# An empty entry means the current folder. This changes only the wrapper's environment.
+drop_kit_from_pythonpath() {
+  [[ -n "${PYTHONPATH:-}" ]] || return 0
+  local remaining="${PYTHONPATH}:" kept="" cwd entry parts part resolved
+  cwd="$(pwd -P)"
+  while [[ -n "$remaining" ]]; do
+    entry="${remaining%%:*}"
+    remaining="${remaining#*:}"
+    parts="${entry:-.}/"
+    [[ "$parts" == /* ]] || parts="${cwd}/${parts}"
+    # Python resolves ".." by name before it follows links, which -ef alone would not do.
+    resolved=""
+    while [[ -n "$parts" ]]; do
+      part="${parts%%/*}"
+      parts="${parts#*/}"
+      case "$part" in
+        ""|.) ;;
+        ..) resolved="${resolved%/*}" ;;
+        *) resolved="${resolved}/${part}" ;;
+      esac
+    done
+    [[ "${resolved:-/}" -ef "$TENANT_BOOTSTRAP_ROOT" ]] || kept+="${entry}:"
+  done
+  # Python ignores an empty PYTHONPATH, so a lone empty entry is written as a dot.
+  [[ "$kept" != ":" ]] || kept=".:"
+  PYTHONPATH="${kept%:}"
+}
+
 # The audit runs from another folder below, so relative key and password paths are made absolute first.
 absolute_path() {
   case "$1" in
@@ -200,6 +228,8 @@ else
   # run-enterprise-audit.sh starts in the kit directory. Without -P Python finds
   # the kit's forwarder there before it finds the installed package.
   MODULE_ARGS=(-P "${MODULE_ARGS[@]}")
+  # -P leaves PYTHONPATH alone, so the kit folder must also be removed from it.
+  drop_kit_from_pythonpath
 fi
 
 # Certificate location, thumbprint and password source are sensitive (secret_hygiene.py); only the
