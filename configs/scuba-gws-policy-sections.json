@@ -1023,7 +1023,8 @@
       "manual": true,
       "events": false,
       "sections": [
-        "gws_tenant"
+        "gws_tenant",
+        "gws_policies"
       ]
     },
     "GWS.GEMINI.3.2v1": {
@@ -1034,7 +1035,8 @@
       "manual": true,
       "events": false,
       "sections": [
-        "gws_tenant"
+        "gws_tenant",
+        "gws_policies"
       ]
     },
     "GWS.GEMINI.4.1v1": {
@@ -1045,7 +1047,8 @@
       "manual": true,
       "events": false,
       "sections": [
-        "gws_tenant"
+        "gws_tenant",
+        "gws_policies"
       ]
     },
     "GWS.GMAIL.1.1v1": {

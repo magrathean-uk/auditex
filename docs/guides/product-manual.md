@@ -199,9 +199,10 @@ Auditex does not recognise. A policy is `not_met` only when a violating value wa
 the run's `model_assessment.json`; `auditex report render` shows them under "CISA SCuBA Google Workspace (ScubaGoggles
 v1.1.0)", and `auditex explain` answers them in plain sentences.
 
-ScubaGoggles v1.1.0 leaves seventeen policies to a manual check. Auditex has no rule for them, so they always read `not_assessed` with "check it by hand in the Admin console":
+ScubaGoggles v1.1.0 leaves seventeen policies to a manual check. Auditex has a rule for three of them, GEMINI 3.1, 3.2 and
+4.1 (Gemini conversation history, retention and sharing). It has no rule for the other fourteen, so they always read `not_assessed` with "check it by hand in the Admin console":
 CALENDAR 3.2; COMMONCONTROLS 8.3, 9.1, 9.2, 14.1, 14.2, 16.3, 16.4, 18.1 and 18.2; DRIVEDOCS 1.10, 1.11 and 5.2;
-GEMINI 3.1, 3.2 and 4.1; and MEET 6.3. Where Auditex reads the setting differently from ScubaGoggles (unknown never passes), the output contract
+and MEET 6.3. Where Auditex reads the setting differently from ScubaGoggles (unknown never passes), the output contract
 lists each difference under "SCuBA answers for Google Workspace".
 
 The answers need the `google_policies`, `google_setting_events` and `google_sso_assignments` collectors (in the
@@ -460,7 +461,7 @@ A gate never reads missing evidence as "nothing found". Every run it reads must 
 | `bundle_integrity_mismatch`, `bundle_integrity_invalid`, `bundle_integrity_absent` | An artifact no longer matches `bundle-hashes.json` (or a symbolic link, an unexpected file or a SQLite sidecar beside the evidence index sits in the run), the manifest cannot be read, or a bundle finalized under contract `2026-10-22` or later has none. `integrity` lists the paths. The manifest is unsigned: it stops accidental and naive edits, not someone who can re-hash (use `--expect-manifest-sha256`). |
 | `expected_manifest_sha256_mismatch`, `expected_manifest_sha256_invalid` | `--expect-manifest-sha256` was given and the run's `bundle-hashes.json` has another digest or is missing, or the value is not a SHA-256. `integrity` shows both digests. |
 | `unreadable_findings`, `missing_findings`, `findings_inconsistent` | The findings file is empty, unreadable or not a list; a declared file is missing; or the file, manifest and report pack disagree (in the set of findings, or in a finding's status, severity or rule). |
-| `incomplete_coverage` | A collector did not complete, or `overall_status` is not `ok`. Pass `--allow-partial` to accept known gaps; they are listed under `coverage` and in `warnings`. |
+| `incomplete_coverage` | A collector did not complete, or `overall_status` is not `ok`. Pass `--allow-partial` to accept known gaps; they are listed under `coverage` and in `warnings`. Also: a run that would pass while an answer at or above the threshold is withheld for the Conditional Access policy plans (`withheld_answers`); `--allow-partial` does not accept it. |
 | `no_completed_collectors` | No collector completed. `--allow-partial` does not override this. |
 | `collector_parity_lost` | (`gate-drift`) The current run completed fewer collectors than the baseline. |
 | `tenant_guard` | (`gate-drift`) The runs are not from the same tenant. |

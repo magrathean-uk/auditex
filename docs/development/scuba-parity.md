@@ -120,6 +120,10 @@ row: a failed prerequisite is not a documented rule difference.
   CC.6.2 against a ScubaGoggles `fail` with `data_unavailable_user_read_incomplete` has no entry either: an
   inconsistent or partial user read proves no super admin count, so Auditex withholds while ScubaGoggles counts the
   accounts it holds; that is a data gap, reported as `auditex_not_assessed` (AIRR R1, seed 6102 index 71).
+- `parity-i304 Dn`: rows D3800 to D3802, the three Gemini policies (GEMINI.3.1, 3.2 and 4.1) that ScubaGoggles marks for a
+  manual check and Auditex decides (rows D28 to D30 of the output contract's table). Each covers `manual` against `met`,
+  `not_met` or `not_applicable`; `not_assessed` against `manual` is `neither_decided` and needs no entry. The sweep lists
+  an upstream manual check without scoring it.
 - `m365-spec Dn`: the value-rules spec v3.9.1 divergences from the pinned ScubaGear Rego. These are derived from
   the spec's replay vectors whose disagreement reads `expected: Dn` (vectors sha256 recorded in the file),
   grouped by policy and D id, with the Rego gold mapped to a CISA class and the rule's verdict and reason codes
@@ -129,6 +133,8 @@ row: a failed prerequisite is not a documented rule difference.
   narrows a setting: PIM for Groups behind a highly privileged role (D3500), and further conditions or exceptions of the
   external mail rule (D3501). The same reading of a switched-off Safe Attachments or default app management policy, of
   narrowed DLP locations and of user-level Teams external access lands on verdict pairs that the `m365-spec` rows cover.
+  Conditional Access policy plans have no entry: ScubaGear reads none, and no generated tenant has one, so its answers rest
+  on the policies alone.
 - `parity-visible-warning Dn`: a value that meets the letter of the pinned ScubaGear rule and not the text of the
   baseline. D3600: a rule that prepends only a space to the subject of external mail warns nobody, so Auditex answers
   not met. ScubaGear counts the characters and passes.
@@ -136,6 +142,9 @@ row: a failed prerequisite is not a documented rule difference.
   certificate the org-wide app settings of Teams are not read, and ScubaGear answers MS.TEAMS.5.1v2 to 5.3v2 from the app
   permission policies. They no longer apply if the tenant has moved to app centric management, so Auditex answers not
   assessed.
+- `parity-replaced-settings Dn`: a setting that Microsoft replaced and the pinned ScubaGear rule still reads. D3803:
+  MS.SHAREPOINT.2.1v1 and 2.2v1 when a newer per-service default link setting disagrees with, or cannot be read beside,
+  the older one. ScubaGear reads the older one only and passes.
 - D19 (no top-level event before a child-unit violation) matches `no_events` only, never `Error`.
 
 An entry may name a `condition`: the tenant state the difference comes from, described under `conditions` in the file.

@@ -22,6 +22,20 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   cover an administrator who is only eligible for the role in Privileged Identity Management. Both raise high findings.
   A condition that Auditex does not read makes the verdict unknown. Listed emergency access accounts no longer make
   administrator MFA read as not enforced.
+- **Conditional Access policy plans.** Microsoft Entra applies the enabled rules of a policy plan (preview) beside the
+  Conditional Access policies, and Auditex did not read them. It now reads whether a rule is enabled, and does not judge
+  what the rule requires. A pass that rests on the policies stays. Where a rule is enabled, or the plans could not be read
+  in full, a failed MFA, administrator MFA, legacy authentication or risk policy check becomes `not_assessed`, and so does
+  a not met answer of the ten SCuBA Conditional Access policies. `auditex gate` and `gate-drift` do not pass a run on such
+  an answer. The emergency access check passes only when the run read that no plan rule is enabled. A tenant that
+  Microsoft Graph does not offer the plans to is judged on its policies alone. The read needs no new permission, and a
+  refused plan read does not make a run partial (#309).
+- A run from before the plans were read keeps its failed Conditional Access checks, with a note in the finding. Its
+  emergency access check reads `not_assessed` when it is assessed again.
+- **SharePoint default sharing link.** Microsoft replaced the default link type and permission with settings for SharePoint
+  and for OneDrive. The opt-in SharePoint admin read now keeps them. Where the older setting is compliant and a newer one
+  disagrees or cannot be read, MS.SHAREPOINT.2.1v1 and 2.2v1 are `not_assessed` in place of met, and so is CIS 7.2.7 for
+  the link type. A newer setting never makes a pass by itself, and a failed older setting still fails (#305).
 - **Administrators and accounts.** Disabled Global Administrators do not count towards the minimum, and having none is a
   finding. An account whose state is unknown does not make up the minimum. Accounts without a creation date are judged
   on their last sign-in.
@@ -340,8 +354,11 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 #### Google Workspace
 
 - The 17 policies that ScubaGoggles leaves to a manual check no longer say that no API exposes the setting. Google's Policy API
-  returns some of them, the Gemini settings included; Auditex has no rule for them. They stay not assessed. A saved assessment
-  with the old text stays valid, and a new report lists these policies with that reason instead of an explanation.
+  returns some of them. A saved assessment with the old text stays valid, and a new report lists these policies with that
+  reason instead of an explanation.
+- Three of those policies now get an answer: Gemini conversation history, retention and sharing (GWS.GEMINI.3.1, 3.2 and
+  4.1), from the Policy API settings that Auditex already collects. A history that is turned off fails the retention policy
+  too. The other 14 stay not assessed (#304).
 - A Google OAuth token cache is now used only for the `--domain` it was signed in for. A run for another domain opens
   a new sign-in and leaves the cache as it is, and a cache written by an earlier version signs in once more. The
   set-up guide names one cache file for each customer (`.secrets/google-token-<domain>.json`).

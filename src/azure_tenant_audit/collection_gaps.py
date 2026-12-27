@@ -85,6 +85,9 @@ REASON_TEAMS_POWERSHELL_NOT_SUPPORTED = "teams_powershell_not_supported"
 REASON_M365_CLI_NOT_USED = "m365_cli_not_used"
 # A mail-enabled user that has no Exchange Online mailbox.
 REASON_NO_MAILBOX = "no_mailbox"
+# Graph does not serve the Conditional Access policy plans (beta, preview) to the tenant: there is nothing to measure, so the
+# coverage row is a skip with this reason and no gap.
+REASON_POLICY_PLANS_NOT_OFFERED = "policy_plans_not_offered"
 # An inbox rule names the folder it moves mail to by an ID, and reading the folder needs a permission that is optional.
 REASON_MAIL_FOLDER_PERMISSION = "mail_folder_permission_not_granted"
 SECTION_GAP_REASON_TEXT = {
@@ -368,11 +371,12 @@ def section_gap_records(coverage_rows: Iterable[Any]) -> list[dict[str, Any]]:
     normalized ``collection_gaps``, the handoff limitations and the gates. The aggregate row of a read and its derived
     ``<section>Fanout`` row are one section gap: ``status`` is ``failed`` when the read itself (a row that is not derived)
     failed, ``skipped`` when all its rows were skipped, else ``partial``. ``reason`` is the truncation or explicit skip
-    reason, or ``read_failed`` when neither is recorded.
+    reason, or ``read_failed`` when neither is recorded. A list that Graph does not offer to the tenant is no gap: nothing
+    was left unread.
     """
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in latest_coverage(coverage_rows):
-        if row.get(SECTION_SCOPED) is not True or row.get("status") == "ok":
+        if row.get(SECTION_SCOPED) is not True or row.get("status") == "ok" or row.get("reason") == REASON_POLICY_PLANS_NOT_OFFERED:
             continue
         collector = str(row.get("collector") or "")
         section = section_name(str(row.get("name") or ""))

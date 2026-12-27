@@ -27,6 +27,7 @@ from azure_tenant_audit.bundle_integrity import (
 )
 from azure_tenant_audit.citations import build_citation_summary, dedupe_citations
 from azure_tenant_audit.collection_gaps import section_name
+from azure_tenant_audit.conditional_access_plans import hidden_by_plans
 from azure_tenant_audit.diffing import (
     MalformedRunEvidence,
     diff_run_directories,
@@ -768,8 +769,13 @@ def _inbox_rule_breach_gap(rule_id: str, own: Mapping[str, Any]) -> str | None:
 
 
 # What a rule needs before it can pass, but not before it can raise its finding: a baseline without it could have raised a
-# finding that only the later run has, so that finding is new. Open federation shows in the organisation-wide setting alone.
-_GAPS_OF_THE_PASS_ONLY = frozenset({"rule_inputs:federation_user_policies_not_read"})
+# finding that only the later run has, so that finding is new. Open federation shows in the organisation-wide setting alone,
+# and a broad default sharing link in the older setting alone.
+_GAPS_OF_THE_PASS_ONLY = frozenset({
+    "rule_inputs:federation_user_policies_not_read",
+    "rule_inputs:sharing_settings_disagree:default_sharing_link_type",
+    "rule_inputs:sharing_setting_unusable:default_sharing_link_type",
+})
 
 
 def reassessment_gap(
@@ -779,6 +785,7 @@ def reassessment_gap(
     *,
     parameters: tuple[Mapping[str, Any] | None, Mapping[str, Any] | None] | None = None,
     unevaluated: Mapping[str, str] | None = None,
+    raised: bool = False,
 ) -> str | None:
     """Why a finding that is gone from a later run cannot be called resolved, or ``None``.
 
@@ -795,6 +802,10 @@ def reassessment_gap(
     baseline alignment: ``identity`` as read for every rule but the sign-in rules, ``identity_governance`` as not
     applicable. ``unevaluated`` is ``unevaluated_rules`` of the later run: a rule whose
     field Google did not return there was not judged for every object.
+
+    ``raised`` asks the other question, whether the run of ``snapshot`` could have raised a finding that it does not
+    hold. The policy plans are needed for a pass, and stand in the way of a finding only where they withheld it
+    (``hidden_by_plans``).
     """
     collector = str(finding.get("collector") or "")
     if not collector:
@@ -824,6 +835,8 @@ def reassessment_gap(
     inputs = rule_inputs_gap(rule_id, own)
     if not inputs and own is not None and own is not snapshot and is_breach_rule(rule_id):
         inputs = _inbox_rule_breach_gap(rule_id, own)
+    if inputs and raised and "policy_plans_" in inputs and own is not None and hidden_by_plans(own, finding) is None:
+        inputs = None
     if inputs:
         return f"rule_inputs:{inputs}"
     if "identity" in limited and rule_id in _SIGNIN_ACTIVITY_RULES:
@@ -1094,7 +1107,7 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
             gap: str | None = "rule_not_in_baseline"
         else:
             gap = reassessment_gap(
-                right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]),
+                right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]), raised=True,
             )
             gap = (gap or baseline_mailboxes.gap(right[key])
                    or _unread_audit_gap(right[key], left_manifest, left_sections) or _section_gap(right[key], left_manifest))

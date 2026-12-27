@@ -640,3 +640,48 @@ def test_optional_full_source_vectors_accepts_a_stage1_only_source(tmp_path, mon
     source.write_text("".join(json.dumps(row) + "\n" for row in rows))
     monkeypatch.setenv("AUDITEX_TEST_VALUE_RULE_VECTORS_V391", str(source))
     test_optional_full_source_vectors()
+
+
+# Issue 305: the newer per-service default link settings replace DefaultSharingLinkType and DefaultLinkPermission.
+NEWER_LINK_SETTINGS = {
+    "MS.SHAREPOINT.2.1v1": ("DefaultSharingLinkType", ("CoreDefaultShareLinkScope", "OneDriveDefaultShareLinkScope"),
+                            (-1, 2), (0, 1), (-2, 3)),
+    "MS.SHAREPOINT.2.2v1": ("DefaultLinkPermission", ("CoreDefaultShareLinkRole", "OneDriveDefaultShareLinkRole"),
+                            (0, 1), (2, 3, 4), (-1, 5)),
+}
+
+
+def _link_answer(policy, item):
+    record = assess(policy, {"SPO_tenant": [item]})
+    return record["verdict"], record["cell"], record["reason_code"], record["reason_text"]
+
+
+@pytest.mark.parametrize("policy", NEWER_LINK_SETTINGS)
+def test_newer_link_setting_withholds_met_only_on_a_conflict_or_unusable_value(policy):
+    old, fields, agreeing, conflicting, outside = NEWER_LINK_SETTINGS[policy]
+    assert _link_answer(policy, {old: 1})[0] == "met"  # absent: today's answer
+    for field in fields:
+        for value in agreeing:
+            assert _link_answer(policy, {old: 1, field: value})[0] == "met", (field, value)
+        for value in conflicting:
+            verdict, cell, code, text = _link_answer(policy, {old: 1, field: value})
+            assert (verdict, cell, code) == ("not_assessed", "value_outside_set",
+                                             "data_unusable_item_value"), (field, value)
+            assert field in text and old in text and "disagree" in text
+        for value in (None, True, False, "1", 1.0, [], {}, *outside):
+            verdict, cell, code, text = _link_answer(policy, {old: 1, field: value})
+            expected = "value_outside_set" if type(value) is int else "field_unusable"
+            assert (verdict, cell, code) == ("not_assessed", expected, "data_unusable_item_value"), (field, value)
+            assert field in text and "disagree" not in text
+    # A known disagreement in one service is reported over an unreadable value in the other, whichever comes first.
+    for first, second in (fields, fields[::-1]):
+        assert "disagree" in _link_answer(policy, {old: 1, first: None, second: conflicting[0]})[3]
+
+
+@pytest.mark.parametrize("policy", NEWER_LINK_SETTINGS)
+def test_newer_link_setting_never_creates_met_or_changes_a_failure(policy):
+    old, fields, agreeing, conflicting, outside = NEWER_LINK_SETTINGS[policy]
+    for value in (*agreeing, *conflicting, *outside, None):
+        newer = {field: value for field in fields}
+        assert _link_answer(policy, {old: 2, **newer})[:2] == ("not_met", "value_noncompliant"), value
+        assert _link_answer(policy, newer)[:2] == ("not_assessed", "field_absent"), value

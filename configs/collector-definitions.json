@@ -44,7 +44,7 @@
     },
     "conditional_access": {
       "enabled": true,
-      "description": "Conditional Access policy targeting, security defaults, and advanced policy dependency surfaces.",
+      "description": "Conditional Access policy targeting, security defaults, advanced policy dependency surfaces, and whether a rule of a policy plan (preview, Graph beta) is enabled.",
       "required_permissions": [
         "Policy.Read.All",
         "Directory.Read.All"
@@ -54,7 +54,9 @@
         "identitySecurityDefaultsEnforcementPolicy",
         "namedLocations",
         "authenticationStrengthPolicies",
-        "authenticationContextClassReferences"
+        "authenticationContextClassReferences",
+        "conditionalAccessPlans",
+        "conditionalAccessPlanRules"
       ]
     },
     "defender": {

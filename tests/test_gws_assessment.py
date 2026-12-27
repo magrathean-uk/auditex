@@ -92,9 +92,9 @@ def test_a_log_based_answer_as_2026_12_1_wrote_it_still_validates(tmp_path: Path
 
 
 def test_a_manual_check_as_2026_12_1_wrote_it_still_validates(tmp_path: Path) -> None:
-    """The text said that no API exposes the setting. Google's Policy API returns some of them, the Gemini ones included."""
+    """The text said that no API exposes the setting. Google's Policy API returns some of them."""
     write(tmp_path, "run-manifest.json", {"run_id": "google", "platform": "google_workspace"})
-    result = assess_run(tmp_path, policies=["GWS.GEMINI.3.1v1"])
+    result = assess_run(tmp_path, policies=["GWS.MEET.6.3v1"])
     [row] = result["policies"]
     assert "no read-only" not in json.dumps(result) and "ScubaGoggles v1.1.0 marks this policy" in row["rule_precheck"]["reason_text"]
     row.pop("explainer", None)
@@ -104,6 +104,56 @@ def test_a_manual_check_as_2026_12_1_wrote_it_still_validates(tmp_path: Path) ->
     validate_assessment(result)
     row["rule_precheck"]["reason_text"] = "Data unavailable: no API exposes this setting."
     with pytest.raises(ValueError, match="cell or reason"):
+        validate_assessment(result)
+
+
+GEMINI_MANUAL_TEXTS = (
+    "Data unavailable: ScubaGoggles v1.1.0 marks this policy for a manual check and Auditex has no rule for it; check "
+    "it by hand in the Admin console against the baseline text.",
+    "Data unavailable: no read-only Google Workspace API exposes this setting; check it by hand in the Admin console "
+    "against the baseline text.")
+
+
+def _as_saved_manual_check(result: dict, text: str) -> dict:
+    """The row exactly as the ``manual_only`` rule wrote it, before issue 304 gave the policy a setting rule."""
+    [row] = result["policies"]
+    pid = row["policy_id"]
+    row.update(
+        claims=[{"id": "requirement_met", "status": "unknown", "value": None, "evidence_ids": ["e0", "e1"]},
+                {"id": "policy_criticality", "status": "confirmed", "value": "SHALL", "evidence_ids": ["e0"]}],
+        limitations=["evidence_unusable"], recommendations=["review_policy_against_baseline_text"],
+        rule_precheck={"class": "value_rule", "rule_id": f"{pid}.manual_only", "section": ["gws_tenant"],
+                       "field": None, "value": None, "cell": "manual_check",
+                       "reason_code": "data_unavailable_manual_check", "reason_text": text},
+        explainer={"explanation": f"Saved explanation. {text}",
+                   "remediation_steps": ["Check the setting by hand in the Admin console against the baseline."],
+                   "evidence_refs": ["e0", "e1"]})
+    return result
+
+
+@pytest.mark.parametrize("text", GEMINI_MANUAL_TEXTS, ids=["2026-12-25", "2026-12-1"])
+@pytest.mark.parametrize("policy", ["GWS.GEMINI.3.1v1", "GWS.GEMINI.3.2v1", "GWS.GEMINI.4.1v1"])
+def test_a_saved_gemini_manual_check_still_validates(tmp_path: Path, policy: str, text: str) -> None:
+    write(tmp_path, "run-manifest.json", {"run_id": "google", "platform": "google_workspace"})
+    result = _as_saved_manual_check(assess_run(tmp_path, policies=[policy]), text)
+    validate_assessment(result)
+    # Only the released answer is accepted: not another text, verdict or policy under the old rule id.
+    row = result["policies"][0]
+    for change in ({"reason_text": "Data unavailable: no API exposes this setting."},
+                   {"rule_id": "GWS.MEET.6.3v1.manual_only"}, {"reason_code": "no_unit_violates"}):
+        broken = json.loads(json.dumps(result))
+        broken["policies"][0]["rule_precheck"].update(change)
+        with pytest.raises(ValueError):
+            validate_assessment(broken)
+    row["claims"][0].update(status="confirmed", value=True)
+    with pytest.raises(ValueError):
+        validate_assessment(result)
+
+
+def test_a_setting_policy_never_takes_a_manual_answer(tmp_path: Path) -> None:
+    write(tmp_path, "run-manifest.json", {"run_id": "google", "platform": "google_workspace"})
+    result = _as_saved_manual_check(assess_run(tmp_path, policies=["GWS.MEET.3.1v1"]), GEMINI_MANUAL_TEXTS[0])
+    with pytest.raises(ValueError):
         validate_assessment(result)
 
 

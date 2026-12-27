@@ -104,6 +104,7 @@ advicemessage
 affected
 affectedcount
 affectedobjects
+affectedplans
 after
 afterdatetime
 afterduration
@@ -892,6 +893,8 @@ compromised
 concealednames
 conditionalaccess
 conditionalaccessgraph
+conditionalaccessplanrules
+conditionalaccessplans
 conditionalaccesspolicies
 conditionalaccesspolicy
 conditions
@@ -973,6 +976,8 @@ copilotusageobjects
 copilotusagereports
 copyto
 core
+coredefaultsharelinkrole
+coredefaultsharelinkscope
 coremissing
 coreready
 coresecurity
@@ -1397,6 +1402,8 @@ enabledmissing
 enablednotboolean
 enabledpolicies
 enabledpolicycount
+enabledrule
+enabledrulecount
 enabledsecuritygroups
 enablefilefilter
 enablefirstcontactsafetytips
@@ -2703,6 +2710,7 @@ newatorabovethreshold
 newcount
 newcountatorabovethreshold
 newcredentials
+newersettings
 newest
 newexcludedids
 newfindings
@@ -2738,6 +2746,7 @@ nodomains
 nodomainviolates
 noenabledalertpolicies
 noenabledriskpolicies
+noenabledrule
 noevidence
 noexpiration
 nofullprotectionrule
@@ -2820,6 +2829,7 @@ notlookedup
 notlookedupcount
 notmet
 notneeded
+notoffered
 notread
 notreassessed
 notreassessedcount
@@ -2827,6 +2837,7 @@ notreassessedfindings
 notreported
 notrulegated
 notrun
+notset
 notshown
 noun
 nounitviolates
@@ -2914,6 +2925,8 @@ omittedsections
 oneadmin
 onedrive
 onedriveadaptivescopesexception
+onedrivedefaultsharelinkrole
+onedrivedefaultsharelinkscope
 onedrivefilecontentreads
 onedriveforbusiness
 onedrivelocation
@@ -3148,6 +3161,7 @@ pinnedrevision
 pinvalid
 placeholders
 plane
+planid
 plannedcommands
 platform
 platformcounts
@@ -3165,6 +3179,8 @@ policies
 policiesexclusionunverified
 policiesmissingbreakglassexclusion
 policiesnotlisted
+policiesonlyreadings
+policiesonlyverdict
 policiesread
 policieswithoutexclusion
 policieswithoutexplanation
@@ -3193,6 +3209,12 @@ policynames
 policynotincatalogue
 policynotinexport
 policyobjectabsent
+policyplans
+policyplansenabledrule
+policyplansnotoffered
+policyplansnotread
+policyplansrulestateunknown
+policyplanstruncated
 policyquery
 policyreadincomplete
 policyrisklevelsunreadable
@@ -3765,6 +3787,7 @@ rulesourcetype
 rulespassed
 rulesspec
 rulessupporting
+rulestateunknown
 rulestateunusable
 rulestatuses
 ruleswithproofrows
@@ -4583,6 +4606,7 @@ unsanctionedexclusions
 unseenenumvalue
 unseenshape
 unselectedcollectors
+unsetvalue
 unsuccessful
 unsuccessfulcount
 unsupported

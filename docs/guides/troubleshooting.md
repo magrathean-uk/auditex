@@ -169,6 +169,15 @@ Open `validation.json` and fix the specific issue. Common causes:
 
 Do not hand-edit generated output. Fix the collector, normalizer, or report generation path, then rerun.
 
+### A gate is blocked with `withheld_answers`
+
+`auditex gate` or `gate-drift` ends with exit status 2, code `incomplete_coverage` and a list `withheld_answers`. The
+policies lack a control, and a Conditional Access policy plan (preview) may supply it: a rule of a plan is enabled, or the
+plans could not be read. Auditex does not judge plan rules, so it neither passes nor fails the control. When the state is
+`not_read` or `truncated`, let the audit identity read the plans and run again. When it is `enabled_rule`, review the
+enabled rules in the Microsoft Entra admin center and record your decision outside the gate: the gate stays blocked at
+that severity until the policies set the control. `--allow-partial` does not change this.
+
 ### Finding has no proof row
 
 The finding is unsupported for customer handoff. Add or fix `evidence_refs` in the finding source and rerun finalization.

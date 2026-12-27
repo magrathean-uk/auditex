@@ -274,6 +274,12 @@ These are fixture figures with the gate unedited, plumbing figures, not coverage
 | MS.TEAMS.5.2v2 | app_policies: missing_artifact/-; tenant_app_settings: missing_artifact/- |
 | MS.TEAMS.5.3v2 | app_policies: missing_artifact/-; tenant_app_settings: missing_artifact/- |
 
+### Newer SharePoint default link settings
+
+`SPO_tenant` in a ScubaGear export can hold `CoreDefaultShareLinkScope`, `OneDriveDefaultShareLinkScope`, `CoreDefaultShareLinkRole` and `OneDriveDefaultShareLinkRole`.
+Pruning drops them from the model evidence, and the value rules read them: a disagreement with the older setting leaves
+`MS.SHAREPOINT.2.1v1` or `2.2v1` `not_assessed`, as for a run. An export without them answers from the older settings.
+
 ### Proof-table pruning outcomes
 
 | Section | Proof verdict | Clean keys/outcome | Real-format keys/outcome | Qualifier withheld in either fixture |

@@ -237,6 +237,8 @@ def test_read_level_draws_render_and_replay_as_the_model(gws_pools) -> None:
     offline replay of that sample answers every policy as the model's sections do (lane B)."""
     from scuba_parity import assess
     from scuba_parity.sweep import module_renderer, offline_verdicts
+
+    from azure_tenant_audit.value_rules.gws.catalogue import row_for
     render = module_renderer("gws")
     full = parse_parity_spec(next(s for s in json.loads(
         (SCRIPTS / "synth_tenants" / "specs" / "parity-full.json").read_text())["specs"] if s["provider"] == "gws"))
@@ -262,4 +264,8 @@ def test_read_level_draws_render_and_replay_as_the_model(gws_pools) -> None:
             assert any(row["policyQuery"]["orgUnit"].removeprefix("orgUnits/") in {"gone", "moved"} - listed
                        for row in policies["policySettings"]["value"])
         ours = assess.assess_gws_sections(tenant.sections)
-        assert offline_verdicts("gws", views.sample, full.as_of, views.domain) == ours, mutator
+        theirs = offline_verdicts("gws", views.sample, full.as_of, views.domain)
+        assert theirs.keys() == ours.keys(), mutator
+        # What only the export view holds (``export_only``) is not in the sample, so its policies can answer differently.
+        assert [policy for policy in ours if ours[policy] != theirs[policy]
+                and not set(row_for(policy)["sections"]) & set(views.export_only)] == [], mutator

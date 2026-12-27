@@ -42,6 +42,12 @@ from azure_tenant_audit.bundle_integrity import (
     manifest_digest_problem,
     normalize_digest,
 )
+from azure_tenant_audit.conditional_access_plans import (
+    Withheld,
+    hidden_by_plans,
+    severity_rank,
+    withheld_rules,
+)
 from azure_tenant_audit.guarded_io import (
     UnsafeRunFileError,
     current_context,
@@ -65,6 +71,7 @@ from azure_tenant_audit.waivers import (
 
 from .compare import (
     LaterRun,
+    NormalizedSections,
     _parse_utc,
     compare_customer_ids,
     last_session_started,
@@ -631,6 +638,10 @@ def gate_findings(
 
     accepted_summary = accepted_risk_summary(rows)
     warnings.extend(accepted_summary["warnings"])
+    # A run that fails anyway says so; one that would pass must not, while an answer that could fail it is withheld.
+    withheld = [] if triggered else _withheld_at_threshold(bundle, threshold_rank)
+    if withheld:
+        return _blocked(_withheld_error(withheld, "run"), **context, coverage=coverage, warnings=warnings)
     return {
         "pass": not triggered,
         "status": "pass" if not triggered else "fail",
@@ -651,6 +662,26 @@ def gate_findings(
         "coverage": coverage,
         "warnings": warnings,
     }
+
+
+def _withheld_at_threshold(bundle: RunBundle, threshold_rank: int) -> list[Withheld]:
+    """The answers the run withheld because of the Conditional Access policy plans, at or above the threshold."""
+    return [
+        item for item in withheld_rules(NormalizedSections(bundle))
+        if item.severity is not None and severity_rank(item.severity) >= threshold_rank
+    ]
+
+
+def _withheld_error(withheld: list[Withheld], label: str) -> GateInputError:
+    """A withheld answer is missing evidence: a finding at the threshold may be among what was not judged."""
+    named = ", ".join(f"{item.rule_id} ({item.severity})" for item in withheld)
+    return GateInputError(
+        "incomplete_coverage",
+        f"{label} withheld {len(withheld)} answer(s) at or above the threshold because of the Conditional Access policy "
+        f"plans: {named}. Plan rules are not judged: review the enabled rules in the Microsoft Entra admin center, or "
+        "let the audit identity read the plans and run again. --allow-partial does not accept a withheld answer",
+        withheld_answers=[{"rule_id": item.rule_id, "severity": item.severity, "policy_plans": item.state} for item in withheld],
+    )
 
 
 def _index(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -782,6 +813,17 @@ def gate_drift(
         if rule_only_in(str(current_index[key].get("rule_id") or ""), current_manifest, baseline_manifest)
     ]
     new_keys = [key for key in added_keys if key not in newly_assessed_keys]
+    # A finding that the baseline withheld, because it could not read the policy plans, is not one the tenant gained since.
+    baseline_sections = NormalizedSections(baseline_bundle)
+    hidden = {key: hidden_by_plans(baseline_sections, current_index[key]) for key in new_keys}
+    hidden = {key: f"rule_inputs:{reason}" for key, reason in hidden.items() if reason}
+    new_keys = [key for key in new_keys if key not in hidden]
+    if hidden:
+        warnings.append(
+            f"{len(hidden)} finding(s) were withheld in the baseline because it did not read the Conditional Access policy "
+            "plans; they are listed under newly_assessed and do not fail the drift gate (auditex gate judges the current "
+            "run on its own)"
+        )
     if newly_assessed_keys:
         warnings.append(
             f"{len(newly_assessed_keys)} finding(s) come from rules the baseline's Auditex version did not have; they are "
@@ -872,6 +914,20 @@ def gate_drift(
     passed = not (
         new_above_threshold or reactivated_above_threshold or stale_accepted_above_threshold or worsened_above_threshold
     )
+    # An answer the current run withheld can hold a new finding, unless the baseline already had it open at that severity.
+    # One that was accepted there could fail the gate as reactivated, and one that was closed was no open gap.
+    withheld = [
+        item for item in _withheld_at_threshold(current_bundle, threshold_rank)
+        if not any(
+            str(row.get("rule_id")) == item.rule_id and severity_rank(_severity(row)) >= severity_rank(item.severity)
+            for row in baseline_rows if _status_class(row) == "open" and not _is_expired_claim(row)
+        )
+    ] if passed else []
+    if withheld:
+        return ids.scrub_legacy_output(_blocked(
+            _withheld_error(withheld, "current run"), **context,
+            coverage={"baseline": baseline_coverage, "current": current_coverage}, warnings=warnings,
+        ))
     return ids.scrub_legacy_output({
         "pass": passed,
         "status": "pass" if passed else "fail",
@@ -889,9 +945,10 @@ def gate_drift(
         "product_versions": {"baseline": versions["baseline"], "current": versions["current"]},
         "collector_parity": parity,
         "newly_assessed": [
-            {"id": key, **_summary_fields(current_index[key]), "reason": "rule_not_in_baseline"} for key in newly_assessed_keys
+            *({"id": key, **_summary_fields(current_index[key]), "reason": "rule_not_in_baseline"} for key in newly_assessed_keys),
+            *({"id": key, **_summary_fields(current_index[key]), "reason": reason} for key, reason in hidden.items()),
         ],
-        "newly_assessed_count": len(newly_assessed_keys),
+        "newly_assessed_count": len(newly_assessed_keys) + len(hidden),
         "new": [{"id": key, **_summary_fields(current_index[key])} for key in new_keys],
         "resolved": [{"id": key, **_summary_fields(baseline_index[key])} for key in resolved_keys],
         "not_reassessed": not_reassessed,

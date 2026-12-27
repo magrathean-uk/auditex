@@ -24,6 +24,11 @@ Nothing after `2026.12.1` is released.
 - [x] An unread mail folder holds open only what it touches (#298)
 - [x] An iPhone on iOS 17 is past end of life; iOS 15, iOS 16 and macOS 14 are unknown (#302, closes #306)
 
+- [x] Conditional Access policy plans are read, no answer ignores an enabled rule there, and the gates do not pass on a withheld
+  answer (closes #309)
+- [x] Rules for the three Google Gemini policies, documented as differences from ScubaGoggles (closes #304)
+- [x] The newer SharePoint and OneDrive default link settings withhold a pass that rests on the replaced ones (closes #305)
+
 ### Permissions, presets and guides
 
 - [x] Run-bundle contract `2026-12-25` (#293)
@@ -42,18 +47,16 @@ Nothing after `2026.12.1` is released.
 
 ## Open, each with an issue
 
-- [ ] Read Conditional Access policy plans, a preview that Entra applies beside the policies (#309). A first version was built and taken
-  out again: a refused read could make a failing `auditex gate` pass. The issue lists what the review found.
 - [ ] Map CIS Microsoft 365 Foundations 8.0.0 beside 7.0.0 (#303). Needs a full list of its numbers first: the CIS PDF, or published
   audit files. Several 7.0.0 numbers mean something else in 8.0.0, so nothing can be carried over unchecked.
-- [ ] Rules for the three Google Gemini policies (#304). The untrue text is corrected; ScubaGoggles gives no answer to compare with.
-- [ ] SharePoint default sharing link from the newer per-service settings (#305). Needs a published or donated `SPO.Tenant` answer.
 
 ## For the owner
 
 - [ ] Decide on a release. Pushing a calendar tag publishes to PyPI and cannot be undone; the runbook has the steps.
 - [ ] Turn the review rule on signed commits back on in the Greptile dashboard. It was switched off by mistake on 25 December.
 - [ ] Rebuild customer packs that were made before #295: they can name people.
+- [ ] On a lab tenant, look at how `SPO.Tenant` answers the four newer default link settings, and whether role 0 means not
+  set (#305). Microsoft publishes no example answer. Until then an unexpected form reads `not_assessed`, never a pass.
 - [ ] Take a new `gate-drift` baseline once, as the changelog says.
 - [ ] Give the reader app `AuditLog.Read.All` where it was granted only the permissions of `auth_methods` (#302).
 

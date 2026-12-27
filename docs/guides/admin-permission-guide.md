@@ -158,6 +158,7 @@ Typical Microsoft Graph application permissions depend on selected collectors, b
 - `AccessReview.Read.All` and `EntitlementManagement.Read.All` (the rest of the `identity_governance` collector, which the `auto`, `global-reader` and `full` and `config-only` presets now include)
 - The PIM role policies of the directory roles (expiration, notification and approval rules, read for the `privileged_roles` evidence) need no scope beyond `RoleManagement.Read.Directory`, which covers them: an existing registration that grants it needs no change and is not asked to consent again. A new registration that wants least privilege for these policy reads may grant `RoleManagementPolicy.Read.Directory` for them (the `identity_governance` schedule reads still need `RoleManagement.Read.Directory`). Auditex does not require `RoleManagementPolicy.Read.Directory`: scope names are compared exactly, so a tenant that granted the existing set is never shown as blocked for want of it. PIM for Groups policies need `RoleManagementPolicy.Read.AzureADGroup` and are not read. Without either scope the policy reads are recorded as `blocked_permission` and named in `collection_gaps`, the `identity_governance` collector reads `partial`, and no `privileged_roles` evidence is written; its other reads are unaffected.
 - `Policy.Read.All`
+  It also covers the Conditional Access policy plans (preview, Graph beta), of which Auditex reads whether a rule is enabled.
   The authentication methods policy is tenant configuration; the registration report describes user registration.
   Microsoft ended legacy MFA and SSPR method management on 30 September 2025. Security questions are an exception: they are still managed in the legacy password reset policy, which Auditex does not read, and Microsoft [retires them](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-authentication-security-questions) for password reset in March 2027.
   Its migration guide covers tenant
@@ -495,8 +496,13 @@ What it sends, and nothing else:
 2. `GET https://<prefix>-admin.sharepoint.com/_api/SPO.Tenant` with `Accept: application/json;odata=verbose`, no body
    and no query. The route and the `-admin` host form are pinned from ScubaGear's API catalogue (`Get-SharePointAdminApiEndpoint`
    and `Get-SPOTenantRest`). Only `ODBSharingCapability`, `DefaultSharingLinkType`, `DefaultLinkPermission`,
-   `RequireAnonymousLinksExpireInDays`, `FileAnonymousLinkType`, `FolderAnonymousLinkType`, `EmailAttestationRequired`
-   and `EmailAttestationReAuthDays` are kept. One retry follows a 429 or 503 (after its Retry-After; a wait of more than 120 seconds is not made and the read is recorded as throttled); a
+   `RequireAnonymousLinksExpireInDays`, `FileAnonymousLinkType`, `FolderAnonymousLinkType`, `EmailAttestationRequired`,
+   `EmailAttestationReAuthDays`, `CoreDefaultShareLinkScope`, `OneDriveDefaultShareLinkScope`, `CoreDefaultShareLinkRole` and `OneDriveDefaultShareLinkRole` are kept.
+   Microsoft documents the last four as replacing `DefaultSharingLinkType` and `DefaultLinkPermission` for SharePoint
+   (`Core`) and OneDrive separately. Where the older setting is compliant and a newer one is set to anything but
+   Specific people or View, or cannot be read, `MS.SHAREPOINT.2.1v1` or `2.2v1` is `not_assessed`. A newer scope of -1
+   means not set. Auditex reads a newer role of 0 (None) the same way; that is an inference, which Microsoft's
+   reference does not state. One retry follows a 429 or 503 (after its Retry-After; a wait of more than 120 seconds is not made and the read is recorded as throttled); a
    redirect is not followed; the answer is capped at 1 MiB.
 
 Permission (Microsoft Learn, "SharePoint admin APIs authentication and authorization"), on **Office 365
