@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from catalog_check import load_catalog
+
 from azure_tenant_audit.attack_graph import analyze_attack_graph, build_attack_graph
-from azure_tenant_audit.catalog import load_catalog
 from azure_tenant_audit.collectors.directory_relationships import (
     DirectoryRelationshipsCollector,
 )

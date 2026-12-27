@@ -113,11 +113,6 @@ def download_host_allowed(url: str) -> bool:
     return parsed.scheme == "https" and any(host.endswith(suffix) for suffix in _DOWNLOAD_HOST_SUFFIXES)
 
 
-def graph_api_version(url: str) -> str:
-    """Infer the Graph API version from a path or full URL (relative paths are v1.0)."""
-    if url.startswith(GRAPH_BETA_ROOT):
-        return "beta"
-    return "v1.0"
 GRAPH_BATCH_CHUNK_SIZE = 20
 # Per-item answers inside a $batch response that are re-sent (only those items) after the item's Retry-After.
 BATCH_RETRY_STATUSES = frozenset({429, 503, 504})
@@ -1074,7 +1069,7 @@ class GraphClient:
         return list(self.iter_items(path, params=params))
 
     @staticmethod
-    def _batch_request_url(path: str, params: dict[str, Any] | None = None, *, full_url: bool = False) -> str:
+    def _batch_request_url(path: str, params: dict[str, Any] | None = None) -> str:
         parsed = urlparse(path)
         batch_path = parsed.path or "/"
         parts = [item for item in batch_path.split("/") if item]
@@ -1118,11 +1113,7 @@ class GraphClient:
                     {
                         "id": str(index),
                         "method": "GET",
-                        "url": self._batch_request_url(
-                            path,
-                            request_spec.get("params"),
-                            full_url=bool(request_spec.get("full_url", False)),
-                        ),
+                        "url": self._batch_request_url(path, request_spec.get("params")),
                     }
                 )
             results.extend(self._run_batch_chunk(chunk, batch_requests))

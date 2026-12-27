@@ -198,7 +198,7 @@ def test_probe_raw_and_error_snippets_are_masked(tmp_path, monkeypatch, returnco
     monkeypatch.setattr(probe.shutil, "which", lambda name: f"/mock/{name}")
     monkeypatch.setattr(probe, "_subprocess_probe", lambda cmd: (returncode, stdout, stderr))
     writer = AuditWriter(tmp_path, tenant_name="mocktenant", run_name="probe-privacy")
-    rows = probe._probe_toolchain_statuses(include_response=True, log_event=writer.log_event)
+    rows = probe._probe_toolchain_statuses(include_response=True)
     writer.write_json_artifact("toolchain-readiness.json", rows)
     _assert_private(json.dumps(rows))
     for path in writer.run_dir.rglob("*"):

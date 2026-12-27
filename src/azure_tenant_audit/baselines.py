@@ -425,11 +425,6 @@ def unmet_rule_collectors(
     ]
 
 
-def rule_evidence_collector(rule_id: str) -> str | None:
-    collectors = rule_evidence_collectors(rule_id)
-    return collectors[0] if collectors else None
-
-
 def _records(snapshot: Mapping[str, Any] | None, section: str) -> list[dict[str, Any]]:
     if not isinstance(snapshot, Mapping):
         return []

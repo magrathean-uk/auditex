@@ -68,8 +68,6 @@ _POLICY = re.compile(r'MS\.[A-Z]+\.\d+\.\d+v\d+')
 _INVALID = "Invalid ScubaGear export"
 
 VERDICT_MAP = {"Pass": "pass", "Fail": "fail", "Warning": "fail", "N/A": "not_assessed"}
-NOT_ASSESSED_REASONS = ("error", "manual", "third_party", "not_implemented", "warning", "other",
-                        "ledger_unavailable")
 UNMAPPABLE_REGO_POLICIES = (
     "MS.AAD.2.2v1", "MS.AAD.4.1v1", "MS.AAD.8.3v1", "MS.POWERPLATFORM.3.2v1",
     "MS.POWERPLATFORM.4.1v1", "MS.SECURITYSUITE.3.5v1", "MS.SECURITYSUITE.4.2v1",

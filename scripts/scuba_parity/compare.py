@@ -38,7 +38,6 @@ RELEASE_DELTA_CISA = frozenset({"pass", "fail", "manual", "no_events"})
 # 30 Nov 2026; an intended or not_expressible entry never names it.
 DIVERGENCE_CISA = RELEASE_DELTA_CISA | {"error"}
 ERROR_KIND = "upstream_bug"
-CISA_CLASSES = frozenset(CISA_RESULTS.values()) | frozenset(CISA_OVERLAYS.values()) | {"conflicting_rows"}
 
 AUDITEX_VERDICTS = ("met", "not_met", "not_applicable", "not_assessed")
 INVALID_ROW, INVALID_CODE = "invalid", "row_invalid"

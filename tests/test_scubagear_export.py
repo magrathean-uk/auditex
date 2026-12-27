@@ -34,7 +34,6 @@ from auditex.scuba_projection import (
 )
 from auditex.scubagear_export import (
     CA_RESTRICTION_NAMES,
-    NOT_ASSESSED_REASONS,
     SECTION_LEDGERS,
     UNMAPPABLE_REGO_POLICIES,
     VERDICT_MAP,
@@ -60,6 +59,8 @@ from auditex.scubagear_prune_proof import (
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
 from azure_tenant_audit.scuba_assessment import validate_assessment
 
+NOT_ASSESSED_REASONS = ("error", "manual", "third_party", "not_implemented", "warning", "other",
+                        "ledger_unavailable")
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/scubagear-export"
 PROVIDER = FIXTURES / "mocktenant-provider-export.json"
@@ -1742,7 +1743,7 @@ def test_output_dir_and_private_files(tmp_path):
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     (bundle / "run-manifest.json").write_text("{}")
-    for value in (bundle / "nested", bundle.parent if False else bundle / "nested" / "deeper"):
+    for value in (bundle / "nested", bundle / "nested" / "deeper"):
         with pytest.raises(ValueError):
             resolve_output_directory(value)
     _assess(tmp_path / "normal")

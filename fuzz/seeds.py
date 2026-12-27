@@ -100,10 +100,6 @@ def assessment_documents() -> tuple[Any, ...]:
         json.loads((fixtures / name).read_text(encoding="utf-8")) for name in names)
 
 
-def all_documents() -> tuple[dict[str, Any], ...]:
-    return m365_documents() + gws_documents()
-
-
 def _dump(document: Any) -> bytes:
     return json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
 

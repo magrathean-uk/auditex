@@ -396,7 +396,6 @@ class AuditWriter:
         self._mkdir_private(self.run_dir)
         record_run_dir(self.run_dir)
 
-        self.resume_from_path = None
         self.raw_dir = self.run_dir / "raw"
         self._mkdir_private(self.raw_dir)
         self.chunks_dir = self.run_dir / "chunks"
@@ -1412,7 +1411,7 @@ class AuditWriter:
 
         lines = [
             "# Audit Summary",
-            *summary_outcome_lines(self._manifest, coverage_gaps, self.summary.get("collectors", [])),
+            *summary_outcome_lines(self._manifest, coverage_gaps),
             f"- Run ID: {self.run_id}",
             f"- Tenant: {self._manifest['tenant_name']}",
             f"- Mode: {self._manifest['mode']}",
@@ -1479,7 +1478,7 @@ def summary_cell(value: Any) -> str:
     return escaped.replace("<", "&lt;")
 
 
-def summary_outcome_lines(manifest: dict[str, Any], coverage_gaps: Any, collectors: Any) -> list[str]:
+def summary_outcome_lines(manifest: dict[str, Any], coverage_gaps: Any) -> list[str]:
     """The lines that open summary.md: the recorded outcome, contract result, evidence date and the main gaps.
 
     A missing status stays "not recorded"; a status is never inferred from the absence of problems."""

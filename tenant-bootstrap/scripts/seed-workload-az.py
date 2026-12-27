@@ -589,15 +589,6 @@ class GraphClient:
             next_url = body.get("@odata.nextLink")
 
 
-def ensure_mapping(cfg: dict) -> dict[str, str]:
-    return {
-        "identity": cfg["groupNames"]["allUsers"],
-        "copilot": cfg["groupNames"]["copilotPilot"],
-        "reporting": cfg["groupNames"]["reporting"],
-        "entraP2": cfg["groupNames"]["entraP2"],
-    }
-
-
 def resolve_group_ids(client: GraphClient, logger: JsonlLogger, top: int = 999) -> dict[str, str]:
     ids: dict[str, str] = {}
     for group in client.iter_pages("/groups?$select=id,displayName", top=top):

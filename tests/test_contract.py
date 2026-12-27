@@ -189,7 +189,7 @@ def _proof_pack_issues(finding_ids: list[str], row_ids: list[str]) -> list[str]:
     pack = {"findings": [{"id": fid} for fid in finding_ids],
             "proof_table": [{"finding_id": rid, "proof_status": "unsupported"} for rid in row_ids]}
     issues: list[dict] = []
-    _validate_report_pack(Path("."), issues, None, pack)  # type: ignore[arg-type]
+    _validate_report_pack(issues, None, pack)  # type: ignore[arg-type]
     return [issue["code"] for issue in issues]
 
 
@@ -209,5 +209,5 @@ def test_a_blank_legacy_proof_row_id_covers_no_finding() -> None:
 
     pack = {"findings": [{"id": "  "}], "proof_table": [{"finding_id": "  ", "evidence_count": 1}]}
     issues: list[dict] = []
-    _validate_report_pack(Path("."), issues, None, pack)  # type: ignore[arg-type]
+    _validate_report_pack(issues, None, pack)  # type: ignore[arg-type]
     assert "missing_report_proof_table_rows" in [issue["code"] for issue in issues]

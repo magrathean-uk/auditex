@@ -18,7 +18,7 @@ from test_gws_scuba_projection import (
 
 from auditex.cli import main
 from auditex.google_workspace.scuba_projection import project_gws_run
-from auditex.report_policies import _load_policy_explanations
+from auditex.report_policies import _load_policy_section
 from auditex.rule_assessment import assess_run
 from azure_tenant_audit.scuba_assessment import (
     derive_explainer,
@@ -59,7 +59,7 @@ def test_google_assessment_writes_only_the_public_rule_answer(bundle: Path) -> N
     ]
     assert row["explainer"]["evidence_refs"] == ["e0", "e1"]
     assert row["explainer"] == derive_explainer(row)
-    assert _load_policy_explanations(bundle, {"run_id": "synthetic"}) == [
+    assert _load_policy_section(bundle, {"run_id": "synthetic"})[0] == [
         {"policy_id": POLICY, "verdict": "met", "explainer": row["explainer"]},
     ]
     jsonschema.Draft202012Validator.check_schema(SCHEMA)

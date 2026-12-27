@@ -27,22 +27,6 @@ def sensitive_users_digest(addresses: tuple[str, ...], key: bytes) -> str:
     return hmac.new(key, "\n".join(addresses).encode("utf-8"), "sha256").hexdigest()
 
 
-def read_sensitive_users_key(run_dir: str | Path) -> bytes:
-    """Read the private raw key without following links or opening a special file."""
-    failed = False
-    key = None
-    try:
-        from .guarded_io import guard_session
-        with guard_session() as context:
-            context.bind_run(run_dir)
-            key = context._private_keys.get(context._absolute(run_dir))
-    except OSError:
-        failed = True
-    if failed or key is None:
-        raise SensitiveUsersError("Unable to read the private sensitive-users key.") from None
-    return key
-
-
 def verify_sensitive_users(run_dir: str | Path) -> bool:
     """Support check using the private list and key; false for absent or invalid input.
 

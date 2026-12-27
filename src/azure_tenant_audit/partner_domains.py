@@ -31,21 +31,6 @@ def partner_domains_digest(domains: tuple[str, ...], key: bytes) -> str:
     return hmac.new(key, "\n".join(domains).encode("utf-8"), "sha256").hexdigest()
 
 
-def read_partner_domains_key(run_dir: str | Path) -> bytes:
-    """Read the private raw key without following links or opening a special file."""
-    key = None
-    try:
-        from .guarded_io import guard_session
-        with guard_session() as context:
-            context.bind_run(run_dir)
-            key = context._partner_private_keys.get(context._absolute(run_dir))
-    except OSError:
-        pass
-    if key is None:
-        raise PartnerDomainsError("Unable to read the private partner-domains key.") from None
-    return key
-
-
 def verify_partner_domains(run_dir: str | Path) -> bool:
     """Support check using the private list and key; false for absent or invalid input.
 

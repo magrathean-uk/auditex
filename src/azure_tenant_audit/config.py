@@ -73,7 +73,6 @@ class RunConfig:
 
 @dataclass
 class CollectorDefinition:
-    collector_id: str
     description: str
     enabled: bool
     required_permissions: list[str]
@@ -92,7 +91,6 @@ class CollectorConfig:
         payload = json.loads(read_selected_resource(path, default="configs/collector-definitions.json", field="config"))
         collectors = {
             key: CollectorDefinition(
-                collector_id=key,
                 description=value.get("description", ""),
                 enabled=bool(value.get("enabled", False)),
                 required_permissions=value.get("required_permissions", []),

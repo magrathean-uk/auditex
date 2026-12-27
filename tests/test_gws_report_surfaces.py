@@ -23,7 +23,7 @@ from auditex.report_markdown import (
     _append_policy_explanations_markdown,
     _render_markdown,
 )
-from auditex.report_policies import _load_policy_explanations
+from auditex.report_policies import _load_policy_section
 from auditex.report_render import _render_json
 from auditex.reporting import preview_report, write_enterprise_handoff_pack
 from auditex.rule_assessment import assess_run
@@ -231,7 +231,7 @@ def test_a_pass_from_withheld_dns_evidence_is_not_assessed(dmarc_run: Path, monk
     assert item["verdict"] == "not_assessed"
     values = {value["name"]: (value["text"], value["source"]) for value in item["values"]}
     assert values["reason"] == (WITHHELD_DNS, "catalogue")
-    assert _load_policy_explanations(dmarc_run, {"run_id": "synthetic"})[0]["verdict"] == "not_assessed"
+    assert _load_policy_section(dmarc_run, {"run_id": "synthetic"})[0][0]["verdict"] == "not_assessed"
     content = preview_report(run_dir=str(dmarc_run), format_name="md", profile="local")["content"]
     assert "GWS\\.GMAIL\\.4\\.1v1 - Not assessed" in content and " - Met" not in content
     monkeypatch.setattr(la, "runtime_version", lambda: None)
@@ -258,7 +258,7 @@ def test_a_google_assessment_in_a_microsoft_run_is_refused(dmarc_run: Path, tmp_
     (run / "model_assessment.json").write_bytes((dmarc_run / "model_assessment.json").read_bytes())
     with pytest.raises(DigestError, match="belongs to another run"):
         build_digest(run)
-    assert _load_policy_explanations(run, manifest) == []
+    assert _load_policy_section(run, manifest)[0] == []
     assert main(["explain", str(run)]) == 2
     assert "Met: 1" not in capsys.readouterr().out
     assert not (run / "local_answer.json").exists()
@@ -277,7 +277,7 @@ def test_a_microsoft_assessment_in_a_google_run_is_refused(tmp_path: Path) -> No
     (google / "model_assessment.json").write_bytes((m365 / "model_assessment.json").read_bytes())
     with pytest.raises(DigestError, match="belongs to another run"):
         build_digest(google)
-    assert _load_policy_explanations(google, manifest) == []
+    assert _load_policy_section(google, manifest)[0] == []
 
 
 def _run_with_user_named(root: Path, full_name: str) -> Path:

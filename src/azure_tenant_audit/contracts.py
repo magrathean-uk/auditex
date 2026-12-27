@@ -266,7 +266,6 @@ def _unresolved_code(reason: str | None, *, legacy: bool, proof_table: bool = Fa
 
 
 def _validate_evidence_refs(
-    run_dir: Path,
     findings: list[dict[str, Any]],
     issues: list[dict[str, Any]],
     index: EvidenceIndex,
@@ -275,7 +274,7 @@ def _validate_evidence_refs(
 ) -> None:
     """Every finding cites evidence, and every citation resolves inside the run directory.
 
-    A reference resolves when its artifact is a file inside ``run_dir`` and its ``json_pointer`` (or,
+    A reference resolves when its artifact is a file inside the run directory and its ``json_pointer`` (or,
     without one, its ``record_key``) exists in that artifact. ``content_hash``, when the reference
     carries one, must still match the artifact bytes.
     """
@@ -880,7 +879,7 @@ def _report_pack_refs(payload: Mapping[str, Any]) -> list[tuple[str, Mapping[str
 
 
 def _validate_report_pack(
-    run_dir: Path, issues: list[dict[str, Any]], index: EvidenceIndex, payload: Any, *, legacy: bool = False
+    issues: list[dict[str, Any]], index: EvidenceIndex, payload: Any, *, legacy: bool = False
 ) -> None:
     relative = "reports/report-pack.json"
     if not isinstance(payload, Mapping):
@@ -1099,7 +1098,7 @@ def _build_validation_report(
             *(ref for _where, ref in _report_pack_refs(report_pack)),
         ]
     )
-    _validate_evidence_refs(run_path, loaded_findings, issues, evidence_index, legacy=legacy)
+    _validate_evidence_refs(loaded_findings, issues, evidence_index, legacy=legacy)
     _validate_normalized_records(run_path, issues)
     _validate_record_key_uniqueness(run_path, issues)
     _validate_finding_collectors(loaded_findings, issues)
@@ -1115,7 +1114,7 @@ def _build_validation_report(
     _validate_live_readiness(run_path, manifest, issues)
     _validate_audit_plan(run_path, manifest, issues)
     _validate_api_inventory(run_path, manifest, issues)
-    _validate_report_pack(run_path, issues, evidence_index, report_pack, legacy=legacy)
+    _validate_report_pack(issues, evidence_index, report_pack, legacy=legacy)
 
     context = ai_context if isinstance(ai_context, Mapping) else _read_json(run_path / "ai_context.json", fallback={}, run_dir=run_path)
     _validate_tenant_identity(run_path, manifest, context, indexed_identity, issues)

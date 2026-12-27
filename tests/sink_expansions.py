@@ -61,9 +61,6 @@ WILDCARD_EXPANSIONS: dict[str, tuple[str, ...]] = {
         'azure_tenant_audit.output:_open_private',
         'azure_tenant_audit.output:record_run_dir',
     ),
-    'azure_tenant_audit.perf_runtime:*': (
-        'azure_tenant_audit.perf_runtime:write_metric_snapshot',
-    ),
     'azure_tenant_audit.power_bi:*': (
         'azure_tenant_audit.power_bi:PowerBIClient.get',
     ),
@@ -77,7 +74,6 @@ WILDCARD_EXPANSIONS: dict[str, tuple[str, ...]] = {
         'azure_tenant_audit.private_io:write_private_text',
     ),
     'azure_tenant_audit.secret_hygiene:secure_write_*': (
-        'azure_tenant_audit.secret_hygiene:secure_write_json',
         'azure_tenant_audit.secret_hygiene:secure_write_text',
     ),
 }

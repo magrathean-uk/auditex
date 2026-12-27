@@ -34,11 +34,6 @@ PYTHON_NEWEST_TESTED = (3, 15)
 _PYTHON_VERSION = re.compile(r"(?:Python\s+)?(\d{1,4})\.(\d{1,4})(?![0-9])")
 
 
-def tested_python_range_text() -> str:
-    """For example ``3.11 to 3.15``."""
-    return "{}.{} to {}.{}".format(*PYTHON_MINIMUM, *PYTHON_NEWEST_TESTED)
-
-
 def classify_python_version(version: object) -> tuple[str, str | None]:
     """(status, error) for a Python version text such as ``Python 3.14.1``, ``3.15.0rc1`` or ``Python 3.12``.
 
@@ -161,7 +156,6 @@ def exchange_module_status() -> dict[str, Any]:
 class ToolchainRuntimeAdapters:
     which: Callable[[str], str | None] = shutil.which
     run_json_command: JsonCommand = _default_run_json_command
-    detect_package_manager: Callable[[], str | None] = lambda: "brew" if shutil.which("brew") else "apt" if shutil.which("apt-get") else "dnf" if shutil.which("dnf") else None
 
 
 @dataclass(frozen=True)

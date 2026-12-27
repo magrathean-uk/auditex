@@ -920,7 +920,7 @@ def _policy_settings_read(
 
 
 def _org_unit_records(
-    directory: dict[str, Any] | None, result_rows: list[dict[str, Any]], coverage_rows: list[dict[str, Any]]
+    directory: dict[str, Any] | None, coverage_rows: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """``google_org_units``: ``id``, ``parent_id`` and ``is_root`` per unit plus one read-state record.
 
@@ -1260,7 +1260,7 @@ def build_google_normalized_snapshot(
     policy_setting_records, two_step_widened = _policy_settings_read(
         collector_payloads.get("google_policies"), result_rows, coverage_rows, root_ids | unit_ids, root_ids,
     )
-    org_unit_records = _org_unit_records(collector_payloads.get("google_directory"), result_rows, coverage_rows)
+    org_unit_records = _org_unit_records(collector_payloads.get("google_directory"), coverage_rows)
     groups = [
         _record(
             "google_group",

@@ -338,7 +338,7 @@ def test_the_probe_records_powershell_checks_by_executable_name(monkeypatch: pyt
 
     monkeypatch.setattr(probe.shutil, "which", lambda name: SYSTEM_PWSH if name == "pwsh" else None)
     monkeypatch.setattr(probe, "_subprocess_probe", lambda command, **_kw: (3, "", "module missing"))
-    rows = probe._probe_toolchain_statuses(include_response=True, log_event=None)
+    rows = probe._probe_toolchain_statuses(include_response=True)
     commands = [row["command"] for row in rows if row.get("command")]
     assert len(commands) == 2 and all(command.startswith("pwsh -NoLogo") for command in commands)
     assert SYSTEM_PWSH not in json.dumps(rows)
@@ -441,7 +441,7 @@ def test_a_powershell_module_lookup_error_keeps_no_absolute_path(monkeypatch: py
     monkeypatch.setattr(probe.shutil, "which", lambda name: SYSTEM_PWSH if name == "pwsh" else None)
     monkeypatch.setattr(probe, "_subprocess_probe",
                         lambda command, **_kw: (1, "", f"Import-Module: The module '{module}' could not be loaded."))
-    rows = probe._probe_toolchain_statuses(include_response=True, log_event=None)
+    rows = probe._probe_toolchain_statuses(include_response=True)
     errors = [row["error"] for row in rows if row.get("error")]
     assert errors == ["Import-Module: The module 'ExchangeOnlineManagement.psd1' could not be loaded."] * 2
     assert "/opt/company-powershell" not in json.dumps(rows)

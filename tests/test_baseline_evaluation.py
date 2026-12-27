@@ -9,7 +9,6 @@ import pytest
 from azure_tenant_audit import baselines
 from azure_tenant_audit.baselines import (
     build_baseline_alignment,
-    rule_evidence_collector,
     rule_evidence_collectors,
     unmapped_findings,
 )
@@ -268,10 +267,10 @@ def test_the_attack_path_mfa_rule_needs_identity_and_auth_methods() -> None:
 
 
 def test_rule_evidence_collector_keeps_returning_the_first_collector() -> None:
-    assert rule_evidence_collector("identity.user_mfa_not_registered") == "auth_methods"
-    assert rule_evidence_collector("attack_path.no_mfa_to_tier0") == "identity"
-    assert rule_evidence_collector("dns_posture.spf_missing") == "dns_posture"
-    assert rule_evidence_collector("unknown.rule") is None
+    assert rule_evidence_collectors("identity.user_mfa_not_registered")[0] == "auth_methods"
+    assert rule_evidence_collectors("attack_path.no_mfa_to_tier0")[0] == "identity"
+    assert rule_evidence_collectors("dns_posture.spf_missing")[0] == "dns_posture"
+    assert not rule_evidence_collectors("unknown.rule")
 
 
 # ---- DNS and public-footprint rules need their inputs --------------------------------------------------
@@ -854,7 +853,7 @@ def test_each_formerly_ruleless_builder_reports_under_the_collector_its_namespac
     # sharepoint_tenant_settings section, so the SharePoint capability rule reads it as well (new guests: low).
     assert emitted == {**dict(_FORMERLY_RULELESS_COLLECTORS), "sharepoint.external_sharing_broad": "sharepoint_access"}
     for rule, collector in emitted.items():
-        assert rule_evidence_collector(rule) == collector, rule
+        assert rule_evidence_collectors(rule)[0] == collector, rule
 
 
 def test_every_shipped_rule_with_a_mapping_has_an_evidence_collector() -> None:

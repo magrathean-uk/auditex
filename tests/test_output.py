@@ -302,7 +302,7 @@ def test_summary_lists_five_gaps_and_counts_the_rest() -> None:
     from azure_tenant_audit.output import summary_outcome_lines
 
     gaps = [{"severity": "high", "message": f"gap {i}"} for i in range(8)]
-    lines = summary_outcome_lines({"overall_status": "partial", "contract_status": "valid"}, gaps, [])
+    lines = summary_outcome_lines({"overall_status": "partial", "contract_status": "valid"}, gaps)
 
     assert "- Coverage gaps: 8" in lines
     assert sum(1 for line in lines if line.startswith("  - high")) == 5

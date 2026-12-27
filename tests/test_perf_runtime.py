@@ -3,7 +3,6 @@ from __future__ import annotations
 from azure_tenant_audit.perf_runtime import (
     EndpointAccumulator,
     PageWindow,
-    json_size_bytes,
     sqlite_bulk_pragmas,
 )
 
@@ -32,4 +31,3 @@ def test_page_window_enforces_global_result_limit() -> None:
 
 def test_perf_helpers_are_deterministic() -> None:
     assert "PRAGMA synchronous=NORMAL" in sqlite_bulk_pragmas()
-    assert json_size_bytes({"x": "£"}) > 0

@@ -512,11 +512,6 @@ def build_digest(run_dir: str | Path) -> dict[str, Any]:
     return digest_from_assessment(admitted_assessment(run_dir))
 
 
-def item_values(item: Mapping[str, Any]) -> dict[str, str]:
-    """Reference id to value text for one digest item."""
-    return {value["ref"]: value["text"] for value in item["values"]}
-
-
 def catalogue_text(item: Mapping[str, Any], name: str) -> str | None:
     """The text of a named value of an item when its source is the shipped catalogue, else None."""
     return next((value["text"] for value in item["values"]

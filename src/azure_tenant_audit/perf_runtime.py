@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 
@@ -52,15 +50,6 @@ class EndpointAccumulator:
             result["chunk_count"] = self.chunk_count
         return result
 
-    def coverage_fields(self) -> dict[str, Any]:
-        return {
-            "item_count": self.item_count,
-            "page_count": self.page_count,
-            "sample_count": len(self.sample),
-            "sample_truncated": self.sample_truncated,
-            "chunk_count": self.chunk_count,
-        }
-
 
 @dataclass(frozen=True)
 class PageWindow:
@@ -93,14 +82,3 @@ def sqlite_bulk_pragmas() -> tuple[str, ...]:
         "PRAGMA synchronous=NORMAL",
         "PRAGMA temp_store=MEMORY",
     )
-
-
-def json_size_bytes(value: Any) -> int:
-    return len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
-
-
-def write_metric_snapshot(path: str | Path, metrics: Mapping[str, Any]) -> Path:
-    from .private_io import write_private_text
-    target = Path(path)
-    write_private_text(target, json.dumps(dict(metrics), indent=2, default=str))
-    return target

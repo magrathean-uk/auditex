@@ -97,10 +97,9 @@ def prose_flags(W, text, english_words):
                 ok, r = _phrase_in_W(W, phrase)
                 if not ok:
                     # the same run without its first word (a sentence-initial verb or determiner that a capital hides)
-                    if a == 0 or True:
-                        ok2, _ = _phrase_in_W(W, " ".join(run[1:])) if len(run) > 2 else (False, 0)
-                        if ok2 and run[0].casefold() in STOP_FIRST:
-                            continue
+                    ok2, _ = _phrase_in_W(W, " ".join(run[1:])) if len(run) > 2 else (False, 0)
+                    if ok2 and run[0].casefold() in STOP_FIRST:
+                        continue
                     flags.append(("phrase_not_in_view", phrase, f"best token-sort ratio {r:.2f}"))
             else:
                 w = run[0]

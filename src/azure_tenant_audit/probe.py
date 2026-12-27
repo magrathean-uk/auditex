@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -304,7 +303,6 @@ def exchange_metadata(stdout: str) -> dict[str, Any]:
 def _probe_toolchain_statuses(
     *,
     include_response: bool = False,
-    log_event: Callable[[str, str, dict[str, Any] | None], None] | None = None,
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
 
@@ -627,7 +625,7 @@ def run_live_probe(cfg: ProbeConfig) -> int:
     auth_context_payload: dict[str, Any] | None = None
     auth_context_path: Path | None = None
 
-    toolchain_rows = _probe_toolchain_statuses(include_response=(cfg.mode == "response"), log_event=writer.log_event)
+    toolchain_rows = _probe_toolchain_statuses(include_response=(cfg.mode == "response"))
     writer_adapter = AuditWriterCollectorAdapter(writer)
     collector_runner = CollectorRunner(writer_adapter)
     auth_mode = "none"
@@ -815,7 +813,6 @@ def run_live_probe(cfg: ProbeConfig) -> int:
         cfg=cfg,
         requested_surfaces=requested_surfaces,
         capability_matrix=capability_matrix,
-        toolchain_rows=toolchain_rows,
         blockers=blockers,
         findings=findings,
         normalized_snapshot=normalized_snapshot,

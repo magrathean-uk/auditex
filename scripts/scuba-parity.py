@@ -32,7 +32,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scuba_parity.compare import (  # noqa: E402,F401  (re-exported: the tests and tool callers read them here)
     AUDITEX_VERDICTS,
     CATEGORIES,
-    CISA_CLASSES,
     CISA_DECIDED,
     CISA_OVERLAYS,
     CISA_RESULTS,
