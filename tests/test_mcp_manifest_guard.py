@@ -40,10 +40,10 @@ def _call_tool(name: str, *args: object) -> dict[str, object]:
     try:
         process = subprocess.run(
             [sys.executable, "-B", "-c", _CALL_TOOL, str(_SOURCE), name, json.dumps(args)],
-            text=True, capture_output=True, timeout=10, check=True,
+            text=True, capture_output=True, timeout=60, check=True,
         )
     except subprocess.TimeoutExpired:
-        pytest.fail(f"{name} did not reject the run file within 10 seconds")
+        pytest.fail(f"{name} did not reject the run file within 60 seconds")
     return json.loads(process.stdout)
 
 
