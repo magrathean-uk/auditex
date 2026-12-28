@@ -2569,6 +2569,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.interactive and not args.client_id:
         parser.error("--interactive requires --client-id")
+    if args.days is not None and args.days < 0:
+        parser.error("--days must be zero or more")
     selected_steps = [step.strip().lower() for step in args.steps.split(",") if step.strip()]
     allowed = {"licenses", "windows365", "teams", "intune", "security", "sample", "devices", "exchange"}
     unknown = [step for step in selected_steps if step not in allowed]

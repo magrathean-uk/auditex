@@ -79,8 +79,8 @@ def _seed_manifests(run_dir: Path) -> dict[str, tuple[Path, dict[str, Any]]]:
     """The identity and workload seed manifests of one bootstrap run, by stage.
 
     The bootstrap gives each seeder its own folder beside the run folder: ``<run>-identity`` and ``<run>-workload``. The
-    manifests can also lie in the given folder itself. One that names another run or tenant is left out, and when the two
-    disagree with each other, neither is used.
+    manifests can also lie in the given folder itself, but as in the verifier that one is not read where the seeder has its
+    own folder. One that names another run or tenant is left out, and when the two disagree, neither is used.
     """
     run_manifest = run_dir / "run-manifest.json"
     parent = _load_json(run_manifest) if run_manifest.exists() else {}
@@ -88,17 +88,17 @@ def _seed_manifests(run_dir: Path) -> dict[str, tuple[Path, dict[str, Any]]]:
     runs: dict[str, str] = {}
     for stage in ("identity", "workload"):
         name = f"{stage}-seed-az-manifest.json"
-        beside = run_dir.parent / f"{run_dir.name}-{stage}" / name
-        for path in (run_dir / name, beside):
-            if not path.exists():
-                continue
-            manifest = _load_json(path)
-            run = str(manifest.get("runName") or "").removesuffix(f"-{stage}")
-            expected_run = parent.get("runName") or (run_dir.name if path == beside else run)
-            expected_tenant = parent.get("tenantId") or manifest.get("tenantId")
-            if run == expected_run and _same_text(manifest.get("tenantId"), expected_tenant):
-                found[stage], runs[stage] = (path, manifest), run
-                break
+        beside = run_dir.parent / f"{run_dir.name}-{stage}"
+        path = (beside if beside.is_dir() else run_dir) / name
+        if not path.exists():
+            continue
+        manifest = _load_json(path)
+        run = str(manifest.get("runName") or "").removesuffix(f"-{stage}")
+        expected_run = parent.get("runName") or (run_dir.name if path.parent == beside else run)
+        expected_tenant = parent.get("tenantId") or manifest.get("tenantId")
+        if run == expected_run and _same_text(manifest.get("tenantId"), expected_tenant):
+            found[stage], runs[stage] = (path, manifest), run
+        else:
             print(f"seed manifest ignored, it belongs to another run or tenant: {path}", file=sys.stderr)
     if len(found) == 2:
         tenants = [manifest.get("tenantId") for _, manifest in found.values()]

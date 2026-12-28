@@ -913,7 +913,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Lab kit: options. Bad workload steps, day counts and a missing client ID are refused before the identities are
   seeded. `run-bootstrap.ps1` and `scripts/tenant-audit-full` refuse two sources for the certificate password (#543).
 - Lab kit: Exchange evidence. The audit wrappers select `exchange_policy` by default instead of the retired `exchange`
-  collector, so the lab audit needs PowerShell and the ExchangeOnlineManagement module for that part (#543).
+  collector. For that part the lab audit needs PowerShell, the ExchangeOnlineManagement module, and
+  `Exchange.ManageAsApp` with the Global Reader role on the reader app (#543).
 - Lab kit: fixture replay. A fixture named twice is replayed once. Seed manifests are also found in the `-identity` and
   `-workload` folders beside the run folder, and those of another run or tenant are left out (#543).
 - Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group

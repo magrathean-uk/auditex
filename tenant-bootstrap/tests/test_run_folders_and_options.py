@@ -135,6 +135,7 @@ def test_the_verifier_reads_the_plans_of_the_workload_folder_and_not_older_ones(
 @pytest.mark.parametrize(("options", "message"), [
     (("--steps", "teams,nonsense"), "unknown step(s): nonsense"),
     (("--days", "many"), "--days"),
+    (("--days", "-5"), "--days must be zero or more"),
     (("--interactive-workload",), "--interactive requires --client-id"),
 ])
 def test_bad_workload_options_stop_before_the_identities_are_seeded(kit, wrapper, options, message):
@@ -302,6 +303,16 @@ def test_seed_provenance_of_another_run_or_tenant_is_left_out(replay, tmp_path, 
     seed = replay._bootstrap_seed_provenance(_seed_run(tmp_path / "runs", layout=layout, workload=change))
     assert "identity" in seed and "workload" not in seed
     assert "ignored" in capsys.readouterr().err
+
+
+def test_the_seed_manifest_of_the_seeder_folder_wins_over_one_in_the_run_folder(replay, tmp_path):
+    run = _seed_run(tmp_path / "runs", layout="inside", workload={"completedAt": "older"})
+    current = tmp_path / "runs" / "lab-workload"
+    current.mkdir()
+    assert "workload" not in replay._bootstrap_seed_provenance(run)  # the seeder left no manifest in its own folder
+    manifest = {"runName": "lab-workload", "tenantId": LAB_TENANT, "completedAt": "current"}
+    (current / "workload-seed-az-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert replay._bootstrap_seed_provenance(run)["workload"]["completedAt"] == "current"
 
 
 def test_seed_manifests_that_contradict_each_other_are_both_left_out(replay, tmp_path):
