@@ -127,6 +127,52 @@ def test_gws_pools_load_from_the_fixtures_and_do_not_depend_on_row_order(gws_poo
     assert flipped.digest() == gws_pools.digest()
 
 
+def test_a_pool_digest_is_kept_until_an_addition_changes_the_pool(gws_pools, monkeypatch) -> None:
+    def copied() -> pools.Pools:
+        fresh = pools.Pools()
+        for key in gws_pools.keys():
+            for value in gws_pools.values(*key):
+                fresh.add(*key, json.loads(value))
+        return fresh
+
+    pool = copied()
+    before = pool.digest()
+    assert before == gws_pools.digest()
+    with monkeypatch.context() as patch:
+        patch.setattr(pool, "values", lambda *key: pytest.fail("an unchanged pool was digested again"))
+        assert pool.digest() == before
+        key = pool.keys()[0]
+        pool.add(*key, json.loads(gws_pools.values(*key)[0]))  # already held, so not a change
+        assert [model.build_model(_spec(), i, gws_pools).pool_id for i in range(3)] == [before] * 3
+        assert pool.digest() == before
+    pool.add("new_section", "field", "new value")
+    changed = pool.digest()
+    assert changed != before
+    fresh = copied()
+    fresh.add("new_section", "field", "new value")
+    assert fresh.digest() == changed
+
+
+@pytest.mark.parametrize("mutators", [[{}], [["null_value"]], False, "", None, 0, [None]])
+def test_a_malformed_mutator_list_is_a_spec_error_without_a_traceback(mutators, tmp_path: Path, capsys) -> None:
+    boosts = [{"section": "s", "mix": [0, 0, 1], "mutators": mutators}]
+    with pytest.raises(SpecError, match=r"boosts\[0\]: mutators must be a list"):
+        _spec(boosts=boosts)
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({**RAW, "boosts": boosts}), encoding="utf-8")
+    assert synth.main(["parity", "--spec", str(spec), "--out", str(tmp_path / "x")]) == 2
+    err = capsys.readouterr().err
+    assert "mutators must be a list" in err and "Traceback" not in err
+
+
+def test_an_omitted_an_empty_and_a_filled_mutator_list_are_valid() -> None:
+    boost = {"section": "s", "mix": [0, 0, 1]}
+    assert _spec(boosts=[boost]).boosts[0]["mutators"] == []
+    assert _spec(boosts=[{**boost, "mutators": []}]).boosts[0]["mutators"] == []
+    names = ["null_value", "missing_field"]
+    assert _spec(boosts=[{**boost, "mutators": names}]).boosts[0]["mutators"] == names
+
+
 def test_m365_sample_pool_is_checked_against_its_manifest(tmp_path: Path) -> None:
     loaded = pools.Pools()
     assert pools.load_m365_sample(loaded) == 2242

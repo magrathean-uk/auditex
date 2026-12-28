@@ -200,9 +200,9 @@ def parse_parity_spec(raw: Any) -> ParitySpec:
             raise SpecError(f"{where}: expected an object with section, path, mix and optional mutators")
         if not isinstance(item.get("section"), str) or not isinstance(item.get("path", ""), str):
             raise SpecError(f"{where}: section and path must be strings")
-        mutators = item.get("mutators") or []
-        if not isinstance(mutators, list) or any(name not in ALL_MUTATORS for name in mutators):
-            raise SpecError(f"{where}: mutators must be names from {', '.join(sorted(ALL_MUTATORS))}")
+        mutators = item.get("mutators", [])
+        if not isinstance(mutators, list) or not all(isinstance(n, str) and n in ALL_MUTATORS for n in mutators):
+            raise SpecError(f"{where}: mutators must be a list of names from {', '.join(sorted(ALL_MUTATORS))}")
         clean.append({"section": item["section"], "path": item.get("path", ""), "mix": list(_mix(item.get("mix"), where)), "mutators": list(mutators)})
     return ParitySpec(
         seed=seed, provider=provider, count=count, as_of=as_of, users=(users[0], users[1]),

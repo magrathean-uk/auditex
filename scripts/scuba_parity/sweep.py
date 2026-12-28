@@ -471,7 +471,7 @@ def minimise_cluster(cluster: dict[str, Any], spec: ParitySpec, backends: Backen
 
     result = minimise_sections(model.sections, reproduces, tests=tests)
     out = {"cluster": cluster["id"], "provider": backends.provider, "signature": cluster["signature"],
-           "seed": example["seed"], "index": example["index"], "pool_id": model.pool_id,
+           "seed": example["seed"], "index": example["index"], **pmodel.pool_ids(spec.provider, pools),
            "reproduces": result["reproduces"], "tests": result["tests"], "exhausted": result["exhausted"],
            "removed": result["removed"], "sections": result["sections"]}
     policy = cluster["signature"].get("policy")

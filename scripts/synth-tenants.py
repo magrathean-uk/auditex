@@ -68,8 +68,10 @@ def run_parity(args: argparse.Namespace) -> int:
         out = sys.stdout if args.out == "-" else stack.enter_context(open(args.out, "w", encoding="ascii", newline="\n"))
         for index in shard:
             out.write(parity_model.build_model(spec, index, pools).line() + "\n")
+    ids = parity_model.pool_ids(spec.provider, pools)
+    teams = f" teams-pools {ids['teams_pool_id']}" if "teams_pool_id" in ids else ""
     print(
-        f"parity {spec.provider} seed {spec.seed} indexes {shard.start}..{shard.stop - 1} pools {pools.digest()}"
+        f"parity {spec.provider} seed {spec.seed} indexes {shard.start}..{shard.stop - 1} pools {ids['pool_id']}{teams}"
         f" sources {','.join(pools.sources)} builders {','.join(loaded) or 'built-in'}",
         file=sys.stderr,
     )

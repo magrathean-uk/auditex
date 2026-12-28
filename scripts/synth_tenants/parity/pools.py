@@ -72,15 +72,20 @@ class Pools:
         self._values: dict[tuple[str, str], dict[str, str]] = {}  # key -> {rank: canonical json}
         self.sources: list[str] = []
         self._cache: dict[tuple[str, str], list[str]] = {}
+        self._digest: str | None = None
 
     def add(self, section: str, path: str, value: Any) -> None:
         text = _canon(value)
         bucket = self._values.setdefault((section, path), {})
-        bucket[_rank(text)] = text
+        rank = _rank(text)
+        if rank in bucket:  # the pool already holds this value, so nothing changes
+            return
+        bucket[rank] = text
         if len(bucket) > 2 * self.cap:
             for rank in sorted(bucket)[self.cap :]:
                 del bucket[rank]
         self._cache.pop((section, path), None)
+        self._digest = None
 
     def add_sections(self, sections: dict[str, Any]) -> None:
         for section, value in sections.items():
@@ -99,11 +104,14 @@ class Pools:
         return sorted(self._values)
 
     def digest(self) -> str:
-        """Identifies the pool content; written into every tenant so a regeneration against other pools is caught."""
-        h = hashlib.sha256()
-        for section, path in self.keys():
-            h.update(_canon([section, path, self.values(section, path)]).encode("ascii"))
-        return h.hexdigest()[:16]
+        """Identifies the pool content; written into every tenant so a regeneration against other pools is caught.
+        Kept until ``add`` changes the pool."""
+        if self._digest is None:
+            h = hashlib.sha256()
+            for section, path in self.keys():
+                h.update(_canon([section, path, self.values(section, path)]).encode("ascii"))
+            self._digest = h.hexdigest()[:16]
+        return self._digest
 
 
 def _rows(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
