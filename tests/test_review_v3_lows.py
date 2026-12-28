@@ -437,6 +437,22 @@ def test_six_undeclared_calls_of_one_kind_are_counted_and_five_are_shown_without
     assert all(f"Undeclared{index}" in warning for index in range(3)) and "Undeclared3" not in warning
 
 
+@pytest.mark.parametrize("calls", [5, True, "text", {"method": "GET"}])
+@pytest.mark.parametrize("kind", ["graph", "commands", "teams_admin_rest", "sharepoint_admin_rest"])
+def test_undeclared_calls_that_are_not_a_list_are_a_gate_warning_without_names(tmp_path: Path, kind: str, calls: Any) -> None:
+    run_dir = offline_run(tmp_path)
+    inventory_path = run_dir / "api-inventory.json"
+    inventory = read_json(inventory_path)
+    inventory["observed_ledger"]["outside_declared"] = {kind: calls, "count": 2}
+    inventory_path.write_text(json.dumps(inventory), encoding="utf-8")
+    rehash(run_dir)
+
+    result = gate_findings(run_dir=str(run_dir), fail_on="critical")
+
+    (warning,) = [item for item in result["warnings"] if "outside the declared set" in item]
+    assert result["status"] == "pass" and warning.endswith("observed 2 call(s) outside the declared set ()")
+
+
 @pytest.mark.parametrize("count", [1, 7])
 def test_teams_only_outside_declaration_names_gate_and_contract_details(tmp_path: Path, count: int) -> None:
     run_dir = offline_run(tmp_path)
