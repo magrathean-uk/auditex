@@ -269,7 +269,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### SharePoint, mailboxes and Conditional Access
 
-- Reading inbox rules is faster in a tenant with hundreds of domains: the domain list is no longer rebuilt for each rule.
+- In a tenant with hundreds of domains, the check of an inbox rule takes less time, mostly for rules that only forward. A
+  rule that deletes or hides mail from a named sender still builds one address list from all domains.
 - Without `MailboxSettings.Read`, `mailbox_forwarding` raised two high findings and two blockers for every mailbox. A read
   that is refused for at least ten mailboxes, with none read, is now one of each, with the number of mailboxes. Every
   mailbox is still asked, because an app can be limited to some of them, and keeps its own coverage row.
