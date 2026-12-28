@@ -108,8 +108,13 @@ def _sku_availability_rows(client) -> list[dict]:
     return rows
 
 
+# Every Windows 365 Business part number in Microsoft's licensing service plan reference holds one of these.
+_WINDOWS365_BUSINESS_MARKERS = ("cpc_b_", "windows_365_business")
+
+
 def _is_windows365_business_sku(row: dict) -> bool:
-    return "cpc_b_" in str(row.get("skuPartNumber") or "").lower()
+    name = str(row.get("skuPartNumber") or "").lower()
+    return any(marker in name for marker in _WINDOWS365_BUSINESS_MARKERS)
 
 
 def _select_windows365_sku(client, cfg: dict) -> dict | None:

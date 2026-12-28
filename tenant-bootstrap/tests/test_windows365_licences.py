@@ -103,6 +103,15 @@ def test_a_wide_preferred_pattern_does_not_reach_business(seats, expected):
     assert graph.assigned() == expected
 
 
+@pytest.mark.parametrize("size", ["512_GB", "1_TB"])
+@pytest.mark.parametrize("allowed", [False, True])
+def test_the_16_vcpu_business_skus_have_another_name_and_the_same_rule(allowed, size):
+    sku = f"Windows_365_Business_16_vCPU,_64_GB,_{size}"
+    graph = Graph({sku: 2})
+    assign(graph, lab_config(allowed, cloudPcEnterprise="Windows_365"))
+    assert graph.assigned() == ([sku] if allowed else [])
+
+
 @pytest.mark.parametrize("allowed", ["false", "true", 1, None])
 def test_only_a_json_true_allows_business(allowed):
     graph = Graph({BUSINESS: 2})
