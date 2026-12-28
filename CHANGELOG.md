@@ -679,6 +679,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Devices, detection and scores
 
+- A Secure Score just below half, such as 49.96%, raises `secure_score.low_overall`. It was rounded to 50% first and passed.
 - macOS 14 is no longer called end of life. Apple left it out of five rounds of security updates and then patched it on
   21 December 2026 (14.8.10), so the end-of-life finding for these devices is replaced by an unknown state: they read
   neither supported nor ended.

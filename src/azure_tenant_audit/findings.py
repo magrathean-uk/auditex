@@ -3288,8 +3288,14 @@ def _build_attack_path_findings(
 
 def _build_secure_score_findings(normalized_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     latest = latest_secure_score(normalized_snapshot)
-    if latest is None or latest["percentage"] >= SECURE_SCORE_LOW_THRESHOLD_PERCENT:
+    if latest is None:
         return []
+    # The score itself is judged: ``percentage`` is rounded for display, and 49.96% would read as half.
+    if latest["current_score"] / latest["max_score"] * 100 >= SECURE_SCORE_LOW_THRESHOLD_PERCENT:
+        return []
+    percent = f"{latest['percentage']:g}%"
+    if latest["percentage"] >= SECURE_SCORE_LOW_THRESHOLD_PERCENT:
+        percent = f"under {percent}"
     record = latest["record"]
     return [
         _finalize_finding(
@@ -3305,7 +3311,7 @@ def _build_secure_score_findings(normalized_snapshot: dict[str, Any]) -> list[di
                 "evidence": {
                     key: record.get(key) for key in ("id", "created", "current_score", "max_score") if key in record
                 },
-                "returned_value": f"{latest['current_score']:g}/{latest['max_score']:g} ({latest['percentage']:g}%)",
+                "returned_value": f"{latest['current_score']:g}/{latest['max_score']:g} ({percent})",
                 "evidence_refs": _normalized_evidence_refs("security_scores", record, "defender"),
                 **_metadata_for("secure_score.low_overall"),
             }

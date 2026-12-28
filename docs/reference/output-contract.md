@@ -1009,6 +1009,8 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 #### Devices, detection and scores
 
+- `secure_score.low_overall` compares the score before it is rounded. Its `returned_value` ends in `(under 50%)` for a score
+  that is below half and rounds to 50%. `baseline_alignment.secure_score.overall.percentage` stays rounded.
 - `os_lifecycle_unknown_reasons` in `device_posture_summary`: macOS 14 devices now count under `release_not_in_table` (they were
   past end of life), and so do iOS and iPadOS 15 and 16 devices (they were supported).
 - An iPhone on iOS 17 now raises `intune.device_os_end_of_life` (medium). It read as supported, because iPads still get updates. New

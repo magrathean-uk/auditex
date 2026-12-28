@@ -293,6 +293,18 @@ def test_secure_score_low_overall_finding_uses_latest_snapshot() -> None:
     assert finding["framework_mappings"]["mcsb"] == ["PV-2"]
 
 
+@pytest.mark.parametrize(("current", "maximum", "returned"), [
+    (49.9, 100, "49.9/100 (49.9%)"), (49.96, 100, "49.96/100 (under 50%)"), (499.5, 1000, "499.5/1000 (under 50%)"),
+    (50, 100, None), (0.5, 1, None), (35.5, 71, None), (50.04, 100, None),
+])
+def test_secure_score_is_judged_before_it_is_rounded(current: float, maximum: float, returned: str | None) -> None:
+    snapshot = _secure_score_snapshot(current=current)
+    newest = max(snapshot["security_scores"]["records"], key=lambda record: str(record["created"]))
+    newest["max_score"] = maximum
+    findings = [item for item in build_findings([], normalized_snapshot=snapshot) if item["rule_id"] == "secure_score.low_overall"]
+    assert [item["returned_value"] for item in findings] == ([returned] if returned else [])
+
+
 def test_secure_score_at_or_above_half_emits_no_finding() -> None:
     findings = build_findings([], normalized_snapshot=_secure_score_snapshot(current=50.0))
     assert not [item for item in findings if item["rule_id"] == "secure_score.low_overall"]
