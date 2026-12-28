@@ -945,8 +945,9 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 #### Commands and runs
 
-- An empty run folder argument (`""`, as an unset shell variable gives) is refused with exit status 2 and `Refusing run-dir:
-  unsafe input.` It was read as the current directory, and six `report` commands, `probe summarize` and `notify send`
+- An empty run folder argument (`""`, as an unset shell variable gives) is refused with exit status 2 and `Refusing
+  <argument>: unsafe input.`, where `<argument>` is `run-dir`, or `compare`, `baseline` or `current` for those options. It
+  was read as the current directory, and six `report` commands, `probe summarize` and `notify send`
   exited 0 even when that held no run. `.` still names the current directory.
 - Response features: `response_message_trace_cmdlet` of the probe is `supported` when the module can open a session; its messages
   changed. `user_audit_history` without `--since` and `--until` is refused with `missing_argument`.
