@@ -7,7 +7,6 @@ import hashlib
 import importlib
 import json
 import re
-import subprocess
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -72,6 +71,8 @@ def test_same_seed_is_byte_identical_and_seed_matters(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("count", [521, 5000])
 def test_more_users_than_plain_names_still_terminates_with_unique_handles(tmp_path: Path, count: int) -> None:
+    import subprocess  # a process, so that a loop that never ends fails the test instead of hanging the suite
+
     spec = tmp_path / "large.json"
     spec.write_text(json.dumps({"seed": 7, "provider": "m365", "count": 1, "as_of": AS_OF, "users": [count, count],
                                 "variants": ["clean"]}), encoding="utf-8")
