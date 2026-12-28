@@ -19,7 +19,7 @@ from azure_tenant_audit.autopilot import (
     build_basic_license_intelligence,
     completed_collector_count,
 )
-from azure_tenant_audit.citations import build_citation_summary
+from azure_tenant_audit.citations import build_citation_summary, relative_source
 from azure_tenant_audit.output_redaction import (
     PROFILE_LOCAL,
     PROFILE_SHAREABLE,
@@ -81,7 +81,6 @@ from .report_text import (
     _json,
     _mapping,
     _pack_safe,
-    _relative_source,
 )
 from .run_bundle import RunBundle
 
@@ -167,7 +166,7 @@ def _preview_section_citations(
     summary_path = bundle._artifact_path("summary_path", "summary.json")
     if "summary" in selected_sections:
         if summary_path.exists():
-            citations.append(_citation(_relative_source(summary_path, run_path), reason="Top-level run summary for this preview."))
+            citations.append(_citation(relative_source(summary_path, run_path), reason="Top-level run summary for this preview."))
         else:
             missing.append("summary.json")
 
@@ -192,7 +191,7 @@ def _preview_section_citations(
     }
     if report_pack_sections.intersection(selected_sections) or "proof_table" in selected_sections:
         if report_pack_path is not None:
-            citations.append(_citation(_relative_source(report_pack_path, run_path), reason="Report pack sections used in this preview."))
+            citations.append(_citation(relative_source(report_pack_path, run_path), reason="Report pack sections used in this preview."))
         else:
             missing.append("reports/report-pack.json")
 
@@ -204,28 +203,28 @@ def _preview_section_citations(
     findings_path, _ = bundle.findings()
     if "findings" in selected_sections:
         if findings_path is not None:
-            citations.append(_citation(_relative_source(findings_path, run_path), reason="Finding register used in this preview."))
+            citations.append(_citation(relative_source(findings_path, run_path), reason="Finding register used in this preview."))
         elif report_pack_path is None:
             missing.append("findings/findings.json")
 
     action_plan_path, _ = bundle.action_plan()
     if "action_plan" in selected_sections:
         if action_plan_path is not None:
-            citations.append(_citation(_relative_source(action_plan_path, run_path), reason="Action-plan rows used in this preview."))
+            citations.append(_citation(relative_source(action_plan_path, run_path), reason="Action-plan rows used in this preview."))
         elif report_pack_path is None:
             missing.append("reports/action-plan.json")
 
     api_inventory_path, _ = bundle.api_inventory()
     if "api_inventory" in selected_sections:
         if api_inventory_path is not None:
-            citations.append(_citation(_relative_source(api_inventory_path, run_path), reason="API inventory used in this preview."))
+            citations.append(_citation(relative_source(api_inventory_path, run_path), reason="API inventory used in this preview."))
         else:
             missing.append("api-inventory.json")
 
     blockers_path, _ = bundle.blockers()
     if "blockers" in selected_sections:
         if blockers_path is not None:
-            citations.append(_citation(_relative_source(blockers_path, run_path), reason="Blocker rows used in this preview."))
+            citations.append(_citation(relative_source(blockers_path, run_path), reason="Blocker rows used in this preview."))
         elif not bundle.has_no_blockers():
             missing.append("blockers/blockers.json")
 
@@ -234,7 +233,7 @@ def _preview_section_citations(
         normalized_paths = sorted(normalized_dir.glob("*.json"), key=lambda item: item.name) if normalized_dir.is_dir() else []
         if normalized_paths:
             citations.extend(
-                _citation(_relative_source(path, run_path), reason="Normalized evidence section used in this preview.")
+                _citation(relative_source(path, run_path), reason="Normalized evidence section used in this preview.")
                 for path in normalized_paths
             )
         else:
@@ -359,12 +358,12 @@ def analyze_report(run_dir: str | Path) -> dict[str, Any]:
     )
     citations = _dedupe_citations(
         (
-            [_citation(_relative_source(report_pack_path, run_path), reason="Report-pack summary and evidence paths analyzed for this run.")]
+            [_citation(relative_source(report_pack_path, run_path), reason="Report-pack summary and evidence paths analyzed for this run.")]
             if report_pack_path is not None
             else []
         )
         + (
-            [_citation(_relative_source(findings_path, run_path), reason="Finding register analyzed for this run.")]
+            [_citation(relative_source(findings_path, run_path), reason="Finding register analyzed for this run.")]
             if findings_path is not None and report_pack_path is None
             else []
         )

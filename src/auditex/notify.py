@@ -15,7 +15,11 @@ from urllib.parse import urlparse
 
 import requests
 
-from azure_tenant_audit.citations import build_citation_summary, dedupe_citations
+from azure_tenant_audit.citations import (
+    build_citation_summary,
+    dedupe_citations,
+    relative_source,
+)
 from azure_tenant_audit.output_redaction import (
     PROFILE_CUSTOMER_PACK,
     assert_snapshot_stable,
@@ -249,13 +253,6 @@ WEBHOOK_ENV = {
 SINKS = (*WEBHOOK_ENV, "smtp", "jira", "github")
 
 
-def _relative_source(path: Path, run_path: Path) -> str:
-    try:
-        return str(path.relative_to(run_path))
-    except ValueError:
-        return str(path)
-
-
 def _build_payload(run_dir: str | Path) -> dict[str, Any]:
     bundle = RunBundle(run_dir)
     report_summary = bundle.report_summary()
@@ -330,7 +327,7 @@ def _notification_proof(run_dir: str | Path, payload: dict[str, Any]) -> tuple[l
 
     summary_path = bundle._artifact_path("summary_path", "summary.json")
     if summary_path.exists():
-        citations.append({"artifact_path": _relative_source(summary_path, run_path), "reason": "Run summary used in notification payload."})
+        citations.append({"artifact_path": relative_source(summary_path, run_path), "reason": "Run summary used in notification payload."})
     else:
         missing.append("summary.json")
 
@@ -338,7 +335,7 @@ def _notification_proof(run_dir: str | Path, payload: dict[str, Any]) -> tuple[l
     if report_pack_path:
         path = Path(report_pack_path)
         if path.exists():
-            citations.append({"artifact_path": _relative_source(path, run_path), "reason": "Report-pack summary and action plan used in notification payload."})
+            citations.append({"artifact_path": relative_source(path, run_path), "reason": "Report-pack summary and action plan used in notification payload."})
         else:
             missing.append("reports/report-pack.json")
     else:
@@ -346,7 +343,7 @@ def _notification_proof(run_dir: str | Path, payload: dict[str, Any]) -> tuple[l
 
     live_readiness_path, _ = bundle.live_readiness()
     if live_readiness_path is not None:
-        citations.append({"artifact_path": _relative_source(live_readiness_path, run_path), "reason": "Live-readiness trust signals used in notification payload."})
+        citations.append({"artifact_path": relative_source(live_readiness_path, run_path), "reason": "Live-readiness trust signals used in notification payload."})
     else:
         missing.append("live-readiness.json")
 
@@ -354,7 +351,7 @@ def _notification_proof(run_dir: str | Path, payload: dict[str, Any]) -> tuple[l
     if action_plan_path:
         path = Path(action_plan_path)
         if path.exists():
-            citations.append({"artifact_path": _relative_source(path, run_path), "reason": "Action-plan rows used in notification payload."})
+            citations.append({"artifact_path": relative_source(path, run_path), "reason": "Action-plan rows used in notification payload."})
         else:
             missing.append("reports/action-plan.json")
     elif payload.get("action_plan") and not report_pack_path:
