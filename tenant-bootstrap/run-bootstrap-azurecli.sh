@@ -16,7 +16,7 @@ Usage: run-bootstrap-azurecli.sh [options]
   --tenant-id ID       Lab tenant ID; must equal the config tenantId (checked before any write)
   --run-name NAME      Base run name prefix (defaults to az-bootstrap-<timestamp>)
   --steps STEP_LIST    workload steps: licenses,windows365,teams,intune,security,devices,exchange,sample (default: licenses,windows365,teams,intune,security,devices,exchange,sample)
-  --days DAYS          sample data days window (default: full config count)
+  --days DAYS          sample data days window; 0 creates none (default: full config count)
   --interactive-workload  Use delegated interactive Graph auth for workload seeding
   --client-id ID          Public client app ID for delegated interactive Graph auth
   --audit-collectors LIST     audit collectors (default: identity,security,intune,teams,exchange)

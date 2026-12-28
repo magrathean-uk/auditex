@@ -20,7 +20,7 @@ Usage: run-enterprise-audit.sh [options]
   --collectors COLLECTOR_LIST    Audit collectors (default: identity,security,intune,teams,exchange)
   --top N                       Top items per collector (default: 500)
   --out PATH                    Audit output directory (default: tenant-bootstrap/audit-output/<run-name>-evidence)
-  --days N                      Days of sample data to generate
+  --days N                      Days of sample data to generate; 0 creates none
   --include-exchange            Include exchange-style collectors where supported
   --skip-bootstrap              Skip bootstrap and run audit only
   --skip-verify                 Skip bootstrap population verification

@@ -22,7 +22,7 @@ Usage: ./run-enterprise-lab-max.sh [options]
 
   --live              Run live tenant writes. Default is dry-run.
   --run-name NAME     Use a specific run name.
-  --days N            Limit sample-data days for this run.
+  --days N            Limit sample-data days for this run; 0 creates none.
   --disable-security-defaults
                      Disable Entra security defaults before enforced CA policy creation.
                      They stay on, or are switched on again, when no enforced policy can be created.
