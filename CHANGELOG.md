@@ -203,6 +203,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### DNS and mail records
 
+- The public lookups close the connection of an answer that is longer than the limit or cannot be read to its end.
 - A verified subdomain without a DMARC record of its own is judged by the policy it inherits from its parent domain,
   and no longer reported as having no DMARC.
 - New high finding `dns_posture.dmarc_policy_invalid`: a published DMARC record whose `p=` is missing or misspelt
