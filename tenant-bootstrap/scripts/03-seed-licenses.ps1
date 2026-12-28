@@ -105,6 +105,14 @@ function Assign-LicenseToUser {
   } | Out-Null
 }
 
+function Test-CloudPcBusinessAllowed {
+  # Only a JSON true allows it. A missing section or setting, or the quoted text "false", does not.
+  $section = $cfg.PSObject.Properties["windows365"]
+  if (-not $section -or -not $section.Value) { return $false }
+  $setting = $section.Value.PSObject.Properties["allowBusinessEnrollment"]
+  return [bool]($setting -and $setting.Value -is [bool] -and $setting.Value)
+}
+
 function Get-MailboxSeedAliases {
   $aliases = New-Object System.Collections.Generic.List[string]
   if ($cfg.actors.dailyUser) { $aliases.Add([string]$cfg.actors.dailyUser) }
@@ -199,6 +207,10 @@ Invoke-BootstrapCommand -Name "assign-entraP2-license" -Module "graph" -Step "li
 }
 
 Invoke-BootstrapCommand -Name "assign-cloudpc-business-license" -Module "graph" -Step "licensing" -Action {
+  if (-not (Test-CloudPcBusinessAllowed)) {
+    Write-BootstrapEvent -Message "license.cloudpc.business.skip" -Status "success" -Step "licensing" -Details @{reason="business-enrollment-not-allowed"}
+    return
+  }
   Assign-LicenseToUser -UserAliasOrUpn $cfg.licenses.cloudPcBusinessUser -SkuPattern $cfg.licenses.cloudPcBusiness
 }
 

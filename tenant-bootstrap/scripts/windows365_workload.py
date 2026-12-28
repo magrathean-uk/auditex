@@ -45,7 +45,8 @@ def build_windows365_plan(cfg: dict) -> dict:
         "fallbackSkuPattern": licenses_cfg.get("cloudPcBusiness", ""),
         "joinType": windows365_cfg.get("joinType", "entraHosted"),
         "networkType": windows365_cfg.get("networkType", "microsoftHosted"),
-        "allowBusinessEnrollment": bool(windows365_cfg.get("allowBusinessEnrollment", False)),
+        # Only a JSON true allows it: the quoted text "false" would count as true.
+        "allowBusinessEnrollment": windows365_cfg.get("allowBusinessEnrollment") is True,
         "policyDisplayName": windows365_cfg.get("policyDisplayName", "W365-Enterprise-Pilot"),
         "policyDescription": windows365_cfg.get(
             "policyDescription",
@@ -107,11 +108,19 @@ def _sku_availability_rows(client) -> list[dict]:
     return rows
 
 
+def _is_windows365_business_sku(row: dict) -> bool:
+    return "cpc_b_" in str(row.get("skuPartNumber") or "").lower()
+
+
 def _select_windows365_sku(client, cfg: dict) -> dict | None:
     plan = build_windows365_plan(cfg)
     sku_rows = _sku_availability_rows(client)
     preferred = str(plan.get("preferredSkuPattern") or "").lower()
     fallback = str(plan.get("fallbackSkuPattern") or "").lower()
+    if not plan["allowBusinessEnrollment"]:
+        # No Business licence may be selected, by the fallback or by a wide preferred pattern.
+        fallback = ""
+        sku_rows = [row for row in sku_rows if not _is_windows365_business_sku(row)]
 
     def _match(pattern: str) -> dict | None:
         if not pattern:
@@ -124,11 +133,10 @@ def _select_windows365_sku(client, cfg: dict) -> dict | None:
     preferred_row = _match(preferred)
     if preferred_row and int(preferred_row.get("available", 0)) > 0:
         return preferred_row
-    if bool(plan.get("allowBusinessEnrollment")):
-        fallback_row = _match(fallback)
-        if fallback_row and int(fallback_row.get("available", 0)) > 0:
-            return fallback_row
-    return preferred_row or (_match(fallback) if fallback else None)
+    fallback_row = _match(fallback)
+    if fallback_row and int(fallback_row.get("available", 0)) > 0:
+        return fallback_row
+    return preferred_row or fallback_row
 
 
 def _build_windows365_policy_payload(plan: dict) -> dict:
