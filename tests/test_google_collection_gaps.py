@@ -24,6 +24,7 @@ from auditex.google_workspace.collectors import (
 )
 from auditex.google_workspace.normalize import build_google_normalized_snapshot
 from auditex.google_workspace.run import GoogleRunConfig, run_google_live
+from auditex.setup_guide import build_setup_guide
 from azure_tenant_audit.baselines import rule_inputs_gap
 from azure_tenant_audit.collection_gaps import list_truncations
 
@@ -284,6 +285,12 @@ def test_a_collector_named_twice_is_read_once(tmp_path: Path, monkeypatch: pytes
     counts = [(row["name"], row["item_count"], row["coverage_rows"]) for row in read(run_dir, "summary.json")["collectors"]]
     assert [name for name, *_ in counts] == ["google_directory", "google_devices"]
     assert counts == [(row["name"], row["item_count"], row["coverage_rows"]) for row in read(once, "summary.json")["collectors"]]
+
+
+def test_the_setup_guide_names_a_repeated_collector_once_as_the_run_does() -> None:
+    once = build_setup_guide(provider="google", collectors="google_directory,google_devices")
+    assert once["selected_collectors"] == ["google_directory", "google_devices"]
+    assert build_setup_guide(provider="google", collectors="google_directory,google_devices,google_directory") == once
 
 
 def test_a_google_run_with_a_limit_is_partial_and_records_the_gap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
