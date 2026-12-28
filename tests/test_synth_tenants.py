@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import ast
+import copy
+import hashlib
 import importlib
 import json
 import re
+import subprocess
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -14,9 +17,12 @@ import pytest
 from azure_tenant_audit import breach
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SPECS = SCRIPTS / "synth_tenants" / "specs"
 sys.path.insert(0, str(SCRIPTS))
 synth = importlib.import_module("synth-tenants")
 from synth_tenants import gws, m365  # noqa: E402
+from synth_tenants.core import as_of_instant, tenant_rng  # noqa: E402
+from synth_tenants.plants_gws import PLANTS  # noqa: E402
 from synth_tenants.spec import SpecError, parse_spec  # noqa: E402
 
 AS_OF = "2026-11-11"
@@ -62,6 +68,63 @@ def test_same_seed_is_byte_identical_and_seed_matters(tmp_path: Path) -> None:
     sums = (first / "SHA256SUMS").read_text(encoding="ascii").splitlines()
     assert len(sums) == 3 * len(ALL_VARIANTS)
     assert all(re.fullmatch(r"[0-9a-f]{64}  t\d{5}/\w+\.json", line) for line in sums)
+
+
+@pytest.mark.parametrize("count", [521, 5000])
+def test_more_users_than_plain_names_still_terminates_with_unique_handles(tmp_path: Path, count: int) -> None:
+    spec = tmp_path / "large.json"
+    spec.write_text(json.dumps({"seed": 7, "provider": "m365", "count": 1, "as_of": AS_OF, "users": [count, count],
+                                "variants": ["clean"]}), encoding="utf-8")
+    subprocess.run([sys.executable, str(SCRIPTS / "synth-tenants.py"), "build", "--spec", str(spec),
+                    "--out", str(tmp_path / "out")], check=True, capture_output=True, timeout=60)
+    users = _read(tmp_path / "out" / "t00000" / "sample.json")["identity"]["users"]["value"]
+    assert len(users) == count + 2  # and the two emergency access accounts
+    assert len({user["userPrincipalName"] for user in users}) == len({user["id"] for user in users}) == len(users)
+    assert all(user["mail"] in (user["userPrincipalName"], "") for user in users)
+    plain = [user for user in users if re.match(r"[a-z]+\.[a-z]+@", user["userPrincipalName"])]
+    assert len(plain) == 520  # a number is added only once every plain name is used
+
+
+def test_small_fixtures_keep_their_users() -> None:
+    spec = next(s for s in _read(SPECS / "breach-small.json")["specs"] if s["provider"] == "m365")
+    tenants = m365.generate(parse_spec(spec, m365.signal_ids(), m365.trap_names()))
+    users = [files["sample.json"]["identity"]["users"] for _, files in tenants]
+    assert hashlib.sha256(json.dumps(users, sort_keys=True).encode()).hexdigest() == (
+        "e5fa7f7ce16252f07c7797636c5ba57983a11c76f91eea629e62fe74f2118fc9")
+
+
+def test_named_sender_traps_carry_the_flag_in_every_breach_spec() -> None:
+    from azure_tenant_audit.collectors.mailbox_forwarding import (
+        _limited_to_named_senders,
+    )
+
+    for name in ("breach-small", "breach-w2-5", "breach-full"):
+        spec = next(s for s in _read(SPECS / f"{name}.json")["specs"] if s["provider"] == "m365")
+        trapped = 0
+        for _, files in m365.generate(parse_spec(spec, m365.signal_ids(), m365.trap_names())):
+            rules = files["sample.json"].get("mailbox_forwarding", {}).get("messageRules", {}).get("value", [])
+            assert all(rule["limited_to_named_senders"] is _limited_to_named_senders(rule["conditions"]) for rule in rules)
+            ids = {i for trap in files["labels.json"]["traps"] if trap["trap"] == "rule_deletes_newsletters" for i in trap["object_ids"]}
+            named = [rule for rule in rules if rule["rule_id"] in ids]
+            assert all(rule["limited_to_named_senders"] is True for rule in named)
+            trapped += len(named)
+        assert trapped, name
+
+
+def test_the_mail_refresh_rereads_the_named_sender_flag(tmp_path: Path) -> None:
+    from synth_tenants.mutations_m365 import refresh_mail_derivations
+
+    base = _read(_build(tmp_path, "corpus", ["trap:rule_deletes_newsletters"]) / "t00000" / "sample.json")
+    for conditions, limited in (
+        ({"fromAddresses": [{"emailAddress": {"address": "news@mailer.example"}}]}, True),
+        ({"senderContains": ["news"]}, False), ({}, False),
+    ):
+        changed = copy.deepcopy(base)
+        rule = next(r for r in changed["mailbox_forwarding"]["messageRules"]["value"] if r["delete_action"])
+        assert rule["limited_to_named_senders"] is True
+        rule["conditions"] = conditions
+        refresh_mail_derivations(base, changed)
+        assert rule["limited_to_named_senders"] is limited, conditions
 
 
 def test_labels_name_the_planted_objects(tmp_path: Path) -> None:
@@ -174,6 +237,25 @@ def test_samples_replay_to_a_valid_bundle(tmp_path: Path, variant: str) -> None:
     if not variant.startswith("gap:"):
         assert _read(run / "run-manifest.json")["overall_status"] == "ok"
     _check_replay(out, run)
+
+
+@pytest.mark.parametrize(("variant", "severity"), [
+    ("trap:rule_deletes_newsletters", "medium"),  # one newsletter filed away
+    ("single:m365.mail_forwarding_rule", "high"),  # hides mail by subject, from any sender
+    ("single:m365.inbox_rule_deletes_security_sender", "high"),  # a named sender, but a security one
+])
+def test_hiding_rules_replay_with_the_severity_of_their_senders(tmp_path: Path, variant: str, severity: str) -> None:
+    from azure_tenant_audit import cli
+
+    out = _build(tmp_path, "corpus", [variant])
+    assert cli.main([
+        "--offline", "--as-of", AS_OF, "--sample", str(out / "t00000" / "sample.json"),
+        "--tenant-name", "synth", "--run-name", "r", "--out", str(tmp_path / "runs"),
+    ]) == 0
+    run = tmp_path / "runs" / "synth-r"
+    _check_replay(out, run)
+    hiding = [row for row in _read(run / "findings" / "findings.json") if row["rule_id"] == "mailbox_forwarding.hide_from_user"]
+    assert {row["severity"] for row in hiding} == {severity}
 
 
 def test_the_audit_section_is_the_collectors_shape_with_allowlisted_rows(tmp_path: Path) -> None:
@@ -324,6 +406,51 @@ def test_gws_samples_replay_to_a_valid_bundle(tmp_path: Path, variant: str) -> N
     rule_ids = {row["rule_id"] for row in findings}
     if variant in ("clean", "trap:internal_forward"):
         assert not rule_ids & {"google.oauth_high_risk_scope", *_read(out / "t00000" / "labels.json")["mapped_rule_ids"]}
+
+
+def _tenant_with_one_mailbox(index: int) -> gws.Tenant:
+    """A tenant whose only regular user has the only mailbox read, with one filter of its own: every plant lands there."""
+    rng = tenant_rng("one-mailbox", index)
+    t = gws.Tenant(index=index, rng=rng, tok=gws.Tokens(rng), as_of=as_of_instant(AS_OF), slug="t00000",
+                   domain="one-mailbox.example", customer="C00000000", other="partner.example")
+    gws.add_user(t, admin=True)
+    user = gws.add_user(t)["primaryEmail"]
+    gws.add_mailbox(t, user, forward_filter=gws.label_filter(t, user))
+    return t
+
+
+@pytest.mark.parametrize("forwarding_first", [False, True])
+def test_forwarding_and_security_filters_share_one_mailbox_row(forwarding_first: bool) -> None:
+    signals = ["gws.filter_trashes_security_sender", "gws.gmail_forwarding_filter"]
+    if forwarding_first:
+        signals.reverse()
+
+    def planted(index: int) -> tuple[gws.Tenant, str]:
+        t = _tenant_with_one_mailbox(index)
+        own = t.mailboxes[0]["filters"][0]["id"]
+        for signal in signals:
+            PLANTS[signal](t)
+        return t, own
+
+    kinds = set()
+    for index in range(20):
+        t, own = planted(index)
+        [box] = t.mailboxes
+        assert t.mailboxes == planted(index)[0].mailboxes
+        [forwarding] = [row for row in t.labels.plants if row["signal"] == "gws.gmail_forwarding_filter"]
+        security = {i for row in t.labels.plants if row is not forwarding for i in row["object_ids"]}
+        assert len(security) == 8
+        [target] = [i for i in forwarding["object_ids"] if i.startswith("relay-")]
+        forwards = [f["id"] for f in box["filters"] if f["action"].get("forward") == target]
+        if forwarding["kind"] == "auto_forward":
+            assert box["autoForwarding"] == {"enabled": True, "emailAddress": target} and not forwards
+            assert [row["forwardingEmail"] for row in box["forwardingAddresses"]] == [target]
+        else:
+            assert len(forwards) == 1
+        assert set(forwarding["object_ids"]) == {box["userEmail"], target, *forwards}
+        assert sorted(f["id"] for f in box["filters"]) == sorted({own, *security, *forwards})
+        kinds.add(forwarding["kind"])
+    assert kinds == {"hidden_filter", "forward_filter", "auto_forward"}
 
 
 def test_gws_spec_rejects_m365_ids_and_providers_do_not_cross(tmp_path: Path) -> None:

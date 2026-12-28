@@ -38,8 +38,21 @@ SECTIONS = (
 LEDGER = ("aad_successful_commands", "aad_unsuccessful_commands")
 RISKY_PERMISSIONS = Path(__file__).resolve().parents[3] / "configs" / "risky-delegated-permissions.json"
 
-# Built-in role template ids (Microsoft's published ones); only the names must read as privileged.
-ROLE_IDS = {
+# The eight highly privileged roles of the baseline, by Microsoft's published role template ids. A real tenant always
+# defines all eight, and ScubaGear's exporter lists no other role; a test compares them with the engine's list.
+BASELINE_ROLE_IDS = {
+    "Global Administrator": "62e90394-69f5-4237-9190-012177145e10",
+    "Privileged Role Administrator": "e8611ab8-c189-46e8-94e1-60213ab1f814",
+    "User Administrator": "fe930be7-5e62-47db-91af-98c3a49a38b1",
+    "SharePoint Administrator": "f28a1f50-f6e7-4571-818b-6a12f2af6b6c",
+    "Exchange Administrator": "29232cdf-9323-42fd-ade2-1d097af3e4de",
+    "Hybrid Identity Administrator": "8ac3fc64-6eca-42ea-9e69-59f4c7b60eb2",
+    "Application Administrator": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+    "Cloud Application Administrator": "158c047a-c907-4556-b7ef-446551a6b5f7",
+}
+# The role table of the v1 reference archive, kept as it was: other administrator roles, two of the eight missing and an
+# Application Administrator id that Microsoft never published. Only ``V1_ROLES`` builds from it.
+V1_ROLE_IDS = {
     "Global Administrator": "62e90394-69f5-4237-9190-012177145e10",
     "Privileged Role Administrator": "e8611ab8-c189-46e8-94e1-60213ab1f814",
     "Privileged Authentication Administrator": "7be44c8a-adaf-4e2a-84d6-ab2649e08a13",
@@ -51,18 +64,10 @@ ROLE_IDS = {
     "Application Administrator": "9b895d92-d3e6-4086-a3d3-b2e3a9bdfa5b",
     "Conditional Access Administrator": "b1be1c3e-b65d-4f19-8427-f6fa0d97feb9",  # gitleaks:allow (a published role template id)
 }
-_ADMIN_ROLES = tuple(ROLE_IDS)
-# The eight highly privileged roles of the baseline; a test compares them with the engine's list.
-BASELINE_ROLE_IDS = {
-    "Global Administrator": "62e90394-69f5-4237-9190-012177145e10",
-    "Privileged Role Administrator": "e8611ab8-c189-46e8-94e1-60213ab1f814",
-    "User Administrator": "fe930be7-5e62-47db-91af-98c3a49a38b1",
-    "SharePoint Administrator": "f28a1f50-f6e7-4571-818b-6a12f2af6b6c",
-    "Exchange Administrator": "29232cdf-9323-42fd-ade2-1d097af3e4de",
-    "Hybrid Identity Administrator": "8ac3fc64-6eca-42ea-9e69-59f4c7b60eb2",
-    "Application Administrator": "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
-    "Cloud Application Administrator": "158c047a-c907-4556-b7ef-446551a6b5f7",
-}
+# The published id of every role named here; a boundary draw can still give a user a role outside the eight.
+ROLE_IDS = {**V1_ROLE_IDS, **BASELINE_ROLE_IDS}
+# The ``facts`` for ``model.build_model`` that rebuild the inputs of the v1 reference archive.
+V1_ROLES = {"aad_v1_roles": True}
 _FIRST = ("Amelia", "Bram", "Chiara", "Declan", "Elodie", "Farid", "Greta", "Hugo", "Isla", "Jonas", "Kira", "Leon")
 _LAST = ("Ashby", "Brennan", "Castell", "Dunmore", "Everard", "Fairley", "Garrick", "Holloway", "Ingram", "Jessop")
 _PLANS = (("AAD_PREMIUM_P2", "eec0eb4f-6444-4f95-aba0-50c24d67f998"), ("AAD_PREMIUM", "41781fb2-bc02-4b7c-bd55-b576c07bb09d"),
@@ -132,8 +137,9 @@ def _ca(name: str, users: dict[str, Any], grant: dict[str, Any], *, apps: list[s
     }
 
 
-def default_conditional_access(admin_roles: list[str], *, agents: bool = False) -> list[dict[str, Any]]:
-    role_ids = [ROLE_IDS[r] for r in admin_roles if r in ROLE_IDS] or [ROLE_IDS["Global Administrator"]]
+def default_conditional_access(admin_roles: list[str], *, agents: bool = False,
+                               ids: dict[str, str] = ROLE_IDS) -> list[dict[str, Any]]:
+    role_ids = [ids[r] for r in admin_roles if r in ids] or [ids["Global Administrator"]]
     extra = [_ca("Block high-risk agents", {"IncludeUsers": ["All"]}, {"BuiltInControls": ["block"]},
                  agent_risk="high", agents=["All"])] if agents else []
     return extra + [
@@ -224,6 +230,10 @@ def _tenant_facts(ctx: BuildContext) -> dict[str, Any]:
     if "domains" not in facts:
         facts["domains"] = [f"t{ctx.rng.getrandbits(24):06x}.example", f"t{ctx.rng.getrandbits(24):06x}.onmicrosoft.example"]
     return facts
+
+
+def _v1_roles(ctx: BuildContext) -> bool:
+    return bool(ctx.shared.get("aad_v1_roles"))
 
 
 def _draw(ctx: BuildContext, rows: list[Any]) -> Any:
@@ -516,11 +526,12 @@ def _need(condition: bool) -> None:
 
 def _build_privileged_users(ctx: BuildContext) -> Any:
     facts = _tenant_facts(ctx)
+    names = tuple(V1_ROLE_IDS if _v1_roles(ctx) else BASELINE_ROLE_IDS)
     users: dict[str, Any] = {}
     held: dict[str, list[str]] = {}
     for number in range(1, ctx.rng.randint(1, min(6, max(2, ctx.users // 3))) + 1):
         guid = new_guid(ctx.rng)
-        roles = ctx.rng.sample(_ADMIN_ROLES, ctx.rng.randint(1, 2))
+        roles = ctx.rng.sample(names, ctx.rng.randint(1, 2))
         if ctx.rng.random() < 0.7 and "Global Administrator" not in roles:
             roles.insert(0, "Global Administrator")
         name = f"{ctx.rng.choice(_FIRST)} {ctx.rng.choice(_LAST)}"
@@ -538,7 +549,7 @@ def _build_privileged_users(ctx: BuildContext) -> Any:
             if not (entry["OnPremisesImmutableId"] is None or isinstance(entry["OnPremisesImmutableId"], str)):
                 entry["OnPremisesImmutableId"] = immutable
             drawn = entry["roles"]
-            if not (isinstance(drawn, list) and drawn and all(isinstance(r, str) and r in ROLE_IDS for r in drawn)):
+            if not (isinstance(drawn, list) and drawn and all(isinstance(r, str) and r in names for r in drawn)):
                 entry["roles"] = roles
         users[guid] = {k: v for k, v in entry.items() if v is not MISSING}
         held[guid] = [r for r in (users[guid].get("roles") or []) if isinstance(r, str)]
@@ -550,7 +561,10 @@ def _build_privileged_users(ctx: BuildContext) -> Any:
 def _build_privileged_roles(ctx: BuildContext) -> Any:
     facts = _tenant_facts(ctx)
     admins: dict[str, list[str]] = facts.get("admins", {})
-    names = sorted({r for roles in admins.values() for r in roles} | set(ctx.rng.sample(_ADMIN_ROLES, 2)))
+    v1 = _v1_roles(ctx)
+    ids = V1_ROLE_IDS if v1 else ROLE_IDS
+    defined = ctx.rng.sample(tuple(V1_ROLE_IDS), 2) if v1 else BASELINE_ROLE_IDS
+    names = sorted({r for roles in admins.values() for r in roles} | set(defined))
     full = ctx.rng.random() < FULL_RULES_SHARE
     rows = []
     for name in names:
@@ -561,7 +575,7 @@ def _build_privileged_roles(ctx: BuildContext) -> Any:
             end = ctx.rng.choice([None, None, _dotnet_date(days_before(ctx.as_of, -ctx.rng.randint(30, 400)))])
             assignments.append({"EndDateTime": end, "PrincipalId": guid, "StartDateTime": start})
         rows.append({"Assignments": assignments, "DisplayName": name,
-                     "RoleTemplateId": ROLE_IDS.get(name) or new_guid(ctx.rng),
+                     "RoleTemplateId": ids.get(name) or new_guid(ctx.rng),
                      "Rules": _rules(name, ctx.rng.choice((15, 90, 180, 365)), full=full)})
     # A row ties the role, its policy and its holders together by id, so the row and its ids are never drawn; the
     # rules and the assignment dates are.
@@ -589,7 +603,8 @@ def _build_privileged_roles(ctx: BuildContext) -> Any:
 
 def _build_ca(ctx: BuildContext) -> Any:
     roles = ctx.shared.get("aad_roles_used") or ["Global Administrator"]
-    drawn = _draw(ctx, default_conditional_access(roles, agents=ctx.rng.random() < 0.4))
+    drawn = _draw(ctx, default_conditional_access(roles, agents=ctx.rng.random() < 0.4,
+                                                  ids=V1_ROLE_IDS if _v1_roles(ctx) else ROLE_IDS))
     if isinstance(drawn, list) and ctx.drawer.mix.boundary > 0 and ctx.rng.random() < CA_NONE_SHARE:
         # F1 coverage: a tenant with no Conditional Access policy at all (Graph returns an empty list).
         ctx.drawer.draws.append(Draw(ctx.section, "", "boundary", "no_policies"))
@@ -678,31 +693,6 @@ def export_fragment(sections: dict[str, Any]) -> dict[str, Any]:
     """The AAD keys of a ScubaGear provider export: each present section as is, and the command ledger."""
     out = {name: copy.deepcopy(sections[name]) for name in SECTIONS if name in sections}
     out.update({key: [] for key in LEDGER})
-    return out
-
-
-def baseline_roles(sections: dict[str, Any]) -> dict[str, Any]:
-    """The sections with the eight highly privileged roles alone, each with a row, as ScubaGear's exporter writes them.
-
-    A real export never lists another administrator role, and a real tenant always defines all eight, so both views of a
-    tenant are compared on this form.
-    """
-    ids = BASELINE_ROLE_IDS
-    out = copy.deepcopy(sections)
-    users = out.get("privileged_users")
-    if isinstance(users, dict):
-        for key, entry in list(users.items()):
-            if isinstance(entry, dict) and isinstance(entry.get("roles"), list):
-                entry["roles"] = [role for role in entry["roles"] if role in ids]
-                if not entry["roles"]:
-                    del users[key]
-    roles = out.get("privileged_roles")
-    if isinstance(roles, list) and roles and all(isinstance(row, dict) for row in roles):
-        rows = [{**row, "RoleTemplateId": ids[row["DisplayName"]]} for row in roles if row.get("DisplayName") in ids]
-        present = {row["DisplayName"] for row in rows}
-        out["privileged_roles"] = rows + [
-            {"Assignments": [], "DisplayName": name, "RoleTemplateId": role_id, "Rules": _rules(name, 180)}
-            for name, role_id in ids.items() if name not in present]
     return out
 
 
