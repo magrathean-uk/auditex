@@ -630,7 +630,8 @@ def verify_lab(tmp_path):
         return next((check for check in run_manifest(**options)[0]["checks"] if check["name"] == name), {})
 
     def cloud_pc(suffix: str = "-workload", device_id: object = "device-1", **changes) -> None:
-        """Write what the workload step leaves behind for one Cloud PC; ``changes`` replace fields of its manifest."""
+        """Write what a bootstrap run leaves behind for one Cloud PC; ``changes`` replace fields of its workload manifest."""
+        (run_dir / "run-manifest.json").write_text(json.dumps({"startedAt": "2026-12-28T10:00:00Z"}), encoding="utf-8")
         folder = run_dir.with_name(run_dir.name + suffix)
         folder.mkdir(exist_ok=True)
         workload = {"runName": folder.name, "tenantId": LAB_TENANT, "dryRun": False, "completedAt": "2026-12-28T10:05:00+00:00",
@@ -693,6 +694,7 @@ def test_verifier_counts_the_managed_devices_of_every_page(target, status, verif
     ([(200, {"value": [{}]})], "unreadable"),
     ([device_page("device-1", more=7)], "unreadable"),
     ([device_page("device-1", more=NEXT_DEVICES), (429, {"error": {}})], "unreadable"),
+    ([device_page("device-1", more=NEXT_DEVICES), (403, {"error": {}})], "unreadable"),
     ([device_page("device-1", more=NEXT_DEVICES), device_page("device-2", more=NEXT_DEVICES)], "unreadable"),
 ])
 def test_verifier_does_not_count_managed_devices_that_it_could_not_read_in_full(replies, observed, verify_lab):
@@ -722,7 +724,6 @@ def test_verifier_counts_a_cloud_pc_as_one_distinct_device(replies, target, stat
 @pytest.mark.parametrize("suffix", ["", "-workload"])
 def test_verifier_reads_cloud_pc_evidence_beside_the_current_workload_manifest(suffix, verify_lab):
     verify_lab.cloud_pc(suffix)
-    (verify_lab.run_dir / "run-manifest.json").write_text(json.dumps({"startedAt": "2026-12-28T10:00:00Z"}), encoding="utf-8")
     assert verify_lab.check("devices.w365Managed")["status"] == "pass"
 
 
@@ -739,7 +740,6 @@ def test_verifier_reads_cloud_pc_evidence_beside_the_current_workload_manifest(s
 ])
 def test_verifier_ignores_cloud_pc_evidence_that_this_run_did_not_write(changes, suffix, verify_lab):
     verify_lab.cloud_pc(suffix, **changes)
-    (verify_lab.run_dir / "run-manifest.json").write_text(json.dumps({"startedAt": "2026-12-28T10:00:00Z"}), encoding="utf-8")
     manifest, _ = verify_lab.run_manifest()
     checks = {check["name"]: check["status"] for check in manifest["checks"]}
     assert checks["devices.managed"] == "warn" and "devices.w365Managed" not in checks
@@ -756,6 +756,18 @@ def test_verifier_prefers_the_newest_workload_run_even_when_it_recorded_no_cloud
     verify_lab.cloud_pc("")
     verify_lab.cloud_pc("-workload", completedAt="2026-12-28T11:00:00+00:00", artifacts={})
     assert verify_lab.check("devices.managed")["status"] == "warn"
+
+
+@pytest.mark.parametrize("bootstrap", [None, "{}", '{"startedAt": "soon"}'])
+def test_verifier_ignores_cloud_pc_evidence_when_the_start_of_the_run_is_unknown(bootstrap, verify_lab):
+    verify_lab.cloud_pc()
+    path = verify_lab.run_dir / "run-manifest.json"
+    path.unlink() if bootstrap is None else path.write_text(bootstrap, encoding="utf-8")
+    manifest, _ = verify_lab.run_manifest()
+    assert {check["name"]: check["status"] for check in manifest["checks"]}["devices.managed"] == "warn"
+    assert manifest["observed"]["windows365"]["unavailableReason"] == "run-start-unknown"
+    started = verify_lab.module._parse_time("2026-12-28T10:00:00Z")
+    assert verify_lab.check("devices.managed", run_started_at=started)["status"] == "pass"
 
 
 def test_verifier_takes_the_start_of_the_run_from_its_caller(verify_lab):

@@ -501,7 +501,8 @@ def _read_managed_device_ids(client: GraphClient, logger: JsonlLogger) -> tuple[
             return unavailable(type(exc).__name__)
         status = payload.get("statusCode") if isinstance(payload, dict) else None
         if status:
-            return unavailable(f"HTTP {status}", "forbidden" if status == 403 else "unreadable")
+            # A refusal after a page that was read is not a token without access, only an incomplete answer.
+            return unavailable(f"HTTP {status}", "forbidden" if status == 403 and len(seen) == 1 else "unreadable")
         records = payload.get("value") if isinstance(payload, dict) else None
         if not isinstance(records, list):
             return unavailable("malformed page")
@@ -518,14 +519,14 @@ def _current_windows365_dir(run_dir: Path, tenant_id: str, run_started_at: datet
     """Return the folder whose workload manifest says that this run recorded a Cloud PC, or None and the reason.
 
     The workload step writes to the run folder or to its -workload sibling. Its manifest has to name that folder and
-    this tenant, come from a live run and be no older than the start of the bootstrap run, when that is known.
+    this tenant, come from a live run and be no older than the start of the bootstrap run. Without a known start its
+    age cannot be judged, so it is no evidence.
     """
     run_dir = Path(os.path.abspath(run_dir))
-    bootstrap_manifest = run_dir / "run-manifest.json"
-    if run_started_at is None and bootstrap_manifest.exists():
-        run_started_at = _parse_time(_read_evidence(bootstrap_manifest).get("startedAt"))
-        if run_started_at is None:
-            return None, "run-start-unreadable"
+    if run_started_at is None:
+        run_started_at = _parse_time(_read_evidence(run_dir / "run-manifest.json").get("startedAt"))
+    if run_started_at is None:
+        return None, "run-start-unknown"
 
     current: list[tuple[datetime, Path, dict]] = []
     for folder in (run_dir, run_dir.with_name(f"{run_dir.name}-workload")):
@@ -536,7 +537,7 @@ def _current_windows365_dir(run_dir: Path, tenant_id: str, run_started_at: datet
             and str(manifest.get("tenantId") or "").lower() == tenant_id.lower()
             and manifest.get("dryRun") is False
             and completed_at is not None
-            and (run_started_at is None or completed_at >= run_started_at)
+            and completed_at >= run_started_at
         ):
             current.append((completed_at, folder, manifest))
     if not current:
@@ -986,7 +987,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-dir", type=Path, default=None, help="Bootstrap run directory to validate")
     parser.add_argument(
         "--run-started-at", type=_started_at, default=None,
-        help="ISO time at which this run began; older workload evidence is ignored (default: startedAt in run-manifest.json)",
+        help="ISO time at which this run began (default: startedAt in run-manifest.json). Cloud PC evidence that is older, "
+        "or any when neither is known, is ignored",
     )
     parser.add_argument("--bootstrap-root", type=Path, default=(Path(__file__).resolve().parent.parent))
     parser.add_argument("--dry-run", action="store_true")
