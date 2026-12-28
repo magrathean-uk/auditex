@@ -15,6 +15,11 @@ from azure_tenant_audit.ai_context import build_privacy_block
 from azure_tenant_audit.assurance import build_live_readiness_summary
 from azure_tenant_audit.auth_runtime import local_path_argument
 from azure_tenant_audit.capability_gate import enrich_capability_row
+from azure_tenant_audit.collection_gaps import (
+    REASON_PAGINATION_NOT_FOLLOWED,
+    TRUNCATION_ERROR_CLASS,
+    truncation_message,
+)
 from azure_tenant_audit.collector_runner import (
     CollectorRunContext,
     CollectorRunHooks,
@@ -188,7 +193,8 @@ def scrub_google_command_line(command_line: list[str]) -> list[str]:
 
 
 def _selected_collectors(config: GoogleRunConfig) -> list[str]:
-    """The collectors this run reads; a ``ValueError`` for an unknown name or preset, or when none is left."""
+    """The collectors this run reads, each once however often it was named; a ``ValueError`` for an unknown name or
+    preset, or when none is left."""
     selected = parse_csv_list(config.collectors) or []
     if not selected:
         preset = config.collector_preset or "core-security"
@@ -199,7 +205,7 @@ def _selected_collectors(config: GoogleRunConfig) -> list[str]:
     unknown = [name for name in dict.fromkeys([*selected, *excluded]) if name not in REGISTRY]
     if unknown:
         raise ValueError(f"Unknown Google collector(s): {', '.join(unknown)}")
-    selected = [name for name in selected if name not in excluded]
+    selected = [name for name in dict.fromkeys(selected) if name not in excluded]
     if not selected:
         raise ValueError("No Google collectors selected.")
     return selected
@@ -575,6 +581,12 @@ def _preflight_call(collector: str, name: str, func: Any) -> dict[str, Any]:
         # A later page failed after its retries: what was read is real, but the list is cut short.
         status = "partial"
         error_class, error = classify_page_error(page_error)
+    elif status == "ok" and getattr(rows, "truncation_reason", None) == REASON_PAGINATION_NOT_FOLLOWED:
+        # Paging never ended (a cursor came back, or page after page was empty). A cut at the probe's own row limit
+        # carries no reason and is what the probe asked for.
+        status = "partial"
+        error_class = TRUNCATION_ERROR_CLASS
+        error = truncation_message(name, len(rows), REASON_PAGINATION_NOT_FOLLOWED, None)
     permission_errors = [item for item in getattr(rows, "permission_errors", None) or [] if isinstance(item, dict)]
     if status == "ok" and permission_errors:
         # Drive files whose sharing could not be read: their exposure is unknown, so the read is not complete.

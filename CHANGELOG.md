@@ -377,6 +377,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   sample belongs to the other provider.
 - The set-up guide refuses an unknown collector name in `--exclude`.
 - The Google probe also tries the Calendar API, and its Gmail check skips suspended and archived accounts.
+- A Google probe read whose paging never ends is `partial`, not `ok`.
+- A Google collector named twice in `--collectors` is read once. Before, the run failed its contract validation.
 - A large `--page-size` no longer makes Google lists fail: each list asks for at most what its API takes in one page.
   A value below 1 is refused.
 - A live Google run of a large domain needs less memory.
