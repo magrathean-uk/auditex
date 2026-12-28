@@ -1630,7 +1630,7 @@ def test_scope_raw_branch_keeps_restrictions(tmp_path):
     loaded = load_export(source)
     projection, extra = project_export(loaded, policy_catalogue()["policies"])
     from auditex.scubagear_export import scope_from_export
-    summary = scope_from_export(projection, extra["raw_ca"], redact=True, max_items=40).summary
+    summary = scope_from_export(projection, extra["raw_ca"], redact=True, max_items=40)
     assert projection.report["sections"]["conditional_access_policies"]["detail"]["kind"] == "unexpected_field"
     assert summary["status"] == "evaluated" and summary["source"] == "raw" and summary["count"] >= 1
     assert "***@mocktenant.invalid" in json.dumps(summary)
@@ -1643,14 +1643,14 @@ def test_projected_scope_summary_and_bad_raw_scope_is_not_evaluated(tmp_path):
     raw["conditional_access_policies"][0]["GrantControls"]["BuiltInControls"] = ["mfa"]
     projection, extras = project_export(load_export(_save(tmp_path, raw)), policy_catalogue()["policies"])
     scope = scope_from_export(projection, extras["raw_ca"], redact=True, max_items=40)
-    assert scope.summary["source"] == "projection" and scope.summary["count"] == 1
-    assert scope.summary["policies"] == [{"name": raw["conditional_access_policies"][0]["DisplayName"],
+    assert scope["source"] == "projection" and scope["count"] == 1
+    assert scope["policies"] == [{"name": raw["conditional_access_policies"][0]["DisplayName"],
                                            "conditions": ["conditions.clientAppTypes"]}]
     raw["conditional_access_policies"][0]["DisplayName"] = []
     projection, extras = project_export(load_export(_save(tmp_path, raw, "bad-scope.json")),
                                         policy_catalogue()["policies"])
     bad = scope_from_export(projection, extras["raw_ca"], redact=True, max_items=40)
-    assert bad.summary["status"] == "not_evaluated" and bad.summary["source"] is None
+    assert bad["status"] == "not_evaluated" and bad["source"] is None
 
 
 @pytest.mark.parametrize("variant,expected_source,expected_reason", [
@@ -1693,6 +1693,8 @@ def test_scope_branches_validate_envelope(tmp_path, variant, expected_source, ex
                                      policies=["MS.AAD.3.3v2"], projection_max_items=bound)
     validate_assessment(result)
     summary = result["scope_post_check"]
+    assert set(summary) == {"status", "source", "reason", "count", "policies"}
+    assert expected_source or (summary["count"], summary["policies"]) == (0, [])
     assert summary["source"] == expected_source
     assert summary["reason"] == expected_reason
     assert summary["status"] == ("evaluated" if expected_source else "not_evaluated")
@@ -1706,7 +1708,7 @@ def test_scope_oversize_inside_raw_read_is_not_evaluated(tmp_path, monkeypatch):
     projection, extra = project_export(load_export(_save(tmp_path, raw)), policy_catalogue()["policies"])
     assert projection.report["sections"]["conditional_access_policies"]["status"] != "projected"
     monkeypatch.setattr(scuba_scope, "MAX_ENTRIES", 0)
-    summary = scope_from_export(projection, extra["raw_ca"], redact=True, max_items=40).summary
+    summary = scope_from_export(projection, extra["raw_ca"], redact=True, max_items=40)
     assert summary["status"] == "not_evaluated" and summary["reason"] == "oversize"
 
 

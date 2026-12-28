@@ -9,7 +9,6 @@ health checks, its no-symlink opens and the same scan bounds; nothing is written
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,20 +26,12 @@ _COLLECTOR, _OPERATION = "conditional_access", "conditionalAccessPolicies"
 _REASONS = {"missing_artifact", "incomplete_shape", "oversize", "not_applicable_to_platform"}
 
 
-@dataclass(frozen=True)
-class ScopeEvidence:
-    """The post-check inputs: retained entries (None when not evaluated) and the envelope record."""
-
-    entries: list[ScopeEntry] | None
-    summary: dict[str, Any]
-
-
 def _mask_email(name: str) -> str:
     return _EMAIL.sub(lambda match: "***@" + match[1], name) if "@" in name else name
 
 
-def _not_evaluated(reason: str) -> ScopeEvidence:
-    return ScopeEvidence(None, {"status": "not_evaluated", "source": None, "reason": reason, "count": 0, "policies": []})
+def scope_not_evaluated(reason: str) -> dict[str, Any]:
+    return {"status": "not_evaluated", "source": None, "reason": reason, "count": 0, "policies": []}
 
 
 def _raw_entries(root: Path, bounds: tuple[int, int, int], mask: Callable[[str], str] | None) -> list[ScopeEntry]:
@@ -61,8 +52,8 @@ def _raw_entries(root: Path, bounds: tuple[int, int, int], mask: Callable[[str],
 
 
 def collect_scope_evidence(root: Path, projection: Any, *, redact: bool, max_items: int,
-                           scan_max_rows: int, scan_max_bytes: int, scan_max_chunks: int) -> ScopeEvidence:
-    """Entries from the projected section, else from the raw payload; never raises for unreadable evidence."""
+                           scan_max_rows: int, scan_max_bytes: int, scan_max_chunks: int) -> dict[str, Any]:
+    """The envelope record, from the projected section, else from the raw payload; never raises for unreadable evidence."""
     projected = projection.report["sections"].get(SECTION, {}).get("status") == "projected"
     # The projected section is already masked for the prompt. The raw names are masked for e-mail local parts the
     # same way, before they are cut to the name limit, so that a cut cannot leave part of an address visible.
@@ -71,11 +62,10 @@ def collect_scope_evidence(root: Path, projection: Any, *, redact: bool, max_ite
         entries = scope_entries(projection[SECTION], mask=mask) if projected else _raw_entries(
             root, (scan_max_rows, scan_max_bytes, scan_max_chunks), mask)
     except ScopeOversize:
-        return _not_evaluated("oversize")
+        return scope_not_evaluated("oversize")
     except Unavailable as exc:
-        return _not_evaluated(exc.reason if exc.reason in _REASONS else "incomplete_shape")
+        return scope_not_evaluated(exc.reason if exc.reason in _REASONS else "incomplete_shape")
     except (ValueError, TypeError, KeyError, OverflowError):
-        return _not_evaluated("incomplete_shape")
+        return scope_not_evaluated("incomplete_shape")
     source = "projection" if projected else "raw"
-    return ScopeEvidence(entries, {"status": "evaluated", "source": source, "reason": None,
-                                   **scope_summary(entries, max_items=max_items)})
+    return {"status": "evaluated", "source": source, "reason": None, **scope_summary(entries, max_items=max_items)}

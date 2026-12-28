@@ -5,7 +5,6 @@ import json
 import re
 from copy import deepcopy
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import jsonschema
@@ -491,8 +490,7 @@ def test_ca_rule_row_is_untouched_and_envelope_names_the_scope(tmp_path, monkeyp
             fake_projection(root, {CA: policies}))
     result = assess_raw(tmp_path, monkeypatch)
     expected = deepcopy(result["policies"][0])
-    no_scope = SimpleNamespace(summary={"status": "not_evaluated", "source": None,
-                                        "reason": "missing_artifact", "count": 0, "policies": []})
+    no_scope = {"status": "not_evaluated", "source": None, "reason": "missing_artifact", "count": 0, "policies": []}
     monkeypatch.setattr("auditex.rule_assessment.collect_scope_evidence", lambda *a, **kw: no_scope)
     without_scope = assess_run(tmp_path, policies=["MS.AAD.3.2v2"])
     assert without_scope["policies"][0] == expected
