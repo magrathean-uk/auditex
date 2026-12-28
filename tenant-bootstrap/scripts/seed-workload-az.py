@@ -2343,6 +2343,14 @@ def _build_mdm_enrollment_plan(cfg: dict, devices: list[dict]) -> dict:
                     ],
                     "notes": "Placeholder for Apple iOS enrollment profile and device ownership mapping.",
                 },
+                {
+                    "name": "Android enrollment (pilot)",
+                    "commands": [
+                        f"Create {android_count} Android managed onboarding slots",
+                        "Define MDM app-protection and conditional-access placement",
+                    ],
+                    "notes": "Placeholder for Android Enterprise enrollment profile and device ownership mapping.",
+                },
             ],
             "phase4_reporting": [
                 {

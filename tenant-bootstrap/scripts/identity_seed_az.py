@@ -307,8 +307,11 @@ def add_group(groups: list[GroupDef], seen: set[str], display_name: str, kind: s
 
 def team_group_names(cfg: dict) -> list[str]:
     """Groups that get a team, in order: the configured list, even an empty one, or the three core collaboration groups."""
+    configured = cfg.get("teamGroups")
+    if configured is not None:
+        return configured
     names = cfg["groupNames"]
-    return cfg.get("teamGroups", [names["itM365"], names["salesM365"], names["financeM365"]])
+    return [names["itM365"], names["salesM365"], names["financeM365"]]
 
 
 def build_groups(cfg: dict) -> list[GroupDef]:

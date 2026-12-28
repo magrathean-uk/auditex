@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -114,7 +115,7 @@ def test_a_member_whose_alias_is_unresolved_is_counted_as_skipped(identity) -> N
 
 
 @pytest.mark.parametrize(("configured", "expected"), [
-    ({}, CORE_TEAM_GROUPS), ({"teamGroups": []}, []), ({"teamGroups": ["MG-Sales-Collab", "MG-IT-Collab"]}, ["MG-Sales-Collab", "MG-IT-Collab"])])
+    ({}, CORE_TEAM_GROUPS), ({"teamGroups": None}, CORE_TEAM_GROUPS), ({"teamGroups": []}, []), ({"teamGroups": ["MG-Sales-Collab", "MG-IT-Collab"]}, ["MG-Sales-Collab", "MG-IT-Collab"])])
 def test_owners_teams_and_the_verifier_use_the_same_team_groups(identity, workload, configured, expected) -> None:  # noqa: ANN001
     cfg = small_config(**configured)
     graph, counts = seed_memberships(identity, cfg)
@@ -202,10 +203,14 @@ def test_every_device_joins_its_platform_group_and_the_counts_add_up(workload, m
     assert members == {f"id-{groups['all']}": [d["name"] for d in devices], **expected}
 
     (planned,), (done,) = log.named("device.plan"), log.named("device.seed.complete")
-    summary = workload._build_mdm_enrollment_plan(cfg, devices)["summary"]
+    plan = workload._build_mdm_enrollment_plan(cfg, devices)
+    summary = plan["summary"]
     assert sum(planned[key] for key in ("windows", "macos", "ios", "android")) == planned["planned"] == len(devices)
     assert sum(done[f"{key}Profiles"] for key in ("windows", "mac", "ios", "android")) == done["plannedDeviceCount"]
     assert sum(summary[key] for key in ("windows11", "macos", "ios", "android")) == summary["plannedDevices"]
+    commands = [command for step in plan["playbook"]["phase3_enrollment"] for command in step["commands"]]
+    slots = [int(command.split()[1]) for command in commands if re.fullmatch(r"Create \d+ .*onboarding slots.*", command)]
+    assert len(slots) == 4 and sum(slots) == len(devices)
 
 
 # ---- PowerShell route -----------------------------------------------------------------------------------------------
