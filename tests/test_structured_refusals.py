@@ -200,6 +200,7 @@ _NAMED_RUN_COMMANDS = {
     "customer-pack": (["report", "customer-pack", "", "--output-dir", "pack"], "run-dir"),
     "explorer": (["report", "explorer", ""], "run-dir"),
     "explorer-compare": (["report", "explorer", "RUN", "--compare", ""], "compare"),
+    "export": (["export", "run", "sarif", ""], "run-dir"),
     "notify": (["notify", "send", "", "--sink", "teams"], "run-dir"),
     "assess": (["assess", ""], "run-dir"),
     "explain": (["explain", ""], "run-dir"),
@@ -217,23 +218,48 @@ def test_an_empty_run_folder_is_never_read_as_the_current_directory(
     work = run if inside_a_run else tmp_path / "work"
     work.mkdir(exist_ok=True)
     monkeypatch.chdir(work)
-    before = sorted(str(path) for path in tmp_path.rglob("*"))
+    before = _tree(tmp_path)
     args, field = _NAMED_RUN_COMMANDS[name]
 
     rc, stdout = _main([str(run) if arg == "RUN" else arg for arg in args])
 
     assert (rc, stdout) == (2, "")
     assert capsys.readouterr().err == f"Refusing {field}: unsafe input.\n"
-    assert sorted(str(path) for path in tmp_path.rglob("*")) == before
+    assert _tree(tmp_path) == before
 
 
-@pytest.mark.parametrize("args", [["gate", "", "--fail-on", "high"], ["gate-drift", "--baseline", "", "--current", "RUN", "--fail-on", "high"],
-                                  ["gate-drift", "--baseline", "RUN", "--current", "", "--fail-on", "high"]])
-def test_an_empty_run_folder_blocks_the_gates(args, tmp_path: Path, monkeypatch, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("inside_a_run", [False, True])
+@pytest.mark.parametrize(("args", "label"), [
+    (["gate", "", "--fail-on", "high"], "run"),
+    (["gate-drift", "--baseline", "", "--current", "RUN", "--fail-on", "high"], "baseline run"),
+    (["gate-drift", "--baseline", "RUN", "--current", "", "--fail-on", "high"], "current run"),
+])
+def test_an_empty_run_folder_blocks_the_gates(
+    args: list[str], label: str, inside_a_run: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run = offline_run(tmp_path / "run", "run")
+    work = run if inside_a_run else tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    monkeypatch.chdir(work)
+    _blocked([str(run) if arg == "RUN" else arg for arg in args], tmp_path, capsys, "unsafe_input", label)
+
+
+@pytest.mark.parametrize("name", [name for name in _NAMED_RUN_COMMANDS if not name.startswith("compare")])
+def test_an_omitted_run_folder_is_a_usage_error(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
     run = offline_run(tmp_path / "run", "run")
     monkeypatch.chdir(run)
-    rc, _stdout = _main([str(run) if arg == "RUN" else arg for arg in args])
-    assert rc == 2 and "unsafe input." in capsys.readouterr().err
+    before = _tree(tmp_path)
+    args = [str(run) if arg == "RUN" else arg for arg in _NAMED_RUN_COMMANDS[name][0] if arg != ""]
+
+    with pytest.raises(SystemExit) as stopped:  # argparse ends the command itself
+        _main(args)
+
+    printed = capsys.readouterr()
+    assert (stopped.value.code, printed.out) == (2, "") and "error: " in printed.err
+    assert _tree(tmp_path) == before
 
 
 def test_a_dot_still_names_the_current_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
