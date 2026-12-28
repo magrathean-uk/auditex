@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 LAB_TENANT = "11111111-1111-1111-1111-111111111111"
@@ -104,28 +105,49 @@ def test_a_negative_day_limit_is_refused(workload, value, capsys) -> None:  # no
 
 
 def test_each_teams_channel_list_is_read_once_and_the_targets_keep_their_order(workload) -> None:  # noqa: ANN001
-    graph = SampleGraph(lambda team, day: ["Projects", "Private", "General"])
+    graph = SampleGraph(lambda team, day: ["Projects", "Private", "General", "Incidents"])
     done = seed_samples(workload, graph, None, configured=180, teams=16)
     assert graph.reads == [f"t{n}" for n in range(16)]
-    one_day = [f"t{n}-{name}" for n in range(16) for name in ("Projects", "General")]
+    one_day = [f"t{n}-{name}" for n in range(16) for name in ("Projects", "General", "Incidents")]
     assert graph.messages == [(day, channel) for day in range(1, 181) for channel in one_day]
-    assert done["teamMessagesCreated"] == 180 * 32 and done["teamMessagesSkipped"] == 0
+    assert done["teamMessagesCreated"] == 180 * 48 and done["teamMessagesSkipped"] == 0
 
 
 def test_a_channel_removed_during_the_run_is_skipped_once_and_then_left_out(workload) -> None:  # noqa: ANN001
     gone_from = 3
-    graph = SampleGraph(lambda team, day: ["General"] if day >= gone_from else ["Incidents", "General"],
+    graph = SampleGraph(lambda team, day: ["Projects", "General"] if day >= gone_from else ["Incidents", "Projects", "General"],
                         lambda channel, day: 404 if channel.endswith("Incidents") and day >= gone_from else None)
     done = seed_samples(workload, graph, None)
-    assert Counter(channel for _, channel in graph.messages) == {"t0-General": 5, "t0-Incidents": 3}
-    assert graph.reads == ["t0", "t0"]
-    assert (done["teamMessagesCreated"], done["teamMessagesSkipped"]) == (7, 1)
+    assert Counter(channel for _, channel in graph.messages) == {"t0-Projects": 5, "t0-General": 5, "t0-Incidents": 3}
+    assert graph.reads == ["t0"] * 3  # day 1, and days 4 and 5, when the list lacks a channel
+    assert (done["teamMessagesCreated"], done["teamMessagesSkipped"]) == (12, 1)
+
+
+def test_a_channel_that_graph_lists_late_still_gets_its_messages(workload) -> None:  # noqa: ANN001
+    graph = SampleGraph(lambda team, day: ["General", "Incidents", "Projects"] if day >= 3 else ["General"])
+    done = seed_samples(workload, graph, None)
+    assert Counter(channel for _, channel in graph.messages) == {"t0-General": 5, "t0-Incidents": 3, "t0-Projects": 3}
+    assert graph.reads == ["t0"] * 3 and done["teamMessagesSkipped"] == 0
 
 
 def test_refused_messages_are_counted_without_reading_the_channels_again(workload) -> None:  # noqa: ANN001
-    graph = SampleGraph(lambda team, day: ["General"], lambda channel, day: 403)
+    graph = SampleGraph(lambda team, day: ["General", "Incidents", "Projects"], lambda channel, day: 403)
     done = seed_samples(workload, graph, None)
-    assert graph.reads == ["t0"] and (done["teamMessagesCreated"], done["teamMessagesSkipped"]) == (0, 5)
+    assert graph.reads == ["t0"] and (done["teamMessagesCreated"], done["teamMessagesSkipped"]) == (0, 15)
+
+
+@pytest.mark.parametrize("wrapper", ["run-enterprise-lab-max.sh", "run-bootstrap-azurecli.sh"])
+def test_the_wrappers_refuse_a_negative_day_limit_before_any_seeding(wrapper, tmp_path) -> None:  # noqa: ANN001
+    kit, log = tmp_path / "kit", tmp_path / "python.log"
+    kit.mkdir()
+    shutil.copy(ROOT / wrapper, kit)
+    (tmp_path / "bin").mkdir()
+    python = tmp_path / "bin" / "python3"
+    python.write_text(f'#!/bin/sh\necho "$1" >> "{log}"\n', encoding="utf-8")
+    python.chmod(0o755)
+    done = subprocess.run(["bash", str(kit / wrapper), "--days", "-1"], capture_output=True, text=True, timeout=60,
+                          env={"PATH": f"{python.parent}:/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert done.returncode == 2 and "--days" in done.stderr and not log.exists()
 
 
 # ---- device seeding: one scan of the kit's Intune policies ----------------------------------------------------------
@@ -168,7 +190,7 @@ def test_the_kits_intune_policies_are_decoded_once_per_device_seeding(workload, 
 class ConflictGraph:
     """Security defaults are on. No policy is found before its creation, and every creation in `conflicts` conflicts.
 
-    `state` is what the read after a conflict finds: a policy state, None for no such policy, or "unreadable".
+    `state` is what the read after a conflict finds: a policy state, None for no such policy, "unreadable" or "timeout".
     """
 
     def __init__(self, conflicts: str | None, state: str | None) -> None:
@@ -190,6 +212,8 @@ class ConflictGraph:
             return {"value": []}
         if self.state == "unreadable":
             raise RuntimeError(f"GET {path} failed: 403 {{}}")
+        if self.state == "timeout":
+            raise requests.Timeout("no answer")
         return {"value": [{"id": "old", "displayName": name, "state": self.state}]}
 
 
@@ -200,7 +224,7 @@ def seed_policies(workload, graph: ConflictGraph) -> dict:  # noqa: ANN001
     return workload.seed_security(graph, Log(), cfg, groups, False, disable_security_defaults_flag=True)
 
 
-@pytest.mark.parametrize("state", [None, "disabled", "enabledForReportingButNotEnforced", "unreadable"])
+@pytest.mark.parametrize("state", [None, "disabled", "enabledForReportingButNotEnforced", "unreadable", "timeout"])
 def test_conflicts_without_a_confirmed_enforced_policy_fail_and_restore_the_defaults(workload, state) -> None:  # noqa: ANN001
     graph = ConflictGraph(None, state)
     summary = seed_policies(workload, graph)

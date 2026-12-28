@@ -96,6 +96,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "$DAYS" && ! "$DAYS" =~ ^[0-9]+$ ]]; then
+  echo "--days must be zero or more, got: $DAYS" >&2
+  exit 2
+fi
+
 if [[ -f "${ROOT_DIR}/scripts/token-env.sh" ]]; then
   # shellcheck source=/dev/null
   source "${ROOT_DIR}/scripts/token-env.sh"

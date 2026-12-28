@@ -1237,7 +1237,7 @@ def _enforced_policy_exists(client: GraphClient, logger: JsonlLogger, display_na
     path = f"/identity/conditionalAccess/policies?$filter=displayName eq '{_safe_graph_filter_value(display_name)}'&$select=id,displayName,state"
     try:
         found = client.request("GET", path).get("value", [])
-    except RuntimeError as exc:
+    except (RuntimeError, requests.RequestException) as exc:
         logger.event("security.policy.lookup.failed", "warn", policy=display_name, reason=str(exc)[:360])
         return False
     return any(policy.get("state") == "enabled" for policy in found)
@@ -1438,7 +1438,9 @@ def seed_sample_data(client: GraphClient, logger: JsonlLogger, cfg: dict, group_
         "teamMessagesSkipped": 0,
     }
 
-    # Each team's channel list is read once, when it is first needed, so a channel added later in the run gets no messages.
+    # A team's channel list is kept once it holds every channel that gets messages. Until then it is read each day, because
+    # Graph can list a channel that this kit has just created only after a while.
+    channel_names = {"General", "Incidents", "Projects"}
     channels_by_team: dict[str, list[dict]] = {}
 
     for offset in range(days):
@@ -1570,10 +1572,13 @@ def seed_sample_data(client: GraphClient, logger: JsonlLogger, cfg: dict, group_
                         can_seed_onedrive = False
 
         for team_id in team_ids:
-            if team_id not in channels_by_team:
+            channels_to_seed = channels_by_team.get(team_id)
+            if channels_to_seed is None:
                 channels_payload = client.request("GET", f"/teams/{team_id}/channels?$select=id,displayName").get("value", [])
-                channels_by_team[team_id] = [c for c in channels_payload if c.get("displayName") in {"General", "Incidents", "Projects"}]
-            for channel in channels_by_team[team_id]:
+                channels_to_seed = [c for c in channels_payload if c.get("displayName") in channel_names]
+                if {c["displayName"] for c in channels_to_seed} == channel_names:
+                    channels_by_team[team_id] = channels_to_seed
+            for channel in channels_to_seed:
                 if dry_run:
                     logger.event("sample.teamsmessage.wouldCreate", "success", team=team_id, channel=channel["displayName"], day=day)
                 else:

@@ -192,6 +192,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "$DAYS" && ! "$DAYS" =~ ^[0-9]+$ ]]; then
+  echo "--days must be zero or more, got: $DAYS" >&2
+  exit 2
+fi
+
 if [[ ! -f "$CONFIG" ]]; then
   echo "Config file not found: $CONFIG"
   exit 2
