@@ -907,6 +907,15 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   reported as a failure.
 - Lab kit: sign-ins. The m365 commands run only when the m365 sign-in belongs to the configured lab tenant.
   `--interactive` uses the delegated sign-in even when a stored token exists.
+- Lab kit: run folders. The seeders write into the folders that the verifier reads, also when the config lies outside
+  the kit. The audit wrappers inspect and name the folder of their own run, not its parent or the newest one. A second
+  PowerShell bootstrap run in the same folder starts a new manifest (#543).
+- Lab kit: options. Bad workload steps, day counts and a missing client ID are refused before the identities are
+  seeded. `run-bootstrap.ps1` and `scripts/tenant-audit-full` refuse two sources for the certificate password (#543).
+- Lab kit: Exchange evidence. The audit wrappers select `exchange_policy` by default instead of the retired `exchange`
+  collector, so the lab audit needs PowerShell and the ExchangeOnlineManagement module for that part (#543).
+- Lab kit: fixture replay. A fixture named twice is replayed once. Seed manifests are also found in the `-identity` and
+  `-workload` folders beside the run folder, and those of another run or tenant are left out (#543).
 - Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group
   memberships count only when they were made, and the members of the break-glass and admin groups are checked.
 - Lab kit: populator app. It asks for `Application.Read.All` instead of `Application.ReadWrite.All`, and its client

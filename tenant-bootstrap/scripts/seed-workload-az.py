@@ -2551,6 +2551,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Azure CLI + Graph enterprise bootstrap workload seed.", allow_abbrev=False)
     parser.add_argument("--config", type=Path, default=Path("tenant-bootstrap/config.example.json"))
     parser.add_argument("--run-name", default=f"az-workload-{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+    parser.add_argument("--run-dir", type=Path, default=None, help="Folder for the logs and manifests (default: runs/<run-name> beside the config).")
     parser.add_argument("--steps", default="licenses,windows365,teams,intune,security,devices,exchange,sample")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--days", type=int, default=None)
@@ -2559,6 +2560,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--client-id", default=None, help="Public client app ID used for interactive Graph auth.")
     parser.add_argument("--browser-command", default="firefox", help="Browser command for interactive auth.")
     parser.add_argument("--scopes", default=",".join(DEFAULT_INTERACTIVE_SCOPES), help="Comma-separated delegated Graph scopes for interactive auth.")
+    parser.add_argument("--validate-only", action="store_true", help="Check the options and stop: no file, sign-in or tenant is touched.")
     return parser
 
 
@@ -2566,20 +2568,21 @@ def main(argv: list[str]) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.interactive and not args.client_id:
-        raise ValueError("--interactive requires --client-id")
-
-    cfg = json.loads(args.config.read_text(encoding="utf-8"))
-    run_dir = args.config.parent / "runs" / args.run_name
-    run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    logger = JsonlLogger(run_dir / "workload-seed-az-log.jsonl")
-    debug_logger = DebugLogger(run_dir / "workload-seed-az-debug.log")
-    manifest_path = run_dir / "workload-seed-az-manifest.json"
-
+        parser.error("--interactive requires --client-id")
     selected_steps = [step.strip().lower() for step in args.steps.split(",") if step.strip()]
     allowed = {"licenses", "windows365", "teams", "intune", "security", "sample", "devices", "exchange"}
     unknown = [step for step in selected_steps if step not in allowed]
     if unknown:
-        raise ValueError(f"Unknown step(s): {', '.join(unknown)}")
+        parser.error(f"unknown step(s): {', '.join(unknown)}")
+    if args.validate_only:
+        return 0
+
+    cfg = json.loads(args.config.read_text(encoding="utf-8"))
+    run_dir = args.run_dir or args.config.parent / "runs" / args.run_name
+    run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    logger = JsonlLogger(run_dir / "workload-seed-az-log.jsonl")
+    debug_logger = DebugLogger(run_dir / "workload-seed-az-debug.log")
+    manifest_path = run_dir / "workload-seed-az-manifest.json"
 
     logger.event("workload_seed.started", "started", runName=args.run_name, steps=selected_steps, dry_run=args.dry_run)
     interactive_scopes = [scope.strip() for scope in str(args.scopes).split(",") if scope.strip()]

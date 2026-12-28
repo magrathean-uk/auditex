@@ -113,17 +113,12 @@ if [[ "$LIVE" -eq 0 ]]; then
   MODE_ARGS+=(--dry-run)
 fi
 
-if [[ "$SKIP_IDENTITY" -eq 0 ]]; then
-  python3 "${ROOT_DIR}/scripts/identity_seed_az.py" \
-    --config "$CONFIG" \
-    --run-name "${RUN_NAME}-identity" \
-    ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
-fi
-
+# The workload options are checked before the identity seeder writes anything.
 if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
   WORKLOAD_ARGS=(
     --config "$CONFIG"
     --run-name "${RUN_NAME}-workload"
+    --run-dir "${ROOT_DIR}/runs/${RUN_NAME}-workload"
     --steps "$STEPS"
   )
   if [[ -n "$DAYS" ]]; then
@@ -138,6 +133,21 @@ if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
   if [[ -n "$CLIENT_ID" ]]; then
     WORKLOAD_ARGS+=(--client-id "$CLIENT_ID")
   fi
+  if ! python3 "${ROOT_DIR}/scripts/seed-workload-az.py" "${WORKLOAD_ARGS[@]}" --validate-only; then
+    echo "The workload options were refused. Nothing was seeded." >&2
+    exit 2
+  fi
+fi
+
+if [[ "$SKIP_IDENTITY" -eq 0 ]]; then
+  python3 "${ROOT_DIR}/scripts/identity_seed_az.py" \
+    --config "$CONFIG" \
+    --run-name "${RUN_NAME}-identity" \
+    --run-dir "${ROOT_DIR}/runs/${RUN_NAME}-identity" \
+    ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
+fi
+
+if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
   python3 "${ROOT_DIR}/scripts/seed-workload-az.py" "${WORKLOAD_ARGS[@]}" ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
 fi
 

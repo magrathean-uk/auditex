@@ -19,8 +19,8 @@ certificate (DEC-107).
   --certificate-thumbprint SHA1  Thumbprint of the certificate on the app registration (required)
   --certificate-password-env NAME  Environment variable holding the key password (optional)
   --certificate-password-file FILE File holding the key password (optional)
-  --collectors LIST          Comma-separated collectors (default: identity,security,intune,teams,exchange)
-  --include-exchange         Enable command-style exchange collector
+  --collectors LIST          Comma-separated collectors (default: identity,security,intune,teams,exchange_policy)
+  --include-exchange         Accepted for older callers and ignored; use --collectors exchange_policy
   --top N                    Max items per endpoint (default: 500)
   --out PATH                 Output base directory (default: tenant-bootstrap/audit-output)
   --run-name NAME            Optional audit run name
@@ -38,7 +38,7 @@ CERTIFICATE_PATH=""
 CERTIFICATE_THUMBPRINT=""
 CERTIFICATE_PASSWORD_ENV=""
 CERTIFICATE_PASSWORD_FILE=""
-COLLECTORS="identity,security,intune,teams,exchange"
+COLLECTORS="identity,security,intune,teams,exchange_policy"
 TOP="500"
 OUT_DIR="${TENANT_BOOTSTRAP_ROOT}/audit-output"
 RUN_NAME=""
@@ -152,7 +152,7 @@ fi
 if [[ -n "$CERTIFICATE_PASSWORD_FILE" ]]; then
   AUDIT_ARGS+=(--certificate-password-file "$CERTIFICATE_PASSWORD_FILE")
 fi
-if [[ "$INCLUDE_EXCHANGE" -eq 1 || "$COLLECTORS" == *"exchange"* ]]; then
+if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then  # the collector script says that it adds nothing
   AUDIT_ARGS+=(--include-exchange)
 fi
 if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -163,11 +163,12 @@ fi
 "${SCRIPT_DIR}/run-audit-collector.sh" "${AUDIT_ARGS[@]}"
 
 if [[ "$INSPECT" -eq 1 && "$DRY_RUN" -eq 0 ]]; then
-  RESOLVED_OUT="$(ls -dt "${OUT_DIR}"/*/ 2>/dev/null | head -n 1 || true)"
-  if [[ -n "${RESOLVED_OUT}" ]]; then
+  # The engine names the run folder <tenant-name>-<run-name> inside its output base (AuditWriter in output.py).
+  RESOLVED_OUT="${OUT_DIR}/${TENANT_NAME}-${RUN_NAME}"
+  if [[ -d "${RESOLVED_OUT}" ]]; then
     echo "Inspecting ${RESOLVED_OUT}"
     "${SCRIPT_DIR}/inspect-audit-logs.sh" "${RESOLVED_OUT}"
   else
-    echo "No audit evidence directory found for inspection."
+    echo "The audit run folder was not found for inspection: ${RESOLVED_OUT}"
   fi
 fi
