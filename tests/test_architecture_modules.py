@@ -132,7 +132,11 @@ class NoProduct:
             raise AssertionError(f"Product import attempted: {fullname}")
 
 sys.meta_path.insert(0, NoProduct())
+import azure_tenant_audit
+assert "main" in dir(azure_tenant_audit)
 from azure_tenant_audit import main, auth_context, auth_runtime, contracts, scope_catalog
+from azure_tenant_audit.cli import main as cli_main
+assert main is cli_main is azure_tenant_audit.main
 from azure_tenant_audit.graph import GraphClient
 from azure_tenant_audit import probe, response, finalize
 

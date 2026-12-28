@@ -90,6 +90,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   v1.0 instead of beta, so `raw/windows365.json` no longer holds the fields that only beta has.
 - Internal helpers that nothing called are gone, the module `azure_tenant_audit.catalog` among them. No command, option,
   output file or MCP tool changes. Code that imports Auditex as a library may need a change.
+- Importing the engine package no longer loads the command line until it is needed. The same `main` function
+  remains available from `azure_tenant_audit`.
 - The GitHub notification asks for REST API version 2026-03-10 on github.com and ghe.com. A GitHub Enterprise Server
   address keeps 2022-11-28, because releases before 3.21 do not know the newer one.
 
