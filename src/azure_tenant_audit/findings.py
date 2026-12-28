@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from heapq import nsmallest
 from pathlib import Path
 from typing import Any
 
@@ -345,12 +346,8 @@ def _risk_score(counts: Counter, open_weight: int) -> int:
 def build_risk_rollup(findings: list[dict[str, Any]]) -> dict[str, Any]:
     open_findings = [item for item in findings if str(item.get("status") or "open") == "open"]
     counts = Counter(_canonical_severity(item.get("severity"), fallback="info") for item in open_findings)
-    open_weight = sum(_RISK_WEIGHTS.get(_canonical_severity(item.get("severity"), fallback="info"), 0) for item in open_findings)
+    open_weight = sum(_RISK_WEIGHTS[severity] * count for severity, count in counts.items())
     score = _risk_score(counts, open_weight)
-
-    def sort_key(item: dict[str, Any]) -> tuple[int, str]:
-        severity = _canonical_severity(item.get("severity"), fallback="info")
-        return (-_RISK_WEIGHTS.get(severity, 0), str(item.get("id") or ""))
 
     return {
         "score": score,
@@ -364,7 +361,7 @@ def build_risk_rollup(findings: list[dict[str, Any]]) -> dict[str, Any]:
                 "title": item.get("title"),
                 "category": item.get("category"),
             }
-            for item in sorted(open_findings, key=sort_key)[:5]
+            for item in nsmallest(5, open_findings, key=_action_sort_key)
         ],
     }
 
@@ -427,7 +424,7 @@ def _risk_with_coverage_gaps(findings: list[dict[str, Any]], coverage_gaps: list
         for gap in active_gaps
     )
     # A surface we could not verify counts like an open finding of the gap's severity.
-    counts = Counter(_canonical_severity(item.get("severity"), fallback="info") for item in findings if str(item.get("status") or "open") == "open")
+    counts = Counter(risk["counts_by_open_severity"])
     counts.update(_canonical_severity(gap.get("severity"), fallback="medium") for gap in active_gaps)
     score = _risk_score(counts, int(risk.get("open_weight") or 0) + coverage_gap_weight)
     risk.update(

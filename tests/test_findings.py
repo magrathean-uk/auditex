@@ -115,6 +115,24 @@ def test_build_report_pack_risk_rollup_ignores_non_open_findings() -> None:
     }
 
 
+def test_risk_rollup_counts_all_open_rows_and_keeps_input_order_at_the_fifth_place_tie() -> None:
+    rows = [
+        {"id": "b", "title": "first", "severity": "low"},
+        {"id": "b", "title": "second", "severity": "low"},
+        {"id": "a", "severity": "low"},
+        {"id": "z", "severity": " HIGH "},
+        {"id": "y", "severity": "high"},
+        {"id": "m", "severity": "medium"},
+        {"id": "other", "severity": "unknown"},
+        {"id": "closed", "severity": "critical", "status": "waived"},
+    ]
+    risk = findings_module.build_risk_rollup(rows)
+    assert risk["open_weight"] == 13
+    assert risk["counts_by_open_severity"] == {"high": 2, "medium": 1, "low": 3, "info": 1}
+    assert [row["id"] for row in risk["top_open_findings"]] == ["y", "z", "m", "a", "b"]
+    assert risk["top_open_findings"][-1]["title"] == "first"
+
+
 def test_build_report_pack_promotes_coverage_gaps_into_risk_and_action_plan() -> None:
     report = build_report_pack(
         tenant_name="acme",
