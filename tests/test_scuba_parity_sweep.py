@@ -809,6 +809,19 @@ def test_a_sweep_records_its_teams_overlay_and_refuses_another_one(tmp_path, mon
     assert cli.main(["report", "--out", str(out)]) == 0
     assert cli.main(regenerate) == 2
 
+    # --minimise regenerates tenants only for a cluster that no documented divergence explains.
+    minimised = []
+    monkeypatch.setattr(cli.sweep, "minimise_cluster", lambda item, *args, **options: minimised.append(item) or {})
+    cluster = {"id": "c1", "categories": ["documented_divergence"], "documented": [], "signature": {"lane": "A"}}
+    monkeypatch.setattr(cli.clustering, "cluster", lambda rows: [dict(cluster)])
+    minimise_report = ["report", "--out", str(out), "--minimise", "3"]
+    assert cli.main(minimise_report) == 0
+    cluster["categories"] = []
+    capsys.readouterr()
+    assert cli.main(minimise_report) == 2
+    assert "recorded other pools" in capsys.readouterr().err
+    assert minimised == []
+
 
 def test_failed_setting_event_read_renders_a_collector_error() -> None:
     from synth_tenants.parity.gws_events import render_events

@@ -297,15 +297,15 @@ def report_command(args: argparse.Namespace) -> int:
                            "as_of": header["spec"]["as_of"], **_recorded_ids(header),
                            "builders": header["builders"],
                            "sha256": hashlib.sha256(json.dumps(header["spec"], sort_keys=True).encode()).hexdigest()[:16]}
-        pools = _run_pools(header) if args.minimise or args.rego_coverage else None
         rows = _rows(directory)
         found = clustering.cluster(rows)
-        if args.minimise:
+        wanted = [c for c in found if "documented_divergence" not in c["categories"]
+                  and c["signature"]["lane"] != "not_expressible"][:args.minimise]
+        pools = _run_pools(header) if wanted or args.rego_coverage else None  # only these two regenerate tenants
+        if wanted:
             spec = parse_parity_spec(header["spec"])
             backends = make_backends(provider, spec, args)
             (args.out / "reproducers").mkdir(exist_ok=True)
-            wanted = [c for c in found if "documented_divergence" not in c["categories"]
-                      and c["signature"]["lane"] != "not_expressible"][:args.minimise]
             for item in wanted:
                 result = sweep.minimise_cluster(item, spec, backends, pools=pools, tests=args.minimise_tests)
                 _json_write(args.out / "reproducers" / f"{provider}-{item['id']}.json", result)
