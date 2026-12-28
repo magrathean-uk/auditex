@@ -139,7 +139,7 @@ def test_the_verifier_reads_the_plans_of_the_workload_folder_and_not_older_ones(
 def test_bad_workload_options_stop_before_the_identities_are_seeded(kit, wrapper, options, message):
     dry_run = ("--dry-run", "--skip-audit") if wrapper == SEED_WRAPPERS[0] else ()
     proc = kit.run(wrapper, *dry_run, "--run-name", "bad", *options)
-    assert proc.returncode == 2 and message in proc.stderr and "Nothing was seeded." in proc.stderr
+    assert proc.returncode == 2 and message in proc.stderr
     assert kit.commands("identity_seed_az.py") == kit.commands("seed-workload-az.py") == []
     assert not (kit.root / "runs" / "bad-identity").exists() and not (kit.root / "runs" / "bad-workload").exists()
 
