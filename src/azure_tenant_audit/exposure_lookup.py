@@ -113,7 +113,8 @@ class RequestsHttpsFetcher:
             response = request()
             if not attempt.adopt(response):
                 return
-            raw = self._read_body(response, start, attempt.abandoned)
+            dropped = getattr(response, "is_redirect", False)  # its body is gone: see _drop_redirect_body
+            raw = b"" if dropped else self._read_body(response, start, attempt.abandoned)
             if raw is None or attempt.abandoned.is_set():
                 _close_quietly(response)  # before finish, so the caller never sees an open response after the deadline
                 attempt.finish((None, "", "fetch_deadline_exceeded"))
@@ -329,13 +330,13 @@ def _close_quietly(response: Any) -> None:
 
 
 def _drop_redirect_body(response: Any, *args: Any, **kwargs: Any) -> Any:
-    """Response hook: a redirect is never followed (RFC 8461 section 3.3), so its body is never read."""
+    """Response hook: a redirect is never followed (RFC 8461 section 3.3), so its body is never read and its connection
+    is dropped. requests' own close would hand the connection back to the session with the body still in it."""
     if getattr(response, "is_redirect", False):
         response._content = b""
         response._content_consumed = True
-        close = getattr(response, "close", None)
-        if callable(close):
-            close()
+        _close_quietly(getattr(response, "raw", None))
+        _close_quietly(response)
     return response
 
 

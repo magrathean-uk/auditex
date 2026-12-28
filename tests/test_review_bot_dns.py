@@ -222,7 +222,8 @@ def test_a_response_whose_read_fails_is_closed():
     assert _wait_closed(response)
 
 
-def test_a_body_past_the_cap_drops_its_connection_and_a_whole_body_keeps_it_for_the_next_fetch():
+@pytest.mark.parametrize(("status", "expected"), [(200, "a" * exposure_lookup.MAX_POLICY_BYTES), (301, ""), (302, "")])
+def test_a_body_past_the_cap_drops_its_connection_and_a_whole_body_keeps_it_for_the_next_fetch(status, expected):
     """A real socket and the real requests/urllib3 stack. The responses are held here, so that it is the fetch thread
     that closes them and not the garbage collector."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -240,7 +241,8 @@ def test_a_body_past_the_cap_drops_its_connection_and_a_whole_body_keeps_it_for_
                 self.end_headers()
                 self.wfile.write(b"ok")
                 return
-            self.send_response(200)
+            self.send_response(int(self.path.rpartition("/")[2]))
+            self.send_header("Location", "/small")
             self.send_header("Content-Length", str(1 << 40))
             self.end_headers()
             try:
@@ -260,14 +262,16 @@ def test_a_body_past_the_cap_drops_its_connection_and_a_whole_body_keeps_it_for_
 
     def fetch(path):
         def request():
-            responses.append(fetcher.session.get(f"http://127.0.0.1:{server.server_port}{path}", stream=True, timeout=5.0))
+            responses.append(fetcher.session.get(
+                f"http://127.0.0.1:{server.server_port}{path}", stream=True, timeout=5.0, allow_redirects=False,
+                hooks={"response": exposure_lookup._drop_redirect_body}))
             return responses[-1]
         return fetcher._fetch_within_deadline(request, time.monotonic())
 
     try:
         assert fetch("/small") == fetch("/small") == (200, "ok", None)
         assert len(connections) == 2 and len(set(connections)) == 1, "the second fetch reuses the connection"
-        assert fetch("/large") == (200, "a" * exposure_lookup.MAX_POLICY_BYTES, None)
+        assert fetch(f"/large/{status}") == (status, expected, None)
         assert dropped.wait(5.0), "the fetch thread closes the response that it cut at the cap"
     finally:
         dropped.set()
