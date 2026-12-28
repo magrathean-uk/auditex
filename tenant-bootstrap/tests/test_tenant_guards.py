@@ -569,6 +569,9 @@ def verify_lab(tmp_path):
     """Run the verifier over a complete lab that the caller may damage, and return its checks by name."""
     module = load_module(ROOT / "scripts" / "verify-population-az.py")
     cfg = load_example_config()
+    cfg["tenant"]["tenantId"] = LAB_TENANT
+    run_dir = tmp_path / "lab"
+    run_dir.mkdir()
     expected = module._load_expected_definitions(cfg, ROOT / "scripts", ROOT / "policies")
     domain = cfg["tenant"]["tenantDomain"]
     pages = {
@@ -585,21 +588,59 @@ def verify_lab(tmp_path):
         f"/groups/{cfg['groupNames']['admins']}/members": [{"userPrincipalName": f"{cfg['actors']['namedAdmin']}@{domain}"}],
     }
     plans = {"policies": {"exchange": 27, "entra": 26, "intune": 23}, "events": expected["expectedCounts"]["scenarioEvents"]}
+    # The replies of the managed device endpoint, in order: a status and a body, or an exception.
+    device_replies: list = [(200, {"value": []})]
+
+    class DeviceSession:
+        def __init__(self) -> None:
+            self.replies = list(device_replies)
+
+        def request(self, *_args, **_kwargs):
+            reply = self.replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            response = requests.Response()
+            response.status_code = reply[0]
+            response._content = reply[1] if isinstance(reply[1], bytes) else json.dumps(reply[1]).encode()
+            return response
 
     class Client:
-        def request(self, method, path, **_):
+        def __init__(self) -> None:
+            self.graph = module.GraphClient(module.JsonlLogger(tmp_path / "graph.jsonl"), dry_run=True)
+            self.graph.dry_run, self.graph.session = False, DeviceSession()
+
+        def request(self, method, path, **options):
+            if "/deviceManagement/managedDevices" in path:
+                return self.graph.request(method, path, **options)
             return {"isEnabled": False} if "identitySecurityDefaults" in path else {"value": []}
 
         def iter_pages(self, path):
             return iter(pages.get(path.split("?", 1)[0], []))
 
+    def run_manifest(**options) -> tuple[dict, int]:
+        (run_dir / "enterprise-policy-artifact-plan.json").write_text(json.dumps({"counts": plans["policies"]}), encoding="utf-8")
+        (run_dir / "enterprise-scenario-plan.json").write_text(json.dumps({"plannedEvents": [{}] * plans["events"]}), encoding="utf-8")
+        return module.verify(cfg, run_dir, ROOT, dry_run=False, logger=module.JsonlLogger(tmp_path / "log.jsonl"), client=Client(), **options)
+
     def run() -> tuple[dict, int]:
-        (tmp_path / "enterprise-policy-artifact-plan.json").write_text(json.dumps({"counts": plans["policies"]}), encoding="utf-8")
-        (tmp_path / "enterprise-scenario-plan.json").write_text(json.dumps({"plannedEvents": [{}] * plans["events"]}), encoding="utf-8")
-        manifest, failing = module.verify(cfg, tmp_path, ROOT, dry_run=False, logger=module.JsonlLogger(tmp_path / "log.jsonl"), client=Client())
+        manifest, failing = run_manifest()
         return {check["name"]: check["status"] for check in manifest["checks"]}, failing
 
-    return SimpleNamespace(run=run, pages=pages, plans=plans, cfg=cfg)
+    def check(name: str, **options) -> dict:
+        return next((check for check in run_manifest(**options)[0]["checks"] if check["name"] == name), {})
+
+    def cloud_pc(suffix: str = "-workload", device_id: object = "device-1", **changes) -> None:
+        """Write what the workload step leaves behind for one Cloud PC; ``changes`` replace fields of its manifest."""
+        folder = run_dir.with_name(run_dir.name + suffix)
+        folder.mkdir(exist_ok=True)
+        workload = {"runName": folder.name, "tenantId": LAB_TENANT, "dryRun": False, "completedAt": "2026-12-28T10:05:00+00:00",
+                    "artifacts": {"windows365Provisioning": "windows365-provisioning-manifest.json"}, **changes}
+        (folder / "workload-seed-az-manifest.json").write_text(json.dumps(workload), encoding="utf-8")
+        (folder / "windows365-provisioning-manifest.json").write_text(
+            json.dumps({"cloudPc": {"cloudPc": {"id": "pc", "status": "provisioned", "managedDeviceId": device_id}}}), encoding="utf-8")
+
+    return SimpleNamespace(run=run, run_manifest=run_manifest, check=check, cloud_pc=cloud_pc, pages=pages, plans=plans, cfg=cfg,
+                           device_replies=device_replies, run_dir=run_dir, module=module)
 
 
 def test_verifier_fails_a_lab_without_defaults_policies_or_break_glass_members(verify_lab):
@@ -623,6 +664,187 @@ def test_verifier_compares_the_planned_artifacts_with_the_expected_numbers(verif
     verify_lab.plans.update(policies={"exchange": 24, "entra": 24, "intune": 19}, events=verify_lab.plans["events"] - 1)
     checks, failing = verify_lab.run()
     assert failing == 4 and {checks[name] for name in names} == {"fail"}
+
+
+def device_page(*ids: object, more: object = None) -> tuple[int, dict]:
+    return 200, {"value": [{"id": device_id} for device_id in ids], **({"@odata.nextLink": more} if more is not None else {})}
+
+
+NEXT_DEVICES = "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?$skiptoken=2"
+
+
+@pytest.mark.parametrize(("target", "status"), [(2, "pass"), (3, "warn")])
+def test_verifier_counts_the_managed_devices_of_every_page(target, status, verify_lab):
+    verify_lab.cfg["devices"]["managedTargetPhase1"] = target
+    verify_lab.device_replies[:] = [device_page("device-1", more=NEXT_DEVICES), device_page("device-2")]
+    result = verify_lab.check("devices.managed")
+    assert (result["status"], result["observed"]) == (status, 2)
+
+
+@pytest.mark.parametrize(("replies", "observed"), [
+    ([(403, {"error": {}})], "forbidden"),
+    ([(429, {"error": {}})], "unreadable"),
+    ([(500, b"not json")], "unreadable"),
+    ([requests.ConnectionError("lost")], "unreadable"),
+    ([(200, b"not json")], "unreadable"),
+    ([(200, [])], "unreadable"),
+    ([(200, {})], "unreadable"),
+    ([(200, {"value": None})], "unreadable"),
+    ([(200, {"value": [{}]})], "unreadable"),
+    ([device_page("device-1", more=7)], "unreadable"),
+    ([device_page("device-1", more=NEXT_DEVICES), (429, {"error": {}})], "unreadable"),
+    ([device_page("device-1", more=NEXT_DEVICES), device_page("device-2", more=NEXT_DEVICES)], "unreadable"),
+])
+def test_verifier_does_not_count_managed_devices_that_it_could_not_read_in_full(replies, observed, verify_lab):
+    verify_lab.cfg["devices"]["managedTargetPhase1"] = 0  # so that a failed read taken for zero devices would pass
+    verify_lab.device_replies[:] = replies
+    result = verify_lab.check("devices.managed")
+    assert (result["status"], result["observed"]) == ("warn", observed)
+
+
+@pytest.mark.parametrize(("replies", "target", "status", "observed"), [
+    ([(403, {})], 1, "pass", 1),
+    ([(403, {})], 2, "warn", 1),
+    ([device_page()], 2, "warn", 1),
+    ([device_page("DEVICE-1")], 2, "warn", 1),
+    ([device_page("device-2")], 2, "pass", 2),
+    ([device_page("device-2")], 3, "warn", 2),
+])
+def test_verifier_counts_a_cloud_pc_as_one_distinct_device(replies, target, status, observed, verify_lab):
+    verify_lab.cfg["devices"]["managedTargetPhase1"] = target
+    verify_lab.device_replies[:] = replies
+    verify_lab.cloud_pc()
+    result = verify_lab.check("devices.managed")
+    assert (result["status"], result["observed"]) == (status, observed)
+    assert verify_lab.check("devices.w365Managed")["status"] == ("pass" if target == 1 else "warn")
+
+
+@pytest.mark.parametrize("suffix", ["", "-workload"])
+def test_verifier_reads_cloud_pc_evidence_beside_the_current_workload_manifest(suffix, verify_lab):
+    verify_lab.cloud_pc(suffix)
+    (verify_lab.run_dir / "run-manifest.json").write_text(json.dumps({"startedAt": "2026-12-28T10:00:00Z"}), encoding="utf-8")
+    assert verify_lab.check("devices.w365Managed")["status"] == "pass"
+
+
+@pytest.mark.parametrize("suffix", ["", "-workload"])
+@pytest.mark.parametrize("changes", [
+    {"runName": "another-run"},
+    {"tenantId": OTHER_TENANT},
+    {"tenantId": None},
+    {"dryRun": True},
+    {"completedAt": "2026-12-28T09:59:59+00:00"},  # an earlier run of the same name, whose workload step this run skipped
+    {"completedAt": None},
+    {"artifacts": {}},  # the workload step ran without its Windows 365 part
+    {"artifacts": None},
+])
+def test_verifier_ignores_cloud_pc_evidence_that_this_run_did_not_write(changes, suffix, verify_lab):
+    verify_lab.cloud_pc(suffix, **changes)
+    (verify_lab.run_dir / "run-manifest.json").write_text(json.dumps({"startedAt": "2026-12-28T10:00:00Z"}), encoding="utf-8")
+    manifest, _ = verify_lab.run_manifest()
+    checks = {check["name"]: check["status"] for check in manifest["checks"]}
+    assert checks["devices.managed"] == "warn" and "devices.w365Managed" not in checks
+    assert manifest["observed"]["windows365"]["unavailableReason"]
+
+
+def test_verifier_ignores_a_cloud_pc_file_without_a_workload_manifest(verify_lab):
+    verify_lab.cloud_pc("")
+    (verify_lab.run_dir / "workload-seed-az-manifest.json").unlink()
+    assert verify_lab.check("devices.managed")["status"] == "warn"
+
+
+def test_verifier_prefers_the_newest_workload_run_even_when_it_recorded_no_cloud_pc(verify_lab):
+    verify_lab.cloud_pc("")
+    verify_lab.cloud_pc("-workload", completedAt="2026-12-28T11:00:00+00:00", artifacts={})
+    assert verify_lab.check("devices.managed")["status"] == "warn"
+
+
+def test_verifier_takes_the_start_of_the_run_from_its_caller(verify_lab):
+    verify_lab.cloud_pc()
+    started = verify_lab.module.build_parser().parse_args(["--run-name", "lab", "--run-started-at", "2026-12-28T10:06:00Z"]).run_started_at
+    assert verify_lab.check("devices.managed")["status"] == "pass"
+    assert verify_lab.check("devices.managed", run_started_at=started)["status"] == "warn"
+
+
+def test_verifier_looks_for_teams_on_the_expected_groups(verify_lab):
+    names = [verify_lab.cfg["groupNames"][key] for key in ("itM365", "salesM365", "financeM365")]
+    groups = verify_lab.pages["/groups"]
+    groups.extend({"id": f"other-{n}", "displayName": f"Unrelated {n}", "resourceProvisioningOptions": ["Team"]} for n in range(3))
+    result = verify_lab.check("teams.discovered")
+    assert (result["status"], result["expected"], result["observed"]) == ("warn", 3, 0)
+    assert result["details"]["missing"] == sorted(names)
+
+    for group in groups:
+        if group["displayName"] in names:
+            group["resourceProvisioningOptions"] = ["Team"]
+    assert verify_lab.check("teams.discovered")["status"] == "pass"
+
+    groups[:] = [group for group in groups if group["displayName"] not in names]
+    assert verify_lab.check("teams.discovered")["status"] == "warn"
+
+
+COUNTED = {
+    "/deviceManagement/deviceCompliancePolicies": "intune.compliance",
+    "/deviceManagement/deviceConfigurations": "intune.configurations",
+    "/devices": "devices.directory",
+}
+
+
+@pytest.mark.parametrize("path", sorted(COUNTED))
+def test_verifier_counts_policies_and_devices_without_keeping_them(path, verify_lab):
+    alive = peak = 0
+
+    class Record(dict):
+        def __init__(self) -> None:
+            nonlocal alive, peak
+            alive += 1
+            peak = max(peak, alive)
+
+        def __del__(self) -> None:
+            nonlocal alive
+            alive -= 1
+
+    verify_lab.pages[path] = (Record() for _ in range(50))
+    assert verify_lab.check(COUNTED[path])["observed"] == 50
+    assert peak <= 2
+
+
+@pytest.mark.parametrize("path", sorted(COUNTED))
+def test_verifier_never_counts_an_interrupted_list(path, verify_lab):
+    def interrupted():
+        yield {"id": "1"}
+        raise RuntimeError("GET failed: 429")
+
+    verify_lab.pages[path] = interrupted()
+    if path == "/devices":
+        with pytest.raises(RuntimeError):
+            verify_lab.run()
+    else:
+        assert verify_lab.check(COUNTED[path])["observed"] == "forbidden"
+
+
+def test_verifier_decodes_each_conditional_access_file_once(tmp_path, monkeypatch):
+    module = load_module(ROOT / "scripts" / "verify-population-az.py")
+    policies = tmp_path / "policies"
+    (policies / "entra").mkdir(parents=True)
+    for name, policy in {
+        "a": {"displayName": "Same", "state": "enabled"},
+        "b": {"displayName": "Same", "state": "reportOnly"},
+        "c": {"state": "enabled"},
+        "d": {"displayName": "Off", "state": "disabled"},
+    }.items():
+        (policies / "entra" / f"{name}.json").write_text(json.dumps(policy), encoding="utf-8")
+    decoded = []
+    read_json = module._read_json
+    monkeypatch.setattr(module, "_read_json", lambda path: decoded.append(Path(path).name) or read_json(path))
+
+    expected = module._load_expected_definitions(load_example_config(), ROOT / "scripts", policies)
+    assert decoded == ["a.json", "b.json", "c.json", "d.json"]
+    assert expected["expectedCaDisplayNames"] == ["Same", "Same", "c", "Off"]
+    assert expected["enforcedCaDisplayNames"] == ["Same", "c"]
+
+    (policies / "entra" / "b.json").write_text("{", encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError):
+        module._load_expected_definitions(load_example_config(), ROOT / "scripts", policies)
 
 
 # ---- PowerShell steps against a stand-in for Microsoft Graph --------------------------------------------------------

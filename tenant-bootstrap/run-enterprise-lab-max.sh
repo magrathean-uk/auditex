@@ -5,6 +5,7 @@ umask 077  # the logs and evidence name the tenant's users
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG="${ROOT_DIR}/config.enterprise-lab-max.json"
 RUN_NAME="enterprise-lab-max-$(date +%Y%m%d_%H%M%S)"
+RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 STEPS="licenses,windows365,teams,intune,security,devices,exchange,sample"
 LIVE=0
 DISABLE_SECURITY_DEFAULTS=0
@@ -147,6 +148,7 @@ if [[ "$SKIP_VERIFY" -eq 0 ]]; then
     --run-name "$RUN_NAME"
     --run-dir "${ROOT_DIR}/runs/${RUN_NAME}"
     --bootstrap-root "$ROOT_DIR"
+    --run-started-at "$RUN_STARTED_AT"
   )
   python3 "${ROOT_DIR}/scripts/verify-population-az.py" "${VERIFY_ARGS[@]}" ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
 fi
